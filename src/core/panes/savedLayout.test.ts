@@ -205,6 +205,19 @@ describe('saved layout', () => {
     expect(readSaved(stored(leaf(['session:s1'])))!.tabs.acp).toBeUndefined()
     expect(readSaved(stored(leaf(['session:s1']), { tabs: { ...noTabs, acp: { 'session:acp_0123456789ab': { ...kept, route: 7 } } } }))).toBeNull()
   })
+
+  // S5b Task 9: an agent terminal session's tab keeps what it is drawn by and called through beside its id, so it can come
+  // back while the Host still lists the session (alive or ended)
+  it('keeps an agent terminal tab’s record, and reads a record written without one', () => {
+    const g = createGroup('session:agt_0123456789ab')
+    const kept = { route: 'D:/p', cwd: 'D:/p/app', title: '', name: 'Antigravity (work)', preset: 'antigravity' }
+    const tabs: SavedTabs = { ...noTabs, agentTerminals: { 'session:agt_0123456789ab': kept, 'session:agt_00000000000c': { ...kept, title: 'gone' } } }
+    const saved = readSaved(JSON.stringify(toSaved(g, g.id, panels, tabs)))!
+    expect(saved.tree).toEqual({ kind: 'leaf', tabs: ['session:agt_0123456789ab'], active: 'session:agt_0123456789ab' })
+    expect(saved.tabs.agentTerminals).toEqual({ 'session:agt_0123456789ab': kept })
+    expect(readSaved(stored(leaf(['session:s1'])))!.tabs.agentTerminals).toBeUndefined()
+    expect(readSaved(stored(leaf(['session:s1']), { tabs: { ...noTabs, agentTerminals: { 'session:agt_0123456789ab': { ...kept, preset: 7 } } } }))).toBeNull()
+  })
 })
 
 describe('asBottomTab', () => {

@@ -50,6 +50,16 @@ import {
   type AcpTabRef
 } from '../lib/acpSessions'
 import { callErrorText } from '../lib/remoteSessions'
+import {
+  agentTerminalRowsOf,
+  agentTerminalTabOf,
+  reopenableAgentRows,
+  startAgentTerminal,
+  terminalAgentChoices,
+  type AgentTerminalRow,
+  type AgentTerminalTab,
+  type TerminalAgentChoice
+} from '../lib/agentTerminals'
 
 const SOFT_LIMIT = 12
 const MAX_ROLL_ACCOUNTS = 3
@@ -69,7 +79,8 @@ export function NewSessionDialog({
   onRemote,
   agentSessions = false,
   listPath = null,
-  onAgentSession
+  onAgentSession,
+  onAgentTerminal
 }: {
   accounts: Account[]
   runningCount: number
@@ -112,6 +123,9 @@ export function NewSessionDialog({
   listPath?: string | null
   /** An agent session started or picked to open again, for its tab. */
   onAgentSession?: (tab: AcpTabRef) => void
+  /** S5b Task 9: an agent terminal session (Antigravity, OpenCode) started from the Terminal kind's agents, or an ended
+   *  one picked to resume from its tab. Offered while `agentSessions` is (the same Host feature holds them). */
+  onAgentTerminal?: (tab: AgentTerminalTab) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [cwd, setCwd] = useState<string | null>(initialCwd)
@@ -129,6 +143,25 @@ export function NewSessionDialog({
   const agentOn = agentKind && agentSessions && onAgentSession !== undefined
   // A start of an agent session in flight: it may take minutes (the agent's initialize), and the dialog stays open
   const [agentStarting, setAgentStarting] = useState(false)
+  // S5b Task 9: the Terminal kind's agents, the registrations that open as a terminal session (null until read), and the
+  // one picked, if any. Picking one makes the session that agent's: no account, profile, roll or schedule is offered,
+  // since the agent has its own sign-in and none of them reach it.
+  const terminalAgentsOn = agentSessions && onAgentTerminal !== undefined
+  const [terminalChoices, setTerminalChoices] = useState<TerminalAgentChoice[] | null>(null)
+  const [terminalAgentId, setTerminalAgentId] = useState<string | null>(null)
+  useEffect(() => {
+    if (!terminalAgentsOn) return
+    let cancelled = false
+    void window.api.settings
+      .getReviewerSettings()
+      .then((r) => !cancelled && setTerminalChoices(terminalAgentChoices(r.reviewers)))
+      .catch(() => !cancelled && setTerminalChoices([]))
+    return () => {
+      cancelled = true
+    }
+  }, [terminalAgentsOn])
+  const terminalAgentsOffered = terminalAgentsOn && !agentOn && kind === 'terminal' && terminalChoices !== null && terminalChoices.length > 0
+  const terminalChoice = terminalAgentsOffered ? terminalChoices.find((c) => c.id === terminalAgentId) : undefined
   const [rollMode, setRollMode] = useState(false) // auto-resume toggle for a single account
   const [rollPrompt, setRollPrompt] = useState('') // text to send on a rolling resume (empty means the default)
   const [slackNotify, setSlackNotify] = useState(false) // Slack progress notifications
@@ -541,7 +574,7 @@ export function NewSessionDialog({
             which reads exactly like the binary complaining once installed. That made a genuinely
             missing CLI take the "does not run in this folder" branch below instead of this one,
             hiding the install prompt for the one case that most needs it (design D3). */}
-        {!agentOn && !primaryInstalled && (
+        {!agentOn && !terminalChoice && !primaryInstalled && (
           <p className="warn">
             {t(
               primaryProvider === 'codex'
@@ -581,12 +614,21 @@ export function NewSessionDialog({
               onClick={() => {
                 setKind('chat')
                 setAgentKind(false)
+                setTerminalAgentId(null)
               }}
             >
               {t('session.kind.chat')}
             </button>
             {agentSessions && onAgentSession && (
-              <button type="button" className={`segmented${agentOn ? ' active' : ''}`} disabled={starting} onClick={() => setAgentKind(true)}>
+              <button
+                type="button"
+                className={`segmented${agentOn ? ' active' : ''}`}
+                disabled={starting || agentStarting}
+                onClick={() => {
+                  setAgentKind(true)
+                  setTerminalAgentId(null)
+                }}
+              >
                 {t('session.kind.agent')}
               </button>
             )}
@@ -606,6 +648,17 @@ export function NewSessionDialog({
         </div>
         {agentOn && onAgentSession ? (
           <AgentSessionFields cwd={cwd} listPath={listPath} onOpen={onAgentSession} onCancel={onCancel} onStarting={setAgentStarting} />
+        ) : terminalChoice && terminalChoices && onAgentTerminal ? (
+          <TerminalAgentFields
+            choices={terminalChoices}
+            choice={terminalChoice}
+            cwd={cwd}
+            listPath={listPath}
+            onChoose={setTerminalAgentId}
+            onOpen={onAgentTerminal}
+            onCancel={onCancel}
+            onStarting={setAgentStarting}
+          />
         ) : (
           <>
             {wtOption === 'unknown' && (
@@ -725,6 +778,11 @@ export function NewSessionDialog({
                 </button>
               )}
             </div>
+            {/* S5b Task 9: below the accounts, the agents that open in a terminal of their own; picking one replaces the
+                fields above and below with that agent's */}
+            {terminalAgentsOffered && terminalChoices && (
+              <TerminalAgentList choices={terminalChoices} value={null} disabled={starting} onChoose={setTerminalAgentId} />
+            )}
             {/* Rolling now applies to 대화 too (slice 4c) — its resume path copies the transcript into
                 the next account exactly as 터미널's does, so the same chain mechanism can hook into it.
                 Unguarded by kind, with the schedule and Slack rows kept in the same order after it
@@ -860,6 +918,9 @@ export function NewSessionDialog({
                 <span className="loading-spinner small" aria-hidden="true" />
                 {t('session.new.checkingCli')}
               </p>
+            )}
+            {terminalAgentsOffered && onAgentTerminal && (
+              <AgentTerminalReopenList route={cwd ?? listPath} disabled={starting} onOpen={onAgentTerminal} />
             )}
           </>
         )}
@@ -1027,6 +1088,169 @@ function AgentSessionFields({
         </div>
       )}
       {listError !== null && <p className="modal-hint">{listError}</p>}
+    </>
+  )
+}
+
+/** New Session › Terminal's agents (S5b Task 9): one toggle per registration that opens as a terminal session
+ *  (Antigravity, OpenCode). Picking the picked one again leaves it, back to an account's session. */
+function TerminalAgentList({
+  choices,
+  value,
+  disabled,
+  onChoose
+}: {
+  choices: TerminalAgentChoice[]
+  value: string | null
+  disabled: boolean
+  onChoose: (id: string | null) => void
+}): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <div className="field">
+      <label>{t('session.new.terminalAgents')}</label>
+      <div className="kind-segmented terminal-agents" role="group" aria-label={t('session.new.terminalAgents')}>
+        {choices.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className={`segmented${value === c.id ? ' active' : ''}`}
+            aria-pressed={value === c.id}
+            disabled={disabled}
+            onClick={() => onChoose(value === c.id ? null : c.id)}
+          >
+            {c.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** The ended agent terminal sessions the Host still lists, to open in a tab, where Resume starts one again on its own
+ *  conversation. Read through the folder main checks a call against (the one picked, else the project). Said nothing of
+ *  when the Host does not answer: this sits under an account's session's form, which does not need it. */
+function AgentTerminalReopenList({
+  route,
+  disabled,
+  onOpen
+}: {
+  route: string | null
+  disabled: boolean
+  onOpen: (tab: AgentTerminalTab) => void
+}): React.JSX.Element | null {
+  const { t } = useI18n()
+  const [rows, setRows] = useState<AgentTerminalRow[]>([])
+  useEffect(() => {
+    setRows([])
+    if (!route) return
+    let cancelled = false
+    void localAcpCall(route)('sessions-list', { acp: true }).then(
+      (r) => !cancelled && setRows(r.status === 200 ? reopenableAgentRows(agentTerminalRowsOf(r.body)) : []),
+      () => !cancelled && setRows([])
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [route])
+  if (!route || rows.length === 0) return null
+  return (
+    <div className="field">
+      <label>{t('session.new.terminalAgents.reopen')}</label>
+      <ul className="remote-session-list">
+        {rows.map((r) => (
+          <li key={r.id}>
+            {/* Through the folder the list was read through, one main allows, whatever the session's own folder */}
+            <button type="button" disabled={disabled} onClick={() => onOpen(agentTerminalTabOf(r, r.id, route))}>
+              <span className="remote-session-head">
+                <span className="remote-session-name">{r.agent.name}</span>
+              </span>
+              <span className="remote-session-meta">{[r.title, r.cwd, r.id].filter(Boolean).join(' · ')}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** The Terminal kind with an agent picked (S5b Task 9): the agents, what the pick means, an optional name, and Start,
+ *  which starts it on this computer's Host in the dialog's folder (`sessions-create --agent --kind terminal`). Nothing an
+ *  account's session takes is offered: the agent signs in on its own. A refusal is the app's own words, from its code. */
+function TerminalAgentFields({
+  choices,
+  choice,
+  cwd,
+  listPath,
+  onChoose,
+  onOpen,
+  onCancel,
+  onStarting
+}: {
+  choices: TerminalAgentChoice[]
+  choice: TerminalAgentChoice
+  cwd: string | null
+  listPath: string | null
+  onChoose: (id: string | null) => void
+  onOpen: (tab: AgentTerminalTab) => void
+  onCancel: () => void
+  onStarting: (starting: boolean) => void
+}): React.JSX.Element {
+  const { t, tm } = useI18n()
+  const [title, setTitle] = useState('')
+  const [starting, setStarting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  // What another agent's start was refused for is not this one's
+  useEffect(() => setError(null), [choice.id])
+
+  const start = async (): Promise<void> => {
+    if (!cwd || starting) return
+    setStarting(true)
+    onStarting(true)
+    setError(null)
+    try {
+      // Through the folder picked, which main allows; its tab's calls go through it too
+      const r = await startAgentTerminal(localAcpCall(cwd), { agentId: choice.id, cwd, title, agentName: choice.name })
+      if (!mounted.current) return
+      if ('tab' in r) return onOpen(r.tab)
+      setError(tm(r.refusal))
+    } catch (err) {
+      if (mounted.current) setError(callErrorText(err))
+    } finally {
+      if (mounted.current) {
+        setStarting(false)
+        onStarting(false)
+      }
+    }
+  }
+
+  const blocked = !cwd ? t('session.new.blocked.noCwd') : null
+  return (
+    <>
+      <TerminalAgentList choices={choices} value={choice.id} disabled={starting} onChoose={onChoose} />
+      <p className="modal-hint">{t('session.new.terminalAgents.chosen', { agent: choice.name })}</p>
+      <div className="field">
+        <label>{t('remote.sessions.sessionTitle')}</label>
+        <input type="text" value={title} maxLength={200} disabled={starting} onChange={(e) => setTitle(e.target.value)} />
+      </div>
+      {error !== null && <p className="warn">{error}</p>}
+      <div className="row right">
+        <button onClick={onCancel} disabled={starting}>
+          {t('common.cancel')}
+        </button>
+        <button className="primary" disabled={starting || blocked !== null} onClick={() => void start()}>
+          {starting ? t('remote.sessions.starting') : t('session.new.start')}
+        </button>
+      </div>
+      {blocked !== null && <p className="modal-hint start-blocked">{blocked}</p>}
+      <AgentTerminalReopenList route={cwd ?? listPath} disabled={starting} onOpen={onOpen} />
     </>
   )
 }

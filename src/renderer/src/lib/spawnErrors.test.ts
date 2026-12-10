@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { acpStartRefusalMessage, sandboxSetupAccountOf, sandboxSetupOutcome, spawnErrorMessage } from './spawnErrors'
+import { acpStartRefusalMessage, agentTerminalCodeMessage, sandboxSetupAccountOf, sandboxSetupOutcome, spawnErrorMessage } from './spawnErrors'
 
 describe('spawnErrorMessage', () => {
   // 2026-09-28 화면 검증: 고른 폴더가 시작 전에 사라지면 IPC 원문이 그대로 토스트에 떴다.
@@ -123,6 +123,36 @@ describe('spawnErrorMessage', () => {
     // Anything else is not a start's refusal: the caller words it
     expect(acpStartRefusalMessage({ status: 409, body: { error: 'session acp_x is running' } })).toBeNull()
     expect(acpStartRefusalMessage({ status: 424, body: { error: 'x' } })).toBeNull()
+  })
+
+  // S5b Task 9, carried from Task 7's review: an agent terminal session (Antigravity, OpenCode) is refused under Enforce and
+  // from a sandboxed caller with codes of its own, and its start and resume have three refusals of their own
+  it('words ENFORCE_UNAVAILABLE: agent-terminal and SANDBOX_UNAVAILABLE: agent-terminal', () => {
+    expect(spawnErrorMessage('ENFORCE_UNAVAILABLE: agent-terminal')).toEqual({ key: 'session.spawn.enforce.agentTerminal' })
+    expect(spawnErrorMessage('SANDBOX_UNAVAILABLE: agent-terminal')).toEqual({ key: 'session.spawn.sandbox.agentTerminal' })
+    expect(spawnErrorMessage("Error: 'SANDBOX_UNAVAILABLE: agent-terminal'.")).toEqual({ key: 'session.spawn.sandbox.agentTerminal' })
+    expect(acpStartRefusalMessage({ status: 409, body: { error: 'ENFORCE_UNAVAILABLE: agent-terminal', code: 'ENFORCE_UNAVAILABLE' } })).toEqual({
+      key: 'session.spawn.enforce.agentTerminal'
+    })
+    expect(acpStartRefusalMessage({ status: 409, body: { error: 'SANDBOX_UNAVAILABLE: agent-terminal', code: 'SANDBOX_UNAVAILABLE' } })).toEqual({
+      key: 'session.spawn.sandbox.agentTerminal'
+    })
+    // The ACP agent's own words are unchanged
+    expect(spawnErrorMessage('SANDBOX_UNAVAILABLE: acp-agent')).toEqual({ key: 'session.spawn.sandbox.acpAgent' })
+  })
+
+  it('words UNSUPPORTED_AGENT, NO_CONVERSATION and BUSY with the agent’s name, and nothing else', () => {
+    expect(agentTerminalCodeMessage({ status: 400, body: { error: 'Copilot does not open in a terminal', code: 'UNSUPPORTED_AGENT' } }, 'Copilot')).toEqual({
+      key: 'agentTerminal.unsupportedAgent',
+      params: { agent: 'Copilot' }
+    })
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'NO_CONVERSATION' } }, 'OpenCode')).toEqual({ key: 'agentTerminal.noConversation', params: { agent: 'OpenCode' } })
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'BUSY' } }, 'OpenCode')).toEqual({ key: 'agentTerminal.busy' })
+    // The name the Host gave wins over the one the tab knows
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'NO_CONVERSATION', agent: 'Antigravity' } }, 'x')).toEqual({ key: 'agentTerminal.noConversation', params: { agent: 'Antigravity' } })
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'ENFORCE_UNAVAILABLE' } }, 'x')).toBeNull()
+    expect(agentTerminalCodeMessage({ status: 409, body: { error: 'x' } }, 'x')).toBeNull()
+    expect(agentTerminalCodeMessage({ status: 409, body: null }, 'x')).toBeNull()
   })
 
   it('응답하지 않는 폴더(CWD_UNREACHABLE)도 경로와 함께 말한다', () => {

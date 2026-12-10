@@ -1,0 +1,179 @@
+// The Host's agent terminal sessions (S5b Task 9) open as session tabs, never in the bottom panel. App.tsx cannot run
+// without a full React and Electron harness, so the flow is run here through the very functions App and the New Session
+// dialog call, with a fake `window.api`, and their wiring is pinned by the text, as the other App.*.test.ts files pin
+// theirs. The tab and its head draw with renderToStaticMarkup.
+import { afterEach, describe, it, expect, vi } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+import { t as translate } from '../../core/i18n'
+import { placeTab } from '../../core/panes/place'
+import { leaves } from '../../core/panes/tree'
+import { sessionTab } from '../../core/panes/tabId'
+
+vi.mock('./i18n/I18nProvider', () => ({
+  useI18n: () => ({ lang: 'en', t: (key: string) => key, tm: (m: { key: string }) => translate('en', m.key as never, (m as { params?: never }).params) })
+}))
+vi.mock('./components/TerminalBody', () => ({ TerminalBody: () => null }))
+
+const { localAcpCall } = await import('./lib/acpSessions')
+const { agentTabDraw, agentTerminalTabOf, agentTerminalTabOfHeld, openAgentTab, resumeAgentTerminal, startAgentTerminal } = await import('./lib/agentTerminals')
+const { WorkbenchTabs } = await import('./components/WorkbenchTabs')
+const { AgentTerminalHead } = await import('./components/AgentTerminalPane')
+
+const dir = path.dirname(fileURLToPath(import.meta.url))
+const app = readFileSync(path.join(dir, 'App.tsx'), 'utf8')
+const grid = readFileSync(path.join(dir, 'components/PaneGrid.tsx'), 'utf8')
+const dialog = readFileSync(path.join(dir, 'components/NewSessionDialog.tsx'), 'utf8')
+const pane = readFileSync(path.join(dir, 'components/AgentTerminalPane.tsx'), 'utf8')
+
+const AGT = 'agt_0123456789ab'
+const ROW = {
+  id: AGT,
+  kind: 'terminal' as const,
+  title: null,
+  cwd: 'D:/work/app',
+  alive: true,
+  state: 'unknown',
+  agent: { id: 'google-antigravity', instanceId: 'ext_0000000a', name: 'Antigravity (work)', adapter: 'pty' as const }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('New Session › Terminal › an agent', () => {
+  it('choosing an agent starts it through the Host and opens one tab', async () => {
+    const command = vi.fn(async () => ({ status: 200, body: ROW }))
+    vi.stubGlobal('window', { api: { orch: { command } } })
+    // The dialog's start, as TerminalAgentFields calls it: through the folder picked, which main allows
+    const r = await startAgentTerminal(localAcpCall('D:/work/app'), { agentId: 'ext_0000000a', cwd: 'D:/work/app', title: '', agentName: 'Antigravity (work)' })
+    expect(command.mock.calls).toEqual([['D:/work/app', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/work/app' }]])
+    if (!('tab' in r)) throw new Error('the start was refused')
+    // main may have taken the pty back first (agentTerminal:created, a tab in the background); the reply then opens the
+    // same tab: one tab, in one group
+    const created = agentTerminalTabOfHeld({ id: AGT, agentId: 'ext_0000000a', cwd: 'D:/work/app', title: null }, [{ id: 'ext_0000000a', name: 'Antigravity (work)', command: 'agy', args: ['acp'], preset: 'antigravity' }], 'D:/project')!
+    let tabs = openAgentTab([], created)
+    let tree = placeTab(null, sessionTab(AGT), { background: true }).root
+    tabs = openAgentTab(tabs, r.tab)
+    tree = placeTab(tree, sessionTab(AGT), { activePaneId: leaves(tree)[0].id }).root
+    expect(tabs).toHaveLength(1)
+    expect(tabs[0]).toMatchObject({ sessionId: AGT, termId: AGT, name: 'Antigravity (work)', route: 'D:/project' })
+    expect(leaves(tree).flatMap((l) => l.tabIds)).toEqual([sessionTab(AGT)])
+  })
+
+  it('is wired: the dialog starts through the Host and hands the tab to App, which places it as a session tab', () => {
+    expect(dialog).toContain("startAgentTerminal(localAcpCall(cwd), { agentId: choice.id, cwd, title, agentName: choice.name })")
+    expect(dialog).toContain("if ('tab' in r) return onOpen(r.tab)")
+    expect(dialog).toContain('terminalAgentChoices(')
+    // A picked agent takes the place of every field an account's session has (account, profile, roll, schedule)
+    expect(dialog).toMatch(/\) : terminalChoice && terminalChoices && onAgentTerminal \? \(\s*<TerminalAgentFields/)
+    // Offered in the Terminal kind only, below the accounts, and the ended ones listed to open again
+    expect(dialog).toContain("const terminalAgentsOffered = terminalAgentsOn && !agentOn && kind === 'terminal'")
+    expect(dialog).toContain('reopenableAgentRows(agentTerminalRowsOf(r.body))')
+    expect(app).toMatch(/onAgentTerminal=\{\(tab\) => \{[\s\S]*?openAgentTerminal\(tab, pending\)/)
+    expect(app).toContain('updateAgentTabs((prev) => openAgentTerminalTab(prev, next))')
+    expect(app).toContain('place(layoutRef.current, next.sessionId, splitDir, null, background)')
+  })
+
+  it('takes agent terminals back on mount and follows main’s two events, by id', () => {
+    expect(app).toContain('window.api.agentTerminal.list()')
+    expect(app).toContain("window.api.on('agentTerminal:created'")
+    expect(app).toContain("window.api.on('agentTerminal:state'")
+    // A state can come before its session's tab: it is kept by id, with the title an earlier push carried
+    expect(app).toContain('agentStatesRef.current.set(s.id, s.title === undefined && held?.title !== undefined ? { ...s, title: held.title } : s)')
+    // A tab open for the session mounts its terminal again on the new pty; one with none gets a tab in the background
+    expect(app).toContain('if (agentTabsRef.current.some((a) => a.sessionId === info.id)) void readAgentBody(info.id, true)')
+    expect(app).toContain('else void openHeldAgentTerminalRef.current(info.id, true)')
+  })
+
+  it('never ends an agent through terminal.close: a tab’s close stops it through sessions-stop, as a Claude tab’s close ends its session', () => {
+    const close = app.slice(app.indexOf('if (isAgentTerminalId(ref.id)) {'), app.indexOf('closeSession(ref.id)\n  }'))
+    expect(close).toContain('stopAgentTerminal(localAcpCall(agent.route), agent)')
+    expect(close).toContain('if (agent?.alive)')
+    expect(close).not.toContain('terminal.close')
+    expect(close).not.toContain('sessions.kill')
+    expect(pane).not.toContain('terminal.close')
+  })
+
+  it('records each open agent tab with the layout and brings back the ones the Host still lists', () => {
+    expect(app).toContain('agentTerminals: savedAgentTerminalTabs(agentTabs)')
+    // Saved again when what is recorded of them changes, not at each state push
+    expect(app).toContain('const savedAgentKey = JSON.stringify(savedAgentTerminalTabs(agentTabs))')
+    expect(app).toContain('browserTabs, pluginTabs, savedAgentKey])')
+    expect(app).toContain('const agents = restoredAgentTerminalTabs(saved, kept)')
+  })
+
+  it('tells main the agent tab on screen, so a notification for it is held back, and opens its tab from a notification', () => {
+    expect(app).toContain('window.api.notify.activeSession({ sessionId: activeRemoteKey ?? activeAgentId ?? usageSessionId ?? null })')
+    const activate = app.slice(app.indexOf("window.api.on('notify:activate'"), app.indexOf('// The looks the exit handler below has pending'))
+    expect(activate).toContain('if (isAgentTerminalId(sessionId) && !agentTabsRef.current.some((a) => a.sessionId === sessionId)) return void openHeldAgentTerminalRef.current(sessionId, false)')
+  })
+})
+
+describe('an agent terminal tab', () => {
+  const tab = (over: Record<string, unknown> = {}) => ({ ...agentTerminalTabOf(ROW, AGT, 'D:/work'), ...over })
+  const render = (t: ReturnType<typeof tab>): string => {
+    const draw = agentTabDraw(t)
+    return renderToStaticMarkup(
+      React.createElement(WorkbenchTabs, {
+        tabs: [{ tabId: t.key, kind: 'session', sessionId: t.sessionId, color: '#8a8f98', profileTooltip: null, rollTooltip: null, remote: true, ...draw }],
+        activeTabId: null,
+        focused: false,
+        onSelect: () => {},
+        onClose: () => {},
+        onNew: () => {},
+        onContextMenu: () => {},
+        onDragTabChange: () => {},
+        draggingTabId: null,
+        onDropTabInBar: () => {},
+        renamingTabId: null,
+        onRenameStart: () => {},
+        onRenameEnd: () => {},
+        activeSession: null
+      })
+    )
+  }
+
+  it('a working state shows the spinner and a permission prompt shows the needs-you mark', () => {
+    const working = render(tab({ state: 'working', title: 'Fix the login' }))
+    expect(working).toContain('class="tab-dot busy"')
+    expect(working).not.toContain('needs-you')
+    expect(working).toContain('<span class="tab-title">Antigravity (work)</span>')
+    expect(working).toContain('<span class="tab-hint">Fix the login</span>')
+    const asking = render(tab({ state: 'waiting', prompt: 'permission' }))
+    expect(asking).not.toContain('class="tab-dot busy"')
+    expect(asking).toMatch(/<span class="tab-dot needs-you" title="agentTerminal\.needs\.permission" role="img" aria-label="agentTerminal\.needs\.permission"><\/span>/)
+    expect(render(tab({ state: 'waiting', prompt: 'question' }))).toContain('title="agentTerminal.needs.question"')
+    // A turn's end, with no prompt, is no mark
+    expect(render(tab({ state: 'waiting', prompt: null }))).not.toContain('needs-you')
+  })
+
+  it('resume refused with NO_CONVERSATION shows its message', async () => {
+    vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => ({ status: 409, body: { error: 'reported no conversation', code: 'NO_CONVERSATION' } })) } } })
+    const ended = tab({ alive: false, state: 'unknown' })
+    const r = await resumeAgentTerminal(localAcpCall(ended.route), ended)
+    if (!('refusal' in r)) throw new Error('the resume was not refused')
+    const words = translate('en', r.refusal.key, r.refusal.params)
+    const html = renderToStaticMarkup(React.createElement(AgentTerminalHead, { tab: ended, resuming: false, error: words, onResume: () => {} }))
+    expect(html).toContain('Antigravity (work) reported no conversation for this session, so there is none to resume. Start a new session.')
+    expect(html).toContain('>agentTerminal.resume</button>')
+    // The pane words a refusal through the same function, and shows it in its head
+    expect(pane).toContain('const r = await resumeAgentTerminal(localAcpCall(tab.route), tab)')
+    expect(pane).toContain("if ('row' in r) onRow?.(r.row)")
+    expect(pane).toContain('else setError(tm(r.refusal))')
+  })
+
+  it('offers Resume only once the session ended', () => {
+    const html = renderToStaticMarkup(React.createElement(AgentTerminalHead, { tab: tab({ alive: true }), resuming: false, error: null, onResume: () => {} }))
+    expect(html).not.toContain('agentTerminal.resume')
+  })
+
+  it('draws its own terminal by the session id, mounted for the tab’s life once its replay was read', () => {
+    expect(pane).toMatch(/<TerminalBody\s+key=\{`\$\{tab\.termId\}:\$\{body\.gen\}`\}\s+id=\{tab\.termId\}\s+initialBuffer=\{body\.buffer\}/)
+    expect(grid).toContain('<AgentTerminalPane')
+    expect(grid).toContain('body={agentBodies[a.sessionId]}')
+  })
+})

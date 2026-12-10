@@ -5,13 +5,17 @@
 // starts or loads anything. Files and record folders are asked through the project guard (files.exists,
 // main/projectFileExists.ts), so a stored record naming a path elsewhere never makes the app look at it; an image
 // through files.resolveLink, which also lets the viewer serve it again and never stats a path on another machine. An ACP
-// agent session's tab (S5 fix round 1) while the Host still lists it, asked once per folder its calls go through.
+// agent session's tab (S5 fix round 1) while the Host still lists it, asked once per folder its calls go through; an
+// agent terminal session's (S5b Task 9) the same way, through the same list, ended or not (it is resumed from its tab).
 
 import { savedLeaves, type SavedLayout, type SavedTabs } from '../../../core/panes/savedLayout'
 import { parseKubeTab, parsePluginTab, parseTab, sessionTab } from '../../../core/panes/tabId'
 import { panelInfo, pluginRowsOf, type PluginRow } from '../../../core/plugins/pluginRows'
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
+import { isAgentTerminalId, TERMINAL_PRESETS } from '../../../core/agentTerminals/ids'
+import type { PresetKey } from '../../../core/settings/externalReviewers'
 import { acpRowsOf, localAcpCall, type AcpTabRef } from './acpSessions'
+import { agentTerminalRowsOf, type AgentTerminalPreset, type AgentTerminalTab } from './agentTerminals'
 
 /** How long the restore waits for one answer. A check still pending then (a spun-down disk, a network drive whose server
  *  is away) keeps its tab in place: the tab then shows what its read finds, instead of the whole window waiting. */
@@ -32,8 +36,20 @@ export async function checkSavedTabs(saved: SavedLayout | null): Promise<Set<str
   }
   /** The Host's plugin list, asked once for every plugin tab; null when it could not be read, which keeps them all. */
   let listed: Promise<PluginRow[] | null> | null = null
-  /** The Host's ACP sessions, asked once per folder the saved tabs' calls go through: their ids, empty when not listed. */
-  const acpLists = new Map<string, Promise<Set<string>>>()
+  /** The Host's agent sessions (`sessions-list --acp`: ACP chats and agent terminals), asked once per folder the saved
+   *  tabs' calls go through: their ids, empty when not listed. */
+  const agentLists = new Map<string, Promise<Set<string>>>()
+  const listedThrough = (route: string): Promise<Set<string>> => {
+    let ids = agentLists.get(route)
+    if (!ids) {
+      ids = localAcpCall(route)('sessions-list', { acp: true }).then(
+        (r) => new Set(r.status === 200 ? [...acpRowsOf(r.body), ...agentTerminalRowsOf(r.body)].map((row) => row.id) : []),
+        () => new Set<string>()
+      )
+      agentLists.set(route, ids)
+    }
+    return ids
+  }
   for (const tabId of savedLeaves(saved.tree).flatMap((l) => l.tabs)) {
     const ref = parseTab(tabId)
     if (ref?.kind === 'file') {
@@ -50,12 +66,14 @@ export async function checkSavedTabs(saved: SavedLayout | null): Promise<Set<str
       // A tab saved without its record is not brought back: nothing would say which folder to call it through
       const info = saved.tabs.acp?.[tabId]
       if (info) {
-        let ids = acpLists.get(info.route)
-        if (!ids) {
-          ids = localAcpCall(info.route)('sessions-list', { acp: true }).then((r) => new Set(r.status === 200 ? acpRowsOf(r.body).map((row) => row.id) : []))
-          acpLists.set(info.route, ids)
-        }
-        const listedIds = ids
+        const listedIds = listedThrough(info.route)
+        ask(tabId, () => listedIds.then((found) => found.has(ref.id)))
+      }
+    } else if (ref?.kind === 'session' && isAgentTerminalId(ref.id)) {
+      // The same: a tab saved without its record is not brought back
+      const info = saved.tabs.agentTerminals?.[tabId]
+      if (info) {
+        const listedIds = listedThrough(info.route)
         ask(tabId, () => listedIds.then((found) => found.has(ref.id)))
       }
     } else if (ref?.kind === 'plugin') {
@@ -84,8 +102,8 @@ export function keepSavedTab(saved: SavedLayout | null, checked: ReadonlySet<str
     const ref = parseTab(tabId)
     switch (ref?.kind) {
       case 'session':
-        // An ACP agent session's while the Host lists it (checkSavedTabs)
-        return liveSessions.has(ref.id) || (isAcpSessionId(ref.id) && checked.has(tabId))
+        // An ACP agent session's, and an agent terminal session's, while the Host lists it (checkSavedTabs)
+        return liveSessions.has(ref.id) || ((isAcpSessionId(ref.id) || isAgentTerminalId(ref.id)) && checked.has(tabId))
       case 'file':
       case 'media':
       case 'record':
@@ -118,4 +136,35 @@ export function restoredAcpTabs(saved: SavedLayout | null, kept: readonly string
 /** The open ACP agent session tabs as the layout records them. */
 export function savedAcpTabs(tabs: readonly AcpTabRef[]): NonNullable<SavedTabs['acp']> {
   return Object.fromEntries(tabs.map((a) => [sessionTab(a.id), { route: a.route, cwd: a.cwd, title: a.title ?? '', agentName: a.agentName ?? '' }]))
+}
+
+/** The agent terminal session tabs a restore brought back (`kept`, the restored tree's tab ids), each made again from its
+ *  saved record: taken as live until main's list and the Host's row say (App reads both once the restore is done). A
+ *  record whose preset opens no terminal is not one this app wrote, and is not brought back. */
+export function restoredAgentTerminalTabs(saved: SavedLayout | null, kept: readonly string[]): AgentTerminalTab[] {
+  const out: AgentTerminalTab[] = []
+  for (const tabId of kept) {
+    const ref = parseTab(tabId)
+    const info = saved?.tabs.agentTerminals?.[tabId]
+    if (ref?.kind !== 'session' || !isAgentTerminalId(ref.id) || !info || !TERMINAL_PRESETS.has(info.preset as PresetKey)) continue
+    out.push({
+      key: tabId,
+      sessionId: ref.id,
+      termId: ref.id,
+      name: info.name,
+      preset: info.preset as AgentTerminalPreset,
+      cwd: info.cwd,
+      title: info.title || null,
+      alive: true,
+      state: 'unknown',
+      prompt: null,
+      route: info.route
+    })
+  }
+  return out
+}
+
+/** The open agent terminal session tabs as the layout records them. */
+export function savedAgentTerminalTabs(tabs: readonly AgentTerminalTab[]): NonNullable<SavedTabs['agentTerminals']> {
+  return Object.fromEntries(tabs.map((a) => [a.key, { route: a.route, cwd: a.cwd, title: a.title ?? '', name: a.name, preset: a.preset }]))
 }

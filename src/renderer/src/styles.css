@@ -846,6 +846,9 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
    arc turning, so it reads clearly. The colour is set inline (a faint track plus full colour on
    top/right = a bright 180° arc). */
 .tab-dot.busy { width: 10px; height: 10px; box-sizing: border-box; border-width: 2px; border-style: solid; background: transparent; animation: cm-spin .6s linear infinite; }
+/* An agent terminal session waiting on the person for a permission or an answer (S5b Task 9): the warning colour in the
+   dot's place, a little larger with a soft ring, so it reads among the tabs; still, as the waiting it marks is. */
+.tab-dot.needs-you { width: 9px; height: 9px; background: var(--warn); box-shadow: 0 0 0 2px var(--warn-bg); }
 /* tab drag reordering */
 .tab { position: relative; }
 .tab.dragging { opacity: 0.4; }
@@ -1079,6 +1082,10 @@ label.field > span:first-child { display: block; font-size: 12px; color: var(--t
 }
 .kind-segmented .segmented.active { color: var(--text); border-color: var(--accent); background: var(--elevated); }
 .kind-segmented .segmented:disabled { opacity: 0.5; cursor: not-allowed; }
+/* New Session › Terminal's agents (S5b Task 9): one toggle per registration, wrapping onto more rows in a narrow dialog */
+.kind-segmented.terminal-agents { flex-wrap: wrap; }
+/* An agent terminal tab's head row (an ended session, a refused resume): its refusal in the danger colour */
+.agent-terminal-error { color: var(--danger); }
 /* The kind toggle's own hint and disabled-reason note. Scoped to its own class rather than written as
    `.field > .check-note`: that shape also matched spans this branch never touched (ResumeDialog's
    "로그인 상태 확인 중", RunConfigForm's four loading notes), restyling them as a side effect of adding

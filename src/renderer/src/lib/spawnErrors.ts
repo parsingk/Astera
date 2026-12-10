@@ -16,12 +16,15 @@ const CWD_UNREACHABLE = /CWD_UNREACHABLE:\s*(?:folder not reachable:\s*)?([\s\S]
 const IN_BACKGROUND = /CLAUDE_IN_BACKGROUND:\s*(busy|idle)/
 
 // Enforce's refusals (core/audit/enforce.ts, core/sessions/cliVersion.ts): `ENFORCE_UNAVAILABLE: <code>`, the version
-// codes with the CLI and its versions after them. `acp-agent` (S5): an external agent session, which has no OS isolation.
+// codes with the CLI and its versions after them. `acp-agent` (S5): an external agent session, which has no OS isolation;
+// `agent-terminal` (S5b): an Antigravity or OpenCode terminal session, which has none either.
 const ENFORCE =
-  /ENFORCE_UNAVAILABLE:\s*(no-interpreter|cli-too-old|cli-version-unknown|cli-missing|hook-missing|hooks-off|hook-write-failed|codex-daemon|acp-agent)(?:\s+(claude|codex))?(?:\s+(\S+)\s+(\S+))?/
-// A sandboxed caller's start of an external agent session (S5, host/acpSessions.ts): words of its own, ahead of the
-// sandbox's refusals (core/sandbox/unavailable.ts), whose codes are a CLI's.
+  /ENFORCE_UNAVAILABLE:\s*(no-interpreter|cli-too-old|cli-version-unknown|cli-missing|hook-missing|hooks-off|hook-write-failed|codex-daemon|acp-agent|agent-terminal)(?:\s+(claude|codex))?(?:\s+(\S+)\s+(\S+))?/
+// A sandboxed caller's start of an external agent session (S5, host/acpSessions.ts) or of an agent terminal session (S5b,
+// host/agentTerminals.ts): words of their own, ahead of the sandbox's refusals (core/sandbox/unavailable.ts), whose codes
+// are a CLI's.
 const SANDBOX_ACP = /SANDBOX_UNAVAILABLE:\s*acp-agent\b/
+const SANDBOX_AGENT_TERMINAL = /SANDBOX_UNAVAILABLE:\s*agent-terminal\b/
 const CLI_NAMES = { claude: 'Claude Code', codex: 'Codex' } as const
 
 function enforceMessage(m: RegExpExecArray): Message {
@@ -43,6 +46,8 @@ function enforceMessage(m: RegExpExecArray): Message {
       return { key: 'session.spawn.enforce.codexDaemon' }
     case 'acp-agent':
       return { key: 'session.spawn.enforce.acpAgent' }
+    case 'agent-terminal':
+      return { key: 'session.spawn.enforce.agentTerminal' }
     default:
       return { key: 'session.spawn.enforce.noInterpreter' }
   }
@@ -69,6 +74,7 @@ export function spawnErrorMessage(raw: string): Message {
   const enforce = ENFORCE.exec(raw)
   if (enforce) return enforceMessage(enforce)
   if (SANDBOX_ACP.test(raw)) return { key: 'session.spawn.sandbox.acpAgent' }
+  if (SANDBOX_AGENT_TERMINAL.test(raw)) return { key: 'session.spawn.sandbox.agentTerminal' }
   // The sandbox's refusals (sandbox design §6, E5), read where a roll's tab line reads them too
   const sandbox = sandboxRefusalMessage(raw)
   if (sandbox) return sandbox
@@ -98,4 +104,24 @@ export function acpStartRefusalMessage(r: { status: number; body: unknown }): Me
   if ((code === 'ENFORCE_UNAVAILABLE' || code === 'SANDBOX_UNAVAILABLE' || code === 'CWD_MISSING') && typeof b.error === 'string')
     return spawnErrorMessage(b.error)
   return null
+}
+
+/** What the Host's refusal of an agent terminal session's start, resume or stop says from a code of its own (S5b, host/
+ *  agentTerminals.ts): a registration that opens no terminal (`UNSUPPORTED_AGENT`, a start's 400 and a resume's 409), a
+ *  session whose agent reported no conversation to resume (`NO_CONVERSATION`), one starting or running (`BUSY`). `agent`
+ *  names the session's agent where the answer does not. Null for any other answer: the caller words it (Enforce, the
+ *  sandbox, the folder and a failed start through acpStartRefusalMessage). */
+export function agentTerminalCodeMessage(r: { status: number; body: unknown }, agent: string): Message | null {
+  const b = (r.body ?? {}) as { code?: unknown; agent?: unknown }
+  const name = typeof b.agent === 'string' && b.agent !== '' ? b.agent : agent
+  switch (b.code) {
+    case 'UNSUPPORTED_AGENT':
+      return { key: 'agentTerminal.unsupportedAgent', params: { agent: name } }
+    case 'NO_CONVERSATION':
+      return { key: 'agentTerminal.noConversation', params: { agent: name } }
+    case 'BUSY':
+      return { key: 'agentTerminal.busy' }
+    default:
+      return null
+  }
 }

@@ -111,6 +111,12 @@ export type WorkbenchTab =
       sandboxKind?: SandboxKind
       /** A session on a paired Runtime (Phase 9b): its title is the Runtime's, so it is not renamed here. */
       remote?: boolean
+      /** A second, quieter text after the label: an agent terminal session's title, its label being the agent's name
+       *  (S5b Task 9). Absent or null for none. */
+      hint?: string | null
+      /** The session waits on the person for a permission or an answer (an agent terminal session, S5b Task 9): a mark
+       *  in the dot's place, titled for what it waits on. Absent or null otherwise. */
+      needsYou?: 'permission' | 'question' | null
     }
   | {
       tabId: string
@@ -446,6 +452,14 @@ ${tab.profileTooltip}`
                 {tab.glyphSpins ? <span className="hiw-spin">{tab.glyph}</span> : tab.glyph}
               </span>
             )
+          ) : tab.needsYou && !tab.exited ? (
+            // Waiting on the person: the warning colour, in the dot's place, so it reads at a glance among the tabs
+            <span
+              className="tab-dot needs-you"
+              title={t(tab.needsYou === 'permission' ? 'agentTerminal.needs.permission' : 'agentTerminal.needs.question')}
+              role="img"
+              aria-label={t(tab.needsYou === 'permission' ? 'agentTerminal.needs.permission' : 'agentTerminal.needs.question')}
+            />
           ) : tab.busy && !tab.exited ? (
             // 작업 중: 계정 색의 회전하는 링. .tab-dot.busy는 background가 투명이고 테두리로 그려지므로
             // 색을 borderColor로 줘야 한다
@@ -499,6 +513,7 @@ ${tab.profileTooltip}`
           )}
           {tab.kind === 'app' && <span className="run-tag" title={t('workspace.tab.tag')}>{t('workspace.tab.tag')}</span>}
           {tab.kind === 'file' && tab.hint && <span className="tab-hint">{tab.hint}</span>}
+          {tab.kind === 'session' && tab.hint && <span className="tab-hint">{tab.hint}</span>}
           {tab.kind === 'kube' && <span className="tab-hint">{displayContextName(tab.context).short}</span>}
           {tab.kind === 'plugin' && <span className="tab-hint">{tab.pluginName}</span>}
           {tab.kind === 'git' && <span className="tab-hint">{tab.side}</span>}

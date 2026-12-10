@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Account, CliInstallStatus, CliStatus, HistoryEntry, HostDriverReport, HostHoldings, HostStatus, HostRuntimeInstallState, RollStateEvent, SchedStateEvent, ScheduleConfig, SessionInfo, SessionKind, SessionUsage, UpdateStatus, UpdateCampaignInfo, InstallOutcome } from '../../core/types'
+import type { Account, AgentTerminalHeld, AgentTerminalState, CliInstallStatus, CliStatus, HistoryEntry, HostDriverReport, HostHoldings, HostStatus, HostRuntimeInstallState, RollStateEvent, SchedStateEvent, ScheduleConfig, SessionInfo, SessionKind, SessionUsage, UpdateStatus, UpdateCampaignInfo, InstallOutcome } from '../../core/types'
 import type { UnattendedPermission } from '../../core/chat/types'
 import type { Lang, MessageKey } from '../../core/i18n'
 import { CATALOGS, LANGS } from '../../core/i18n'
@@ -175,6 +175,7 @@ import {
 } from '../../core/panes/tree'
 import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseTab, pluginTab, recordTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
 import { isAcpSessionId } from '../../core/acpSessions/ids'
+import { isAgentTerminalId } from '../../core/agentTerminals/ids'
 import { HOST_FEATURE_ACP_SESSIONS } from '../../core/host/protocol'
 import { movedOrder, orderedViews, panelCommands, panelIconOf, panelsForFile, pluginRowsOf, pluginThemesOf, railViews, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
 import { readPluginRail, type PluginRail } from '../../core/settings/pluginRail'
@@ -198,13 +199,24 @@ import {
   type AcpSessionRow,
   type AcpTabRef
 } from './lib/acpSessions'
+import {
+  agentTerminalRowsOf,
+  agentTerminalTabOfHeld,
+  // App's own openAgentTab is an agent's preview tab (a browser tab)
+  openAgentTab as openAgentTerminalTab,
+  stopAgentTerminal,
+  withAgentRow,
+  withAgentState,
+  type AgentTerminalRow,
+  type AgentTerminalTab
+} from './lib/agentTerminals'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
 import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
 import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '../../core/panes/savedLayout'
 import { applySaved, presetPanels, presetTree, withPreset, withoutPreset, type PresetId, type SavedPreset } from '../../core/panes/presets'
 import { clearLayout, readLayout, readSavedPresets, writeLayout, writeSavedPresets } from './lib/layoutStore'
 import { LayoutPresetsDialog } from './components/LayoutPresetsDialog'
-import { checkSavedTabs, keepSavedTab, restoredAcpTabs, savedAcpTabs } from './lib/restoreLayout'
+import { checkSavedTabs, keepSavedTab, restoredAcpTabs, restoredAgentTerminalTabs, savedAcpTabs, savedAgentTerminalTabs } from './lib/restoreLayout'
 import { mediaKindOf } from '../../core/files/media'
 import { openPath } from './lib/openPath'
 import { folderLinkAction, type FolderReveal } from './lib/folderLink'
@@ -666,6 +678,31 @@ export default function App(): React.JSX.Element {
   // the Host holds them, and nothing local runs, reads or restarts for them. A paired Runtime's stay remote sessions.
   const [acpTabs, setAcpTabs] = useState<AcpTabRef[]>([])
   const [acpStatus, setAcpStatus] = useState<Record<string, RemoteFacts['status']>>({})
+  // S5b Task 9: this computer's Host's agent terminal sessions (Antigravity, OpenCode) open in tabs, each
+  // `session:<agt_ id>`. Never in `sessions` either: the Host holds them, main holds their pty under the same id, and
+  // nothing local runs or restarts for them. Each change goes through updateAgentTabs, which moves the ref at once, so a
+  // listener or a promise that follows reads the tabs as they now are.
+  const [agentTabs, setAgentTabs] = useState<AgentTerminalTab[]>([])
+  const agentTabsRef = useRef(agentTabs)
+  agentTabsRef.current = agentTabs
+  const updateAgentTabs = (f: (prev: AgentTerminalTab[]) => AgentTerminalTab[]): void => {
+    const next = f(agentTabsRef.current)
+    if (next === agentTabsRef.current) return
+    agentTabsRef.current = next
+    setAgentTabs(next)
+  }
+  // Each one's terminal: the replay it starts from and which pty main holds for it (`gen`, one more for each pty main
+  // takes back for it: a resume, a reconnect), by session id. Absent until read, and its terminal is not mounted until
+  // then (lib/agentTerminals.ts, components/AgentTerminalPane.tsx).
+  const [agentBodies, setAgentBodies] = useState<Record<string, { buffer: string; gen: number }>>({})
+  // The last state main pushed for each agent terminal session, a tab open for it or not: a push can come before its tab
+  const agentStatesRef = useRef(new Map<string, AgentTerminalState>())
+  /** The open tabs after a state of one session: the same list when it changes none of them. */
+  const applyAgentState = (s: AgentTerminalState): void =>
+    updateAgentTabs((prev) => {
+      const next = prev.map((a) => withAgentState(a, s))
+      return next.every((a, i) => a === prev[i]) ? prev : next
+    })
   /** 이름을 고치고 있는 세션 탭. 더블클릭과 우클릭 메뉴가 같은 자리를 연다 */
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null)
   /** 이름 고치기가 끝났다. title 이 null 이면 취소다.
@@ -702,7 +739,9 @@ export default function App(): React.JSX.Element {
   const lastSessionIdRef = useRef<string | null>(null)
   // A remote tab is not a local session: the status bar and usage of the last local one stay as they were (Phase 9b).
   // Nor is an ACP agent session's tab (S5 Task 11): the Host holds it.
-  if (activeSessionId && !isRemoteSessionKey(activeSessionId) && !isAcpSessionId(activeSessionId)) lastSessionIdRef.current = activeSessionId
+  // Nor an agent terminal session's (S5b Task 9).
+  if (activeSessionId && !isRemoteSessionKey(activeSessionId) && !isAcpSessionId(activeSessionId) && !isAgentTerminalId(activeSessionId))
+    lastSessionIdRef.current = activeSessionId
   const [showNew, setShowNew] = useState(false)
   const [newSessionCwd, setNewSessionCwd] = useState<string | null>(null) // prefill for WorktreePanel's 'start session'
   // Two different questions, deliberately kept apart (the same split session/startBlocked.ts explains
@@ -1495,6 +1534,10 @@ export default function App(): React.JSX.Element {
           // The ACP agent session tabs the Host still lists (S5 fix round 1), each from its saved record
           const acp = restoredAcpTabs(saved, kept)
           if (acp.length > 0) setAcpTabs((prev) => [...prev, ...acp.filter((a) => !prev.some((x) => x.id === a.id))])
+          // The agent terminal session tabs the Host still lists (S5b Task 9), ended ones too: each from its saved record,
+          // live until main's list and the Host's row say otherwise (syncAgentTerminals, once the restore is done)
+          const agents = restoredAgentTerminalTabs(saved, kept)
+          if (agents.length > 0) updateAgentTabs((prev) => [...prev, ...agents.filter((a) => !prev.some((x) => x.sessionId === a.sessionId))])
           if (held.length > 0) setHeldTabs(new Set(held))
         }
         const named = new Set(root ? leaves(root).flatMap((l) => l.tabIds) : [])
@@ -1527,6 +1570,11 @@ export default function App(): React.JSX.Element {
         setLayout(withMirrors)
         setActivePaneId(paneId)
       })
+      // Then the agent terminal sessions main holds (taken back before this window listened) and what the Host says of
+      // the restored tabs' sessions, whatever the restore brought back
+      .then(() => {
+        if (restoreLive) void syncAgentTerminalsRef.current()
+      })
     const offAccounts = window.api.on('accounts:changed', (p) => setAccounts(p.accounts))
     const offGhosts = window.api.on('accounts:ghostsChanged', (p) => setGhostAccounts(p.accounts))
     // Clicking a desktop notification raises the window in main and lands here to activate that
@@ -1544,6 +1592,8 @@ export default function App(): React.JSX.Element {
       // there (S5 fix round 1)
       const acp = acpTabToOpen(sessionId, new Set(acpTabsRef.current.map((a) => a.id)), acpKnownRef.current)
       if (acp) return openAcpSessionRef.current(acp)
+      // An agent terminal session with no tab (S5b Task 9): main holds it, so it gets one, in front
+      if (isAgentTerminalId(sessionId) && !agentTabsRef.current.some((a) => a.sessionId === sessionId)) return void openHeldAgentTerminalRef.current(sessionId, false)
       selectWorkbenchTabRef.current?.(sessionTab(sessionId))
     })
     // The looks the exit handler below has pending, cleared with the listeners
@@ -2041,6 +2091,26 @@ export default function App(): React.JSX.Element {
       offCreated()
     }
   }, [])
+  // S5b Task 9: main took the pty of one of the Host's agent terminal sessions (a start, a resume, a reconnect's sweep).
+  // An open tab's terminal is mounted again on it, and the Host's replay that follows draws its screen; a session with no
+  // tab (started from the CLI, or before this window listened) gets one in the background, as a session the Host hands
+  // back does. Each state main pushes is kept by id, a tab open for it or not, and an open tab takes it.
+  useEffect(() => {
+    const offCreated = window.api.on('agentTerminal:created', (info) => {
+      if (agentTabsRef.current.some((a) => a.sessionId === info.id)) void readAgentBody(info.id, true)
+      else void openHeldAgentTerminalRef.current(info.id, true)
+    })
+    const offState = window.api.on('agentTerminal:state', (s) => {
+      // A push carries the agent's title only now and then: one without keeps the title an earlier one carried
+      const held = agentStatesRef.current.get(s.id)
+      agentStatesRef.current.set(s.id, s.title === undefined && held?.title !== undefined ? { ...s, title: held.title } : s)
+      applyAgentState(s)
+    })
+    return () => {
+      offCreated()
+      offState()
+    }
+  }, [])
 
   /** Places a new session. Which group it goes into is decided by placeTab, a pure function in core
    *  (covering four cases: a restart swap, a reserved split, an already-open session, and the active
@@ -2534,6 +2604,77 @@ export default function App(): React.JSX.Element {
   // For the notification listener, registered once
   const openAcpSessionRef = useRef(openAcpSession)
   openAcpSessionRef.current = openAcpSession
+
+  /** The replay an agent terminal session's terminal starts from, read from main (`agentTerminal.list`). `fresh`: main has
+   *  just taken a pty back for it (`agentTerminal:created`), so its terminal is mounted again on what main holds now and
+   *  the Host's replay that follows. Otherwise only a session with no terminal yet gets one, and only while main holds
+   *  its pty: an ended session's tab shows its head alone until a resume. */
+  const readAgentBody = async (id: string, fresh: boolean): Promise<void> => {
+    const held = await window.api.agentTerminal.list().catch((): AgentTerminalHeld[] => [])
+    const h = held.find((x) => x.id === id)
+    if (!fresh && !h) return
+    setAgentBodies((prev) =>
+      fresh ? { ...prev, [id]: { buffer: h?.buffer ?? '', gen: (prev[id]?.gen ?? -1) + 1 } } : prev[id] ? prev : { ...prev, [id]: { buffer: h?.buffer ?? '', gen: 0 } }
+    )
+  }
+  /** Opens one of this computer's Host's agent terminal sessions in a tab (S5b Task 9), or brings its open tab forward, as
+   *  a session's tab is placed: the split Ctrl+\ reserved, else the active group; `background` leaves the active tab
+   *  alone (one nobody asked for just now). The last state main pushed for it is its own, and an open tab keeps the
+   *  folder its calls go through. */
+  const openAgentTerminal = (tab: AgentTerminalTab, splitDir?: PaneDir | null, background?: boolean): void => {
+    const pushed = agentStatesRef.current.get(tab.sessionId)
+    const next = pushed ? withAgentState(tab, pushed) : tab
+    updateAgentTabs((prev) => openAgentTerminalTab(prev, next))
+    place(layoutRef.current, next.sessionId, splitDir, null, background)
+    void readAgentBody(next.sessionId, false)
+  }
+  /** A pty main holds, opened in a tab named from its registration, through the app's project (a folder main allows) or
+   *  else its own. Nothing when main does not hold it or its registration no longer opens a terminal: nothing names it. */
+  const openHeldAgentTerminal = async (id: string, background: boolean, held?: AgentTerminalHeld): Promise<void> => {
+    const open = agentTabsRef.current.find((a) => a.sessionId === id)
+    if (open) {
+      if (!background) selectWorkbenchTabRef.current?.(open.key)
+      return
+    }
+    const h = held ?? (await window.api.agentTerminal.list().catch((): AgentTerminalHeld[] => [])).find((x) => x.id === id)
+    if (!h) return
+    const regs = await window.api.settings.getReviewerSettings().then((r) => r.reviewers, () => [])
+    // Opened meanwhile (the dialog's reply, a notification): that tab stands
+    if (agentTabsRef.current.some((a) => a.sessionId === id)) return
+    const tab = agentTerminalTabOfHeld(h, regs, acpRouteRef.current ?? h.cwd)
+    if (!tab) return
+    if (h.state && !agentStatesRef.current.has(id)) agentStatesRef.current.set(id, h.state)
+    openAgentTerminal(tab, null, background)
+  }
+  const openHeldAgentTerminalRef = useRef(openHeldAgentTerminal)
+  openHeldAgentTerminalRef.current = openHeldAgentTerminal
+  /** A tab after its session's row: the Host's facts of it (a resume's answer, a list). */
+  const takeAgentRow = (row: AgentTerminalRow): void =>
+    updateAgentTabs((prev) => {
+      const next = prev.map((a) => withAgentRow(a, row))
+      return next.every((a, i) => a === prev[i]) ? prev : next
+    })
+  /** Once the restore is done: each agent terminal session main holds gets its tab (in the background, as a session the
+   *  Host hands back does) and its terminal, and each restored tab what the Host says of its session now, asked once per
+   *  folder the tabs' calls go through. */
+  const syncAgentTerminals = async (): Promise<void> => {
+    const held = await window.api.agentTerminal.list().catch((): AgentTerminalHeld[] => [])
+    for (const h of held) {
+      if (agentTabsRef.current.some((a) => a.sessionId === h.id)) {
+        if (h.state && !agentStatesRef.current.has(h.id)) agentStatesRef.current.set(h.id, h.state)
+        const s = agentStatesRef.current.get(h.id)
+        if (s) applyAgentState(s)
+        setAgentBodies((prev) => (prev[h.id] ? prev : { ...prev, [h.id]: { buffer: h.buffer, gen: 0 } }))
+      } else await openHeldAgentTerminal(h.id, true, h)
+    }
+    const routes = [...new Set(agentTabsRef.current.map((a) => a.route).filter((r) => r !== ''))]
+    for (const route of routes) {
+      const r = await localAcpCall(route)('sessions-list', { acp: true }).catch(() => null)
+      if (r?.status === 200) for (const row of agentTerminalRowsOf(r.body)) takeAgentRow(row)
+    }
+  }
+  const syncAgentTerminalsRef = useRef(syncAgentTerminals)
+  syncAgentTerminalsRef.current = syncAgentTerminals
   /** A session restarted from an ACP session's record opens beside it, on the Host that holds both: through the folder
    *  the first one's calls go through, or on its Runtime. */
   const openAcpRow = (row: AcpSessionRow, runtimeId: string | null, route: string): void => {
@@ -2664,6 +2805,21 @@ export default function App(): React.JSX.Element {
       setAcpTabs((prev) => prev.filter((a) => a.id !== ref.id))
       setAcpStatus(({ [ref.id]: _s, ...rest }) => rest)
       dropTabFromTree(tabId)
+      return
+    }
+    if (isAgentTerminalId(ref.id)) {
+      // An agent terminal session's tab closes as a Claude or Codex terminal's does: the session ends with it (S5b Task 9,
+      // the controller's ruling). Through the Host's stop, which ends the agent and its pty, never by closing the pty
+      // here; an ended one is only dropped. A refusal is said; the tab is gone either way.
+      const agent = agentTabsRef.current.find((a) => a.sessionId === ref.id)
+      updateAgentTabs((prev) => prev.filter((a) => a.sessionId !== ref.id))
+      setAgentBodies(({ [ref.id]: _b, ...rest }) => rest)
+      dropTabFromTree(tabId)
+      if (agent?.alive)
+        void stopAgentTerminal(localAcpCall(agent.route), agent).then(
+          (refusal) => refusal && toast.error(tm(refusal) ?? ''),
+          (err: unknown) => toast.error(callErrorText(err))
+        )
       return
     }
     closeSession(ref.id)
@@ -3176,9 +3332,12 @@ export default function App(): React.JSX.Element {
             .map((b) => [b.id, { url: b.url, title: b.title, projectRoot: b.projectRoot }])
         ),
         plugins: Object.fromEntries(pluginTabs.map((p) => [p.id, { title: p.title, pluginName: p.pluginName, projectRoot: p.projectRoot }])),
-        acp: savedAcpTabs(acpTabs)
+        acp: savedAcpTabs(acpTabs),
+        agentTerminals: savedAgentTerminalTabs(agentTabs)
       }
     )
+  // What the layout records of the agent tabs, apart from their state (which changes with every push and is not recorded)
+  const savedAgentKey = JSON.stringify(savedAgentTerminalTabs(agentTabs))
   // Written a moment after the last change, only once the restore has run (layoutRestoredRef) and only while layout
   // memory is on. Turning it on saves the screen as it is then.
   useEffect(() => {
@@ -3187,7 +3346,7 @@ export default function App(): React.JSX.Element {
       if (workspaceFeaturesRef.current?.layoutMemory === true) writeLayout(layoutRecordRef.current())
     }, 300)
     return () => clearTimeout(timer)
-  }, [workspaceFeatures?.layoutMemory, layout, activePaneId, sidebarOpen, explorerOpen, jobsOpen, hiwOpen, pluginSidebar, runPanelOpen, bottomTab, fileTabs, recordTabs, browserTabs, pluginTabs])
+  }, [workspaceFeatures?.layoutMemory, layout, activePaneId, sidebarOpen, explorerOpen, jobsOpen, hiwOpen, pluginSidebar, runPanelOpen, bottomTab, fileTabs, recordTabs, browserTabs, pluginTabs, savedAgentKey])
   // ...and at once when the window goes, so a change in the last 300 ms is not lost
   useEffect(() => {
     const flush = (): void => {
@@ -3406,7 +3565,9 @@ export default function App(): React.JSX.Element {
               ? // An ACP agent session's tab names its folder as a chat's does (S5 Task 11)
                 (sessions.find((s) => s.id === activeTab.id)?.cwd ??
                 // (the folder its calls go through, one main allows, never the session's own from its row)
-                (activeTab.kind === 'session' ? acpTabs.find((a) => a.id === activeTab.id)?.route : undefined))
+                (activeTab.kind === 'session' ? acpTabs.find((a) => a.id === activeTab.id)?.route : undefined) ??
+                // An agent terminal session's tab the same way (S5b Task 9)
+                (activeTab.kind === 'session' ? agentTabs.find((a) => a.sessionId === activeTab.id)?.route : undefined))
               : undefined) ?? null
 
   /** 탭이 하나도 없을 때의 현재 프로젝트. 마운트에서 한 번 복원하고, 그 뒤로는 활성 탭이 갱신한다.
@@ -5948,6 +6109,8 @@ export default function App(): React.JSX.Element {
   const usageSessionId = active?.id
   const activeRemote = activeSessionId ? remoteSessions.find((r) => r.key === activeSessionId) ?? null : null
   const activeRemoteKey = activeRemote?.key ?? null
+  // An agent terminal session's tab on screen (S5b Task 9): its notification is held back as a session's is
+  const activeAgentId = activeSessionId && isAgentTerminalId(activeSessionId) ? activeSessionId : null
   useEffect(() => {
     if (!usageSessionId) {
       setUsage(null)
@@ -5978,8 +6141,8 @@ export default function App(): React.JSX.Element {
   // place that can answer — panes and tabs are its structure (design doc §7). null covers a file tab
   // being focused, no pane having a session, and the panes being empty.
   useEffect(() => {
-    window.api.notify.activeSession({ sessionId: activeRemoteKey ?? usageSessionId ?? null })
-  }, [usageSessionId, activeRemoteKey])
+    window.api.notify.activeSession({ sessionId: activeRemoteKey ?? activeAgentId ?? usageSessionId ?? null })
+  }, [usageSessionId, activeRemoteKey, activeAgentId])
 
   // Only when neither CLI is present is there nothing to launch. With one of the two installed the app
   // opens as usual, and the new-session dialog blocks the accounts whose CLI is missing.
@@ -6609,6 +6772,9 @@ export default function App(): React.JSX.Element {
                 acpSessions={acpTabs}
                 acpStatus={acpStatus}
                 onOpenAcp={openAcpRow}
+                agentTerminals={agentTabs}
+                agentBodies={agentBodies}
+                onAgentRow={takeAgentRow}
                 renamingTabId={renamingTabId}
                 onRenameStart={setRenamingTabId}
                 onRenameEnd={endTabRename}
@@ -7045,6 +7211,14 @@ export default function App(): React.JSX.Element {
             setShowNew(false)
             setNewSessionCwd(null)
             openAcpSession(tab, pending)
+          }}
+          // S5b Task 9: New Session › Terminal's agents (Antigravity, OpenCode), opened as a session tab is
+          onAgentTerminal={(tab) => {
+            const pending = pendingSplitRef.current
+            pendingSplitRef.current = null
+            setShowNew(false)
+            setNewSessionCwd(null)
+            openAgentTerminal(tab, pending)
           }}
           onCancel={() => {
             // Cancels the split Ctrl+\ reserved — closing the dialog leaves no empty pane
@@ -7746,7 +7920,9 @@ export default function App(): React.JSX.Element {
             // An ACP agent session's tab (S5 Task 11), this computer's or a Runtime's: its end is the Host's sessions-stop
             const acpTab = tabRef?.kind === 'session' ? acpTabs.find((a) => a.id === tabRef.id) : undefined
             const remoteAcp = remote && isAcpSessionId(remote.sessionId) ? remote : undefined
-            const isSession = tabRef?.kind === 'session' && !remote && !acpTab
+            // An agent terminal session's tab (S5b Task 9): its title is the agent's, and its end the Host's sessions-stop
+            const agentTerm = tabRef?.kind === 'session' ? agentTabs.find((a) => a.sessionId === tabRef.id) : undefined
+            const isSession = tabRef?.kind === 'session' && !remote && !acpTab && !agentTerm
             // An agent's tab while its script runs: the one way to end it from the UI. Main aborts the
             // run and tells the CLI; nothing here waits for it.
             const agentTab = parseTab(tid)?.kind === 'browser' ? browserTabsRef.current.find((b) => b.id === tid && b.agentSessionId !== undefined) : undefined
@@ -7775,6 +7951,21 @@ export default function App(): React.JSX.Element {
                       danger: true,
                       disabled: !canEndAcp(acpTab.lifecycle),
                       onSelect: () => void endAcpSession(acpTab.id, localAcpCall(acpTab.route), acpTab.agentName)
+                    },
+                    'separator'
+                  ] as MenuItem[])
+                : []),
+              ...(agentTerm
+                ? ([
+                    {
+                      label: t('agentTerminal.end'),
+                      danger: true,
+                      disabled: !agentTerm.alive,
+                      onSelect: () =>
+                        void stopAgentTerminal(localAcpCall(agentTerm.route), agentTerm).then(
+                          (refusal) => refusal && toast.error(tm(refusal) ?? ''),
+                          (err: unknown) => toast.error(callErrorText(err))
+                        )
                     },
                     'separator'
                   ] as MenuItem[])

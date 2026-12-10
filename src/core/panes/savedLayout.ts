@@ -39,6 +39,11 @@ export type SavedTabs = {
    *  session's own folder, its title and its agent's name (`''` for none). It comes back while the Host still lists
    *  the session. Optional: absent in a record written before, and when no such tab is open. */
   acp?: Record<string, { route: string; cwd: string; title: string; agentName: string }>
+  /** An agent terminal session's tab (S5b Task 9): the folder its calls go through (`route`), the session's own folder,
+   *  its title (`''` for none), its agent's registration name and preset. It comes back while the Host still lists the
+   *  session, ended or not (an ended one is resumed from its tab). Optional: absent in a record written before, and when
+   *  no such tab is open. */
+  agentTerminals?: Record<string, { route: string; cwd: string; title: string; name: string; preset: string }>
 }
 
 export type SavedLayout = {
@@ -98,7 +103,8 @@ export function toSaved(root: PaneNode | null, activePaneId: string | null, pane
       records: pick(tabs.records),
       browsers: pick(tabs.browsers),
       plugins: pick(tabs.plugins),
-      ...(tabs.acp ? { acp: pick(tabs.acp) } : {})
+      ...(tabs.acp ? { acp: pick(tabs.acp) } : {}),
+      ...(tabs.agentTerminals ? { agentTerminals: pick(tabs.agentTerminals) } : {})
     }
   }
 }
@@ -167,7 +173,12 @@ function readTabs(v: unknown): SavedTabs | null {
   // Absent in a record written before ACP agent sessions, or with none open
   const acp = v.acp === undefined ? undefined : readMap(v.acp, ['route', 'cwd', 'title', 'agentName'] as const)
   if (acp === null) return null
-  return files && records && browsers && plugins ? { files, records, browsers, plugins, ...(acp ? { acp } : {}) } : null
+  // Absent in a record written before agent terminal sessions, or with none open
+  const agentTerminals = v.agentTerminals === undefined ? undefined : readMap(v.agentTerminals, ['route', 'cwd', 'title', 'name', 'preset'] as const)
+  if (agentTerminals === null) return null
+  return files && records && browsers && plugins
+    ? { files, records, browsers, plugins, ...(acp ? { acp } : {}), ...(agentTerminals ? { agentTerminals } : {}) }
+    : null
 }
 
 /** The stored record, or null for nothing, junk, or another version. Never throws. */

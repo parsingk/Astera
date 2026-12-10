@@ -1,0 +1,222 @@
+// The app's side of the Host's agent terminal sessions (S5b Task 9): an Antigravity or OpenCode TUI the Host runs in a pty
+// of its own, opened in a session tab as a Claude or Codex terminal is, never in the bottom panel. The Host holds the
+// session (`agt_<12 hex>`); main holds its pty under that same id (Task 8, ruling R6), so the tab types, sizes and reads
+// output by it (`terminal.*`, `terminal:data`), and hears its state from main (`agentTerminal:state`). Its start, resume
+// and stop are the Host's commands, sent through main's router as an ACP session's are (`localAcpCall`), checked against
+// the folder the tab was opened through. What a refusal says is the app's own words, from its code. Node-free.
+import { isAgentTerminalId, TERMINAL_PRESETS } from '../../../core/agentTerminals/ids'
+import { presetOf, type ExternalReviewer } from '../../../core/settings/externalReviewers'
+import { sessionTab } from '../../../core/panes/tabId'
+import type { Message } from '../../../core/i18n'
+import type { AgentTerminalInfo, AgentTerminalState } from '../../../core/types'
+import { acpRefusalMessage, type AcpCall } from './acpSessions'
+import { agentTerminalCodeMessage } from './spawnErrors'
+
+/** The presets that open as a terminal session (core/agentTerminals/ids.ts TERMINAL_PRESETS). */
+export type AgentTerminalPreset = 'antigravity' | 'opencode'
+/** The Host's word for where a session is (core/hooks/sessionState.ts SessionState, which the renderer cannot import). */
+export type SessionState = AgentTerminalState['state']
+export type AgentTerminalPrompt = AgentTerminalState['prompt']
+
+/** The catalog id a terminal agent's row carries (`agent.id`, core/agents/catalog.ts), as its preset. */
+const PRESET_OF_CATALOG: Readonly<Record<string, AgentTerminalPreset>> = { 'google-antigravity': 'antigravity', opencode: 'opencode' }
+const STATES: ReadonlySet<string> = new Set(['working', 'waiting', 'unknown'])
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const stateOf = (s: unknown): SessionState => (typeof s === 'string' && STATES.has(s) ? (s as SessionState) : 'unknown')
+
+/** A row of the Host's `sessions-list --acp` for an agent terminal session (command.ts HostSession, S5b: kind `terminal`,
+ *  no account, `agent.adapter` `pty`), as the app reads it. */
+export interface AgentTerminalRow {
+  id: string
+  kind: 'terminal'
+  title: string | null
+  cwd: string | null
+  alive: boolean
+  state: string
+  agent: { id: string; instanceId: string; name: string; adapter: 'pty' }
+}
+
+/** An agent terminal session's tab as the app holds it: its tab is `key` (`sessionTab(sessionId)`). `termId` is the
+ *  terminal its body types into, the session id itself (R6). `name` is the agent's registration name, the tab's label;
+ *  `title` the session's, its second text. `route` is the folder its calls go through (one main allows: the folder it was
+ *  started in, or the one its row was listed through), never taken from a row after the tab opened. */
+export interface AgentTerminalTab {
+  key: string
+  sessionId: string
+  termId: string
+  name: string
+  preset: AgentTerminalPreset
+  cwd: string
+  title: string | null
+  alive: boolean
+  state: SessionState
+  prompt: AgentTerminalPrompt
+  route: string
+}
+
+/** A registration New Session › Terminal offers to open as a terminal session. */
+export interface TerminalAgentChoice {
+  id: string
+  name: string
+  preset: AgentTerminalPreset
+}
+
+/** The registrations whose preset opens as a terminal (Antigravity, OpenCode), in their order; presetOf reads a preset
+ *  the way the Host does, so the app never offers one the Host refuses as UNSUPPORTED_AGENT. */
+export function terminalAgentChoices(regs: readonly ExternalReviewer[]): TerminalAgentChoice[] {
+  return regs.flatMap((r) => {
+    const preset = presetOf(r)
+    return preset !== null && TERMINAL_PRESETS.has(preset) ? [{ id: r.id, name: r.name, preset: preset as AgentTerminalPreset }] : []
+  })
+}
+
+/** The agent terminal sessions of a `sessions-list` answer, each narrowed; an ACP chat, any other session and anything
+ *  unreadable are left out (and acpRowsOf leaves these out in turn). */
+export function agentTerminalRowsOf(body: unknown): AgentTerminalRow[] {
+  if (!Array.isArray(body)) return []
+  return body.filter((r): r is AgentTerminalRow => {
+    if (!isRecord(r) || typeof r.id !== 'string' || !isAgentTerminalId(r.id) || r.kind !== 'terminal' || typeof r.alive !== 'boolean') return false
+    const a = r.agent
+    return isRecord(a) && a.adapter === 'pty' && typeof a.name === 'string' && typeof a.id === 'string' && PRESET_OF_CATALOG[a.id] !== undefined
+  })
+}
+
+/** The ended sessions the dialog offers to open again, where Resume starts them on their own conversation. */
+export function reopenableAgentRows(rows: readonly AgentTerminalRow[]): AgentTerminalRow[] {
+  return rows.filter((r) => !r.alive)
+}
+
+/** The tab for a row reached through `route` (by default the folder it was started in). Its prompt is not in a row:
+ *  main's pushes say it. */
+export function agentTerminalTabOf(row: AgentTerminalRow, termId: string, route: string = row.cwd ?? ''): AgentTerminalTab {
+  return {
+    key: sessionTab(row.id),
+    sessionId: row.id,
+    termId,
+    name: row.agent.name,
+    preset: PRESET_OF_CATALOG[row.agent.id] ?? 'antigravity',
+    cwd: row.cwd ?? route,
+    title: row.title,
+    alive: row.alive,
+    state: stateOf(row.state),
+    prompt: null,
+    route
+  }
+}
+
+/** The tab for a pty main holds (`agentTerminal:created`, `agentTerminal.list`), from its note and its registration: live,
+ *  its state not known until a push says. Null when the registration is gone or no longer opens a terminal: nothing
+ *  names what to show it as. */
+export function agentTerminalTabOfHeld(info: AgentTerminalInfo, regs: readonly ExternalReviewer[], route: string): AgentTerminalTab | null {
+  const reg = regs.find((r) => r.id === info.agentId)
+  const choice = reg ? terminalAgentChoices([reg])[0] : undefined
+  if (!choice) return null
+  return {
+    key: sessionTab(info.id),
+    sessionId: info.id,
+    termId: info.id,
+    name: choice.name,
+    preset: choice.preset,
+    cwd: info.cwd,
+    title: info.title,
+    alive: true,
+    state: 'unknown',
+    prompt: null,
+    route
+  }
+}
+
+const sameTab = (a: AgentTerminalTab, b: AgentTerminalTab): boolean =>
+  a.key === b.key &&
+  a.termId === b.termId &&
+  a.name === b.name &&
+  a.preset === b.preset &&
+  a.cwd === b.cwd &&
+  a.title === b.title &&
+  a.alive === b.alive &&
+  a.state === b.state &&
+  a.prompt === b.prompt &&
+  a.route === b.route
+
+/** A tab after main's push for its session: its state, its prompt and whether it lives. A push carries the agent's title
+ *  only now and then, so one without keeps the tab's. The tab itself when the push is another session's or changes
+ *  nothing (each push is the current state: two in a row can be the same). */
+export function withAgentState(tab: AgentTerminalTab, s: AgentTerminalState): AgentTerminalTab {
+  if (s.id !== tab.sessionId) return tab
+  const next = { ...tab, state: s.state, prompt: s.prompt, alive: s.alive, ...(s.title !== undefined ? { title: s.title } : {}) }
+  return sameTab(tab, next) ? tab : next
+}
+
+/** A tab after its row was read: the Host's facts of it, the folder its calls go through kept. */
+export function withAgentRow(tab: AgentTerminalTab, row: AgentTerminalRow): AgentTerminalTab {
+  if (row.id !== tab.sessionId) return tab
+  const next = agentTerminalTabOf(row, tab.termId, tab.route)
+  // A row says no prompt: the one a push said stays while the session still waits
+  const kept = { ...next, prompt: next.alive && next.state === 'waiting' ? tab.prompt : null }
+  return sameTab(tab, kept) ? tab : kept
+}
+
+/** The tabs with this one open: added once, or an open one taking its facts and keeping the folder its calls go through. */
+export function openAgentTab(prev: readonly AgentTerminalTab[], tab: AgentTerminalTab): AgentTerminalTab[] {
+  const open = prev.find((a) => a.sessionId === tab.sessionId)
+  if (!open) return [...prev, tab]
+  const next = { ...tab, route: open.route }
+  // Nothing new: the same list, so nothing draws again
+  return sameTab(open, next) ? (prev as AgentTerminalTab[]) : prev.map((a) => (a.sessionId === tab.sessionId ? next : a))
+}
+
+/** What the tab bar draws for an agent terminal: the agent's name as its label, the session's title as its second text, a
+ *  spinner while it works, a mark while it waits on a permission or a question, struck through once it ended. */
+export function agentTabDraw(tab: AgentTerminalTab): { title: string; hint: string | null; busy: boolean; exited: boolean; needsYou: AgentTerminalPrompt } {
+  return {
+    title: tab.name,
+    hint: tab.title || null,
+    busy: tab.alive && tab.state === 'working',
+    exited: !tab.alive,
+    needsYou: tab.alive && tab.state === 'waiting' ? tab.prompt : null
+  }
+}
+
+/** `sessions-create --agent <ext> --kind terminal` as New Session sends it: the folder, and a title only when given. No
+ *  prompt: a terminal agent starts without one (Task 7), and the person types the first in its screen. */
+export function createAgentTerminalArgs(f: { agentId: string; cwd: string; title: string }): Record<string, unknown> {
+  const title = f.title.trim()
+  return { agent: f.agentId, kind: 'terminal', cwd: f.cwd, ...(title ? { title } : {}) }
+}
+
+/** What a refusal of an agent terminal session's command says, in the app's words: its own codes (UNSUPPORTED_AGENT,
+ *  NO_CONVERSATION, BUSY), then an agent session's (Enforce, the sandbox, the folder, a failed start, the Host down, the
+ *  session gone). `agent` names the session's agent where the answer does not. */
+export function agentTerminalRefusalMessage(r: { status: number; body: unknown }, o: { agent?: string | null }): Message {
+  return agentTerminalCodeMessage(r, o.agent ?? '') ?? acpRefusalMessage(r, { agent: o.agent ?? null })
+}
+
+/** A start from New Session through the folder picked (`call`, one main allows): its tab, or the refusal in the app's
+ *  words. A call that failed before any Host answered throws, its own words. */
+export async function startAgentTerminal(
+  call: AcpCall,
+  f: { agentId: string; cwd: string; title: string; agentName: string }
+): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
+  const r = await call('sessions-create', createAgentTerminalArgs(f))
+  const [row] = r.status === 200 ? agentTerminalRowsOf([r.body]) : []
+  // Its calls go through the folder it was started in
+  if (row) return { tab: agentTerminalTabOf(row, row.id, f.cwd) }
+  return { refusal: agentTerminalRefusalMessage(r, { agent: f.agentName }) }
+}
+
+/** An ended session started again on its own conversation (`sessions-resume`): its row, or the refusal in the app's
+ *  words (NO_CONVERSATION when its agent never reported one). */
+export async function resumeAgentTerminal(call: AcpCall, tab: AgentTerminalTab): Promise<{ row: AgentTerminalRow } | { refusal: Message }> {
+  const r = await call('sessions-resume', { id: tab.sessionId })
+  const [row] = r.status === 200 ? agentTerminalRowsOf([r.body]) : []
+  if (row) return { row }
+  return { refusal: agentTerminalRefusalMessage(r, { agent: tab.name }) }
+}
+
+/** The session's end through the Host's stop (`sessions-stop`), never `terminal.close`: null once stopped, else the
+ *  refusal in the app's words. */
+export async function stopAgentTerminal(call: AcpCall, tab: AgentTerminalTab): Promise<Message | null> {
+  const r = await call('sessions-stop', { id: tab.sessionId })
+  return r.status === 200 ? null : agentTerminalRefusalMessage(r, { agent: tab.name })
+}

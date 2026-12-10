@@ -1302,6 +1302,7 @@ export const ko = {
   'session.spawn.enforce.codexDaemon': '이 Codex 는 --no-daemon 을 받지 않아 Enforce 로 시작하지 않았습니다. Codex 를 업데이트하거나 Policies 를 Observe 로 바꾸세요.',
   // S5 Task 11: an external agent session (ACP), refused under Enforce and from a sandboxed caller; a start that failed
   'session.spawn.enforce.acpAgent': 'Enforce 모드에는 OS 격리가 필요한데, 외부 에이전트 세션에는 그것이 없습니다.',
+  'session.spawn.enforce.agentTerminal': 'Enforce 모드에는 OS 격리가 필요한데, 에이전트 터미널 세션에는 그것이 없습니다.',
   'session.spawn.signIn': '{agent}에 로그인해야 합니다. 터미널에서 그 명령을 실행해 로그인한 뒤 다시 시도하세요.',
   'session.spawn.agentFailed': '{agent}을(를) 시작하지 못했습니다({code}).',
   // The sandbox's refusals (sandbox design §6, E5): `SANDBOX_UNAVAILABLE: <code>` (core/sandbox/unavailable.ts)
@@ -1326,6 +1327,7 @@ export const ko = {
   'session.spawn.sandbox.noSandbox': '여기서는 {cli}를 sandbox에서 시작할 수 없었습니다. sandbox 안의 세션이 시작하는 것은 sandbox에서 돌아야 해서 시작하지 않았습니다.',
   'session.spawn.sandbox.outsideSandbox': '{id}는 sandbox 밖에서 돌아갑니다. sandbox 안의 세션은 sandbox 밖으로 일을 넘길 수 없어서 아무것도 보내거나 시작하지 않았습니다.',
   'session.spawn.sandbox.acpAgent': '외부 에이전트에는 OS 격리가 없어서, sandbox 안의 세션은 외부 에이전트 세션을 시작할 수 없습니다.',
+  'session.spawn.sandbox.agentTerminal': '에이전트 터미널 세션에는 OS 격리가 없어서, sandbox 안의 세션은 그것을 시작하거나 이어서 할 수 없습니다.',
   'session.spawn.sandbox.settingsWriteFailed': 'sandbox 설정 파일을 쓰지 못해 시작할 수 없습니다. 프로필 폴더에 쓸 수 있는지 확인해 주세요.',
   // A roll refused for the sandbox (core/rolling/codexCoordinator.ts): the line in the tab, or the chat's notice
   'session.roll.sandbox.windowsSetup': '{account} 계정은 Windows sandbox가 설정되지 않아 넘어가지 못했습니다. 설정 › 에이전트 프로필에서 이 계정의 설정하기를 눌러 주세요.',
@@ -2217,6 +2219,10 @@ export const ko = {
   'session.new.agent.pick': '등록된 에이전트',
   'session.new.agent.reopen': '다시 열 수 있는 에이전트 세션',
   'session.new.agent.none': '등록된 외부 에이전트가 없습니다. 설정 › 에이전트에서 추가하세요.',
+  // S5b Task 9: New Session › Terminal's terminal agents (Antigravity, OpenCode), opened as a session tab
+  'session.new.terminalAgents': '에이전트',
+  'session.new.terminalAgents.chosen': '{agent}은(는) 자체 터미널에서 열리고 자체 로그인을 씁니다. 그래서 계정, 자동 재개, 스케줄러는 적용되지 않습니다.',
+  'session.new.terminalAgents.reopen': '이어서 할 수 있는 끝난 에이전트 세션',
   'session.new.folderNotSelected': '(선택 안 됨)',
   'session.new.pickFolder': '선택…',
   'session.new.useWorktree': 'worktree로 분리해서 시작',
@@ -3571,6 +3577,16 @@ export const ko = {
   'acp.session.failed': 'Host가 그 일을 하지 않았습니다({status}).',
   'acp.session.folderUnknown': 'Astera가 아직 모르는 폴더라서 그 폴더를 통해 에이전트 세션에 닿을 수 없습니다. 먼저 그 폴더에서 세션이나 프로젝트를 연 뒤 다시 시도하세요.',
   'acp.session.unreadable': '지금은 Host에서 이 세션을 읽지 못했습니다. 잠시 뒤 다시 읽습니다.',
+  // S5b Task 9: an agent terminal session's tab: its marks, its Resume and End, and the words a refusal is given from its code
+  'agentTerminal.needs.permission': '권한 허락을 기다리는 중',
+  'agentTerminal.needs.question': '답을 기다리는 중',
+  'agentTerminal.ended': '끝남',
+  'agentTerminal.resume': '이어서 하기',
+  'agentTerminal.resuming': '이어서 하는 중…',
+  'agentTerminal.end': '세션 끝내기',
+  'agentTerminal.noConversation': '{agent}이(가) 이 세션의 대화를 알려 주지 않아서 이어서 할 대화가 없습니다. 새 세션을 시작하세요.',
+  'agentTerminal.busy': '세션이 지금 시작하는 중이거나 실행 중이라서 그 일을 하지 않았습니다. 잠시 뒤 다시 시도하세요.',
+  'agentTerminal.unsupportedAgent': '{agent}은(는) 터미널 세션으로 열리지 않습니다. 터미널 세션으로 열리는 것은 Google Antigravity와 OpenCode뿐입니다.',
   'jobs.changes.show': '바뀐 파일 보기',
   'jobs.changes.hide': '바뀐 파일 접기',
   'jobs.changes.failed': '바뀐 파일을 읽지 못했습니다: {message}',

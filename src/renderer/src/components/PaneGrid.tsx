@@ -44,6 +44,8 @@ import { AcpConversationPane } from './conversation/AcpConversationPane'
 import type { RemoteFacts, RemoteSessionRef } from '../lib/remoteSessions'
 import { acpTabEnded, acpTabTitle, localAcpCall, remoteAcpCall, type AcpSessionRow, type AcpTabRef } from '../lib/acpSessions'
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
+import { agentTabDraw, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
+import { AgentTerminalPane } from './AgentTerminalPane'
 import { RECORD_GLYPH, RECORD_GLYPH_COLOR } from './UnderstandingIcons'
 import {
   WorkbenchTabs,
@@ -121,8 +123,18 @@ export function PaneGrid({
   runtimeName = (id) => id,
   acpSessions = [],
   acpStatus = {},
-  onOpenAcp
+  onOpenAcp,
+  agentTerminals = [],
+  agentBodies = {},
+  onAgentRow
 }: {
+  /** This computer's Host's agent terminal sessions open in tabs (S5b Task 9), each in the tab `tab.key`. */
+  agentTerminals?: AgentTerminalTab[]
+  /** Each one's replay and which pty main holds for it, by session id; absent until read, and nothing is mounted until
+   *  then. */
+  agentBodies?: Record<string, { buffer: string; gen: number }>
+  /** A session's row after a resume from its tab. */
+  onAgentRow?: (row: AgentTerminalRow) => void
   /** This computer's Host's ACP agent sessions open in tabs (S5 Task 11), each in the tab `sessionTab(ref.id)`. */
   acpSessions?: AcpTabRef[]
   /** An ACP session's status by id, from its facts; absent is unknown. */
@@ -285,6 +297,7 @@ export function PaneGrid({
   const profiles = useAgentProfilesNaming(sessions.flatMap((s) => (s.agentProfileId !== undefined ? [s.agentProfileId] : [])))
   const remoteOf = new Map(remoteSessions.map((r) => [r.key, r]))
   const acpOf = new Map(acpSessions.map((a) => [a.id, a]))
+  const agentOf = new Map(agentTerminals.map((a) => [a.sessionId, a]))
   const fileTabOf = new Map(fileTabs.map((f) => [f.id, f]))
   // Record tab id → that tab's record. Same shape as fileTabOf
   const recordTabOf = new Map(recordTabs.map((r) => [r.id, r]))
@@ -490,6 +503,43 @@ export function PaneGrid({
                   onOpen={(row) => onOpenAcp?.(row, null, a.route)}
                 />
               )}
+            </div>
+          </div>
+        )
+      })}
+      {/* This computer's Host's agent terminal sessions (S5b Task 9): a terminal's slot rule, mounted for the tab's whole
+          life (its xterm holds what the agent drew) once its replay was read. */}
+      {agentTerminals.map((a) => {
+        const pane = paneOfSession.get(a.sessionId)
+        const visible = pane != null && pane.activeTabId === a.key
+        const rect = pane ? rects.get(pane.id) : undefined
+        return (
+          <div
+            key={a.key}
+            className="terminal-slot"
+            style={
+              visible && rect
+                ? {
+                    display: 'flex',
+                    left: `${rect.x}%`,
+                    width: `${rect.w}%`,
+                    top: `calc(${rect.y}% + var(--pane-tabbar-h))`,
+                    height: `calc(${rect.h}% - var(--pane-tabbar-h))`
+                  }
+                : { display: 'none' }
+            }
+            onMouseDown={() => pane && onFocusPane(pane.id)}
+          >
+            <div className="session-slot-view" style={{ display: 'flex' }}>
+              <AgentTerminalPane
+                tab={a}
+                body={agentBodies[a.sessionId]}
+                active={visible && pane != null && pane.id === activePaneId}
+                onOpenUrl={onOpenUrl}
+                onOpenFile={onOpenPath}
+                onOpenFolder={onOpenFolder}
+                onRow={onAgentRow}
+              />
             </div>
           </div>
         )
@@ -821,6 +871,21 @@ export function PaneGrid({
             const ref = parseTab(tabId)
             if (ref?.kind === 'session') {
               const s = sessionOf.get(ref.id)
+              const g = s ? undefined : agentOf.get(ref.id)
+              if (g)
+                return {
+                  tabId,
+                  kind: 'session',
+                  sessionId: g.sessionId,
+                  // The agent's name, the session's title after it, its spinner, and a mark while it waits on the person
+                  ...agentTabDraw(g),
+                  color: REMOTE_TAB_COLOR,
+                  profileTooltip: null,
+                  sandboxKind: undefined,
+                  rollTooltip: null,
+                  // The Host's session: its title is the agent's, not renamed from a tab
+                  remote: true
+                }
               const a = s ? undefined : acpOf.get(ref.id)
               if (a)
                 return {
@@ -968,7 +1033,9 @@ export function PaneGrid({
             ? {
                 kind: acpOf.has(activeSessionRef.id)
                   ? ('chat' as const)
-                  : (remoteOf.get(activeSessionRef.id)?.kind ?? sessionKindOf(sessionOf.get(activeSessionRef.id) ?? {}))
+                  : agentOf.has(activeSessionRef.id)
+                    ? ('terminal' as const)
+                    : (remoteOf.get(activeSessionRef.id)?.kind ?? sessionKindOf(sessionOf.get(activeSessionRef.id) ?? {}))
               }
             : null
         return (

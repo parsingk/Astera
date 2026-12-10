@@ -1,0 +1,241 @@
+// The app's side of the Host's agent terminal sessions (S5b Task 9): which registrations open as a terminal, the tab a
+// row or a held pty opens in, what each push does to it, the start and resume through the Host, and the words a refusal
+// is given from its code.
+import { afterEach, describe, it, expect, vi } from 'vitest'
+import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
+import { acpRowsOf, localAcpCall } from './acpSessions'
+import {
+  agentTabDraw,
+  agentTerminalRefusalMessage,
+  agentTerminalRowsOf,
+  agentTerminalTabOf,
+  agentTerminalTabOfHeld,
+  createAgentTerminalArgs,
+  openAgentTab,
+  reopenableAgentRows,
+  resumeAgentTerminal,
+  startAgentTerminal,
+  stopAgentTerminal,
+  terminalAgentChoices,
+  withAgentRow,
+  withAgentState,
+  type AgentTerminalRow,
+  type AgentTerminalTab
+} from './agentTerminals'
+
+const AGT = 'agt_0123456789ab'
+const reg = (id: string, name: string, command: string, args: string[], preset?: ExternalReviewer['preset']): ExternalReviewer => ({
+  id,
+  name,
+  command,
+  args,
+  ...(preset ? { preset } : {})
+})
+const REGS: ExternalReviewer[] = [
+  reg('ext_0000000a', 'Antigravity (work)', 'agy', ['acp'], 'antigravity'),
+  reg('ext_0000000b', 'Copilot', 'copilot', ['--acp'], 'copilot'),
+  reg('ext_0000000c', 'OpenCode', 'opencode', ['acp']),
+  reg('ext_0000000d', 'Gemini', 'gemini', ['--acp'], 'gemini'),
+  reg('ext_0000000e', 'Mine', 'C:\\tools\\agent.exe', []),
+  // A preset kept whose command is another program: presetOf does not read it as that preset
+  reg('ext_0000000f', 'Not really', 'node', ['x.js'], 'opencode')
+]
+
+const row = (over: Partial<AgentTerminalRow> = {}): AgentTerminalRow => ({
+  id: AGT,
+  kind: 'terminal',
+  title: 'Fix the login',
+  cwd: 'D:/work/app',
+  alive: true,
+  state: 'working',
+  agent: { id: 'google-antigravity', instanceId: 'ext_0000000a', name: 'Antigravity (work)', adapter: 'pty' },
+  ...over
+})
+
+const tabOf = (over: Partial<AgentTerminalTab> = {}): AgentTerminalTab => ({ ...agentTerminalTabOf(row(), AGT, 'D:/work'), ...over })
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('terminalAgentChoices', () => {
+  it('terminalAgentChoices keeps antigravity and opencode registrations only', () => {
+    expect(terminalAgentChoices(REGS)).toEqual([
+      { id: 'ext_0000000a', name: 'Antigravity (work)', preset: 'antigravity' },
+      // Read from its command and args, as presetOf does for a registration saved before the key was kept
+      { id: 'ext_0000000c', name: 'OpenCode', preset: 'opencode' }
+    ])
+    expect(terminalAgentChoices([])).toEqual([])
+  })
+})
+
+describe('the rows of an agent terminal session', () => {
+  const body = [
+    row(),
+    row({ id: 'agt_00000000000b', alive: false, state: 'unknown', title: null, agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' } }),
+    // An ACP chat row, a Claude terminal and junk: none is an agent terminal
+    { id: 'acp_0123456789ab', kind: 'chat', title: null, cwd: 'D:/w', alive: true, state: 'waiting', agent: { id: 'x', instanceId: 'ext_0000000b', name: 'Copilot', adapter: 'acp' } },
+    { id: 'c1f0b9a2-0000-4000-8000-000000000000', kind: 'terminal', title: 'Claude', cwd: 'D:/w', alive: true, state: 'working', accountId: 'a1' },
+    { id: 'agt_0123', kind: 'terminal', alive: true, agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' } },
+    { id: 'agt_00000000000c', kind: 'terminal', title: null, cwd: null, alive: 'yes', state: 'working', agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' } },
+    { id: 'agt_00000000000d', kind: 'terminal', title: null, cwd: null, alive: true, state: 'working', agent: { id: 'custom.ext_0000000e', instanceId: 'ext_0000000e', name: 'Mine', adapter: 'pty' } },
+    null,
+    'agt_0123456789ab'
+  ]
+
+  it('keeps the agt_ terminal rows of a known preset, and the ACP list keeps ignoring them', () => {
+    expect(agentTerminalRowsOf(body).map((r) => r.id)).toEqual([AGT, 'agt_00000000000b'])
+    expect(agentTerminalRowsOf({ rows: body })).toEqual([])
+    // Carried from Task 7's review: acpRowsOf reads acp_ ids only, so an agent terminal never becomes an ACP tab
+    expect(acpRowsOf(body).map((r) => r.id)).toEqual(['acp_0123456789ab'])
+  })
+
+  it('offers to open again the ones that are not alive', () => {
+    expect(reopenableAgentRows(agentTerminalRowsOf(body)).map((r) => r.id)).toEqual(['agt_00000000000b'])
+  })
+})
+
+describe('agentTerminalTabOf', () => {
+  it('agentTerminalTabOf builds the tab from a row', () => {
+    expect(agentTerminalTabOf(row(), AGT)).toEqual({
+      key: `session:${AGT}`,
+      sessionId: AGT,
+      termId: AGT,
+      name: 'Antigravity (work)',
+      preset: 'antigravity',
+      cwd: 'D:/work/app',
+      title: 'Fix the login',
+      alive: true,
+      state: 'working',
+      prompt: null,
+      // Its calls go through the folder it was started in unless another is given
+      route: 'D:/work/app'
+    })
+    const ended = agentTerminalTabOf(row({ alive: false, state: 'zzz', cwd: null, agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' } }), AGT, 'D:/listed')
+    expect(ended).toMatchObject({ preset: 'opencode', alive: false, state: 'unknown', cwd: 'D:/listed', route: 'D:/listed' })
+  })
+
+  it('builds the tab of a pty main took back from its note and the registration', () => {
+    const info = { id: AGT, agentId: 'ext_0000000c', cwd: 'D:/work/app', title: null }
+    expect(agentTerminalTabOfHeld(info, REGS, 'D:/project')).toEqual({
+      key: `session:${AGT}`,
+      sessionId: AGT,
+      termId: AGT,
+      name: 'OpenCode',
+      preset: 'opencode',
+      cwd: 'D:/work/app',
+      title: null,
+      alive: true,
+      state: 'unknown',
+      prompt: null,
+      route: 'D:/project'
+    })
+    // A registration that is gone, or no longer a terminal agent, names nothing to open it as
+    expect(agentTerminalTabOfHeld({ ...info, agentId: 'ext_0000000b' }, REGS, 'D:/p')).toBeNull()
+    expect(agentTerminalTabOfHeld({ ...info, agentId: 'ext_99999999' }, REGS, 'D:/p')).toBeNull()
+  })
+})
+
+describe('what a push and a row do to a tab', () => {
+  it('takes the state, the prompt and the end of a push, and keeps a title the push does not carry', () => {
+    const t = tabOf()
+    expect(withAgentState(t, { id: AGT, state: 'waiting', prompt: 'permission', alive: true })).toMatchObject({ state: 'waiting', prompt: 'permission', alive: true, title: 'Fix the login' })
+    expect(withAgentState(t, { id: AGT, state: 'working', prompt: null, alive: true, title: 'Renamed' })).toMatchObject({ title: 'Renamed' })
+    expect(withAgentState(t, { id: AGT, state: 'unknown', prompt: null, alive: false })).toMatchObject({ alive: false, state: 'unknown', prompt: null })
+    // A push for another session, and one that changes nothing, return the tab itself
+    expect(withAgentState(t, { id: 'agt_00000000000b', state: 'unknown', prompt: null, alive: false })).toBe(t)
+    expect(withAgentState(t, { id: AGT, state: 'working', prompt: null, alive: true })).toBe(t)
+  })
+
+  it('takes a row’s facts and keeps the folder its calls go through', () => {
+    const t = tabOf()
+    const next = withAgentRow(t, row({ alive: false, state: 'unknown', title: null, cwd: 'D:/other' }))
+    expect(next).toMatchObject({ alive: false, state: 'unknown', title: null, cwd: 'D:/other', route: 'D:/work', prompt: null })
+  })
+
+  it('opens a tab once, an open one keeping its route', () => {
+    const t = tabOf()
+    const opened = openAgentTab([], t)
+    expect(opened).toEqual([t])
+    const again = openAgentTab(opened, { ...t, route: 'D:/elsewhere', state: 'waiting' })
+    expect(again).toHaveLength(1)
+    expect(again[0]).toMatchObject({ route: 'D:/work', state: 'waiting' })
+  })
+})
+
+describe('agentTabDraw', () => {
+  it('labels the tab with the agent’s name, the title as its second text, a spinner while working and a mark while a prompt waits', () => {
+    expect(agentTabDraw(tabOf())).toEqual({ title: 'Antigravity (work)', hint: 'Fix the login', busy: true, exited: false, needsYou: null })
+    expect(agentTabDraw(tabOf({ state: 'waiting', prompt: 'permission' }))).toMatchObject({ busy: false, needsYou: 'permission' })
+    expect(agentTabDraw(tabOf({ state: 'waiting', prompt: 'question', title: null }))).toMatchObject({ hint: null, needsYou: 'question' })
+    // A turn's end waits on nobody in particular: no mark
+    expect(agentTabDraw(tabOf({ state: 'waiting', prompt: null }))).toMatchObject({ busy: false, needsYou: null })
+    // Ended: struck through, nothing spins and nothing waits
+    expect(agentTabDraw(tabOf({ alive: false, state: 'working', prompt: 'permission' }))).toMatchObject({ busy: false, exited: true, needsYou: null })
+  })
+})
+
+describe('the Host’s commands of an agent terminal', () => {
+  const stubHost = (reply: (cmd: string, args: Record<string, unknown>) => { status: number; body: unknown }) => {
+    const command = vi.fn(async (_route: string, cmd: string, args: Record<string, unknown>) => reply(cmd, args))
+    vi.stubGlobal('window', { api: { orch: { command } } })
+    return command
+  }
+
+  it('starts with the agent, kind terminal, the folder and a title only when given', async () => {
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '  ' })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w' })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: ' Fix ' })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', title: 'Fix' })
+    const command = stubHost(() => ({ status: 200, body: row({ state: 'unknown' }) }))
+    const r = await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'Antigravity (work)' })
+    expect(command.mock.calls).toEqual([['D:/w', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w' }]])
+    expect(r).toEqual({ tab: { ...agentTerminalTabOf(row({ state: 'unknown' }), AGT, 'D:/w') } })
+  })
+
+  it('words a refused start from its code, never the Host’s sentence', async () => {
+    stubHost(() => ({ status: 400, body: { error: 'Copilot does not open in a terminal: only …', code: 'UNSUPPORTED_AGENT' } }))
+    expect(await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000b', cwd: 'D:/w', title: '', agentName: 'Copilot' })).toEqual({
+      refusal: { key: 'agentTerminal.unsupportedAgent', params: { agent: 'Copilot' } }
+    })
+    stubHost(() => ({ status: 409, body: { error: 'ENFORCE_UNAVAILABLE: agent-terminal', code: 'ENFORCE_UNAVAILABLE' } }))
+    expect(await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'A' })).toEqual({
+      refusal: { key: 'session.spawn.enforce.agentTerminal' }
+    })
+  })
+
+  it('resume refused with NO_CONVERSATION says so with the agent’s name', async () => {
+    const command = stubHost(() => ({ status: 409, body: { error: 'Antigravity reported no conversation for session …', code: 'NO_CONVERSATION' } }))
+    const r = await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }))
+    expect(command.mock.calls).toEqual([['D:/work', 'sessions-resume', { id: AGT }]])
+    expect(r).toEqual({ refusal: { key: 'agentTerminal.noConversation', params: { agent: 'Antigravity (work)' } } })
+  })
+
+  it('a resume that worked hands back the session’s row', async () => {
+    stubHost(() => ({ status: 200, body: row({ state: 'unknown' }) }))
+    expect(await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }))).toEqual({ row: row({ state: 'unknown' }) })
+  })
+
+  it('stops through sessions-stop, and says a refusal in the app’s words', async () => {
+    const command = stubHost(() => ({ status: 200, body: { stopped: true, via: 'killed' } }))
+    expect(await stopAgentTerminal(localAcpCall('D:/work'), tabOf())).toBeNull()
+    expect(command.mock.calls).toEqual([['D:/work', 'sessions-stop', { id: AGT }]])
+    stubHost(() => ({ status: 409, body: { error: 'session is being resumed', code: 'BUSY' } }))
+    expect(await stopAgentTerminal(localAcpCall('D:/work'), tabOf())).toEqual({ key: 'agentTerminal.busy' })
+  })
+})
+
+describe('agentTerminalRefusalMessage', () => {
+  const r = (status: number, body: unknown) => ({ status, body })
+  it('words the agent terminal codes, and the rest as an agent session’s refusal', () => {
+    expect(agentTerminalRefusalMessage(r(409, { code: 'NO_CONVERSATION' }), { agent: 'OpenCode' })).toEqual({ key: 'agentTerminal.noConversation', params: { agent: 'OpenCode' } })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'BUSY' }), { agent: 'OpenCode' })).toEqual({ key: 'agentTerminal.busy' })
+    expect(agentTerminalRefusalMessage(r(400, { code: 'UNSUPPORTED_AGENT' }), { agent: 'Copilot' })).toEqual({ key: 'agentTerminal.unsupportedAgent', params: { agent: 'Copilot' } })
+    // A resume refused UNSUPPORTED_AGENT (its registration changed) answers 409 with the same code
+    expect(agentTerminalRefusalMessage(r(409, { code: 'UNSUPPORTED_AGENT' }), { agent: 'X' })).toEqual({ key: 'agentTerminal.unsupportedAgent', params: { agent: 'X' } })
+    expect(agentTerminalRefusalMessage(r(409, { error: 'SANDBOX_UNAVAILABLE: agent-terminal', code: 'SANDBOX_UNAVAILABLE' }), {})).toEqual({ key: 'session.spawn.sandbox.agentTerminal' })
+    expect(agentTerminalRefusalMessage(r(424, { code: 'COMMAND_REFUSED', agent: 'OpenCode' }), {})).toEqual({ key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'COMMAND_REFUSED' } })
+    expect(agentTerminalRefusalMessage(r(424, { code: 'PROVIDER_CRASH', agent: 'OpenCode' }), {})).toEqual({ key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'PROVIDER_CRASH' } })
+    expect(agentTerminalRefusalMessage(r(404, { error: 'no session' }), {})).toEqual({ key: 'acp.session.notFound' })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'HOST_NOT_RUNNING' }), {})).toEqual({ key: 'acp.session.hostDown' })
+    expect(agentTerminalRefusalMessage(r(500, {}), {})).toEqual({ key: 'acp.session.failed', params: { status: 500 } })
+  })
+})

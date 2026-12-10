@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import type { SavedLayout } from '../../../core/panes/savedLayout'
 import { gitDiffTab, kubeTab } from '../../../core/panes/tabId'
-import { CHECK_WAIT_MS, checkSavedTabs, keepSavedTab, restoredAcpTabs, savedAcpTabs } from './restoreLayout'
+import { CHECK_WAIT_MS, checkSavedTabs, keepSavedTab, restoredAcpTabs, restoredAgentTerminalTabs, savedAcpTabs, savedAgentTerminalTabs } from './restoreLayout'
 
 const kube = kubeTab({ context: 'c', namespace: 'ns', resource: 'pods', kind: 'Pod', name: 'web' })
 
@@ -176,6 +176,80 @@ describe('ACP agent session tabs in a saved layout', () => {
       [`session:${C}`]: info('D:/q', { cwd: 'D:/elsewhere', title: 'Fix' }),
       [`session:${A}`]: { route: 'D:/p', cwd: 'D:/p', title: '', agentName: '' }
     })
+  })
+})
+
+// S5b Task 9: an agent terminal session's tab comes back while the Host still lists the session, alive or ended (it can
+// be resumed from its tab), asked through the same one list per folder as the ACP tabs; a tab saved without its record
+// does not
+describe('agent terminal tabs in a saved layout', () => {
+  const A = 'agt_0123456789ab'
+  const B = 'agt_00000000000b'
+  const C = 'agt_00000000000c'
+  const ACP = 'acp_0123456789ab'
+  const info = (route: string, over: Record<string, string> = {}) => ({ route, cwd: route, title: '', name: 'OpenCode', preset: 'opencode', ...over })
+  const withAgents = (tabs: string[]): SavedLayout => {
+    const s = layout(tabs)
+    return {
+      ...s,
+      tabs: {
+        ...s.tabs,
+        acp: { [`session:${ACP}`]: { route: 'D:/p', cwd: 'D:/p', title: '', agentName: 'Copilot' } },
+        agentTerminals: { [`session:${A}`]: info('D:/p'), [`session:${B}`]: info('D:/p', { name: 'Antigravity (work)', preset: 'antigravity', title: 'Fix' }) }
+      }
+    }
+  }
+  const stubHost = (lists: Record<string, Array<{ id: string; alive: boolean }>>) => {
+    const agent = { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' }
+    const command = vi.fn(async (route: string) =>
+      route in lists
+        ? {
+            status: 200,
+            body: lists[route].map((r) => (r.id.startsWith('acp_') ? { id: r.id, kind: 'chat', alive: r.alive } : { id: r.id, kind: 'terminal', title: null, cwd: route, alive: r.alive, state: 'unknown', agent }))
+          }
+        : { status: 409, body: { code: 'HOST_NOT_RUNNING' } }
+    )
+    vi.stubGlobal('window', { api: { files: { exists: vi.fn(), resolveLink: vi.fn() }, orch: { command } } })
+    return command
+  }
+
+  it('keeps the tabs whose session the Host lists, ended ones too, with one list per folder shared with the ACP tabs', async () => {
+    const command = stubHost({ 'D:/p': [{ id: A, alive: false }, { id: ACP, alive: true }] })
+    const checked = await checkSavedTabs(withAgents([`session:${A}`, `session:${B}`, `session:${C}`, `session:${ACP}`]))
+    expect([...checked].sort()).toEqual([`session:${A}`, `session:${ACP}`].sort())
+    expect(command.mock.calls).toEqual([['D:/p', 'sessions-list', { acp: true }]])
+    const keep = keepSavedTab(withAgents([]), checked, new Set())
+    expect([`session:${A}`, `session:${ACP}`].every(keep)).toBe(true)
+    expect([`session:${B}`, `session:${C}`].some(keep)).toBe(false)
+  })
+
+  it('makes each kept tab again from its record, and records the open tabs the same way', () => {
+    const tabs = restoredAgentTerminalTabs(withAgents([]), [`session:${B}`, 'session:s1', `session:${C}`, `session:${ACP}`])
+    expect(tabs).toEqual([
+      {
+        key: `session:${B}`,
+        sessionId: B,
+        termId: B,
+        name: 'Antigravity (work)',
+        preset: 'antigravity',
+        cwd: 'D:/p',
+        title: 'Fix',
+        alive: true,
+        state: 'unknown',
+        prompt: null,
+        route: 'D:/p'
+      }
+    ])
+    expect(savedAgentTerminalTabs([...tabs, { ...tabs[0], key: `session:${A}`, sessionId: A, termId: A, title: null, alive: false }])).toEqual({
+      [`session:${B}`]: info('D:/p', { name: 'Antigravity (work)', preset: 'antigravity', title: 'Fix' }),
+      [`session:${A}`]: info('D:/p', { name: 'Antigravity (work)', preset: 'antigravity' })
+    })
+  })
+
+  it('does not bring back a record whose preset is not one that opens a terminal', () => {
+    const s = withAgents([])
+    const bad = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { preset: 'copilot' }) } } }
+    expect(restoredAgentTerminalTabs(bad, [`session:${A}`])).toEqual([])
   })
 })
 
