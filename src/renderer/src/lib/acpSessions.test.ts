@@ -7,6 +7,7 @@ import { t } from '../../../core/i18n'
 import {
   acpFactsProblem,
   acpRefusalMessage,
+  acpTabEnded,
   acpRowsOf,
   acpTabOf,
   acpTabTitle,
@@ -233,6 +234,17 @@ describe('acpFactsProblem', () => {
   })
 })
 
+describe('acpTabEnded', () => {
+  // App check D3: a session is drawn as ended (its tab struck through) only once it is: closed or failed. One starting,
+  // disconnected or unknown has no live agent (`alive` false) but is not over; with no lifecycle known yet, `alive` says
+  it('strikes a tab through only for a closed or failed session', () => {
+    const all = Object.keys(LIFECYCLE_EDGES) as AcpLifecycle[]
+    for (const l of all) for (const alive of [true, false]) expect(acpTabEnded(l, alive), `${l} ${alive}`).toBe(l === 'closed' || l === 'failed')
+    expect(acpTabEnded(null, true)).toBe(false)
+    expect(acpTabEnded(undefined, false)).toBe(true)
+  })
+})
+
 describe('acpRefusalMessage', () => {
   // Task 8/9: a refusal's `error` and a card's `detail` are the CLI's English; the app words the code and the reason
   it('words every code itself and never shows the Host’s sentence', () => {
@@ -268,6 +280,26 @@ describe('acpRefusalMessage', () => {
     ]
     for (const [reply, expected] of cases)
       expect(acpRefusalMessage(reply, { agent: 'Gemini CLI', lifecycle: 'running' }), JSON.stringify(reply.body)).toEqual(expected)
+  })
+
+  // App check D1: an agent whose initialize timed out is a start failure the Host answered (a 424 naming the agent and
+  // its own code), not a route that went unanswered; a route's own timeout names no agent and stays the Host's sentence
+  it('says an agent’s own timeout at start as its start failure, and only a route’s as the Host not answering', () => {
+    for (const code of ['TIMEOUT', 'HOST_LOST', 'CANCELED'])
+      expect(acpRefusalMessage({ status: 424, body: { code, agent: 'Fake Slow', error: 'initialize did not answer within 120000 ms' } }, { agent: 'Fake Slow' })).toEqual({
+        key: 'session.spawn.agentFailed',
+        params: { agent: 'Fake Slow', code }
+      })
+    expect(acpRefusalMessage({ status: 504, body: { code: 'TIMEOUT', error: 'x; it may still have done it' } }, { agent: 'Fake Slow' })).toEqual({
+      key: 'acp.session.hostLost'
+    })
+    // The app's own words, in every language
+    for (const lang of ['en', 'ko', 'ja', 'es'] as const) {
+      const m = acpRefusalMessage({ status: 424, body: { code: 'TIMEOUT', agent: 'Fake Slow', error: 'x' } })
+      expect(t(lang, m.key, m.params as never)).toContain('Fake Slow')
+      expect(t(lang, m.key, m.params as never)).toContain('TIMEOUT')
+    }
+    expect(t('en', 'session.spawn.agentFailed', { agent: 'Fake Slow', code: 'TIMEOUT' })).toBe('Fake Slow could not start (TIMEOUT).')
   })
 
   it('says a busy session’s state only when it is known', () => {

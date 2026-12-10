@@ -165,6 +165,14 @@ export function acpTabOf(row: AcpSessionRow, route: string): AcpTabRef {
   }
 }
 
+/** Whether a session's tab is drawn as ended (struck through): only once it is, closed or failed (app check D3). One
+ *  starting, disconnected or in an unknown state has no live agent but is not over. With no lifecycle known yet (a
+ *  Runtime's older row), whether its agent is alive says. */
+export function acpTabEnded(lifecycle: AcpLifecycle | null | undefined, alive: boolean): boolean {
+  if (lifecycle === null || lifecycle === undefined) return !alive
+  return lifecycle === 'closed' || lifecycle === 'failed'
+}
+
 export const sameAcpTab = (a: AcpTabRef, b: AcpTabRef): boolean =>
   a.id === b.id && a.route === b.route && a.cwd === b.cwd && a.title === b.title && a.agentName === b.agentName && a.alive === b.alive && a.lifecycle === b.lifecycle
 
@@ -181,10 +189,16 @@ export function acpTabTitle(r: Pick<AcpTabRef, 'id' | 'title' | 'agentName'>): s
 export function acpRefusalMessage(r: { status: number; body: unknown }, o: { agent?: string | null; lifecycle?: AcpLifecycle | null } = {}): Message {
   const b = (isRecord(r.body) ? r.body : {}) as { code?: unknown; reason?: unknown; field?: unknown; agent?: unknown }
   const agent = typeof b.agent === 'string' && b.agent !== '' ? b.agent : (o.agent ?? '')
+  // A start the Host answered as the agent's own failure (a 424 naming it) is that, whatever its code: an agent whose
+  // initialize timed out is not a route that went unanswered (app check D1)
+  if (r.status === 424) {
+    const start = acpStartRefusalMessage(r)
+    if (start) return start
+  }
   switch (b.code) {
     case 'HOST_NOT_RUNNING':
       return { key: 'acp.session.hostDown' }
-    // The Host had it and did not answer, or is leaving: whether it was done is not known
+    // The route had it and the Host did not answer, or is leaving: whether it was done is not known
     case 'TIMEOUT':
     case 'HOST_LOST':
     case 'CANCELED':

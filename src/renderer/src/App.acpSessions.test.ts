@@ -12,6 +12,11 @@ const dir = path.dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(path.join(dir, 'App.tsx'), 'utf8')
 const card = readFileSync(path.join(dir, 'components/conversation/ChatRequestCard.tsx'), 'utf8')
 const grid = readFileSync(path.join(dir, 'components/PaneGrid.tsx'), 'utf8')
+const css = readFileSync(path.join(dir, 'styles.css'), 'utf8')
+const ruleOf = (selector: string): string => {
+  const at = css.indexOf(`\n${selector} {`)
+  return at < 0 ? '' : css.slice(at, css.indexOf('}', at))
+}
 
 describe('App.tsx and the Host’s ACP agent sessions', () => {
   it('watches every ACP session while the Host holds them, a tab open or not, through each tab’s folder and the project', () => {
@@ -51,5 +56,25 @@ describe('App.tsx and the Host’s ACP agent sessions', () => {
   it('words a card’s refused answer as such', () => {
     expect(card).toContain('toast.error(tm(answerFailedMessage(err)) ?? "")')
     expect(card).not.toContain('chat.notice.error')
+  })
+})
+
+// The app check (task 11): an ACP tab struck through while it starts (D3), and a head row that spilled out of a narrow
+// pane over the next one (D2)
+describe('an ACP session’s tab and head row', () => {
+  it('strikes a tab through only once its session ended, a Runtime’s ACP tab too', () => {
+    expect(grid).toContain('exited: acpTabEnded(a.lifecycle, a.alive)')
+    expect(grid).toContain('exited: isAcpSessionId(r.sessionId) ? acpTabEnded(r.lifecycle, r.alive) : !r.alive')
+    expect(grid).not.toContain('exited: !a.alive')
+  })
+
+  it('keeps the head row inside its pane at a narrow width, as the other pane bars do', () => {
+    const head = ruleOf('.remote-chat-head')
+    expect(head).toContain('flex-wrap: wrap')
+    expect(head).toContain('min-width: 0')
+    expect(ruleOf('.remote-chat-button')).toContain('max-width: 100%')
+    // Its name, label, model and notes shrink and break inside the row rather than push it wider
+    expect(ruleOf('.remote-chat-head > *')).toContain('min-width: 0')
+    expect(ruleOf('.remote-chat-head > *')).toContain('overflow-wrap: anywhere')
   })
 })

@@ -42,7 +42,7 @@ import { RemoteTerminalView } from './RemoteTerminalView'
 import { RemoteConversationPane } from './conversation/RemoteConversationPane'
 import { AcpConversationPane } from './conversation/AcpConversationPane'
 import type { RemoteFacts, RemoteSessionRef } from '../lib/remoteSessions'
-import { acpTabTitle, localAcpCall, remoteAcpCall, type AcpSessionRow, type AcpTabRef } from '../lib/acpSessions'
+import { acpTabEnded, acpTabTitle, localAcpCall, remoteAcpCall, type AcpSessionRow, type AcpTabRef } from '../lib/acpSessions'
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
 import { RECORD_GLYPH, RECORD_GLYPH_COLOR } from './UnderstandingIcons'
 import {
@@ -830,7 +830,8 @@ export function PaneGrid({
                   title: acpTabTitle(a),
                   color: REMOTE_TAB_COLOR,
                   busy: acpStatus[a.id] === 'working',
-                  exited: !a.alive,
+                  // Struck through only once ended: a starting session has no live agent yet
+                  exited: acpTabEnded(a.lifecycle, a.alive),
                   profileTooltip: null,
                   sandboxKind: undefined,
                   rollTooltip: null,
@@ -846,7 +847,7 @@ export function PaneGrid({
                   title: `${r.title ?? r.sessionId} · ${runtimeName(r.runtimeId)}`,
                   color: REMOTE_TAB_COLOR,
                   busy: remoteStatus[r.key] === 'working',
-                  exited: !r.alive,
+                  exited: isAcpSessionId(r.sessionId) ? acpTabEnded(r.lifecycle, r.alive) : !r.alive,
                   profileTooltip: null,
                   // The marker a local tab draws, from what the session's Runtime says of it (its row, refOf)
                   sandboxKind: r.sandboxed === true ? r.sandboxKind : undefined,
