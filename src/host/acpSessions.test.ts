@@ -12,12 +12,12 @@ vi.mock('../core/acpSessions/journal', async (importOriginal) => {
 })
 
 import { readJournal } from '../core/acpSessions/journal'
-import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
+import { GROUP_KILL_GRACE_MS, nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import type { ProcFactory, ProcLike, ProcSpawnOptions } from '../core/sessions/proc'
 import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
 import { readAcpRegistry, writeAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
 import type { AcpLifecycle } from '../core/acpSessions/lifecycle'
-import type { ProviderEventEnvelope } from '../core/acpSessions/envelope'
+import { TOOL_TEXT_MAX, type ProviderEventEnvelope } from '../core/acpSessions/envelope'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import { profilePaths } from '../core/profile/paths'
 import { fakeAgent, recorded, type FakeScenario } from '../core/acp/__fixtures__/fakeAcpV1.js'
@@ -149,6 +149,62 @@ const kinds = (id: string): string[] => journal(id).map((e) => e.kind)
 const ofKind = <T = Record<string, unknown>>(id: string, kind: string): T[] => journal(id).filter((e) => e.kind === kind).map((e) => e.payload as T)
 const states = (id: string): string[] => ofKind<{ from: string; to: string }>(id, 'session.state').map((p) => `${p.from}>${p.to}`)
 const onDisk = async (id: string): Promise<AcpSessionRecord | undefined> => (await readAcpRegistry(profileDir)).find((r) => r.id === id)
+
+type AgentLine = { id?: number; method?: string; params?: Record<string, unknown> }
+type AgentEnd = { exitCode: number; stderrTail?: string }
+interface Script {
+  pid?: number
+  /** Sees every line sent to the agent first: true when it answered (or chose not to), 'throw' to fail the write. */
+  on?(msg: AgentLine, say: (o: object) => void, exit: (e: AgentEnd) => void): boolean | 'throw' | undefined
+  /** How long the process takes to end once killed. */
+  killMs?: number
+}
+/** An agent in this process: by default it answers initialize, session/new and every prompt (end_turn). */
+function scriptedAgent(sc: Script = {}) {
+  const procs: Array<{ killed: boolean; exitedAt: number | null }> = []
+  const factory: ProcFactory = () => {
+    let onLine: (l: string) => void = () => {}
+    let onExit: (e: AgentEnd) => void = () => {}
+    const state = { killed: false, exitedAt: null as number | null }
+    procs.push(state)
+    const exit = (e: AgentEnd): void => {
+      if (state.exitedAt !== null) return
+      state.exitedAt = Date.now()
+      onExit(e)
+    }
+    const say = (o: object): void => {
+      if (state.exitedAt === null) onLine(JSON.stringify({ jsonrpc: '2.0', ...o }))
+    }
+    return {
+      pid: sc.pid ?? 0,
+      onLine: (cb) => {
+        onLine = cb
+      },
+      onExit: (cb) => {
+        onExit = cb
+      },
+      write: (line) => {
+        const msg = JSON.parse(line) as AgentLine
+        const how = sc.on?.(msg, say, exit)
+        if (how === 'throw') throw new Error('the pipe to the agent is closed')
+        if (how === true) return
+        setImmediate(() => {
+          if (msg.method === 'initialize') say({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: 'scripted', version: '0.1.0' } } })
+          else if (msg.method === 'session/new') say({ id: msg.id, result: { sessionId: 's1' } })
+          else if (msg.method === 'session/prompt') say({ id: msg.id, result: { stopReason: 'end_turn' } })
+          else if (msg.method !== undefined && msg.id !== undefined) say({ id: msg.id, result: {} })
+        })
+      },
+      kill: () => {
+        if (state.killed) return
+        state.killed = true
+        setTimeout(() => exit({ exitCode: 1 }), sc.killMs ?? 0)
+      }
+    }
+  }
+  const reg: ExternalReviewer = { id: AGENT_ID, name: 'Scripted', command: process.execPath, args: [] }
+  return { factory, procs, reg }
+}
 
 describe('createAcpSessionManager', () => {
   it('creates a session: acp_ id, chat row with agent and lifecycle ready, started and ready journaled', async () => {
@@ -675,5 +731,195 @@ describe('createAcpSessionManager', () => {
     expect(k.indexOf('session.started')).toBeLessThan(k.indexOf('message.delta'))
     // The live options, as the connection holds them, not the journal's redacted copy
     expect(m.record(id)!.configOptions.map((o) => [o.id, o.currentValue])).toEqual([['model', 'b']])
+  })
+  describe('fix round 1', () => {
+    it('a send while a stop is in flight is refused, and the stop ends closed', async () => {
+      // The cancel inside the stop makes the session ready; a send in that moment must not start a turn
+      const { reg, rec } = registered({ sessionCapabilities: { close: true }, turns: [[{ update: text('busy') }, { waitCancel: true }], [{ stop: 'end_turn' }]] })
+      const { m } = managerOf([reg])
+      const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await m.send(id, 'long task')
+      await until(() => promptsOf(rec()).length === 1)
+      const during: Array<Promise<unknown>> = []
+      m.subscribe((sid, sig) => {
+        if (sid === id && sig.type === 'status' && sig.status === 'idle') during.push(m.send(id, 'sneaked in').then((r) => r, (e: unknown) => e))
+      })
+
+      expect(await m.stop(id)).toEqual({ via: 'session/close' })
+      expect(during).toHaveLength(1)
+      const refused = (await during[0]) as Error & { code?: string }
+      expect(refused).toBeInstanceOf(Error)
+      expect(refused.code).toBe('BUSY')
+      expect(promptsOf(rec())).toEqual(['long task'])
+      expect(m.record(id)!.lifecycle).toBe('closed')
+    })
+
+    it('a create the Host disposes under spawns nothing and writes nothing', async () => {
+      const a = scriptedAgent()
+      let asked = false
+      let release: () => void = () => {}
+      const gate = new Promise<void>((r) => (release = r))
+      const { m, spawns } = managerOf([a.reg], {
+        spawn: a.factory,
+        agents: async () => {
+          asked = true
+          await gate
+          return [a.reg]
+        }
+      })
+      const creating = m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false }).then(
+        () => null,
+        (e: unknown) => e as Error & { code?: string }
+      )
+      await until(() => asked)
+      await m.dispose()
+      release()
+
+      const e = await creating
+      expect(e).toBeInstanceOf(Error)
+      expect(e!.code).toBe('CANCELED')
+      expect(spawns).toHaveLength(0)
+      expect(m.rows()).toEqual([])
+      expect(fs.existsSync(profilePaths(profileDir).acpSessions)).toBe(false)
+    })
+
+    it('dispose ends a start in flight and waits for its process to exit', async () => {
+      // The agent never answers initialize and takes a moment to end once killed
+      const a = scriptedAgent({ pid: 4242, killMs: 300, on: (msg) => (msg.method === 'initialize' ? true : undefined) })
+      const { m, spawns } = managerOf([a.reg], { spawn: a.factory })
+      const creating = m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false }).then(
+        () => null,
+        (e: unknown) => e
+      )
+      await until(() => spawns.length === 1)
+      await m.dispose()
+      expect(a.procs[0].killed).toBe(true)
+      expect(a.procs[0].exitedAt).not.toBeNull()
+      expect(await creating).toBeInstanceOf(Error)
+    })
+
+    it('a session reads as ended only once its last lines are written', async () => {
+      const seen = new Map<string, string[]>()
+      const watch = (m: AcpSessionManager): void => {
+        m.subscribe((sid, sig) => {
+          if (sig.type === 'ended' && !seen.has(sid)) seen.set(sid, kinds(sid))
+        })
+      }
+      // An exit mid-turn
+      const exits = registered({ turns: [[{ update: text('half way') }, { sleepMs: 100 }, { exit: 3 }]] })
+      const one = managerOf([exits.reg])
+      watch(one.m)
+      const a = await one.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await one.m.send(a.id, 'go')
+      await until(() => seen.has(a.id))
+      expect(seen.get(a.id)).toEqual(expect.arrayContaining(['transport.disconnected', 'turn.finished']))
+
+      // A protocol violation
+      const breaks = registered({ turns: [[{ update: text('about to break') }, { oversizeChars: JSONRPC_LINE_MAX_CHARS + 10 }, { sleepMs: 60_000 }]] })
+      const two = managerOf([breaks.reg])
+      watch(two.m)
+      const b = await two.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await two.m.send(b.id, 'go')
+      await until(() => seen.has(b.id))
+      expect(seen.get(b.id)).toEqual(expect.arrayContaining(['error', 'turn.finished']))
+
+      // A start that fails
+      const signIn = registered({ turns: [], newSession: { error: { code: -32000, message: 'Authentication required' } } })
+      const three = managerOf([signIn.reg])
+      watch(three.m)
+      await errorOf(three.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false }))
+      const [failed] = three.m.rows()
+      expect(seen.get(failed.id)).toEqual(expect.arrayContaining(['error']))
+    })
+
+    it('the binding keeps the agent’s name and version redacted and capped', async () => {
+      const { reg } = registered({ turns: [], agentInfo: { name: 'fake apiKey: sk-abc123', version: '9'.repeat(400) } })
+      const { m } = managerOf([reg])
+      const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      const b = m.record(id)!.binding
+      expect(b.agentName).toContain('fake')
+      expect(b.agentName).not.toContain('sk-abc123')
+      expect(b.agentVersion!.length).toBeLessThanOrEqual(100)
+      expect(fs.readFileSync(path.join(profilePaths(profileDir).acpSessions, 'registry.json'), 'utf8')).not.toContain('sk-abc123')
+    })
+
+    it('a prompt that fails on a live connection ends the turn with an error and leaves the session ready', async () => {
+      let prompts = 0
+      const a = scriptedAgent({ on: (msg) => (msg.method === 'session/prompt' && ++prompts === 1 ? 'throw' : undefined) })
+      const { m } = managerOf([a.reg], { spawn: a.factory })
+      const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      expect(await m.send(id, 'first')).toEqual({ sent: true })
+      await until(() => ofKind(id, 'turn.finished').length === 1)
+      await until(() => m.record(id)!.lifecycle !== 'running', 3_000).catch(() => undefined)
+      expect(m.record(id)!.lifecycle).toBe('ready')
+      expect(m.turnOf(id)).toMatchObject({ alive: true, status: 'idle' })
+      expect(m.turnOf(id)!.error).toContain('pipe to the agent is closed')
+      expect(ofKind<{ stopReason: string }>(id, 'turn.finished')[0].stopReason).toBe('error')
+      expect(ofKind<{ code: string }>(id, 'error').map((p) => p.code)).toEqual(['PROTOCOL_ERROR'])
+      // The next turn runs
+      await m.send(id, 'second')
+      await until(() => ofKind(id, 'turn.finished').length === 2 && m.record(id)!.lifecycle === 'ready')
+    })
+
+    it('an agent that ends only after the kill grace is still seen to exit', async () => {
+      // As a POSIX agent that ignores SIGTERM ends at the SIGKILL, GROUP_KILL_GRACE_MS after the kill
+      const a = scriptedAgent({ killMs: GROUP_KILL_GRACE_MS + 500, on: (msg) => (msg.method === 'session/prompt' ? true : undefined) })
+      const { m } = managerOf([a.reg], { spawn: a.factory, timeouts: { cancelMs: 300 } })
+      const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await m.send(id, 'hang')
+      expect(await m.cancel(id)).toEqual({ outcome: 'unconfirmed' })
+      expect(m.record(id)).toMatchObject({ lifecycle: 'unknown', exitObserved: true })
+    })
+
+    it('start leaves the sessions this manager runs as they are', async () => {
+      const a = scriptedAgent()
+      const { m } = managerOf([a.reg], { spawn: a.factory })
+      const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await m.start()
+      expect(m.record(id)!.lifecycle).toBe('ready')
+      expect((await onDisk(id))?.lifecycle).toBe('ready')
+      expect(ofKind<{ reason: string }>(id, 'session.state').filter((p) => p.reason === 'host-restart')).toEqual([])
+      await m.send(id, 'still here')
+      await until(() => ofKind(id, 'turn.finished').length === 1)
+    })
+
+    it('a crash keeps the end of what the agent said, redacted', async () => {
+      const said = `${'noise '.repeat(1_500)}apiKey: sk-abc123 THE REAL CAUSE`
+      // At start: the error the create rejects with and the journal keeps
+      const early = scriptedAgent({
+        pid: 4242,
+        on: (msg, _say, exit) => {
+          if (msg.method !== 'initialize') return undefined
+          setImmediate(() => exit({ exitCode: 1, stderrTail: said }))
+          return true
+        }
+      })
+      const one = managerOf([early.reg], { spawn: early.factory })
+      const e = await errorOf(one.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false }))
+      expect(e.code).toBe('PROVIDER_CRASH')
+      expect(e.message).toContain('THE REAL CAUSE')
+      expect(e.message).toContain('exited with code 1')
+      expect(e.message).not.toContain('sk-abc123')
+      expect(e.message.length).toBeLessThanOrEqual(TOOL_TEXT_MAX)
+      const [row] = one.m.rows()
+      expect(ofKind<{ message: string }>(row.id, 'error')[0].message).toContain('THE REAL CAUSE')
+
+      // Mid-turn: the log line of the agent's last words
+      const late = scriptedAgent({
+        pid: 4243,
+        on: (msg, _say, exit) => {
+          if (msg.method !== 'session/prompt') return undefined
+          setImmediate(() => exit({ exitCode: 2, stderrTail: said }))
+          return true
+        }
+      })
+      const two = managerOf([late.reg], { spawn: late.factory })
+      const { id } = await two.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await two.m.send(id, 'go')
+      await until(() => two.m.record(id)!.lifecycle === 'disconnected')
+      const words = two.logs.find((l) => l.includes('last words'))
+      expect(words).toContain('THE REAL CAUSE')
+      expect(words).not.toContain('sk-abc123')
+    })
   })
 })

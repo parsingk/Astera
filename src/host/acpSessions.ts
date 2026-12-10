@@ -129,6 +129,13 @@ const OPTIONS_MAX = 20
 const ROW_SOURCES: SessionSources = { status: 'chat', prompt: 'chat', usage: 'none', conversation: 'chat' }
 /** The lifecycles with no agent process behind them: a signal says the session ended there. */
 const NO_PROCESS: ReadonlySet<AcpLifecycle> = new Set(['disconnected', 'unknown', 'failed', 'closed'])
+/** How long an ended agent is waited for: the POSIX group kill's SIGTERM-to-SIGKILL grace, then time for the exit to be
+ *  reported, so an agent that ignores SIGTERM is still seen to end. */
+const EXIT_WAIT_MS = GROUP_KILL_GRACE_MS + 2_000
+/** How long a lifecycle change waits for the journal to write what came before it. */
+const FLUSH_WAIT_MS = 2_000
+/** An agent's last words kept in a log line: their end, where a crash says why. */
+const LAST_WORDS_MAX = 500
 
 type EndReport = Parameters<NonNullable<AcpConnectionOptions['onEnd']>>[0]
 type CancelOutcome = { outcome: 'confirmed' | 'unconfirmed' | 'not-running' }
@@ -177,6 +184,8 @@ interface Live {
   stopAsked: boolean
   /** The last turn's end, until it is written and the session is ready again (a turn's lines are flushed first). */
   settling: Promise<void> | null
+  /** The agent's end (an exit, a violation), until its lines are written and the lifecycle says so. */
+  ending: Promise<void> | null
   canceling: Promise<CancelOutcome> | null
   stopping: Promise<StopOutcome> | null
   /** A registry write of this record queued and not begun: the next change rides on it. */
@@ -210,16 +219,48 @@ function shownHandshake(h: HandshakeFacts): HandshakeFacts {
   }
 }
 
-/** True once `conn`'s process is seen to end, false when `ms` pass first. */
-function exitWithin(conn: AcpConnection, ms: number): Promise<boolean> {
-  if (conn.hasExited()) return Promise.resolve(true)
+/** True once `p` settles, false when `ms` pass first. Never rejects. */
+function settledWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   return Promise.race([
-    conn.exited.then(() => true),
+    p.then(
+      () => true,
+      () => true
+    ),
     new Promise<boolean>((r) => {
       timer = setTimeout(() => r(false), ms)
     })
   ]).finally(() => clearTimeout(timer))
+}
+
+/** True once `conn`'s process is seen to end, false when `ms` pass first. */
+function exitWithin(conn: AcpConnection, ms: number): Promise<boolean> {
+  if (conn.hasExited()) return Promise.resolve(true)
+  return settledWithin(conn.exited, ms)
+}
+
+const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff
+const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff
+/** The first `n` characters of `s`, never half a surrogate pair. */
+const headOf = (s: string, n: number): string => (n > 0 && isHigh(s.charCodeAt(n - 1)) ? s.slice(0, n - 1) : s.slice(0, n))
+/** The last `n` characters of `s`, never half a surrogate pair. */
+function endOf(s: string, n: number): string {
+  if (n <= 0) return ''
+  const from = Math.max(0, s.length - n)
+  return from > 0 && isLow(s.charCodeAt(from)) ? s.slice(from + 1) : s.slice(from)
+}
+/** An agent's last words, redacted, kept to `max` characters from their end: a crash says why at the end. */
+function lastWords(text: string, max: number): string {
+  const r = redactAgentText(text, Number.MAX_SAFE_INTEGER)
+  return r.length <= max ? r : `…${endOf(r, max - 1)}`
+}
+/** `text` redacted and, past `max`, cut in the middle: its start says what failed, its end (a crash's last words) why. */
+function bothEnds(text: string, max: number): string {
+  const r = redactAgentText(text, Number.MAX_SAFE_INTEGER)
+  if (r.length <= max) return r
+  const gap = ' … '
+  const head = Math.floor(max / 4)
+  return `${headOf(r, head)}${gap}${endOf(r, max - head - gap.length)}`
 }
 
 export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
@@ -258,6 +299,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       opening: null,
       stopAsked: false,
       settling: null,
+      ending: null,
       canceling: null,
       stopping: null,
       queuedWrite: null,
@@ -316,6 +358,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         s.journalOpening = null
         for (const x of s.drafts.splice(0)) j.append(x)
         if (j.incomplete) markIncomplete(s)
+        // Opened after the Host disposed: closed at once, nothing is left open behind it
+        if (disposed) void j.close()
         return j
       },
       (e: unknown) => {
@@ -403,6 +447,15 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     return s.conv.turns
   }
 
+  /** Waits, at most FLUSH_WAIT_MS, until the journal has written every line put so far (one still opening included). */
+  function flushed(s: Live): Promise<void> {
+    const flush = (async () => {
+      const j = s.journal ?? (s.journalOpening ? await s.journalOpening.catch(() => null) : null)
+      await j?.flush()
+    })()
+    return settledWithin(flush, FLUSH_WAIT_MS).then(() => undefined)
+  }
+
   const versionOf = (s: Live): string => {
     const last = s.conv.events.at(-1)
     return last === undefined ? '0:0' : `${last.generation}:${last.sequence}`
@@ -461,22 +514,32 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     put(s, { kind: 'turn.finished', payload: { turnId: t.id, stopReason }, turnId: t.id })
   }
 
-  /** The agent process ended, or broke the protocol, outside a cancel and a stop. */
-  function ended(s: Live, e: EndReport, midTurn: boolean): void {
-    if (e.stderrTail) log(`acp session ${s.id}: the agent's last words: ${redactAgentText(e.stderrTail, 500)}`)
+  /** The agent process ended, or broke the protocol, outside a cancel and a stop. Its lines are written before the
+   *  lifecycle (and the `ended` signal) says so: whoever reacts to the end reads the whole of it. Meanwhile `ending` refuses
+   *  a send, and a cancel or a stop waits for it. */
+  function ended(s: Live, e: EndReport, midTurn: boolean): Promise<void> {
+    if (s.ending) return s.ending
+    if (e.stderrTail) log(`acp session ${s.id}: the agent's last words: ${lastWords(e.stderrTail, LAST_WORDS_MAX)}`)
     const turnId = s.turn?.id
     if (e.kind === 'violation') {
       put(s, { kind: 'error', payload: { code: 'PROTOCOL_ERROR', message: redactAgentText(e.detail ?? 'the agent broke the protocol', TOOL_TEXT_MAX) }, ...(turnId ? { turnId } : {}) })
-      finishTurn(s, 'unknown')
-      transition(s, 'failed', 'violation')
-      return
+    } else {
+      put(s, { kind: 'transport.disconnected', payload: { generation: s.rec.generation, exitCode: e.exitCode, ...(midTurn ? { uncertain: true } : {}) } })
     }
-    put(s, { kind: 'transport.disconnected', payload: { generation: s.rec.generation, exitCode: e.exitCode, ...(midTurn ? { uncertain: true } : {}) } })
     finishTurn(s, 'unknown')
-    transition(s, 'disconnected', 'exited', (r) => {
-      if (midTurn) r.uncertain = true
-      else delete r.uncertain
+    const run = (async () => {
+      await flushed(s)
+      if (e.kind === 'violation') transition(s, 'failed', 'violation')
+      else
+        transition(s, 'disconnected', 'exited', (r) => {
+          if (midTurn) r.uncertain = true
+          else delete r.uncertain
+        })
+    })().finally(() => {
+      s.ending = null
     })
+    s.ending = run
+    return run
   }
 
   function onEnd(s: Live, e: EndReport): void {
@@ -490,7 +553,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       return
     }
     // Mid-turn only while a turn is open: one whose end is being written is over
-    if (l === 'ready' || l === 'running' || l === 'awaitingApproval') return ended(s, e, l !== 'ready' && s.turn !== null)
+    if (l === 'ready' || l === 'running' || l === 'awaitingApproval') {
+      void ended(s, e, l !== 'ready' && s.turn !== null)
+      return
+    }
     log(`acp session ${s.id}: the agent ${e.kind === 'exited' ? 'exited' : 'broke the protocol'} while ${l}`)
   }
 
@@ -586,6 +652,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     s.conn = null
     s.proc = null
     const current = (): boolean => !disposed && s.gen === gen
+    // Nothing is spawned once the Host disposes: dispose would not know of it
+    if (disposed) throw new Error('the Host is shutting down')
     let proc: ProcLike
     try {
       proc = d.spawn(p.file, p.args, { cwd: s.rec.cwd, env: p.env, group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
@@ -624,11 +692,15 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     return conn
   }
 
-  /** A start that failed: the error journaled, the session `failed`, and the error the command layer answers. */
-  function failStart(s: Live, e: unknown, agent: string): CodedError {
+  /** A start that failed: the error journaled and written, then the session `failed`, and the error the command layer
+   *  answers. */
+  async function failStart(s: Live, e: unknown, agent: string): Promise<CodedError> {
     let code: AgentErrorCode
     let message: string
-    if (s.stopAsked) {
+    if (disposed) {
+      code = 'CANCELED'
+      message = 'the Host is shutting down'
+    } else if (s.stopAsked) {
       code = 'CANCELED'
       message = 'the session was stopped while it started'
     } else if (e instanceof AcpFailure) {
@@ -639,10 +711,12 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       code = 'UNKNOWN'
       message = messageOf(e)
     }
-    // The connection redacted the agent's words; cut here too, since an exit's message carries its stderr tail
-    message = redactAgentText(message, TOOL_TEXT_MAX)
+    // The connection redacted the agent's words; redacted again and cut in the middle, since an exit's message ends with
+    // the stderr tail that says why
+    message = bothEnds(message, TOOL_TEXT_MAX)
     put(s, { kind: 'error', payload: { code, message, agent } })
     s.lastError = message
+    await flushed(s)
     transition(s, 'failed', code === 'AUTH_REQUIRED' ? 'sign-in' : 'open-failed')
     return coded(message, code, agent)
   }
@@ -653,6 +727,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     if (s.canceling) return s.canceling
     const l = s.rec.lifecycle
     const conn = s.conn
+    // The agent's end being written: nothing to cancel, answered once the lifecycle says what it was
+    if (s.ending !== null) return s.ending.then(() => ({ outcome: 'not-running' as const }))
     // A turn that has ended and is being written: nothing to cancel, answered once it is ready
     if (l === 'running' && s.turn === null && s.settling !== null) return s.settling.then(() => ({ outcome: 'not-running' as const }))
     if ((l !== 'running' && l !== 'awaitingApproval') || conn === null) return Promise.resolve({ outcome: 'not-running' })
@@ -667,17 +743,19 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         // The agent answered, then went: an end between turns
         const end = s.pendingEnd
         s.pendingEnd = null
-        if (end !== null) ended(s, end, false)
+        if (end !== null) await ended(s, end, false)
         return { outcome: 'confirmed' }
       }
       // Not seen to stop: the tree is ended, so nothing the turn started runs on (spec 12.1), and its end is awaited
       conn.dispose()
       await turn?.done
-      const seen = await exitWithin(conn, GROUP_KILL_GRACE_MS)
+      const seen = await exitWithin(conn, EXIT_WAIT_MS)
       const end = s.pendingEnd
       s.pendingEnd = null
       if (end?.kind === 'exited') put(s, { kind: 'transport.disconnected', payload: { generation: s.rec.generation, exitCode: end.exitCode, uncertain: true } })
       else if (end?.kind === 'violation') put(s, { kind: 'error', payload: { code: 'PROTOCOL_ERROR', message: redactAgentText(end.detail ?? 'the agent broke the protocol', TOOL_TEXT_MAX) } })
+      // Written before the lifecycle says unknown (and the ended signal goes out)
+      await flushed(s)
       transition(s, 'unknown', 'cancel-unconfirmed', (r) => {
         r.exitObserved = seen
       })
@@ -689,7 +767,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         s.canceling = null
       })
       .then(async (r) => {
-        await s.journal?.flush()
+        await flushed(s)
         await writes
         return r
       })
@@ -704,6 +782,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   }
 
   const aliveOf = (s: Live): boolean => s.conn !== null && !s.conn.hasExited()
+  const lifecycleOf = (s: Live): AcpLifecycle => s.rec.lifecycle
 
   function rowOf(s: Live): HostSession {
     const r = s.rec
@@ -741,16 +820,18 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         moved.set(r.id, r.lifecycle)
         return { ...r, lifecycle: to, updatedAt: at, ...(r.lifecycle === 'running' || r.lifecycle === 'awaitingApproval' ? { uncertain: true as const } : {}) }
       }
-      if (records.some((r) => restartMapping(r.lifecycle) !== r.lifecycle)) {
+      // A session this manager already runs is live, not left by an earlier Host: it keeps its record
+      const left = (r: AcpSessionRecord): AcpSessionRecord => (sessions.has(r.id) ? r : mapped(r))
+      if (records.some((r) => !sessions.has(r.id) && restartMapping(r.lifecycle) !== r.lifecycle)) {
         try {
           records = await updateAcpRegistry(d.profileDir, (recs) => {
             moved.clear()
-            return recs.map(mapped)
+            return recs.map(left)
           })
         } catch (e) {
           log(`acp sessions: the registry could not be written at start (${messageOf(e)}); mapped in memory`)
           moved.clear()
-          records = records.map(mapped)
+          records = records.map(left)
         }
       }
       const journaled: Live[] = []
@@ -772,9 +853,13 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
     async create(o, c) {
       if (disposed) throw new Error('the ACP session manager has been disposed')
+      const shuttingDown = (): CodedError => coded('the Host is shutting down: no ACP session is started', 'CANCELED')
       const p = await prepare(o.agentId, o.cwd, c.callerBoxed)
+      // Each wait may outlast the Host: a create it disposed under writes and spawns nothing more
+      if (disposed) throw shuttingDown()
       const reg = p.registration
       const runtimeId = await localRuntimeId(d.profileDir)
+      if (disposed) throw shuttingDown()
       let id = newAcpSessionId()
       while (sessions.has(id)) id = newAcpSessionId()
       const at = now().toISOString()
@@ -799,6 +884,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       }
       // The record first: a Host that dies before the spawn leaves one its next start fails (Created→Failed)
       await updateAcpRegistry(d.profileDir, (records) => [...records.filter((r) => r.id !== id), structuredClone(rec)])
+      // The record stays `created`: the next Host start fails it (Created→Failed)
+      if (disposed) throw shuttingDown()
       const s = liveOf(rec, true)
       sessions.set(id, s)
       let settle: () => void = () => {}
@@ -818,15 +905,15 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
               })
           })
         } catch (e) {
-          const failure = failStart(s, e, reg.name)
-          // Answered once the failed record and its error are on the disk, for whoever reads them next
-          await s.journal?.flush()
+          const failure = await failStart(s, e, reg.name)
+          // Answered once the failed record is on the disk too, for whoever reads it next
           await writes
           throw failure
         }
-        const h = conn.handshake
-        s.rec.binding = { ...s.rec.binding, agentName: h.agent.name ?? null, agentVersion: h.agent.version ?? null, providerSessionId: conn.providerSessionId }
-        s.rec.capabilities = shownHandshake(h)
+        // Persisted as journaled, redacted and capped; Task 10's binding check compares shownHandshake of the next one
+        const shown = shownHandshake(conn.handshake)
+        s.rec.binding = { ...s.rec.binding, agentName: shown.agent.name ?? null, agentVersion: shown.agent.version ?? null, providerSessionId: conn.providerSessionId }
+        s.rec.capabilities = shown
         s.rec.configOptions = conn.configOptions()
         transition(s, 'ready', 'opened')
         put(s, { kind: 'session.ready', payload: { generation: s.rec.generation } })
@@ -838,7 +925,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const first = o.prompt ?? o.briefing
       if (first !== undefined && !s.stopAsked && s.rec.lifecycle === 'ready') await manager.send(id, first)
       // Answered once its start is on the disk: the record and the journal's lines up to the open
-      await s.journal?.flush()
+      await flushed(s)
       await writes
       return rowOf(s)
     },
@@ -873,6 +960,9 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       // Synchronous up to the prompt: a second send in the same instant finds the session running (Review Focus 2)
       if (disposed || s.rec.lifecycle !== 'ready' || conn === null || conn.hasExited())
         throw coded(`session ${id} is ${s.rec.lifecycle}: a prompt is sent only when it is ready`, 'BUSY')
+      // Ready for a moment inside a stop (its cancel has landed), or with its agent's end being written: no new turn
+      if (s.stopAsked) throw coded(`session ${id} is being stopped: a prompt is sent only when it is ready`, 'BUSY')
+      if (s.ending !== null) throw coded(`session ${id} has lost its agent: a prompt is sent only when it is ready`, 'BUSY')
       const turnId = `turn_${randomBytes(4).toString('hex')}`
       let finished: () => void = () => {}
       const t: Turn = { id: turnId, messages: new Map(), done: new Promise<void>((r) => (finished = r)) }
@@ -885,7 +975,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       // A turn reads as over (ready, idle) only once its lines are written: whoever waits for idle then reads the
       // conversation finds the whole turn there (it is kept from what the journal wrote, and deltas are held 100 ms)
       const settled = async (reason: string): Promise<void> => {
-        await s.journal?.flush()
+        await flushed(s)
         if (s.rec.lifecycle === 'running') transition(s, 'ready', reason)
       }
       conn
@@ -898,17 +988,22 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           },
           async (e: unknown) => {
             if (s.turn !== t) return
-            if (e instanceof AcpFailure && e.kind === 'agent-error') {
-              // The agent answered the prompt with an error: the connection stays, the next turn may run
-              const code = agentErrorOf(e).code
-              put(s, { kind: 'error', payload: { code, message: e.message, ...(e.agentCode !== undefined ? { agentCode: e.agentCode } : {}) }, turnId })
-              s.lastError = e.message
-              finishTurn(s, 'error')
-              await settled('turn-failed')
+            const answered = e instanceof AcpFailure && e.kind === 'agent-error'
+            // A failure on a connection that is still there (a write that failed, a refused request): the turn is over
+            // and the session can take the next. An end the connection reported finished the turn already (onEnd runs
+            // before the prompt rejects); one on purpose (a cancel not seen to land, a stop, a dispose) says what it means.
+            const live = !disposed && s.rec.lifecycle === 'running' && s.ending === null && s.conn === conn && !conn.hasExited()
+            if (!answered && !live) {
+              finishTurn(s, 'unknown')
               return
             }
-            // The connection ended under the turn: the end, the cancel or the stop says what that means
-            finishTurn(s, 'unknown')
+            const code: AgentErrorCode = e instanceof AcpFailure ? agentErrorOf(e).code : 'UNKNOWN'
+            const message = redactAgentText(messageOf(e), TOOL_TEXT_MAX)
+            const agentCode = e instanceof AcpFailure && e.agentCode !== undefined ? { agentCode: e.agentCode } : {}
+            put(s, { kind: 'error', payload: { code, message, ...agentCode }, turnId })
+            s.lastError = message
+            finishTurn(s, 'error')
+            await settled('turn-failed')
           }
         )
         .catch((e: unknown) => log(`acp session ${id}: the end of a turn could not be recorded: ${messageOf(e)}`))
@@ -942,6 +1037,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           await s.opening
         }
         if (s.canceling) await s.canceling
+        if (s.ending) await s.ending
         for (const step of stopPath(s.rec.lifecycle)) {
           if (step === 'canceling') await cancelTurn(s)
           else transition(s, step, 'stop')
@@ -960,17 +1056,22 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         }
         if (conn !== null) {
           conn.dispose()
-          await exitWithin(conn, GROUP_KILL_GRACE_MS)
+          await exitWithin(conn, EXIT_WAIT_MS)
         }
         transition(s, 'closed', 'stopped')
         put(s, { kind: 'session.closed', payload: { reason: 'stopped', via } })
-        await s.journal?.flush()
+        await flushed(s)
         await writes
         return { via }
       })()
       s.stopping = run
       try {
         return await run
+      } catch (e) {
+        // A stop that could not end the session leaves it taking prompts again
+        // (read through a call: the narrowing above does not hold across the awaits)
+        if (!['closed', 'closing'].includes(lifecycleOf(s))) s.stopAsked = false
+        throw e
       } finally {
         s.stopping = null
       }
@@ -979,8 +1080,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     async setOption(id, configId, value) {
       const s = need(id)
       const conn = s.conn
-      if (conn === null || conn.hasExited() || s.rec.lifecycle !== 'ready')
-        throw coded(`session ${id} is ${s.rec.lifecycle}: an option is set only when it is ready`, 'BUSY')
+      if (conn === null || conn.hasExited() || s.rec.lifecycle !== 'ready' || s.stopAsked || s.ending !== null)
+        throw coded(`session ${id} is ${s.stopAsked ? 'being stopped' : s.rec.lifecycle}: an option is set only when it is ready`, 'BUSY')
       // The connection checks the id and the value against the agent's live options, never the journal's copy
       const options = await conn.setConfigOption(configId, value)
       s.rec.configOptions = options
@@ -1024,7 +1125,9 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           else s.proc?.kill()
         }
         for (const conn of conns) conn.dispose()
-        await Promise.all(conns.map((conn) => exitWithin(conn, GROUP_KILL_GRACE_MS)))
+        // A start in flight ends with its killed process: waited for, so nothing it spawned outlives the dispose
+        const starts = [...sessions.values()].flatMap((s) => (s.opening ? [s.opening] : []))
+        await Promise.all([...conns.map((conn) => exitWithin(conn, EXIT_WAIT_MS)), ...starts.map((p) => settledWithin(p, EXIT_WAIT_MS))])
         const journals = [...sessions.values()].map((s) => s.journal ?? s.journalOpening)
         await Promise.all(journals.map(async (j) => (await Promise.resolve(j).catch(() => null))?.close()))
         await writes
