@@ -5,8 +5,9 @@
 // `--echo-env <NAME>` also appends `env <NAME>=<value>` there, once, when the first prompt arrives.
 // `--usage-update` sends a usage_update (500 of 1000, USD 0.42) as each turn begins, before the mode's own behaviour.
 // `--error-message <text>` replaces the error text of 'auth-required' and 'new-session-error'; `--title <text>` the tool
-// call's title in 'edits-without-asking'; `--stop-reason <text>` the stop reason of 'stop-reason'. A session/cancel is
-// recorded as `cancel <sessionId>` in the `--record` file.
+// call's title in 'edits-without-asking' and 'works'; `--stop-reason <text>` the stop reason of 'stop-reason'. A
+// session/cancel is recorded as `cancel <sessionId>` in the `--record` file. 'endless-line' writes 9 MiB on stdout with no
+// newline, past the 8 MiB protocol line cap, and then nothing: a line that never ends (S5 Task 12 follow-up).
 //
 // The contract behaviours (universal agents Task 20) read which role a prompt gives them: Astera's brief of a Task (it
 // ends with "How this task ends") or of a review (it asks for "Your verdict"). On a Task's brief the agent writes work.txt
@@ -200,10 +201,16 @@ async function runPrompt(id, text) {
       update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' })
       chunk('FAILED: a.txt is missing')
       return finish(id, ['', 'Nothing was changed.'].join(String.fromCharCode(10)))
+    case 'endless-line': {
+      const mib = 'x'.repeat(1024 * 1024)
+      for (let i = 0; i < 9; i++) await new Promise((resolve) => process.stdout.write(mib, resolve))
+      return
+    }
     case 'works': {
       // A worker (Phase 5 A1): asks before it writes work.txt in its folder, writes it only when allowed
-      update({ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'edit', status: 'pending', title: 'Edit work.txt' })
-      const r = await permission('edit', 'Edit work.txt')
+      const title = option('--title') ?? 'Edit work.txt'
+      update({ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'edit', status: 'pending', title })
+      const r = await permission('edit', title)
       if (outcomeOf(r) !== 'allow-once') {
         update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed' })
         return finish(id, `FAILED: the edit was not allowed (${outcomeOf(r)})`)

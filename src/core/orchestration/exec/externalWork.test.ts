@@ -20,6 +20,7 @@ import { removeFixture, waitPidsGone } from '../../testFixtures'
 import type { ExternalReviewer } from '../../settings/externalReviewers'
 import type { ProcLike } from '../../sessions/proc'
 import type { AgentPermissionMode } from '../../types'
+import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 
 const NOW = '2026-11-27T00:00:00.000Z'
 const AGENT_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -345,6 +346,35 @@ describe('external agent work', () => {
     await r.start()
     await until(() => r.task().status === 'blocked', 'the Gate')
     expect(r.state().gates[0].question).toContain('did not finish in 1 minutes')
+  })
+
+  // S5 Task 12 follow-up: the agent is spawned with the protocol line cap, so a line that never ends is not held until the budget
+  it('a newline-less line past the line cap ends the work as a protocol failure at once, the agent killed', async () => {
+    const r = rig({ mode: 'endless-line', timeoutMs: 120_000 })
+    await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate', 15_000)
+    const question = r.state().gates[0].question
+    expect(question).toContain(`is over the limit of ${JSONRPC_LINE_MAX_CHARS}`)
+    expect(question).toContain('(code PROTOCOL_ERROR)')
+    await r.works.idle()
+    await until(() => [...pids].every((p) => !alive(p)), 'the agent to be killed')
+  })
+
+  // S5 Task 12 follow-up: every transcript line is redacted once, in the driver's sink
+  it('a secret in a tool title or in the agent message reaches the transcript masked', async () => {
+    const r = rig({
+      permission: 'yolo',
+      agentArgs: ['--title', 'Edit work.txt with Authorization: Bearer tok.abc123', '--message', 'Wrote work.txt\nFOO_API_KEY=sk-live-4242 is set']
+    })
+    await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    const all = r.transcript.join('\n')
+    expect(all).not.toContain('tok.abc123')
+    expect(all).not.toContain('sk-live-4242')
+    expect(r.transcript.some((l) => l.includes('edit pending Edit work.txt with Authorization: Bearer [redacted]'))).toBe(true)
+    expect(r.transcript.some((l) => l.includes('permission edit Edit work.txt with Authorization: Bearer [redacted]: allow-once'))).toBe(true)
+    expect(r.transcript.some((l) => l.includes('FOO_API_KEY=[redacted] is set'))).toBe(true)
   })
 
   it('a Dispatch closed under it (a Run stopped) ends the work silently and kills the agent', async () => {

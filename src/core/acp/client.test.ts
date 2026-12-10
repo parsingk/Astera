@@ -480,6 +480,24 @@ describe('openAcpSession as a worker', () => {
     expect(logs).toContain('permission edit Edit a.txt: allow-once')
   })
 
+  // S5 Task 12 follow-up: a cancel answers an open request cancelled; a decision that comes after is not written as its answer
+  it('does not write a decision that came after a cancel answered the request', async () => {
+    let asked = false
+    let decided: (optionId: string | null) => void = () => {}
+    const { s, logs } = await openWorker('asks-edit', () => {
+      asked = true
+      return new Promise((r) => (decided = r))
+    })
+    const turn = s.prompt('x')
+    await until(() => (asked ? true : undefined))
+    await bounded(s.cancel())
+    await expect(bounded(turn)).resolves.toMatchObject({ text: 'outcome:cancelled' })
+    decided('allow-once')
+    await until(() => (logs.some((l) => l.startsWith('dropped a late answer to permission')) ? true : undefined))
+    expect(logs).toContain('permission edit Edit a.txt: cancelled (cancelled)')
+    expect(logs.filter((l) => l.startsWith('permission edit Edit a.txt: allow-once'))).toEqual([])
+  })
+
   it('cancels the request when the caller picks nothing', async () => {
     const { s } = await openWorker('asks-edit', async () => null)
     await expect(bounded(s.prompt('x'))).resolves.toMatchObject({ text: 'outcome:cancelled' })

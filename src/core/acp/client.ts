@@ -128,6 +128,9 @@ export async function openAcpSession(a: {
   let terminal: AcpFailure | null = null
   /** Whether the connection ended after it opened, for a reason other than a close (its onEnd). */
   let over = false
+  /** Counts the times the connection answered every open permission request cancelled (a cancel, a dispose, its end): a
+   *  worker's decision that comes after one of them was not its request's answer. */
+  let sweeps = 0
   let conn: AcpConnection | undefined
   /** The last usage_update of the turn in flight (ACP reports it cumulatively, so the last one stands for the turn). */
   let turnUsage: Pick<AcpUsage, 'context' | 'cost'> | null = null
@@ -161,6 +164,7 @@ export async function openAcpSession(a: {
   function violation(failure: AcpFailure): void {
     if (terminal) return
     terminal = failure
+    sweeps++
     conn?.dispose()
   }
 
@@ -209,13 +213,16 @@ export async function openAcpSession(a: {
     } else log(`session/update ${kind.slice(0, 60)}`)
   }
 
-  // Asked only about this session's requests. A request that a cancel or the end of the connection answers cancelled while
-  // it is decided keeps that answer: the decision that comes after is logged here, and the connection logs it as dropped
+  // Asked only about this session's requests
   async function onPermission(ask: AcpPermissionAsk): Promise<AcpPermissionOutcome> {
     const { kind, title } = ask.toolCall
     if (a.worker) {
       const req: AcpPermissionRequest = { ...(kind ? { kind } : {}), ...(title ? { title } : {}), options: ask.options }
+      const sweep = sweeps
       const picked = await a.worker.decide(req)
+      // A cancel or the end of the connection answered it cancelled while it was decided: that was its answer, already
+      // logged by the connection, which logs this late decision as dropped
+      if (sweeps !== sweep) return { outcome: 'cancelled' }
       // Only an option the agent offered is ever sent back
       const chosen = picked !== null && ask.options.some((o) => o.optionId === picked) ? picked : null
       log(`permission ${req.kind ?? 'unknown'} ${req.title ?? ''}: ${chosen ?? 'cancelled'}`)
@@ -239,6 +246,7 @@ export async function openAcpSession(a: {
       onPermission,
       onEnd: () => {
         over = true
+        sweeps++
       },
       timeouts: {
         initializeMs: a.timeouts?.initializeMs ?? INITIALIZE_TIMEOUT_MS,
@@ -296,12 +304,17 @@ export async function openAcpSession(a: {
       lastTurnUsage: () => (lastUsage === undefined ? undefined : { ...lastUsage }),
       async cancel() {
         if (terminal) return
+        sweeps++
         await c.cancel().catch(() => {})
       },
-      close: () => c.dispose()
+      close: () => {
+        sweeps++
+        c.dispose()
+      }
     }
   } catch (e) {
     // The connection ends itself on a failure to open; after it opened, the tree is killed here
+    sweeps++
     conn?.dispose()
     throw terminal ?? failureOf(e)
   }

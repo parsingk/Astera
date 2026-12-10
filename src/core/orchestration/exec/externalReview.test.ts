@@ -26,6 +26,7 @@ import { readRangeDiff, trackedTreeState } from '../../git/changes'
 import { gitSync } from '../../worktrees/testRepo'
 import { externalReviewIo } from './externalReviewIo'
 import { sweepStaleSpecFiles } from './specFiles'
+import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const AGENT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -613,6 +614,38 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.task().status).toBe('blocked')
     expect(h.gateText()).toContain('the external reviewer Fake Agent changed a file without asking (Edit b.txt). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.')
     expect(h.handled).toEqual([])
+    await gone(h.pid())
+  })
+
+  // S5 Task 12 follow-up: the agent is spawned with the protocol line cap, so a line that never ends is not held until the budget
+  it('a newline-less line past the line cap ends the review as a protocol failure at once, the agent killed', async () => {
+    const h = rig({ mode: 'endless-line', timeoutMs: 120_000 })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    expect(h.gateText()).toContain(`is over the limit of ${JSONRPC_LINE_MAX_CHARS}`)
+    expect(h.gateText()).toContain('(code PROTOCOL_ERROR)')
+    await gone(h.pid())
+  })
+
+  // S5 Task 12 follow-up: every transcript line is redacted once in the driver's sink, and the violation title in the Gate too
+  it('a secret in a tool title reaches the transcript and the Gate masked', async () => {
+    const h = rig({ mode: 'edits-without-asking', agentArgs: ['--title', 'Edit b.txt Authorization: Bearer tok.abc123 FOO_API_KEY=sk-live-4242'] })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    const lines = h.acpLines.map((x) => x.line).join('\n')
+    expect(lines).toContain('edit in_progress Edit b.txt Authorization: Bearer [redacted] FOO_API_KEY=[redacted]')
+    expect(h.gateText()).toContain('changed a file without asking (Edit b.txt Authorization: Bearer [redacted] FOO_API_KEY=[redacted])')
+    expect(`${lines}\n${h.gateText()}`).not.toMatch(/tok\.abc123|sk-live-4242/)
+    await gone(h.pid())
+  })
+
+  it('a secret in the agent message reaches the transcript masked', async () => {
+    const h = rig({ message: `Note: FOO_API_KEY=sk-live-4242, Authorization: Bearer tok.abc123\n${APPROVED}` })
+    await h.run()
+    expect(h.task().status).toBe('completed')
+    const lines = h.acpLines.map((x) => x.line).join('\n')
+    expect(lines).toContain('Note: FOO_API_KEY=[redacted], Authorization: Bearer [redacted]')
+    expect(lines).not.toMatch(/tok\.abc123|sk-live-4242/)
     await gone(h.pid())
   })
 

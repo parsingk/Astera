@@ -22,6 +22,8 @@
 import path from 'node:path'
 import { codeSuffix } from '../../agents/errors'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
+import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
+import { redactAgentText } from '../../acp/shared'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
@@ -204,7 +206,8 @@ export function createExternalWorks(c: {
     const logFile = transcriptFileOf(c.specsDir, taskId, d.id)
     const log = (line: string): void => {
       try {
-        ext.appendLog(logFile, `${new Date().toISOString()} ${line}`)
+        // Redacted once, here, for every line: a tool title or a message of the agent may carry a secret (S5 Task 12 follow-up)
+        ext.appendLog(logFile, `${new Date().toISOString()} ${redactAgentText(line, Number.MAX_SAFE_INTEGER)}`)
       } catch {
         // a transcript that cannot be written is not a reason to end the work
       }
@@ -471,7 +474,10 @@ export function createExternalWorks(c: {
       if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
       try {
-        const watched = watchExit(ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
+        const watched = watchExit(
+          // The protocol line cap on the process too: a line that never ends is cut at it, not held (S5 Task 12 follow-up)
+          ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
+        )
         exited = watched.exited
         hasExited = watched.hasExited
         proc = killOnce(watched.proc)

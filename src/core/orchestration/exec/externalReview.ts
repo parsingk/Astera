@@ -21,6 +21,8 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { codeSuffix } from '../../agents/errors'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpSession } from '../../acp/client'
+import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
+import { redactAgentText } from '../../acp/shared'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
@@ -168,7 +170,8 @@ export function createExternalReviews(c: {
     const logFile = transcriptFileOf(c.specsDir, taskId, d.id)
     const log = (line: string): void => {
       try {
-        ext.appendLog(logFile, `${new Date().toISOString()} ${line}`)
+        // Redacted once, here, for every line: a tool title or a message of the agent may carry a secret (S5 Task 12 follow-up)
+        ext.appendLog(logFile, `${new Date().toISOString()} ${redactAgentText(line, Number.MAX_SAFE_INTEGER)}`)
       } catch {
         // a transcript that cannot be written is not a reason to end the review
       }
@@ -273,7 +276,8 @@ export function createExternalReviews(c: {
             return `the external reviewer ${name} could not be started: ${reviewer.command} was not found. Install it or correct the command in Settings.`
           return `the external reviewer ${name} stopped before giving a verdict (exit ${/exited with code (-?\d+)/.exec(e.message)?.[1] ?? '?'}): ${(e.stderrTail ?? '').slice(-STDERR_IN_REASON)}`
         case 'violation':
-          return `the external reviewer ${name} changed a file without asking (${agentWords(e.message)}). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.`
+          // The title is the agent's: a secret in it never reaches a Gate (S5 Task 12 follow-up)
+          return `the external reviewer ${name} changed a file without asking (${agentWords(redactAgentText(e.message, Number.MAX_SAFE_INTEGER))}). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.`
         default:
           return `the external reviewer ${name} could not be used: ${agentWords(e.message)}`
       }
@@ -324,7 +328,10 @@ export function createExternalReviews(c: {
       // The budget and the poll start with the process; both are cleared by `stop`, which every end calls
       try {
         // Killed once, however many ends call `stop` and whatever the session's close did before (final fix wave D2)
-        const watched = watchExit(ext.spawn(resolved.file, resolved.args, { cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
+        const watched = watchExit(
+          // The protocol line cap on the process too: a line that never ends is cut at it, not held (S5 Task 12 follow-up)
+          ext.spawn(resolved.file, resolved.args, { cwd, env: agentChildEnv(baseEnv, ext.platform), group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
+        )
         exited = watched.exited
         hasExited = watched.hasExited
         proc = killOnce(watched.proc)
