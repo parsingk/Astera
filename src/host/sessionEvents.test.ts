@@ -6,6 +6,7 @@ import { createHostSessionEvents, SESSION_EVENTS_TRACKED_MAX } from './sessionEv
 import type { EventDraft } from '../core/orchestration/publicEvents'
 import type { HostSession } from '../core/orchestration/command'
 import type { ChatEvent } from '../core/chat/types'
+import type { AcpSessionSignal } from './acpSessions'
 
 const row = (id: string, over: Partial<HostSession> = {}): HostSession => ({
   id,
@@ -21,13 +22,22 @@ const row = (id: string, over: Partial<HostSession> = {}): HostSession => ({
 })
 
 function rig(
-  o: { rows?: Record<string, HostSession>; heldChats?: string[]; heldChains?: string[]; lookup?: (id: string) => Promise<HostSession | null>; record?: (d: EventDraft[]) => void } = {}
+  o: {
+    rows?: Record<string, HostSession>
+    heldChats?: string[]
+    heldChains?: string[]
+    lookup?: (id: string) => Promise<HostSession | null>
+    record?: (d: EventDraft[]) => void
+    /** The Host's ACP session manager as a source (S5 Task 8). */
+    acp?: boolean
+  } = {}
 ) {
   const drafts: EventDraft[] = []
   const logged: string[] = []
   const exits = new Set<(id: string, code: number) => void>()
   const procExits = new Set<(id: string, code: number) => void>()
   const chatListeners = new Set<(id: string, e: ChatEvent) => void>()
+  const acpListeners = new Set<(id: string, s: AcpSessionSignal) => void>()
   const metas = new Map<string, { kind: 'session'; id: string; restore: Record<string, unknown> }>()
   const procs: Array<{ id: string; alive: boolean; meta?: { kind: 'chat'; id: string; restore: Record<string, unknown> } }> = []
   /** A session's live pty, as `sessionPty` answers it: a respawn that keeps the id opens its new pty first. */
@@ -43,14 +53,16 @@ function rig(
     procs: { onExit: (cb) => (procExits.add(cb), () => procExits.delete(cb)), list: () => procs as never },
     chats: { subscribe: (fn) => (chatListeners.add(fn), () => chatListeners.delete(fn)), has: (id) => (o.heldChats ?? []).includes(id) },
     rolling: { has: (id) => (o.heldChains ?? []).includes(id) },
+    ...(o.acp ? { acp: { subscribe: (cb: (id: string, s: AcpSessionSignal) => void) => (acpListeners.add(cb), () => acpListeners.delete(cb)) } } : {}),
     log: (m) => logged.push(m)
   })
   return {
     events,
     drafts,
     logged,
-    listening: () => exits.size + procExits.size + chatListeners.size,
+    listening: () => exits.size + procExits.size + chatListeners.size + acpListeners.size,
     chat: (id: string, e: ChatEvent) => chatListeners.forEach((l) => l(id, e)),
+    acp: (id: string, s: AcpSessionSignal) => acpListeners.forEach((l) => l(id, s)),
     ptyExit: (ptyId: string, sessionId: string, respawnedAs?: string) => {
       metas.set(ptyId, { kind: 'session', id: sessionId, restore: {} })
       if (respawnedAs) livePty.set(sessionId, respawnedAs)
@@ -151,6 +163,32 @@ describe('the Host session events', () => {
       { type: 'session.input_needed', sessionId: 'c1', payload: { session: chat, prompt: 'question' } },
       { type: 'session.input_needed', sessionId: 'c1', payload: { session: chat, prompt: null } }
     ])
+  })
+
+  // S5 Task 8: an ACP session's permission card turns it to waiting, as a chat's approval does
+  it('a waiting ACP session records session.input_needed once', async () => {
+    const id = 'acp_0123456789ab'
+    const r = rig({ acp: true, rows: { [id]: row(id, { kind: 'chat', title: 'Agent chat', accountId: null, provider: undefined }) } })
+    const waiting: AcpSessionSignal = { type: 'status', status: 'waiting', prompt: 'permission' }
+    r.acp(id, { type: 'status', status: 'working' })
+    r.acp(id, waiting)
+    // a second card while the first is open, and the same signal again: still the one turn into waiting
+    r.acp(id, waiting)
+    r.acp(id, { type: 'status', status: 'working' })
+    r.acp(id, { type: 'status', status: 'idle' })
+    await r.events.settled()
+    const acpChat = { id, kind: 'chat', title: 'Agent chat', cwd: 'D:\\proj' }
+    expect(r.drafts).toEqual([{ type: 'session.input_needed', sessionId: id, payload: { session: acpChat, prompt: 'permission' } }])
+    // a later card is a second turn into waiting
+    r.acp(id, { type: 'status', status: 'working' })
+    r.acp(id, waiting)
+    await r.events.settled()
+    expect(r.drafts).toHaveLength(2)
+    // an ended session is forgotten, and stops being tracked
+    r.acp(id, { type: 'ended' })
+    expect(r.events.tracked()).toBe(0)
+    r.events.dispose()
+    expect(r.listening()).toBe(0)
   })
 
   it('records a limit wait and an account switch, and not their re-publishes or the other states', async () => {

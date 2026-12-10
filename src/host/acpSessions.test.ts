@@ -10,8 +10,14 @@ vi.mock('../core/acpSessions/journal', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../core/acpSessions/journal')>()
   return { ...actual, readJournal: vi.fn(actual.readJournal) }
 })
+// The connection is watched too, so one test can break a prompt the way only a connection can (Task 8)
+vi.mock('../core/acp/connection', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../core/acp/connection')>()
+  return { ...actual, openAcpConnection: vi.fn(actual.openAcpConnection) }
+})
 
 import { readJournal } from '../core/acpSessions/journal'
+import { openAcpConnection, type AcpConnection } from '../core/acp/connection'
 import { GROUP_KILL_GRACE_MS, nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import type { ProcFactory, ProcLike, ProcSpawnOptions } from '../core/sessions/proc'
 import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
@@ -21,7 +27,7 @@ import { TOOL_TEXT_MAX, type ProviderEventEnvelope } from '../core/acpSessions/e
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import { profilePaths } from '../core/profile/paths'
 import { fakeAgent, recorded, type FakeScenario } from '../core/acp/__fixtures__/fakeAcpV1.js'
-import { createAcpSessionManager, type AcpSessionDeps, type AcpSessionManager } from './acpSessions'
+import { createAcpSessionManager, type AcpSessionDeps, type AcpSessionManager, type AcpSessionSignal } from './acpSessions'
 
 // 20 s: a real child process on a loaded machine.
 const until = <T>(check: () => T | undefined | false | Promise<T | undefined | false>, ms = 20_000): Promise<T> =>
@@ -921,5 +927,248 @@ describe('createAcpSessionManager', () => {
       expect(words).toContain('THE REAL CAUSE')
       expect(words).not.toContain('sk-abc123')
     })
+  })
+})
+
+// S5 Task 8: an ACP session's permission requests reach Astera's approval cards (the gate), its yolo/manual setting and
+// its unattended policy; the lifecycle reads awaitingApproval while a card is open.
+describe('permissions through the approval cards', () => {
+  const OPTIONS = [
+    { optionId: 'allow-1', kind: 'allow_once', name: 'Allow' },
+    { optionId: 'always-1', kind: 'allow_always', name: 'Always allow' },
+    { optionId: 'reject-1', kind: 'reject_once', name: 'Reject' }
+  ]
+  const PERM = { toolCall: { toolCallId: 't1', title: 'Edit a.txt', kind: 'edit' }, options: OPTIONS }
+  /** What the agent was answered to its request `id`, in the order it heard them. */
+  const answersTo = (r: Rec, id: string): unknown[] => r.filter((x) => x.dir === 'answer' && x.msg.id === id).map((x) => (x.msg.result as { outcome: unknown }).outcome)
+  const manual = { permissionMode: async () => 'manual' as const }
+  const permissionLines = (id: string) => journal(id).filter((e) => e.kind.startsWith('permission.'))
+
+  it('manual opens a card, a person allows once, the agent gets allow_once', async () => {
+    // UA-13
+    const { reg, rec } = registered({ turns: [[{ update: text('asking') }, { permission: PERM, id: 'perm-a' }, { update: text('edited') }, { stop: 'end_turn' }]] })
+    const { m } = managerOf([reg], manual)
+    const told: AcpSessionSignal[] = []
+    m.subscribe((_sid, sig) => told.push(sig))
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'edit a.txt')
+    await until(() => m.record(id)!.lifecycle === 'awaitingApproval')
+
+    const [card] = m.gate.open(id)
+    expect(card).toMatchObject({ kind: 'approval', about: { tool: 'edit', lines: ['Edit a.txt'] }, decisions: ['accept', 'acceptForSession', 'decline'] })
+    expect(m.gate.prompts()).toEqual([{ sessionId: id, id: card.id, kind: 'approval', tool: 'edit', summary: 'edit: Edit a.txt' }])
+    expect(m.turnOf(id)).toEqual({ alive: true, status: 'waiting', error: null, prompt: m.gate.prompts(id)[0] })
+    expect(m.rows()[0].state).toBe('waiting')
+    expect(told).toContainEqual({ type: 'status', status: 'waiting', prompt: 'permission' })
+    expect(answersTo(rec(), 'perm-a')).toEqual([])
+
+    expect(m.gate.answer(id, card.id, { kind: 'approval', decision: 'accept' }, 'person')).toEqual({ answered: true })
+    expect(m.record(id)!.lifecycle).toBe('running')
+    await until(() => answersTo(rec(), 'perm-a').length === 1)
+    expect(answersTo(rec(), 'perm-a')).toEqual([{ outcome: 'selected', optionId: 'allow-1' }])
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    expect(m.turnOf(id)).toMatchObject({ status: 'idle', prompt: null })
+
+    expect(states(id).slice(2)).toEqual(['ready>running', 'running>awaitingApproval', 'awaitingApproval>running', 'running>ready'])
+    const [started] = ofKind<{ turnId: string }>(id, 'turn.started')
+    expect(permissionLines(id).map((e) => [e.kind, e.turnId])).toEqual([
+      ['permission.requested', started.turnId],
+      ['permission.resolved', started.turnId]
+    ])
+    expect(ofKind(id, 'permission.requested')[0]).toMatchObject({ requestId: card.id, toolCallId: 't1', title: 'Edit a.txt', kind: 'edit', options: OPTIONS })
+    expect(ofKind(id, 'permission.resolved')).toEqual([{ requestId: card.id, outcome: 'selected', optionId: 'allow-1', by: 'person' }])
+  })
+
+  it('a deny answers reject_once and the turn goes on', async () => {
+    // UA-13
+    const { reg, rec } = registered({ turns: [[{ permission: PERM, id: 'perm-d' }, { update: text('went on') }, { stop: 'end_turn' }]] })
+    const { m } = managerOf([reg], manual)
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'edit a.txt')
+    await until(() => m.gate.open(id).length === 1)
+    expect(m.gate.answer(id, m.gate.open(id)[0].id, { kind: 'approval', decision: 'decline' }, 'person')).toEqual({ answered: true })
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    expect(answersTo(rec(), 'perm-d')).toEqual([{ outcome: 'selected', optionId: 'reject-1' }])
+    expect(ofKind<{ stopReason: string }>(id, 'turn.finished')[0].stopReason).toBe('end_turn')
+    expect((await m.chatTurns(id, 1))[0]).toMatchObject({ role: 'assistant', text: 'went on' })
+  })
+
+  it('yolo answers the allow option at once and opens no card', async () => {
+    // UA-15
+    const { reg, rec } = registered({ turns: [[{ permission: PERM, id: 'perm-y' }, { stop: 'end_turn' }]] })
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'edit a.txt')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    expect(answersTo(rec(), 'perm-y')).toEqual([{ outcome: 'selected', optionId: 'allow-1' }])
+    expect(m.gate.open(id)).toEqual([])
+    expect(states(id)).not.toContain('running>awaitingApproval')
+    expect(ofKind<{ by: string; optionId: string }>(id, 'permission.resolved')).toEqual([expect.objectContaining({ by: 'policy', optionId: 'allow-1' })])
+  })
+
+  it('a cancel closes the cards and a later answer to them is not-open', async () => {
+    // UA-19: the connection answers the agent cancelled, the gate journals the card closed
+    const { reg, rec } = registered({ turns: [[{ permission: PERM, id: 'perm-c' }, { waitCancel: true }]] })
+    const { m } = managerOf([reg], manual)
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'edit a.txt')
+    await until(() => m.record(id)!.lifecycle === 'awaitingApproval')
+    const [card] = m.gate.open(id)
+
+    expect(await m.cancel(id)).toEqual({ outcome: 'confirmed' })
+    expect(m.record(id)!.lifecycle).toBe('ready')
+    expect(m.gate.open(id)).toEqual([])
+    expect(m.gate.answer(id, card.id, { kind: 'approval', decision: 'accept' }, 'person')).toEqual({ answered: false, reason: 'not-open' })
+    expect(answersTo(rec(), 'perm-c')).toEqual([{ outcome: 'cancelled' }])
+    await until(() => ofKind(id, 'permission.resolved').length === 1 && ofKind(id, 'turn.finished').length === 1)
+    expect(ofKind(id, 'permission.resolved')).toEqual([{ requestId: card.id, outcome: 'cancelled', by: 'cancel' }])
+    expect(states(id).slice(2)).toEqual(['ready>running', 'running>awaitingApproval', 'awaitingApproval>canceling', 'canceling>ready'])
+  })
+
+  it('yolo does not allow a request that arrives while the session is canceling', async () => {
+    // Carried from Task 7: a request asked after the cancel is answered cancelled, never by the yolo policy
+    const { reg, rec } = registered({ turns: [[{ update: text('busy') }, { waitCancel: true, ignore: true }, { permission: PERM, id: 'perm-late' }, { stop: 'cancelled' }]] })
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'long task')
+    await until(() => ofKind(id, 'message.delta').length >= 2)
+    expect(await m.cancel(id)).toEqual({ outcome: 'confirmed' })
+    expect(answersTo(rec(), 'perm-late')).toEqual([{ outcome: 'cancelled' }])
+    await until(() => ofKind(id, 'permission.resolved').length === 1)
+    expect(ofKind(id, 'permission.resolved')[0]).toMatchObject({ outcome: 'cancelled', by: 'cancel' })
+    expect(m.gate.open(id)).toEqual([])
+  })
+
+  it('a second request with the same JSON-RPC id while one is open is answered cancelled', async () => {
+    // UA-12
+    const { reg, rec } = registered({ turns: [[{ permission: PERM, id: 'dup', duplicate: true }, { update: text('after') }, { stop: 'end_turn' }]] })
+    const { m } = managerOf([reg], manual)
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'edit a.txt')
+    await until(() => answersTo(rec(), 'dup').length === 1)
+    expect(answersTo(rec(), 'dup')).toEqual([{ outcome: 'cancelled' }])
+    expect(m.gate.open(id)).toHaveLength(1)
+    m.gate.answer(id, m.gate.open(id)[0].id, { kind: 'approval', decision: 'accept' }, 'person')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    expect(answersTo(rec(), 'dup')).toEqual([{ outcome: 'cancelled' }, { outcome: 'selected', optionId: 'allow-1' }])
+  })
+
+  it('a turn that ends with a card open closes it and leaves the session ready', async () => {
+    // Carried from Task 7: awaitingApproval never outlives its turn, whether the agent ends it or answers it an error
+    const heard: Array<{ id?: number | string; result?: unknown }> = []
+    let prompts = 0
+    const a = scriptedAgent({
+      on: (msg, say) => {
+        if (msg.method === undefined && msg.id !== undefined) heard.push(msg as { id: number; result: unknown })
+        if (msg.method !== 'session/prompt') return undefined
+        const n = ++prompts
+        say({ id: 800 + n, method: 'session/request_permission', params: { sessionId: 's1', ...PERM } })
+        setTimeout(() => say(n === 1 ? { id: msg.id, result: { stopReason: 'end_turn' } } : { id: msg.id, error: { code: -32603, message: 'the agent fell over' } }), 300)
+        return true
+      }
+    })
+    const { m } = managerOf([a.reg], { ...manual, spawn: a.factory })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+
+    await m.send(id, 'first')
+    await until(() => m.record(id)!.lifecycle === 'awaitingApproval')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    expect(m.gate.open(id)).toEqual([])
+    await until(() => heard.some((h) => h.id === 801))
+    expect(heard.find((h) => h.id === 801)!.result).toEqual({ outcome: { outcome: 'cancelled' } })
+
+    await m.send(id, 'second')
+    await until(() => m.record(id)!.lifecycle === 'awaitingApproval')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 2)
+    expect(m.gate.open(id)).toEqual([])
+    expect(m.turnOf(id)!.error).toContain('the agent fell over')
+    expect(ofKind<{ stopReason: string }>(id, 'turn.finished').map((p) => p.stopReason)).toEqual(['end_turn', 'error'])
+    expect(ofKind<{ by: string }>(id, 'permission.resolved').map((p) => p.by)).toEqual(['cancel', 'cancel'])
+    expect(states(id).slice(2)).toEqual([
+      'ready>running',
+      'running>awaitingApproval',
+      'awaitingApproval>running',
+      'running>ready',
+      'ready>running',
+      'running>awaitingApproval',
+      'awaitingApproval>running',
+      'running>ready'
+    ])
+  })
+
+  it('a prompt that fails on a live connection while a card is open leaves the session ready', async () => {
+    // Carried from Task 7: a non-agent rejection in awaitingApproval reaches a state the table has (running, then ready)
+    const real = vi.mocked(openAcpConnection).getMockImplementation()!
+    let breakIt: (e: Error) => void = () => {}
+    vi.mocked(openAcpConnection).mockImplementationOnce(async (o) => {
+      const conn = await real(o)
+      const broken: AcpConnection = {
+        ...conn,
+        prompt: (t) =>
+          new Promise((resolve, reject) => {
+            breakIt = reject
+            conn.prompt(t).then(resolve, reject)
+          })
+      }
+      return broken
+    })
+    const heard: Array<{ id?: number | string; result?: unknown }> = []
+    const a = scriptedAgent({
+      on: (msg, say) => {
+        if (msg.method === undefined && msg.id !== undefined) heard.push(msg as { id: number; result: unknown })
+        if (msg.method !== 'session/prompt') return undefined
+        say({ id: 901, method: 'session/request_permission', params: { sessionId: 's1', ...PERM } })
+        return true
+      }
+    })
+    const { m } = managerOf([a.reg], { ...manual, spawn: a.factory })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'go')
+    await until(() => m.record(id)!.lifecycle === 'awaitingApproval')
+
+    breakIt(new Error('the pipe broke'))
+    await until(() => m.record(id)!.lifecycle === 'ready')
+    expect(m.gate.open(id)).toEqual([])
+    expect(m.turnOf(id)).toMatchObject({ alive: true, status: 'idle', prompt: null })
+    expect(m.turnOf(id)!.error).toContain('the pipe broke')
+    await until(() => ofKind(id, 'turn.finished').length === 1)
+    expect(ofKind<{ stopReason: string }>(id, 'turn.finished')[0].stopReason).toBe('error')
+    await until(() => heard.some((h) => h.id === 901))
+    expect(heard.find((h) => h.id === 901)!.result).toEqual({ outcome: { outcome: 'cancelled' } })
+    expect(states(id).slice(2)).toEqual(['ready>running', 'running>awaitingApproval', 'awaitingApproval>running', 'running>ready'])
+  })
+
+  it('a request outside a turn is answered by the policy alone: manual refuses with reject_once, yolo allows', async () => {
+    // Carried from Tasks 3 and 7: a request no turn waits for (as one that comes with an open's answer, while the session
+    // starts or recovers) opens no card, is never approved outside the policy, and neither throws nor hangs
+    const run = async (over: Partial<AcpSessionDeps>): Promise<{ answer: unknown; m: AcpSessionManager; id: string }> => {
+      const heard: Array<{ id?: number | string; result?: unknown }> = []
+      const a = scriptedAgent({
+        on: (msg, say) => {
+          if (msg.method === undefined && msg.id !== undefined) heard.push(msg as { id: number; result: unknown })
+          if (msg.method !== 'session/prompt') return undefined
+          say({ id: msg.id, result: { stopReason: 'end_turn' } })
+          // After the turn is over
+          setTimeout(() => say({ id: 902, method: 'session/request_permission', params: { sessionId: 's1', ...PERM } }), 300)
+          return true
+        }
+      })
+      const { m } = managerOf([a.reg], { ...over, spawn: a.factory })
+      const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await m.send(id, 'go')
+      await until(() => heard.some((h) => h.id === 902))
+      return { answer: heard.find((h) => h.id === 902)!.result, m, id }
+    }
+    const refused = await run(manual)
+    expect(refused.answer).toEqual({ outcome: { outcome: 'selected', optionId: 'reject-1' } })
+    expect(refused.m.gate.open(refused.id)).toEqual([])
+    expect(refused.m.record(refused.id)!.lifecycle).toBe('ready')
+    await until(() => ofKind(refused.id, 'permission.resolved').length === 1)
+    expect(ofKind(refused.id, 'permission.resolved')[0]).toMatchObject({ outcome: 'selected', optionId: 'reject-1', by: 'policy' })
+    expect(states(refused.id)).not.toContain('running>awaitingApproval')
+
+    const allowed = await run({})
+    expect(allowed.answer).toEqual({ outcome: { outcome: 'selected', optionId: 'allow-1' } })
+    expect(allowed.m.gate.open(allowed.id)).toEqual([])
   })
 })

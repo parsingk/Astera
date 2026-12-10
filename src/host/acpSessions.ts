@@ -17,9 +17,12 @@
 //   session that has not changed is answered without the disk; the journal itself is read once, at the first read after a
 //   Host start (Review Focus 1).
 // - **Host restart**: records are mapped through restartMapping and journaled; nothing is spawned or re-prompted (§3.5).
-//
-// Permissions are answered by an interim policy until Task 8 brings the approval cards: yolo allows the agent's allow
-// option, anything else is answered cancelled. Never one the agent did not offer.
+// - **Permissions** (Task 8, acpPermissions.ts): a request asked within a turn goes to the approval gate with the
+//   agentPermissionMode (yolo/manual) and the record's unattended policy; while a card is open the session is
+//   awaitingApproval, and a card never outlives its turn (a cancel, the turn's end or the agent's end closes it). Outside a
+//   turn (a request read with an open's answer, while the session starts or recovers, or between turns) no card can wait,
+//   so only yolo's allow answers it, else it is refused (reject_once, else cancelled). During a cancel, a close or the
+//   agent's end it is answered cancelled, never by yolo. Never an option the agent did not offer.
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import type { ProcFactory, ProcLike } from '../core/sessions/proc'
@@ -52,6 +55,7 @@ import { JOURNAL_SEGMENT_MAX_BYTES, openSessionJournal, readJournal, type Sessio
 import { chatTurnsOf, conversationOf } from '../core/acpSessions/conversation'
 import { chatStatusOf, LifecycleError, nextLifecycle, restartMapping, stateOf, stopPath, type AcpLifecycle } from '../core/acpSessions/lifecycle'
 import { localRuntimeId, newAcpSessionId, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
+import { allowOnlyOf, createAcpPermissionGate, type AcpPermissionGate } from './acpPermissions'
 import type { AcpSessionCreate, AcpSessionsPort, ChatSendResult, ChatTurnState, HostSession, SessionSources } from '../core/orchestration/command'
 import type { ConvTurn } from '../core/history/convTypes'
 import type { ChatTurn } from '../core/sessions/chatRead'
@@ -108,6 +112,8 @@ export interface AcpSessionManager {
   conversation(id: string, before?: number): Promise<{ turns: ConvTurn[]; from: number; more: boolean; available: true; version: string } | null>
   chatTurns(id: string, last: number): Promise<ChatTurn[]>
   subscribe(cb: (id: string, s: AcpSessionSignal) => void): () => void
+  /** The sessions' open permission cards (Task 8): what the app shows and `chats pending`/`chats answer` reach. */
+  readonly gate: Pick<AcpPermissionGate, 'open' | 'prompts' | 'answer'>
   /** Disposes connections, flushes journals; records stay as they are. */
   dispose(): Promise<void>
 }
@@ -280,6 +286,23 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     }
   }
   const dirOf = (id: string): string => path.join(profilePaths(d.profileDir).acpSessions, id)
+
+  // The approval gate (Task 8): its lines go to the session's journal with the running turn's id, and its first card
+  // opening or last closing moves the lifecycle (cardsChanged)
+  const gate = createAcpPermissionGate({
+    journal: (sid, draft) => {
+      const s = sessions.get(sid)
+      if (s === undefined) return
+      put(s, draft.turnId === undefined && s.turn !== null ? { ...draft, turnId: s.turn.id } : draft)
+    },
+    appAttached: () => d.appAttached(),
+    onAppChange: (cb) => d.onAppChange(cb),
+    signal: (sid, waiting) => {
+      const s = sessions.get(sid)
+      if (s !== undefined) cardsChanged(s, waiting)
+    },
+    log
+  })
 
   function liveOf(rec: AcpSessionRecord, fresh: boolean): Live {
     return {
@@ -519,6 +542,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
    *  a send, and a cancel or a stop waits for it. */
   function ended(s: Live, e: EndReport, midTurn: boolean): Promise<void> {
     if (s.ending) return s.ending
+    // Set first: the cards closed below leave the lifecycle to this end (awaitingApproval goes straight to it)
+    let over: () => void = () => {}
+    const ending = new Promise<void>((r) => (over = r))
+    s.ending = ending
     if (e.stderrTail) log(`acp session ${s.id}: the agent's last words: ${lastWords(e.stderrTail, LAST_WORDS_MAX)}`)
     const turnId = s.turn?.id
     if (e.kind === 'violation') {
@@ -526,8 +553,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     } else {
       put(s, { kind: 'transport.disconnected', payload: { generation: s.rec.generation, exitCode: e.exitCode, ...(midTurn ? { uncertain: true } : {}) } })
     }
+    // The connection answered the agent's open requests cancelled as it ended; the cards close with the turn
+    gate.closeAll(s.id, 'cancel')
     finishTurn(s, 'unknown')
-    const run = (async () => {
+    void (async () => {
       await flushed(s)
       if (e.kind === 'violation') transition(s, 'failed', 'violation')
       else
@@ -535,11 +564,13 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           if (midTurn) r.uncertain = true
           else delete r.uncertain
         })
-    })().finally(() => {
-      s.ending = null
-    })
-    s.ending = run
-    return run
+    })()
+      .catch((x: unknown) => log(`acp session ${s.id}: the agent's end could not be recorded: ${messageOf(x)}`))
+      .finally(() => {
+        s.ending = null
+        over()
+      })
+    return ending
   }
 
   function onEnd(s: Live, e: EndReport): void {
@@ -580,40 +611,33 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     }
   }
 
-  /** Until Task 8's approval cards: yolo answers the agent's allow option, anything else is answered cancelled. */
-  async function permission(s: Live, ask: AcpPermissionAsk): Promise<AcpPermissionOutcome> {
-    const requestId = `perm_${randomBytes(4).toString('hex')}`
-    const turn = s.turn?.id !== undefined ? { turnId: s.turn.id } : {}
-    const tc = ask.toolCall
-    put(s, {
-      kind: 'permission.requested',
-      payload: {
-        requestId,
-        ...(tc.toolCallId !== undefined ? { toolCallId: redactAgentText(tc.toolCallId, NAME_MAX) } : {}),
-        title: redactAgentText(tc.title ?? '', TITLE_MAX),
-        ...(tc.kind !== undefined ? { kind: redactAgentText(tc.kind, NAME_MAX) } : {}),
-        options: ask.options.slice(0, OPTIONS_MAX).map((o) => ({
-          optionId: redactAgentText(o.optionId, NAME_MAX),
-          kind: redactAgentText(o.kind, NAME_MAX),
-          ...(o.name !== undefined ? { name: redactAgentText(o.name, TITLE_MAX) } : {})
-        }))
-      },
-      ...turn
-    })
+  /** A permission request of the agent, routed by what the session is doing when it is read (after the mode, which may
+   *  outlast a cancel): within a turn to the gate's policy and cards; during a cancel, a close or the end answered
+   *  cancelled (never yolo's allow); outside a turn yolo's allow alone, else refused. Never throws. */
+  async function permission(s: Live, ask: AcpPermissionAsk, current: () => boolean): Promise<AcpPermissionOutcome> {
     let mode: 'yolo' | 'manual' = 'manual'
     try {
       mode = await d.permissionMode()
     } catch (e) {
       log(`acp session ${s.id}: the permission mode could not be read (${messageOf(e)}); answered as manual`)
     }
-    const allow = ask.options.find((o) => o.kind === 'allow_once') ?? ask.options.find((o) => o.kind === 'allow_always')
-    const outcome: AcpPermissionOutcome = mode === 'yolo' && allow !== undefined ? { outcome: 'selected', optionId: allow.optionId } : { outcome: 'cancelled' }
-    put(s, {
-      kind: 'permission.resolved',
-      payload: { requestId, outcome: outcome.outcome, ...(outcome.outcome === 'selected' ? { optionId: redactAgentText(outcome.optionId, NAME_MAX) } : {}), by: 'policy' },
-      ...turn
-    })
-    return outcome
+    if (!current()) return { outcome: 'cancelled' }
+    const l = s.rec.lifecycle
+    if (l === 'canceling' || l === 'closing' || s.stopAsked || s.ending !== null || NO_PROCESS.has(l)) return gate.refuse(s.id, ask, 'cancel')
+    const o = { mode, unattended: s.rec.unattended ?? ('hold' as const) }
+    if ((l === 'running' || l === 'awaitingApproval') && s.turn !== null) return gate.ask(s.id, ask, o)
+    // Starting, recovering, ready, or a turn's end being written: there is no turn for a card to hold
+    if (mode === 'yolo' && allowOnlyOf(ask.options) !== null) return gate.ask(s.id, ask, o)
+    return gate.refuse(s.id, ask, 'no-turn')
+  }
+
+  /** The gate opened the session's first card (`waiting`) or closed its last. Within a turn the lifecycle follows it; a
+   *  card closed by a cancel (canceling) or the agent's end (ending) leaves the lifecycle to them. */
+  function cardsChanged(s: Live, waiting: boolean): void {
+    const l = s.rec.lifecycle
+    if (waiting) {
+      if (l === 'running' && s.turn !== null) transition(s, 'awaitingApproval', 'permission')
+    } else if (l === 'awaitingApproval' && s.ending === null) transition(s, 'running', 'permission-answered')
   }
 
   // ---- starting an agent ----
@@ -670,7 +694,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       onUpdate: (u) => {
         if (current()) onUpdate(s, u)
       },
-      onPermission: (a) => (current() ? permission(s, a) : Promise.resolve({ outcome: 'cancelled' })),
+      onPermission: (a) => (current() ? permission(s, a, current) : Promise.resolve({ outcome: 'cancelled' })),
       onEnd: (e) => {
         if (current()) onEnd(s, e)
       },
@@ -734,6 +758,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     if ((l !== 'running' && l !== 'awaitingApproval') || conn === null) return Promise.resolve({ outcome: 'not-running' })
     const turn = s.turn
     transition(s, 'canceling', 'cancel')
+    // UA-19: the cards close and are journaled; the connection's cancel answers the agent's requests cancelled
+    gate.closeAll(s.id, 'cancel')
     const run = (async (): Promise<CancelOutcome> => {
       // Asked, then confirmed only when the prompt's answer is seen (spec 3.3, the S2 cancelTask pattern)
       const how = await conn.cancel()
@@ -983,11 +1009,16 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         .then(
           async (r) => {
             if (s.turn !== t) return
+            // A card the agent did not wait for closes with its turn (awaitingApproval goes back to running, then ready)
+            gate.closeAll(s.id, 'cancel')
             finishTurn(s, redactAgentText(r.stopReason, NAME_MAX))
             await settled('turn-finished')
           },
           async (e: unknown) => {
             if (s.turn !== t) return
+            // The turn is over whatever failed: its cards close first, so awaitingApproval is running again and the
+            // failure below reaches a state the table has (Task 7 handled running only)
+            gate.closeAll(s.id, 'cancel')
             const answered = e instanceof AcpFailure && e.kind === 'agent-error'
             // A failure on a connection that is still there (a write that failed, a refused request): the turn is over
             // and the session can take the next. An end the connection reported finished the turn already (onEnd runs
@@ -1018,7 +1049,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     turnOf(id) {
       const s = sessions.get(id)
       if (s === undefined) return undefined
-      return { alive: aliveOf(s), status: chatStatusOf(s.rec.lifecycle), error: s.lastError, prompt: null }
+      return { alive: aliveOf(s), status: chatStatusOf(s.rec.lifecycle), error: s.lastError, prompt: gate.prompts(id)[0] ?? null }
     },
 
     async cancel(id) {
@@ -1114,9 +1145,17 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       }
     },
 
+    gate: {
+      open: (id) => gate.open(id),
+      prompts: (id) => gate.prompts(id),
+      answer: (id, requestId, a, by) => gate.answer(id, requestId, a, by)
+    },
+
     dispose() {
       if (disposing) return disposing
       disposed = true
+      // Every open card settles cancelled; the connections' ends answer the agents
+      gate.dispose()
       disposing = (async () => {
         const conns: AcpConnection[] = []
         for (const s of sessions.values()) {
