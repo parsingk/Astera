@@ -1,5 +1,5 @@
 // The evidence records the catalog's statuses come from (provider-capability-baseline.json, measured 2026-12-09). Only
-// real-account records make a status supported; the ACP agents have none yet, so their work roles stay unverified.
+// real-account records make a status supported; of the ACP agents only Antigravity's worker role has one (PoC-A), so every other work role stays unverified.
 import type { AgentCapabilities, Capability, Evidence, Role } from './types'
 
 export interface EvidenceRecord {
