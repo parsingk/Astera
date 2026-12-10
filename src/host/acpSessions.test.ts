@@ -1,0 +1,679 @@
+// The Host's ACP session manager (S5 Task 7) over the scenario fake agent: a real child process per session, a temp
+// profile, and the journal and registry read from the disk as a reader after a Host restart would read them.
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+// The journal reader is watched, so a test can see when the manager goes to the disk for a conversation
+vi.mock('../core/acpSessions/journal', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../core/acpSessions/journal')>()
+  return { ...actual, readJournal: vi.fn(actual.readJournal) }
+})
+
+import { readJournal } from '../core/acpSessions/journal'
+import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
+import type { ProcFactory, ProcLike, ProcSpawnOptions } from '../core/sessions/proc'
+import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
+import { readAcpRegistry, writeAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
+import type { AcpLifecycle } from '../core/acpSessions/lifecycle'
+import type { ProviderEventEnvelope } from '../core/acpSessions/envelope'
+import type { ExternalReviewer } from '../core/settings/externalReviewers'
+import { profilePaths } from '../core/profile/paths'
+import { fakeAgent, recorded, type FakeScenario } from '../core/acp/__fixtures__/fakeAcpV1.js'
+import { createAcpSessionManager, type AcpSessionDeps, type AcpSessionManager } from './acpSessions'
+
+// 20 s: a real child process on a loaded machine.
+const until = <T>(check: () => T | undefined | false | Promise<T | undefined | false>, ms = 20_000): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const t0 = Date.now()
+    const tick = async (): Promise<void> => {
+      let v: T | undefined | false
+      try {
+        v = await check()
+      } catch {
+        v = undefined
+      }
+      if (v !== undefined && v !== false) return resolve(v)
+      if (Date.now() - t0 > ms) return reject(new Error('timed out'))
+      setTimeout(() => void tick(), 20)
+    }
+    void tick()
+  })
+const pidAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+const errorOf = async (p: Promise<unknown>): Promise<Error & { code?: string; agent?: string }> => {
+  const e = await p.then(
+    () => null,
+    (x: unknown) => x
+  )
+  expect(e).toBeInstanceOf(Error)
+  return e as Error & { code?: string; agent?: string }
+}
+
+const text = (t: string): Record<string, unknown> => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } })
+const MODEL = { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'a', options: [{ value: 'a', name: 'A' }, { value: 'b', name: 'B' }] }
+const AGENT_ID = 'ext_0000abcd'
+
+type Rec = ReturnType<typeof recorded>
+const ins = (r: Rec): Array<Record<string, unknown>> => r.filter((x) => x.dir === 'in').map((x) => x.msg)
+const methods = (r: Rec): unknown[] => ins(r).map((m) => m.method)
+const promptsOf = (r: Rec): string[] =>
+  ins(r)
+    .filter((m) => m.method === 'session/prompt')
+    .map((m) => ((m.params as { prompt: Array<{ text: string }> }).prompt[0] as { text: string }).text)
+
+let root = ''
+let profileDir = ''
+let cwd = ''
+let fakes = ''
+const managers: AcpSessionManager[] = []
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-mgr-'))
+  profileDir = path.join(root, 'profile')
+  cwd = path.join(root, 'work')
+  fakes = path.join(root, 'fakes')
+  for (const d of [profileDir, cwd, fakes]) fs.mkdirSync(d, { recursive: true })
+  vi.mocked(readJournal).mockClear()
+})
+afterEach(async () => {
+  for (const m of managers.splice(0)) await m.dispose()
+  try {
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  } catch {
+    // a fake still closing holds its record file a moment longer
+  }
+})
+
+/** A manager over `agents`, its spawns recorded, as the Host would build it (nodeProcFactory, yolo, compatibility). */
+function managerOf(agents: ExternalReviewer[], over: Partial<AcpSessionDeps> = {}) {
+  const spawns: Array<{ file: string; args: string[]; opts: ProcSpawnOptions; proc: ProcLike }> = []
+  const logs: string[] = []
+  const base: ProcFactory = over.spawn ?? nodeProcFactory
+  const deps: AcpSessionDeps = {
+    profileDir,
+    clientVersion: '9.9.9',
+    platform: process.platform,
+    agents: async () => agents,
+    env: () => process.env,
+    permissionMode: async () => 'yolo',
+    policyMode: async () => 'compatibility',
+    appAttached: () => false,
+    onAppChange: () => () => {},
+    log: (m) => logs.push(m),
+    ...over,
+    spawn: (file, args, opts) => {
+      const proc = base(file, args, opts)
+      spawns.push({ file, args, opts, proc })
+      return proc
+    }
+  }
+  const m = createAcpSessionManager(deps)
+  managers.push(m)
+  return { m, spawns, logs }
+}
+
+/** The fake on `s`, registered as AGENT_ID. */
+function registered(s: FakeScenario, name = 'Fake Agent') {
+  const f = fakeAgent(s, fakes)
+  const reg: ExternalReviewer = { id: AGENT_ID, name, command: f.command, args: f.args }
+  return { f, reg, rec: () => recorded(f.record) }
+}
+
+const journalDir = (id: string): string => path.join(profilePaths(profileDir).acpSessions, id)
+/** The session's journal as the disk holds it, oldest first. */
+function journal(id: string): ProviderEventEnvelope[] {
+  const out: ProviderEventEnvelope[] = []
+  for (const name of ['events.1.jsonl', 'events.jsonl']) {
+    const file = path.join(journalDir(id), name)
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) continue
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      if (line.trim() === '') continue
+      try {
+        out.push(JSON.parse(line) as ProviderEventEnvelope)
+      } catch {
+        // a line being written
+      }
+    }
+  }
+  return out
+}
+const kinds = (id: string): string[] => journal(id).map((e) => e.kind)
+const ofKind = <T = Record<string, unknown>>(id: string, kind: string): T[] => journal(id).filter((e) => e.kind === kind).map((e) => e.payload as T)
+const states = (id: string): string[] => ofKind<{ from: string; to: string }>(id, 'session.state').map((p) => `${p.from}>${p.to}`)
+const onDisk = async (id: string): Promise<AcpSessionRecord | undefined> => (await readAcpRegistry(profileDir)).find((r) => r.id === id)
+
+describe('createAcpSessionManager', () => {
+  it('creates a session: acp_ id, chat row with agent and lifecycle ready, started and ready journaled', async () => {
+    // UA-04
+    const { reg, rec } = registered({ turns: [], sessionCapabilities: { resume: true }, loadSession: true })
+    const { m, spawns } = managerOf([reg])
+    const row = await m.create({ agentId: AGENT_ID, cwd, title: 'Fix the build' }, { callerBoxed: false })
+
+    expect(row.id).toMatch(/^acp_[0-9a-f]{12}$/)
+    expect(row).toMatchObject({
+      kind: 'chat',
+      title: 'Fix the build',
+      accountId: null,
+      cwd,
+      alive: true,
+      state: 'unknown',
+      lifecycle: 'ready',
+      agent: { id: `custom.${AGENT_ID}`, instanceId: AGENT_ID, name: 'Fake Agent', adapter: 'acp' },
+      sources: { status: 'chat', prompt: 'chat', usage: 'none', conversation: 'chat' }
+    })
+    expect(row.restartOf).toBeUndefined()
+    expect(m.has(row.id)).toBe(true)
+    expect(m.rows().map((r) => r.id)).toEqual([row.id])
+
+    // One process, spawned as the brief says
+    expect(spawns).toHaveLength(1)
+    expect(spawns[0].opts).toMatchObject({ cwd, group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
+    expect(methods(rec())).toEqual(['initialize', 'session/new'])
+
+    const r = m.record(row.id)!
+    expect(r).toMatchObject({ lifecycle: 'ready', generation: 1, title: 'Fix the build', cwd, agent: row.agent })
+    expect(r.binding).toMatchObject({ instanceId: AGENT_ID, command: reg.command, args: reg.args, agentName: 'fake-v1', agentVersion: '1.0.0', cwd, providerSessionId: 'p1' })
+    expect(r.binding.runtimeId).toMatch(/^loc_[0-9a-f]{16}$/)
+    expect(r.capabilities).toMatchObject({ protocolVersion: 1, loadSession: true, sessionCapabilities: { resume: true } })
+    expect(await onDisk(row.id)).toMatchObject({ lifecycle: 'ready', binding: { providerSessionId: 'p1' } })
+    expect(m.facts(row.id)).toMatchObject({ lifecycle: 'ready', uncertain: false, agentName: 'Fake Agent', resume: true, load: true, trimmed: false, incomplete: false })
+
+    // session.started (agent ids, the handshake) then session.ready, every lifecycle change journaled
+    await until(() => kinds(row.id).includes('session.ready'))
+    const k = kinds(row.id)
+    expect(k.indexOf('session.started')).toBeGreaterThanOrEqual(0)
+    expect(k.indexOf('session.started')).toBeLessThan(k.indexOf('session.ready'))
+    const started = ofKind<{ agent: Record<string, unknown>; handshake: Record<string, unknown> }>(row.id, 'session.started')[0]
+    expect(started.agent).toMatchObject({ id: `custom.${AGENT_ID}`, instanceId: AGENT_ID })
+    expect(started.handshake).toMatchObject({ protocolVersion: 1, agent: { name: 'fake-v1', version: '1.0.0' }, loadSession: true })
+    expect(states(row.id)).toEqual(['created>starting', 'starting>ready'])
+    const events = journal(row.id)
+    expect(new Set(events.map((e) => e.sessionId))).toEqual(new Set([row.id]))
+    expect(new Set(events.map((e) => e.generation))).toEqual(new Set([1]))
+    expect(new Set(events.map((e) => e.runtimeId))).toEqual(new Set([r.binding.runtimeId]))
+    expect(events.map((e) => e.sequence)).toEqual(events.map((_, i) => i + 1))
+  })
+
+  it('runs two turns in order and returns to ready after each', async () => {
+    // UA-09; an unknown update's notice is journaled once per session
+    const mystery = { sessionUpdate: 'mystery_update' }
+    const { reg, rec } = registered({
+      turns: [
+        [{ update: text('one') }, { update: mystery }, { update: mystery }, { stop: 'end_turn' }],
+        [{ update: text('two') }, { update: mystery }, { stop: 'end_turn' }]
+      ]
+    })
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+
+    expect(await m.send(id, 'first')).toEqual({ sent: true })
+    expect(m.record(id)!.lifecycle).toBe('running')
+    expect(m.turnOf(id)).toEqual({ alive: true, status: 'working', error: null, prompt: null })
+    await until(() => m.record(id)!.lifecycle === 'ready')
+    expect(await m.send(id, 'second', { person: true })).toEqual({ sent: true })
+    await until(() => m.record(id)!.lifecycle === 'ready')
+    expect(m.turnOf(id)).toEqual({ alive: true, status: 'idle', error: null, prompt: null })
+
+    expect(promptsOf(rec())).toEqual(['first', 'second'])
+    await until(() => ofKind(id, 'turn.finished').length === 2)
+    const finished = ofKind<{ turnId: string; stopReason: string }>(id, 'turn.finished')
+    const started = ofKind<{ turnId: string }>(id, 'turn.started')
+    expect(started.map((p) => p.turnId)).toEqual(finished.map((p) => p.turnId))
+    expect(finished.map((p) => p.stopReason)).toEqual(['end_turn', 'end_turn'])
+    expect(new Set(started.map((p) => p.turnId)).size).toBe(2)
+    // Each turn: its start, the person's prompt, the agent's text, every message completed, then its end
+    const t1 = journal(id).filter((e) => e.turnId === started[0].turnId).map((e) => e.kind)
+    expect(t1[0]).toBe('turn.started')
+    expect(t1.at(-1)).toBe('turn.finished')
+    const completed = journal(id)
+      .filter((e) => e.kind === 'message.completed' && e.turnId === started[0].turnId)
+      .map((e) => e.payload as { role: string; final: boolean })
+    expect(completed.map((p) => p.role).sort()).toEqual(['assistant', 'user'])
+    expect(completed.every((p) => p.final === true)).toBe(true)
+    // The agent's end of a turn is journaled as it comes: waited for, not read once
+    await until(() => states(id).length === 6)
+    expect(states(id)).toEqual(['created>starting', 'starting>ready', 'ready>running', 'running>ready', 'ready>running', 'running>ready'])
+    expect(ofKind(id, 'notice')).toEqual([{ cause: 'unknown-update', update: 'mystery_update' }])
+
+    const conv = await m.conversation(id)
+    expect(conv).toMatchObject({ from: 0, more: false, available: true })
+    expect(conv!.turns.map((t) => [t.role, t.parts.map((p) => (p.kind === 'text' ? p.text : p.kind)).join('')])).toEqual([
+      ['user', 'first'],
+      ['assistant', 'one'],
+      ['user', 'second'],
+      ['assistant', 'two']
+    ])
+    expect(await m.chatTurns(id, 2)).toEqual([
+      { role: 'user', text: 'second', tools: [] },
+      { role: 'assistant', text: 'two', tools: [] }
+    ])
+  })
+
+  it("an edit tool's paths reach the conversation the manager answers", async () => {
+    // Carried from Task 5: an edit, delete or move tool part carries its paths (the checkpoint briefing's edited files)
+    const edit = { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit a.ts', kind: 'edit', status: 'completed', locations: [{ path: path.join(cwd, 'a.ts') }] }
+    const { reg } = registered({ turns: [[{ update: edit }, { update: text('done') }, { stop: 'end_turn' }]] })
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'edit it')
+    await until(() => m.record(id)!.lifecycle === 'ready')
+    const tool = (await m.conversation(id))!.turns.flatMap((t) => t.parts).find((p) => p.kind === 'tool') as { paths?: string[] } | undefined
+    expect(tool?.paths).toEqual([path.join(cwd, 'a.ts')])
+  })
+
+  it('a second send while a turn runs is refused and the agent sees one prompt', async () => {
+    // Review Focus 2
+    const { reg, rec } = registered({ turns: [[{ update: text('slow') }, { sleepMs: 400 }, { stop: 'end_turn' }]] })
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+
+    const [a, b] = await Promise.allSettled([m.send(id, 'from the pane'), m.send(id, 'from the CLI')])
+    const won = [a, b].filter((x) => x.status === 'fulfilled')
+    const lost = [a, b].filter((x): x is PromiseRejectedResult => x.status === 'rejected')
+    expect(won).toHaveLength(1)
+    expect(lost).toHaveLength(1)
+    expect((lost[0].reason as { code?: string }).code).toBe('BUSY')
+    expect((lost[0].reason as Error).message).toContain('running')
+    // Refused at once in another lifecycle too
+    const e = await errorOf(m.send(id, 'third'))
+    expect(e.code).toBe('BUSY')
+
+    await until(() => m.record(id)!.lifecycle === 'ready')
+    expect(promptsOf(rec())).toHaveLength(1)
+    expect(ofKind(id, 'turn.started')).toHaveLength(1)
+  })
+
+  it('in Enforce mode, or for a sandboxed caller, nothing is written or spawned', async () => {
+    // UA-18
+    const { reg } = registered({ turns: [] })
+    const enforced = managerOf([reg], { policyMode: async () => 'enforce' })
+    const e1 = await errorOf(enforced.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false }))
+    expect(e1.message).toBe('ENFORCE_UNAVAILABLE: acp-agent')
+
+    const boxed = managerOf([reg])
+    const e2 = await errorOf(boxed.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: true }))
+    expect(e2.message).toBe('SANDBOX_UNAVAILABLE: acp-agent')
+
+    expect(enforced.spawns).toHaveLength(0)
+    expect(boxed.spawns).toHaveLength(0)
+    expect(enforced.m.rows()).toEqual([])
+    expect(boxed.m.rows()).toEqual([])
+    expect(await readAcpRegistry(profileDir)).toEqual([])
+    expect(fs.existsSync(profilePaths(profileDir).acpSessions)).toBe(false)
+  })
+
+  it('a sign-in failure is tried once and leaves a failed record with AUTH_REQUIRED', async () => {
+    // UA-07: the agent's own words, redacted; no authenticate, no second try
+    const { reg, rec } = registered({ turns: [], newSession: { error: { code: -32000, message: 'Authentication required. Run fake login (apiKey: sk-abc123)' } } })
+    const { m, spawns } = managerOf([reg])
+    const e = await errorOf(m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false }))
+    expect(e.code).toBe('AUTH_REQUIRED')
+    expect(e.agent).toBe('Fake Agent')
+    expect(e.message).toContain('Authentication required')
+    expect(e.message).not.toContain('sk-abc123')
+
+    expect(spawns).toHaveLength(1)
+    expect(methods(rec())).toEqual(['initialize', 'session/new'])
+    const [row] = m.rows()
+    expect(row).toMatchObject({ lifecycle: 'failed', state: 'unknown' })
+    await until(() => m.rows()[0].alive === false)
+    expect(await onDisk(row.id)).toMatchObject({ lifecycle: 'failed' })
+    await until(() => ofKind(row.id, 'error').length === 1)
+    const [err] = ofKind<{ code: string; message: string; agent: string }>(row.id, 'error')
+    expect(err).toMatchObject({ code: 'AUTH_REQUIRED', agent: 'Fake Agent' })
+    expect(err.message).toContain('Authentication required')
+    expect(JSON.stringify(journal(row.id))).not.toContain('sk-abc123')
+    expect(states(row.id)).toEqual(['created>starting', 'starting>failed'])
+  })
+
+  it('an oversize frame fails the session with PROTOCOL_ERROR and kills the process', async () => {
+    // UA-11
+    const { reg } = registered({ turns: [[{ update: text('about to break') }, { oversizeChars: JSONRPC_LINE_MAX_CHARS + 10 }, { sleepMs: 60_000 }]] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    const pid = spawns[0].proc.pid
+    await m.send(id, 'go')
+
+    await until(() => m.record(id)!.lifecycle === 'failed')
+    await until(() => !pidAlive(pid))
+    await until(() => m.rows()[0].alive === false)
+    await until(() => ofKind(id, 'turn.finished').length === 1)
+    expect(ofKind<{ code: string }>(id, 'error').map((p) => p.code)).toEqual(['PROTOCOL_ERROR'])
+    expect(ofKind<{ stopReason: string }>(id, 'turn.finished')[0].stopReason).toBe('unknown')
+    await until(() => states(id).at(-1) === 'running>failed')
+    expect(states(id)).toEqual(['created>starting', 'starting>ready', 'ready>running', 'running>failed'])
+    await until(async () => (await onDisk(id))?.lifecycle === 'failed')
+  })
+
+  it('the agent exiting mid-turn leaves it disconnected, uncertain, the turn unknown', async () => {
+    // UA-20
+    const { reg } = registered({ turns: [[{ update: text('half way') }, { sleepMs: 100 }, { exit: 3 }]] })
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'go')
+
+    await until(() => m.record(id)!.lifecycle === 'disconnected')
+    expect(m.record(id)!.uncertain).toBe(true)
+    expect(m.facts(id)).toMatchObject({ lifecycle: 'disconnected', uncertain: true })
+    expect(m.rows()[0]).toMatchObject({ alive: false, state: 'unknown', lifecycle: 'disconnected' })
+    expect(m.turnOf(id)).toMatchObject({ alive: false, status: 'idle' })
+    await until(() => ofKind(id, 'turn.finished').length === 1)
+    expect(ofKind(id, 'transport.disconnected')).toEqual([{ generation: 1, exitCode: 3, uncertain: true }])
+    expect(ofKind<{ stopReason: string }>(id, 'turn.finished')[0].stopReason).toBe('unknown')
+    const k = kinds(id)
+    expect(k.indexOf('transport.disconnected')).toBeLessThan(k.indexOf('turn.finished'))
+    await until(async () => (await onDisk(id))?.lifecycle === 'disconnected')
+    expect(await onDisk(id)).toMatchObject({ lifecycle: 'disconnected', uncertain: true })
+    // A prompt is not sent to a session with no agent
+    expect((await errorOf(m.send(id, 'again'))).code).toBe('BUSY')
+  })
+
+  it('the agent exiting between turns leaves it disconnected and not uncertain', async () => {
+    const { reg } = registered({ turns: [[{ stop: 'end_turn' }]] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'one')
+    await until(() => m.record(id)!.lifecycle === 'ready')
+    // The agent dies on its own, no turn running
+    process.kill(spawns[0].proc.pid)
+
+    await until(() => m.record(id)!.lifecycle === 'disconnected')
+    expect(m.record(id)!.uncertain).toBeUndefined()
+    expect(m.facts(id)!.uncertain).toBe(false)
+    expect(m.rows()[0].alive).toBe(false)
+    await until(() => ofKind(id, 'transport.disconnected').length === 1)
+    const [gone] = ofKind<Record<string, unknown>>(id, 'transport.disconnected')
+    expect(gone.generation).toBe(1)
+    expect(typeof gone.exitCode).toBe('number')
+    expect('uncertain' in gone).toBe(false)
+    expect(ofKind<{ stopReason: string }>(id, 'turn.finished').map((p) => p.stopReason)).toEqual(['end_turn'])
+    await until(() => states(id).at(-1) === 'ready>disconnected')
+    await until(async () => (await onDisk(id))?.lifecycle === 'disconnected')
+  })
+
+  it('cancel confirmed returns to ready', async () => {
+    // UA-19
+    const { reg, rec } = registered({ turns: [[{ update: text('working') }, { waitCancel: true }], [{ update: text('next') }, { stop: 'end_turn' }]] })
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(await m.cancel(id)).toEqual({ outcome: 'not-running' })
+    await m.send(id, 'long task')
+    await until(() => promptsOf(rec()).length === 1)
+
+    expect(await m.cancel(id)).toEqual({ outcome: 'confirmed' })
+    expect(m.record(id)!.lifecycle).toBe('ready')
+    expect(m.rows()[0].alive).toBe(true)
+    expect(methods(rec())).toContain('session/cancel')
+    await until(() => ofKind(id, 'turn.finished').length === 1)
+    expect(ofKind<{ stopReason: string }>(id, 'turn.finished')[0].stopReason).toBe('cancelled')
+    expect(states(id).slice(2)).toEqual(['ready>running', 'running>canceling', 'canceling>ready'])
+
+    // The session goes on
+    await m.send(id, 'next one')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 2)
+  })
+
+  it('cancel unconfirmed kills the agent, sees it exit, and goes to unknown', async () => {
+    // UA-19, spec 12.1: no orphan process
+    const { reg } = registered({ turns: [[{ update: text('ignoring you') }, { waitCancel: true, ignore: true }, { sleepMs: 60_000 }]] })
+    const { m, spawns } = managerOf([reg], { timeouts: { cancelMs: 300 } })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    const pid = spawns[0].proc.pid
+    await m.send(id, 'long task')
+    await until(() => ofKind(id, 'message.delta').length >= 2)
+
+    expect(await m.cancel(id)).toEqual({ outcome: 'unconfirmed' })
+    expect(m.record(id)).toMatchObject({ lifecycle: 'unknown', exitObserved: true })
+    expect(pidAlive(pid)).toBe(false)
+    expect(m.rows()[0].alive).toBe(false)
+    expect(m.facts(id)).toMatchObject({ lifecycle: 'unknown', exitObserved: true })
+    await until(() => ofKind(id, 'turn.finished').length === 1)
+    expect(ofKind<{ stopReason: string }>(id, 'turn.finished')[0].stopReason).toBe('unknown')
+    expect(states(id).slice(2)).toEqual(['ready>running', 'running>canceling', 'canceling>unknown'])
+    expect(await onDisk(id)).toMatchObject({ lifecycle: 'unknown', exitObserved: true })
+  })
+
+  it('stop mid-turn cancels first and ends closed; stop uses session/close when offered', async () => {
+    const offered = registered({ sessionCapabilities: { close: true }, turns: [[{ update: text('busy') }, { waitCancel: true }]] })
+    const { m, spawns } = managerOf([offered.reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'long task')
+    await until(() => promptsOf(offered.rec()).length === 1)
+
+    expect(await m.stop(id)).toEqual({ via: 'session/close' })
+    expect(m.record(id)!.lifecycle).toBe('closed')
+    const sent = methods(offered.rec())
+    expect(sent.indexOf('session/cancel')).toBeGreaterThan(-1)
+    expect(sent.indexOf('session/cancel')).toBeLessThan(sent.indexOf('session/close'))
+    await until(() => !pidAlive(spawns[0].proc.pid))
+    expect(m.rows()[0].alive).toBe(false)
+    await until(() => ofKind(id, 'session.closed').length === 1)
+    expect(ofKind(id, 'session.closed')[0]).toMatchObject({ via: 'session/close' })
+    expect(states(id).slice(2)).toEqual(['ready>running', 'running>canceling', 'canceling>ready', 'ready>closing', 'closing>closed'])
+    expect(await m.stop(id)).toEqual({ via: 'already-closed' })
+    expect((await onDisk(id))?.lifecycle).toBe('closed')
+
+    // Not offered: the process is ended
+    const plain = registered({ turns: [] }, 'Plain Agent')
+    const other = managerOf([plain.reg])
+    const s2 = await other.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(await other.m.stop(s2.id)).toEqual({ via: 'kill' })
+    expect(methods(plain.rec())).not.toContain('session/close')
+    expect(other.m.record(s2.id)!.lifecycle).toBe('closed')
+    await until(() => !pidAlive(other.spawns[0].proc.pid))
+  })
+
+  it('a Host restart maps every open record and spawns nothing', async () => {
+    // UA-20; the plan's ruling: a restart never re-attaches or re-prompts
+    const all: AcpLifecycle[] = ['created', 'starting', 'ready', 'running', 'awaitingApproval', 'canceling', 'disconnected', 'recovering', 'unknown', 'closing', 'closed', 'failed']
+    const idOf = (i: number): string => `acp_${(i + 1).toString(16).padStart(12, '0')}`
+    const recordOf = (id: string, lifecycle: AcpLifecycle): AcpSessionRecord => ({
+      schemaVersion: 1,
+      id,
+      title: null,
+      cwd,
+      agent: { id: `custom.${AGENT_ID}`, instanceId: AGENT_ID, name: 'Fake Agent', adapter: 'acp' },
+      binding: { instanceId: AGENT_ID, command: process.execPath, args: [], agentName: 'fake-v1', agentVersion: '1.0.0', runtimeId: 'loc_0000000000000000', cwd, providerSessionId: 'p1' },
+      lifecycle,
+      generation: 1,
+      capabilities: null,
+      configOptions: [],
+      createdAt: '2026-12-10T00:00:00.000Z',
+      updatedAt: '2026-12-10T00:00:00.000Z'
+    })
+    await writeAcpRegistry(profileDir, all.map((l, i) => recordOf(idOf(i), l)))
+    const agents = vi.fn(async () => [] as ExternalReviewer[])
+    const { m, spawns } = managerOf([], { agents })
+    await m.start()
+
+    const expected: Record<AcpLifecycle, AcpLifecycle> = {
+      created: 'failed', starting: 'failed', ready: 'disconnected', running: 'disconnected', awaitingApproval: 'disconnected',
+      canceling: 'unknown', disconnected: 'disconnected', recovering: 'unknown', unknown: 'unknown', closing: 'closed', closed: 'closed', failed: 'failed'
+    }
+    const disk = await readAcpRegistry(profileDir)
+    all.forEach((l, i) => {
+      const id = idOf(i)
+      expect(m.record(id)!.lifecycle, l).toBe(expected[l])
+      expect(disk.find((r) => r.id === id)!.lifecycle, l).toBe(expected[l])
+      expect(m.record(id)!.uncertain, l).toBe(l === 'running' || l === 'awaitingApproval' ? true : undefined)
+    })
+    expect(spawns).toHaveLength(0)
+    expect(agents).not.toHaveBeenCalled()
+    expect(m.rows()).toHaveLength(all.length)
+    expect(m.rows().every((r) => r.alive === false && r.kind === 'chat')).toBe(true)
+    expect(m.facts(idOf(3))).toMatchObject({ lifecycle: 'disconnected', uncertain: true })
+
+    // Each mapped record's journal says why; one left as it was is not even opened
+    await until(() => ofKind(idOf(3), 'session.state').length === 1)
+    expect(ofKind(idOf(3), 'session.state')).toEqual([{ from: 'running', to: 'disconnected', reason: 'host-restart' }])
+    expect(ofKind(idOf(3), 'transport.disconnected')).toEqual([{ generation: 1, uncertain: true }])
+    expect(ofKind(idOf(0), 'session.state')).toEqual([{ from: 'created', to: 'failed', reason: 'host-restart' }])
+    expect(ofKind(idOf(5), 'session.state')).toEqual([{ from: 'canceling', to: 'unknown', reason: 'host-restart' }])
+    expect(ofKind(idOf(9), 'session.state')).toEqual([{ from: 'closing', to: 'closed', reason: 'host-restart' }])
+    for (const i of [6, 8, 10, 11]) expect(fs.existsSync(journalDir(idOf(i)))).toBe(false)
+
+    // A live session the Host left behind: dispose keeps its record as it was, the next start maps it
+    const { reg } = registered({ turns: [] })
+    const first = managerOf([reg])
+    const live = await first.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await first.m.dispose()
+    expect((await onDisk(live.id))?.lifecycle).toBe('ready')
+    const second = managerOf([reg])
+    await second.m.start()
+    expect(second.m.record(live.id)).toMatchObject({ lifecycle: 'disconnected' })
+    expect(second.m.record(live.id)!.uncertain).toBeUndefined()
+    expect(second.spawns).toHaveLength(0)
+  })
+
+  it('a journal marked incomplete stays marked after a Host restart', async () => {
+    // Review Focus 4: the turn goes on, the failure is logged once, the record says so
+    const { reg } = registered({ turns: [[{ update: text('still here') }, { stop: 'end_turn' }]] })
+    const { m, logs } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await until(() => kinds(id).includes('session.ready'))
+    expect(m.facts(id)!.incomplete).toBe(false)
+    // The journal folder is taken away and a file put in its place: no write can land
+    fs.rmSync(journalDir(id), { recursive: true, force: true })
+    fs.writeFileSync(journalDir(id), 'not a folder')
+
+    await m.send(id, 'go on')
+    await until(() => m.record(id)!.lifecycle === 'ready')
+    await until(() => m.record(id)!.journalIncomplete === true)
+    expect(m.facts(id)!.incomplete).toBe(true)
+    await until(async () => (await onDisk(id))?.journalIncomplete === true)
+    expect(logs.filter((l) => l.includes(`acp journal ${id}`)).length).toBeGreaterThanOrEqual(1)
+    await m.dispose()
+
+    // The journal can be written again; the record still says it may be incomplete
+    fs.rmSync(journalDir(id), { force: true })
+    const after = managerOf([reg])
+    await after.m.start()
+    expect(after.m.record(id)!.journalIncomplete).toBe(true)
+    expect(after.m.facts(id)!.incomplete).toBe(true)
+  })
+
+  it('an unchanged session’s conversation is answered without reading the journal', async () => {
+    // Review Focus 1
+    const { reg } = registered({ turns: [[{ update: text('answer') }, { stop: 'end_turn' }]] })
+    const first = managerOf([reg])
+    const { id } = await first.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await first.m.send(id, 'question')
+    await until(() => first.m.record(id)!.lifecycle === 'ready')
+    await first.m.dispose()
+
+    const after = managerOf([reg])
+    await after.m.start()
+    vi.mocked(readJournal).mockClear()
+    const a = await after.m.conversation(id)
+    const b = await after.m.conversation(id)
+    expect(vi.mocked(readJournal)).toHaveBeenCalledTimes(1)
+    expect(a).toEqual(b)
+    expect(a!.turns.map((t) => t.role)).toEqual(['user', 'assistant'])
+    expect(a!.turns[1].parts).toEqual([{ kind: 'text', text: 'answer' }])
+    expect(await after.m.chatTurns(id, 5)).toEqual([
+      { role: 'user', text: 'question', tools: [] },
+      { role: 'assistant', text: 'answer', tools: [] }
+    ])
+    expect(vi.mocked(readJournal)).toHaveBeenCalledTimes(1)
+    expect(await after.m.conversation('acp_ffffffffffff')).toBeNull()
+  })
+
+  it('a session in a folder with a space and Hangul, through a .cmd shim, starts and answers', async () => {
+    // Review Focus 5
+    const here = path.join(root, '홍 길동 proj')
+    fs.mkdirSync(here)
+    const f = fakeAgent({ turns: [[{ update: text('안녕하세요') }, { stop: 'end_turn' }]] }, fakes)
+    let reg: ExternalReviewer = { id: AGENT_ID, name: 'Shim Agent', command: f.command, args: f.args }
+    if (process.platform === 'win32') {
+      // As npm writes one: a .cmd beside nothing else, in a folder with a space
+      const bin = path.join(root, 'npm bin')
+      fs.mkdirSync(bin)
+      const shim = path.join(bin, 'fake agent.cmd')
+      fs.writeFileSync(shim, `@"${process.execPath}" "${f.args[0]}" %*\r\n`)
+      reg = { id: AGENT_ID, name: 'Shim Agent', command: shim, args: f.args.slice(1) }
+    }
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd: here }, { callerBoxed: false })
+    if (process.platform === 'win32') expect(path.basename(spawns[0].file).toLowerCase()).toBe('cmd.exe')
+    expect(spawns[0].opts.cwd).toBe(here)
+    await m.send(id, '안녕')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+
+    expect(m.record(id)!.binding).toMatchObject({ command: reg.command, args: reg.args, cwd: here })
+    expect(ins(recorded(f.record)).find((x) => x.method === 'session/new')!.params).toEqual({ cwd: here, mcpServers: [] })
+    expect(fs.existsSync(path.join(journalDir(id), 'events.jsonl'))).toBe(true)
+    expect(fs.readdirSync(here)).toEqual([])
+    const conv = await m.conversation(id)
+    expect(conv!.turns.map((t) => (t.parts[0].kind === 'text' ? t.parts[0].text : ''))).toEqual(['안녕', '안녕하세요'])
+  })
+
+  it('an unknown ext id and a relative command are refused before spawn', async () => {
+    const { reg } = registered({ turns: [] })
+    const relative: ExternalReviewer = { id: 'ext_0000beef', name: 'Relative', command: 'bin/agent', args: [] }
+    const { m, spawns } = managerOf([reg, relative])
+
+    const unknown = await errorOf(m.create({ agentId: 'ext_ffffffff', cwd }, { callerBoxed: false }))
+    expect(unknown.code).toBe('NOT_FOUND')
+    const rel = await errorOf(m.create({ agentId: 'ext_0000beef', cwd }, { callerBoxed: false }))
+    expect(rel.message).toContain('relative path')
+    expect(rel.code).toBe('COMMAND_REFUSED')
+
+    expect(spawns).toHaveLength(0)
+    expect(m.rows()).toEqual([])
+    expect(await readAcpRegistry(profileDir)).toEqual([])
+  })
+
+  it('what the agent says with its session/new answer is journaled after session.started', async () => {
+    // Carried from Tasks 2 and 3: updates read with the answer reach the manager before openAcpConnection resolves
+    const scripted: ProcFactory = () => {
+      let onLine: (l: string) => void = () => {}
+      let onExit: (e: { exitCode: number }) => void = () => {}
+      let ended = false
+      const say = (o: object): void => onLine(JSON.stringify({ jsonrpc: '2.0', ...o }))
+      return {
+        pid: 0,
+        onLine: (cb) => {
+          onLine = cb
+        },
+        onExit: (cb) => {
+          onExit = cb
+        },
+        write: (line) => {
+          const msg = JSON.parse(line) as { id?: number; method?: string }
+          setImmediate(() => {
+            if (msg.method === 'initialize') say({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: 'scripted', version: '0.1.0' } } })
+            else if (msg.method === 'session/new') {
+              // The answer and two updates in one read
+              say({ id: msg.id, result: { sessionId: 's1', configOptions: [MODEL] } })
+              say({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'config_option_update', configOptions: [{ ...MODEL, currentValue: 'b' }] } } })
+              say({ method: 'session/update', params: { sessionId: 's1', update: text('hello early') } })
+            }
+          })
+        },
+        kill: () => {
+          if (ended) return
+          ended = true
+          setImmediate(() => onExit({ exitCode: 0 }))
+        }
+      }
+    }
+    const reg: ExternalReviewer = { id: AGENT_ID, name: 'Scripted', command: process.execPath, args: [] }
+    const { m } = managerOf([reg], { spawn: scripted })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+
+    await until(() => kinds(id).includes('session.ready'))
+    const k = kinds(id)
+    expect(k.indexOf('session.started')).toBeLessThan(k.indexOf('config.updated'))
+    expect(k.indexOf('session.started')).toBeLessThan(k.indexOf('message.delta'))
+    // The live options, as the connection holds them, not the journal's redacted copy
+    expect(m.record(id)!.configOptions.map((o) => [o.id, o.currentValue])).toEqual([['model', 'b']])
+  })
+})

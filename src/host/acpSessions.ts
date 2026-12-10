@@ -1,0 +1,1037 @@
+// The Host's ACP conversation sessions (S5 Task 7): each one an Astera session id (`acp_<12 hex>`), a registry record, a
+// journal under the profile and, while it runs, one ACP connection to one agent process (no multiplex, spec 4.3). The
+// Host owns them: they outlive the app, and every surface that reads a chat session reads them as `kind: 'chat'` rows.
+//
+// - **Spawn path** (create here; native resume and checkpoint restart in Task 10): Enforce and a sandboxed caller are
+//   refused before anything is written or started (ACP is not an OS sandbox, spec 4.4, UA-18); then the `ext_`
+//   registration, its folder, the version gate and the command as the reviewers resolve it; then the spawn, as its own
+//   process group, with the protocol's line limit.
+// - **Lifecycle** (spec 3.3 and the plan's Ruling edges): every change goes through nextLifecycle, is journaled as
+//   `session.state` and written to the registry. A turn runs only from `ready`; a second prompt meanwhile is refused
+//   (BUSY), never queued or interleaved (Review Focus 2).
+// - **Ends**: an agent that breaks the protocol fails the session (its tree is killed by the connection); one that exits
+//   leaves it `disconnected`, `uncertain` when a turn was running. A cancel that is not seen to land kills the tree, waits
+//   for its end and leaves `unknown` (spec 12.1: no orphan process).
+// - **Journal**: opened lazily, one per session, never twice. What reaches it before it is open is held and written in
+//   order. The conversation the views read is kept in memory from the lines the journal reports written (`onWrite`), so a
+//   session that has not changed is answered without the disk; the journal itself is read once, at the first read after a
+//   Host start (Review Focus 1).
+// - **Host restart**: records are mapped through restartMapping and journaled; nothing is spawned or re-prompted (§3.5).
+//
+// Permissions are answered by an interim policy until Task 8 brings the approval cards: yolo allows the agent's allow
+// option, anything else is answered cancelled. Never one the agent did not offer.
+import { randomBytes } from 'node:crypto'
+import path from 'node:path'
+import type { ProcFactory, ProcLike } from '../core/sessions/proc'
+import {
+  openAcpConnection,
+  type AcpConfigOption,
+  type AcpConnection,
+  type AcpConnectionOptions,
+  type AcpOpen,
+  type AcpPermissionAsk,
+  type AcpPermissionOutcome,
+  type AcpUpdate
+} from '../core/acp/connection'
+import type { HandshakeFacts } from '../core/acp/handshake'
+import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
+import { AcpFailure, redactAgentText } from '../core/acp/shared'
+import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
+import { checkAgentVersion } from '../core/acp/version'
+import { catalogIdOf } from '../core/agents/catalog'
+import { agentErrorOf, type AgentErrorCode } from '../core/agents/errors'
+import { enforceUnavailable } from '../core/audit/enforce'
+import type { AuditMode } from '../core/audit/types'
+import { sandboxUnavailable } from '../core/sandbox/unavailable'
+import { GROUP_KILL_GRACE_MS } from '../core/sessions/nodeProcFactory'
+import { checkCwd } from '../core/sessions/pathProbe'
+import { EXTERNAL_AGENT_ID, type ExternalReviewer } from '../core/settings/externalReviewers'
+import { profilePaths } from '../core/profile/paths'
+import { normalizeUpdate, TOOL_TEXT_MAX, type EnvelopeDraft, type MessageDelta, type ProviderEventEnvelope } from '../core/acpSessions/envelope'
+import { JOURNAL_SEGMENT_MAX_BYTES, openSessionJournal, readJournal, type SessionJournal } from '../core/acpSessions/journal'
+import { chatTurnsOf, conversationOf } from '../core/acpSessions/conversation'
+import { chatStatusOf, LifecycleError, nextLifecycle, restartMapping, stateOf, stopPath, type AcpLifecycle } from '../core/acpSessions/lifecycle'
+import { localRuntimeId, newAcpSessionId, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
+import type { AcpSessionCreate, AcpSessionsPort, ChatSendResult, ChatTurnState, HostSession, SessionSources } from '../core/orchestration/command'
+import type { ConvTurn } from '../core/history/convTypes'
+import type { ChatTurn } from '../core/sessions/chatRead'
+
+export type { AcpSessionCreate } from '../core/orchestration/command'
+
+export type AcpSessionSignal = { type: 'status'; status: 'idle' | 'working' | 'waiting'; prompt?: 'permission' } | { type: 'ended' }
+
+export interface AcpFacts {
+  lifecycle: AcpLifecycle
+  uncertain: boolean
+  agentName: string
+  resume: boolean
+  load: boolean
+  restartOf?: string
+  /** Earlier events were rotated away, as far as the last read of the conversation knows. */
+  trimmed: boolean
+  /** The journal could not record everything (a failed write, an event it had to replace), also before a Host restart. */
+  incomplete: boolean
+  exitObserved?: boolean
+}
+
+export interface AcpSessionDeps {
+  profileDir: string
+  clientVersion: string
+  platform: NodeJS.Platform
+  agents(): Promise<ExternalReviewer[]>
+  spawn: ProcFactory
+  /** The environment an agent started in `cwd` gets before agentChildEnv takes Astera's own keys out. */
+  env(cwd: string): NodeJS.ProcessEnv
+  permissionMode(): Promise<'yolo' | 'manual'>
+  policyMode(): Promise<AuditMode>
+  appAttached(): boolean
+  onAppChange(cb: () => void): () => void
+  now?(): Date
+  log(m: string): void
+  /** The connection's timeouts (tests shorten the cancel wait); absent, the connection's own. */
+  timeouts?: AcpConnectionOptions['timeouts']
+}
+
+export interface AcpSessionManager {
+  /** Reads the registry; maps every record through restartMapping, journals it, spawns nothing. */
+  start(): Promise<void>
+  create(o: AcpSessionCreate, c: { callerBoxed: boolean }): Promise<HostSession>
+  rows(): HostSession[]
+  has(id: string): boolean
+  record(id: string): AcpSessionRecord | undefined
+  facts(id: string): AcpFacts | undefined
+  send(id: string, text: string, by?: { person: true }): Promise<ChatSendResult>
+  turnOf(id: string): ChatTurnState | undefined
+  cancel(id: string): Promise<{ outcome: 'confirmed' | 'unconfirmed' | 'not-running' }>
+  stop(id: string): Promise<{ via: 'session/close' | 'kill' | 'already-closed' }>
+  setOption(id: string, configId: string, value: string | boolean): Promise<AcpConfigOption[]>
+  conversation(id: string, before?: number): Promise<{ turns: ConvTurn[]; from: number; more: boolean; available: true; version: string } | null>
+  chatTurns(id: string, last: number): Promise<ChatTurn[]>
+  subscribe(cb: (id: string, s: AcpSessionSignal) => void): () => void
+  /** Disposes connections, flushes journals; records stay as they are. */
+  dispose(): Promise<void>
+}
+
+/** The command layer's port is a structural view of the manager: this fails to compile when the two drift apart. */
+type PortOf<T extends AcpSessionsPort> = T
+export type AcpSessionManagerPort = PortOf<AcpSessionManager>
+
+/** How many turns one `conversation` page holds; `before` pages back from a page's `from`. */
+export const CONVERSATION_PAGE_TURNS = 100
+/** The events the in-memory conversation keeps, by their serialized size: the journal's own two segments. Past it the
+ *  oldest go and the conversation reads as trimmed, as the journal does. */
+const CONVERSATION_MEMORY_MAX = 2 * JOURNAL_SEGMENT_MAX_BYTES
+/** Distinct unknown or malformed update names noticed per session; past this many no further notice is journaled. */
+const NOTICED_MAX = 100
+const NAME_MAX = 100
+const TITLE_MAX = 300
+const OPTIONS_MAX = 20
+const ROW_SOURCES: SessionSources = { status: 'chat', prompt: 'chat', usage: 'none', conversation: 'chat' }
+/** The lifecycles with no agent process behind them: a signal says the session ended there. */
+const NO_PROCESS: ReadonlySet<AcpLifecycle> = new Set(['disconnected', 'unknown', 'failed', 'closed'])
+
+type EndReport = Parameters<NonNullable<AcpConnectionOptions['onEnd']>>[0]
+type CancelOutcome = { outcome: 'confirmed' | 'unconfirmed' | 'not-running' }
+type StopOutcome = { via: 'session/close' | 'kill' | 'already-closed' }
+type CodedError = Error & { code: string; agent?: string }
+
+/** One turn in flight: its id, the messages it carried (each gets its `message.completed`), and when its end is journaled. */
+interface Turn {
+  id: string
+  messages: Map<string, { messageId?: string; role: 'user' | 'assistant' }>
+  done: Promise<void>
+}
+
+/** The session's conversation as the views read it: the journal's lines, bounded, and the turns made from them. */
+interface Conv {
+  events: ProviderEventEnvelope[]
+  sizes: number[]
+  bytes: number
+  /** The journal on the disk was read (or the session began in this Host, its journal new). */
+  loaded: boolean
+  loading: Promise<void> | null
+  trimmed: boolean
+  turns: ConvTurn[] | null
+  readFailed: boolean
+}
+
+interface Live {
+  id: string
+  rec: AcpSessionRecord
+  /** The generation whose connection is listened to; a callback of any other is ignored (spec 4.3). 0: none. */
+  gen: number
+  proc: ProcLike | null
+  conn: AcpConnection | null
+  journal: SessionJournal | null
+  journalOpening: Promise<SessionJournal> | null
+  /** Drafts put before the journal was open, written in order once it is. */
+  drafts: EnvelopeDraft[]
+  conv: Conv
+  turn: Turn | null
+  noticed: Set<string>
+  lastError: string | null
+  /** An end the connection reported while a cancel waited: the cancel decides what it means. */
+  pendingEnd: EndReport | null
+  /** create's start, while it runs: a stop waits for it (after ending the process, so a hung start does not hold it). */
+  opening: Promise<void> | null
+  stopAsked: boolean
+  /** The last turn's end, until it is written and the session is ready again (a turn's lines are flushed first). */
+  settling: Promise<void> | null
+  canceling: Promise<CancelOutcome> | null
+  stopping: Promise<StopOutcome> | null
+  /** A registry write of this record queued and not begun: the next change rides on it. */
+  queuedWrite: Promise<void> | null
+  /** What subscribers were last told. */
+  told: AcpSessionSignal | null
+}
+
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+function coded(message: string, code: string, agent?: string): CodedError {
+  return Object.assign(new Error(message), { code, ...(agent !== undefined ? { agent } : {}) })
+}
+
+/** The handshake as it is journaled and kept: the agent's own words redacted and cut. */
+function shownHandshake(h: HandshakeFacts): HandshakeFacts {
+  const agent: HandshakeFacts['agent'] = {}
+  for (const k of ['name', 'title', 'version'] as const) {
+    const v = h.agent[k]
+    if (v !== undefined) agent[k] = redactAgentText(v, k === 'title' ? TITLE_MAX : NAME_MAX)
+  }
+  return {
+    ...h,
+    sessionCapabilities: { ...h.sessionCapabilities },
+    mcp: { ...h.mcp },
+    prompt: { ...h.prompt },
+    agent,
+    authMethods: h.authMethods
+      .slice(0, OPTIONS_MAX)
+      .map((m) => ({ id: redactAgentText(m.id, NAME_MAX), ...(m.name !== undefined ? { name: redactAgentText(m.name, TITLE_MAX) } : {}) }))
+  }
+}
+
+/** True once `conn`'s process is seen to end, false when `ms` pass first. */
+function exitWithin(conn: AcpConnection, ms: number): Promise<boolean> {
+  if (conn.hasExited()) return Promise.resolve(true)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    conn.exited.then(() => true),
+    new Promise<boolean>((r) => {
+      timer = setTimeout(() => r(false), ms)
+    })
+  ]).finally(() => clearTimeout(timer))
+}
+
+export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
+  const sessions = new Map<string, Live>()
+  const listeners = new Set<(id: string, s: AcpSessionSignal) => void>()
+  let disposed = false
+  let disposing: Promise<void> | null = null
+  /** Every registry write, in order: what settles before an answer reads the disk. */
+  let writes: Promise<void> = Promise.resolve()
+
+  const now = (): Date => (d.now ? d.now() : new Date())
+  const log = (m: string): void => {
+    try {
+      d.log(m)
+    } catch {
+      // a log that throws is no reason for a session to fail
+    }
+  }
+  const dirOf = (id: string): string => path.join(profilePaths(d.profileDir).acpSessions, id)
+
+  function liveOf(rec: AcpSessionRecord, fresh: boolean): Live {
+    return {
+      id: rec.id,
+      rec,
+      gen: 0,
+      proc: null,
+      conn: null,
+      journal: null,
+      journalOpening: null,
+      drafts: [],
+      conv: { events: [], sizes: [], bytes: 0, loaded: fresh, loading: null, trimmed: false, turns: null, readFailed: false },
+      turn: null,
+      noticed: new Set(),
+      lastError: null,
+      pendingEnd: null,
+      opening: null,
+      stopAsked: false,
+      settling: null,
+      canceling: null,
+      stopping: null,
+      queuedWrite: null,
+      told: null
+    }
+  }
+
+  // ---- the registry ----
+
+  /** Writes the record as it is when the write begins; never rejects (a failure is logged). */
+  function persist(s: Live): Promise<void> {
+    if (s.queuedWrite) return s.queuedWrite
+    const p = writes.then(async () => {
+      s.queuedWrite = null
+      const snapshot = structuredClone(s.rec)
+      await updateAcpRegistry(d.profileDir, (records) => {
+        const i = records.findIndex((r) => r.id === snapshot.id)
+        if (i < 0) return [...records, snapshot]
+        const out = records.slice()
+        out[i] = snapshot
+        return out
+      })
+    })
+    const quiet = p.catch((e: unknown) => log(`acp session ${s.id}: its record could not be written: ${messageOf(e)}`))
+    s.queuedWrite = quiet
+    writes = quiet
+    return quiet
+  }
+
+  function markIncomplete(s: Live): void {
+    if (s.rec.journalIncomplete === true) return
+    s.rec.journalIncomplete = true
+    void persist(s)
+  }
+
+  // ---- the journal and the conversation it feeds ----
+
+  function openJournal(s: Live): Promise<SessionJournal> {
+    if (s.journal) return Promise.resolve(s.journal)
+    if (s.journalOpening) return s.journalOpening
+    const opening = openSessionJournal(dirOf(s.id), {
+      sessionId: s.id,
+      providerId: s.rec.agent.id,
+      runtimeId: s.rec.binding.runtimeId,
+      generation: s.rec.generation,
+      ...(d.now ? { now: d.now } : {}),
+      // The journal logs only a failure, and is incomplete from then on: the record says so, also after a restart
+      log: (m) => {
+        log(m)
+        markIncomplete(s)
+      },
+      onWrite: (e) => written(s, e)
+    }).then(
+      (j) => {
+        s.journal = j
+        s.journalOpening = null
+        for (const x of s.drafts.splice(0)) j.append(x)
+        if (j.incomplete) markIncomplete(s)
+        return j
+      },
+      (e: unknown) => {
+        s.journalOpening = null
+        s.drafts.length = 0
+        log(`acp session ${s.id}: its journal could not be opened: ${messageOf(e)}`)
+        markIncomplete(s)
+        throw e
+      }
+    )
+    s.journalOpening = opening
+    return opening
+  }
+
+  /** One event for the session's journal, in order with every other. A message of the running turn is remembered for
+   *  its `message.completed`. Nothing is journaled once the manager is disposed. */
+  function put(s: Live, draft: EnvelopeDraft): void {
+    if (disposed) return
+    if (draft.kind === 'message.delta' && draft.replayed !== true && draft.turnId !== undefined && s.turn?.id === draft.turnId) {
+      const p = draft.payload as MessageDelta
+      s.turn.messages.set(`${p.role}\n${p.messageId ?? ''}`, { ...(p.messageId !== undefined ? { messageId: p.messageId } : {}), role: p.role })
+    }
+    if (s.journal) {
+      s.journal.append(draft)
+      return
+    }
+    s.drafts.push(draft)
+    void openJournal(s).catch(() => {})
+  }
+
+  /** A line the journal wrote: the in-memory conversation follows it (Review Focus 1). */
+  function written(s: Live, e: ProviderEventEnvelope): void {
+    addEvent(s.conv, e)
+    s.conv.turns = null
+  }
+
+  function addEvent(c: Conv, e: ProviderEventEnvelope): void {
+    let size = 0
+    try {
+      size = JSON.stringify(e).length
+    } catch {
+      size = 0
+    }
+    c.events.push(e)
+    c.sizes.push(size)
+    c.bytes += size
+    while (c.bytes > CONVERSATION_MEMORY_MAX && c.events.length > 1) {
+      c.events.shift()
+      c.bytes -= c.sizes.shift() ?? 0
+      c.trimmed = true
+    }
+  }
+
+  /** The journal on the disk, read once after a Host start, joined with what was written since. A failed read is logged
+   *  once and tried again at the next read; what is in memory is answered meanwhile. */
+  function load(s: Live): Promise<void> {
+    const c = s.conv
+    if (c.loaded) return Promise.resolve()
+    if (c.loading) return c.loading
+    c.loading = (async () => {
+      try {
+        const r = await readJournal(dirOf(s.id))
+        const known = new Set(r.events.map((e) => e.eventId))
+        const since = c.events.filter((e) => !known.has(e.eventId))
+        c.events = []
+        c.sizes = []
+        c.bytes = 0
+        for (const e of [...r.events, ...since]) addEvent(c, e)
+        c.trimmed = c.trimmed || r.trimmed
+        c.loaded = true
+        c.turns = null
+      } catch (e) {
+        if (!c.readFailed) log(`acp session ${s.id}: its journal could not be read: ${messageOf(e)}`)
+        c.readFailed = true
+      } finally {
+        c.loading = null
+      }
+    })()
+    return c.loading
+  }
+
+  async function turnsOf(s: Live): Promise<ConvTurn[]> {
+    await load(s)
+    if (s.conv.turns === null) s.conv.turns = conversationOf(s.conv.events)
+    return s.conv.turns
+  }
+
+  const versionOf = (s: Live): string => {
+    const last = s.conv.events.at(-1)
+    return last === undefined ? '0:0' : `${last.generation}:${last.sequence}`
+  }
+
+  // ---- the lifecycle ----
+
+  /** Tells subscribers what the lifecycle means for a chat session, when that changed. `quiet`: only remembered (a
+   *  record loaded at start, which nothing has heard of yet). */
+  function signal(s: Live, quiet = false): void {
+    const l = s.rec.lifecycle
+    let next: AcpSessionSignal
+    if (NO_PROCESS.has(l)) next = { type: 'ended' }
+    else {
+      const status = chatStatusOf(l)
+      next = { type: 'status', status, ...(l === 'awaitingApproval' ? { prompt: 'permission' as const } : {}) }
+    }
+    if (s.told !== null && JSON.stringify(s.told) === JSON.stringify(next)) return
+    s.told = next
+    if (quiet) return
+    for (const cb of [...listeners]) {
+      try {
+        cb(s.id, next)
+      } catch (e) {
+        log(`acp session ${s.id}: a subscriber failed: ${messageOf(e)}`)
+      }
+    }
+  }
+
+  /** One lifecycle change, through the table: journaled, written, told. False, and logged, for one the table refuses. */
+  function transition(s: Live, to: AcpLifecycle, reason: string, patch?: (r: AcpSessionRecord) => void): boolean {
+    if (disposed) return false
+    const from = s.rec.lifecycle
+    try {
+      nextLifecycle(from, to)
+    } catch (e) {
+      if (!(e instanceof LifecycleError)) throw e
+      log(`acp session ${s.id}: ${e.message} (${reason}); left ${from}`)
+      return false
+    }
+    s.rec.lifecycle = to
+    patch?.(s.rec)
+    s.rec.updatedAt = now().toISOString()
+    put(s, { kind: 'session.state', payload: { from, to, reason } })
+    void persist(s)
+    signal(s)
+    return true
+  }
+
+  /** Ends the running turn in the journal: every message it carried completed, then its end. */
+  function finishTurn(s: Live, stopReason: string): void {
+    const t = s.turn
+    if (t === null) return
+    s.turn = null
+    for (const m of t.messages.values()) put(s, { kind: 'message.completed', payload: { ...m, final: true }, turnId: t.id })
+    put(s, { kind: 'turn.finished', payload: { turnId: t.id, stopReason }, turnId: t.id })
+  }
+
+  /** The agent process ended, or broke the protocol, outside a cancel and a stop. */
+  function ended(s: Live, e: EndReport, midTurn: boolean): void {
+    if (e.stderrTail) log(`acp session ${s.id}: the agent's last words: ${redactAgentText(e.stderrTail, 500)}`)
+    const turnId = s.turn?.id
+    if (e.kind === 'violation') {
+      put(s, { kind: 'error', payload: { code: 'PROTOCOL_ERROR', message: redactAgentText(e.detail ?? 'the agent broke the protocol', TOOL_TEXT_MAX) }, ...(turnId ? { turnId } : {}) })
+      finishTurn(s, 'unknown')
+      transition(s, 'failed', 'violation')
+      return
+    }
+    put(s, { kind: 'transport.disconnected', payload: { generation: s.rec.generation, exitCode: e.exitCode, ...(midTurn ? { uncertain: true } : {}) } })
+    finishTurn(s, 'unknown')
+    transition(s, 'disconnected', 'exited', (r) => {
+      if (midTurn) r.uncertain = true
+      else delete r.uncertain
+    })
+  }
+
+  function onEnd(s: Live, e: EndReport): void {
+    const l = s.rec.lifecycle
+    if (l === 'canceling') {
+      s.pendingEnd = e
+      return
+    }
+    if (l === 'closing') {
+      if (e.kind === 'exited') put(s, { kind: 'transport.disconnected', payload: { generation: s.rec.generation, exitCode: e.exitCode } })
+      return
+    }
+    // Mid-turn only while a turn is open: one whose end is being written is over
+    if (l === 'ready' || l === 'running' || l === 'awaitingApproval') return ended(s, e, l !== 'ready' && s.turn !== null)
+    log(`acp session ${s.id}: the agent ${e.kind === 'exited' ? 'exited' : 'broke the protocol'} while ${l}`)
+  }
+
+  function onUpdate(s: Live, u: AcpUpdate): void {
+    const turnId = u.replaying ? undefined : s.turn?.id
+    for (const draft of normalizeUpdate(u, turnId)) {
+      if (draft.kind === 'notice') {
+        // Once per name per session: an agent that repeats an update this build does not know is not a flood
+        const p = draft.payload as { cause?: string; update?: string }
+        const key = `${p.cause ?? ''}\n${p.update ?? ''}`
+        if (s.noticed.has(key)) continue
+        if (s.noticed.size >= NOTICED_MAX) continue
+        s.noticed.add(key)
+      }
+      put(s, draft)
+    }
+    // The live options, as the connection holds them; never the journal's redacted copy
+    if (u.update.sessionUpdate === 'config_option_update' && s.conn !== null) {
+      s.rec.configOptions = s.conn.configOptions()
+      void persist(s)
+    }
+  }
+
+  /** Until Task 8's approval cards: yolo answers the agent's allow option, anything else is answered cancelled. */
+  async function permission(s: Live, ask: AcpPermissionAsk): Promise<AcpPermissionOutcome> {
+    const requestId = `perm_${randomBytes(4).toString('hex')}`
+    const turn = s.turn?.id !== undefined ? { turnId: s.turn.id } : {}
+    const tc = ask.toolCall
+    put(s, {
+      kind: 'permission.requested',
+      payload: {
+        requestId,
+        ...(tc.toolCallId !== undefined ? { toolCallId: redactAgentText(tc.toolCallId, NAME_MAX) } : {}),
+        title: redactAgentText(tc.title ?? '', TITLE_MAX),
+        ...(tc.kind !== undefined ? { kind: redactAgentText(tc.kind, NAME_MAX) } : {}),
+        options: ask.options.slice(0, OPTIONS_MAX).map((o) => ({
+          optionId: redactAgentText(o.optionId, NAME_MAX),
+          kind: redactAgentText(o.kind, NAME_MAX),
+          ...(o.name !== undefined ? { name: redactAgentText(o.name, TITLE_MAX) } : {})
+        }))
+      },
+      ...turn
+    })
+    let mode: 'yolo' | 'manual' = 'manual'
+    try {
+      mode = await d.permissionMode()
+    } catch (e) {
+      log(`acp session ${s.id}: the permission mode could not be read (${messageOf(e)}); answered as manual`)
+    }
+    const allow = ask.options.find((o) => o.kind === 'allow_once') ?? ask.options.find((o) => o.kind === 'allow_always')
+    const outcome: AcpPermissionOutcome = mode === 'yolo' && allow !== undefined ? { outcome: 'selected', optionId: allow.optionId } : { outcome: 'cancelled' }
+    put(s, {
+      kind: 'permission.resolved',
+      payload: { requestId, outcome: outcome.outcome, ...(outcome.outcome === 'selected' ? { optionId: redactAgentText(outcome.optionId, NAME_MAX) } : {}), by: 'policy' },
+      ...turn
+    })
+    return outcome
+  }
+
+  // ---- starting an agent ----
+
+  interface Prepared {
+    registration: ExternalReviewer
+    file: string
+    args: string[]
+    env: Record<string, string | undefined>
+  }
+
+  /** Everything that can refuse a spawn, before anything is written or started: create's, and Task 10's resume and
+   *  checkpoint restart's. */
+  async function prepare(agentId: string, cwd: string, callerBoxed: boolean): Promise<Prepared> {
+    // ACP is no OS sandbox (spec 4.4, UA-18): an Enforce profile, or a caller in its CLI's sandbox, starts no agent
+    if ((await d.policyMode()) === 'enforce') throw enforceUnavailable('acp-agent')
+    if (callerBoxed) throw sandboxUnavailable('acp-agent')
+    const registration = EXTERNAL_AGENT_ID.test(agentId) ? (await d.agents()).find((a) => a.id === agentId) : undefined
+    if (registration === undefined) throw coded(`no agent is registered as ${agentId}`, 'NOT_FOUND')
+    await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
+    const baseEnv = d.env(cwd)
+    // Every start, so an agent downgraded since its Test is caught before it runs
+    const gate = await checkAgentVersion(registration, { platform: d.platform, env: baseEnv })
+    if (gate?.refusal) throw coded(gate.refusal, agentErrorOf({ kind: 'too-old' }).code, registration.name)
+    const resolved = await resolveAgentCommand(registration, d.platform)
+    if (!resolved.ok) throw coded(`${registration.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', registration.name)
+    return { registration, file: resolved.file, args: resolved.args, env: agentChildEnv(baseEnv, d.platform) }
+  }
+
+  /** Spawns generation `s.rec.generation` and opens its connection. `onHandshake` runs once initialize has answered,
+   *  before any session/* request: whatever it journals comes before every update of the session, those the agent sends
+   *  with its open answer included (they reach onUpdate before openAcpConnection resolves). */
+  async function launch(s: Live, p: Prepared, how: { open: AcpOpen; onHandshake(h: HandshakeFacts): void }): Promise<AcpConnection> {
+    const gen = s.rec.generation
+    s.gen = gen
+    s.conn = null
+    s.proc = null
+    const current = (): boolean => !disposed && s.gen === gen
+    let proc: ProcLike
+    try {
+      proc = d.spawn(p.file, p.args, { cwd: s.rec.cwd, env: p.env, group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
+    } catch (e) {
+      throw new AcpFailure('exited', `the agent could not be started: ${messageOf(e)}`)
+    }
+    s.proc = proc
+    const conn = await openAcpConnection({
+      proc,
+      cwd: s.rec.cwd,
+      clientVersion: d.clientVersion,
+      open: how.open,
+      log: (l) => log(`acp session ${s.id}: ${l}`),
+      onUpdate: (u) => {
+        if (current()) onUpdate(s, u)
+      },
+      onPermission: (a) => (current() ? permission(s, a) : Promise.resolve({ outcome: 'cancelled' })),
+      onEnd: (e) => {
+        if (current()) onEnd(s, e)
+      },
+      checkHandshake: (h) => {
+        // Journaling must never refuse the agent: only a binding check may (Task 10)
+        try {
+          how.onHandshake(h)
+        } catch (e) {
+          log(`acp session ${s.id}: the handshake could not be journaled: ${messageOf(e)}`)
+        }
+      },
+      ...(d.timeouts ? { timeouts: d.timeouts } : {})
+    })
+    if (!current()) {
+      conn.dispose()
+      throw new AcpFailure('protocol', 'the Host is shutting down')
+    }
+    s.conn = conn
+    return conn
+  }
+
+  /** A start that failed: the error journaled, the session `failed`, and the error the command layer answers. */
+  function failStart(s: Live, e: unknown, agent: string): CodedError {
+    let code: AgentErrorCode
+    let message: string
+    if (s.stopAsked) {
+      code = 'CANCELED'
+      message = 'the session was stopped while it started'
+    } else if (e instanceof AcpFailure) {
+      // A process that never had a pid was not started at all: its program is not there (as the reviewer probe reads it)
+      code = e.kind === 'exited' && (s.proc === null || s.proc.pid === 0) ? 'NOT_INSTALLED' : agentErrorOf(e).code
+      message = e.message
+    } else {
+      code = 'UNKNOWN'
+      message = messageOf(e)
+    }
+    // The connection redacted the agent's words; cut here too, since an exit's message carries its stderr tail
+    message = redactAgentText(message, TOOL_TEXT_MAX)
+    put(s, { kind: 'error', payload: { code, message, agent } })
+    s.lastError = message
+    transition(s, 'failed', code === 'AUTH_REQUIRED' ? 'sign-in' : 'open-failed')
+    return coded(message, code, agent)
+  }
+
+  // ---- the cancel, shared by cancel and stop ----
+
+  function cancelTurn(s: Live): Promise<CancelOutcome> {
+    if (s.canceling) return s.canceling
+    const l = s.rec.lifecycle
+    const conn = s.conn
+    // A turn that has ended and is being written: nothing to cancel, answered once it is ready
+    if (l === 'running' && s.turn === null && s.settling !== null) return s.settling.then(() => ({ outcome: 'not-running' as const }))
+    if ((l !== 'running' && l !== 'awaitingApproval') || conn === null) return Promise.resolve({ outcome: 'not-running' })
+    const turn = s.turn
+    transition(s, 'canceling', 'cancel')
+    const run = (async (): Promise<CancelOutcome> => {
+      // Asked, then confirmed only when the prompt's answer is seen (spec 3.3, the S2 cancelTask pattern)
+      const how = await conn.cancel()
+      if (how === 'confirmed') {
+        await turn?.done
+        transition(s, 'ready', 'cancel-confirmed')
+        // The agent answered, then went: an end between turns
+        const end = s.pendingEnd
+        s.pendingEnd = null
+        if (end !== null) ended(s, end, false)
+        return { outcome: 'confirmed' }
+      }
+      // Not seen to stop: the tree is ended, so nothing the turn started runs on (spec 12.1), and its end is awaited
+      conn.dispose()
+      await turn?.done
+      const seen = await exitWithin(conn, GROUP_KILL_GRACE_MS)
+      const end = s.pendingEnd
+      s.pendingEnd = null
+      if (end?.kind === 'exited') put(s, { kind: 'transport.disconnected', payload: { generation: s.rec.generation, exitCode: end.exitCode, uncertain: true } })
+      else if (end?.kind === 'violation') put(s, { kind: 'error', payload: { code: 'PROTOCOL_ERROR', message: redactAgentText(end.detail ?? 'the agent broke the protocol', TOOL_TEXT_MAX) } })
+      transition(s, 'unknown', 'cancel-unconfirmed', (r) => {
+        r.exitObserved = seen
+      })
+      return { outcome: 'unconfirmed' }
+    })()
+    // Answered once what it did is on the disk; a second cancel meanwhile gets the same answer
+    const answered = run
+      .finally(() => {
+        s.canceling = null
+      })
+      .then(async (r) => {
+        await s.journal?.flush()
+        await writes
+        return r
+      })
+    s.canceling = answered
+    return answered
+  }
+
+  const need = (id: string): Live => {
+    const s = sessions.get(id)
+    if (s === undefined) throw coded(`no ACP session ${id}`, 'NOT_FOUND')
+    return s
+  }
+
+  const aliveOf = (s: Live): boolean => s.conn !== null && !s.conn.hasExited()
+
+  function rowOf(s: Live): HostSession {
+    const r = s.rec
+    return {
+      id: r.id,
+      kind: 'chat',
+      title: r.title,
+      accountId: null,
+      cwd: r.cwd,
+      alive: aliveOf(s),
+      state: stateOf(r.lifecycle),
+      agent: { ...r.agent },
+      lifecycle: r.lifecycle,
+      sources: { ...ROW_SOURCES },
+      ...(r.restartOf !== undefined ? { restartOf: r.restartOf } : {})
+    }
+  }
+
+  const manager: AcpSessionManager = {
+    async start() {
+      let records: AcpSessionRecord[]
+      try {
+        records = await readAcpRegistry(d.profileDir)
+      } catch (e) {
+        log(`acp sessions: the registry could not be read (${messageOf(e)}); no ACP session is listed`)
+        return
+      }
+      const at = now().toISOString()
+      const moved = new Map<string, AcpLifecycle>()
+      /** A record as a Host start leaves it: nothing runs, so nothing stays live (the plan's ruling: no re-attach). */
+      const mapped = (r: AcpSessionRecord): AcpSessionRecord => {
+        const to = restartMapping(r.lifecycle)
+        if (to === r.lifecycle) return r
+        nextLifecycle(r.lifecycle, to)
+        moved.set(r.id, r.lifecycle)
+        return { ...r, lifecycle: to, updatedAt: at, ...(r.lifecycle === 'running' || r.lifecycle === 'awaitingApproval' ? { uncertain: true as const } : {}) }
+      }
+      if (records.some((r) => restartMapping(r.lifecycle) !== r.lifecycle)) {
+        try {
+          records = await updateAcpRegistry(d.profileDir, (recs) => {
+            moved.clear()
+            return recs.map(mapped)
+          })
+        } catch (e) {
+          log(`acp sessions: the registry could not be written at start (${messageOf(e)}); mapped in memory`)
+          moved.clear()
+          records = records.map(mapped)
+        }
+      }
+      const journaled: Live[] = []
+      for (const r of records) {
+        if (sessions.has(r.id)) continue
+        const s = liveOf(r, false)
+        sessions.set(r.id, s)
+        const from = moved.get(r.id)
+        if (from === undefined) continue
+        // Only a record that moved opens its journal now: the others wait for their first read
+        put(s, { kind: 'session.state', payload: { from, to: r.lifecycle, reason: 'host-restart' } })
+        if (r.lifecycle === 'disconnected')
+          put(s, { kind: 'transport.disconnected', payload: { generation: r.generation, ...(r.uncertain === true ? { uncertain: true } : {}) } })
+        journaled.push(s)
+      }
+      for (const s of sessions.values()) signal(s, true)
+      await Promise.all(journaled.map(async (s) => (await openJournal(s).catch(() => null))?.flush()))
+    },
+
+    async create(o, c) {
+      if (disposed) throw new Error('the ACP session manager has been disposed')
+      const p = await prepare(o.agentId, o.cwd, c.callerBoxed)
+      const reg = p.registration
+      const runtimeId = await localRuntimeId(d.profileDir)
+      let id = newAcpSessionId()
+      while (sessions.has(id)) id = newAcpSessionId()
+      const at = now().toISOString()
+      const rec: AcpSessionRecord = {
+        schemaVersion: 1,
+        id,
+        title: o.title ?? null,
+        cwd: o.cwd,
+        agent: { id: catalogIdOf(reg), instanceId: reg.id, name: reg.name, adapter: 'acp' },
+        // The registration's own command and args, never the resolved spawn (a Windows shim would read as changed)
+        binding: { instanceId: reg.id, command: reg.command, args: [...reg.args], agentName: null, agentVersion: null, runtimeId, cwd: o.cwd, providerSessionId: null },
+        lifecycle: 'created',
+        generation: 1,
+        capabilities: null,
+        configOptions: [],
+        ...(o.unattended !== undefined ? { unattended: o.unattended } : {}),
+        ...(o.startedBy !== undefined ? { startedBy: o.startedBy } : {}),
+        ...(o.createdBy !== undefined ? { createdBy: o.createdBy } : {}),
+        ...(o.restartOf !== undefined ? { restartOf: o.restartOf } : {}),
+        createdAt: at,
+        updatedAt: at
+      }
+      // The record first: a Host that dies before the spawn leaves one its next start fails (Created→Failed)
+      await updateAcpRegistry(d.profileDir, (records) => [...records.filter((r) => r.id !== id), structuredClone(rec)])
+      const s = liveOf(rec, true)
+      sessions.set(id, s)
+      let settle: () => void = () => {}
+      s.opening = new Promise<void>((r) => (settle = r))
+      try {
+        await openJournal(s).catch(() => null)
+        transition(s, 'starting', 'spawn')
+        let conn: AcpConnection
+        try {
+          if (s.stopAsked) throw new Error('stopped')
+          conn = await launch(s, p, {
+            open: { kind: 'new' },
+            onHandshake: (h) =>
+              put(s, {
+                kind: 'session.started',
+                payload: { agent: { id: rec.agent.id, instanceId: rec.agent.instanceId, name: rec.agent.name }, generation: s.rec.generation, handshake: shownHandshake(h) }
+              })
+          })
+        } catch (e) {
+          const failure = failStart(s, e, reg.name)
+          // Answered once the failed record and its error are on the disk, for whoever reads them next
+          await s.journal?.flush()
+          await writes
+          throw failure
+        }
+        const h = conn.handshake
+        s.rec.binding = { ...s.rec.binding, agentName: h.agent.name ?? null, agentVersion: h.agent.version ?? null, providerSessionId: conn.providerSessionId }
+        s.rec.capabilities = shownHandshake(h)
+        s.rec.configOptions = conn.configOptions()
+        transition(s, 'ready', 'opened')
+        put(s, { kind: 'session.ready', payload: { generation: s.rec.generation } })
+      } finally {
+        settle()
+        s.opening = null
+      }
+      // The first prompt goes only to a ready session, and not to one a stop is ending
+      const first = o.prompt ?? o.briefing
+      if (first !== undefined && !s.stopAsked && s.rec.lifecycle === 'ready') await manager.send(id, first)
+      // Answered once its start is on the disk: the record and the journal's lines up to the open
+      await s.journal?.flush()
+      await writes
+      return rowOf(s)
+    },
+
+    rows: () => [...sessions.values()].map(rowOf),
+    has: (id) => sessions.has(id),
+    record: (id) => {
+      const s = sessions.get(id)
+      return s === undefined ? undefined : structuredClone(s.rec)
+    },
+
+    facts(id) {
+      const s = sessions.get(id)
+      if (s === undefined) return undefined
+      const r = s.rec
+      return {
+        lifecycle: r.lifecycle,
+        uncertain: r.uncertain === true,
+        agentName: r.agent.name,
+        resume: r.capabilities?.sessionCapabilities.resume === true,
+        load: r.capabilities?.loadSession === true,
+        ...(r.restartOf !== undefined ? { restartOf: r.restartOf } : {}),
+        trimmed: s.conv.trimmed,
+        incomplete: r.journalIncomplete === true || s.journal?.incomplete === true,
+        ...(r.exitObserved !== undefined ? { exitObserved: r.exitObserved } : {})
+      }
+    },
+
+    async send(id, text) {
+      const s = need(id)
+      const conn = s.conn
+      // Synchronous up to the prompt: a second send in the same instant finds the session running (Review Focus 2)
+      if (disposed || s.rec.lifecycle !== 'ready' || conn === null || conn.hasExited())
+        throw coded(`session ${id} is ${s.rec.lifecycle}: a prompt is sent only when it is ready`, 'BUSY')
+      const turnId = `turn_${randomBytes(4).toString('hex')}`
+      let finished: () => void = () => {}
+      const t: Turn = { id: turnId, messages: new Map(), done: new Promise<void>((r) => (finished = r)) }
+      transition(s, 'running', 'prompt')
+      s.turn = t
+      s.lastError = null
+      put(s, { kind: 'turn.started', payload: { turnId }, turnId })
+      // The person's words are the conversation's questions: the agent does not echo them outside a load
+      put(s, { kind: 'message.delta', payload: { messageId: turnId, role: 'user', text }, turnId })
+      // A turn reads as over (ready, idle) only once its lines are written: whoever waits for idle then reads the
+      // conversation finds the whole turn there (it is kept from what the journal wrote, and deltas are held 100 ms)
+      const settled = async (reason: string): Promise<void> => {
+        await s.journal?.flush()
+        if (s.rec.lifecycle === 'running') transition(s, 'ready', reason)
+      }
+      conn
+        .prompt(text)
+        .then(
+          async (r) => {
+            if (s.turn !== t) return
+            finishTurn(s, redactAgentText(r.stopReason, NAME_MAX))
+            await settled('turn-finished')
+          },
+          async (e: unknown) => {
+            if (s.turn !== t) return
+            if (e instanceof AcpFailure && e.kind === 'agent-error') {
+              // The agent answered the prompt with an error: the connection stays, the next turn may run
+              const code = agentErrorOf(e).code
+              put(s, { kind: 'error', payload: { code, message: e.message, ...(e.agentCode !== undefined ? { agentCode: e.agentCode } : {}) }, turnId })
+              s.lastError = e.message
+              finishTurn(s, 'error')
+              await settled('turn-failed')
+              return
+            }
+            // The connection ended under the turn: the end, the cancel or the stop says what that means
+            finishTurn(s, 'unknown')
+          }
+        )
+        .catch((e: unknown) => log(`acp session ${id}: the end of a turn could not be recorded: ${messageOf(e)}`))
+        .finally(() => {
+          finished()
+          if (s.settling === t.done) s.settling = null
+        })
+      s.settling = t.done
+      return { sent: true }
+    },
+
+    turnOf(id) {
+      const s = sessions.get(id)
+      if (s === undefined) return undefined
+      return { alive: aliveOf(s), status: chatStatusOf(s.rec.lifecycle), error: s.lastError, prompt: null }
+    },
+
+    async cancel(id) {
+      return cancelTurn(need(id))
+    },
+
+    async stop(id) {
+      const s = need(id)
+      if (s.stopping) return s.stopping
+      if (s.rec.lifecycle === 'closed') return { via: 'already-closed' }
+      const run = (async (): Promise<StopOutcome> => {
+        s.stopAsked = true
+        // A start in flight: its process is ended so a hung start does not hold the stop, and its end awaited
+        if (s.opening) {
+          s.proc?.kill()
+          await s.opening
+        }
+        if (s.canceling) await s.canceling
+        for (const step of stopPath(s.rec.lifecycle)) {
+          if (step === 'canceling') await cancelTurn(s)
+          else transition(s, step, 'stop')
+        }
+        const from = s.rec.lifecycle
+        if (from === 'closed') return { via: 'already-closed' }
+        if (!transition(s, 'closing', 'stop')) throw coded(`session ${id} is ${from}: it cannot be stopped now`, 'BUSY')
+        const conn = s.conn
+        let via: 'session/close' | 'kill' = 'kill'
+        if (from === 'ready' && conn !== null && !conn.hasExited() && conn.handshake.sessionCapabilities.close) {
+          try {
+            if ((await conn.closeSession()) === 'closed') via = 'session/close'
+          } catch (e) {
+            log(`acp session ${id}: session/close failed (${messageOf(e)}); the agent is ended`)
+          }
+        }
+        if (conn !== null) {
+          conn.dispose()
+          await exitWithin(conn, GROUP_KILL_GRACE_MS)
+        }
+        transition(s, 'closed', 'stopped')
+        put(s, { kind: 'session.closed', payload: { reason: 'stopped', via } })
+        await s.journal?.flush()
+        await writes
+        return { via }
+      })()
+      s.stopping = run
+      try {
+        return await run
+      } finally {
+        s.stopping = null
+      }
+    },
+
+    async setOption(id, configId, value) {
+      const s = need(id)
+      const conn = s.conn
+      if (conn === null || conn.hasExited() || s.rec.lifecycle !== 'ready')
+        throw coded(`session ${id} is ${s.rec.lifecycle}: an option is set only when it is ready`, 'BUSY')
+      // The connection checks the id and the value against the agent's live options, never the journal's copy
+      const options = await conn.setConfigOption(configId, value)
+      s.rec.configOptions = options
+      s.rec.updatedAt = now().toISOString()
+      void persist(s)
+      // What the agent confirmed, journaled shaped and redacted as an update of it would be
+      for (const draft of normalizeUpdate({ update: { sessionUpdate: 'config_option_update', configOptions: options }, replaying: false }, s.turn?.id)) put(s, draft)
+      return structuredClone(options)
+    },
+
+    async conversation(id, before) {
+      const s = sessions.get(id)
+      if (s === undefined) return null
+      const turns = await turnsOf(s)
+      const end = before === undefined ? turns.length : Math.max(0, Math.min(Math.floor(before), turns.length))
+      const from = Math.max(0, end - CONVERSATION_PAGE_TURNS)
+      return { turns: turns.slice(from, end), from, more: from > 0, available: true, version: versionOf(s) }
+    },
+
+    async chatTurns(id, last) {
+      const s = sessions.get(id)
+      if (s === undefined) return []
+      return chatTurnsOf(await turnsOf(s), last)
+    },
+
+    subscribe(cb) {
+      listeners.add(cb)
+      return () => {
+        listeners.delete(cb)
+      }
+    },
+
+    dispose() {
+      if (disposing) return disposing
+      disposed = true
+      disposing = (async () => {
+        const conns: AcpConnection[] = []
+        for (const s of sessions.values()) {
+          s.gen = 0
+          if (s.conn !== null) conns.push(s.conn)
+          else s.proc?.kill()
+        }
+        for (const conn of conns) conn.dispose()
+        await Promise.all(conns.map((conn) => exitWithin(conn, GROUP_KILL_GRACE_MS)))
+        const journals = [...sessions.values()].map((s) => s.journal ?? s.journalOpening)
+        await Promise.all(journals.map(async (j) => (await Promise.resolve(j).catch(() => null))?.close()))
+        await writes
+        listeners.clear()
+      })()
+      return disposing
+    }
+  }
+  return manager
+}

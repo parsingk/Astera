@@ -82,6 +82,7 @@ import { TAIL_UNTRACKED, TAIL_EMPTY, EXTERNAL_REVIEW_NO_OUTPUT, EXTERNAL_WORK_NO
 import { eventCountFor, timelineWith } from './timeline'
 import { workerDoneFieldError } from './sendArgs'
 import type { SessionState } from '../hooks/sessionState'
+import type { AcpLifecycle } from '../acpSessions/lifecycle'
 import {
   CHAT_TURNS_DEFAULT,
   CHAT_TURNS_MAX,
@@ -247,6 +248,45 @@ export interface HostSession {
   /** Where the Host reads each fact of this session from (X1-06); `none` means the Host cannot say, and the fact is
    *  shown as unknown, never as idle. */
   sources?: SessionSources
+  /** An ACP agent session's agent (S5): its catalog id, the `ext_` registration it was started from, and the name it was
+   *  started with. Absent for every other session. */
+  agent?: { id: string; instanceId: string; name: string; adapter: 'acp' }
+  /** An ACP agent session's lifecycle (spec 3.3); `state` reads it coarsely, this is the truth. */
+  lifecycle?: AcpLifecycle
+  /** The ACP session this one was restarted from by checkpoint (S5 Task 10); never shown as that session resumed. */
+  restartOf?: string
+}
+
+/** What `sessions create --agent` hands the Host's ACP session manager (S5 Task 7). `agentId` is the registration's
+ *  `ext_` id; `briefing` is a checkpoint restart's first prompt, sent when no `prompt` is given. */
+export interface AcpSessionCreate {
+  agentId: string
+  cwd: string
+  title?: string
+  prompt?: string
+  unattended?: 'hold' | 'deny-after-60s'
+  startedBy?: 'agent'
+  createdBy?: string
+  restartOf?: string
+  briefing?: string
+}
+
+/** The members of the Host's ACP session manager (host/acpSessions.ts) the command layer and orchDeps call, as a
+ *  structural port, so nothing in core imports the Host. */
+export interface AcpSessionsPort {
+  rows(): HostSession[]
+  has(id: string): boolean
+  record(id: string): { createdBy?: string } | undefined
+  /** Rejects, before anything is written or spawned: `ENFORCE_UNAVAILABLE: acp-agent` / `SANDBOX_UNAVAILABLE:
+   *  acp-agent`; `code: 'NOT_FOUND'` for an unknown registration; `CWD_MISSING: …` for a folder that is not there;
+   *  `code: 'UNSUPPORTED_VERSION'` (and `agent`) below the preset's minimum; `code: 'COMMAND_REFUSED'` (and `agent`) for a
+   *  command that cannot be run as registered (a relative path, cmd.exe syntax in an argument). After the spawn, a start
+   *  failure leaves a `failed` session and rejects with an AgentErrorCode `code` and `agent`. */
+  create(o: AcpSessionCreate, c: { callerBoxed: boolean }): Promise<HostSession>
+  /** Rejects `code: 'BUSY'`, naming the lifecycle, unless the session is ready; nothing is sent then. */
+  send(id: string, text: string, by?: { person: true }): Promise<ChatSendResult>
+  turnOf(id: string): ChatTurnState | undefined
+  chatTurns(id: string, last: number): Promise<ChatTurn[]>
 }
 
 /** The Host's source for each fact of a session, by provider and kind (remote runtime design Phase 9, X1-06). */
