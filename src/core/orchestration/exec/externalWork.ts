@@ -32,6 +32,7 @@ import type { Dispatch } from '../types'
 import { commitDuty, externalRepairSection, revisionSection, specFileName, type RepairSection } from './coordinator'
 import { revisionSectionOf, type RevisionSection } from '../revise'
 import { repairSectionOf } from './repair'
+import { recordExternalUsage } from './externalUsage'
 import { observeStopEnd } from '../cancelTask'
 import { dispatchesWorkingIn } from '../integrate'
 import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX, transcriptFileOf } from './externalReview'
@@ -493,6 +494,7 @@ export function createExternalWorks(c: {
       const turn = await session.prompt(prompt)
       checkpoint()
       logTurn(turn)
+      await recordExternalUsage(c, d.id, agentId, turn.usage)
       if (turn.stopReason !== 'end_turn') return await fail(`the external agent ${name} ended its turn with ${agentWords(turn.stopReason)}.`)
       // The turn is the work: the process has nothing more to do and is ended before the report
       stop()

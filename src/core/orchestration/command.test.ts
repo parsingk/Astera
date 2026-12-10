@@ -8704,6 +8704,17 @@ describe('handleCommand — tokens on runs-get and tasks-get', () => {
     expect(r.body).toMatchObject({ id: 'r1', tokens: { input: 120, output: 12, total: 132 }, coordinatorTokens: { input: 5, output: 1, total: 6 } })
   })
 
+  it('runs get and dispatch-show carry what an external agent reported, apart from every account’s tokens (Task 21c)', async () => {
+    const st = seeded()
+    st.dispatches.push({ ...dispatch('d2', 't2', 'acp:aaaa1111'), provider: 'claude', accountId: '', externalAgent: { id: 'ext_a', name: 'A' }, externalUsage: { agentId: 'ext_a', tokens: { input: 7, output: 3 }, cost: { amount: 0.5, currency: 'USD' } } })
+    const deps = Object.assign(makeDeps(st), { spentTokens: () => [{ sessionId: 'sess_b', dispatchId: 'd1', input: 20, output: 2 }] })
+    const run = (await call(deps, 'runs-get', { id: 'r1' })).body as Record<string, unknown>
+    expect(run.tokens).toEqual({ input: 20, output: 2, total: 22 })
+    expect(run.externalUsage).toEqual([{ agentId: 'ext_a', attempts: 1, tokens: { input: 7, output: 3 }, costs: [{ currency: 'USD', amount: 0.5 }] }])
+    expect((await call(deps, 'worker-show', { dispatch: 'd2' })).body).toMatchObject({ externalUsage: { agentId: 'ext_a', tokens: { input: 7, output: 3 } } })
+    expect((await call(makeDeps(seeded()), 'runs-get', { id: 'r1' })).body).not.toHaveProperty('externalUsage')
+  })
+
   it('tasks-get totals the Task’s attempts, and leaves the field out for a Task nothing was read for', async () => {
     expect((await call(withTokens(), 'tasks-get', { id: 't1' }, '')).body).toMatchObject({ id: 't1', tokens: { input: 120, output: 12, total: 132 } })
     expect((await call(withTokens(), 'tasks-get', { id: 't2' }, '')).body).not.toHaveProperty('tokens')

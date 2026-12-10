@@ -235,6 +235,27 @@ export interface Run {
   /** `runs.get` only: the tokens the coordinator Astera started for the Run spent, apart from `tokens`. Absent when the
    *  Host read none. */
   readonly coordinatorTokens?: TokenTotals
+  /** `runs.get` only: what the external agents of the Run's attempts reported about their own usage, one entry per agent,
+   *  apart from `tokens` and `coordinatorTokens` and never added to them. Absent when no attempt reported any. */
+  readonly externalUsage?: readonly ExternalAgentUsage[]
+}
+
+/** What one external agent (an ACP agent registered in Settings, Agents) reported about its attempts at a Run, in the
+ *  units it reported: nothing here is priced or estimated by Astera. `attempts` counts the attempts that reported any;
+ *  `tokens` and `costs` are sums of what was sent (`costs` has one entry per currency the agent named), and are absent
+ *  when the agent sent none. */
+export interface ExternalAgentUsage {
+  readonly agentId: string
+  readonly attempts: number
+  readonly tokens?: {
+    readonly input?: number
+    readonly output?: number
+    readonly total?: number
+    readonly thought?: number
+    readonly cachedRead?: number
+    readonly cachedWrite?: number
+  }
+  readonly costs?: readonly { readonly currency: string; readonly amount: number }[]
 }
 
 /** `jobs.get`: the Job, with the Run it names or its latest folded in. */

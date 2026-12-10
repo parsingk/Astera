@@ -30,6 +30,8 @@ import { policyOf } from '../convergence'
 import { endedUnproven, openReviewDispatch, workSandboxed, type OrchState } from '../state'
 import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch, type ReviewIndependence, type Task } from '../types'
 import { sameTaskReviewer } from '../reviewer'
+import { mergeUsage, recordExternalUsage } from './externalUsage'
+import type { AcpUsage } from '../../acp/client'
 import { observeStopEnd } from '../cancelTask'
 import type { Provider } from '../../providers/meta'
 import { specFileName } from './coordinator'
@@ -186,6 +188,8 @@ export function createExternalReviews(c: {
     let movedAway = false
 
     /** The agent's message is kept in the transcript: once the Dispatch is gone nothing else shows what it said. */
+    /** What the reviewer reported about its usage over its turns (a retry for the verdict is a second one). */
+    let usage: AcpUsage | undefined
     const logTurn = (turn: { stopReason: string; text: string }): void => {
       const cut = turn.text.length > TRANSCRIPT_MESSAGE_MAX
       log(`turn ended: ${turn.stopReason}`)
@@ -344,6 +348,8 @@ export function createExternalReviews(c: {
       let turn = await session.prompt(prompt)
       checkpoint()
       logTurn(turn)
+      usage = mergeUsage(usage, turn.usage)
+      await recordExternalUsage(c, d.id, reviewer.id, usage)
       let verdict: ExternalVerdict | undefined
       for (let attempt = 0; verdict === undefined; attempt++) {
         if (turn.stopReason !== 'end_turn') return await fail(`the external reviewer ${name} ended its turn with ${agentWords(turn.stopReason)}.`)
@@ -355,6 +361,8 @@ export function createExternalReviews(c: {
           turn = await session.prompt(VERDICT_RETRY_PROMPT)
           checkpoint()
           logTurn(turn)
+          usage = mergeUsage(usage, turn.usage)
+          await recordExternalUsage(c, d.id, reviewer.id, usage)
         }
       }
 

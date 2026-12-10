@@ -203,6 +203,14 @@ describe('external agent work', () => {
     expect(r.state().messages.some((m) => m.type === 'question')).toBe(false)
   })
 
+  it('records the usage the agent reported on the Dispatch, with its agent id (Task 21c)', async () => {
+    const r = rig({ permission: 'yolo' })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    expect(r.dispatch(id).externalUsage).toEqual({ agentId: AGENT.id, tokens: { input: 1, output: 1 } })
+  })
+
   it('asks the person in manual, keeps waiting past one ask, and answers the agent with what they picked', async () => {
     const r = rig({ permission: 'manual' })
     const id = await r.start()

@@ -394,7 +394,7 @@ Run's coordinator may ask (`PERMISSION_DENIED` otherwise). An Astera from before
 
 `runs.get` carries `tokens`, the tokens the Run's Tasks' sessions spent (every attempt, and each session a roll moved
 one to, counted once), and `coordinatorTokens`, what the coordinator Astera started for the Run spent, apart from them;
-`tasks.get` carries the Task's own `tokens`. Each is a `TokenTotals` (`input`, `output`, `total`, with cached input
+`tasks.get` carries the Task's own `tokens`. `runs.get` also carries `externalUsage` (`ExternalAgentUsage[]`), what each external agent reported about its own usage, apart from them and never added to them. Each is a `TokenTotals` (`input`, `output`, `total`, with cached input
 inside `input`), read by the Host from what Claude and Codex write, in every mode, and left out when the Host read
 none (a session the app ran without a Host, or an Astera from before token totals). What they cost in money is not
 known.

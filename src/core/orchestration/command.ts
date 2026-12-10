@@ -9,7 +9,7 @@
 // knows whether a dependency is answered locally or across a socket, which is what lets the same
 // command layer run in both places.
 import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type StopResult, type WaitEnding, type WaitTimeout } from '../publicContract'
-import { briefTask, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
+import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
 import { statSync } from 'node:fs'
@@ -3301,7 +3301,9 @@ export async function handleCommand(
       const waitingTasks = new Set(mine.filter((d) => waiting.has(d.id)).map((d) => d.taskId)).size
       // The tokens its Tasks' sessions spent, and its coordinator's apart (observe mode design §10); left out when unknown
       const tokens = deps.spentTokens ? runTokensOf(s, run.id, deps.spentTokens()) : {}
-      return okBody({ ...runView(s, run), ...(waitingTasks > 0 ? { waitingForApproval: waitingTasks } : {}), ...tokens })
+      // What its external agents reported, apart from both (universal agents Task 21c); left out when none did
+      const external = externalUsageOf(s, run.id)
+      return okBody({ ...runView(s, run), ...(waitingTasks > 0 ? { waitingForApproval: waitingTasks } : {}), ...tokens, ...(external ? { externalUsage: external } : {}) })
     }
     // A finished Run's report, the Host's snapshot stored on the Run (run report design C9, C12). Null for one that
     // finished before reports. For a person in the app or at their own shell: an agent is refused, as it is for the other

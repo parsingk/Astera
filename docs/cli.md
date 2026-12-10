@@ -1119,6 +1119,8 @@ permission prompt: the number of those Tasks, read from the same hook events as 
 `waiting`. With none it is left out. A person answers the prompt in Astera, in the worker's terminal
 ([mcp.md](mcp.md) says more).
 
+**`runs get` carries `externalUsage`** when an external agent reported its own usage (`usage_update` or token counts over ACP): one entry per agent with how many attempts reported, the tokens and costs it sent in its own units, apart from `tokens`, and `worker-show` shows the same on the attempt; nothing is priced or added to an account's tokens, and an agent that reported none leaves it out.
+
 **`runs get` carries `tokens` and `coordinatorTokens`**: the tokens the run's Tasks' sessions spent (every attempt,
 and each session a roll moved one to, counted once), and apart from them what the coordinator Astera started for the
 run spent, each as `{ input, output, total }`, where `input` counts cached input too. After a worker's attempt ends, and

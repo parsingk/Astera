@@ -355,6 +355,12 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.pruned).toEqual([path.join(path.dirname(h.specsDir), 'review-logs')])
   })
 
+  it('records the usage the reviewer reported on its Dispatch, with its agent id (Task 21c)', async () => {
+    const h = rig()
+    await h.run()
+    expect(h.review()!.externalUsage).toEqual({ agentId: REVIEWER.id, tokens: { input: 1, output: 1 } })
+  })
+
   // Final fix wave C1: the Host's tick removes every file of an ended Dispatch beside its spec
   it('keeps the transcript out of the specs folder, so the spec sweep leaves it', async () => {
     const h = rig({ realIo: true, mode: 'no-verdict-twice', message: 'I am not sure yet.' })

@@ -115,6 +115,41 @@ export const runTokensOf = (
   return { ...(tokens ? { tokens } : {}), ...(coordinatorTokens ? { coordinatorTokens } : {}) }
 }
 
+/** One external agent's usage over a Run (universal agents Task 21c): `attempts` is how many of its attempts reported any,
+ *  `tokens` the sum of the token counts it sent and `costs` the sum of its cost, one entry per currency it named. What it
+ *  reported as context occupancy is a level, not an amount spent, so it is read per attempt (`dispatch-show`) and not added. */
+export interface ExternalUsageTotal {
+  agentId: string
+  attempts: number
+  tokens?: { input?: number; output?: number; total?: number; thought?: number; cachedRead?: number; cachedWrite?: number }
+  costs?: { currency: string; amount: number }[]
+}
+
+/** `runs get`'s `externalUsage`: what the external agents of the Run's attempts reported, per agent, apart from `tokens`
+ *  (accounts' sessions) and `coordinatorTokens`; never added to either. Undefined when no attempt reported any. */
+export const externalUsageOf = (s: OrchState, runId: string): ExternalUsageTotal[] | undefined => {
+  const taskIds = new Set(s.tasks.filter((t) => t.runId === runId).map((t) => t.id))
+  const by = new Map<string, ExternalUsageTotal>()
+  for (const d of s.dispatches) {
+    const u = d.externalUsage
+    if (!u || !taskIds.has(d.taskId)) continue
+    let row = by.get(u.agentId)
+    if (!row) by.set(u.agentId, (row = { agentId: u.agentId, attempts: 0 }))
+    row.attempts++
+    if (u.tokens) {
+      const tokens = (row.tokens ??= {})
+      for (const [k, v] of Object.entries(u.tokens) as [keyof NonNullable<typeof u.tokens>, number][]) tokens[k] = (tokens[k] ?? 0) + v
+    }
+    if (u.cost) {
+      const costs = (row.costs ??= [])
+      const same = costs.find((c) => c.currency === u.cost!.currency)
+      if (same) same.amount = Math.round((same.amount + u.cost.amount) * 1e9) / 1e9
+      else costs.push({ currency: u.cost.currency, amount: u.cost.amount })
+    }
+  }
+  return by.size > 0 ? [...by.values()] : undefined
+}
+
 /** A spec longer than this is cut in a brief Task (`tasks list --brief`, and every Task an event carries). */
 const BRIEF_SPEC_CHARS = 160
 

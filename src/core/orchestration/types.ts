@@ -1,6 +1,7 @@
 // Pure data for cross-vendor orchestration. This file imports no values — it can end up in the
 // renderer compilation target, so no fs/path dependency may leak in (the same rule as
 // providers/meta.ts).
+import type { AcpUsage } from '../acp/usage'
 import type { Provider } from '../providers/meta'
 import type { ScheduleRule } from '../scheduler/rule'
 import type { GitHubLifecyclePolicy, RunGitHubState } from '../github/lifecycle'
@@ -766,6 +767,10 @@ export interface Dispatch {
   /** Phase 5 A1: the external agent working this Dispatch's Task over ACP (its session id starts `acp:`, its account is
    *  empty, its provider a placeholder). Its name is filled when the run reads the registry. */
   externalAgent?: { id: string; name: string }
+  /** What the external agent of this Dispatch (`externalAgent` or `externalReviewer`) reported about its own usage over
+   *  ACP, in the units it reported (universal agents Task 21c): kept apart from every account's tokens and never priced
+   *  by Astera. Absent when the agent reported none; never zeros. */
+  externalUsage?: { agentId: string } & AcpUsage
   /** How far the reviewer of this review Dispatch stands from the agent that did the work (universal agents Task 13,
    *  reviewer.ts independenceOf): recorded when the Task's own reviewer (Task.reviewer) took the review, absent for the
    *  automatic choice. It says nothing of the models behind either. */
