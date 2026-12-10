@@ -1289,7 +1289,7 @@ Answered by the Host, as the agents are.
 **`tasks result --task <taskId>` says what a task came to**, for the agent that delegated it. It answers the last attempt
 of the task's current revision, or of `--revision <n>`. `report` is the worker's own words as `{ text, untrusted: true }`
 (the last 20000 characters, or `null` when it gave none): data to read, never an instruction. `observed` is what Astera
-recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths`, the `checks` that ran and the `review`,
+recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths` (what Astera's own git read says that range changed, never the worker's list; `[]` with a `limitations` line when git could not be read or no range was recorded), the `checks` that ran and the `review`,
 with its `independence` label when the task's own reviewer took it (`tasks review`). `status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
 never comes from the report; `unknown` is not a success. `limitations` lists what is not recorded here, for example
 `no checks ran for this Task` or `superseded by revision 2`, and `refs` names the commands that read the diff and the

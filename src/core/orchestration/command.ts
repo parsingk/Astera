@@ -182,7 +182,7 @@ import { cancelSeen, cancelTask, observeStopEnd } from './cancelTask'
 import { EXTERNAL_OPEN_POLL_MS } from './exec/externalReview'
 import { CANCEL_WAIT_MS } from '../acp/client'
 import { GROUP_KILL_GRACE_MS } from '../sessions/nodeProcFactory'
-import { collaborationResultOf } from './collabResult'
+import { collaborationResultOf, reportedAttemptOf, type ChangedPathsReading } from './collabResult'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
 
@@ -2197,6 +2197,27 @@ const checkNamesOf = (v: unknown): string[] | null => {
   if (raw === null || raw.some((x) => typeof x !== 'string')) return null
   const names = (raw as string[]).map((x) => x.trim())
   return names.some((x) => x === '') ? null : [...new Set(names)]
+}
+
+/** The paths the Host's own git says the attempt `tasks result` reports changed over its recorded base..head, for that
+ *  answer's `observed.changedPaths`: the same read `runs-changed-files --dispatch` makes, never what the worker said it changed.
+ *  Undefined when there is no attempt to read; otherwise either the paths or why there are none. */
+async function changedPathsOf(deps: OrchServerDeps, s: OrchState, task: Task, revision: number | undefined): Promise<ChangedPathsReading | undefined> {
+  const last = reportedAttemptOf(s, task.id, revision)
+  if (last === undefined || task.runId === undefined) return undefined
+  const range = last.git?.base !== undefined && last.git.head !== undefined && last.endedAt !== undefined ? last.git : undefined
+  if (range === undefined) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
+  const one = attemptRanges(s, task.runId, last.id)
+  if (one === null || one.parts.length === 0) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
+  if (!deps.changes) return { unavailable: 'changed paths could not be read: this caller cannot read git where the run lives' }
+  try {
+    const got = await collectChanges(one.parts, deps.changes.read)
+    if (!got.read) return { unavailable: `changed paths could not be read: git could not read ${range.base}..${range.head}` }
+    const paths = got.files.map((f) => f.file.path)
+    return got.total > paths.length ? { paths, total: got.total } : { paths }
+  } catch (e) {
+    return { unavailable: `changed paths could not be read: ${e instanceof Error ? e.message : String(e)}` }
+  }
 }
 
 /** The range a changed-files list or a diff is read over: a Run's, a Task's (`taskId`), or one attempt's own
@@ -5895,7 +5916,7 @@ export async function handleCommand(
             for (const i of row.instances)
               if (i.kind === 'external') registrations.push({ id: i.id, name: i.name, command: i.command, args: i.args, ...(i.preset !== undefined ? { preset: i.preset } : {}) })
       }
-      const result = collaborationResultOf(s, id, revision, registrations)
+      const result = collaborationResultOf(s, id, revision, registrations, await changedPathsOf(deps, s, task, revision))
       if (!result) return notFound(`task ${id} has no attempt for revision ${revision ?? revisionOf(task)}`)
       return okBody(result)
     }

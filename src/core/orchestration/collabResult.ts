@@ -88,6 +88,20 @@ export function resultStatusOf(
   return { revision: asked, status }
 }
 
+/** What the Host's own git read said the attempt's base..head changed (command.ts `tasks-result` reads it; this module is pure).
+ *  `paths` are as git listed them, `total` how many it listed when that is more than are shown. `unavailable` says why there is
+ *  none, as a limitation's words. */
+export type ChangedPathsReading = { paths: string[]; total?: number } | { unavailable: string }
+
+/** The attempt `tasks result` reports on `revision` (its current one by default): the last attempt of that revision. */
+export function reportedAttemptOf(s: OrchState, taskId: string, revision?: number): Dispatch | undefined {
+  const task = s.tasks.find((t) => t.id === taskId)
+  if (!task || task.runId === undefined) return undefined
+  const reading = resultStatusOf(task, s.dispatches, revision)
+  if (reading === null) return undefined
+  return revisionAttempts(task, s.dispatches, reading.revision).at(-1)
+}
+
 /** The agent instance and catalog id of the Dispatch's worker. An external agent maps through its registration when the
  *  caller has it, else `custom.<ext id>` with what the Dispatch itself recorded. `tasks review` and the review start ask
  *  it of the implementer too (reviewer.ts independenceOf). */
@@ -127,7 +141,14 @@ function reviewOf(
   return { reviewer, verdict, blocking, revision, sameAgent, ...(last.independence !== undefined ? { independence: last.independence } : {}) }
 }
 
-export function collaborationResultOf(s: OrchState, taskId: string, revision?: number, registrations: readonly ExternalReviewer[] = []): CollaborationResult | null {
+export function collaborationResultOf(
+  s: OrchState,
+  taskId: string,
+  revision?: number,
+  registrations: readonly ExternalReviewer[] = [],
+  /** The Host's git read of the reported attempt's range. Absent: not read, so the paths are said to be not recorded. */
+  changed?: ChangedPathsReading
+): CollaborationResult | null {
   const task = s.tasks.find((t) => t.id === taskId)
   if (!task || task.runId === undefined) return null
   const reading = resultStatusOf(task, s.dispatches, revision)
@@ -163,8 +184,11 @@ export function collaborationResultOf(s: OrchState, taskId: string, revision?: n
     }
   }
 
-  // Changed paths are what the worker listed (Task.filesModified), which the Host did not observe
-  limitations.push('changed paths are not recorded here; see refs.diff')
+  // Never what the worker listed (Task.filesModified): only the Host's own read of the attempt's range, else said so
+  if (changed === undefined) limitations.push('changed paths are not recorded here; see refs.diff')
+  else if ('unavailable' in changed) limitations.push(`${changed.unavailable}; see refs.diff`)
+  else if (changed.total !== undefined && changed.total > changed.paths.length)
+    limitations.push(`only ${changed.paths.length} of ${changed.total} changed paths are listed; see refs.diff`)
   if (!current) limitations.push('the checks of an earlier revision are not kept here')
   else if (checks.length === 0) limitations.push('no checks ran for this Task')
   const review = reviewOf(s, task, asked, current, last, registrations)
@@ -183,7 +207,7 @@ export function collaborationResultOf(s: OrchState, taskId: string, revision?: n
     observed: {
       ...(last.git?.base !== undefined ? { baseCommit: last.git.base } : {}),
       ...(last.git?.head !== undefined ? { resultCommit: last.git.head } : {}),
-      changedPaths: [],
+      changedPaths: changed !== undefined && 'paths' in changed ? [...changed.paths] : [],
       checks: observedChecks,
       ...(review !== undefined ? { review } : {})
     },

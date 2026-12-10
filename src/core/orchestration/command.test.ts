@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { handleCommand, handleExit, PENDING_START_WINDOW_MS, type HostSession, type OrchServerDeps, type SessionScreen } from './command'
 import { observeStopEnd } from './cancelTask'
+import type { ChangedFile } from '../git/changes'
 import { SPAWN_DEADLINE_MS } from '../host/unresponsive'
 import { APP_CALLER, HOST_CALLER } from '../host/driver'
 import { ensureProject } from './projects'
@@ -12254,6 +12255,62 @@ describe('tasks-result (task-result)', () => {
     expect((await read(person, {})).status).toBe(400)
     const none = await handleCommand(makeDeps({ ...state(), dispatches: [] }), person, 'tasks-result', { task: 'tA' })
     expect(none).toEqual({ status: 404, body: { error: 'task tA has no attempt for revision 2' } })
+  })
+
+  // PoC-A finding 3: `observed.changedPaths` is the Host's own git read of the attempt's base..head, never the worker's list
+  describe('observed.changedPaths', () => {
+    const NOT_RECORDED = 'changed paths are not recorded here; see refs.diff'
+    const withRange = (s: OrchState, id: string, git?: { base: string; head: string }): OrchState => ({
+      ...s,
+      tasks: s.tasks.map((t) => (t.id === 'tA' ? { ...t, filesModified: ['claimed-by-the-worker.ts'] } : t)),
+      dispatches: s.dispatches.map((d) => (d.id === id && git ? { ...d, git } : d))
+    })
+    const readOver = async (s: OrchState, read: ((repo: string, base: string, head: string | null) => Promise<ChangedFile[] | null>) | undefined, args: Record<string, unknown> = { task: 'tA' }) => {
+      const deps = makeDeps(s)
+      if (read) deps.changes = { read, diff: async () => null }
+      return (await handleCommand(deps, person, 'tasks-result', args)).body as { observed: { changedPaths: string[] }; limitations: string[] }
+    }
+    const file = (p: string): ChangedFile => ({ id: p, path: p, status: 'modified', additions: 1, deletions: 0 })
+
+    it('lists what git says base..head changed in the attempt’s folder, and drops the not-recorded limitation', async () => {
+      const asked: string[] = []
+      const body = await readOver(withRange(state(), 'dA2', { base: 'b2', head: 'h2' }), async (repo, base, head) => {
+        asked.push(`${repo} ${base}..${head}`)
+        return [file('src/a.ts'), file('src/b.ts')]
+      })
+      expect(body.observed.changedPaths).toEqual(['src/a.ts', 'src/b.ts'])
+      expect(body.limitations).not.toContain(NOT_RECORDED)
+      expect(asked).toEqual(['D:/p b2..h2'])
+    })
+
+    it('reads the revision asked for, over that revision’s own attempt', async () => {
+      const s = withRange(withRange(state(), 'dA2', { base: 'b2', head: 'h2' }), 'dA1', { base: 'b1', head: 'h1' })
+      const asked: string[] = []
+      const body = await readOver(s, async (repo, base, head) => (asked.push(`${base}..${head}`), [file(base === 'b1' ? 'one.ts' : 'two.ts')]), { task: 'tA', revision: 1 })
+      expect(body.observed.changedPaths).toEqual(['one.ts'])
+      expect(asked).toEqual(['b1..h1'])
+    })
+
+    it('keeps [] and says why when git cannot read the range, or this caller cannot read git, or no range was recorded', async () => {
+      const ranged = withRange(state(), 'dA2', { base: 'b2', head: 'h2' })
+      const failed = await readOver(ranged, async () => null)
+      expect(failed.observed.changedPaths).toEqual([])
+      expect(failed.limitations).toContain('changed paths could not be read: git could not read b2..h2; see refs.diff')
+      expect(failed.limitations).not.toContain(NOT_RECORDED)
+      const noGit = await readOver(ranged, undefined)
+      expect(noGit.observed.changedPaths).toEqual([])
+      expect(noGit.limitations).toContain('changed paths could not be read: this caller cannot read git where the run lives; see refs.diff')
+      const unrecorded = await readOver(state(), async () => [file('never.ts')])
+      expect(unrecorded.observed.changedPaths).toEqual([])
+      expect(unrecorded.limitations).toContain('changed paths are unknown: the attempt recorded no commit range; see refs.diff')
+    })
+
+    it('says when git listed more paths than are shown', async () => {
+      const many = Object.assign([file('a.ts')], { total: 400 })
+      const body = await readOver(withRange(state(), 'dA2', { base: 'b2', head: 'h2' }), async () => many)
+      expect(body.observed.changedPaths).toEqual(['a.ts'])
+      expect(body.limitations).toContain('only 1 of 400 changed paths are listed; see refs.diff')
+    })
   })
 
   it('a worker session reads its own Run and is refused 403 for another, naming the id and nothing of it', async () => {
