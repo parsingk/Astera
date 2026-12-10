@@ -8803,6 +8803,23 @@ describe('handleCommand — tasks-check-output and tasks-output', () => {
     expect(older.body).toMatchObject({ lines: ['l1', 'l2'], more: false })
   })
 
+  // PoC-A finding 4: the raw Dispatch an external attempt left must not read as a Claude account's
+  it('dispatch-show and worker-show give an external attempt its agent and no provider or account, an account worker\'s as before', async () => {
+    const ext = { ...dispatch('d2', '2026-01-02'), provider: 'claude' as const, accountId: '', sessionId: 'acp:work-1', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }
+    const mine = { ...dispatch('d1', '2026-01-01'), provider: 'codex' as const }
+    const deps = makeDeps(seeded({ dispatches: [mine, ext] }))
+    const shown = (await call(deps, 'dispatch-show', { task: 't1' }, '')).body as Array<Record<string, unknown>>
+    expect(shown.find((d) => d.id === 'd2')).toMatchObject({ id: 'd2', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } })
+    expect(shown.find((d) => d.id === 'd2')).not.toHaveProperty('provider')
+    expect(shown.find((d) => d.id === 'd2')).not.toHaveProperty('accountId')
+    expect(shown.find((d) => d.id === 'd1')).toMatchObject({ provider: 'codex', accountId: 'acc1' })
+    const one = (await call(deps, 'worker-show', { dispatch: 'd2' }, '')).body as Record<string, unknown>
+    expect(one).toMatchObject({ id: 'd2', externalAgent: { id: 'ext_0a1b2c3d' } })
+    expect(one).not.toHaveProperty('provider')
+    expect(one).not.toHaveProperty('accountId')
+    expect(((await call(deps, 'worker-show', { dispatch: 'd1' }, '')).body as Record<string, unknown>).provider).toBe('codex')
+  })
+
   it('tasks-output: a later review Dispatch is not the worker', async () => {
     const rev = { ...dispatch('d3', '2026-01-03'), review: true }
     const deps = makeDeps(seeded({ dispatches: [dispatch('d1', '2026-01-01'), rev] }))

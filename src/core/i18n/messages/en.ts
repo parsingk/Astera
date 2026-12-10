@@ -3298,6 +3298,7 @@ export const en: Record<keyof typeof ko, string> = {
   'agentReview.level.recorded-range': 'Evidence: the recorded range',
   'agentReview.level.observe-audit': 'Evidence: confirmed by the observe audit',
   'agentReview.evidence': '{provider} · account {account} · session {session} · {range}',
+  'agentReview.evidence.external': '{provider} · session {session} · {range}',
   'agentReview.limit': 'Based on the recorded ranges. Commits a person made in the same folder, and changes merged into a range, are not told apart.',
   'agentReview.attemptUnsupported': 'This runtime cannot show one attempt’s range, so the whole Task is shown',
   'agentReview.finding.otherRevision': 'Found on another revision ({head})',

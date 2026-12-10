@@ -41,7 +41,8 @@ export function checkSandboxOf(s: OrchState, task: Task, platform: string): Chec
   if (boxed) return { kind: 'sandbox', provider: boxed.provider, accountId: boxed.accountId }
   if (attempts.some((d) => d.sandboxKind === 'deny-only')) return { kind: 'deny-only' }
   if (attempts.some((d) => d.sandboxKind !== undefined) || !workSandboxed(s, task)) return null
-  const last = latest(attempts)
+  // An external agent's attempt has a placeholder provider and no account, and runs outside any sandbox: it names none to follow
+  const last = latest(attempts.filter((d) => d.externalAgent === undefined))
   if (!last) return null
   return sandboxKindOf(last.provider, platform) === 'sandbox' ? { kind: 'sandbox', provider: last.provider, accountId: last.accountId } : { kind: 'deny-only' }
 }

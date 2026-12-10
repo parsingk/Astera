@@ -51,7 +51,8 @@ function lifecycleRepairTarget(s: OrchState, task: Task, isAlive: (id: string) =
     .filter((d) => own.has(d.taskId) && !d.review && isSamePath(d.cwd, root))
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]
   const held = (id: string): boolean => s.dispatches.some((d) => d.sessionId === id && !d.outcome && !d.endedAt)
-  if (last && !isPlaceholderSessionId(last.sessionId) && isAlive(last.sessionId)) {
+  // An external agent's made-up session is no live session to type into (its provider and account are placeholders)
+  if (last && !last.externalAgent && !isPlaceholderSessionId(last.sessionId) && isAlive(last.sessionId)) {
     // A session another open Dispatch holds is at work, in the Run root: a second agent there would collide, so a person
     // is asked (no target, G3c1 final review M6)
     if (held(last.sessionId)) return null

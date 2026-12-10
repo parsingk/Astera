@@ -283,6 +283,13 @@ describe('repairTargetFor — the lifecycle Task', () => {
     expect(repairTargetFor(held, lifecycleId, () => true)).toBeNull()
   })
 
+  // PoC-A finding 4: an external agent's attempt is no live Claude session to type a repair into, whatever its made-up session says
+  it('never types a lifecycle repair into an external agent’s made-up session', () => {
+    const { s, lifecycleId } = lifecycleRun({ rootWork: true })
+    const external = { ...s, dispatches: s.dispatches.map((d) => (d.sessionId === 'sessI' ? { ...d, sessionId: 'acp:work-1', accountId: '', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } } : d)) }
+    expect(repairTargetFor(external, lifecycleId, () => true)).toEqual({ kind: 'fresh', cwd: 'D:/wt/run', provider: 'codex', accountId: 'accX' })
+  })
+
   it('is null for a Run with no folder of its own', () => {
     const { s, lifecycleId } = lifecycleRun({ worktree: false })
     expect(repairTargetFor(s, lifecycleId, () => true)).toBeNull()

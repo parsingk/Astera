@@ -183,6 +183,7 @@ import { EXTERNAL_OPEN_POLL_MS } from './exec/externalReview'
 import { CANCEL_WAIT_MS } from '../acp/client'
 import { GROUP_KILL_GRACE_MS } from '../sessions/nodeProcFactory'
 import { collaborationResultOf, reportedAttemptOf, type ChangedPathsReading } from './collabResult'
+import { dispatchView } from './dispatchView'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
 
@@ -4652,7 +4653,7 @@ export async function handleCommand(
       if (!taskId) return bad('--task is required')
       const outOfScope = taskScopeRefusal(s, caller, taskId)
       if (outOfScope) return outOfScope
-      return okBody(s.dispatches.filter((d) => d.taskId === taskId))
+      return okBody(s.dispatches.filter((d) => d.taskId === taskId).map(dispatchView))
     }
     case 'worker-start': {
       const taskId = str(args.taskId ?? args.task)
@@ -4933,7 +4934,7 @@ export async function handleCommand(
     case 'worker-show': {
       const id = str(args.dispatch)
       const d = s.dispatches.find((x) => x.id === id)
-      return d ? okBody(d) : notFound(`unknown dispatch: ${String(id)}`)
+      return d ? okBody(dispatchView(d)) : notFound(`unknown dispatch: ${String(id)}`)
     }
     case 'worker-read': {
       const id = str(args.dispatch)

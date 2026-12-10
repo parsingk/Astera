@@ -3353,6 +3353,7 @@ export const es: Catalog = {
   'agentReview.level.recorded-range': 'Evidencia: el rango registrado',
   'agentReview.level.observe-audit': 'Evidencia: confirmado por el registro de observación',
   'agentReview.evidence': '{provider} · cuenta {account} · sesión {session} · {range}',
+  'agentReview.evidence.external': '{provider} · sesión {session} · {range}',
   'agentReview.limit': 'Según los rangos registrados. Los commits que una persona hizo en la misma carpeta y los cambios fusionados en un rango no se distinguen.',
   'agentReview.attemptUnsupported': 'Este Runtime no puede mostrar el rango de un intento, así que se muestra toda la Task',
   'agentReview.finding.otherRevision': 'Encontrado en otra revisión ({head})',

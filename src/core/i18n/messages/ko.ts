@@ -3553,6 +3553,7 @@ export const ko = {
   'agentReview.level.recorded-range': '근거: 기록된 범위',
   'agentReview.level.observe-audit': '근거: 관찰 기록으로 확인',
   'agentReview.evidence': '{provider} · 계정 {account} · 세션 {session} · {range}',
+  'agentReview.evidence.external': '{provider} · 세션 {session} · {range}',
   'agentReview.limit': '기록된 범위 기준입니다. 같은 폴더에서 사람이 커밋한 변경이나 범위 안으로 합쳐 들어온 변경은 구분하지 못합니다.',
   'agentReview.attemptUnsupported': '이 Runtime 은 시도 하나의 범위를 보여 주지 못해 Task 전체를 보여 줍니다',
   'agentReview.finding.otherRevision': '다른 리비전({head})에서 찾은 문제',

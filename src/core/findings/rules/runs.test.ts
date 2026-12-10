@@ -20,7 +20,7 @@ interface RunSpec {
   coordinator?: number
   createdDaysAgo?: number
   /** The profile and account of its Dispatches, first started first. */
-  dispatches?: Array<{ agentProfileId?: string; accountId: string }>
+  dispatches?: Array<{ agentProfileId?: string; accountId: string; external?: true }>
 }
 
 /** One Job with a Run per spec, numbered from 1, each with one Task and its Dispatches. */
@@ -42,6 +42,7 @@ function world(jobProfile: string | undefined, specs: RunSpec[]): { orch: OrchSt
         provider: 'claude',
         accountId: d.accountId,
         ...(d.agentProfileId ? { agentProfileId: d.agentProfileId } : {}),
+        ...(d.external ? { externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } } : {}),
         sessionId: `s_${n}_${k}`,
         cwd: PROJ,
         specPath: PROJ,
@@ -121,6 +122,17 @@ describe('token-spike (§4.11)', () => {
     expect(tokenSpikeFindings(inputs(byDispatch)).map((f) => [f.key, f.profileIds])).toEqual([['token-spike:run_5', ['ap_b']]])
     // A Run with no Dispatch and no Job profile has no group, and is passed over
     expect(tokenSpikeFindings(inputs(world(undefined, [...four({ dispatches: [] }), { tokens: 3000, dispatches: [] }])))).toEqual([])
+  })
+
+  // PoC-A finding 4: an external agent's attempt records provider claude and an empty account, which is no account to group by
+  it('an external agent’s attempt is never the account a Run is grouped under', () => {
+    // The external attempt started first; the account's came second
+    const first = { dispatches: [{ accountId: 'acc_1' }, { accountId: '', external: true as const }] }
+    const w = world(undefined, [...four(first), { tokens: 3000, ...first }])
+    expect(tokenSpikeFindings(inputs(w)).map((f) => f.message.params?.group)).toEqual([{ key: 'findings.group.account', params: { id: 'acc_1' } }])
+    // A Run only an external agent worked has no account and no group
+    const only = { dispatches: [{ accountId: '', external: true as const }] }
+    expect(tokenSpikeFindings(inputs(world(undefined, [...four(only), { tokens: 3000, ...only }])))).toEqual([])
   })
 
   it('a Run created 31 days ago is outside the group', () => {

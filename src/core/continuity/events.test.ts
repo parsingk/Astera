@@ -210,6 +210,13 @@ describe('deriveEvents — dispatches', () => {
     expect(types(requested, withDispatch(dispatch({ sessionId: 'sess-1' })))).toEqual(['ATTEMPT_STARTED'])
   })
 
+  // PoC-A finding 4: the journal must not record an external agent's attempt as a Claude account's
+  it('an external agent’s start request names the agent and no provider or account', () => {
+    const ext = withDispatch(dispatch({ provider: 'claude', accountId: '', sessionId: 'acp:work-1', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }))
+    const ev = deriveEvents(withDispatch(null, task({ status: 'ready' })), ext, NOW).find((e) => e.type === 'ATTEMPT_START_REQUESTED')
+    expect(ev?.payload).toEqual({ externalAgent: 'ext_0a1b2c3d', retryOf: null, review: false, repair: null })
+  })
+
   // Final review M12: who asked is the commit's actor; which findings is the attempt's own record, by reference
   it('names the findings a person asked a repair for, by reference only', () => {
     const asked = withDispatch(dispatch({ repair: 'check-failure', askedFindings: [{ ref: 'check:tsk_1:aaaaaaaaaaaa', text: 'error a.ts:3 x' }] }))

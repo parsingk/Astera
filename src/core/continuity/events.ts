@@ -402,8 +402,8 @@ function dispatchEvents(prev: OrchState, next: OrchState, now: string, stamp: st
     if (!was) {
       out.push(
         ev(ids, 'ATTEMPT_START_REQUESTED', d.startedAt, `ATTEMPT_START_REQUESTED:${d.id}`, {
-          provider: d.provider,
-          accountId: d.accountId,
+          // An external agent's attempt stores a placeholder provider and no account: the journal names the agent instead
+          ...(d.externalAgent !== undefined ? { externalAgent: d.externalAgent.id } : { provider: d.provider, accountId: d.accountId }),
           retryOf: d.retryOf ?? null,
           review: d.review === true,
           repair: d.repair ?? null,
@@ -460,7 +460,7 @@ function dispatchEvents(prev: OrchState, next: OrchState, now: string, stamp: st
       out.push(
         ev(ids, type, now, `${type}:${d.id}:${d.nativeSessionId}`, {
           nativeSessionId: d.nativeSessionId,
-          provider: d.provider
+          ...(d.externalAgent !== undefined ? { externalAgent: d.externalAgent.id } : { provider: d.provider })
         })
       )
     }

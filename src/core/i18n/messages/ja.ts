@@ -3323,6 +3323,7 @@ export const ja: Catalog = {
   'agentReview.level.recorded-range': '根拠: 記録された範囲',
   'agentReview.level.observe-audit': '根拠: 観察記録で確認',
   'agentReview.evidence': '{provider} · アカウント {account} · セッション {session} · {range}',
+  'agentReview.evidence.external': '{provider} · セッション {session} · {range}',
   'agentReview.limit': '記録された範囲に基づきます。同じフォルダーで人がコミットした変更や、範囲に取り込まれた変更は区別できません。',
   'agentReview.attemptUnsupported': 'この Runtime は一つの試行の範囲を表示できないため、Task 全体を表示します',
   'agentReview.finding.otherRevision': '別のリビジョン ({head}) で見つかった問題',

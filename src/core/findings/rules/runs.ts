@@ -65,6 +65,7 @@ export function tokenSpikeFindings(i: FindingInputs): Finding[] {
   const runOfTask = new Map<string, string>()
   for (const t of orch.tasks) if (t.runId !== undefined) runOfTask.set(t.id, t.runId)
   const firstDispatch = new Map<string, Dispatch>()
+  const firstAccountDispatch = new Map<string, Dispatch>()
   const runOfDispatch = new Map<string, string>()
   for (const d of orch.dispatches) {
     const runId = runOfTask.get(d.taskId)
@@ -72,6 +73,10 @@ export function tokenSpikeFindings(i: FindingInputs): Finding[] {
     runOfDispatch.set(d.id, runId)
     const seen = firstDispatch.get(runId)
     if (seen === undefined || Date.parse(d.startedAt) < Date.parse(seen.startedAt)) firstDispatch.set(runId, d)
+    // An external agent's attempt has a placeholder provider and no account: it is no account to group the Run under
+    if (d.externalAgent !== undefined) continue
+    const seenAccount = firstAccountDispatch.get(runId)
+    if (seenAccount === undefined || Date.parse(d.startedAt) < Date.parse(seenAccount.startedAt)) firstAccountDispatch.set(runId, d)
   }
   const sums = sumsByRun(runOfDispatch, spent)
 
@@ -83,10 +88,11 @@ export function tokenSpikeFindings(i: FindingInputs): Finding[] {
     if (s === undefined) continue
     const total = totalOf(s.tasks) + totalOf(s.coordinator)
     const first = firstDispatch.get(run.id)
+    const firstAccount = firstAccountDispatch.get(run.id)
     const profileId = jobs.get(run.jobId)?.agentProfileId ?? first?.agentProfileId
     // No Dispatch and no Job profile: no group to judge it in
     const placed: Placed | undefined =
-      profileId !== undefined ? { run, total, profileId } : first !== undefined ? { run, total, accountId: first.accountId } : undefined
+      profileId !== undefined ? { run, total, profileId } : firstAccount !== undefined ? { run, total, accountId: firstAccount.accountId } : undefined
     if (placed === undefined) continue
     const key = placed.profileId !== undefined ? placed.profileId : `account:${placed.accountId}`
     const group = groups.get(key)
