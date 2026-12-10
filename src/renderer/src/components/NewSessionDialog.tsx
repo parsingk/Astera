@@ -623,7 +623,8 @@ export function NewSessionDialog({
               <button
                 type="button"
                 className={`segmented${agentOn ? ' active' : ''}`}
-                disabled={starting || agentStarting}
+                // Held only while an agent terminal starts (leaving would drop its reply); an ACP start leaves it as it was
+                disabled={starting || (agentStarting && !agentOn)}
                 onClick={() => {
                   setAgentKind(true)
                   setTerminalAgentId(null)

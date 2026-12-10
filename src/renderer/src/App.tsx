@@ -200,11 +200,13 @@ import {
   type AcpTabRef
 } from './lib/acpSessions'
 import {
+  agentTabAfterSync,
   agentTerminalRowsOf,
   agentTerminalTabOfHeld,
   // App's own openAgentTab is an agent's preview tab (a browser tab)
   openAgentTab as openAgentTerminalTab,
   stopAgentTerminal,
+  withAgentHeld,
   withAgentRow,
   withAgentState,
   type AgentTerminalRow,
@@ -697,12 +699,14 @@ export default function App(): React.JSX.Element {
   const [agentBodies, setAgentBodies] = useState<Record<string, { buffer: string; gen: number }>>({})
   // The last state main pushed for each agent terminal session, a tab open for it or not: a push can come before its tab
   const agentStatesRef = useRef(new Map<string, AgentTerminalState>())
-  /** The open tabs after a state of one session: the same list when it changes none of them. */
-  const applyAgentState = (s: AgentTerminalState): void =>
+  /** Each open tab through `f`: the same list when it changes none of them, so nothing draws again. */
+  const mapAgentTabs = (f: (a: AgentTerminalTab) => AgentTerminalTab): void =>
     updateAgentTabs((prev) => {
-      const next = prev.map((a) => withAgentState(a, s))
+      const next = prev.map(f)
       return next.every((a, i) => a === prev[i]) ? prev : next
     })
+  /** The open tabs after a state of one session. */
+  const applyAgentState = (s: AgentTerminalState): void => mapAgentTabs((a) => withAgentState(a, s))
   /** 이름을 고치고 있는 세션 탭. 더블클릭과 우클릭 메뉴가 같은 자리를 연다 */
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null)
   /** 이름 고치기가 끝났다. title 이 null 이면 취소다.
@@ -2097,8 +2101,11 @@ export default function App(): React.JSX.Element {
   // back does. Each state main pushes is kept by id, a tab open for it or not, and an open tab takes it.
   useEffect(() => {
     const offCreated = window.api.on('agentTerminal:created', (info) => {
-      if (agentTabsRef.current.some((a) => a.sessionId === info.id)) void readAgentBody(info.id, true)
-      else void openHeldAgentTerminalRef.current(info.id, true)
+      if (agentTabsRef.current.some((a) => a.sessionId === info.id)) {
+        // It lives, whatever the restore's sync guessed
+        mapAgentTabs((a) => withAgentHeld(a, info.id))
+        void readAgentBody(info.id, true)
+      } else void openHeldAgentTerminalRef.current(info.id, true)
     })
     const offState = window.api.on('agentTerminal:state', (s) => {
       // A push carries the agent's title only now and then: one without keeps the title an earlier one carried
@@ -2649,11 +2656,7 @@ export default function App(): React.JSX.Element {
   const openHeldAgentTerminalRef = useRef(openHeldAgentTerminal)
   openHeldAgentTerminalRef.current = openHeldAgentTerminal
   /** A tab after its session's row: the Host's facts of it (a resume's answer, a list). */
-  const takeAgentRow = (row: AgentTerminalRow): void =>
-    updateAgentTabs((prev) => {
-      const next = prev.map((a) => withAgentRow(a, row))
-      return next.every((a, i) => a === prev[i]) ? prev : next
-    })
+  const takeAgentRow = (row: AgentTerminalRow): void => mapAgentTabs((a) => withAgentRow(a, row))
   /** Once the restore is done: each agent terminal session main holds gets its tab (in the background, as a session the
    *  Host hands back does) and its terminal, and each restored tab what the Host says of its session now, asked once per
    *  folder the tabs' calls go through. */
@@ -2667,11 +2670,16 @@ export default function App(): React.JSX.Element {
         setAgentBodies((prev) => (prev[h.id] ? prev : { ...prev, [h.id]: { buffer: h.buffer, gen: 0 } }))
       } else await openHeldAgentTerminal(h.id, true, h)
     }
-    const routes = [...new Set(agentTabsRef.current.map((a) => a.route).filter((r) => r !== ''))]
-    for (const route of routes) {
-      const r = await localAcpCall(route)('sessions-list', { acp: true }).catch(() => null)
-      if (r?.status === 200) for (const row of agentTerminalRowsOf(r.body)) takeAgentRow(row)
+    // The tabs there are now, each asked of through its folder; null for a folder whose list could not be read
+    const synced = new Set(agentTabsRef.current.map((a) => a.sessionId))
+    const listed = new Map<string, AgentTerminalRow[] | null>()
+    for (const route of new Set(agentTabsRef.current.map((a) => a.route))) {
+      const r = route === '' ? null : await localAcpCall(route)('sessions-list', { acp: true }).catch(() => null)
+      listed.set(route, r?.status === 200 ? agentTerminalRowsOf(r.body) : null)
     }
+    // Asked again: a pty main took back while the lists were read is held
+    const heldIds = new Set((await window.api.agentTerminal.list().catch((): AgentTerminalHeld[] => [])).map((h) => h.id))
+    mapAgentTabs((a) => (synced.has(a.sessionId) ? agentTabAfterSync(a, heldIds.has(a.sessionId), listed.get(a.route) ?? null) : a))
   }
   const syncAgentTerminalsRef = useRef(syncAgentTerminals)
   syncAgentTerminalsRef.current = syncAgentTerminals

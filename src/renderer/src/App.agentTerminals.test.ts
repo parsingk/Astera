@@ -16,12 +16,20 @@ import { sessionTab } from '../../core/panes/tabId'
 vi.mock('./i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string) => key, tm: (m: { key: string }) => translate('en', m.key as never, (m as { params?: never }).params) })
 }))
-vi.mock('./components/TerminalBody', () => ({ TerminalBody: () => null }))
+// The terminal each draw asked for, by its props
+const bodies = vi.hoisted(() => [] as Array<Record<string, unknown>>)
+vi.mock('./components/TerminalBody', () => ({
+  TerminalBody: (p: Record<string, unknown>) => {
+    bodies.push(p)
+    return null
+  }
+}))
 
 const { localAcpCall } = await import('./lib/acpSessions')
 const { agentTabDraw, agentTerminalTabOf, agentTerminalTabOfHeld, openAgentTab, resumeAgentTerminal, startAgentTerminal } = await import('./lib/agentTerminals')
 const { WorkbenchTabs } = await import('./components/WorkbenchTabs')
-const { AgentTerminalHead } = await import('./components/AgentTerminalPane')
+const { AgentTerminalHead, AgentTerminalPane } = await import('./components/AgentTerminalPane')
+const { holdActivationFocus } = await import('./lib/focusHold')
 
 const dir = path.dirname(fileURLToPath(import.meta.url))
 const app = readFileSync(path.join(dir, 'App.tsx'), 'utf8')
@@ -73,6 +81,8 @@ describe('New Session › Terminal › an agent', () => {
     // Offered in the Terminal kind only, below the accounts, and the ended ones listed to open again
     expect(dialog).toContain("const terminalAgentsOffered = terminalAgentsOn && !agentOn && kind === 'terminal'")
     expect(dialog).toContain('reopenableAgentRows(agentTerminalRowsOf(r.body))')
+    // Task 9 review, minor 5: the Agent kind is held only while an agent terminal starts; an ACP start leaves it as it was
+    expect(dialog).toContain('disabled={starting || (agentStarting && !agentOn)}')
     expect(app).toMatch(/onAgentTerminal=\{\(tab\) => \{[\s\S]*?openAgentTerminal\(tab, pending\)/)
     expect(app).toContain('updateAgentTabs((prev) => openAgentTerminalTab(prev, next))')
     expect(app).toContain('place(layoutRef.current, next.sessionId, splitDir, null, background)')
@@ -85,8 +95,7 @@ describe('New Session › Terminal › an agent', () => {
     // A state can come before its session's tab: it is kept by id, with the title an earlier push carried
     expect(app).toContain('agentStatesRef.current.set(s.id, s.title === undefined && held?.title !== undefined ? { ...s, title: held.title } : s)')
     // A tab open for the session mounts its terminal again on the new pty; one with none gets a tab in the background
-    expect(app).toContain('if (agentTabsRef.current.some((a) => a.sessionId === info.id)) void readAgentBody(info.id, true)')
-    expect(app).toContain('else void openHeldAgentTerminalRef.current(info.id, true)')
+    expect(app).toMatch(/if \(agentTabsRef\.current\.some\(\(a\) => a\.sessionId === info\.id\)\) \{[\s\S]*?void readAgentBody\(info\.id, true\)\s*\} else void openHeldAgentTerminalRef\.current\(info\.id, true\)/)
   })
 
   it('never ends an agent through terminal.close: a tab’s close stops it through sessions-stop, as a Claude tab’s close ends its session', () => {
@@ -104,6 +113,10 @@ describe('New Session › Terminal › an agent', () => {
     expect(app).toContain('const savedAgentKey = JSON.stringify(savedAgentTerminalTabs(agentTabs))')
     expect(app).toContain('browserTabs, pluginTabs, savedAgentKey])')
     expect(app).toContain('const agents = restoredAgentTerminalTabs(saved, kept)')
+    // Task 9 review, minor 2: a restored tab neither main holds nor the Host could list shows as ended, with Resume, and
+    // is live again once main takes its pty back
+    expect(app).toContain('agentTabAfterSync(a, heldIds.has(a.sessionId), listed.get(a.route) ?? null)')
+    expect(app).toContain('withAgentHeld(a, info.id)')
   })
 
   it('tells main the agent tab on screen, so a notification for it is held back, and opens its tab from a notification', () => {
@@ -162,13 +175,37 @@ describe('an agent terminal tab', () => {
     expect(html).toContain('>agentTerminal.resume</button>')
     // The pane words a refusal through the same function, and shows it in its head
     expect(pane).toContain('const r = await resumeAgentTerminal(localAcpCall(tab.route), tab)')
-    expect(pane).toContain("if ('row' in r) onRow?.(r.row)")
+    expect(pane).toContain('onRow?.(r.row)')
     expect(pane).toContain('else setError(tm(r.refusal))')
   })
 
   it('offers Resume only once the session ended', () => {
     const html = renderToStaticMarkup(React.createElement(AgentTerminalHead, { tab: tab({ alive: true }), resuming: false, error: null, onResume: () => {} }))
     expect(html).not.toContain('agentTerminal.resume')
+  })
+
+  // Task 9 review, Important 1: a reconnect's sweep mounts an agent tab's terminal again; in a pane the person is not in,
+  // or while they type elsewhere, it must not take the keyboard (a waiting permission prompt would take their keys)
+  it('a terminal mounted again in a pane that is not active does not take the keyboard; the first one in the active pane does', () => {
+    const draw = (active: boolean, gen: number): Record<string, unknown> => {
+      bodies.length = 0
+      renderToStaticMarkup(
+        React.createElement(AgentTerminalPane, { tab: tab(), body: { buffer: '', gen }, active, onOpenUrl: () => {}, onOpenFile: () => {} })
+      )
+      return bodies[bodies.length - 1]
+    }
+    expect(draw(false, 1)).toMatchObject({ id: AGT, focusOnMount: false })
+    expect(draw(false, 0)).toMatchObject({ focusOnMount: false })
+    expect(draw(true, 0)).toMatchObject({ focusOnMount: true })
+    // A reconnect while the person looks at it, typing elsewhere: no
+    expect(draw(true, 1)).toMatchObject({ focusOnMount: false })
+    // The app holding focus back (a tab it closed beside this one)
+    holdActivationFocus()
+    expect(draw(true, 0)).toMatchObject({ focusOnMount: false })
+    holdActivationFocus(0)
+    // Only a Resume pressed in this pane brings the keyboard to the terminal it starts
+    expect(pane).toContain('if (\'row\' in r) {')
+    expect(pane).toContain('setResumedHere(true)')
   })
 
   it('draws its own terminal by the session id, mounted for the tab’s life once its replay was read', () => {

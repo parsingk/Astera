@@ -157,6 +157,31 @@ export function withAgentRow(tab: AgentTerminalTab, row: AgentTerminalRow): Agen
   return sameTab(tab, kept) ? tab : kept
 }
 
+/** A tab once main took its session's pty back (`agentTerminal:created`): it lives, whatever an earlier guess said. */
+export function withAgentHeld(tab: AgentTerminalTab, id: string): AgentTerminalTab {
+  return tab.sessionId === id && !tab.alive ? { ...tab, alive: true } : tab
+}
+
+/** A restored tab after the sync that follows a restore: the Host's row when its folder's list was read (`rows`), else,
+ *  when main does not hold its pty either (`held`), nothing says it lives, so it shows as ended, with Resume, whose
+ *  refusal says why if it does live after all. main taking its pty back makes it live again (withAgentHeld). */
+export function agentTabAfterSync(tab: AgentTerminalTab, held: boolean, rows: readonly AgentTerminalRow[] | null): AgentTerminalTab {
+  if (rows !== null) {
+    const row = rows.find((r) => r.id === tab.sessionId)
+    return row ? withAgentRow(tab, row) : tab
+  }
+  return held || !tab.alive ? tab : { ...tab, alive: false, state: 'unknown', prompt: null }
+}
+
+/** Whether an agent tab's terminal takes the keyboard as it mounts (Task 9 review, Important 1). It is mounted again on
+ *  events the person did not cause (a reconnect's sweep, a resume from the CLI or another window), and one in a pane they
+ *  are not in, or while they type elsewhere, must not take their keys: a waiting permission prompt would read them as its
+ *  answer. So only the tab's first terminal does, in the active pane, or the one a Resume pressed in that pane brought;
+ *  and neither while the app holds focus back (`held`, lib/focusHold.ts). */
+export function agentBodyFocusesOnMount(o: { active: boolean; held: boolean; gen: number; resumedHere: boolean }): boolean {
+  return o.active && !o.held && (o.gen === 0 || o.resumedHere)
+}
+
 /** The tabs with this one open: added once, or an open one taking its facts and keeping the folder its calls go through. */
 export function openAgentTab(prev: readonly AgentTerminalTab[], tab: AgentTerminalTab): AgentTerminalTab[] {
   const open = prev.find((a) => a.sessionId === tab.sessionId)
@@ -214,9 +239,15 @@ export async function resumeAgentTerminal(call: AcpCall, tab: AgentTerminalTab):
   return { refusal: agentTerminalRefusalMessage(r, { agent: tab.name }) }
 }
 
-/** The session's end through the Host's stop (`sessions-stop`), never `terminal.close`: null once stopped, else the
- *  refusal in the app's words. */
+/** The Host's answer to a stop of a session that had already ended (host/remoteSessions.ts `ended`): a 409 with no code. */
+const ENDED = /^session \S+ has ended$/
+
+/** The session's end through the Host's stop (`sessions-stop`), never `terminal.close`: null once stopped, or when it
+ *  had already ended (what was asked; closing its tab says nothing), else the refusal in the app's words. */
 export async function stopAgentTerminal(call: AcpCall, tab: AgentTerminalTab): Promise<Message | null> {
   const r = await call('sessions-stop', { id: tab.sessionId })
-  return r.status === 200 ? null : agentTerminalRefusalMessage(r, { agent: tab.name })
+  if (r.status === 200) return null
+  const b = (r.body ?? {}) as { error?: unknown; code?: unknown }
+  if (r.status === 409 && b.code === undefined && typeof b.error === 'string' && ENDED.test(b.error)) return null
+  return agentTerminalRefusalMessage(r, { agent: tab.name })
 }

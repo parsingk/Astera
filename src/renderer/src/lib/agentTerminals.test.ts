@@ -5,6 +5,8 @@ import { afterEach, describe, it, expect, vi } from 'vitest'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { acpRowsOf, localAcpCall } from './acpSessions'
 import {
+  agentBodyFocusesOnMount,
+  agentTabAfterSync,
   agentTabDraw,
   agentTerminalRefusalMessage,
   agentTerminalRowsOf,
@@ -17,6 +19,7 @@ import {
   startAgentTerminal,
   stopAgentTerminal,
   terminalAgentChoices,
+  withAgentHeld,
   withAgentRow,
   withAgentState,
   type AgentTerminalRow,
@@ -220,6 +223,63 @@ describe('the Host’s commands of an agent terminal', () => {
     expect(command.mock.calls).toEqual([['D:/work', 'sessions-stop', { id: AGT }]])
     stubHost(() => ({ status: 409, body: { error: 'session is being resumed', code: 'BUSY' } }))
     expect(await stopAgentTerminal(localAcpCall('D:/work'), tabOf())).toEqual({ key: 'agentTerminal.busy' })
+  })
+
+  // Task 9 review, minor 2: a session that had already ended is what a stop asks for, so closing its tab says nothing
+  it('reads a stop of a session that had already ended as done', async () => {
+    stubHost(() => ({ status: 409, body: { error: `session ${AGT} has ended` } }))
+    expect(await stopAgentTerminal(localAcpCall('D:/work'), tabOf())).toBeNull()
+    // Another 409 with no code is still a refusal
+    stubHost(() => ({ status: 409, body: { error: 'something else' } }))
+    expect(await stopAgentTerminal(localAcpCall('D:/work'), tabOf())).toEqual({ key: 'acp.session.failed', params: { status: 409 } })
+  })
+})
+
+// Task 9 review, Important 1: an agent tab's terminal is mounted again on events the person did not cause (a reconnect's
+// sweep, a resume from the CLI or another window). Only a terminal the person is looking at, in the pane they are in,
+// takes the keyboard as it mounts: the first one of a tab, or the one a Resume they pressed in that pane brought.
+describe('agentBodyFocusesOnMount', () => {
+  it('the first terminal of a tab takes the keyboard only in the active pane, and not while the app holds it back', () => {
+    expect(agentBodyFocusesOnMount({ active: true, held: false, gen: 0, resumedHere: false })).toBe(true)
+    expect(agentBodyFocusesOnMount({ active: false, held: false, gen: 0, resumedHere: false })).toBe(false)
+    expect(agentBodyFocusesOnMount({ active: true, held: true, gen: 0, resumedHere: false })).toBe(false)
+  })
+
+  it('a terminal mounted again on a new pty never does, unless the person pressed Resume in that pane', () => {
+    expect(agentBodyFocusesOnMount({ active: true, held: false, gen: 1, resumedHere: false })).toBe(false)
+    expect(agentBodyFocusesOnMount({ active: false, held: false, gen: 1, resumedHere: false })).toBe(false)
+    expect(agentBodyFocusesOnMount({ active: true, held: false, gen: 2, resumedHere: true })).toBe(true)
+    expect(agentBodyFocusesOnMount({ active: false, held: false, gen: 2, resumedHere: true })).toBe(false)
+  })
+})
+
+// Task 9 review, minor 2: a restored tab is taken as live until main's list and the Host's row say. When the Host's list
+// could not be read and main does not hold it, nothing says so: it shows as ended, with Resume (whose refusal says why),
+// rather than as a live session with no terminal. main taking its pty back (agentTerminal:created) makes it live again.
+describe('agentTabAfterSync and withAgentHeld', () => {
+  it('takes the Host’s row when the list was read', () => {
+    const t = tabOf()
+    expect(agentTabAfterSync(t, false, [row({ alive: false, state: 'unknown' })])).toMatchObject({ alive: false, state: 'unknown' })
+    // Listed alive (main has not taken its pty back yet): it stays live
+    expect(agentTabAfterSync(t, false, [row()])).toMatchObject({ alive: true })
+    // Not in the list: as it was
+    expect(agentTabAfterSync(t, false, [])).toBe(t)
+  })
+
+  it('shows a tab neither main holds nor the Host listed as ended; one main holds stays live', () => {
+    const t = tabOf({ state: 'waiting', prompt: 'permission' })
+    expect(agentTabAfterSync(t, false, null)).toEqual({ ...t, alive: false, state: 'unknown', prompt: null })
+    expect(agentTabAfterSync(t, true, null)).toBe(t)
+    const ended = tabOf({ alive: false })
+    expect(agentTabAfterSync(ended, false, null)).toBe(ended)
+  })
+
+  it('makes a tab live once main took its session’s pty back, and leaves others alone', () => {
+    const ended = tabOf({ alive: false, state: 'unknown' })
+    expect(withAgentHeld(ended, AGT)).toEqual({ ...ended, alive: true })
+    expect(withAgentHeld(ended, 'agt_00000000000b')).toBe(ended)
+    const live = tabOf()
+    expect(withAgentHeld(live, AGT)).toBe(live)
   })
 })
 

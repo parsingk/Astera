@@ -10,7 +10,8 @@ import { useI18n } from '../i18n/I18nProvider'
 import { TerminalBody } from './TerminalBody'
 import { localAcpCall } from '../lib/acpSessions'
 import { callErrorText } from '../lib/remoteSessions'
-import { resumeAgentTerminal, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
+import { activationFocusHeld } from '../lib/focusHold'
+import { agentBodyFocusesOnMount, resumeAgentTerminal, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
 
 /** The head row of an ended session (or of one whose resume was refused): its agent, that it ended, why a resume did not
  *  happen, and Resume. */
@@ -68,6 +69,14 @@ export function AgentTerminalPane({
   const { tm } = useI18n()
   const [resuming, setResuming] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // A Resume pressed here: the terminal main's new pty brings takes the keyboard, as no other remount does
+  const [resumedHere, setResumedHere] = useState(false)
+  const gen = body?.gen
+  const genRef = useRef(gen)
+  genRef.current = gen
+  useEffect(() => {
+    setResumedHere(false)
+  }, [gen])
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -84,12 +93,16 @@ export function AgentTerminalPane({
     if (resuming) return
     setResuming(true)
     setError(null)
+    const genBefore = genRef.current
     try {
       // Through the folder the tab was opened through, which main allows
       const r = await resumeAgentTerminal(localAcpCall(tab.route), tab)
       if (!mounted.current) return
-      if ('row' in r) onRow?.(r.row)
-      else setError(tm(r.refusal))
+      if ('row' in r) {
+        // Only for a terminal still to come: one main's new pty already brought is not taken over now
+        if (genRef.current === genBefore) setResumedHere(true)
+        onRow?.(r.row)
+      } else setError(tm(r.refusal))
     } catch (err) {
       // A call that failed before any Host answered: its own words
       if (mounted.current) setError(callErrorText(err))
@@ -108,6 +121,8 @@ export function AgentTerminalPane({
           initialBuffer={body.buffer}
           clearNonce={0}
           active={active}
+          // Mounted again on a reconnect or a resume from elsewhere: it must not take the keys typed in another pane
+          focusOnMount={agentBodyFocusesOnMount({ active, held: activationFocusHeld(), gen: body.gen, resumedHere })}
           cwd={tab.cwd}
           onOpenUrl={onOpenUrl}
           onOpenFile={onOpenFile}

@@ -27,6 +27,9 @@ import { attachFilePaste, isFilePasteKey } from '../lib/terminalFilePaste'
  * a direct reference to term.
  * active: whether this tab is currently active — used for the focus wiring, following TerminalView's
  * precedent.
+ * focusOnMount: whether it takes the keyboard as it mounts (default true, the bottom panel's shells). An agent terminal's
+ * tab (S5b) mounts it again on events the person did not cause, a reconnect or a resume from elsewhere, and passes false
+ * then: it takes the keyboard only when its tab is activated later.
  */
 export function TerminalBody({
   id,
@@ -36,7 +39,8 @@ export function TerminalBody({
   cwd,
   onOpenUrl,
   onOpenFile,
-  onOpenFolder
+  onOpenFolder,
+  focusOnMount = true
 }: {
   id: string
   initialBuffer?: string
@@ -50,6 +54,8 @@ export function TerminalBody({
   onOpenFile: (path: string, at: { line?: number; col?: number }) => void
   /** A folder link's click (D2, 2026-10-14), as in a session terminal. */
   onOpenFolder?: (path: string) => void
+  /** Whether it takes the keyboard as it mounts; absent is yes. */
+  focusOnMount?: boolean
 }): React.JSX.Element {
   const { family } = useTerminalFont()
   const { theme } = useTheme()
@@ -109,7 +115,8 @@ export function TerminalBody({
     fit.fit()
     termRef.current = term
     fitRef.current = fit
-    term.focus() // so typing works immediately once the terminal opens — follows TerminalView's precedent
+    // so typing works immediately once the terminal opens — follows TerminalView's precedent; unless told not to
+    if (focusOnMount) term.focus()
     if (initialBuffer) term.write(initialBuffer) // replay the previous output on re-entry
     const off = window.api.on('terminal:data', (e) => {
       if (e.id === id) term.write(e.data)
@@ -164,7 +171,12 @@ export function TerminalBody({
 
   // Focus when this tab becomes active (a tab click) — the same shape as TerminalView's active effect.
   // Unlike a session, a terminal has no state such as 'exited', so active is all that has to be checked
+  // Told not to take the keyboard as it mounts, it starts from the `active` it mounted with, so only a later change takes
+  // it (and StrictMode's second run of this effect is no change either).
+  const lastActive = useRef<boolean | null>(focusOnMount ? null : active)
   useEffect(() => {
+    if (lastActive.current === active) return
+    lastActive.current = active
     if (active && !activationFocusHeld()) termRef.current?.focus()
   }, [active])
 
