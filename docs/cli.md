@@ -2503,10 +2503,10 @@ astera sessions resume --id acp_0123456789ab --checkpoint
   folder it was started in. What a `session/load` replays is the history the record already holds: it is
   counted on the record's reconnect line, not kept again, and nothing in it is run or asked again. It
   resumes only what the session was started with: the same registered agent with the same command and
-  args, this machine, and an agent that names the same name and version. Anything else is a 6 with
-  `code` `BINDING_MISMATCH` and the `field` that differs (`instance`, `command`, `args`, `runtime`,
-  `agent-name` or `agent-version`), and an agent that offers neither way back is a 6
-  with `UNSUPPORTED_CAPABILITY`. A refusal found before the agent is started changes nothing; a resume
+  args, this machine, and an agent that names the same name and version. Anything else is a 6 (`CONFLICT`)
+  whose `details` holds its own `code`, `BINDING_MISMATCH`, and the `field` that differs (`instance`, `command`,
+  `args`, `runtime`, `agent-name` or `agent-version`), and an agent that offers neither way back is a 6
+  whose `details.code` is `UNSUPPORTED_CAPABILITY`. A refusal found before the agent is started changes nothing; a resume
   that fails once it was started leaves the session `unknown`. A session that is `ready` or running is
   a 6 naming its lifecycle.
 - **`sessions resume --checkpoint`** does not resume: it closes the session (when it is not closed) and
