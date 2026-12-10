@@ -74,6 +74,8 @@ interface RigOpts {
   /** A Job with automatic repair (a convergence policy, every number the default), and the Task's checks */
   convergence?: true
   checks?: string[]
+  /** The Task was made by `tasks delegate` (Task.delegation) */
+  delegated?: true
 }
 
 function rig(o: RigOpts = {}) {
@@ -94,7 +96,9 @@ function rig(o: RigOpts = {}) {
   )
   /** Settings, Agents, as each start reads it: a test may remove the agent between two starts */
   const registered = [...(o.agents ?? [AGENT])]
-  let state = t.state
+  let state = o.delegated
+    ? { ...t.state, tasks: t.state.tasks.map((x) => (x.id === t.value.id ? { ...x, delegation: { by: 'ses_a', at: NOW } } : x)) }
+    : t.state
   const taskId = t.value.id
   const logs: string[] = []
   const transcript: string[] = []
@@ -415,6 +419,16 @@ describe('external work helpers', () => {
     expect(buildExternalWorkSpec({ title: 'T', spec: 'S', committing: false })).not.toContain('Commit obligation')
   })
 
+  // Task 21a: a delegated Task's worker standing on the project folder commits too (commitDuty)
+  it('the project folder variant of the commit obligation does not call the folder a worktree', () => {
+    const out = buildExternalWorkSpec({ title: 'T', spec: 'S', committing: true, inProjectFolder: true })
+    expect(out).toContain('## Commit obligation')
+    expect(out).toContain('project folder itself')
+    expect(out).not.toContain('git worktree')
+    expect(out).toContain('git commit')
+    expect(buildExternalWorkSpec({ title: 'T', spec: 'S', committing: true })).toContain('git worktree')
+  })
+
   // Universal agents Task 12: the same section an account worker's brief carries
   it('a revision’s brief carries the revision request, the previous report quoted as the agent’s own words', () => {
     const out = buildExternalWorkSpec({ title: 'T', spec: 'the task', committing: false, revision: { revision: 3, instruction: 'Now the docs.', report: 'did the code', cut: false } })
@@ -571,6 +585,19 @@ describe('external agent work — an automatic repair', () => {
     expect(brief.indexOf('## Repair request')).toBeLessThan(brief.indexOf('## How this task ends'))
   })
 
+  it('the repair of a delegated Task carries the commit obligation, and one of a Task that was not delegated does not', async () => {
+    for (const delegated of [true, false]) {
+      const r = rig({ permission: 'yolo', convergence: true, checks: ['c1'], ...(delegated ? { delegated: true as const } : {}) })
+      await firstAttempt(r)
+      const repair = await failChecks(r)
+      await until(() => r.dispatch(repair.id).outcome !== undefined, 'the repair to report')
+      await r.works.idle()
+      const brief = fs.readFileSync(r.dispatch(repair.id).specPath, 'utf8')
+      expect(brief).toContain('## Repair request')
+      expect(brief.includes('## Commit obligation'), `delegated: ${delegated}`).toBe(delegated)
+    }
+  })
+
   it('an agent that cannot run at repair time is the external failure Gate naming it, and no account worker starts', async () => {
     let versionAsked = 0
     let resolved = 0
@@ -685,6 +712,43 @@ describe('external agent work — a repair waits for its folder', () => {
     expect(r.dispatch(repairId)).toMatchObject({ specPath: '' })
     expect(r.dispatch(repairId).endedAt).toBeUndefined()
     expect(r.state().gates).toHaveLength(0)
+  })
+})
+
+describe('external agent work — a delegated Task commits in the project folder', () => {
+  it('a delegated Task on a Run with no worktree: the brief carries the commit obligation, the agent working in the project folder', async () => {
+    const r = rig({ permission: 'yolo', delegated: true })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    expect(r.spawned[0].cwd).toBe(r.tree)
+    const brief = fs.readFileSync(r.dispatch(id).specPath, 'utf8')
+    expect(brief).toContain('## Commit obligation')
+    expect(brief).toContain('project folder itself')
+  })
+
+  it('a Task that was not delegated, in the project folder, has no commit obligation', async () => {
+    const r = rig({ permission: 'yolo' })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    expect(fs.readFileSync(r.dispatch(id).specPath, 'utf8')).not.toContain('Commit obligation')
+  })
+
+  it('the revision of a delegated Task carries it too', async () => {
+    const r = rig({ permission: 'yolo', delegated: true })
+    await r.start()
+    await until(() => r.task().status === 'completed', 'the first revision to complete')
+    await r.works.idle()
+    r.set({ ...r.state(), tasks: r.state().tasks.map((t) => (t.id === r.taskId ? { ...t, hostPlaced: true as const } : t)) })
+    const revised = await handleCommand(r.deps, { sessionId: '', role: 'cli' }, 'tasks-revise', { task: r.taskId, instruction: 'Write it again.' })
+    expect(revised.status, JSON.stringify(revised.body)).toBe(200)
+    const second = await r.start()
+    await until(() => r.task().status === 'completed', 'the second revision to complete')
+    await r.works.idle()
+    const brief = fs.readFileSync(r.dispatch(second).specPath, 'utf8')
+    expect(brief).toContain('## Revision request')
+    expect(brief).toContain('## Commit obligation')
   })
 })
 

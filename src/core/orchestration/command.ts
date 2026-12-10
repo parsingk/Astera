@@ -366,6 +366,8 @@ export interface OrchServerDeps {
     /** A revised Task's request (universal agents Task 12, revise.ts revisionSectionOf), forwarded to
      *  OrchCoordinator.startWorker for the brief it writes. worker-start sets it on a revision past the first. */
     revision?: RevisionSection
+    /** The Task was made by `tasks delegate`: its worker commits wherever it works, the project folder too (commitDuty). */
+    delegated?: true
   }): Promise<StartedWorker>
   releaseWorker(a: { dispatchId: string }): Promise<void>
   /** 그 세션의 롤링 체인을 버린다 — **세션은 죽이지 않는다**(releaseWorker 와 그 점이 다르다).
@@ -4827,7 +4829,9 @@ export async function handleCommand(
           ...(callerBoxed ? { sandbox: true as const } : {}),
           // A revision past the first: its brief says what changes and quotes what the last one said (universal agents
           // Task 12)
-          ...(revisionNow ? { revision: revisionNow } : {})
+          ...(revisionNow ? { revision: revisionNow } : {}),
+          // A delegated Task's worker commits in the project folder too (a commit per revision for `tasks review`)
+          ...(task.delegation !== undefined ? { delegated: true as const } : {})
         })
       } catch (e) {
         // Failure rollback — this is the server's transaction handling, not a pure-layer transition

@@ -1267,7 +1267,8 @@ start it: `worker-start` on a delegated task is a 6 for everyone but Astera's ow
 manual Start. On a run made with `run-create` that has no worktree of its
 own, the task works in the run's folder, where that coordinator's own `worker-start` puts a worker by default, and
 Astera neither makes a worktree for the run nor merges the coordinator's worktrees there. A delegated task waits there
-silently while another worker works in that folder. A GitHub lifecycle task still needs a run
+silently while another worker works in that folder. A delegated task's worker commits its change in the folder it works
+in, the run's folder included, so each revision has a commit that `tasks result` and `tasks review` read. A GitHub lifecycle task still needs a run
 worktree. The answer is the task and who places it:
 
 ```json

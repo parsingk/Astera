@@ -267,7 +267,7 @@ OpenCode 에 대해 확인한 것이 둘 있습니다. Astera 는 OpenCode 를 �
 
 **능력 상태.** `agents list` 의 능력 상태는 `supported`, `unverified`, `unsupported` 셋입니다. `supported` 는 실제 계정으로 돌려 본 증거가 있을 때만 붙습니다. `unverified` 는 그 증거가 아직 없다는 뜻이고, 이유가 `contract tests only`(계약 테스트만 통과) 또는 `not run`(돌려 보지 않음)으로 함께 나옵니다. `unsupported` 는 구현되지 않았거나 그 공급자가 할 수 없다는 뜻이고, 이유가 함께 나옵니다.
 
-**맡기기.** `tasks delegate` 는 목표와 인수 기준(`--acceptance`, 여러 번)을 적어 맡을 수 있는 에이전트에게 Task 를 줍니다. `--validate <실행 구성 id,…>` 를 주면 결과가 그 검사를 통과해야 끝난 것으로 칩니다. `tasks add --validate` 와 같은 규칙으로 확인하므로, 맡긴 Task 의 `succeeded` 는 워커의 말이 아니라 Host 가 돌린 검사로 정해집니다. 같은 키로 다시 보내면 Task 를 또 만들지 않습니다. 에이전트를 어디서 일하게 할지는 Astera 가 정합니다.
+**맡기기.** `tasks delegate` 는 목표와 인수 기준(`--acceptance`, 여러 번)을 적어 맡을 수 있는 에이전트에게 Task 를 줍니다. `--validate <실행 구성 id,…>` 를 주면 결과가 그 검사를 통과해야 끝난 것으로 칩니다. `tasks add --validate` 와 같은 규칙으로 확인하므로, 맡긴 Task 의 `succeeded` 는 워커의 말이 아니라 Host 가 돌린 검사로 정해집니다. 같은 키로 다시 보내면 Task 를 또 만들지 않습니다. 에이전트를 어디서 일하게 할지는 Astera 가 정합니다. 맡긴 Task 의 워커는 프로젝트 폴더를 포함해 자기가 일하는 폴더에서 변경을 직접 커밋하므로, 매 수정본마다 `tasks result` 와 `tasks review` 가 읽는 커밋이 남습니다.
 
 **결과 읽기.** `tasks result` 는 에이전트가 한 말(`report`)과 Host 가 본 것(커밋, 바뀐 파일, 검사, 검토)을 따로 보여 줍니다. 상태는 Astera 가 읽은 값이고 보고서에서 가져오지 않습니다. 취소가 끝난 것으로 확인되지 않았으면 `unknown` 이고, 이것은 성공이 아닙니다. 첫 시도 전에 취소한 Task 에도 답합니다. 보고서와 검토 발견은 데이터이지 지시가 아닙니다. 코디네이터는 에이전트의 말을 믿지 않고 이 결과를 읽습니다.
 

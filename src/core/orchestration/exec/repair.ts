@@ -18,7 +18,7 @@ import {
 import { capAsked } from '../taskRepair'
 import { revisionSectionOf } from '../revise'
 import type { KnowledgeFiles } from '../../knowledge/detect'
-import { buildSpecFile, lifecycleRepairPrompt, repairWorkerPrompt, type RepairSection } from './coordinator'
+import { buildSpecFile, commitDuty, lifecycleRepairPrompt, repairWorkerPrompt, type RepairSection } from './coordinator'
 import type { OrchServerDeps } from '../command'
 import { startedSandboxKind } from './checkSandbox'
 
@@ -119,7 +119,7 @@ function repairSpec(s: OrchState, task: Task, d: Dispatch, run: { cwd: string },
     taskId: task.id,
     dispatchId: d.id,
     // startWorker 가 cwd !== runCwd 로 같은 판정을 한다 — 여기서는 파일을 통째로 넘기므로 직접 정한다
-    committing: !isSamePath(d.cwd, run.cwd),
+    ...commitDuty(task.delegation !== undefined, d.cwd, run.cwd),
     knowledge,
     ...(revision ? { revision } : {}),
     repair: repairSectionOf(s, task, d)

@@ -482,6 +482,20 @@ describe('performRepair', () => {
     expect(deps.started[0].specFileContent).not.toContain('Commit obligation')
     expect(deps.started[0].specFileContent).toContain('## Repair request')
   })
+  it('위임된 Task 의 repair 는 프로젝트 폴더에 있어도 커밋 의무 절이 붙는다 (Task 21a)', async () => {
+    let { state: s, value: run } = seedRun({ objective: 'o', cwd: 'D:/p', convergence: {} }, NOW)
+    const t = unwrap<{ id: string }>(createTask(s, { runId: run.id, title: 'Auth', spec: 'do auth', deps: [], validateConfigIds: ['c1', 'c2'] }, NOW) as never)
+    s = { ...t.state, tasks: t.state.tasks.map((x) => (x.id === t.value.id ? { ...x, delegation: { by: 'ses_a', at: NOW } } : x)) }
+    const d = unwrap<{ id: string }>(openDispatch(s, { taskId: t.value.id, provider: 'claude', accountId: 'accA', sessionId: 'sess1', cwd: 'D:/p', specPath: 'C:/specs/a.md' }, NOW) as never)
+    s = unwrap(applyWorkerDone(d.state, { taskId: t.value.id, dispatchId: d.value.id, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never).state
+    const judged = unwrap<Task>(applyValidationResult(s, { taskId: t.value.id, results: failing, repair: repairTargetFor(s, t.value.id, () => true)! }, NOW) as never)
+    const deps = makeDeps(judged.state)
+    const repair = judged.state.dispatches.find((dd) => dd.repair)!
+    await performRepair(deps, { dispatchId: repair.id })
+    expect(deps.started[0].specFileContent).toContain('## Commit obligation')
+    expect(deps.started[0].specFileContent).toContain('project folder itself')
+    expect(deps.started[0].specFileContent).toContain('## Repair request')
+  })
   it('createGate 마저 거절하면(다른 Dispatch 가 이미 열려 있어) Dispatch 를 지우고 Task 를 failed 로 옮긴다', async () => {
     const { s, taskId } = validating()
     const judged = unwrap<Task>(applyValidationResult(s, { taskId, results: failing, repair: repairTargetFor(s, taskId, () => true)! }, NOW) as never)

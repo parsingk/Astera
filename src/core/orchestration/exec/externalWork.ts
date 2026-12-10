@@ -29,7 +29,7 @@ import type { ProcLike } from '../../sessions/proc'
 import type { AgentPermissionMode } from '../../types'
 import { endedUnproven, gateOrFail, workSandboxed, type OrchState } from '../state'
 import type { Dispatch } from '../types'
-import { externalRepairSection, revisionSection, specFileName, type RepairSection } from './coordinator'
+import { commitDuty, externalRepairSection, revisionSection, specFileName, type RepairSection } from './coordinator'
 import { revisionSectionOf, type RevisionSection } from '../revise'
 import { repairSectionOf } from './repair'
 import { observeStopEnd } from '../cancelTask'
@@ -96,9 +96,23 @@ const errorText = (body: unknown): string => {
  *  agents Task 17, the worker brief's own section in this agent's voice: coordinator.ts externalRepairSection), and how
  *  its work ends. In English, as the worker brief is (buildSpecFile): an agent reads it. It has no `astera` command to
  *  report with, so its turn's end is the report. */
-export function buildExternalWorkSpec(a: { title: string; spec: string; committing: boolean; revision?: RevisionSection; repair?: RepairSection }): string {
+export function buildExternalWorkSpec(a: { title: string; spec: string; committing: boolean; inProjectFolder?: boolean; revision?: RevisionSection; repair?: RepairSection }): string {
   const commit = a.committing
-    ? `
+    ? a.inProjectFolder
+      ? `
+---
+## Commit obligation (assembled by Astera, do not delete)
+
+You are working in the project folder itself, and this task was delegated to you. When the work is finished you must
+commit it here: Astera and the reviewer read the commit you make, so an uncommitted change is invisible to both, and each
+revision of this task is read as the commit you leave. Stage only the files this task changed.
+
+  git add <the files you changed>
+  git commit -m "<one-line summary of the change>"
+
+Commit before you end your turn.
+`
+      : `
 ---
 ## Commit obligation (assembled by Astera, do not delete)
 
@@ -430,7 +444,7 @@ export function createExternalWorks(c: {
       const prompt = buildExternalWorkSpec({
         title: task.title,
         spec: task.spec,
-        committing: !isSamePath(d.cwd, job?.cwd ?? ''),
+        ...commitDuty(task.delegation !== undefined, d.cwd, job?.cwd ?? ''),
         ...(revision ? { revision } : {}),
         ...(repair ? { repair } : {})
       })

@@ -977,6 +977,45 @@ describe('OrchCoordinator.startWorker — committing은 확정된 cwd에서 유�
   })
 })
 
+// Task 21a: a delegated Task's worker commits wherever it works, the project folder included (commitDuty); any other Task
+// standing on the project folder does not
+describe('OrchCoordinator.startWorker — a delegated Task commits in the project folder too', () => {
+  it('delegated, in the project folder: the account worker spec has the commit obligation, worded for the project folder', async () => {
+    const co = new OrchCoordinator(makeDeps())
+    const r = await co.startWorker({ ...baseArgs(), runCwd: dir, worktree: 'current', delegated: true })
+    const spec = await fs.readFile(r.specPath, 'utf8')
+    expect(spec).toContain('## Commit obligation')
+    expect(spec).toContain('project folder itself')
+    expect(spec).not.toContain('git worktree')
+    expect(spec.indexOf('## Commit obligation')).toBeLessThan(spec.indexOf('## Reporting obligation'))
+  })
+  it('not delegated, in the project folder: no commit obligation, as before', async () => {
+    const co = new OrchCoordinator(makeDeps())
+    const r = await co.startWorker({ ...baseArgs(), runCwd: dir, worktree: 'current' })
+    expect(await fs.readFile(r.specPath, 'utf8')).not.toContain('Commit obligation')
+  })
+  it('delegated, in a worktree: the worktree wording, unchanged', async () => {
+    const co = new OrchCoordinator(makeDeps())
+    const r = await co.startWorker({ ...baseArgs(), runCwd: dir, worktree: 'new', name: 'auth', delegated: true })
+    const spec = await fs.readFile(r.specPath, 'utf8')
+    expect(spec).toContain('You are working in a git worktree, not in the project folder.')
+    expect(spec).not.toContain('project folder itself')
+  })
+  it('delegated revision past the first, in the project folder: the revision and the commit obligation are both there', async () => {
+    const co = new OrchCoordinator(makeDeps())
+    const r = await co.startWorker({
+      ...baseArgs(),
+      runCwd: dir,
+      worktree: 'current',
+      delegated: true,
+      revision: { revision: 2, instruction: 'Now the docs.', report: 'did the code', cut: false }
+    })
+    const spec = await fs.readFile(r.specPath, 'utf8')
+    expect(spec).toContain('## Revision request')
+    expect(spec).toContain('## Commit obligation')
+  })
+})
+
 // spec 위치는 주입값이고 cwd와 무관하다. 그리고 프롬프트에 절대경로가 들어가면서
 // LAUNCH_FORBIDDEN 검사의 전제가 바뀌었다 — 예전엔 앱이 만든 hex id만 실려 발화 불가능했지만,
 // 이제 사용자명이 든 경로가 실린다(Windows 사용자명에는 `&`·`^`가 올 수 있다).

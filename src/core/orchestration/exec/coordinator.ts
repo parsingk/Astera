@@ -518,6 +518,15 @@ export async function knowledgeIn(
   }
 }
 
+/** Whether a worker owes the commit obligation, and whether it stands on the project folder when it does. A worker outside the
+ *  project folder (a worktree) always commits. One on the project folder commits only for a delegated Task: `tasks result`
+ *  and `tasks review` read a commit per revision (spec 10.1.2), while any other Task's work there is the person's to commit.
+ *  The commit is the agent's own act, so this only changes the brief. */
+export function commitDuty(delegated: boolean, cwd: string, runCwd: string): { committing: boolean; inProjectFolder?: true } {
+  if (!isSamePath(cwd, runCwd)) return { committing: true }
+  return delegated ? { committing: true, inProjectFolder: true } : { committing: false }
+}
+
 export function buildSpecFile(a: {
   title: string
   spec: string
@@ -539,6 +548,9 @@ export function buildSpecFile(a: {
    *  same shape as the reporting obligation below: the app assembles the instruction, the worker
    *  cannot edit it out. */
   committing?: boolean
+  /** With `committing`: the worker stands on the project folder itself (a delegated Task, commitDuty), so the obligation
+   *  says that, not "a git worktree". Absent for a worktree worker, whose text is as it was. */
+  inProjectFolder?: boolean
   /** 이 프로젝트가 자기 결정을 적어 둔 파일들(core/knowledge/detect.ts 의 knowledgeFilesFrom).
    *  없거나 비면 이 절이 아예 붙지 않는다 — 지식이 없는 저장소에서 spec 이 달라지지 않아야 한다.
    *
@@ -580,7 +592,21 @@ ${a.knowledge.more > 0 ? `\n  … and ${a.knowledge.more} more file(s) in the pr
   // report and the commit racing each other for no reason. Requiring the commit first removes that
   // race instead of relying on the agent to read ahead.
   const commitObligation = a.committing
-    ? `
+    ? a.inProjectFolder
+      ? `
+---
+## Commit obligation (assembled by the app — do not delete)
+
+You are working in the project folder itself, and this task was delegated to you. When the work is finished you must
+commit it here: the app and the reviewer read the commit you make, so an uncommitted change is invisible to both, and
+each revision of this task is read as the commit you leave. Stage only the files this task changed.
+
+  git add <the files you changed>
+  git commit -m "<one-line summary of the change>"
+
+Commit before you report below.
+`
+      : `
 ---
 ## Commit obligation (assembled by the app — do not delete)
 
@@ -1120,6 +1146,8 @@ export class OrchCoordinator {
     /** A revised Task's request, for buildSpecFile (universal agents Task 12). Not used with `specFileContent`: a caller
      *  that assembles the file puts it there itself. */
     revision?: RevisionSection
+    /** The Task was made by `tasks delegate` (Task.delegation): its worker commits wherever it works (commitDuty). */
+    delegated?: true
   }): Promise<StartedWorker> {
     const actual = this.deps.accountProvider(a.accountId)
     if (actual === null) throw new Error(`unknown account: ${a.accountId}`)
@@ -1240,7 +1268,7 @@ export class OrchCoordinator {
           spec: a.spec,
           taskId: a.taskId,
           dispatchId: a.dispatchId,
-          committing: !isSamePath(cwd, a.runCwd),
+          ...commitDuty(a.delegated === true, cwd, a.runCwd),
           knowledge: await knowledgeIn(cwd, this.deps.log),
           ...(a.revision ? { revision: a.revision } : {})
         }),
