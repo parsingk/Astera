@@ -1,6 +1,7 @@
 // One multi-turn ACP v1 connection over a line process (S5 Tasks 2, 3): initialize, the caller's check of the handshake,
 // a session opened by session/new, session/load or session/resume (each of the last two only when the agent offers it),
-// then any number of session/prompt turns, one at a time, with cancel, the session's config options and session/close.
+// then any number of session/prompt turns, one at a time, with cancel, the session's config options, session/set_mode
+// (Task 12, for the one-turn client in client.ts, which rides this connection) and session/close.
 // The connection is the only one that answers the agent: a permission request through `onPermission`, everything else
 // refused, since no client capability is advertised (S5 Ruling). It holds no policy of its own: what an update or a
 // permission means is the session layer's. It imports only shared.ts, handshake.ts and jsonRpc.ts, so client.ts may build
@@ -56,12 +57,25 @@ export interface AcpConnectionOptions {
   checkHandshake?(h: HandshakeFacts): void
   timeouts?: { initializeMs?: number; openMs?: number; configMs?: number; closeMs?: number; cancelMs?: number }
 }
+/** The session modes an open answer offered: its current mode and the ids of every mode it offered (none when it offered
+ *  no modes). */
+export interface AcpModes {
+  currentModeId?: string
+  availableModeIds: string[]
+}
 export interface AcpConnection {
   readonly handshake: HandshakeFacts
   readonly providerSessionId: string
+  /** The modes the answer that opened the session offered, as it answered them (S5 Task 12, the one-turn client's switch to
+   *  `default`); a later current_mode_update reaches onUpdate and does not change this. */
+  readonly modes: AcpModes
   /** The options the agent offered, as last answered or updated; a copy. */
   configOptions(): AcpConfigOption[]
-  prompt(text: string): Promise<{ stopReason: string }>
+  /** `usage` is the prompt response's own `usage` field as the agent sent it, unread here (the one-turn client reads its
+   *  token counts); absent when the response had none. */
+  prompt(text: string): Promise<{ stopReason: string; usage?: unknown }>
+  /** session/set_mode: a timeout (`timeouts.configMs`) or the agent's error rejects and leaves the connection open. */
+  setMode(modeId: string): Promise<void>
   /** Sends session/cancel and answers every open permission request cancelled at once; 'confirmed' when the prompt's
    *  response arrives within CANCEL_WAIT_MS, else 'unconfirmed'. Kills nothing. With no turn running it sends nothing,
    *  still answers the open permission requests, and is 'confirmed' at once. */
@@ -119,6 +133,18 @@ function selectValues(v: unknown): NonNullable<AcpConfigOption['options']> {
     else add(x)
   }
   return out
+}
+
+/** The modes an open answer carries; a mode without an id is left out. */
+function modesOf(v: unknown): AcpModes {
+  const m = obj(v)
+  const currentModeId = str(m?.currentModeId)
+  const availableModeIds: string[] = []
+  for (const x of Array.isArray(m?.availableModes) ? m.availableModes : []) {
+    const id = str(obj(x)?.id)
+    if (id !== undefined) availableModeIds.push(id)
+  }
+  return { ...(currentModeId !== undefined ? { currentModeId } : {}), availableModeIds }
 }
 
 /** The config options an answer or an update carries; an entry without an id, a name or a current value of its type is left out. */
@@ -386,6 +412,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
 
     const openMs = a.timeouts?.openMs ?? OPEN_TIMEOUT_MS
     let providerSessionId: string
+    let modes: AcpModes = { availableModeIds: [] }
     try {
       if (how.kind === 'new') {
         const created = obj(await request('session/new', { cwd: a.cwd, mcpServers: [] }, openMs))
@@ -393,6 +420,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         if (id === undefined || id === '') throw new AcpFailure('protocol', 'session/new answered without a sessionId')
         sessionId = id
         options = configOptionsOf(created?.configOptions)
+        modes = modesOf(created?.modes)
         deliverHeld()
         providerSessionId = id
       } else {
@@ -407,7 +435,10 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
           // after it wins over these options
           replaying = false
           reopening = null
-          if ('result' in r) options = configOptionsOf(obj(r.result)?.configOptions)
+          if ('result' in r) {
+            options = configOptionsOf(obj(r.result)?.configOptions)
+            modes = modesOf(obj(r.result)?.modes)
+          }
         })
       }
     } catch (e) {
@@ -421,6 +452,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     return {
       handshake,
       providerSessionId,
+      modes,
       configOptions: () => structuredClone(options),
       async prompt(text) {
         if (turn !== null) throw new Error('a turn is already running')
@@ -430,7 +462,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         try {
           const r = obj(await peer.request('session/prompt', { sessionId: providerSessionId, prompt: [{ type: 'text', text }] }))
           settle('answered')
-          return { stopReason: str(r?.stopReason) ?? 'unknown' }
+          return { stopReason: str(r?.stopReason) ?? 'unknown', ...(r?.usage !== undefined ? { usage: r.usage } : {}) }
         } catch (e) {
           if (e instanceof JsonRpcError) {
             settle('answered')
@@ -460,6 +492,9 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         const how = await Promise.race([running, new Promise<'late'>((r) => (timer = setTimeout(() => r('late'), a.timeouts?.cancelMs ?? CANCEL_WAIT_MS)))])
         clearTimeout(timer)
         return how === 'answered' ? 'confirmed' : 'unconfirmed'
+      },
+      async setMode(modeId) {
+        await request('session/set_mode', { sessionId: providerSessionId, modeId }, a.timeouts?.configMs ?? CONFIG_TIMEOUT_MS)
       },
       async setConfigOption(configId, value) {
         if (options.length === 0) throw new AcpFailure('unsupported-capability', 'the agent offered no session config options')

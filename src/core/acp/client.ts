@@ -1,12 +1,15 @@
-// A minimal ACP v1 client over a line process (spec 3.3): initialize, session/new, one session/prompt
-// at a time, and the policy that keeps a reviewer from changing anything. Hand-written, no SDK; it
-// speaks only the methods it needs. See ./permission.ts for the permission policy and ./jsonRpc.ts for
-// the framing.
+// The one-turn ACP v1 session of the external worker and reviewer drivers (spec 3.3): initialize, session/new, one
+// session/prompt at a time, and the policy that keeps a reviewer from changing anything. Since S5 Task 12 it rides the
+// multi-turn connection (./connection.ts), so both paths share one protocol implementation, its limits and its
+// redaction; what is here is what a one-turn driver needs on top of it: the turn's text and last message, its usage, the
+// reviewer's read-only policy, the switch to the `default` mode and the worker's permission decisions. See
+// ./permission.ts for the permission policy.
 import type { ProcLike } from '../sessions/proc'
-import { parseInitialize, type HandshakeFacts } from './handshake'
-import { createJsonRpcPeer, JsonRpcError, JsonRpcTimeout } from './jsonRpc'
+import { openAcpConnection, type AcpConnection, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
+import type { HandshakeFacts } from './handshake'
+import { JsonRpcError } from './jsonRpc'
 import { decidePermission, WRITE_KINDS } from './permission'
-import { AcpFailure, CANCEL_WAIT_MS, TURN_TEXT_MAX } from './shared'
+import { AcpFailure, TURN_TEXT_MAX } from './shared'
 import type { AcpUsage } from './usage'
 export type { AcpUsage } from './usage'
 // Moved to shared.ts (S5 Task 2), where the multi-turn connection takes them from too
@@ -19,8 +22,10 @@ const INITIALIZE_TIMEOUT_MS = 120_000
 const NEW_SESSION_TIMEOUT_MS = 60_000
 /** A set_mode that does not answer is logged and the review goes on, as any failure of that call does (final fix wave D2). */
 export const SET_MODE_TIMEOUT_MS = 30_000
-const SIGN_IN_CODE = -32000
-const METHOD_NOT_FOUND = -32601
+/** The code an agent's error answer is given back with should it carry none (the connection always keeps the agent's). */
+const INTERNAL_ERROR = -32603
+/** The connection asks only about its own session's permission requests: the reviewer's policy is given each as one of it. */
+const THIS_SESSION = 'this session'
 
 export interface AcpTurn {
   stopReason: string
@@ -50,8 +55,9 @@ export interface AcpSession {
    *  rejects `prompt`): the usage of the turn that last ran, undefined when it reported none. */
   lastTurnUsage(): AcpUsage | undefined
   /** Asks the agent to end the turn in flight (`session/cancel`, a notification) and resolves when that turn ends or after
-   *  CANCEL_WAIT_MS, whichever is first. Resolves at once with no turn in flight or once the session is over. Never
-   *  rejects, and kills nothing: the caller closes after it. */
+   *  CANCEL_WAIT_MS, whichever is first. Resolves at once with no turn in flight or once the session is over. Every
+   *  permission request still open is answered cancelled at once, as ACP asks (the connection's rule). Never rejects, and
+   *  kills nothing: the caller closes after it. */
   cancel(): Promise<void>
   /** Marks the end intentional, then kills the process tree. Idempotent. After it, nothing rejects with 'exited'. */
   close(): void
@@ -90,6 +96,20 @@ const tokensOf = (v: unknown): AcpUsage['tokens'] => {
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
+/** What this client rejects with, as it always has: the connection's 'agent-error' is turned back into the JsonRpcError
+ *  the agent answered, which this client takes, as before it rode the connection, for a 'protocol' failure in the agent's
+ *  words (redacted by the connection now); anything else that is no AcpFailure is a 'protocol' failure too. */
+function failureOf(e: unknown): AcpFailure {
+  const x = e instanceof AcpFailure && e.kind === 'agent-error' ? new JsonRpcError(e.agentCode ?? INTERNAL_ERROR, e.message) : e
+  return x instanceof AcpFailure ? x : new AcpFailure('protocol', x instanceof Error ? x.message : String(x))
+}
+
+/** The connection's log lines this transcript leaves out: its line for a permission answer it passed on as decided (this
+ *  client writes that answer in its own words, as it always has; the connection's lines for one it answered cancelled
+ *  itself, on a cancel or at its end, stay) and its line naming a notification other than session/update (this
+ *  transcript never held anything of one, not even its method: auth/status_update may come with an account's email). */
+const notTranscribed = (line: string): boolean => /^permission .* \(answered\)$/s.test(line) || /^ignored a .* notification$/s.test(line)
+
 export async function openAcpSession(a: {
   proc: ProcLike
   cwd: string
@@ -101,22 +121,21 @@ export async function openAcpSession(a: {
    *  write is the agent doing its work, not a violation. Absent: the reviewer's policy (reads only, a write ends it). */
   worker?: { decide(req: AcpPermissionRequest): Promise<string | null> }
 }): Promise<AcpSession> {
-  const { proc, log } = a
-  const peer = createJsonRpcPeer({ write: (l) => proc.write(l), onLine: (cb) => void proc.onLine(cb) }, { log })
+  const { log } = a
 
-  /** Set once the session is over, for whatever reason; every pending and later call rejects with it. */
+  /** Set once this client ends the session itself, when the reviewer's policy sees a write; every pending and later call
+   *  rejects with it. Any other end (an exit, a broken protocol line, a close) is the connection's, which rejects with its own. */
   let terminal: AcpFailure | null = null
-  let ended = false
-  let sessionId = ''
-  /** The message being collected, or null while no prompt is in flight; `size` is the characters held in `parts`. */
+  /** Whether the connection ended after it opened, for a reason other than a close (its onEnd). */
+  let over = false
+  let conn: AcpConnection | undefined
   /** The last usage_update of the turn in flight (ACP reports it cumulatively, so the last one stands for the turn). */
   let turnUsage: Pick<AcpUsage, 'context' | 'cost'> | null = null
   /** What the latest turn reported so far, kept after the turn ends however it ends (a timeout, a crash, a cancel), for
    *  `lastTurnUsage`: the usage of a turn that never answered is the most that turn cost. */
   let lastUsage: AcpUsage | undefined
+  /** The message being collected, or null while no prompt is in flight; `size` is the characters held in `parts`. */
   let turnText: { parts: string[]; size: number; last: string[]; lastSize: number } | null = null
-  /** Settles when the prompt in flight ends, however it ends; null while none is. */
-  let turnEnd: Promise<void> | null = null
   /** Adds a chunk; past twice the cap the parts are joined and cut to the cap's tail, so an agent that never stops talking
    *  costs at most that much (final fix wave D2). */
   const collect = (t: { parts: string[]; size: number; last: string[]; lastSize: number }, chunk: string): void => {
@@ -137,30 +156,12 @@ export async function openAcpSession(a: {
   }
   const calls = new Map<string, { kind?: string; title?: string }>()
 
-  function end(failure: AcpFailure | null, kill: boolean): void {
-    if (ended) return
-    ended = true
-    terminal = failure ?? new AcpFailure('protocol', 'closed')
-    peer.close(terminal.message)
-    if (kill) proc.kill()
-  }
-
-  proc.onExit(({ exitCode, stderrTail }) => {
-    if (ended) return
-    end(new AcpFailure('exited', `the agent process exited with code ${exitCode}${stderrTail ? `: ${stderrTail}` : ''}`, stderrTail), false)
-  })
-
-  async function call<T>(method: string, params: unknown, timeoutMs?: number): Promise<T> {
-    try {
-      return await peer.request<T>(method, params, { timeoutMs })
-    } catch (e) {
-      if (terminal) throw terminal
-      if (e instanceof JsonRpcTimeout) {
-        end(new AcpFailure('timeout', e.message), true)
-        throw terminal
-      }
-      throw e
-    }
+  /** The reviewer's policy ends the session: once the connection is open, it is disposed here, which kills the process
+   *  tree; a write seen among the updates read with session/new's answer ends it as soon as the connection is handed over. */
+  function violation(failure: AcpFailure): void {
+    if (terminal) return
+    terminal = failure
+    conn?.dispose()
   }
 
   function onToolCall(u: Record<string, unknown>): void {
@@ -172,17 +173,14 @@ export async function openAcpSession(a: {
     const status = str(u.status)
     log(`${kind ?? 'unknown'} ${status ?? 'unknown'} ${title ?? ''}`.trimEnd())
     if (!a.worker && kind !== undefined && WRITE_KINDS.includes(kind) && (status === 'in_progress' || status === 'completed')) {
-      end(new AcpFailure('violation', title || kind), true)
+      violation(new AcpFailure('violation', title || kind))
     }
   }
 
-  peer.onNotification((method, params) => {
-    // Any other notification may carry an account's email (auth/status_update): its payload is not read.
-    if (method !== 'session/update') return
-    const p = obj(params)
-    const u = obj(p?.update)
-    if (!p || !u || (sessionId !== '' && p.sessionId !== sessionId)) return
-    const kind = str(u.sessionUpdate)
+  // The connection hands on only this session's updates, each with a sessionUpdate kind; any other notification is not
+  // read (auth/status_update may carry an account's email)
+  function onUpdate({ update: u }: AcpUpdate): void {
+    const kind = u.sessionUpdate
     if (kind === 'agent_message_chunk') {
       const c = obj(u.content)
       if (turnText && c?.type === 'text' && typeof c.text === 'string') collect(turnText, c.text)
@@ -208,117 +206,103 @@ export async function openAcpSession(a: {
         }
       }
       log('session/update usage_update')
-    } else log(`session/update ${(kind ?? 'unknown').slice(0, 60)}`)
-  })
+    } else log(`session/update ${kind.slice(0, 60)}`)
+  }
 
-  peer.onRequest(async (method, params) => {
-    if (method !== 'session/request_permission') throw new JsonRpcError(METHOD_NOT_FOUND, `method not found: ${method}`)
+  // Asked only about this session's requests. A request that a cancel or the end of the connection answers cancelled while
+  // it is decided keeps that answer: the decision that comes after is logged here, and the connection logs it as dropped
+  async function onPermission(ask: AcpPermissionAsk): Promise<AcpPermissionOutcome> {
+    const { kind, title } = ask.toolCall
     if (a.worker) {
-      const p = obj(params)
-      const tc = obj(p?.toolCall)
-      const options = (Array.isArray(p?.options) ? p.options : [])
-        .map((o) => obj(o))
-        .filter((o): o is Record<string, unknown> => o !== undefined && typeof o.optionId === 'string' && typeof o.kind === 'string')
-        .map((o) => ({ optionId: o.optionId as string, kind: o.kind as string, ...(typeof o.name === 'string' ? { name: o.name } : {}) }))
-      const req: AcpPermissionRequest = { ...(str(tc?.kind) ? { kind: str(tc?.kind) } : {}), ...(str(tc?.title) ? { title: str(tc?.title) } : {}), options }
+      const req: AcpPermissionRequest = { ...(kind ? { kind } : {}), ...(title ? { title } : {}), options: ask.options }
+      const picked = await a.worker.decide(req)
       // Only an option the agent offered is ever sent back
-      const picked = p?.sessionId === sessionId ? await a.worker.decide(req) : null
-      const chosen = picked !== null && options.some((o) => o.optionId === picked) ? picked : null
+      const chosen = picked !== null && ask.options.some((o) => o.optionId === picked) ? picked : null
       log(`permission ${req.kind ?? 'unknown'} ${req.title ?? ''}: ${chosen ?? 'cancelled'}`)
-      return { outcome: chosen !== null ? { outcome: 'selected', optionId: chosen } : { outcome: 'cancelled' } }
+      return chosen !== null ? { outcome: 'selected', optionId: chosen } : { outcome: 'cancelled' }
     }
-    const decision = decidePermission(sessionId, params)
-    const tc = obj(obj(params)?.toolCall)
-    log(`permission ${str(tc?.kind) ?? 'unknown'} ${str(tc?.title) ?? ''}: ${decision.allowed ? 'allowed' : 'refused'}`)
-    return { outcome: decision.outcome }
-  })
+    const decision = decidePermission(THIS_SESSION, { sessionId: THIS_SESSION, toolCall: ask.toolCall, options: ask.options })
+    log(`permission ${kind ?? 'unknown'} ${title ?? ''}: ${decision.allowed ? 'allowed' : 'refused'}`)
+    return decision.outcome
+  }
 
   try {
-    const init = obj(
-      await call('initialize', {
-        protocolVersion: ACP_PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-        clientInfo: { name: 'Astera', version: a.clientVersion }
-      }, a.timeouts?.initializeMs ?? INITIALIZE_TIMEOUT_MS)
-    )
-    if (init?.protocolVersion !== ACP_PROTOCOL_VERSION) {
-      throw new AcpFailure('unsupported-version', `unsupported ACP protocol version ${String(init?.protocolVersion)}`)
-    }
-    const info = obj(init.agentInfo)
-    const agent = { name: str(info?.name), title: str(info?.title), version: str(info?.version) }
-    const handshake = parseInitialize(init)
-    const capabilities = { loadSession: handshake.loadSession }
+    conn = await openAcpConnection({
+      proc: a.proc,
+      cwd: a.cwd,
+      clientVersion: a.clientVersion,
+      open: { kind: 'new' },
+      log: (line) => {
+        if (!notTranscribed(line)) log(line)
+      },
+      onUpdate,
+      onPermission,
+      onEnd: () => {
+        over = true
+      },
+      timeouts: {
+        initializeMs: a.timeouts?.initializeMs ?? INITIALIZE_TIMEOUT_MS,
+        openMs: a.timeouts?.newSessionMs ?? NEW_SESSION_TIMEOUT_MS,
+        configMs: a.timeouts?.setModeMs ?? SET_MODE_TIMEOUT_MS,
+        ...(a.timeouts?.cancelMs !== undefined ? { cancelMs: a.timeouts.cancelMs } : {})
+      }
+    })
+    const c = conn
+    if (terminal) throw terminal
 
-    let created: Record<string, unknown> | undefined
-    try {
-      created = obj(await call('session/new', { cwd: a.cwd, mcpServers: [] }, a.timeouts?.newSessionMs ?? NEW_SESSION_TIMEOUT_MS))
-    } catch (e) {
-      if (e instanceof JsonRpcError && e.code === SIGN_IN_CODE) throw new AcpFailure('sign-in', e.message)
-      throw e
-    }
-    const id = str(created?.sessionId)
-    if (id === undefined) throw new AcpFailure('protocol', 'session/new answered without a sessionId')
-    sessionId = id
-
-    const modes = obj(created?.modes)
-    const available = Array.isArray(modes?.availableModes) ? modes.availableModes : []
-    if (modes?.currentModeId !== 'default' && available.some((m) => obj(m)?.id === 'default')) {
+    const { modes } = c
+    if (modes.currentModeId !== 'default' && modes.availableModeIds.includes('default')) {
       try {
-        // Not through `call`: a timeout there ends the session, and this call's failures, a timeout included, only log
-        await peer.request('session/set_mode', { sessionId, modeId: 'default' }, { timeoutMs: a.timeouts?.setModeMs ?? SET_MODE_TIMEOUT_MS })
+        await c.setMode('default')
       } catch (e) {
+        // A failure of this call, a timeout included, is logged and the review goes on; an end of the session is passed on
         if (terminal) throw terminal
+        if (over) throw e
         log(`session/set_mode default failed: ${e instanceof Error ? e.message : String(e)}`)
       }
     }
 
+    const { agent: info } = c.handshake
     return {
-      agent,
-      capabilities,
-      handshake,
+      agent: { name: info.name, title: info.title, version: info.version },
+      capabilities: { loadSession: c.handshake.loadSession },
+      handshake: c.handshake,
       async prompt(text) {
+        if (terminal) throw terminal
+        // Refused before anything is reset: the turn in flight keeps collecting its own message
+        if (turnText !== null) throw new AcpFailure('protocol', 'a turn is already running')
         const collected = { parts: [] as string[], size: 0, last: [] as string[], lastSize: 0 }
         turnText = collected
         turnUsage = {}
         lastUsage = undefined
-        let settle: () => void = () => {}
-        turnEnd = new Promise<void>((r) => (settle = r))
         try {
-          const r = obj(await call('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }))
-          const tokens = tokensOf(r?.usage)
+          const r = await c.prompt(text)
+          const tokens = tokensOf(r.usage)
           const reported: AcpUsage = { ...(tokens ? { tokens } : {}), ...turnUsage }
           lastUsage = Object.keys(reported).length > 0 ? reported : undefined
           return {
-            stopReason: str(r?.stopReason) ?? 'unknown',
+            stopReason: r.stopReason,
             text: collected.parts.join('').slice(-TURN_TEXT_MAX),
             finalText: collected.last.join('').slice(-TURN_TEXT_MAX),
             ...(Object.keys(reported).length > 0 ? { usage: reported } : {})
           }
         } catch (e) {
-          if (e instanceof AcpFailure) throw e
-          throw new AcpFailure('protocol', e instanceof Error ? e.message : String(e))
+          throw terminal ?? failureOf(e)
         } finally {
           turnText = null
           turnUsage = null
-          turnEnd = null
-          settle()
         }
       },
       lastTurnUsage: () => (lastUsage === undefined ? undefined : { ...lastUsage }),
       async cancel() {
-        const inFlight = turnEnd
-        if (ended || inFlight === null) return
-        log('session/cancel')
-        peer.notify('session/cancel', { sessionId })
-        let timer: ReturnType<typeof setTimeout> | undefined
-        await Promise.race([inFlight, new Promise<void>((r) => (timer = setTimeout(r, a.timeouts?.cancelMs ?? CANCEL_WAIT_MS)))])
-        clearTimeout(timer)
+        if (terminal) return
+        await c.cancel().catch(() => {})
       },
-      close: () => end(null, true)
+      close: () => c.dispose()
     }
   } catch (e) {
-    const failure = e instanceof AcpFailure ? e : new AcpFailure('protocol', e instanceof Error ? e.message : String(e))
-    end(failure, true)
-    throw failure
+    // The connection ends itself on a failure to open; after it opened, the tree is killed here
+    conn?.dispose()
+    throw terminal ?? failureOf(e)
   }
 }

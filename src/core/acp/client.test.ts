@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { nodeProcFactory } from '../sessions/nodeProcFactory'
 import type { ProcLike } from '../sessions/proc'
 import { openAcpSession, AcpFailure, CANCEL_WAIT_MS, SET_MODE_TIMEOUT_MS, TURN_TEXT_MAX, watchExit, type AcpSession } from './client'
+import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
+import { fakeAgent } from './__fixtures__/fakeAcpV1.js'
 
 const FAKE = fileURLToPath(new URL('./__fixtures__/fakeAgent.mjs', import.meta.url))
 
@@ -428,6 +430,31 @@ describe('openAcpSession over the fake agent', () => {
     }
     const f = await failureOf(openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {}, timeouts: { newSessionMs: 200 } }))
     expect(f.kind).toBe('timeout')
+  })
+
+  // S5 Task 12: the one-turn session rides the multi-turn connection, so the connection's line cap holds for a review too
+  it('rides the shared connection: an oversize frame fails a review as protocol', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-acp-oversize-'))
+    try {
+      // Spawned as the drivers spawn an agent, with no line cap on the process: the connection's own cap is the one that holds
+      const f = fakeAgent({ turns: [[{ oversizeChars: JSONRPC_LINE_MAX_CHARS + 1 }, { stop: 'end_turn' }]] }, dir)
+      const proc = nodeProcFactory(f.command, f.args, { cwd: dir, env: process.env })
+      spawned.push(proc)
+      const s = await bounded(openAcpSession({ proc, cwd: dir, clientVersion: '9.9.9', log: () => {} }))
+      sessions.push(s)
+      const failure = await failureOf(s.prompt('review this'))
+      expect(failure.kind).toBe('protocol')
+      expect(failure.message).toContain(String(JSONRPC_LINE_MAX_CHARS))
+      // Nothing after the lost frame is read (the turn's stop is not taken), and the agent is ended, not left running
+      await until(() => (alive(proc.pid) ? undefined : true))
+      expect((await failureOf(s.prompt('again'))).kind).toBe('protocol')
+    } finally {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+      } catch {
+        // a fake still closing holds its record file a moment longer
+      }
+    }
   })
 })
 
