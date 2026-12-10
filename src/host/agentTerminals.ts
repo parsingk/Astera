@@ -129,7 +129,8 @@ interface Live {
   auth: boolean
   /** It has had a known state since it started: the first is never news. */
   known: boolean
-  /** When the agent last reported a state (epoch ms); null before it has. */
+  /** When the session moved to its state (epoch ms): the status file's own time, else the Host's on receiving it. Null
+   *  before it reported one. */
   at: number | null
   /** agy's OSC 7501 records, while the pty lives; null for a session whose state is not in its output. */
   scanner: ReturnType<typeof createProgramStatusScanner> | null
@@ -176,17 +177,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     })
   const listeners = new Set<(id: string, s: AgentTerminalSignal) => void>()
 
-  /** The session's state is now this: told to the subscribers when it changed, with whether a person is to know. */
-  function move(s: Live, state: SessionState, prompt: Prompt, auth: boolean, title?: string): void {
-    const p = state === 'waiting' ? prompt : null
-    const a = p === 'question' && auth
-    if (s.state === state && s.prompt === p && s.auth === a) return
-    const notify = s.known && state === 'waiting' && (s.state === 'working' || p !== null)
-    s.state = state
-    s.prompt = p
-    s.auth = a
-    if (state !== 'unknown') s.known = true
-    const signal: AgentTerminalSignal = { state, prompt: p, ...(title !== undefined ? { title } : {}), notify }
+  /** Tells every subscriber, each apart: one that throws stops neither the others nor the session. */
+  function tell(s: Live, signal: AgentTerminalSignal): void {
     for (const cb of [...listeners]) {
       try {
         cb(s.rec.id, signal)
@@ -196,11 +188,26 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     }
   }
 
-  /** A state the agent reported, taken while its pty lives: after its end it is `unknown`, whatever lands late. */
-  function report(s: Live, state: SessionState, prompt: Prompt, auth: boolean, title?: string): void {
+  /**
+   * A state the agent reported, taken while its pty lives: after its end it is `unknown`, whatever lands late. Taken,
+   * timed and told only when it changed, with whether a person is to know: the same state said again is no news, and
+   * not a new turn for a send's `since` either. `at` is when it happened, by the status file's own time; absent (OSC
+   * 7501 carries none), when the Host received it.
+   */
+  function report(s: Live, state: SessionState, prompt: Prompt, auth: boolean, o: { title?: string; at?: number } = {}): void {
     if (!s.alive) return
-    s.at = now().getTime()
-    move(s, state, prompt, auth, title)
+    const p = state === 'waiting' ? prompt : null
+    // A sign-in wait and a question wait are different waits: a move between them notifies once, though both read
+    // waiting/question
+    const a = p === 'question' && auth
+    if (s.state === state && s.prompt === p && s.auth === a) return
+    const notify = s.known && state === 'waiting' && (s.state === 'working' || p !== null)
+    s.state = state
+    s.prompt = p
+    s.auth = a
+    s.at = o.at ?? now().getTime()
+    if (state !== 'unknown') s.known = true
+    tell(s, { state, prompt: p, ...(o.title !== undefined ? { title: o.title } : {}), alive: true, notify })
   }
 
   /** A new conversation id: the session's record, which a resume after a Host restart reads, and its pty's note. */
@@ -234,7 +241,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       // A prompt open is a wait on the person, whatever else the file says (agy's tool_confirmation_pending)
       const prompt = st.prompt ?? null
       const state = prompt !== null ? 'waiting' : st.state
-      if (state !== undefined && (s.scanner === null || !s.osc)) report(s, state, prompt, false)
+      if (state !== undefined && (s.scanner === null || !s.osc)) report(s, state, prompt, false, { at: st.at })
       if (st.usage !== undefined) s.usage = st.usage
       if (st.model !== undefined) s.model = st.model
       if (st.conversationId !== undefined && st.conversationId !== s.rec.conversationId) keepConversation(s, st.conversationId)
@@ -296,7 +303,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
         const next = agentStateOf(r)
         if (next === null) continue // a child's record
         s.osc = true
-        report(s, next.state, next.prompt, r.state === 'blocked' && r.kind === 'auth', r.title)
+        report(s, next.state, next.prompt, r.state === 'blocked' && r.kind === 'auth', { title: r.title })
       }
     } catch (e) {
       log(`agent terminal ${s.rec.id}: its output could not be read for its state (${messageOf(e)})`)
@@ -313,7 +320,11 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     if (s.poll !== null) clearInterval(s.poll)
     s.poll = null
     stopWatch(s)
-    move(s, 'unknown', null, false)
+    s.state = 'unknown'
+    s.prompt = null
+    s.auth = false
+    // Its end is told once, whatever it said before, and also when it said nothing at all
+    tell(s, { state: 'unknown', prompt: null, alive: false, notify: false })
     // What it wrote just before it ended, its conversation above all: a resume starts from it
     if (read) void readStatus(s)
   })

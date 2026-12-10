@@ -3,6 +3,8 @@ import type { SessionUsage } from '../types'
 import type { SessionState } from '../hooks/sessionState'
 
 export interface AgentTerminalStatus {
+  /** When the writer wrote it (epoch ms, its own clock): agy's capture and OpenCode's plugin both stamp the file. */
+  at?: number
   state?: SessionState
   prompt?: 'permission' | 'question' | null
   conversationId?: string
@@ -17,9 +19,10 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== 
 /** What a session's status file says, for the preset that wrote it. Bad input reads as nothing; absent fields stay absent. */
 export function readAgentStatus(preset: PresetKey, json: unknown): AgentTerminalStatus {
   if (!isObj(json)) return {}
-  if (preset === 'opencode') return readOpenCode(json)
-  if (preset === 'antigravity') return readAgy(json)
-  return {}
+  const fields = preset === 'opencode' ? readOpenCode(json) : preset === 'antigravity' ? readAgy(json) : null
+  if (fields === null) return {}
+  const at = num(json.at)
+  return at !== undefined ? { at, ...fields } : fields
 }
 
 function readOpenCode(j: Record<string, unknown>): AgentTerminalStatus {

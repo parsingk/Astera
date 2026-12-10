@@ -9,13 +9,13 @@ describe('readAgentStatus', () => {
       quota: { daily: { remaining_fraction: 0.5 }, plan_weekly: { remaining_fraction: 0.754, reset_time: '2026-12-12T00:00:00Z' } }
     })
     expect(s).toEqual({
-      conversationId: 'c-1', model: 'Model',
+      at: 1, conversationId: 'c-1', model: 'Model',
       usage: {
         context: { usedPercent: 12, usedTokens: 124, windowSize: 1000 }, session: null,
         weekly: { usedPercent: 25, resetsAt: '2026-12-12T00:00:00Z' }
       }
     })
-    expect(readAgentStatus('antigravity', { at: 1 })).toEqual({})
+    expect(readAgentStatus('antigravity', { at: 1 })).toEqual({ at: 1 })
     expect(readAgentStatus('antigravity', { model: { id: 'm' }, quota: { weekly: { remaining_fraction: 1 } } }))
       .toEqual({ model: 'm', usage: { context: null, session: null, weekly: { usedPercent: 0, resetsAt: null } } })
   })
@@ -34,8 +34,17 @@ describe('readAgentStatus', () => {
 
   it('maps the opencode file', () => {
     expect(readAgentStatus('opencode', { at: 1, state: 'waiting', prompt: 'question', sessionId: 'ses_1' }))
-      .toEqual({ state: 'waiting', prompt: 'question', conversationId: 'ses_1' })
-    expect(readAgentStatus('opencode', { at: 1, state: 'working', prompt: null, sessionId: null })).toEqual({ state: 'working', prompt: null })
+      .toEqual({ at: 1, state: 'waiting', prompt: 'question', conversationId: 'ses_1' })
+    expect(readAgentStatus('opencode', { at: 1, state: 'working', prompt: null, sessionId: null })).toEqual({ at: 1, state: 'working', prompt: null })
+  })
+
+  it("keeps the writer's own time as at, for both presets, and leaves out one that is not a number", () => {
+    expect(readAgentStatus('antigravity', { at: 1_765_000_000_000, agent_state: 'idle' })).toEqual({ at: 1_765_000_000_000, state: 'waiting' })
+    expect(readAgentStatus('opencode', { at: 1_765_000_000_000, state: 'working' })).toEqual({ at: 1_765_000_000_000, state: 'working' })
+    for (const at of ['1', null, true, {}]) {
+      expect(readAgentStatus('antigravity', { at, agent_state: 'idle' })).toEqual({ state: 'waiting' })
+      expect(readAgentStatus('opencode', { at, state: 'working' })).toEqual({ state: 'working' })
+    }
   })
 
   it('bad input reads as nothing', () => {

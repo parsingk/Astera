@@ -316,14 +316,16 @@ export interface AgentTerminalsPort {
   list(): HostSession[]
   has(id: string): boolean
   /** Where the session stands, as `sessions send --wait` and the facts read it; null for an id this Host does not hold.
-   *  An ended one is `unknown` and not alive. `since` (epoch ms) is when a send began: a state the agent last reported
-   *  before then is the turn before's, and reads `unknown`. */
+   *  An ended one is `unknown` and not alive. `since` (epoch ms) is when a send began: a state the agent moved to before
+   *  then is the turn before's, and reads `unknown`. A state is timed when it changes, the same state said again is not
+   *  a new one: by the status file's own time when the file gave it, else when the Host received it. */
   turnOf(id: string, since?: number): { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
   /** agy's context and weekly quota from its statusLine, as last reported; null before it has, and always for OpenCode. */
   usageOf(id: string): SessionUsage | null
   /** The model agy's statusLine last named; null before it has, and always for OpenCode. */
   modelOf(id: string): string | null
-  /** Each change of a session's state or prompt, its end included. Returns the unsubscribe. */
+  /** Each change of a session's state or prompt, and its end: one signal with `alive: false`, whatever came before it.
+   *  Returns the unsubscribe. */
   subscribe(cb: (id: string, s: AgentTerminalSignal) => void): () => void
 }
 
@@ -331,6 +333,8 @@ export interface AgentTerminalsPort {
 export interface AgentTerminalSignal {
   state: SessionState
   prompt: 'permission' | 'question' | null
+  /** False once, for its pty's end: the state is then `unknown`. */
+  alive: boolean
   /** The agent's own title, when the OSC 7501 record that moved the state carried one. */
   title?: string
   /** A person is to be told (`session.input_needed`, the desktop notification): a move from `working` to `waiting`, or

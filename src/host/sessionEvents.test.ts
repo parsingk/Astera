@@ -260,11 +260,11 @@ describe('the Host session events', () => {
   it('an agent terminal records input needed for each signal that says to notify, and only those', async () => {
     const id = 'agt_0123456789ab'
     const r = rig({ agentTerminals: true, rows: { [id]: row(id, { title: 'agy work', accountId: null, provider: undefined }) } })
-    r.agent(id, { state: 'working', prompt: null, notify: false })
-    r.agent(id, { state: 'waiting', prompt: null, notify: true })
-    r.agent(id, { state: 'working', prompt: null, notify: false })
-    r.agent(id, { state: 'waiting', prompt: 'permission', title: 'agy', notify: true })
-    r.agent(id, { state: 'unknown', prompt: null, notify: false })
+    r.agent(id, { state: 'working', prompt: null, alive: true, notify: false })
+    r.agent(id, { state: 'waiting', prompt: null, alive: true, notify: true })
+    r.agent(id, { state: 'working', prompt: null, alive: true, notify: false })
+    r.agent(id, { state: 'waiting', prompt: 'permission', title: 'agy', alive: true, notify: true })
+    r.agent(id, { state: 'unknown', prompt: null, alive: false, notify: false })
     await r.events.settled()
     const agentTerminal = { id, kind: 'terminal', title: 'agy work', cwd: 'D:\\proj' }
     expect(r.drafts).toEqual([

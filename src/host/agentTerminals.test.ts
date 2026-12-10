@@ -490,19 +490,19 @@ describe('agent terminals: state', () => {
     ptys.data(ptyId, osc('state=blocked:kind=question'))
     ptys.data(ptyId, osc('state=idle'))
     expect(told).toEqual([
-      [row.id, { state: 'working', prompt: null, title: '빌드 고치기', notify: false }],
-      [row.id, { state: 'waiting', prompt: null, notify: true }],
-      [row.id, { state: 'working', prompt: null, notify: false }],
-      [row.id, { state: 'waiting', prompt: 'permission', notify: true }],
-      [row.id, { state: 'waiting', prompt: 'question', notify: true }],
-      [row.id, { state: 'waiting', prompt: null, notify: false }]
+      [row.id, { state: 'working', prompt: null, title: '빌드 고치기', alive: true, notify: false }],
+      [row.id, { state: 'waiting', prompt: null, alive: true, notify: true }],
+      [row.id, { state: 'working', prompt: null, alive: true, notify: false }],
+      [row.id, { state: 'waiting', prompt: 'permission', alive: true, notify: true }],
+      [row.id, { state: 'waiting', prompt: 'question', alive: true, notify: true }],
+      [row.id, { state: 'waiting', prompt: null, alive: true, notify: false }]
     ])
     // A subscriber that throws does not stop the others or the session
     m.subscribe(() => {
       throw new Error('a bad subscriber')
     })
     ptys.data(ptyId, osc('state=working'))
-    expect(told[told.length - 1]).toEqual([row.id, { state: 'working', prompt: null, notify: false }])
+    expect(told[told.length - 1]).toEqual([row.id, { state: 'working', prompt: null, alive: true, notify: false }])
     off()
     ptys.data(ptyId, osc('state=idle'))
     expect(told).toHaveLength(7)
@@ -520,11 +520,65 @@ describe('agent terminals: state', () => {
     // The send began at 1_000_200: the idle is the turn before's
     expect(m.turnOf(row.id, 1_000_200)).toEqual({ alive: true, state: 'unknown', prompt: null })
     expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null })
+    // The same state said again after the send is still the turn before's: only a change is stamped
+    ptys.data(ptyId, osc('state=idle'))
+    expect(m.turnOf(row.id, 1_000_200)).toEqual({ alive: true, state: 'unknown', prompt: null })
     ptys.data(ptyId, osc('state=working'))
     expect(m.turnOf(row.id, 1_000_200)).toEqual({ alive: true, state: 'working', prompt: null })
     clock = 1_000_900
     ptys.data(ptyId, osc('state=idle'))
     expect(m.turnOf(row.id, 1_000_200)).toEqual({ alive: true, state: 'waiting', prompt: null })
+  })
+
+  it("a status file's state is stamped with the file's own time, and a rewrite that changes no state is not a new one", async () => {
+    const { profileDir, cwd } = folders()
+    // The Host's clock is long past every send here: only the files' times can place their states
+    const { m } = managerOf(profileDir, [AGY, OPENCODE], { now: () => new Date(9_000_000) })
+    const agy = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const since = 2_000_000
+    // agy before any OSC 7501 record: the turn before ended at 1_999_000, and each statusLine run after the send
+    // rewrites the file with a new time and the same state
+    await writeStatus(statusFileOf(profileDir, agy.id), { at: 1_999_000, agent_state: 'idle' })
+    await until(() => m.turnOf(agy.id)?.state === 'waiting')
+    expect(m.turnOf(agy.id, since)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    await writeStatus(statusFileOf(profileDir, agy.id), { at: 2_000_500, agent_state: 'idle', model: { id: 'gemini-3-pro' } })
+    await until(() => m.modelOf(agy.id) === 'gemini-3-pro')
+    expect(m.turnOf(agy.id, since)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    await writeStatus(statusFileOf(profileDir, agy.id), { at: 2_001_000, agent_state: 'working' })
+    await until(() => m.turnOf(agy.id)?.state === 'working')
+    expect(m.turnOf(agy.id, since)).toEqual({ alive: true, state: 'working', prompt: null })
+    // OpenCode: a turn end written just before the send, though read after it, is the turn before's
+    await writeStatus(statusFileOf(profileDir, oc.id), { at: 1_999_900, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await until(() => m.turnOf(oc.id)?.state === 'waiting')
+    expect(m.turnOf(oc.id, since)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    await writeStatus(statusFileOf(profileDir, oc.id), { at: 2_000_100, state: 'working', prompt: null, sessionId: 'ses_1' })
+    await until(() => m.turnOf(oc.id)?.state === 'working')
+    await writeStatus(statusFileOf(profileDir, oc.id), { at: 2_000_900, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await until(() => m.turnOf(oc.id)?.state === 'waiting')
+    expect(m.turnOf(oc.id, since)).toEqual({ alive: true, state: 'waiting', prompt: null })
+  })
+
+  it('a session that ends before it reported anything, or after a clear, still tells its end', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const told: Array<[string, AgentTerminalSignal]> = []
+    m.subscribe((id, s) => told.push([id, s]))
+    const quiet = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const cleared = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const [quietPty, clearedPty] = ptys.opened.map((o) => o.id)
+    ptys.exit(quietPty)
+    ptys.data(clearedPty, osc('state=working'))
+    ptys.data(clearedPty, osc('state=clear'))
+    ptys.exit(clearedPty)
+    // A second exit of the same pty is no second end
+    ptys.exit(clearedPty)
+    expect(told).toEqual([
+      [quiet.id, { state: 'unknown', prompt: null, alive: false, notify: false }],
+      [cleared.id, { state: 'working', prompt: null, alive: true, notify: false }],
+      [cleared.id, { state: 'unknown', prompt: null, alive: true, notify: false }],
+      [cleared.id, { state: 'unknown', prompt: null, alive: false, notify: false }]
+    ])
   })
 
   it('opencode: status.json busy then permission gives working then waiting permission', async () => {
@@ -541,8 +595,8 @@ describe('agent terminals: state', () => {
     expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
     expect(m.list()[0]).toMatchObject({ state: 'waiting' })
     expect(told).toEqual([
-      { state: 'working', prompt: null, notify: false },
-      { state: 'waiting', prompt: 'permission', notify: true }
+      { state: 'working', prompt: null, alive: true, notify: false },
+      { state: 'waiting', prompt: 'permission', alive: true, notify: true }
     ])
     // A half-written file, and one that is not the plugin's, keep the last good state
     fs.writeFileSync(file, '{"at": 3, "state": "work')
@@ -708,7 +762,7 @@ describe('agent terminals: state', () => {
     ptys.exit(ptyId)
     expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
     expect(m.list()[0]).toMatchObject({ id: row.id, alive: false, state: 'unknown' })
-    expect(told).toEqual([{ state: 'unknown', prompt: null, notify: false }])
+    expect(told).toEqual([{ state: 'unknown', prompt: null, alive: false, notify: false }])
     await untilAsync(async () => (await readAgentTerminalRegistry(profileDir))[0]?.conversationId === 'conv-2')
     expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
     // Nothing after its end moves it, and its status file is no longer read
@@ -717,7 +771,7 @@ describe('agent terminals: state', () => {
     await writeStatus(file, { agent_state: 'working', conversation_id: 'conv-3' })
     await sleep(200)
     expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
-    expect(told).toEqual([{ state: 'unknown', prompt: null, notify: false }])
+    expect(told).toEqual([{ state: 'unknown', prompt: null, alive: false, notify: false }])
     expect((await readAgentTerminalRegistry(profileDir))[0]?.conversationId).toBe('conv-2')
     // One data and one exit listener for the whole manager, whatever its sessions
     expect(ptys.listeners()).toBe(2)
