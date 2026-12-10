@@ -18,7 +18,7 @@ import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import type { PtyMeta, PtyOpenOptions } from '../core/host/protocol'
 import type { AgentTerminalSignal } from '../core/orchestration/command'
 import { PtyRegistry } from './registry'
-import { createAgentTerminals, type AgentTerminalDeps } from './agentTerminals'
+import { createAgentTerminals, resolveTerminalCommand, type AgentTerminalDeps } from './agentTerminals'
 import { registrySessions } from './sessions'
 import { createSessionFacts } from './sessionFacts'
 
@@ -422,6 +422,19 @@ describe('agent terminals: refusals', () => {
     expect(fs.existsSync(path.join(terminalsDir(profileDir), 'registry.json'))).toBe(false)
     // The session's folder goes with it
     expect(fs.readdirSync(terminalsDir(profileDir)).filter((n) => AGENT_TERMINAL_ID.test(n))).toEqual([])
+    expect(m.list()).toEqual([])
+  })
+
+  // Final review, Task 4 minor: off Windows node-pty forks before it runs the program, so a missing agy or opencode would
+  // open a pty that ends at once, a session recorded live that has already ended. The command's lookup says it is not
+  // there, and the start is refused as Windows' own pty open refuses it (`File not found`), before anything is written.
+  it('a program not found on PATH is refused as a pty that cannot be opened is, and nothing is written or started', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY], { resolveCommand: async (r) => ({ ok: false, error: `File not found: ${r.command}`, missing: true }) })
+    const e = await errorOf(m.create({ agentId: AGY.id, cwd }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'PROVIDER_CRASH', agent: 'Google Antigravity', message: 'Google Antigravity could not be started: File not found: agy' })
+    expect(ptys.opened).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
     expect(m.list()).toEqual([])
   })
 
@@ -973,6 +986,21 @@ describe('agent terminals: stop and resume', () => {
     expect(m.list()[0].alive).toBe(false)
   })
 
+  it('a resume whose program is no longer found on PATH is refused as a start is, and the session stays ended', async () => {
+    const { profileDir, cwd } = folders()
+    let missing = false
+    const { m, ptys } = managerOf(profileDir, [AGY], {
+      resolveCommand: async (r) => (missing ? { ok: false, error: `File not found: ${r.command}`, missing: true } : { ok: true, file: r.command, args: r.args })
+    })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    missing = true
+    const e = await errorOf(m.resume(row.id, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'PROVIDER_CRASH', agent: 'Google Antigravity', message: 'Google Antigravity could not be started: File not found: agy' })
+    expect(ptys.opened).toHaveLength(1)
+    expect(m.list()[0].alive).toBe(false)
+  })
+
   it("a resume starts the session's status afresh: the last run's file is gone and the new run's first state is silent", async () => {
     const { profileDir, cwd } = folders()
     const { m, ptys } = managerOf(profileDir, [AGY])
@@ -1053,6 +1081,53 @@ describe('agent terminals: stop and resume', () => {
     const read = managerOf(profileDir, [AGY])
     await read.m.boot()
     expect(read.m.list().map((r) => r.id)).toEqual([good.id])
+  })
+})
+
+// Final review, Task 4 minor: the command lookup a start makes by default. Off win32 the program is looked up as execvp
+// will look it up, on the PATH the agent gets; on win32 node-pty's own open refuses a missing one, and the command is
+// handed on as the reviewers resolve it.
+describe('resolveTerminalCommand', () => {
+  const found = (files: string[]) => {
+    const asked: string[] = []
+    return { asked, isExecutable: (f: string) => (asked.push(f), files.includes(f)) }
+  }
+  const resolve = async (r: { command: string; args: string[] }) => ({ ok: true as const, file: r.command, args: r.args })
+
+  it('off win32, a name not on the PATH the agent gets is missing; one found is handed on as resolved', async () => {
+    const x = found(['/opt/agy/bin/agy'])
+    expect(await resolveTerminalCommand({ command: 'opencode', args: [] }, 'darwin', { PATH: '/usr/bin:/opt/agy/bin' }, { resolve, isExecutable: x.isExecutable })).toEqual({
+      ok: false,
+      error: 'File not found: opencode',
+      missing: true
+    })
+    expect(x.asked).toEqual(['/usr/bin/opencode', '/opt/agy/bin/opencode'])
+    expect(await resolveTerminalCommand({ command: 'agy', args: ['--settings', '/s'] }, 'linux', { PATH: '/usr/bin:/opt/agy/bin' }, { resolve, isExecutable: x.isExecutable })).toEqual({
+      ok: true,
+      file: 'agy',
+      args: ['--settings', '/s']
+    })
+  })
+
+  it('off win32, an absolute command is looked at where it is', async () => {
+    const x = found(['/opt/agy/bin/agy'])
+    expect(await resolveTerminalCommand({ command: '/opt/agy/bin/agy', args: [] }, 'darwin', { PATH: '' }, { resolve, isExecutable: x.isExecutable })).toMatchObject({ ok: true, file: '/opt/agy/bin/agy' })
+    expect(await resolveTerminalCommand({ command: '/gone/agy', args: [] }, 'darwin', { PATH: '/opt/agy/bin' }, { resolve, isExecutable: x.isExecutable })).toEqual({
+      ok: false,
+      error: 'File not found: /gone/agy',
+      missing: true
+    })
+  })
+
+  it('on win32, and for a command the reviewers refuse, nothing is looked up', async () => {
+    const x = found([])
+    expect(await resolveTerminalCommand({ command: 'agy', args: [] }, 'win32', { PATH: 'C:\\bin' }, { resolve, isExecutable: x.isExecutable })).toEqual({ ok: true, file: 'agy', args: [] })
+    const refused = async () => ({ ok: false as const, error: 'the command ./agy is a relative path' })
+    expect(await resolveTerminalCommand({ command: './agy', args: [] }, 'linux', { PATH: '/usr/bin' }, { resolve: refused, isExecutable: x.isExecutable })).toEqual({
+      ok: false,
+      error: 'the command ./agy is a relative path'
+    })
+    expect(x.asked).toEqual([])
   })
 })
 

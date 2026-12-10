@@ -66,7 +66,8 @@ export function findOnPosixPath(name: string, pathValue: string, isExecutable: (
   return null
 }
 
-const isExecutableFile = (file: string): boolean => {
+/** Whether `file` is a file this process may run (macOS, Linux), as execvp tells. */
+export const isExecutableFile = (file: string): boolean => {
   try {
     if (!statSync(file).isFile()) return false
     accessSync(file, constants.X_OK)

@@ -309,8 +309,10 @@ export interface AgentTerminalsPort {
    *  agent-terminal`; `code: 'NOT_FOUND'` for an unknown registration; `code: 'UNSUPPORTED_AGENT'` for one whose preset
    *  does not open in a terminal; `CWD_MISSING: …` for a folder that is not there; the settings file's own error when it
    *  cannot be read; `code: 'UNSUPPORTED_VERSION'` (and `agent`) below the preset's minimum; `code: 'COMMAND_REFUSED'`
-   *  (and `agent`) for a command that cannot be run as registered. A pty that cannot be opened rejects with `code:
-   *  'PROVIDER_CRASH'` (and `agent`), and no session is recorded. */
+   *  (and `agent`) for a command that cannot be run as registered. A program that is not there, and a pty that cannot be
+   *  opened, reject with `code: 'PROVIDER_CRASH'` (and `agent`), and no session is recorded: on Windows the pty's own open
+   *  refuses a missing program (`File not found`); on macOS and Linux it is looked up on PATH before the pty is opened,
+   *  where node-pty would start a pty that ends at once. */
   create(o: AgentTerminalCreate, c: { callerBoxed: boolean }): Promise<HostSession>
   /** Every session this Host started, and every one an earlier Host left in the registry (ended), as `terminal` rows,
    *  each with the state it last reported. */
@@ -328,8 +330,9 @@ export interface AgentTerminalsPort {
    *  started: `code: 'BUSY'` while it runs or is being resumed; `code: 'NO_CONVERSATION'` when it never reported a
    *  conversation (a new session is the way on); create's Enforce and sandbox refusals; `code: 'NOT_FOUND'` (and
    *  `agent`) when its registration is gone; `code: 'UNSUPPORTED_AGENT'` when the registration no longer opens this
-   *  conversation in a terminal; then create's own folder, settings, version and command refusals. A pty that cannot be
-   *  opened rejects with `code: 'PROVIDER_CRASH'` and the session stays ended. */
+   *  conversation in a terminal; then create's own folder, settings, version and command refusals. A program that is not
+   *  there, and a pty that cannot be opened, reject with `code: 'PROVIDER_CRASH'` as at a start, and the session stays
+   *  ended. */
   resume(id: string, c: { callerBoxed: boolean }): Promise<HostSession>
   /** Reads the registry once, at the Host's start: every record an earlier Host left is listed, ended (its pty died with
    *  that Host), and can be resumed. Never rejects: a registry that cannot be read is logged and lists nothing. */

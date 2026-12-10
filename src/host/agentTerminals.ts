@@ -7,7 +7,8 @@
 //
 // - **A start**, in order: the refusals (Enforce and a sandboxed caller, as ACP is refused: no OS sandbox here either; the
 //   registration, its preset, the folder, the permission setting), the version gate, the command as the reviewers resolve
-//   it, then the files, the pty and the record. A refusal writes nothing; a pty that cannot be opened leaves no record.
+//   it (and off Windows its program looked up on PATH, as Windows' pty open does), then the files, the pty and the record.
+//   A refusal writes nothing; a pty that cannot be opened leaves no record.
 // - **Asking** follows Astera's permission mode, the value a Claude terminal's bypass is read from: anything but bypass,
 //   and the session asks before acting.
 // - **The environment**: the agent's own (agentChildEnv: without Astera's keys, the parent session's identity and the
@@ -34,7 +35,7 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs, watch as fsWatch } from 'node:fs'
 import path from 'node:path'
 import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
-import { checkAgentVersion, type VersionCheck } from '../core/acp/version'
+import { checkAgentVersion, findOnPosixPath, isExecutableFile, type VersionCheck } from '../core/acp/version'
 import { catalogIdOf } from '../core/agents/catalog'
 import { agentErrorOf } from '../core/agents/errors'
 import { isAgentTerminalId, newAgentTerminalId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
@@ -79,14 +80,39 @@ export interface AgentTerminalDeps {
   mintGateway?(): Record<string, string>
   /** The version gate; absent, checkAgentVersion. Tests stub it: no test runs a real agent. */
   checkVersion?(agent: ExternalReviewer, env: NodeJS.ProcessEnv): Promise<VersionCheck | null>
-  /** What to hand the pty for the agent's command and arguments; absent, resolveAgentCommand. */
-  resolveCommand?(r: { command: string; args: string[] }, platform: NodeJS.Platform): ReturnType<typeof resolveAgentCommand>
+  /** What to hand the pty for the agent's command and arguments, `env` being the environment the agent gets before
+   *  agentChildEnv; absent, resolveTerminalCommand. */
+  resolveCommand?(r: { command: string; args: string[] }, platform: NodeJS.Platform, env?: NodeJS.ProcessEnv): Promise<TerminalCommand>
   /** How often a session's status file is read besides its folder's watch; absent, every second. */
   statusPollMs?: number
   /** Watches a session's folder; absent, fs.watch. Test seam. */
   watch?(dir: string, cb: (event: string, name: string | null) => void): StatusWatch
   now?(): Date
   log(m: string): void
+}
+
+/** What a terminal session's pty is opened with, or why it cannot be: `missing` when the program is not there. */
+export type TerminalCommand = { ok: true; file: string; args: string[] } | { ok: false; error: string; missing?: true }
+
+/**
+ * What a terminal session's pty is opened with (resolveAgentCommand), and, off win32, whether its program is there.
+ *
+ * node-pty forks there before it runs the program, so a missing one would open a pty that ends at once: a session
+ * recorded live that had already ended. On win32 the pty's own open refuses it (`File not found`). So off win32 it is
+ * looked up as execvp will look it up, on the PATH the agent gets (`env`, before agentChildEnv, which keeps PATH), or at
+ * its own path; one that is not there is `missing`, which the start refuses as win32's open is refused.
+ */
+export async function resolveTerminalCommand(
+  r: { command: string; args: string[] },
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv = process.env,
+  o: { resolve?: typeof resolveAgentCommand; isExecutable?: (file: string) => boolean } = {}
+): Promise<TerminalCommand> {
+  const resolved = await (o.resolve ?? resolveAgentCommand)(r, platform)
+  if (!resolved.ok || platform === 'win32') return resolved
+  const isExecutable = o.isExecutable ?? isExecutableFile
+  const there = resolved.file.includes('/') ? isExecutable(resolved.file) : findOnPosixPath(resolved.file, env.PATH ?? '', isExecutable) !== null
+  return there ? resolved : { ok: false, error: `File not found: ${resolved.file}`, missing: true }
 }
 
 /** The members of an fs.watch handle the status reads use. */
@@ -177,7 +203,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     }
   }
   const checkVersion = d.checkVersion ?? ((agent: ExternalReviewer, env: NodeJS.ProcessEnv) => checkAgentVersion(agent, { platform: d.platform, env }))
-  const resolveCommand = d.resolveCommand ?? resolveAgentCommand
+  const resolveCommand = d.resolveCommand ?? resolveTerminalCommand
   const mintGateway = d.mintGateway ?? (() => gatewayTokenEnv({ gatewayGrant: [] }))
   const pollMs = d.statusPollMs ?? STATUS_POLL_MS
   const watchDir =
@@ -419,6 +445,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
   const registrationOf = async (agentId: string): Promise<ExternalReviewer | undefined> =>
     EXTERNAL_AGENT_ID.test(agentId) ? (await d.agents()).find((a) => a.id === agentId) : undefined
 
+  /** A start whose agent could not be started: its pty could not be opened, or its program is not there. */
+  const cannotStart = (reg: ExternalReviewer, error: string): CodedError => coded(`${reg.name} could not be started: ${error}`, agentErrorOf({ kind: 'exited' }).code, reg.name)
+
   /** The registration's preset, when it is one that opens in a terminal. */
   function terminalPresetOf(reg: ExternalReviewer): PresetKey {
     const preset = presetOf(reg)
@@ -450,8 +479,12 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
     const launch = terminalLaunchOf(reg, { sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, ask, hostEnv: base, ...(resume !== undefined ? { resume } : {}) })
     if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
-    const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform)
-    if (!resolved.ok) throw coded(`${reg.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', reg.name)
+    const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
+    if (!resolved.ok) {
+      // A program that is not there is refused as win32's pty open refuses one, on every platform
+      if (resolved.missing) throw cannotStart(reg, resolved.error)
+      throw coded(`${reg.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', reg.name)
+    }
 
     const env = agentChildEnv(base, d.platform)
     const orch = d.orchEnv()
@@ -480,7 +513,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
   function openPty(reg: ExternalReviewer, id: string, cwd: string, p: Prepared, restore: Record<string, unknown>): string {
     const ptyId = randomUUID()
     const opened = d.ptys.open({ id: ptyId, file: p.file, args: p.args, opts: { cwd, cols: COLS, rows: ROWS, env: p.env }, meta: { kind: 'agent', id, restore } })
-    if (!opened.ok) throw coded(`${reg.name} could not be started: ${opened.error}`, agentErrorOf({ kind: 'exited' }).code, reg.name)
+    if (!opened.ok) throw cannotStart(reg, opened.error)
     return ptyId
   }
 
