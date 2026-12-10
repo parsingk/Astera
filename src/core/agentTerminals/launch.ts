@@ -1,0 +1,108 @@
+import path from 'node:path'
+import { captureCommand } from '../sessions/statusline'
+import { TERMINAL_PRESETS } from './ids'
+import { OPENCODE_STATUS_PLUGIN } from './opencodePlugin'
+import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
+
+export interface TerminalLaunch {
+  args: string[]
+  env: Record<string, string>
+  files: { path: string; content: string }[]
+  status: 'osc7501' | 'plugin' | 'none'
+  statusReason?: string
+}
+
+/** The agy status fields Astera keeps. `quota.<bucket>.…` stands for every bucket under `quota`. Nothing else
+ *  of agy's payload (account email, paths, titles, transcript) is ever written. */
+export const AGY_STATUS_FIELDS: readonly string[] = [
+  'agent_state',
+  'tool_confirmation_pending',
+  'conversation_id',
+  'model.id',
+  'model.display_name',
+  'context_window.context_window_size',
+  'context_window.used_percentage',
+  'context_window.total_input_tokens',
+  'context_window.total_output_tokens',
+  'quota.<bucket>.remaining_fraction',
+  'quota.<bucket>.reset_time',
+  'version'
+]
+
+/** Run by `node <script>` from agy's statusLine: reads the payload on stdin, writes the allowlisted projection to
+ *  ASTERA_AGENT_STATUS_OUT atomically, prints nothing and never fails. */
+export const AGY_CAPTURE_SCRIPT = `'use strict'
+const fs = require('fs')
+const FIELDS = ${JSON.stringify(AGY_STATUS_FIELDS)}
+function isObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v) }
+function put(dst, keys, value) {
+  let o = dst
+  for (let i = 0; i < keys.length - 1; i++) { if (!isObj(o[keys[i]])) o[keys[i]] = {}; o = o[keys[i]] }
+  o[keys[keys.length - 1]] = value
+}
+function pick(src, keys, i, dst, outKeys) {
+  if (!isObj(src) && i < keys.length) return
+  if (i === keys.length) { if (src !== undefined && (src === null || typeof src !== 'object')) put(dst, outKeys, src); return }
+  if (keys[i] === '<bucket>') {
+    for (const b of Object.keys(src)) pick(src[b], keys, i + 1, dst, outKeys.concat(b))
+    return
+  }
+  if (Object.prototype.hasOwnProperty.call(src, keys[i])) pick(src[keys[i]], keys, i + 1, dst, outKeys.concat(keys[i]))
+}
+let input = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (c) => { input += c })
+process.stdin.on('end', () => {
+  try {
+    const out = process.env.ASTERA_AGENT_STATUS_OUT
+    if (!out) return
+    const src = JSON.parse(input)
+    const kept = {}
+    for (const f of FIELDS) pick(src, f.split('.'), 0, kept, [])
+    const tmp = out + '.tmp'
+    fs.writeFileSync(tmp, JSON.stringify(Object.assign({ at: Date.now() }, kept)))
+    fs.renameSync(tmp, out)
+  } catch (e) { /* a status line must never fail the agent */ }
+})
+process.stdin.on('error', () => {})
+`
+
+type Options = {
+  sessionDir: string
+  nodePath: string
+  captureScriptPath: string
+  ask: boolean
+  resume?: string
+  hostEnv: Record<string, string | undefined>
+}
+
+/** The pty launch of a registered agent's terminal session: its arguments, extra environment and the files to write first.
+ *  The registration's own args are its ACP args; a terminal launch ignores them. */
+export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalLaunch | { error: string } {
+  const preset = presetOf(agent)
+  if (preset === null || !TERMINAL_PRESETS.has(preset)) return { error: 'This agent has no terminal session.' }
+  const statusOut = path.join(o.sessionDir, 'status.json')
+  if (preset === 'antigravity') {
+    const settingsPath = path.join(o.sessionDir, 'agy-settings.json')
+    const settings: Record<string, unknown> = {
+      statusLine: { type: 'command', command: captureCommand(o.nodePath, o.captureScriptPath), stack_with_default: true }
+    }
+    if (o.ask) settings.agentMode = ''
+    return {
+      args: ['--settings', settingsPath, ...(o.resume !== undefined ? ['--conversation', o.resume] : [])],
+      env: { AGY_CLI_OSC7501: 'on', ASTERA_AGENT_STATUS_OUT: statusOut },
+      files: [{ path: settingsPath, content: JSON.stringify(settings) }],
+      status: 'osc7501'
+    }
+  }
+  const args = o.resume !== undefined ? ['--session', o.resume] : []
+  const env: Record<string, string> = { ASTERA_AGENT_STATUS_OUT: statusOut }
+  if (o.ask) env.OPENCODE_PERMISSION = '{"edit":"ask","bash":"ask","webfetch":"ask"}'
+  const userDir = o.hostEnv.OPENCODE_CONFIG_DIR
+  if (userDir !== undefined && userDir !== '') {
+    return { args, env, files: [], status: 'none', statusReason: 'OPENCODE_CONFIG_DIR is set in your environment, so it is kept and the status plugin is not loaded.' }
+  }
+  const configDir = path.join(o.sessionDir, 'opencode')
+  env.OPENCODE_CONFIG_DIR = configDir
+  return { args, env, files: [{ path: path.join(configDir, 'plugins', 'astera-status.js'), content: OPENCODE_STATUS_PLUGIN }], status: 'plugin' }
+}
