@@ -14,14 +14,20 @@ describe('the ACP agent sessions in main', () => {
     expect(routed).toBeLessThan(ipc.indexOf('return await orchHandleCommand(orch.deps, { sessionId: UI_CALLER }, cmd, args ?? {})'))
   })
 
-  // Fix round 1: only a start waits as long as an agent's initialize and session/new may take; the rest keep the default
-  it('gives the long deadline to sessions-create alone', () => {
+  // Fix round 1: a start waits as long as an agent's initialize and session/new may take; S5 Task 11: a resume (native or
+  // --checkpoint) as long as an initialize and a session/load; the rest keep the default
+  it('gives the long deadlines to sessions-create and sessions-resume alone', () => {
     const start = ipc.indexOf('const hostAcpStart = createHostRoute({')
     expect(start).toBeGreaterThan(0)
     expect(ipc.slice(start, start + 300)).toMatch(/timeoutMs: ACP_START_ROUTE_MS/)
+    const resume = ipc.indexOf('const hostAcpResume = createHostRoute({')
+    expect(resume).toBeGreaterThan(0)
+    expect(ipc.slice(resume, resume + 300)).toMatch(/timeoutMs: ACP_RESUME_ROUTE_MS/)
     const rest = ipc.indexOf('const hostAcpSessions = createHostRoute({')
     expect(rest).toBeGreaterThan(0)
     expect(ipc.slice(rest, ipc.indexOf('})', rest))).not.toMatch(/timeoutMs/)
-    expect(ipc).toMatch(/return \(cmd === 'sessions-create' \? hostAcpStart : hostAcpSessions\)\(cmd, args \?\? \{\}\)/)
+    expect(ipc).toMatch(
+      /return \(cmd === 'sessions-create' \? hostAcpStart : cmd === 'sessions-resume' \? hostAcpResume : hostAcpSessions\)\(cmd, args \?\? \{\}\)/
+    )
   })
 })

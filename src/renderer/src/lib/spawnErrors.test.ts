@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sandboxSetupAccountOf, sandboxSetupOutcome, spawnErrorMessage } from './spawnErrors'
+import { acpStartRefusalMessage, sandboxSetupAccountOf, sandboxSetupOutcome, spawnErrorMessage } from './spawnErrors'
 
 describe('spawnErrorMessage', () => {
   // 2026-09-28 화면 검증: 고른 폴더가 시작 전에 사라지면 IPC 원문이 그대로 토스트에 떴다.
@@ -93,6 +93,36 @@ describe('spawnErrorMessage', () => {
     // Codex said nothing: no line of its own, so the toast says it in the app's words (session.spawn.sandbox.setUpFailed)
     expect(sandboxSetupOutcome({ ok: true, body: { ok: false, out: '' } })).toEqual({ ok: false, line: null })
     expect(sandboxSetupOutcome({ ok: true, body: { ok: false, out: ' \n ' } })).toEqual({ ok: false, line: null })
+  })
+
+  // S5 Task 11: an ACP agent session's start. Enforce and a sandboxed caller never start one (ACP is no OS sandbox), and
+  // an agent that needs a sign-in is named, in the app's words rather than the Host's English sentence
+  it('words ENFORCE_UNAVAILABLE: acp-agent, SANDBOX_UNAVAILABLE: acp-agent and AUTH_REQUIRED with the agent name', () => {
+    expect(spawnErrorMessage('ENFORCE_UNAVAILABLE: acp-agent')).toEqual({ key: 'session.spawn.enforce.acpAgent' })
+    expect(spawnErrorMessage('{"error":"ENFORCE_UNAVAILABLE: acp-agent"}')).toEqual({ key: 'session.spawn.enforce.acpAgent' })
+    expect(spawnErrorMessage('SANDBOX_UNAVAILABLE: acp-agent')).toEqual({ key: 'session.spawn.sandbox.acpAgent' })
+    expect(spawnErrorMessage("Error: 'SANDBOX_UNAVAILABLE: acp-agent'.")).toEqual({ key: 'session.spawn.sandbox.acpAgent' })
+    // The Host's answers to sessions-create --agent and sessions-resume (command.ts acpStartRefusal)
+    expect(acpStartRefusalMessage({ status: 409, body: { error: 'ENFORCE_UNAVAILABLE: acp-agent', code: 'ENFORCE_UNAVAILABLE' } })).toEqual({
+      key: 'session.spawn.enforce.acpAgent'
+    })
+    expect(acpStartRefusalMessage({ status: 409, body: { error: 'SANDBOX_UNAVAILABLE: acp-agent', code: 'SANDBOX_UNAVAILABLE' } })).toEqual({
+      key: 'session.spawn.sandbox.acpAgent'
+    })
+    const signIn = { error: 'Gemini CLI needs you to sign in. Run its command in a terminal, sign in, then try again.', code: 'AUTH_REQUIRED', agent: 'Gemini CLI' }
+    expect(acpStartRefusalMessage({ status: 424, body: signIn })).toEqual({ key: 'session.spawn.signIn', params: { agent: 'Gemini CLI' } })
+    // Another start failure keeps its code and the agent's name; the agent's own words are not shown
+    expect(acpStartRefusalMessage({ status: 424, body: { error: 'spawn agy ENOENT', code: 'NOT_INSTALLED', agent: 'Google Antigravity' } })).toEqual({
+      key: 'session.spawn.agentFailed',
+      params: { agent: 'Google Antigravity', code: 'NOT_INSTALLED' }
+    })
+    expect(acpStartRefusalMessage({ status: 400, body: { error: 'CWD_MISSING: D:\\gone does not exist', code: 'CWD_MISSING' } })).toEqual({
+      key: 'session.spawn.cwdMissing',
+      params: { path: 'D:\\gone' }
+    })
+    // Anything else is not a start's refusal: the caller words it
+    expect(acpStartRefusalMessage({ status: 409, body: { error: 'session acp_x is running' } })).toBeNull()
+    expect(acpStartRefusalMessage({ status: 424, body: { error: 'x' } })).toBeNull()
   })
 
   it('응답하지 않는 폴더(CWD_UNREACHABLE)도 경로와 함께 말한다', () => {

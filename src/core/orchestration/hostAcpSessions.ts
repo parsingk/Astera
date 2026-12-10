@@ -35,3 +35,8 @@ export function needsHostAcpSessions(cmd: string, args: Record<string, unknown>)
  *  session/new (60 s, core/acp/connection.ts), with a minute for the Host. Every other ACP command keeps the app's
  *  default deadline. */
 export const ACP_START_ROUTE_MS = 4 * 60_000
+
+/** How long the app waits for the Host to answer `sessions-resume` (S5 Task 11, carried from Task 10): natively, an
+ *  agent's initialize (120 s) and its session/load (180 s, host/acpResume.ts ACP_LOAD_OPEN_MS); with `--checkpoint`, the
+ *  old session's close and a new start. A minute more for the Host. */
+export const ACP_RESUME_ROUTE_MS = 6 * 60_000

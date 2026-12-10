@@ -2,7 +2,7 @@
 // holds none of them, so the app sends each command that names one, or starts one, to the Host. `chats-*` name their
 // session by `session`, never by `id` (a prompt's id there, preflight finding 10).
 import { describe, it, expect } from 'vitest'
-import { needsHostAcpSessions } from './hostAcpSessions'
+import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions } from './hostAcpSessions'
 
 const ACP = 'acp_0123456789ab'
 
@@ -43,5 +43,15 @@ const ROUTED: [string, Record<string, unknown>, boolean][] = [
 describe('needsHostAcpSessions', () => {
   it.each(ROUTED)('needsHostAcpSessions(%s, %j) is %s', (cmd, args, routed) => {
     expect(needsHostAcpSessions(cmd, args)).toBe(routed)
+  })
+})
+
+// S5 Task 11 (carried from Task 10): a resume waits as long as it may take, natively an agent's initialize (120 s) and its
+// session/load (180 s, host/acpResume.ts ACP_LOAD_OPEN_MS), with --checkpoint a close and a new start (main/ipc.ts routes
+// it, pinned in main/hostAcpSessions.wiring.test.ts)
+describe('ACP_RESUME_ROUTE_MS', () => {
+  it('outlasts an initialize and a session/load, and a start', () => {
+    expect(ACP_RESUME_ROUTE_MS).toBeGreaterThan(120_000 + 180_000)
+    expect(ACP_RESUME_ROUTE_MS).toBeGreaterThanOrEqual(ACP_START_ROUTE_MS)
   })
 })

@@ -16,9 +16,12 @@ const CWD_UNREACHABLE = /CWD_UNREACHABLE:\s*(?:folder not reachable:\s*)?([\s\S]
 const IN_BACKGROUND = /CLAUDE_IN_BACKGROUND:\s*(busy|idle)/
 
 // Enforce's refusals (core/audit/enforce.ts, core/sessions/cliVersion.ts): `ENFORCE_UNAVAILABLE: <code>`, the version
-// codes with the CLI and its versions after them.
+// codes with the CLI and its versions after them. `acp-agent` (S5): an external agent session, which has no OS isolation.
 const ENFORCE =
-  /ENFORCE_UNAVAILABLE:\s*(no-interpreter|cli-too-old|cli-version-unknown|cli-missing|hook-missing|hooks-off|hook-write-failed|codex-daemon)(?:\s+(claude|codex))?(?:\s+(\S+)\s+(\S+))?/
+  /ENFORCE_UNAVAILABLE:\s*(no-interpreter|cli-too-old|cli-version-unknown|cli-missing|hook-missing|hooks-off|hook-write-failed|codex-daemon|acp-agent)(?:\s+(claude|codex))?(?:\s+(\S+)\s+(\S+))?/
+// A sandboxed caller's start of an external agent session (S5, host/acpSessions.ts): words of its own, ahead of the
+// sandbox's refusals (core/sandbox/unavailable.ts), whose codes are a CLI's.
+const SANDBOX_ACP = /SANDBOX_UNAVAILABLE:\s*acp-agent\b/
 const CLI_NAMES = { claude: 'Claude Code', codex: 'Codex' } as const
 
 function enforceMessage(m: RegExpExecArray): Message {
@@ -38,6 +41,8 @@ function enforceMessage(m: RegExpExecArray): Message {
       return { key: 'session.spawn.enforce.hookWriteFailed' }
     case 'codex-daemon':
       return { key: 'session.spawn.enforce.codexDaemon' }
+    case 'acp-agent':
+      return { key: 'session.spawn.enforce.acpAgent' }
     default:
       return { key: 'session.spawn.enforce.noInterpreter' }
   }
@@ -63,6 +68,7 @@ export function sandboxSetupOutcome(answer: PluginsCallAnswer): { ok: true } | {
 export function spawnErrorMessage(raw: string): Message {
   const enforce = ENFORCE.exec(raw)
   if (enforce) return enforceMessage(enforce)
+  if (SANDBOX_ACP.test(raw)) return { key: 'session.spawn.sandbox.acpAgent' }
   // The sandbox's refusals (sandbox design §6, E5), read where a roll's tab line reads them too
   const sandbox = sandboxRefusalMessage(raw)
   if (sandbox) return sandbox
@@ -74,4 +80,22 @@ export function spawnErrorMessage(raw: string): Message {
   const unreachable = CWD_UNREACHABLE.exec(raw)
   if (unreachable) return { key: 'session.spawn.cwdUnreachable', params: { path: unreachable[1] } }
   return worktreeErrorMessage(raw)
+}
+
+/** What the Host's refusal of an ACP agent session's start says (S5 Task 11): `sessions-create --agent`, and a resume
+ *  that starts the agent again (command.ts acpStartRefusal). Enforce, a sandboxed caller and a missing folder are their
+ *  codes' words; a start that failed (424) is its code and the agent's name, a sign-in in words of its own. The body's
+ *  `error` is the CLI's English sentence and is never shown. Null for any other answer: the caller words it. */
+export function acpStartRefusalMessage(r: { status: number; body: unknown }): Message | null {
+  const b = (r.body ?? {}) as { code?: unknown; agent?: unknown; error?: unknown }
+  const code = typeof b.code === 'string' ? b.code : null
+  if (code === null) return null
+  if (r.status === 424) {
+    const agent = typeof b.agent === 'string' ? b.agent : ''
+    return code === 'AUTH_REQUIRED' ? { key: 'session.spawn.signIn', params: { agent } } : { key: 'session.spawn.agentFailed', params: { agent, code } }
+  }
+  // These three carry the code's own text (`ENFORCE_UNAVAILABLE: acp-agent`, `CWD_MISSING: <path> …`), not a sentence
+  if ((code === 'ENFORCE_UNAVAILABLE' || code === 'SANDBOX_UNAVAILABLE' || code === 'CWD_MISSING') && typeof b.error === 'string')
+    return spawnErrorMessage(b.error)
+  return null
 }

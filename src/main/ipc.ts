@@ -100,7 +100,7 @@ import { rerunArgs, type RerunPlan } from '../core/tests/rerun'
 import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
 import { needsHostAgents } from '../core/orchestration/hostAgents'
-import { ACP_START_ROUTE_MS, needsHostAcpSessions } from '../core/orchestration/hostAcpSessions'
+import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions } from '../core/orchestration/hostAcpSessions'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
 import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
 import { createAppCompletionChecks } from './host/pluginChecksRoute'
@@ -5160,12 +5160,18 @@ export function registerIpc(
   })
   // The ACP agent sessions (S5 Task 9, `needsHostAcpSessions`): the Host holds them, and this process's copy of the
   // command layer knows none. A start (`sessions-create --agent`) waits as long as an agent's start may take (its
-  // initialize and session/new, 120 s and 60 s in core/acp/connection.ts), with room for the Host to answer; every other
-  // command keeps the default deadline.
+  // initialize and session/new, 120 s and 60 s in core/acp/connection.ts), with room for the Host to answer; a resume
+  // (S5 Task 11), native or `--checkpoint`, as long as an initialize and a session/load; every other command keeps the
+  // default deadline.
   const ACP_NOT_RUNNING = 'The Astera Host is not running, and it holds the agent sessions. Start it and try again.'
   const hostAcpStart = createHostRoute({
     call: (m) => orchCall(m),
     timeoutMs: ACP_START_ROUTE_MS,
+    notRunning: ACP_NOT_RUNNING
+  })
+  const hostAcpResume = createHostRoute({
+    call: (m) => orchCall(m),
+    timeoutMs: ACP_RESUME_ROUTE_MS,
     notRunning: ACP_NOT_RUNNING
   })
   const hostAcpSessions = createHostRoute({ call: (m) => orchCall(m), notRunning: ACP_NOT_RUNNING })
@@ -5200,7 +5206,7 @@ export function registerIpc(
       // After the ownership check, which holds for the Host's commands as for this process's own
       if (needsHostGitHub(orch.deps.getState(), cmd, args ?? {})) return hostGitHub(cmd, args ?? {})
       if (needsHostAgents(cmd, args ?? {})) return hostAgents(cmd, args ?? {})
-      if (needsHostAcpSessions(cmd, args ?? {})) return (cmd === 'sessions-create' ? hostAcpStart : hostAcpSessions)(cmd, args ?? {})
+      if (needsHostAcpSessions(cmd, args ?? {})) return (cmd === 'sessions-create' ? hostAcpStart : cmd === 'sessions-resume' ? hostAcpResume : hostAcpSessions)(cmd, args ?? {})
       // A person's dismissals are the Host's records: written there, then pushed here (Phase 3 Part 1b)
       if (hostWritesFinding(cmd)) return hostFindings(cmd, args ?? {})
       try {

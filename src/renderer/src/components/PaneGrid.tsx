@@ -40,7 +40,10 @@ import { SandboxWarningLine } from './SandboxWarningLine'
 import { ConversationPane } from './conversation/ConversationPane'
 import { RemoteTerminalView } from './RemoteTerminalView'
 import { RemoteConversationPane } from './conversation/RemoteConversationPane'
+import { AcpConversationPane } from './conversation/AcpConversationPane'
 import type { RemoteFacts, RemoteSessionRef } from '../lib/remoteSessions'
+import { acpTabTitle, localAcpCall, remoteAcpCall, type AcpSessionRow, type AcpTabRef } from '../lib/acpSessions'
+import { isAcpSessionId } from '../../../core/acpSessions/ids'
 import { RECORD_GLYPH, RECORD_GLYPH_COLOR } from './UnderstandingIcons'
 import {
   WorkbenchTabs,
@@ -115,8 +118,17 @@ export function PaneGrid({
   remoteSessions = [],
   remoteStatus = {},
   remoteReadOnly = () => false,
-  runtimeName = (id) => id
+  runtimeName = (id) => id,
+  acpSessions = [],
+  acpStatus = {},
+  onOpenAcp
 }: {
+  /** This computer's Host's ACP agent sessions open in tabs (S5 Task 11), each in the tab `sessionTab(ref.id)`. */
+  acpSessions?: AcpTabRef[]
+  /** An ACP session's status by id, from its facts; absent is unknown. */
+  acpStatus?: Record<string, RemoteFacts['status']>
+  /** A session restarted from an ACP session's record, to open: on this computer's Host (null) or a Runtime's. */
+  onOpenAcp?: (row: AcpSessionRow, runtimeId: string | null, cwd: string) => void
   /** Sessions on paired Runtimes (Phase 9b), each in the tab `sessionTab(ref.key)`. */
   remoteSessions?: RemoteSessionRef[]
   /** A remote session's status by key, from its Runtime's facts; absent is unknown. */
@@ -271,6 +283,7 @@ export function PaneGrid({
   // A session started from an agent profile names it in its tab's tooltip (Agent Profiles design §8)
   const profiles = useAgentProfilesNaming(sessions.flatMap((s) => (s.agentProfileId !== undefined ? [s.agentProfileId] : [])))
   const remoteOf = new Map(remoteSessions.map((r) => [r.key, r]))
+  const acpOf = new Map(acpSessions.map((a) => [a.id, a]))
   const fileTabOf = new Map(fileTabs.map((f) => [f.id, f]))
   // Record tab id → that tab's record. Same shape as fileTabOf
   const recordTabOf = new Map(recordTabs.map((r) => [r.id, r]))
@@ -423,10 +436,58 @@ export function PaneGrid({
             onMouseDown={() => pane && onFocusPane(pane.id)}
           >
             <div className="session-slot-view" style={{ display: 'flex' }}>
-              {r.kind === 'chat' ? (
+              {r.kind === 'chat' && isAcpSessionId(r.sessionId) ? (
+                // A Runtime's ACP agent session: the same pane and header as one of this computer's, on its route
+                visible && (
+                  <AcpConversationPane
+                    sessionId={r.sessionId}
+                    sessionKey={r.key}
+                    call={remoteAcpCall(r.runtimeId)}
+                    readOnly={readOnly}
+                    remote
+                    onOpen={(row) => onOpenAcp?.(row, r.runtimeId, row.cwd ?? r.cwd ?? '')}
+                  />
+                )
+              ) : r.kind === 'chat' ? (
                 visible && <RemoteConversationPane session={r} readOnly={readOnly} />
               ) : (
                 <RemoteTerminalView session={r} readOnly={readOnly} active={visible && pane != null && pane.id === activePaneId} />
+              )}
+            </div>
+          </div>
+        )
+      })}
+      {/* This computer's Host's ACP agent sessions (S5 Task 11): a chat's slot rule, mounted only while it shows. Its
+          commands go to the Host through main's router, checked against the session's own folder. */}
+      {acpSessions.map((a) => {
+        const pane = paneOfSession.get(a.id)
+        const visible = pane != null && pane.activeTabId === sessionTab(a.id)
+        const rect = pane ? rects.get(pane.id) : undefined
+        return (
+          <div
+            key={a.id}
+            className="terminal-slot"
+            style={
+              visible && rect
+                ? {
+                    display: 'flex',
+                    left: `${rect.x}%`,
+                    width: `${rect.w}%`,
+                    top: `calc(${rect.y}% + var(--pane-tabbar-h))`,
+                    height: `calc(${rect.h}% - var(--pane-tabbar-h))`
+                  }
+                : { display: 'none' }
+            }
+            onMouseDown={() => pane && onFocusPane(pane.id)}
+          >
+            <div className="session-slot-view" style={{ display: 'flex' }}>
+              {visible && (
+                <AcpConversationPane
+                  sessionId={a.id}
+                  call={localAcpCall(a.cwd)}
+                  agentName={a.agentName}
+                  onOpen={(row) => onOpenAcp?.(row, null, row.cwd ?? a.cwd)}
+                />
               )}
             </div>
           </div>
@@ -759,6 +820,22 @@ export function PaneGrid({
             const ref = parseTab(tabId)
             if (ref?.kind === 'session') {
               const s = sessionOf.get(ref.id)
+              const a = s ? undefined : acpOf.get(ref.id)
+              if (a)
+                return {
+                  tabId,
+                  kind: 'session',
+                  sessionId: a.id,
+                  title: acpTabTitle(a),
+                  color: REMOTE_TAB_COLOR,
+                  busy: acpStatus[a.id] === 'working',
+                  exited: !a.alive,
+                  profileTooltip: null,
+                  sandboxKind: undefined,
+                  rollTooltip: null,
+                  // The Host's session: its title is the Host's, not renamed from a tab
+                  remote: true
+                }
               const r = s ? undefined : remoteOf.get(ref.id)
               if (r)
                 return {
@@ -886,7 +963,11 @@ export function PaneGrid({
         const activeSessionRef = parseTab(l.activeTabId)
         const activeSession =
           activeSessionRef?.kind === 'session'
-            ? { kind: remoteOf.get(activeSessionRef.id)?.kind ?? sessionKindOf(sessionOf.get(activeSessionRef.id) ?? {}) }
+            ? {
+                kind: acpOf.has(activeSessionRef.id)
+                  ? ('chat' as const)
+                  : (remoteOf.get(activeSessionRef.id)?.kind ?? sessionKindOf(sessionOf.get(activeSessionRef.id) ?? {}))
+              }
             : null
         return (
           <div

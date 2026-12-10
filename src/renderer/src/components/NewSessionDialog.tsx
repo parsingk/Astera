@@ -36,6 +36,19 @@ import { ScheduleFields } from './ScheduleFields'
 import { StartingOverlay } from './WorktreeCreateStatus'
 import { X } from 'lucide-react'
 import { backdropProps } from '../lib/backdrop'
+import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
+import {
+  acpRefusalMessage,
+  acpRowsOf,
+  acpTabOf,
+  acpTabTitle,
+  createAgentSessionArgs,
+  lifecycleLabelKey,
+  localAcpCall,
+  reopenableOf,
+  type AcpSessionRow,
+  type AcpTabRef
+} from '../lib/acpSessions'
 
 const SOFT_LIMIT = 12
 const MAX_ROLL_ACCOUNTS = 3
@@ -52,7 +65,10 @@ export function NewSessionDialog({
   onCancel,
   defaultSessionKind,
   runtimes = [],
-  onRemote
+  onRemote,
+  agentSessions = false,
+  listPath = null,
+  onAgentSession
 }: {
   accounts: Account[]
   runningCount: number
@@ -88,6 +104,13 @@ export function NewSessionDialog({
    *  the session runs, this computer first. Picking a Runtime hands over to its own dialog (`onRemote`). */
   runtimes?: Array<{ runtimeId: string; name: string }>
   onRemote?: (runtimeId: string) => void
+  /** S5 Task 11: whether this computer's Host holds ACP agent sessions (it announced `acp-sessions`). Only then is the
+   *  Agent kind offered. */
+  agentSessions?: boolean
+  /** The folder the Host's agent sessions are listed through while none is picked here (the app's current project). */
+  listPath?: string | null
+  /** An agent session started or picked to open again, for its tab. */
+  onAgentSession?: (tab: AcpTabRef) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [cwd, setCwd] = useState<string | null>(initialCwd)
@@ -99,6 +122,12 @@ export function NewSessionDialog({
   // the toggle never sticks on a choice the person cannot actually start. Changing it here is this
   // session's business — it is not written back to the setting.
   const [kind, setKind] = useState<SessionKind>(defaultSessionKind)
+  // S5 Task 11: the third kind, an external agent's session on the Host. Kept beside `kind`, which stays a terminal or
+  // chat session's own (Settings' default, the schedule's wording): the Agent kind takes none of their fields.
+  const [agentKind, setAgentKind] = useState(false)
+  const agentOn = agentKind && agentSessions && onAgentSession !== undefined
+  // A start of an agent session in flight: it may take minutes (the agent's initialize), and the dialog stays open
+  const [agentStarting, setAgentStarting] = useState(false)
   const [rollMode, setRollMode] = useState(false) // auto-resume toggle for a single account
   const [rollPrompt, setRollPrompt] = useState('') // text to send on a rolling resume (empty means the default)
   const [slackNotify, setSlackNotify] = useState(false) // Slack progress notifications
@@ -477,7 +506,7 @@ export function NewSessionDialog({
     // While starting, an outside click does not close this — the worktree creation and spawn already
     // under way are not cancelled, so if only the modal disappears the user mistakes it for a cancel.
     // Cancelling a worktree creation is the overlay's own Cancel button.
-    <div className="modal-backdrop" {...backdropProps(() => !starting && onCancel())}>
+    <div className="modal-backdrop" {...backdropProps(() => !starting && !agentStarting && onCancel())}>
       <div className="modal new-session" onClick={(e) => e.stopPropagation()}>
         {starting && (
           <StartingOverlay
@@ -511,7 +540,7 @@ export function NewSessionDialog({
             which reads exactly like the binary complaining once installed. That made a genuinely
             missing CLI take the "does not run in this folder" branch below instead of this one,
             hiding the install prompt for the one case that most needs it (design D3). */}
-        {!primaryInstalled && (
+        {!agentOn && !primaryInstalled && (
           <p className="warn">
             {t(
               primaryProvider === 'codex'
@@ -535,23 +564,31 @@ export function NewSessionDialog({
           <div className="kind-segmented">
             <button
               type="button"
-              className={`segmented${kind === 'terminal' ? ' active' : ''}`}
+              className={`segmented${!agentOn && kind === 'terminal' ? ' active' : ''}`}
+              disabled={agentStarting}
               onClick={() => {
                 setKind('terminal')
+                setAgentKind(false)
               }}
             >
               {t('session.kind.terminal')}
             </button>
             <button
               type="button"
-              className={`segmented${kind === 'chat' ? ' active' : ''}`}
-              disabled={!chatEnabled}
+              className={`segmented${!agentOn && kind === 'chat' ? ' active' : ''}`}
+              disabled={!chatEnabled || agentStarting}
               onClick={() => {
                 setKind('chat')
+                setAgentKind(false)
               }}
             >
               {t('session.kind.chat')}
             </button>
+            {agentSessions && onAgentSession && (
+              <button type="button" className={`segmented${agentOn ? ' active' : ''}`} disabled={starting} onClick={() => setAgentKind(true)}>
+                {t('session.kind.agent')}
+              </button>
+            )}
           </div>
           {!chatEnabled && !chatChecking && (
             <span className="kind-note">{t('session.new.kindHostOld')}</span>
@@ -561,263 +598,423 @@ export function NewSessionDialog({
           <label>{t('session.field.projectFolder')}</label>
           <div className="row">
             <span className="path">{cwd ?? t('session.new.folderNotSelected')}</span>
-            <button onClick={() => void pick()}>{t('session.new.pickFolder')}</button>
+            <button onClick={() => void pick()} disabled={agentStarting}>
+              {t('session.new.pickFolder')}
+            </button>
           </div>
         </div>
-        {wtOption === 'unknown' && (
+        {agentOn && onAgentSession ? (
+          <AgentSessionFields cwd={cwd} listPath={listPath} onOpen={onAgentSession} onCancel={onCancel} onStarting={setAgentStarting} />
+        ) : (
           <>
-            <label className="row check-small">
-              <input type="checkbox" checked={false} disabled />
-              {t('session.new.useWorktree')}
-            </label>
-            <span className="modal-hint">
-              {t(repoUnknownHint(repoProbe?.kind === 'unknown' ? repoProbe.reason : 'error'))}
-            </span>
-          </>
-        )}
-        {wtOption === 'available' && (
-          <>
-            <label className="row check-small">
-              <input
-                type="checkbox"
-                checked={useWorktree}
-                onChange={(e) => setUseWorktree(e.target.checked)}
-              />
-              {t('session.new.useWorktree')}
-            </label>
-            {useWorktree && (
-              <div className="field">
-                <input
-                  type="text"
-                  value={wtName}
-                  maxLength={80}
-                  placeholder={t('session.new.worktreeNamePlaceholder')}
-                  onChange={(e) => setWtName(e.target.value)}
-                />
-                {/* The container is a div, not a label. Clicking inside a <label> makes the browser forward
-                    a second click to the control it labels — here the trigger button — so picking an item
-                    closed the menu and the forwarded click reopened it straight away. The trigger carries
-                    ariaLabel, so dropping the label element costs nothing. */}
-                {branches && branches.length > 0 && (
-                  <div className="worktree-base-row">
-                    <span>{t('session.new.worktreeBaseRef')}</span>
-                    <Select
-                      items={branchItems}
-                      value={wtBaseRef}
-                      onChange={setWtBaseRef}
-                      ariaLabel={t('session.new.worktreeBaseRef')}
+            {wtOption === 'unknown' && (
+              <>
+                <label className="row check-small">
+                  <input type="checkbox" checked={false} disabled />
+                  {t('session.new.useWorktree')}
+                </label>
+                <span className="modal-hint">
+                  {t(repoUnknownHint(repoProbe?.kind === 'unknown' ? repoProbe.reason : 'error'))}
+                </span>
+              </>
+            )}
+            {wtOption === 'available' && (
+              <>
+                <label className="row check-small">
+                  <input
+                    type="checkbox"
+                    checked={useWorktree}
+                    onChange={(e) => setUseWorktree(e.target.checked)}
+                  />
+                  {t('session.new.useWorktree')}
+                </label>
+                {useWorktree && (
+                  <div className="field">
+                    <input
+                      type="text"
+                      value={wtName}
+                      maxLength={80}
+                      placeholder={t('session.new.worktreeNamePlaceholder')}
+                      onChange={(e) => setWtName(e.target.value)}
                     />
+                    {/* The container is a div, not a label. Clicking inside a <label> makes the browser forward
+                        a second click to the control it labels — here the trigger button — so picking an item
+                        closed the menu and the forwarded click reopened it straight away. The trigger carries
+                        ariaLabel, so dropping the label element costs nothing. */}
+                    {branches && branches.length > 0 && (
+                      <div className="worktree-base-row">
+                        <span>{t('session.new.worktreeBaseRef')}</span>
+                        <Select
+                          items={branchItems}
+                          value={wtBaseRef}
+                          onChange={setWtBaseRef}
+                          ariaLabel={t('session.new.worktreeBaseRef')}
+                        />
+                      </div>
+                    )}
+                    {branchesUnavailable && (
+                      <span className="modal-hint">{t('session.new.worktreeBranchesUnavailable')}</span>
+                    )}
                   </div>
                 )}
-                {branchesUnavailable && (
-                  <span className="modal-hint">{t('session.new.worktreeBranchesUnavailable')}</span>
-                )}
-              </div>
+              </>
             )}
-          </>
-        )}
-        <AgentProfileField
-          profiles={profiles}
-          accounts={accounts}
-          value={profileId ?? ''}
-          hint={t('agentProfiles.pick.permission')}
-          onChange={(p, ids) => {
-            setProfileId(p?.id)
-            // The profile's accounts are the person's choice now: the folder's default account must not replace them
-            if (p) {
-              touched.current = true
-              setAccountIds(ids)
-            }
-          }}
-        />
-        <div className="field">
-          <label>{t('session.field.account')}</label>
-          {accountIds.map((id, slot) => (
-            <div className="account-slot" key={slot}>
-              <span className="slot-label">
-                {slot === 0
-                  ? t('session.new.accountSlotPrimary')
-                  : t('session.new.accountSlotRoll', { slot: slot + 1 })}
-              </span>
-              <AccountSelect
-                accounts={options(slot)}
-                value={id}
-                onChange={(v) => {
-                  if (slot === 0) touched.current = true
-                  // Changing the primary account's provider collapses the rolling slots — a mixed chain cannot be built
-                  const nextProvider = provider(accounts.find((a) => a.id === v))
-                  setAccountIds((prev) =>
-                    slot === 0 && nextProvider !== primaryProvider
-                      ? [v]
-                      : prev.map((p, i) => (i === slot ? v : p))
-                  )
-                }}
-              />
-              {slot > 0 && (
+            <AgentProfileField
+              profiles={profiles}
+              accounts={accounts}
+              value={profileId ?? ''}
+              hint={t('agentProfiles.pick.permission')}
+              onChange={(p, ids) => {
+                setProfileId(p?.id)
+                // The profile's accounts are the person's choice now: the folder's default account must not replace them
+                if (p) {
+                  touched.current = true
+                  setAccountIds(ids)
+                }
+              }}
+            />
+            <div className="field">
+              <label>{t('session.field.account')}</label>
+              {accountIds.map((id, slot) => (
+                <div className="account-slot" key={slot}>
+                  <span className="slot-label">
+                    {slot === 0
+                      ? t('session.new.accountSlotPrimary')
+                      : t('session.new.accountSlotRoll', { slot: slot + 1 })}
+                  </span>
+                  <AccountSelect
+                    accounts={options(slot)}
+                    value={id}
+                    onChange={(v) => {
+                      if (slot === 0) touched.current = true
+                      // Changing the primary account's provider collapses the rolling slots — a mixed chain cannot be built
+                      const nextProvider = provider(accounts.find((a) => a.id === v))
+                      setAccountIds((prev) =>
+                        slot === 0 && nextProvider !== primaryProvider
+                          ? [v]
+                          : prev.map((p, i) => (i === slot ? v : p))
+                      )
+                    }}
+                  />
+                  {slot > 0 && (
+                    <button
+                      className="slot-remove"
+                      aria-label={t('session.new.removeAccountSlot')}
+                      title={t('session.new.removeAccountSlot')}
+                      onClick={() => setAccountIds((prev) => prev.filter((_, i) => i !== slot))}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+              ))}
+              {canAdd && (
                 <button
-                  className="slot-remove"
-                  aria-label={t('session.new.removeAccountSlot')}
-                  title={t('session.new.removeAccountSlot')}
-                  onClick={() => setAccountIds((prev) => prev.filter((_, i) => i !== slot))}
+                  className="add-account"
+                  onClick={() =>
+                    setAccountIds((prev) => {
+                      const next = accounts.find(
+                        (a) => provider(a) === primaryProvider && !prev.includes(a.id)
+                      )
+                      return next ? [...prev, next.id] : prev
+                    })
+                  }
                 >
-                  <X size={12} />
+                  {t('session.new.addAccountSlot')}
                 </button>
               )}
             </div>
-          ))}
-          {canAdd && (
-            <button
-              className="add-account"
-              onClick={() =>
-                setAccountIds((prev) => {
-                  const next = accounts.find(
-                    (a) => provider(a) === primaryProvider && !prev.includes(a.id)
-                  )
-                  return next ? [...prev, next.id] : prev
-                })
-              }
-            >
-              {t('session.new.addAccountSlot')}
-            </button>
-          )}
-        </div>
-        {/* Rolling now applies to 대화 too (slice 4c) — its resume path copies the transcript into
-            the next account exactly as 터미널's does, so the same chain mechanism can hook into it.
-            Unguarded by kind, with the schedule and Slack rows kept in the same order after it
-            (spec §5.6). */}
-        <label className="row check-small">
-          <input
-            type="checkbox"
-            checked={rollChecked}
-            disabled={multi}
-            onChange={(e) => setRollMode(e.target.checked)}
-          />
-          {t('session.new.rollLabel')}
-          {multi && <span className="check-note">{t('session.new.multiAccountAuto')}</span>}
-        </label>
-        {rollChecked && (
-          <div className="field roll-prompt-field">
-            {/* Keep the placeholder in sync with the actual default claudeCoordinator.ts and codexCoordinator.ts send
-                (the rolling.continuePrompt key) — that key follows the app language too, so in both ko
-                and en, session.new.rollPromptPlaceholder and rolling.continuePrompt must hold the same value. */}
-            <input
-              type="text"
-              className="roll-prompt-input"
-              value={rollPrompt}
-              maxLength={500}
-              placeholder={t('session.new.rollPromptPlaceholder')}
-              onChange={(e) => setRollPrompt(e.target.value)}
-            />
-            <span className="roll-prompt-hint">{t('session.new.rollPromptHint')}</span>
-          </div>
-        )}
-        {/* The label follows the field below it: a 대화 gets a prompt sent as a new turn, a 터미널 gets a
-            command run in its shell. */}
-        <label className="row check-small">
-          <input type="checkbox" checked={schedOn} onChange={(e) => setSchedOn(e.target.checked)} />
-          {t(kind === 'chat' ? 'session.new.schedLabelChat' : 'session.new.schedLabel')}
-        </label>
-        {/* initial={schedule} restores the previous input when this is toggled off and back on —
-            ScheduleFields loses its internal state on unmount, so the parent holds the last value that
-            was valid (schedule) and feeds it back in. An intermediate input state with an empty command
-            is not restored, because onChange emits null for it so it never reaches schedule — not a
-            complete fix, but it covers the common case (toggling the checkbox). */}
-        {schedOn && <ScheduleFields initial={schedule} onChange={setSchedule} chat={kind === 'chat'} />}
-        {/* Slack notifications work for every provider — claude detects turn completion through the
-            statusLine hook, codex through rollout's task_complete */}
-        <label className="row check-small">
-          <input
-            type="checkbox"
-            checked={slackReady && slackNotify}
-            disabled={!slackReady}
-            onChange={(e) => setSlackNotify(e.target.checked)}
-          />
-          {t('session.new.slackNotify')}
-          {!slackReady && <span className="check-note">{t('session.new.slackNeedsWebhook')}</span>}
-        </label>
-        <label className="row check-small">
-          <input type="checkbox" checked={saveDefault} onChange={(e) => setSaveDefault(e.target.checked)} />
-          {t('session.new.saveDefaultAccount')}
-        </label>
-        {/* A picked profile decides the permission (its line sits under the picker) */}
-        {profileId === undefined && (
-          <label className="row check-small">
-            <input
-              type="checkbox"
-              checked={bypassPermissions}
-              onChange={(e) => setBypassPermissions(e.target.checked)}
-            />
-            {t('session.new.bypassPermissions')}
-          </label>
-        )}
-        {/* chat takeover P8: only meaningful for a chat session that is not already bypassing every
-            prompt — a bypassed one never holds a prompt for this policy to apply to. */}
-        {kind === 'chat' && chatHoldsPrompts(profile, appWideYolo, bypassPermissions) && (
-          <div className="field">
-            <label>{t('chat.unattended.heading')}</label>
-            <div className="kind-segmented">
-              <button
-                type="button"
-                className={`segmented${unattended === 'hold' ? ' active' : ''}`}
-                onClick={() => setUnattended('hold')}
-              >
-                {t('chat.unattended.hold')}
+            {/* Rolling now applies to 대화 too (slice 4c) — its resume path copies the transcript into
+                the next account exactly as 터미널's does, so the same chain mechanism can hook into it.
+                Unguarded by kind, with the schedule and Slack rows kept in the same order after it
+                (spec §5.6). */}
+            <label className="row check-small">
+              <input
+                type="checkbox"
+                checked={rollChecked}
+                disabled={multi}
+                onChange={(e) => setRollMode(e.target.checked)}
+              />
+              {t('session.new.rollLabel')}
+              {multi && <span className="check-note">{t('session.new.multiAccountAuto')}</span>}
+            </label>
+            {rollChecked && (
+              <div className="field roll-prompt-field">
+                {/* Keep the placeholder in sync with the actual default claudeCoordinator.ts and codexCoordinator.ts send
+                    (the rolling.continuePrompt key) — that key follows the app language too, so in both ko
+                    and en, session.new.rollPromptPlaceholder and rolling.continuePrompt must hold the same value. */}
+                <input
+                  type="text"
+                  className="roll-prompt-input"
+                  value={rollPrompt}
+                  maxLength={500}
+                  placeholder={t('session.new.rollPromptPlaceholder')}
+                  onChange={(e) => setRollPrompt(e.target.value)}
+                />
+                <span className="roll-prompt-hint">{t('session.new.rollPromptHint')}</span>
+              </div>
+            )}
+            {/* The label follows the field below it: a 대화 gets a prompt sent as a new turn, a 터미널 gets a
+                command run in its shell. */}
+            <label className="row check-small">
+              <input type="checkbox" checked={schedOn} onChange={(e) => setSchedOn(e.target.checked)} />
+              {t(kind === 'chat' ? 'session.new.schedLabelChat' : 'session.new.schedLabel')}
+            </label>
+            {/* initial={schedule} restores the previous input when this is toggled off and back on —
+                ScheduleFields loses its internal state on unmount, so the parent holds the last value that
+                was valid (schedule) and feeds it back in. An intermediate input state with an empty command
+                is not restored, because onChange emits null for it so it never reaches schedule — not a
+                complete fix, but it covers the common case (toggling the checkbox). */}
+            {schedOn && <ScheduleFields initial={schedule} onChange={setSchedule} chat={kind === 'chat'} />}
+            {/* Slack notifications work for every provider — claude detects turn completion through the
+                statusLine hook, codex through rollout's task_complete */}
+            <label className="row check-small">
+              <input
+                type="checkbox"
+                checked={slackReady && slackNotify}
+                disabled={!slackReady}
+                onChange={(e) => setSlackNotify(e.target.checked)}
+              />
+              {t('session.new.slackNotify')}
+              {!slackReady && <span className="check-note">{t('session.new.slackNeedsWebhook')}</span>}
+            </label>
+            <label className="row check-small">
+              <input type="checkbox" checked={saveDefault} onChange={(e) => setSaveDefault(e.target.checked)} />
+              {t('session.new.saveDefaultAccount')}
+            </label>
+            {/* A picked profile decides the permission (its line sits under the picker) */}
+            {profileId === undefined && (
+              <label className="row check-small">
+                <input
+                  type="checkbox"
+                  checked={bypassPermissions}
+                  onChange={(e) => setBypassPermissions(e.target.checked)}
+                />
+                {t('session.new.bypassPermissions')}
+              </label>
+            )}
+            {/* chat takeover P8: only meaningful for a chat session that is not already bypassing every
+                prompt — a bypassed one never holds a prompt for this policy to apply to. */}
+            {kind === 'chat' && chatHoldsPrompts(profile, appWideYolo, bypassPermissions) && (
+              <div className="field">
+                <label>{t('chat.unattended.heading')}</label>
+                <div className="kind-segmented">
+                  <button
+                    type="button"
+                    className={`segmented${unattended === 'hold' ? ' active' : ''}`}
+                    onClick={() => setUnattended('hold')}
+                  >
+                    {t('chat.unattended.hold')}
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented${unattended === 'deny-after-60s' ? ' active' : ''}`}
+                    onClick={() => setUnattended('deny-after-60s')}
+                  >
+                    {t('chat.unattended.deny60')}
+                  </button>
+                </div>
+              </div>
+            )}
+            {/* checkCli now runs in the chosen folder, not the app's own cwd, so a toolchain manager that
+                refuses this folder's manifest gets caught here instead of killing the session after Start
+                (design D3). Gated on primaryInstalled — the dedicated existence probe above — rather than
+                on whether the per-folder check said anything, so this and the "not found" warning above
+                are strictly mutually exclusive and neither can show for the wrong reason (fix round 2).
+                When the per-folder check died inside its own timeout with nothing to say (a hung shell
+                shim), there is no reason to quote — cliFailsHereUnknown reads sensibly without one instead
+                of interpolating "undefined" into the sentence. */}
+            {primaryInstalled && !primaryRunsHere && (
+              <p className="warn-text">
+                {cliError[primaryProvider] !== undefined
+                  ? t('session.new.cliFailsHere', {
+                      cli: CLI_LABEL[primaryProvider],
+                      reason: cliError[primaryProvider] as string
+                    })
+                  : t('session.new.cliFailsHereUnknown', { cli: CLI_LABEL[primaryProvider] })}
+              </p>
+            )}
+            <div className="row right">
+              <button onClick={onCancel} disabled={starting}>
+                {t('common.cancel')}
               </button>
-              <button
-                type="button"
-                className={`segmented${unattended === 'deny-after-60s' ? ' active' : ''}`}
-                onClick={() => setUnattended('deny-after-60s')}
-              >
-                {t('chat.unattended.deny60')}
+              <button className="primary" disabled={starting || blocked !== null} onClick={() => void start()}>
+                {t('session.new.start')}
               </button>
             </div>
-          </div>
-        )}
-        {/* checkCli now runs in the chosen folder, not the app's own cwd, so a toolchain manager that
-            refuses this folder's manifest gets caught here instead of killing the session after Start
-            (design D3). Gated on primaryInstalled — the dedicated existence probe above — rather than
-            on whether the per-folder check said anything, so this and the "not found" warning above
-            are strictly mutually exclusive and neither can show for the wrong reason (fix round 2).
-            When the per-folder check died inside its own timeout with nothing to say (a hung shell
-            shim), there is no reason to quote — cliFailsHereUnknown reads sensibly without one instead
-            of interpolating "undefined" into the sentence. */}
-        {primaryInstalled && !primaryRunsHere && (
-          <p className="warn-text">
-            {cliError[primaryProvider] !== undefined
-              ? t('session.new.cliFailsHere', {
-                  cli: CLI_LABEL[primaryProvider],
-                  reason: cliError[primaryProvider] as string
-                })
-              : t('session.new.cliFailsHereUnknown', { cli: CLI_LABEL[primaryProvider] })}
-          </p>
-        )}
-        <div className="row right">
-          <button onClick={onCancel} disabled={starting}>
-            {t('common.cancel')}
-          </button>
-          <button className="primary" disabled={starting || blocked !== null} onClick={() => void start()}>
-            {t('session.new.start')}
-          </button>
-        </div>
-        {/* 왜 못 누르는지 말한다. 다섯 조건 중 둘은 비동기로 늦게 풀려서, 다 골라 놓고도 버튼이 죽어
-            있다가 갑자기 살아나는 것처럼 보였다(설계 D4) */}
-        {blocked !== null && (
-          // 기다리면 풀리는 사유에만 스피너가 붙는다. 글씨만으로는 "내가 뭘 안 했나" 와 "앱이 일하는
-          // 중" 이 똑같이 읽히고, 회색 버튼 앞에서 사람이 찾는 답이 바로 그 둘 중 어느 쪽이냐다.
-          <p className="modal-hint start-blocked">
-            {isWaitingReason(blocked) && <span className="loading-spinner small" aria-hidden="true" />}
-            {t(BLOCKED_KEY[blocked])}
-          </p>
-        )}
-        {/* The per-folder CLI check does not hold Start, but on a slow share it can run for its full
-            10 s — say it is running rather than leave the warning above to appear out of nowhere. */}
-        {checkingCli && !starting && (
-          <p className="modal-hint start-blocked">
-            <span className="loading-spinner small" aria-hidden="true" />
-            {t('session.new.checkingCli')}
-          </p>
+            {/* 왜 못 누르는지 말한다. 다섯 조건 중 둘은 비동기로 늦게 풀려서, 다 골라 놓고도 버튼이 죽어
+                있다가 갑자기 살아나는 것처럼 보였다(설계 D4) */}
+            {blocked !== null && (
+              // 기다리면 풀리는 사유에만 스피너가 붙는다. 글씨만으로는 "내가 뭘 안 했나" 와 "앱이 일하는
+              // 중" 이 똑같이 읽히고, 회색 버튼 앞에서 사람이 찾는 답이 바로 그 둘 중 어느 쪽이냐다.
+              <p className="modal-hint start-blocked">
+                {isWaitingReason(blocked) && <span className="loading-spinner small" aria-hidden="true" />}
+                {t(BLOCKED_KEY[blocked])}
+              </p>
+            )}
+            {/* The per-folder CLI check does not hold Start, but on a slow share it can run for its full
+                10 s — say it is running rather than leave the warning above to appear out of nowhere. */}
+            {checkingCli && !starting && (
+              <p className="modal-hint start-blocked">
+                <span className="loading-spinner small" aria-hidden="true" />
+                {t('session.new.checkingCli')}
+              </p>
+            )}
+          </>
         )}
       </div>
     </div>
+  )
+}
+
+/** The New Session dialog's Agent kind (S5 Task 11): one of the external agents registered in Settings › Agents, started
+ *  on this computer's Host in the dialog's folder (`sessions-create --agent`), or one of the Host's agent sessions not
+ *  closed, opened again in a tab. Nothing a terminal or chat session takes (an account, a profile, a roll, a schedule)
+ *  is offered: an agent session has none of them. A refusal is the app's own words, from its code. */
+function AgentSessionFields({
+  cwd,
+  listPath,
+  onOpen,
+  onCancel,
+  onStarting
+}: {
+  cwd: string | null
+  listPath: string | null
+  onOpen: (tab: AcpTabRef) => void
+  onCancel: () => void
+  onStarting: (starting: boolean) => void
+}): React.JSX.Element {
+  const { t, tm } = useI18n()
+  const [agents, setAgents] = useState<ExternalReviewer[] | null>(null)
+  const [agentId, setAgentId] = useState('')
+  const [title, setTitle] = useState('')
+  const [prompt, setPrompt] = useState('')
+  const [starting, setStarting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [rows, setRows] = useState<AcpSessionRow[] | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    void window.api.settings
+      .getReviewerSettings()
+      .then((r) => {
+        if (cancelled) return
+        setAgents(r.reviewers)
+        setAgentId((held) => (r.reviewers.some((a) => a.id === held) ? held : (r.reviewers[0]?.id ?? '')))
+      })
+      .catch(() => !cancelled && setAgents([]))
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // The Host's agent sessions, through the folder main checks a call against: the one picked here, else the project.
+  // Asked again when the folder changes; the words of a refusal are this render's (through a ref, so a new `tm` does
+  // not ask again).
+  const route = cwd ?? listPath
+  const tmRef = useRef(tm)
+  tmRef.current = tm
+  useEffect(() => {
+    if (!route) return
+    let cancelled = false
+    void localAcpCall(route)('sessions-list', { acp: true }).then((r) => {
+      if (cancelled) return
+      if (r.status === 200) {
+        setRows(reopenableOf(acpRowsOf(r.body)))
+        setListError(null)
+      } else {
+        setRows(null)
+        setListError(tmRef.current(acpRefusalMessage(r)))
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [route])
+
+  const agentName = agents?.find((a) => a.id === agentId)?.name ?? null
+  const start = async (): Promise<void> => {
+    if (!cwd || !agentId || starting) return
+    setStarting(true)
+    onStarting(true)
+    setError(null)
+    try {
+      const r = await localAcpCall(cwd)('sessions-create', createAgentSessionArgs({ agentId, cwd, title, prompt }))
+      if (!mounted.current) return
+      const [row] = r.status === 200 ? acpRowsOf([r.body]) : []
+      if (row) return onOpen(acpTabOf(row, cwd))
+      setError(tm(acpRefusalMessage(r, { agent: agentName })))
+    } finally {
+      if (mounted.current) {
+        setStarting(false)
+        onStarting(false)
+      }
+    }
+  }
+
+  const blocked = !cwd ? t('session.new.blocked.noCwd') : null
+  return (
+    <>
+      <div className="field">
+        <label>{t('session.new.agent.pick')}</label>
+        {agents !== null && agents.length === 0 ? (
+          <span className="modal-hint">{t('session.new.agent.none')}</span>
+        ) : (
+          <Select
+            items={(agents ?? []).map((a) => ({ value: a.id, label: a.name }))}
+            value={agentId}
+            onChange={setAgentId}
+            ariaLabel={t('session.new.agent.pick')}
+          />
+        )}
+      </div>
+      <div className="field">
+        <label>{t('remote.sessions.sessionTitle')}</label>
+        <input type="text" value={title} maxLength={200} disabled={starting} onChange={(e) => setTitle(e.target.value)} />
+      </div>
+      <div className="field">
+        <label>{t('remote.sessions.prompt')}</label>
+        <textarea value={prompt} rows={3} disabled={starting} onChange={(e) => setPrompt(e.target.value)} />
+      </div>
+      {error !== null && <p className="warn">{error}</p>}
+      <div className="row right">
+        <button onClick={onCancel} disabled={starting}>
+          {t('common.cancel')}
+        </button>
+        <button className="primary" disabled={starting || blocked !== null || !agentId} onClick={() => void start()}>
+          {starting ? t('remote.sessions.starting') : t('session.new.start')}
+        </button>
+      </div>
+      {blocked !== null && <p className="modal-hint start-blocked">{blocked}</p>}
+      {/* The Host's agent sessions not closed, to open again: a tab closed does not end one */}
+      {rows !== null && rows.length > 0 && (
+        <div className="field">
+          <label>{t('session.new.agent.reopen')}</label>
+          <ul className="remote-session-list">
+            {rows.map((r) => (
+              <li key={r.id}>
+                <button type="button" disabled={starting} onClick={() => onOpen(acpTabOf(r, route ?? ''))}>
+                  <span className="remote-session-head">
+                    <span className="remote-session-name">{acpTabTitle({ id: r.id, title: r.title, agentName: r.agent?.name ?? null })}</span>
+                  </span>
+                  <span className="remote-session-meta">
+                    {[r.lifecycle ? t(lifecycleLabelKey(r.lifecycle)) : null, r.cwd, r.id].filter(Boolean).join(' · ')}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {listError !== null && <p className="modal-hint">{listError}</p>}
+    </>
   )
 }

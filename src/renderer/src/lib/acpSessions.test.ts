@@ -1,0 +1,342 @@
+// The app's side of the Host's ACP agent sessions (S5 Task 11): what each lifecycle lets the person do, the start's
+// arguments, the two routes a session's commands take (this computer's Host, a paired Runtime's), the tab a session
+// opens in, and the words the app gives a refusal from its code, never the Host's own sentence.
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { LIFECYCLE_EDGES, type AcpLifecycle } from '../../../core/acpSessions/lifecycle'
+import {
+  acpFactsProblem,
+  acpRefusalMessage,
+  acpRowsOf,
+  acpTabOf,
+  acpTabTitle,
+  actionsOf,
+  createAcpAnswer,
+  createAgentSessionArgs,
+  headerActionsOf,
+  lifecycleLabelKey,
+  localAcpCall,
+  remoteAcpCall,
+  reopenableOf,
+  watchAcpTabs,
+  type AcpCall,
+  type AcpTabRef
+} from './acpSessions'
+
+const LIFECYCLES = Object.keys(LIFECYCLE_EDGES) as AcpLifecycle[]
+
+// The brief's rule, written out per lifecycle: send only when ready; stop a turn while one runs or waits on a card;
+// resume natively from disconnected or unknown when the agent offered resume or load; restart from the record from
+// disconnected, unknown, failed or closed; end anything not already ending or ended.
+const EXPECTED: Record<AcpLifecycle, { send: boolean; cancel: boolean; native: boolean; checkpoint: boolean; close: boolean }> = {
+  created: { send: false, cancel: false, native: false, checkpoint: false, close: true },
+  starting: { send: false, cancel: false, native: false, checkpoint: false, close: true },
+  ready: { send: true, cancel: false, native: false, checkpoint: false, close: true },
+  running: { send: false, cancel: true, native: false, checkpoint: false, close: true },
+  awaitingApproval: { send: false, cancel: true, native: false, checkpoint: false, close: true },
+  canceling: { send: false, cancel: false, native: false, checkpoint: false, close: true },
+  disconnected: { send: false, cancel: false, native: true, checkpoint: true, close: true },
+  recovering: { send: false, cancel: false, native: false, checkpoint: false, close: true },
+  unknown: { send: false, cancel: false, native: true, checkpoint: true, close: true },
+  closing: { send: false, cancel: false, native: false, checkpoint: false, close: false },
+  closed: { send: false, cancel: false, native: false, checkpoint: true, close: false },
+  failed: { send: false, cancel: false, native: false, checkpoint: true, close: true }
+}
+
+describe('actionsOf', () => {
+  it('knows all twelve lifecycles', () => {
+    expect(LIFECYCLES).toHaveLength(12)
+    expect(Object.keys(EXPECTED).sort()).toEqual([...LIFECYCLES].sort())
+  })
+
+  it.each(LIFECYCLES)('actionsOf(%s) allows exactly what the lifecycle allows', (lifecycle) => {
+    const e = EXPECTED[lifecycle]
+    // Resume natively only when the agent offered session/resume or session/load at initialize
+    for (const [resume, load] of [[true, false], [false, true], [true, true], [false, false]] as const)
+      expect(actionsOf({ lifecycle, resume, load }), `${lifecycle} resume=${resume} load=${load}`).toEqual({
+        send: e.send,
+        cancel: e.cancel,
+        resume: e.native && (resume || load),
+        checkpoint: e.checkpoint,
+        close: e.close
+      })
+  })
+})
+
+describe('headerActionsOf', () => {
+  const facts = (lifecycle: AcpLifecycle, resume = true) => ({ lifecycle, resume, load: false })
+
+  // acp.session.checkpointBody says the agent cannot continue the same conversation: it is offered where that is true
+  it('offers Restart from record where the session cannot go on as itself, or its resume was refused', () => {
+    expect(headerActionsOf(facts('disconnected'), { readOnly: false, resumeFailed: false })).toMatchObject({ resume: true, checkpoint: false })
+    expect(headerActionsOf(facts('disconnected'), { readOnly: false, resumeFailed: true })).toMatchObject({ resume: true, checkpoint: true })
+    expect(headerActionsOf(facts('unknown', false), { readOnly: false, resumeFailed: false })).toMatchObject({ resume: false, checkpoint: true })
+    expect(headerActionsOf(facts('failed'), { readOnly: false, resumeFailed: false })).toMatchObject({ resume: false, checkpoint: true })
+    expect(headerActionsOf(facts('closed'), { readOnly: false, resumeFailed: false })).toMatchObject({ resume: false, checkpoint: true, close: false })
+  })
+
+  it('takes every change away from a read-only pairing', () => {
+    for (const lifecycle of LIFECYCLES)
+      expect(headerActionsOf(facts(lifecycle), { readOnly: true, resumeFailed: true }), lifecycle).toEqual({
+        send: false,
+        cancel: false,
+        resume: false,
+        checkpoint: false,
+        close: false
+      })
+  })
+})
+
+describe('lifecycleLabelKey', () => {
+  it('names each lifecycle under acp.lifecycle', () => {
+    for (const l of LIFECYCLES) expect(lifecycleLabelKey(l)).toBe(`acp.lifecycle.${l}`)
+  })
+})
+
+describe('createAgentSessionArgs', () => {
+  it('createAgentSessionArgs leaves out an empty title and prompt', () => {
+    expect(createAgentSessionArgs({ agentId: 'ext_0000abcd', cwd: 'D:/p', title: '  ', prompt: '' })).toEqual({ agent: 'ext_0000abcd', cwd: 'D:/p' })
+    expect(createAgentSessionArgs({ agentId: 'ext_0000abcd', cwd: 'D:/p', title: ' Fix it ', prompt: ' look at main.ts ' })).toEqual({
+      agent: 'ext_0000abcd',
+      cwd: 'D:/p',
+      title: 'Fix it',
+      prompt: 'look at main.ts'
+    })
+  })
+
+  // No account, profile or roll: an agent session runs on no account of Astera's, and the Host refuses each beside --agent
+  it('carries nothing a start with --agent refuses', () => {
+    const args = createAgentSessionArgs({ agentId: 'ext_0000abcd', cwd: 'D:/p', title: 't', prompt: 'p' })
+    for (const k of ['account', 'agentProfile', 'rollAccounts', 'kind']) expect(args).not.toHaveProperty(k)
+  })
+})
+
+describe('the two routes', () => {
+  const command = vi.fn(async (..._a: unknown[]) => ({ status: 200, body: { ok: true } }))
+  beforeEach(() => {
+    command.mockClear()
+    vi.stubGlobal('window', { api: { orch: { command } } })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('localAcpCall and remoteAcpCall send the same command and args to their route', async () => {
+    const sent: Array<[string, Record<string, unknown>]> = [
+      ['sessions-send', { id: 'acp_0123456789ab', text: 'hi' }],
+      ['sessions-cancel', { id: 'acp_0123456789ab' }],
+      ['sessions-resume', { id: 'acp_0123456789ab', checkpoint: true }],
+      ['sessions-stop', { id: 'acp_0123456789ab' }]
+    ]
+    for (const [cmd, args] of sent) {
+      expect(await localAcpCall('D:/p')(cmd, args)).toEqual({ status: 200, body: { ok: true } })
+      expect(command).toHaveBeenLastCalledWith('D:/p', cmd, args)
+      await remoteAcpCall('rt_1')(cmd, args)
+      expect(command).toHaveBeenLastCalledWith('', cmd, args, 'rt_1')
+    }
+  })
+
+  // main checks the folder a local call names (assertAllowedPath) before it routes anything to the Host, and throws for a
+  // folder it does not know: that is said in words of the app's own, not as a failed promise
+  it('answers a local call main refused for its folder with a code', async () => {
+    command.mockRejectedValueOnce(new Error("Error invoking remote method 'orch.command': Error: That path is not allowed"))
+    const r = await localAcpCall('D:/unknown')('sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/unknown' })
+    expect(r).toEqual({ status: 403, body: { code: 'FOLDER_UNKNOWN' } })
+    expect(acpRefusalMessage(r)).toEqual({ key: 'acp.session.folderUnknown' })
+    command.mockRejectedValueOnce(new Error('x'))
+    expect(await localAcpCall('D:/unknown2')('sessions-facts', { id: 'acp_00000000000c' })).toEqual({ status: 403, body: { code: 'FOLDER_UNKNOWN' } })
+  })
+
+  // The pane, its header and the tab watch each read the facts on their own clock: one read serves them
+  it('shares one facts read between the readers of a session', async () => {
+    const local = localAcpCall('D:/q')
+    await Promise.all([local('sessions-facts', { id: 'acp_00000000000a' }), local('sessions-facts', { id: 'acp_00000000000a' })])
+    expect(command.mock.calls.filter((c) => c[1] === 'sessions-facts')).toEqual([['D:/q', 'sessions-facts', { id: 'acp_00000000000a' }]])
+    command.mockClear()
+    const remote = remoteAcpCall('rt_2')
+    await Promise.all([remote('sessions-facts', { id: 'acp_00000000000b' }), remote('sessions-facts', { id: 'acp_00000000000b' })])
+    expect(command.mock.calls).toEqual([['', 'sessions-facts', { id: 'acp_00000000000b' }, 'rt_2']])
+  })
+})
+
+const row = (over: Record<string, unknown> = {}) => ({
+  id: 'acp_0123456789ab',
+  kind: 'chat',
+  title: null,
+  accountId: null,
+  cwd: 'D:/p',
+  alive: true,
+  state: 'unknown',
+  agent: { id: 'gemini-cli', instanceId: 'ext_0000abcd', name: 'Gemini CLI', adapter: 'acp' },
+  lifecycle: 'ready',
+  ...over
+})
+
+describe('the rows and tabs of ACP sessions', () => {
+  it('reads only ACP rows out of a list, and drops what is not one', () => {
+    expect(acpRowsOf([row(), row({ id: 'sess_1' }), { nope: 1 }, null, row({ id: 'acp_00000000000c', lifecycle: 'closed' })]).map((r) => r.id)).toEqual([
+      'acp_0123456789ab',
+      'acp_00000000000c'
+    ])
+    expect(acpRowsOf({ error: 'x' })).toEqual([])
+  })
+
+  it('offers to reopen every session that is not closed', () => {
+    const rows = acpRowsOf([row(), row({ id: 'acp_00000000000c', lifecycle: 'closed' }), row({ id: 'acp_00000000000d', lifecycle: 'failed' })])
+    expect(reopenableOf(rows).map((r) => r.id)).toEqual(['acp_0123456789ab', 'acp_00000000000d'])
+  })
+
+  // A person's shell create has no startedBy (Task 9): nothing here reads it
+  it('makes a tab from a row, in the row’s folder, else the one it was asked in', () => {
+    const [r] = acpRowsOf([row()])
+    expect(acpTabOf(r, 'D:/other')).toEqual({ id: 'acp_0123456789ab', cwd: 'D:/p', title: null, agentName: 'Gemini CLI', alive: true, lifecycle: 'ready' })
+    const [noCwd] = acpRowsOf([row({ cwd: null, title: 'Fix', agent: undefined, lifecycle: undefined })])
+    expect(acpTabOf(noCwd, 'D:/other')).toEqual({ id: 'acp_0123456789ab', cwd: 'D:/other', title: 'Fix', agentName: null, alive: true, lifecycle: null })
+  })
+
+  it('names a tab by its title and agent', () => {
+    const base: AcpTabRef = { id: 'acp_0123456789ab', cwd: 'D:/p', title: null, agentName: 'Gemini CLI', alive: true, lifecycle: 'ready' }
+    expect(acpTabTitle(base)).toBe('Gemini CLI')
+    expect(acpTabTitle({ ...base, title: 'Fix' })).toBe('Fix · Gemini CLI')
+    expect(acpTabTitle({ ...base, agentName: null })).toBe('acp_0123456789ab')
+    expect(acpTabTitle({ ...base, agentName: null, title: 'Fix' })).toBe('Fix')
+  })
+})
+
+// A facts read that failed is no change refused: the header says what it can of why, and that the read goes on
+describe('acpFactsProblem', () => {
+  it('names a Host down, a folder main does not know and a session gone, and else says the read goes on', () => {
+    expect(acpFactsProblem({ status: 409, body: { code: 'HOST_NOT_RUNNING', error: 'x' } }, false)).toEqual({ key: 'acp.session.hostDown' })
+    expect(acpFactsProblem({ status: 403, body: { code: 'FOLDER_UNKNOWN' } }, false)).toEqual({ key: 'acp.session.folderUnknown' })
+    expect(acpFactsProblem({ status: 404, body: { error: 'no session acp_x on this Runtime' } }, false)).toEqual({ key: 'acp.session.notFound' })
+    expect(acpFactsProblem({ status: 504, body: { code: 'TIMEOUT' } }, false)).toEqual({ key: 'acp.session.unreadable' })
+    expect(acpFactsProblem({ status: 502, body: { code: 'HOST_LOST' } }, false)).toEqual({ key: 'acp.session.unreadable' })
+    // A Runtime's session: the link is what is down, and the session keeps running there
+    expect(acpFactsProblem({ status: 502, body: { error: 'runtime unreachable' } }, true)).toEqual({ key: 'remote.session.reconnecting' })
+    expect(acpFactsProblem({ status: 404, body: { error: 'x' } }, true)).toEqual({ key: 'acp.session.notFound' })
+  })
+})
+
+describe('acpRefusalMessage', () => {
+  // Task 8/9: a refusal's `error` and a card's `detail` are the CLI's English; the app words the code and the reason
+  it('words every code itself and never shows the Host’s sentence', () => {
+    const cases: Array<[{ status: number; body: unknown }, unknown]> = [
+      [{ status: 409, body: { code: 'HOST_NOT_RUNNING', error: 'The Astera Host is not running…' } }, { key: 'acp.session.hostDown' }],
+      [{ status: 504, body: { code: 'TIMEOUT', error: 'x; it may still have done it' } }, { key: 'acp.session.hostLost' }],
+      [{ status: 502, body: { code: 'HOST_LOST', error: 'The connection went' } }, { key: 'acp.session.hostLost' }],
+      [{ status: 409, body: { code: 'CANCELED', error: 'the Host is shutting down' } }, { key: 'acp.session.hostLost' }],
+      [
+        { status: 409, body: { code: 'BINDING_MISMATCH', field: 'args', error: 'registration changed' } },
+        { key: 'acp.session.bindingMismatch', params: { agent: 'Gemini CLI', field: 'args' } }
+      ],
+      [{ status: 409, body: { code: 'UNSUPPORTED_CAPABILITY', error: 'cannot resume' } }, { key: 'acp.session.cannotResume', params: { agent: 'Gemini CLI' } }],
+      [{ status: 409, body: { code: 'ENFORCE_UNAVAILABLE', error: 'ENFORCE_UNAVAILABLE: acp-agent' } }, { key: 'session.spawn.enforce.acpAgent' }],
+      [{ status: 409, body: { code: 'SANDBOX_UNAVAILABLE', error: 'SANDBOX_UNAVAILABLE: acp-agent' } }, { key: 'session.spawn.sandbox.acpAgent' }],
+      [
+        { status: 424, body: { code: 'AUTH_REQUIRED', agent: 'Gemini CLI', error: 'Gemini CLI needs you to sign in. Run…' } },
+        { key: 'session.spawn.signIn', params: { agent: 'Gemini CLI' } }
+      ],
+      [
+        { status: 424, body: { code: 'PROVIDER_CRASH', agent: 'OpenCode', error: 'the agent exited' } },
+        { key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'PROVIDER_CRASH' } }
+      ],
+      // A card's answer refused: its reason, not the gate's sentence
+      [{ status: 409, body: { error: 'card perm_1 on session acp_x was not answered', reason: 'not-open' } }, { key: 'acp.session.answerClosed' }],
+      // BUSY carries no code: the state the app already shows names it
+      [
+        { status: 409, body: { error: 'session acp_x is running: a prompt is sent only when it is ready' } },
+        { key: 'acp.session.busy', params: { state: { key: 'acp.lifecycle.running' } } }
+      ],
+      [{ status: 404, body: { error: 'no session acp_x on this Runtime' } }, { key: 'acp.session.notFound' }],
+      [{ status: 500, body: { error: 'boom' } }, { key: 'acp.session.failed', params: { status: 500 } }]
+    ]
+    for (const [reply, expected] of cases)
+      expect(acpRefusalMessage(reply, { agent: 'Gemini CLI', lifecycle: 'running' }), JSON.stringify(reply.body)).toEqual(expected)
+  })
+
+  it('says a busy session’s state only when it is known', () => {
+    expect(acpRefusalMessage({ status: 409, body: { error: 'session acp_x is running: a prompt is sent only when it is ready' } })).toEqual({
+      key: 'acp.session.failed',
+      params: { status: 409 }
+    })
+  })
+
+  it('never carries a word of the Host’s text into what it says', () => {
+    const secret = 'SENTENCE-FROM-THE-HOST'
+    for (const body of [{ error: secret }, { error: secret, detail: secret, reason: 'not-open' }, { error: secret, code: 'BUSY' }])
+      for (const status of [400, 403, 404, 409, 424, 500, 503])
+        expect(JSON.stringify(acpRefusalMessage({ status, body }, { agent: 'A', lifecycle: 'ready' }))).not.toContain(secret)
+  })
+})
+
+describe('createAcpAnswer', () => {
+  it('sends a card’s answer to sessions-answer and throws the app’s words when it is refused', async () => {
+    const calls: Array<[string, Record<string, unknown>]> = []
+    let reply = { status: 200, body: { answered: true } as unknown }
+    const call: AcpCall = async (cmd, args) => {
+      calls.push([cmd, args])
+      return reply
+    }
+    const answer = createAcpAnswer(call, 'acp_0123456789ab', (m) => `worded:${m.key}`)
+    await answer('perm_1', { kind: 'approval', decision: 'accept' })
+    expect(calls).toEqual([['sessions-answer', { id: 'acp_0123456789ab', request: 'perm_1', answer: { kind: 'approval', decision: 'accept' } }]])
+    reply = { status: 409, body: { error: 'the CLI allows perm_1 once only', reason: 'not-open', detail: 'the CLI allows perm_1 once only' } }
+    await expect(answer('perm_1', { kind: 'approval', decision: 'accept' })).rejects.toThrow('worded:acp.session.answerClosed')
+    // A card already gone (answered elsewhere, its turn ended) is a 409 with no reason: the same words
+    reply = { status: 409, body: { error: 'no open card perm_1 on session acp_0123456789ab' } }
+    await expect(answer('perm_1', { kind: 'approval', decision: 'decline' })).rejects.toThrow('worded:acp.session.answerClosed')
+    // The Host gone is said as such
+    reply = { status: 409, body: { code: 'HOST_NOT_RUNNING', error: 'The Astera Host is not running' } }
+    await expect(answer('perm_1', { kind: 'approval', decision: 'decline' })).rejects.toThrow('worded:acp.session.hostDown')
+  })
+})
+
+describe('watchAcpTabs', () => {
+  const tab = (over: Partial<AcpTabRef> = {}): AcpTabRef => ({ id: 'acp_0123456789ab', cwd: 'D:/p', title: null, agentName: 'Gemini CLI', alive: true, lifecycle: 'ready', ...over })
+  const facts = (status: string, requests: Array<{ id: string }> = []) => ({ id: 'acp_0123456789ab', alive: true, status, prompt: null, usage: null, model: null, requests })
+
+  it('updates a tab its row changed, keeps each tab’s status and notifies once when a session begins waiting', async () => {
+    let list: unknown[] = [row({ lifecycle: 'running' })]
+    let f: unknown = facts('working')
+    const asked: Array<[string, string]> = []
+    const callOf = (cwd: string): AcpCall => async (cmd) => {
+      asked.push([cwd, cmd])
+      return cmd === 'sessions-list' ? { status: 200, body: list } : { status: 200, body: f }
+    }
+    const updates: AcpTabRef[] = []
+    const status: Array<[string, string]> = []
+    const waiting: string[] = []
+    const last = new Map()
+    const look = (tabs: AcpTabRef[]) =>
+      watchAcpTabs({
+        tabs,
+        last,
+        callOf,
+        stopped: () => false,
+        onUpdate: (t) => updates.push(t),
+        onStatus: (id, s) => status.push([id, s]),
+        onWaiting: (t) => waiting.push(t.id)
+      })
+    await look([tab()])
+    expect(updates).toEqual([tab({ lifecycle: 'running' })])
+    expect(status).toEqual([['acp_0123456789ab', 'working']])
+    expect(asked).toEqual([
+      ['D:/p', 'sessions-list'],
+      ['D:/p', 'sessions-facts']
+    ])
+    // A card opens: notified once, not again while the same card waits
+    f = facts('waiting', [{ id: 'perm_1' }])
+    list = [row({ lifecycle: 'awaitingApproval', state: 'waiting' })]
+    await look([tab({ lifecycle: 'running' })])
+    await look([tab({ lifecycle: 'awaitingApproval' })])
+    expect(waiting).toEqual(['acp_0123456789ab'])
+    // A read that fails leaves the tab's status unknown, never its last one as current
+    f = null
+    const failing = (cwd: string): AcpCall => async (cmd) => (cmd === 'sessions-list' ? callOf(cwd)(cmd, {}) : { status: 409, body: { code: 'HOST_NOT_RUNNING' } })
+    await watchAcpTabs({ tabs: [tab()], last, callOf: failing, stopped: () => false, onUpdate: () => {}, onStatus: (id, s) => status.push([id, s]), onWaiting: () => {} })
+    expect(status.at(-1)).toEqual(['acp_0123456789ab', 'unknown'])
+  })
+
+  it('asks nothing for no tab', async () => {
+    const callOf = vi.fn()
+    await watchAcpTabs({ tabs: [], last: new Map(), callOf, stopped: () => false, onUpdate: () => {}, onStatus: () => {}, onWaiting: () => {} })
+    expect(callOf).not.toHaveBeenCalled()
+  })
+})
