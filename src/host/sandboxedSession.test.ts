@@ -35,4 +35,23 @@ describe('sessionSandboxedIn', () => {
     expect(held('chat_open')).toBe(true)
     expect(held('ses_gone')).toBe(false)
   })
+
+  // S5b Task 7: an agent terminal session's own CLI (ASTERA_SESSION is its `agt_` id) is a session this Host holds, never
+  // in a sandbox (a sandboxed caller starts none), so it is not refused what a Claude terminal's CLI may do
+  it("an agent terminal's live pty holds its session, which is not sandboxed; once it ended it is not held", () => {
+    let exit: (e: { exitCode: number }) => void = () => {}
+    const ptys = new PtyRegistry({ spawn: () => ({ ...fakePty(), onExit: (cb) => void (exit = cb) }), log: () => {} })
+    const procs = new ProcRegistry({ spawn: () => fakeProc(), log: () => {} })
+    ptys.open({
+      id: 'p1',
+      file: 'agy',
+      args: [],
+      opts: { cwd: 'D:/p', cols: 120, rows: 30, env: {} },
+      meta: { kind: 'agent', id: 'agt_0123456789ab', restore: { agentId: 'ext_0000a9a9', cwd: 'D:/p', title: null } }
+    })
+    expect(sessionHeldIn({ ptys, procs }, 'agt_0123456789ab')).toBe(true)
+    expect(sessionSandboxedIn({ ptys, procs }, 'agt_0123456789ab')).toBe(false)
+    exit({ exitCode: 0 })
+    expect(sessionHeldIn({ ptys, procs }, 'agt_0123456789ab')).toBe(false)
+  })
 })

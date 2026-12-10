@@ -1,0 +1,262 @@
+// An agent terminal session through the Host's own command entry (S5b Task 7): `sessions create --agent <ext> --kind
+// terminal` starts it on the Host's agent terminal manager, and `sessions list`, `read` and `send` reach it through the
+// same Host paths a Claude terminal takes (registrySessions over the pty registry: its pty is found by its `agent` note).
+// A send from an agent is held to the terminal rule (S5b ruling R9): it does not answer a session waiting on a question.
+// The manager is the real one over the real pty registry; only the pty itself is a fake that echoes what it is typed.
+// No test runs agy or opencode: the version check and the command lookup are stubbed.
+import { describe, it, expect, afterEach } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createHostOrch } from './orch'
+import { PtyRegistry, type RegistryPty } from './registry'
+import { ProcRegistry, type RegistryProc } from './procRegistry'
+import { registrySessions } from './sessions'
+import { createAgentTerminals } from './agentTerminals'
+import { sessionHeldIn, sessionSandboxedIn } from './sandboxedSession'
+import { emptyState } from '../core/orchestration/state'
+import type { HostSession } from '../core/orchestration/command'
+import type { OrchCaller } from '../core/host/orchProtocol'
+import type { ExternalReviewer } from '../core/settings/externalReviewers'
+
+const NOW = '2026-12-11T00:00:00.000Z'
+const AGY: ExternalReviewer = { id: 'ext_0000a9a9', name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+const OPENCODE: ExternalReviewer = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
+const COPILOT: ExternalReviewer = { id: 'ext_0000c0b1', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], preset: 'copilot' }
+
+/** An OSC 7501 record as agy prints it with AGY_CLI_OSC7501=on. */
+const osc = (body: string): string => `\x1b]7501;${body}\x07`
+
+type FakePty = RegistryPty & { sent: string[]; emit(d: string): void; end(): void; onEnter: (() => void) | null }
+
+/** A pty that records what it is typed and draws it back, as a TUI draws what is typed into its input; Enter runs
+ *  `onEnter`, the agent's turn. */
+function fakePty(): FakePty {
+  let data: (d: string) => void = () => {}
+  let exit: (e: { exitCode: number }) => void = () => {}
+  const p: FakePty = {
+    pid: 4242,
+    sent: [],
+    onEnter: null,
+    onData: (cb) => {
+      data = cb
+    },
+    onExit: (cb) => {
+      exit = cb
+    },
+    write(d) {
+      p.sent.push(d)
+      if (d === '\r') p.onEnter?.()
+      else setTimeout(() => data(d), 5)
+    },
+    resize() {},
+    kill() {
+      exit({ exitCode: 0 })
+    },
+    pause() {},
+    resume() {},
+    emit: (d) => data(d),
+    end: () => exit({ exitCode: 0 })
+  }
+  return p
+}
+const fakeProc = (): RegistryProc => ({ pid: 2, onData: () => {}, onExit: () => {}, write: () => {}, kill: () => {} }) as unknown as RegistryProc
+
+const roots: string[] = []
+const made: FakePty[] = []
+afterEach(() => {
+  for (const p of made.splice(0)) p.end()
+  for (const r of roots.splice(0)) fs.rmSync(r, { recursive: true, force: true })
+})
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+async function until(check: () => boolean | Promise<boolean>, ms = 5_000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error('timed out')
+    await sleep(10)
+  }
+}
+
+/** The Host as index.ts builds it for these commands: the registry, the manager over it, the sessions joining its rows,
+ *  and whether a caller's session is held and sandboxed, read off the same registry. */
+function rig() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-agt-commands-'))
+  roots.push(root)
+  const profileDir = path.join(root, 'profile')
+  const cwd = path.join(root, 'work')
+  fs.mkdirSync(profileDir, { recursive: true })
+  fs.mkdirSync(cwd, { recursive: true })
+  fs.writeFileSync(path.join(profileDir, 'orchestration.json'), JSON.stringify(emptyState()), 'utf8')
+  const ptys = new PtyRegistry({
+    spawn: () => {
+      const p = fakePty()
+      made.push(p)
+      return p
+    },
+    log: () => {},
+    bootId: 'b'
+  })
+  const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
+  const agentTerminals = createAgentTerminals({
+    profileDir,
+    platform: process.platform,
+    ptys,
+    agents: async () => [AGY, OPENCODE, COPILOT],
+    bypass: async () => true,
+    policyMode: async () => 'compatibility',
+    env: () => ({ PATH: '/usr/bin' }),
+    nodePath: () => 'node',
+    orchEnv: () => undefined,
+    mintGateway: () => ({}),
+    checkVersion: async () => null,
+    resolveCommand: async (r) => ({ ok: true, file: r.command, args: r.args }),
+    // agy's state here is its OSC 7501 output; nothing reads a status file
+    statusPollMs: 60_000,
+    watch: () => ({ close: () => {}, on: () => undefined }),
+    log: () => {}
+  })
+  const sessions = registrySessions({ ptys, procs, hookEventsDir: path.join(profileDir, 'hook-events'), accounts: async () => [], agentTerminals })
+  const orch = createHostOrch({
+    profileDir,
+    version: '9.9.9',
+    now: () => NOW,
+    hostStartedAt: () => NOW,
+    runningSessions: () => 0,
+    aliveSessionIds: () => new Set(),
+    act: async () => ({}),
+    hasApp: () => false,
+    onState: () => {},
+    log: () => {},
+    sessions,
+    agentTerminals,
+    sessionSandboxed: (id) => sessionSandboxedIn({ ptys, procs }, id),
+    sessionHeld: (id) => sessionHeldIn({ ptys, procs }, id)
+  })
+  const cli = { role: 'cli', toOthers: () => {} } as unknown as OrchCaller
+  /** A call from a person's own shell (no session), or from inside the session `sessionId`. */
+  const call = (cmd: string, args: Record<string, unknown>, sessionId = '') => orch.call({ cmd, args, sessionId, from: cli })
+  return { profileDir, cwd, ptys, agentTerminals, call }
+}
+
+const error = (r: { body: unknown }): string => (r.body as { error: string }).error
+
+describe('sessions create --agent --kind terminal (S5b Task 7)', () => {
+  it('sessions create --agent <agy ext> --kind terminal returns a terminal row', async () => {
+    const h = rig()
+    const r = await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, title: 'agy here' })
+    expect(r.status).toBe(200)
+    const row = r.body as HostSession
+    expect(row).toMatchObject({
+      kind: 'terminal',
+      title: 'agy here',
+      accountId: null,
+      cwd: h.cwd,
+      alive: true,
+      agent: { id: 'google-antigravity', instanceId: AGY.id, name: 'Google Antigravity', adapter: 'pty' },
+      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'none' }
+    })
+    expect(row.id).toMatch(/^agt_[0-9a-f]{12}$/)
+    // Its pty is the Host's, under its `agent` note, and found by its session id
+    expect(h.ptys.metaOf(row.ptyId!)).toMatchObject({ kind: 'agent', id: row.id })
+    expect(h.ptys.sessionPty(row.id)).toBe(row.ptyId)
+    // A person's shell started it: no creator is recorded
+    expect(h.agentTerminals.record(row.id)?.createdBy).toBeUndefined()
+  })
+
+  it('--kind terminal for a copilot registration is refused 2 naming the presets that open in a terminal', async () => {
+    const h = rig()
+    const r = await h.call('sessions-create', { agent: COPILOT.id, kind: 'terminal', cwd: h.cwd })
+    expect(r.status).toBe(400)
+    expect(r.body).toMatchObject({ code: 'UNSUPPORTED_AGENT' })
+    expect(error(r)).toContain('Copilot CLI')
+    expect(error(r)).toContain('Google Antigravity')
+    expect(error(r)).toContain('OpenCode')
+    expect(made).toEqual([])
+    expect(h.agentTerminals.list()).toEqual([])
+    // A terminal agent session starts without a prompt in this version
+    const prompted = await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, prompt: 'hello' })
+    expect(prompted.status).toBe(400)
+    expect(made).toEqual([])
+  })
+})
+
+describe('sessions list, read and send of an agent terminal session (S5b Task 7)', () => {
+  it('sessions list shows the row; sessions read gives its screen; sessions send types and presses Enter', async () => {
+    const h = rig()
+    const row = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd })).body as HostSession
+    const pty = made[0]
+    const listed = await h.call('sessions-list', {})
+    expect((listed.body as HostSession[]).map((x) => x.id)).toEqual([row.id])
+    // `--acp` lists the agent sessions started with --agent: this one is
+    expect(((await h.call('sessions-list', { acp: true })).body as HostSession[]).map((x) => x.id)).toEqual([row.id])
+    pty.emit('Antigravity CLI\r\n>')
+    const read = await h.call('sessions-read', { id: row.id })
+    expect(read.status).toBe(200)
+    expect(read.body).toMatchObject({ id: row.id, kind: 'terminal', alive: true, cols: 120, rows: 30, screen: ['Antigravity CLI', '>'] })
+    const sent = await h.call('sessions-send', { id: row.id, text: 'explain the build' })
+    expect(sent).toEqual({ status: 200, body: { id: row.id, sent: true, enter: true } })
+    expect(pty.sent).toEqual(['explain the build', '\r'])
+    await until(async () => ((await h.call('sessions-read', { id: row.id })).body as { screen: string[] }).screen.join('').includes('explain the build'))
+  })
+
+  it("an agent caller's send to a session blocked on a question is refused", async () => {
+    const h = rig()
+    const row = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd })).body as HostSession
+    const pty = made[0]
+    // agy's sign-in or first-run screen: a question to the person
+    pty.emit(osc('state=blocked:kind=auth'))
+    expect(h.agentTerminals.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    const r = await h.call('sessions-send', { id: row.id, text: 'yes' }, 'ses-agent')
+    expect(r.status).toBe(409)
+    expect(error(r)).toContain(`${row.id} is waiting on a question`)
+    expect(pty.sent).toEqual([])
+    // An agent may type into it once it is no longer waiting on the person, as into a Claude terminal
+    pty.emit(osc('state=idle'))
+    expect((await h.call('sessions-send', { id: row.id, text: 'go on' }, 'ses-agent')).status).toBe(200)
+    expect(pty.sent).toEqual(['go on', '\r'])
+    // The person answers it from their own shell
+    pty.emit(osc('state=blocked:kind=permission'))
+    expect((await h.call('sessions-send', { id: row.id, text: 'y', noEnter: true })).status).toBe(200)
+    expect(pty.sent.at(-1)).toBe('y')
+  })
+
+  it('sessions send --wait ends when the agent reports its turn done', async () => {
+    const h = rig()
+    const row = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd })).body as HostSession
+    const pty = made[0]
+    // The turn before ended long ago
+    pty.emit(osc('state=idle'))
+    pty.onEnter = () => {
+      pty.emit(osc('state=working'))
+      setTimeout(() => pty.emit(osc('state=idle')), 30)
+    }
+    const r = await h.call('sessions-send', { id: row.id, text: 'run the tests', wait: true, timeoutMs: 10_000 })
+    expect(r).toEqual({ status: 200, body: { id: row.id, sent: true, enter: true, turn: { state: 'ended' } } })
+  })
+
+  it("an agent terminal's own CLI is not read as sandboxed, and once it has ended it is not held", async () => {
+    const h = rig()
+    const row = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd })).body as HostSession
+    expect(await h.call('caller-sandboxed', {}, row.id)).toEqual({ status: 200, body: { sandboxed: false } })
+    // What it starts is not started in a sandbox either: its own CLI starts a terminal agent session
+    const own = await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd }, row.id)
+    expect(own.status).toBe(200)
+    expect(h.agentTerminals.record((own.body as HostSession).id)).toMatchObject({ createdBy: row.id, startedBy: 'agent' })
+    made[0].end()
+    expect(await h.call('caller-sandboxed', {}, row.id)).toEqual({ status: 200, body: { sandboxed: true } })
+    expect(await h.call('caller-sandboxed', {}, 'agt_0000000000ff')).toEqual({ status: 200, body: { sandboxed: true } })
+  })
+})
+
+// The rig above never runs index.ts, so its wiring is guarded by its text (the rolling.integration.test.ts pattern)
+describe('index.ts hands the command layer its agent terminals', () => {
+  it('passes the manager to the orch it builds', () => {
+    const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8')
+    const at = src.indexOf('const orch = createHostOrch({')
+    expect(at).toBeGreaterThan(-1)
+    const call = src.slice(at, src.indexOf('\n  })\n', at))
+    expect(call).toMatch(/\n {4}agentTerminals,\n/)
+  })
+})

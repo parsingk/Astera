@@ -24,7 +24,8 @@ export function sessionSandboxedIn(
 
 /** True when a live pty or a live chat proc of this Host is the session (remote governance design §7.4): `caller-sandboxed`
  *  counts a session id it does not hold as sandboxed, since a stale `ASTERA_SESSION` or another Host's session cannot be
- *  vouched for (ruling R13-1). */
+ *  vouched for (ruling R13-1). An agent terminal session's pty (S5b, `sessionPty` finds its `agent` note) holds its own
+ *  CLI's session as a Claude terminal's does. */
 export function sessionHeldIn(
   a: {
     ptys: { sessionPty(sessionId: string): string | null }

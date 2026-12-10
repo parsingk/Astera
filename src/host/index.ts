@@ -1288,6 +1288,9 @@ async function main(): Promise<void> {
     // The ACP agent sessions and their permission cards (S5 Task 9): `sessions create --agent`, and the sessions and chats
     // commands of an `acp_` id
     acpSessions: acp,
+    // The agent terminal sessions (S5b Task 7): `sessions create --agent --kind terminal`, and `sessions list --acp`. Their
+    // read, send and turn go through `sessions`, which joins their rows
+    agentTerminals,
     now: () => new Date().toISOString(),
     // The handshake's own string, not a second one taken here: `requests show` answers with it so a
     // caller can tell "this Host never saw my request" from "it never arrived" (request receipts

@@ -10,7 +10,8 @@
 // - `session` — an agent CLI in a pty (core/sessions/manager.ts). Listed, as `terminal`.
 // - `chat` — a chat session's line process, in the other registry (core/chat/manager.ts). Listed.
 // - `agent` — an Antigravity or OpenCode terminal session the Host started (host/agentTerminals.ts). Listed as `terminal`,
-//   from that manager's own rows (`agentTerminals`), which know its agent and its sources; never from the note.
+//   from that manager's own rows (`agentTerminals`), which know its agent and its sources; never from the note. Read and
+//   typed into through its note, as a `session` pty is.
 // - `terminal` — a plain shell tab (main/terminalManager.ts): no account, no agent. Not listed.
 // - `run` — a run configuration's process (main/runManager.ts), a build or a server. Not listed.
 //
@@ -203,11 +204,13 @@ export function registrySessions(a: {
   agentTerminals?: Pick<AgentTerminalsPort, 'list' | 'turnOf'>
 }): HostSessions & Required<Pick<HostSessions, 'sessionTurn'>> {
   const mintId = a.mintId ?? (() => `astera-host-${randomUUID()}`)
-  /** The pty behind an agent session's id — only an agent session's, so a shell tab's id is nobody. */
-  /** The session's pty: the live one, else the one opened last. A roll keeps the session id and opens a new pty,
-   *  and an ended pty is now readable for a while (Phase 8), so the first match could be the old one. */
+  /** The pty behind an agent session's id — only an agent session's, so a shell tab's id is nobody: an agent CLI's on an
+   *  account (`session`), or an agent terminal session's (`agent`, S5b), read and typed into the same way. */
+  /** The session's pty: the live one, else the one opened last. A roll keeps the session id and opens a new pty, and so
+   *  does an agent terminal's resume, and an ended pty is now readable for a while (Phase 8), so the first match could be
+   *  the old one. */
   const ptyOf = (id: string): string | null => {
-    const all = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
+    const all = a.ptys.list().filter((e) => (e.meta?.kind === 'session' || e.meta?.kind === 'agent') && e.meta.id === id)
     return ([...all].reverse().find((e) => e.alive) ?? all[all.length - 1])?.id ?? null
   }
 

@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions } from './hostAcpSessions'
 
 const ACP = 'acp_0123456789ab'
+const AGT = 'agt_0123456789ab'
 
 const ROUTED: [string, Record<string, unknown>, boolean][] = [
   ['sessions-cancel', { id: ACP }, true],
@@ -37,7 +38,23 @@ const ROUTED: [string, Record<string, unknown>, boolean][] = [
   ['chats-answer', { id: ACP, allow: true }, false],
   ['chats-answer', { session: 'sess_1', id: 'perm_1', allow: true }, false],
   ['sessions-input', { id: ACP, data: 'x' }, false],
-  ['task-create', { runId: 'run_1', spec: 's' }, false]
+  ['task-create', { runId: 'run_1', spec: 's' }, false],
+  // S5b Task 7: an agent terminal session (`agt_`) is the Host's too: its start (`--agent --kind terminal`, above), the
+  // list its rows are in (`--acp`, above), and each command that names one by its id and applies to it
+  ['sessions-create', { agent: 'ext_0000a9a9', kind: 'terminal', cwd: 'D:/p' }, true],
+  ['sessions-send', { id: AGT, text: 'hi' }, true],
+  ['sessions-read', { id: AGT }, true],
+  ['sessions-facts', { id: AGT }, true],
+  ['sessions-stop', { id: AGT }, true],
+  ['sessions-resume', { id: AGT }, true],
+  // Not an agent terminal's: no card is answered and no conversation is read through these
+  ['sessions-answer', { id: AGT, request: 'perm_1', answer: { kind: 'approval', decision: 'accept' } }, false],
+  ['sessions-conversation', { id: AGT }, false],
+  ['sessions-input', { id: AGT, data: 'x' }, false],
+  // Ids that only look like one
+  ['sessions-send', { id: 'agt_0123456789AB', text: 'hi' }, false],
+  ['sessions-read', { id: 'agt_123' }, false],
+  ['sessions-stop', { id: 7 }, false]
 ]
 
 describe('needsHostAcpSessions', () => {

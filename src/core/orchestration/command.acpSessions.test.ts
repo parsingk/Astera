@@ -113,14 +113,14 @@ describe('sessions create --agent', () => {
     expect(acp.create).toHaveBeenCalledTimes(1)
   })
 
-  it('sessions create --agent with --account, --agent-profile, --roll-accounts or --kind terminal is refused naming the flag', async () => {
+  // `--kind terminal` beside it is an agent's own terminal now (S5b Task 7, command.agentTerminals.test.ts)
+  it('sessions create --agent with --account, --agent-profile or --roll-accounts is refused naming the flag', async () => {
     const acp = stubAcp()
     const deps = makeDeps(acp)
     const cases: [Record<string, unknown>, string][] = [
       [{ account: 'acc_c' }, '--account'],
       [{ agentProfile: 'ap_1' }, '--agent-profile'],
-      [{ rollAccounts: 'acc_c' }, '--roll-accounts'],
-      [{ kind: 'terminal' }, '--kind terminal']
+      [{ rollAccounts: 'acc_c' }, '--roll-accounts']
     ]
     for (const [extra, flag] of cases) {
       const r = await handleCommand(deps, shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p', ...extra })

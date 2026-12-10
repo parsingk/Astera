@@ -206,14 +206,22 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
    * timed and told only when it changed, with whether a person is to know: the same state said again is no news, and
    * not a new turn for a send's `since` either. `at` is when it happened, by the status file's own time; absent (OSC
    * 7501 carries none), when the Host received it.
+   *
+   * `changesOnly` (OpenCode's file): its writer writes only on a change, so a file newer than the state it gave is a turn
+   * whose middle the read missed (busy, then an error at once, inside a watch's settle). The same state is timed anew
+   * then, for a send's wait, and told to nobody, since nothing a person sees moved. agy's statusLine rewrites its file
+   * on a timer, so its rewrite is no such turn.
    */
-  function report(s: Live, state: SessionState, prompt: Prompt, auth: boolean, o: { title?: string; at?: number } = {}): void {
+  function report(s: Live, state: SessionState, prompt: Prompt, auth: boolean, o: { title?: string; at?: number; changesOnly?: boolean } = {}): void {
     if (!s.alive) return
     const p = state === 'waiting' ? prompt : null
     // A sign-in wait and a question wait are different waits: a move between them notifies once, though both read
     // waiting/question
     const a = p === 'question' && auth
-    if (s.state === state && s.prompt === p && s.auth === a) return
+    if (s.state === state && s.prompt === p && s.auth === a) {
+      if (o.changesOnly === true && o.at !== undefined && (s.at === null || o.at > s.at)) s.at = o.at
+      return
+    }
     const notify = s.known && state === 'waiting' && (s.state === 'working' || p !== null)
     s.state = state
     s.prompt = p
@@ -256,7 +264,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       // A prompt open is a wait on the person, whatever else the file says (agy's tool_confirmation_pending)
       const prompt = st.prompt ?? null
       const state = prompt !== null ? 'waiting' : st.state
-      if (state !== undefined && (s.scanner === null || !s.osc)) report(s, state, prompt, false, { at: st.at })
+      if (state !== undefined && (s.scanner === null || !s.osc)) report(s, state, prompt, false, { at: st.at, changesOnly: s.rec.preset === 'opencode' })
       if (st.usage !== undefined) s.usage = st.usage
       if (st.model !== undefined) s.model = st.model
       if (st.conversationId !== undefined && st.conversationId !== s.rec.conversationId) keepConversation(s, st.conversationId)

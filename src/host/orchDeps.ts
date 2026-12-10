@@ -463,7 +463,8 @@ const NOT_FORWARDED = [
   'completionChecks',
   'spentTokens',
   'agents',
-  'acpSessions'
+  'acpSessions',
+  'agentTerminals'
 ] as const
 
 /** Every name the groups above classify between them. Nothing is unsupplied any more: the four
@@ -637,7 +638,10 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (S5 Task 9): this Host's ACP agent sessions, never the app's. A create starts an agent, a send
   // a turn and an answer lets a tool run or not; each marks its own effect once it acted (the wrapper in hostOrchDeps),
   // and the reads (rows, a turn, the cards) leave nothing.
-  acpSessions: true
+  acpSessions: true,
+  // NOT_FORWARDED as well (S5b Task 7): this Host's agent terminal sessions, never the app's. A create starts an agent in a
+  // pty, marked once it runs (the wrapper in hostOrchDeps); the list leaves nothing.
+  agentTerminals: true
 }
 
 /** The names an action really travels under, narrowed to the effectful ones — the NESTED groups
@@ -781,6 +785,9 @@ export function hostOrchDeps(a: {
   /** This Host's ACP agent sessions and their permission gate (S5 Task 9, host/acpSessions.ts). Absent: `--agent`
    *  answers 409, and an `acp_` id goes the way any session id goes. */
   acpSessions?: OrchServerDeps['acpSessions']
+  /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts). Absent: `--agent --kind terminal` answers
+   *  409. */
+  agentTerminals?: OrchServerDeps['agentTerminals']
   /** The Host's own session work units (HOST_TRACKS, E2 §5), asked whether it is their writer at every
    *  call. Null or absent (no spawner): `trackingEnabled` and `sessionTasks.*` only forward, as before. */
   workUnits?: (Pick<HostWorkUnits, 'isWriter' | 'trackingEnabled'> & {
@@ -973,6 +980,19 @@ export function hostOrchDeps(a: {
         if (r.answered) a.onEffect?.()
         return r
       }
+    }
+  }
+  /**
+   * **The Host's agent terminal sessions, a start marked** (S5b Task 7; NOT_FORWARDED): once a session runs. A refusal
+   * before any (Enforce, a sandboxed caller, a registration that opens no terminal) marks none, and neither does a start
+   * that failed, which leaves no session behind (no pty, or one ended with no record), so a keyed retry starts again.
+   */
+  const agentTerminals: OrchServerDeps['agentTerminals'] = a.agentTerminals && {
+    list: () => a.agentTerminals!.list(),
+    create: async (o, c) => {
+      const row = await a.agentTerminals!.create(o, c)
+      a.onEffect?.()
+      return row
     }
   }
   /** An `acp_` id the Host's ACP sessions hold: answered by them before any chat name forwards it to an app. */
@@ -1434,6 +1454,7 @@ export function hostOrchDeps(a: {
     ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
     ...(a.agents ? { agents: a.agents } : {}),
     ...(acpSessions ? { acpSessions } : {}),
+    ...(agentTerminals ? { agentTerminals } : {}),
     ...(a.checkWaits
       ? {
           enterCheckWait: (runId: string, sessionId: string) => a.checkWaits!.enter(runId, sessionId),

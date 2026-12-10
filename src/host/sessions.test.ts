@@ -278,6 +278,35 @@ describe('registrySessions — agent terminals', () => {
     ])
   })
 
+  // S5b Task 7: read and send find an agent terminal's pty by its session id in its `agent` note, as a Claude terminal's
+  // in its `session` note: the screen it shows, and text typed into it
+  it("reads an agent terminal's screen and types into its pty by its session id, the live pty once it was resumed", async () => {
+    const made: ReturnType<typeof fakePty>[] = []
+    const ptys = new PtyRegistry({
+      spawn: () => {
+        const p = fakePty()
+        made.push(p)
+        return p
+      },
+      log: () => {}
+    })
+    const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
+    const note = { kind: 'agent' as const, id: agentRow.id, restore: { agentId: 'ext_0000a9a9', cwd: 'D:/repo', title: null } }
+    ptys.open({ id: 'pty-agt', file: 'agy', args: [], opts, meta: note })
+    const sessions = registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [], agentTerminals: { list: () => [agentRow], turnOf: () => null } })
+    made[0].emit('agy is ready')
+    expect((await sessions.readSession(agentRow.id, 200)).screen).toEqual(['agy is ready'])
+    await sessions.sendSession(agentRow.id, 'hello', false)
+    expect(made[0].sent).toEqual(['hello'])
+    // A resume opens a new pty under the same session id: the live one is read and typed into
+    made[0].exit(0)
+    ptys.open({ id: 'pty-agt-2', file: 'agy', args: [], opts, meta: note })
+    made[1].emit('resumed')
+    expect((await sessions.readSession(agentRow.id, 200)).screen).toEqual(['resumed'])
+    await sessions.sendSession(agentRow.id, 'again', false)
+    expect([made[0].sent, made[1].sent]).toEqual([['hello'], ['again']])
+  })
+
   it('sourcesOf gives osc7501 for antigravity and plugin for opencode', () => {
     expect(sourcesOf('terminal', undefined, { preset: 'antigravity', status: 'osc7501' })).toEqual({
       status: 'osc7501',

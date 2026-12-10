@@ -608,6 +608,9 @@ export function createHostOrch(a: {
   /** This Host's ACP agent sessions and their permission gate (S5 Task 9, host/acpSessions.ts), passed through to
    *  `hostOrchDeps`. Absent: `sessions create --agent` answers 409. */
   acpSessions?: OrchServerDeps['acpSessions']
+  /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts), passed through to `hostOrchDeps`. Absent:
+   *  `sessions create --agent --kind terminal` answers 409. */
+  agentTerminals?: OrchServerDeps['agentTerminals']
   /** How It Works records (MCP P2-C), passed through to `hostOrchDeps`. Absent: the `understanding-*`
    *  commands answer 409. */
   readUnderstanding?: OrchServerDeps['readUnderstanding']
@@ -980,6 +983,7 @@ export function createHostOrch(a: {
       ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
       ...(a.agents ? { agents: a.agents } : {}),
       ...(a.acpSessions ? { acpSessions: a.acpSessions } : {}),
+      ...(a.agentTerminals ? { agentTerminals: a.agentTerminals } : {}),
       workUnits: a.workUnits?.() ?? null,
       ...(a.journal ? { journalTimeline: (runId: string, st: OrchState) => a.journal!.timeline(runId, st) } : {}),
       onEffect: () => {

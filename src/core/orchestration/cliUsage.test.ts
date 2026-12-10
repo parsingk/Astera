@@ -512,6 +512,18 @@ describe('unknownFlagError — 공개 명령은 모르는 플래그를 거절한
     ])
     expect(USAGE['sessions-resume'].detail).toContain('--checkpoint')
   })
+
+  // S5b Task 7: an agent's own terminal (Antigravity, OpenCode), started with --agent --kind terminal
+  it('sessions create --agent takes --kind terminal, and each agent session command says what it does to one', () => {
+    expect(check('sessions create --agent ext_0000a9a9 --kind terminal --cwd . --title t')).toBeNull()
+    const create = USAGE['sessions-create'].detail ?? ''
+    expect(create).not.toMatch(/--roll-accounts and --kind terminal are refused/)
+    expect(create).toMatch(/--kind terminal/)
+    expect(create).toMatch(/Antigravity/)
+    expect(create).toMatch(/OpenCode/)
+    for (const cmd of ['sessions-list', 'sessions-read', 'sessions-send', 'sessions-stop', 'sessions-resume', 'sessions-cancel', 'sessions-option'] as const)
+      expect(USAGE[cmd].detail, cmd).toMatch(/terminal agent session/)
+  })
 })
 
 // 문서·가이드·스킬이 가르치는 줄이 전부 이 파서와 위의 검사를 지난다. 에이전트와 사람은 이 줄들을

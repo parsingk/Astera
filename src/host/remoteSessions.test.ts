@@ -540,6 +540,24 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
     expect(h.opened).toHaveLength(1)
   })
 
+  // S5b Task 7: cancel and option are an ACP conversation's; a terminal agent session is told so, not that it is no
+  // agent session
+  it('sessions-cancel and sessions-option say they do not apply to a terminal agent session', async () => {
+    const h = await agentRig()
+    let marks = 0
+    for (const cmd of ['sessions-cancel', 'sessions-option']) {
+      const r = (await h.remote.change(cmd, { id: MINE, config: 'mode', value: 'code' }, () => void (marks += 1)))!
+      expect(r.status, cmd).toBe(400)
+      expect(error(r), cmd).toBe(`${cmd} does not apply to ${MINE}, a terminal agent session: it is for an agent session in a chat, started with --agent without --kind terminal`)
+      // From a person's own shell, the same
+      expect(await h.call(cmd, { id: MINE, config: 'mode', value: 'code' }, h.cli)).toEqual(r)
+    }
+    expect(marks).toBe(0)
+    expect(h.opened).toEqual([])
+    // An agt_ id this Host does not hold is no session here
+    expect((await h.remote.change('sessions-cancel', { id: 'agt_0000000000ff' }, () => {}))!.status).toBe(404)
+  })
+
   it('an agent caller reaches only the agent terminal sessions it started', async () => {
     const h = await agentRig()
     const agent = h.controller('c1', 'agent')

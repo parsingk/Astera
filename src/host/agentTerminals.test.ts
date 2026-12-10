@@ -559,6 +559,33 @@ describe('agent terminals: state', () => {
     expect(m.turnOf(oc.id, since)).toEqual({ alive: true, state: 'waiting', prompt: null })
   })
 
+  // S5b Task 7 (carried from Task 5's review): OpenCode's plugin writes only on a change, so a file whose own time is
+  // newer than the session's state is a turn the Host's read missed the middle of (busy, then an error at once, within
+  // the 30 ms a watch is let settle): the same state, timed anew, so a send's wait sees its turn end. agy's statusLine
+  // rewrites its file on a timer, so there a rewrite saying the same is not (the test above)
+  it("an OpenCode file newer than the session's state times it anew though it says the same, and tells nobody", async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [OPENCODE], { now: () => new Date(9_000_000) })
+    const told: AgentTerminalSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const file = statusFileOf(profileDir, oc.id)
+    const since = 2_000_000
+    await writeStatus(file, { at: 1_999_000, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await until(() => m.turnOf(oc.id)?.state === 'waiting')
+    expect(m.turnOf(oc.id, since)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    // The send's turn, busy and then an error at once: the Host reads only the last write
+    await writeStatus(file, { at: 2_000_400, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await until(() => m.turnOf(oc.id, since)?.state === 'waiting')
+    expect(m.turnOf(oc.id, since)).toEqual({ alive: true, state: 'waiting', prompt: null })
+    // A file older than the state it gave is no later turn: its time stands
+    await writeStatus(file, { at: 2_000_100, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await sleep(150)
+    expect(m.turnOf(oc.id, 2_000_300)).toEqual({ alive: true, state: 'waiting', prompt: null })
+    // Nothing changed for anyone listening: only the first state was told, and silently
+    expect(told).toEqual([{ state: 'waiting', prompt: null, alive: true, notify: false }])
+  })
+
   it('a session that ends before it reported anything, or after a clear, still tells its end', async () => {
     const { profileDir, cwd } = folders()
     const { m, ptys } = managerOf(profileDir, [AGY])

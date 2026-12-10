@@ -474,6 +474,10 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     }
     if (cmd === 'sessions-cancel' || cmd === 'sessions-option' || cmd === 'sessions-resume') {
       if (!(await find(args.id))) return notFound(args.id)
+      // An agent terminal session is an agent session, whose own screen takes what is typed: no turn to cancel through
+      // a protocol and no options an agent offers over one (S5b Task 7)
+      if (at?.has(args.id))
+        return bad(`${cmd} does not apply to ${args.id}, a terminal agent session: it is for an agent session in a chat, started with --agent without --kind terminal`)
       return bad(`${cmd} is for an agent session started with --agent; ${args.id} is not one`)
     }
     // The CLI's `sessions stop` ends an agent session only: a terminal or chat session is the person's, in the app. A

@@ -763,15 +763,16 @@ export class PtyRegistry {
     return this.entries.get(id)?.meta ?? null
   }
 
-  /** The live pty whose note is `kind: 'session'` with this app id, or null. A scan: it is asked once
-   *  per command, never per chunk. **Of several live ones, the one opened last**, the same rule as
+  /** The live pty whose note is `kind: 'session'` with this app id, or `kind: 'agent'` with this `agt_` id (an agent
+   *  terminal session the Host started, S5b: a session too, whose id no other note carries), or null. A scan: it is
+   *  asked once per command, never per chunk. **Of several live ones, the one opened last**, the same rule as
    *  `sessionExitCode`: a roll that keeps the session id kills the old pty and opens the new one at
    *  once, and a slow ConPTY kill leaves both alive for a while. A stop or a write for the session
    *  belongs to the new one. Insertion order is opening order, because `open` refuses a reused id. */
   sessionPty(sessionId: string): string | null {
     let last: string | null = null
     for (const e of this.entries.values())
-      if (e.alive && e.meta?.kind === 'session' && e.meta.id === sessionId) last = e.id
+      if (e.alive && (e.meta?.kind === 'session' || e.meta?.kind === 'agent') && e.meta.id === sessionId) last = e.id
     return last
   }
 

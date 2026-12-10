@@ -1,0 +1,219 @@
+// Agent terminal sessions through the sessions commands (S5b Task 7): `sessions create --agent <ext> --kind terminal`
+// starts a registered Antigravity or OpenCode agent in a Host terminal, through the Host's agent terminal manager, and
+// its refusals answer as an ACP start's do. `--agent` without `--kind` stays the ACP chat. The manager is a stub here
+// (the port is command.ts's AgentTerminalsPort); its own behaviour is host/agentTerminals.test.ts's, and the whole path
+// through the Host's sessions (list, read, send, a send's wait) is host/agentTerminals.commands.test.ts's.
+import { describe, it, expect, vi } from 'vitest'
+import { handleCommand, type AgentTerminalsPort, type HostSession, type OrchServerDeps } from './command'
+import { emptyState, type OrchState } from './state'
+
+const NOW = '2026-12-11T00:00:00.000Z'
+const AGT = 'agt_0123456789ab'
+const ACP = 'acp_0123456789ab'
+const AGY = 'ext_0000a9a9'
+
+const agentRow = (over: Partial<HostSession> = {}): HostSession => ({
+  id: AGT,
+  kind: 'terminal',
+  title: null,
+  accountId: null,
+  cwd: 'D:/p',
+  alive: true,
+  state: 'unknown',
+  ptyId: 'pty-agt',
+  agent: { id: 'google-antigravity', instanceId: AGY, name: 'Google Antigravity', adapter: 'pty' },
+  sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'none' },
+  ...over
+})
+const acpRow: HostSession = {
+  id: ACP,
+  kind: 'chat',
+  title: 'gem',
+  accountId: null,
+  cwd: 'D:/p',
+  alive: true,
+  state: 'waiting',
+  agent: { id: 'gemini', instanceId: 'ext_0000abcd', name: 'Gemini', adapter: 'acp' },
+  lifecycle: 'ready'
+}
+const claudeRow: HostSession = { id: 'sess_c', kind: 'terminal', title: 't', accountId: 'acc_c', cwd: 'D:/p', alive: true, state: 'waiting' }
+
+const coded = (message: string, code: string, agent?: string): Error => Object.assign(new Error(message), { code, ...(agent ? { agent } : {}) })
+
+const stubTerminals = (o: { create?: AgentTerminalsPort['create']; rows?: HostSession[] } = {}) => ({
+  create: vi.fn(o.create ?? (async () => agentRow())),
+  list: vi.fn(() => o.rows ?? [agentRow()])
+})
+const stubAcp = () => ({
+  rows: vi.fn(() => [acpRow]),
+  has: vi.fn((id: string) => id === ACP),
+  record: vi.fn(() => ({})),
+  create: vi.fn(async () => acpRow),
+  send: vi.fn(async () => ({ sent: true as const })),
+  turnOf: vi.fn(() => undefined),
+  chatTurns: vi.fn(async () => []),
+  gate: { prompts: vi.fn(() => []), open: vi.fn(() => []), answer: vi.fn(() => ({ answered: true as const })) }
+})
+
+const makeDeps = (
+  terminals: ReturnType<typeof stubTerminals> | undefined,
+  extra: Partial<OrchServerDeps> = {},
+  state?: OrchState
+): OrchServerDeps & { acp: ReturnType<typeof stubAcp> } => {
+  const box = { state: state ?? emptyState() }
+  const acp = stubAcp()
+  return {
+    getState: () => box.state,
+    setState: async (next: OrchState) => {
+      box.state = next
+    },
+    listAccounts: () => [{ id: 'acc_c', label: 'C', provider: 'claude' as const }],
+    now: () => NOW,
+    // The Host's terminal sessions join the agent terminals' rows (host/sessions.ts registrySessions)
+    listSessions: async () => [claudeRow, ...(terminals?.list() ?? [])],
+    readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }),
+    sendSession: vi.fn(async () => {}),
+    readChat: vi.fn(async () => []),
+    chatSend: vi.fn(async () => ({ sent: true as const })),
+    chatTurn: vi.fn(async () => undefined),
+    sessionTurn: vi.fn(async () => ({ alive: true, state: 'waiting' as const, prompt: null })),
+    createSession: vi.fn(async () => claudeRow),
+    acpSessions: acp,
+    acp,
+    ...(terminals ? { agentTerminals: terminals } : {}),
+    ...extra
+  } as unknown as OrchServerDeps & { acp: ReturnType<typeof stubAcp> }
+}
+
+const shell = { sessionId: '', role: 'cli' as const }
+const agent = { sessionId: 'sess_agent', role: 'cli' as const }
+const error = (r: { body: unknown }): string => (r.body as { error: string }).error
+
+describe('sessions create --agent --kind terminal', () => {
+  it('sessions create --agent <agy ext> --kind terminal returns a terminal row', async () => {
+    const terminals = stubTerminals()
+    const deps = makeDeps(terminals)
+    const r = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', title: 'agy' })
+    expect(r).toEqual({ status: 200, body: agentRow() })
+    // A person's shell: no creator, not started by an agent
+    expect(terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', title: 'agy' }, { callerBoxed: false })
+    expect(deps.acp.create).not.toHaveBeenCalled()
+    expect(deps.createSession).not.toHaveBeenCalled()
+    // From an agent session it is that session's, and an agent started it
+    await handleCommand(deps, agent, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p' })
+    expect(terminals.create).toHaveBeenLastCalledWith({ agentId: AGY, cwd: 'D:/p', createdBy: 'sess_agent', startedBy: 'agent' }, { callerBoxed: false })
+    // A caller in its CLI's sandbox is said to be one: the manager refuses it
+    const boxed = makeDeps(terminals, { sessionSandboxed: (id: string) => id === 'sess_box' })
+    await handleCommand(boxed, { sessionId: 'sess_box', role: 'cli' }, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p' })
+    expect(terminals.create).toHaveBeenLastCalledWith(expect.objectContaining({ agentId: AGY }), { callerBoxed: true })
+  })
+
+  it('--agent without --kind, or with --kind chat, stays the ACP conversation', async () => {
+    const terminals = stubTerminals()
+    const deps = makeDeps(terminals)
+    expect((await handleCommand(deps, shell, 'sessions-create', { agent: AGY, cwd: 'D:/p' })).body).toEqual(acpRow)
+    expect((await handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'chat', cwd: 'D:/p' })).body).toEqual(acpRow)
+    expect(deps.acp.create).toHaveBeenCalledTimes(2)
+    expect(terminals.create).not.toHaveBeenCalled()
+    const odd = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'window', cwd: 'D:/p' })
+    expect(odd.status).toBe(400)
+  })
+
+  it('--kind terminal with --prompt is refused 2', async () => {
+    const terminals = stubTerminals()
+    const deps = makeDeps(terminals)
+    const r = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', prompt: 'run the tests' })
+    expect(r.status).toBe(400)
+    expect(error(r)).toContain('--prompt')
+    expect(error(r)).toContain('starts without a prompt')
+    // --unattended is a chat's: a terminal agent asks in its own screen
+    const unattended = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', unattended: 'hold' })
+    expect(unattended.status).toBe(400)
+    expect(error(unattended)).toContain('--unattended')
+    // The flags of an account's session are refused beside it as beside a chat
+    const account = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', account: 'acc_c' })
+    expect(account.status).toBe(400)
+    expect(error(account)).toContain('--account')
+    expect(terminals.create).not.toHaveBeenCalled()
+  })
+
+  it("the manager's refusals answer as an ACP start's do: a preset that opens no terminal is 2 naming the ones that do", async () => {
+    const refused = async (e: Error) => {
+      const deps = makeDeps(stubTerminals({ create: async () => Promise.reject(e) }))
+      return handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p' })
+    }
+    const copilot = await refused(coded('Copilot CLI does not open in a terminal: only Google Antigravity and OpenCode do', 'UNSUPPORTED_AGENT'))
+    expect(copilot).toEqual({
+      status: 400,
+      body: { error: 'Copilot CLI does not open in a terminal: only Google Antigravity and OpenCode do', code: 'UNSUPPORTED_AGENT' }
+    })
+    expect((await refused(coded(`no agent is registered as ${AGY}`, 'NOT_FOUND'))).status).toBe(404)
+    const missing = await refused(new Error('CWD_MISSING: D:/gone does not exist'))
+    expect(missing.status).toBe(400)
+    expect(missing.body).toMatchObject({ code: 'CWD_MISSING' })
+    for (const code of ['ENFORCE_UNAVAILABLE', 'SANDBOX_UNAVAILABLE'])
+      expect(await refused(new Error(`${code}: agent-terminal`))).toEqual({ status: 409, body: { error: `${code}: agent-terminal`, code } })
+    expect(await refused(coded('Google Antigravity could not be started: spawn failed', 'PROVIDER_CRASH', 'Google Antigravity'))).toEqual({
+      status: 424,
+      body: { error: 'Google Antigravity could not be started: spawn failed', code: 'PROVIDER_CRASH', agent: 'Google Antigravity' }
+    })
+    expect((await refused(coded('agy 0.1 is older than 0.2', 'UNSUPPORTED_VERSION', 'Google Antigravity'))).status).toBe(424)
+    // The settings file it could not read: the start is refused, nothing was started
+    const unread = await refused(coded('EACCES: permission denied', 'EACCES'))
+    expect(unread.status).toBe(400)
+    expect(error(unread)).toContain('could not start the session')
+  })
+
+  it('MCP create stays refused', async () => {
+    const terminals = stubTerminals()
+    // In a registered project, so the folder rule lets it by and the S5 ruling is what refuses it
+    const state = { ...emptyState(), projects: [{ id: 'proj_1', path: 'D:/p', name: 'p', addedAt: NOW }] } as OrchState
+    const r = await handleCommand(makeDeps(terminals, {}, state), { sessionId: '', role: 'mcp' }, 'sessions-create', {
+      agent: AGY,
+      kind: 'terminal',
+      cwd: 'D:/p'
+    })
+    expect(r.status).toBe(403)
+    expect(error(r)).toMatch(/MCP clients do not start agent sessions/)
+    expect(terminals.create).not.toHaveBeenCalled()
+  })
+
+  it('a caller with no agent terminals (the app\'s own copy of the command layer) answers 409 and starts nothing', async () => {
+    const deps = makeDeps(undefined)
+    const r = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p' })
+    expect(r.status).toBe(409)
+    expect(deps.acp.create).not.toHaveBeenCalled()
+    expect(deps.createSession).not.toHaveBeenCalled()
+  })
+})
+
+describe('sessions list and send of an agent terminal session', () => {
+  it('sessions list shows its row with the terminals; --acp lists it with the ACP sessions, the agent sessions started with --agent', async () => {
+    const deps = makeDeps(stubTerminals())
+    const all = await handleCommand(deps, shell, 'sessions-list', {})
+    expect((all.body as HostSession[]).map((x) => x.id)).toEqual(['sess_c', AGT, ACP])
+    const agents = await handleCommand(deps, shell, 'sessions-list', { acp: true })
+    expect((agents.body as HostSession[]).map((x) => x.id).sort()).toEqual([ACP, AGT].sort())
+    // A terminal agent session is a terminal session to every caller (S5b ruling R9): an agent session lists it too
+    const fromAgent = await handleCommand(deps, agent, 'sessions-list', { acp: true })
+    expect((fromAgent.body as HostSession[]).map((x) => x.id)).toContain(AGT)
+    // --status filters it as any row
+    const ended = await handleCommand(deps, shell, 'sessions-list', { acp: true, status: 'ended' })
+    expect(ended.body).toEqual([])
+  })
+
+  it('sessions send --wait to an agent terminal whose launch has no status source is refused 6 before anything is typed', async () => {
+    const quiet = agentRow({
+      agent: { id: 'opencode', instanceId: 'ext_0000c0de', name: 'OpenCode', adapter: 'pty' },
+      sources: { status: 'none', prompt: 'none', usage: 'none', conversation: 'none' }
+    })
+    const deps = makeDeps(stubTerminals({ rows: [quiet] }))
+    const r = await handleCommand(deps, shell, 'sessions-send', { id: AGT, text: 'go', wait: true })
+    expect(r.status).toBe(409)
+    expect(error(r)).toContain('cannot be seen')
+    expect(deps.sendSession).not.toHaveBeenCalled()
+    // Without --wait it types as into any terminal
+    expect((await handleCommand(deps, shell, 'sessions-send', { id: AGT, text: 'go' })).body).toEqual({ id: AGT, sent: true, enter: true })
+    expect(deps.sendSession).toHaveBeenCalledWith(AGT, 'go', true, { person: true })
+  })
+})

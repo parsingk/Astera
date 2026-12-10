@@ -337,7 +337,9 @@ export interface AgentTerminalsPort {
   /** Where the session stands, as `sessions send --wait` and the facts read it; null for an id this Host does not hold.
    *  An ended one is `unknown` and not alive. `since` (epoch ms) is when a send began: a state the agent moved to before
    *  then is the turn before's, and reads `unknown`. A state is timed when it changes, the same state said again is not
-   *  a new one: by the status file's own time when the file gave it, else when the Host received it. */
+   *  a new one: by the status file's own time when the file gave it, else when the Host received it. OpenCode's file is
+   *  written only on a change, so one newer than the state it gave times that state anew: a turn whose middle the Host
+   *  did not see. */
   turnOf(id: string, since?: number): { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
   /** agy's context and weekly quota from its statusLine, as last reported; null before it has, and always for OpenCode. */
   usageOf(id: string): SessionUsage | null
@@ -854,6 +856,11 @@ export interface OrchServerDeps {
    *  starts one, and the sessions and chats commands reach one by its `acp_` id, before any chat name would forward it
    *  to an attached app. **Only the Host injects it**; absent, `--agent` answers 409 and no `acp_` id is known. */
   acpSessions?: AcpSessionsPort & { gate: AcpGatePort }
+  /** The Host's agent terminal sessions (S5b, host/agentTerminals.ts): `sessions create --agent --kind terminal` starts
+   *  one, and `sessions list --acp` lists them beside the ACP sessions, as the agent sessions started with --agent. Their
+   *  read, send and turn are a terminal's, through `listSessions`, `readSession`, `sendSession` and `sessionTurn`, which
+   *  the Host joins them into. **Only the Host injects it**; absent, `--agent --kind terminal` answers 409. */
+  agentTerminals?: Pick<AgentTerminalsPort, 'create' | 'list'>
   /** GitHub through the user's gh (MCP P2-B): the runner, and the worktree registry's entry for a
    *  Run's worktree (its branch, base and repository), or null when the registry does not hold it.
    *  `worktreeOf` is absent on a Host that never loaded its registry (one with no spawner).
@@ -1610,6 +1617,15 @@ export function acpStartRefusal(e: unknown): Reply {
   // The Host is leaving: nothing was started
   if (code === 'CANCELED') return { status: 409, body: { error: message, code } }
   return bad(`could not start the session: ${message}`)
+}
+
+/** What `sessions create --agent --kind terminal` answers when the Host's agent terminal manager refused or the agent did
+ *  not start (S5b Task 7): an ACP start's answers (acpStartRefusal), and a registration whose preset opens no terminal is
+ *  a 400 with its code, whose sentence names the presets that do. */
+function agentTerminalStartRefusal(e: unknown): Reply {
+  if ((e as { code?: unknown } | null)?.code === 'UNSUPPORTED_AGENT')
+    return { status: 400, body: { error: e instanceof Error ? e.message : String(e), code: 'UNSUPPORTED_AGENT' } }
+  return acpStartRefusal(e)
 }
 
 /** Whether a `sessions send` comes from an agent rather than a person: an agent session's shell, an MCP client (it calls
@@ -6237,10 +6253,12 @@ export async function handleCommand(
         const inProject = projectFilter(s, args.project)
         if ('error' in inProject) return inProject.error
         if (args.acp !== undefined && args.acp !== true) return bad('--acp takes no value')
-        // The Host's ACP agent sessions are rows too (S5 Task 9), after the registries'; `--acp` lists only them. An agent
-        // caller sees the ones it started (ADR-UA-11).
+        // The Host's ACP agent sessions are rows too (S5 Task 9), after the registries'; `--acp` lists only the agent
+        // sessions started with --agent, those and the agent terminal sessions (S5b), which the registries' rows already
+        // hold otherwise. An agent caller sees the ACP sessions it started (ADR-UA-11), and every terminal agent session,
+        // as every terminal (S5b ruling R9).
         const acp = deps.acpSessions
-        let rows = args.acp === true ? [] : await deps.listSessions()
+        let rows = args.acp === true ? [...(deps.agentTerminals?.list() ?? [])] : await deps.listSessions()
         if (acp) rows = [...rows, ...acp.rows().filter((x) => acpScopeRefusal(acp, caller, x.id) === null)]
         // `--project`: a session whose folder is inside the project, or one a Run of the project's Jobs
         // started, a worker (its Dispatch) or a coordinator (the Run's slot), wherever its worktree is.
@@ -6379,6 +6397,10 @@ export async function handleCommand(
           const provider = session.accountId === null ? undefined : (await deps.listAccounts()).find((a) => a.id === session.accountId)?.provider
           if (provider === 'codex')
             return conflict(`${id} is a Codex terminal session, which writes no hook events, so the end of its turn cannot be seen; ${timeoutWord}`)
+          // An agent terminal session (S5b) whose launch could not wire its status (a person's own OpenCode config folder)
+          // reports no state at all, so a wait on it could only run to its deadline
+          if (session.agent?.adapter === 'pty' && session.sources?.status === 'none')
+            return conflict(`${id} is a terminal session of ${session.agent.name} started with no status source, so the end of its turn cannot be seen; ${timeoutWord}`)
           const turnOf = deps.sessionTurn
           /**
            * **A session still in a turn is refused** (review 3, I2). Claude Code queues text typed during a
@@ -6471,10 +6493,14 @@ export async function handleCommand(
       if (myDispatch !== undefined)
         return denied('a worker session cannot start sessions; ask your coordinator, or run it from a shell')
       /**
-       * **`--agent`: a conversation with a registered ACP agent** (S5 Task 9), held by the Host's ACP session manager.
-       * Refused, in order: an id that is no `ext_` registration's, a flag of an account's session beside it, then whatever
-       * the manager refuses (Enforce, a sandboxed caller, an unknown registration, a start that failed: acpStartRefusal).
-       * The folder rule is the one below. From an agent the session is that agent's (ADR-UA-11): only it reaches it.
+       * **`--agent`: a conversation with a registered ACP agent** (S5 Task 9), held by the Host's ACP session manager, or
+       * **with `--kind terminal`, the agent's own TUI in a Host terminal** (S5b: Antigravity and OpenCode), held by the
+       * Host's agent terminal manager. Refused, in order: an id that is no `ext_` registration's, a flag of an account's
+       * session beside it, a flag the kind does not take (a terminal starts without a prompt in this version, and asks in
+       * its own screen), then whatever the manager refuses (Enforce, a sandboxed caller, an unknown registration, one that
+       * opens no terminal, a start that failed: acpStartRefusal, agentTerminalStartRefusal). The folder rule is the one
+       * below. From an agent the session is that agent's (ADR-UA-11): only it reaches an ACP one, and only it stops or
+       * resumes a terminal one.
        */
       if (args.agent !== undefined) {
         const agentId = str(args.agent)
@@ -6486,12 +6512,17 @@ export async function handleCommand(
         ] as const)
           if (args[key] !== undefined)
             return bad(`${flag} is not for an agent session: --agent talks to a registered agent, which runs on no account of Astera's`)
-        if (args.kind === 'terminal') return bad('--kind terminal is not for an agent session: --agent starts a conversation (a chat session)')
-        const agentKind = enumFilter('kind', args.kind, ['chat'] as const)
+        const agentKind = enumFilter('kind', args.kind, ['chat', 'terminal'] as const)
         if ('error' in agentKind) return bad(agentKind.error)
+        const inTerminal = agentKind.value === 'terminal'
+        if (inTerminal && args.prompt !== undefined)
+          return bad('--prompt is not for a terminal agent session: it starts without a prompt in this version. Start it, then type the first one with `sessions send`')
+        if (inTerminal && args.unattended !== undefined)
+          return bad('--unattended is for a chat session: a terminal agent session asks in its own screen, where a person answers it')
         // The S5 ruling: MCP reaches no ACP session, so it starts none either; held here, not only by the tool's schema
         if (caller.role === 'mcp') return denied('MCP clients do not start agent sessions (--agent): start one with the astera CLI or in Astera')
-        if (!deps.acpSessions) return conflict('agent sessions are started by the Astera Host, and this caller is not one')
+        const terminals = inTerminal ? deps.agentTerminals : undefined
+        if (inTerminal ? !terminals : !deps.acpSessions) return conflict('agent sessions are started by the Astera Host, and this caller is not one')
         if (args.cwd === undefined) return bad('--cwd is required: the folder the session starts in')
         const askedCwd = str(args.cwd)
         if (askedCwd === null) return bad('--cwd needs a value: a folder')
@@ -6503,17 +6534,27 @@ export async function handleCommand(
         if (args.prompt !== undefined && str(args.prompt) === null) return bad('--prompt needs a value: the first thing the session is asked')
         const fromAgent = agentCaller(caller)
         const creator = fromAgent ? acpCreatorOf(caller) : undefined
+        const started = {
+          agentId,
+          cwd: where.cwd,
+          ...(args.title !== undefined ? { title: str(args.title)! } : {}),
+          ...(creator !== undefined ? { createdBy: creator } : {}),
+          ...(fromAgent ? { startedBy: 'agent' as const } : {})
+        }
+        if (terminals) {
+          try {
+            return okBody(await terminals.create(started, { callerBoxed }))
+          } catch (e) {
+            return agentTerminalStartRefusal(e)
+          }
+        }
         try {
           return okBody(
-            await deps.acpSessions.create(
+            await deps.acpSessions!.create(
               {
-                agentId,
-                cwd: where.cwd,
-                ...(args.title !== undefined ? { title: str(args.title)! } : {}),
+                ...started,
                 ...(args.prompt !== undefined ? { prompt: str(args.prompt)! } : {}),
-                ...(unattendedAcp.value !== undefined ? { unattended: unattendedAcp.value } : {}),
-                ...(creator !== undefined ? { createdBy: creator } : {}),
-                ...(fromAgent ? { startedBy: 'agent' as const } : {})
+                ...(unattendedAcp.value !== undefined ? { unattended: unattendedAcp.value } : {})
               },
               { callerBoxed }
             )

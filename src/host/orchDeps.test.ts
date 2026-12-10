@@ -1581,6 +1581,29 @@ describe('hostOrchDeps — acpSessions (S5 Task 9)', () => {
     expect(effects).toBe(2)
   })
 
+  // S5b Task 7: the Host's agent terminal sessions are its own too (NOT_FORWARDED). A start marks once a session runs;
+  // a refusal before any marks none, and so does a start that failed, which leaves no session behind
+  it('orchDeps classifies agentTerminals: its own, a start marked once a session runs', async () => {
+    const row = { id: 'agt_0123456789ab', kind: 'terminal' as const, title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown' as const }
+    const create = vi.fn(async () => row)
+    const list = vi.fn(() => [row])
+    const act = vi.fn()
+    let effects = 0
+    const deps = hostOrchDeps(base({ act, onEffect: () => void (effects += 1), agentTerminals: { create, list } }))
+    expect(deps.agentTerminals?.list()).toEqual([row])
+    expect(effects).toBe(0)
+    expect(await deps.agentTerminals?.create({ agentId: 'ext_0000a9a9', cwd: 'D:/p' }, { callerBoxed: false })).toEqual(row)
+    expect(create).toHaveBeenCalledWith({ agentId: 'ext_0000a9a9', cwd: 'D:/p' }, { callerBoxed: false })
+    expect(effects).toBe(1)
+    create.mockRejectedValueOnce(new Error('ENFORCE_UNAVAILABLE: agent-terminal'))
+    await expect(deps.agentTerminals?.create({ agentId: 'ext_0000a9a9', cwd: 'D:/p' }, { callerBoxed: false })).rejects.toThrow('ENFORCE_UNAVAILABLE')
+    create.mockRejectedValueOnce(Object.assign(new Error('could not be started'), { code: 'PROVIDER_CRASH', agent: 'Google Antigravity' }))
+    await expect(deps.agentTerminals?.create({ agentId: 'ext_0000a9a9', cwd: 'D:/p' }, { callerBoxed: false })).rejects.toThrow('could not be started')
+    expect(effects).toBe(1)
+    expect(act).not.toHaveBeenCalled()
+    expect(hostOrchDeps(base()).agentTerminals).toBeUndefined()
+  })
+
   it('without ACP sessions, an acp_ id is forwarded as any other was', async () => {
     const act = vi.fn().mockResolvedValue(null)
     const deps = hostOrchDeps(base({ act }))

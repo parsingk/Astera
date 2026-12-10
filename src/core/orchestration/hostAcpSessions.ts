@@ -1,9 +1,16 @@
 // The app's orchestration commands that go to the Host's ACP agent sessions (S5 Task 9). The app runs its own commands
 // in main, whose copy of the command layer holds no ACP session (`OrchServerDeps.acpSessions` is the Host's alone), so
 // each command that starts one, changes one or names one by its `acp_` id is sent to the Host, as the agents' are
-// (hostAgents.ts). `sessions-list` goes there only when the app asks for the ACP rows (`acp: true`): its own list stays
-// here. `chats-*` name their session by `session`: their `id` is a prompt's (preflight finding 10). Node-free.
+// (hostAgents.ts). `sessions-list` goes there only when the app asks for the agent sessions' rows (`acp: true`): its own
+// list stays here. `chats-*` name their session by `session`: their `id` is a prompt's (preflight finding 10).
+// The Host's agent terminal sessions (S5b Task 7) are its own too: one starts as an ACP one does (`--agent`, with `--kind
+// terminal`), its rows are among `acp: true`'s, and the commands that apply to one go by its `agt_` id: send, read,
+// facts, stop and resume. It answers no card and has no conversation to read. Node-free.
 import { isAcpSessionId } from '../acpSessions/ids'
+import { isAgentTerminalId } from '../agentTerminals/ids'
+
+/** An agent terminal session's id (`agt_` and 12 hex), and nothing else. */
+const agentTerminal = (id: unknown): boolean => typeof id === 'string' && isAgentTerminalId(id)
 
 export function needsHostAcpSessions(cmd: string, args: Record<string, unknown>): boolean {
   switch (cmd) {
@@ -18,9 +25,10 @@ export function needsHostAcpSessions(cmd: string, args: Record<string, unknown>)
       return args.acp === true
     case 'sessions-send':
     case 'sessions-read':
-    case 'sessions-conversation':
     case 'sessions-facts':
     case 'sessions-stop':
+      return isAcpSessionId(args.id) || agentTerminal(args.id)
+    case 'sessions-conversation':
     case 'sessions-answer':
       return isAcpSessionId(args.id)
     case 'chats-pending':

@@ -2218,7 +2218,10 @@ or Codex, and each chat session. A session's id is the one `ASTERA_SESSION` hold
 - `agent`, `lifecycle` and `restartOf`, for an agent session started with `sessions create --agent` (below):
   its agent (`id` in the catalog, `instanceId` the `ext_` registration, and `name`), where its conversation is
   (`ready` takes a prompt; `running`, `awaitingApproval`, `canceling`, `closed`, `failed` and the rest do not),
-  and the session it was restarted from. Such a row is a `chat` with no `accountId`. `--acp` lists only these rows.
+  and the session it was restarted from. Such a row is a `chat` with no `accountId`. A terminal agent session,
+  started with `sessions create --agent --kind terminal` (below), is a `terminal` with no `accountId` whose id is
+  `agt_` and 12 hex, naming its `agent` the same way (its `adapter` is `pty`), with the `state` its agent reports
+  itself. `--acp` lists only the agent sessions started with `--agent`, of both kinds.
 - `sources`, where the Host reads each fact of the session: `status`, `prompt`, `usage` and
   `conversation`. Each is `hooks`, `statusline`, `rollout`, `transcript` or `chat`, or `none` when that
   agent and kind give the Host no way to read it. A fact with no source is reported unknown, never idle.
@@ -2480,7 +2483,7 @@ astera sessions resume --id acp_0123456789ab
 astera sessions resume --id acp_0123456789ab --checkpoint
 ```
 
-- `--account`, `--agent-profile`, `--roll-accounts` and `--kind terminal` are a 2 beside it, and so is an
+- `--account`, `--agent-profile` and `--roll-accounts` are a 2 beside it, and so is an
   id that is not `ext_` and 8 hex. An agent nobody registered is a 4. `--title`, `--prompt` and
   `--unattended` work as they do for a chat session.
 - **ACP is no sandbox**, so it is refused with 6 under Enforce (`ENFORCE_UNAVAILABLE: acp-agent`) and from
@@ -2517,6 +2520,40 @@ astera sessions resume --id acp_0123456789ab --checkpoint
   session, an agent nobody registers now).
 - **From inside an agent session, the agent sessions it started are its own**: it lists, reads, sends to,
   cancels, resumes and stops those, and any other agent session is a 5 naming its id.
+
+**`sessions create --agent <ext_id> --kind terminal` opens the agent's own terminal program instead**, a
+terminal agent session: the Host runs it in a pty, Astera open or closed, and answers its row once the
+program runs. Only Google Antigravity and OpenCode open in a terminal; any other registration is a 2
+naming them, with `code` `UNSUPPORTED_AGENT`.
+
+```sh
+astera sessions create --agent ext_0a1b2c3d --kind terminal --cwd . --title "build"
+astera sessions read --id agt_0123456789ab
+astera sessions send --id agt_0123456789ab --text "explain the build" --wait
+astera sessions stop --id agt_0123456789ab
+astera sessions resume --id agt_0123456789ab
+```
+
+- The row is a `terminal` with no `accountId`, its id `agt_` and 12 hex. Its `state` is the one its agent
+  reports itself: Antigravity by OSC 7501 records and its statusLine file, OpenCode by Astera's status plugin.
+  `sources` says where each comes from, and `none` when its start could not wire them (OpenCode run with
+  a person's own config folder): such a session's state is `unknown`, and `sessions send --wait` to it is a
+  6 before anything is typed.
+- It starts without a prompt in this version, so `--prompt` beside it is a 2: start it, then type the first
+  one with `sessions send`. `--unattended` is a 2 too, since it asks in its own screen, where a person
+  answers it, unless Astera's "Run agents without permission checks" is on.
+- **It is no sandbox**, so it is refused with 6 under Enforce (`ENFORCE_UNAVAILABLE: agent-terminal`) and
+  from inside a sandboxed session (`SANDBOX_UNAVAILABLE: agent-terminal`). Its own `astera` calls are not
+  sandboxed while it runs.
+- `sessions read` and `sessions send` work on it as on any terminal session, from any session, except that
+  an agent's send to it while it waits on a question is a 6: a person answers it. `sessions cancel` and
+  `sessions option` are a 2: they are for an agent session in a chat.
+- **`sessions stop`** ends its program (`via` is `killed`) and keeps it listed, not alive, with its folder
+  and the conversation it last reported; one that is not running is a 6. **`sessions resume`** starts it
+  again in place on that conversation (Antigravity's `--conversation`, OpenCode's `--session`), with the
+  same id, folder and title. One that never reported a conversation is a 6 (start a new session), and so
+  are one that runs and one whose registration is gone or no longer opens in a terminal. `--checkpoint`
+  is a 2. From inside an agent session, only the session that started it stops or resumes it.
 
 **`runs stop` is reversible, which is why it is not called cancel.** It closes the run's open worker
 dispatches, stops the run's coordinator session when it has one, and pauses the run. A run that has
