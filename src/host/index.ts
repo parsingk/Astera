@@ -1352,7 +1352,8 @@ async function main(): Promise<void> {
       chats: rollingWiring?.chats ?? null,
       // An ACP agent session's facts, conversation, cancel, option, stop and card (S5 Task 9)
       acp,
-      // An agent terminal session's usage and model (S5b Task 5); its status comes through `sessions`
+      // An agent terminal session's usage and model in its facts (S5b Task 5), and its stop and resume (Task 6); its status
+      // comes through `sessions`
       agentTerminals
     })),
     // Whether a caller's session runs in the sandbox, from its pty's or chat proc's note: what it starts then starts in

@@ -113,7 +113,8 @@ export interface RemoteSessionDeps {
   /** The Host's ACP agent sessions (S5 Task 9). Null or absent: an `acp_` id is no session here. */
   acp?: RemoteAcpSessions | null
   /** The Host's agent terminal sessions (S5b): agy's usage and model in their facts (Task 5), their stop and resume
-   *  (Task 6). Null or absent: an `agt_` id is no session here. */
+   *  (Task 6). Null or absent (a Host built without them), an `agt_` id is answered as any other id is, through
+   *  `sessions`: its facts carry no usage or model, and its stop and resume are not an agent terminal's. */
   agentTerminals?: RemoteAgentTerminals | null
 }
 

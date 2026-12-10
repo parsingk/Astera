@@ -2546,8 +2546,8 @@ astera sessions resume --id agt_0123456789ab
   from inside a sandboxed session (`SANDBOX_UNAVAILABLE: agent-terminal`). Its own `astera` calls are not
   sandboxed while it runs.
 - `sessions read` and `sessions send` work on it as on any terminal session, from any session, except that
-  an agent's send to it while it waits on a question is a 6: a person answers it. `sessions cancel` and
-  `sessions option` are a 2: they are for an agent session in a chat.
+  an agent's send to it while it waits on a question or a permission prompt is a 6: a person answers it.
+  `sessions cancel` and `sessions option` are a 2: they are for an agent session in a chat.
 - **`sessions stop`** ends its program (`via` is `killed`) and keeps it listed, not alive, with its folder
   and the conversation it last reported; one that is not running is a 6. **`sessions resume`** starts it
   again in place on that conversation (Antigravity's `--conversation`, OpenCode's `--session`), with the

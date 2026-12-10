@@ -1226,14 +1226,14 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     summary: "stop the turn an agent session started with --agent in a chat is running",
     detail:
       "Asks the agent to stop its turn and closes the session's open permission cards. `outcome` is confirmed when the agent answered the turn as cancelled, unconfirmed when it did not in time (its process is then ended and the session reads unknown), and not-running when no turn was running. A terminal or chat session started on an account is 2, and so is a terminal agent session (--kind terminal). From inside another agent session it is refused with 5. With --request-id a retry is not cancelled twice.",
-    flags: [ID('<sessionId>', 'the agent session (from `sessions list --acp`)')]
+    flags: [ID('<sessionId>', 'the ACP chat session (from `sessions list --acp`)')]
   },
   'sessions-option': {
     summary: 'set one of the options an agent session started with --agent in a chat offers',
     detail:
       "Sets one of the session's config options (a mode or a model, as the agent offers them) and answers every option as the agent now has it, in `configOptions`. A boolean option takes true or false. An option or a value the agent does not offer is 2, and the refusal names what it offers; a session that is not ready (a turn running, a card open) is 6. A terminal or chat session started on an account is 2, and so is a terminal agent session (--kind terminal). From inside a sandboxed session, or another agent session, it is refused with 5.",
     flags: [
-      ID('<sessionId>', 'the agent session (from `sessions list --acp`)'),
+      ID('<sessionId>', 'the ACP chat session (from `sessions list --acp`)'),
       { name: 'config', value: '<id>', required: true, about: 'the option to set' },
       { name: 'value', value: '<value>', required: true, about: 'its new value' }
     ]
