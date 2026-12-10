@@ -153,6 +153,12 @@ describe('catalog reasons and keys', () => {
       expect(t.evidence!.map(e => e.ref)).toContain('src/host/agentTerminals.test.ts')
     }
   })
+  // Final review, Task 10 minor: principle 1. Claude and Codex terminals are the native ones; the capability is only the
+  // agents Astera opens in a terminal of their own, and must never leak onto the two providers
+  it('terminalSession is unsupported for claude and codex', () => {
+    for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.terminalSession.status, id).toBe('unsupported')
+  })
+
   it('terminalSession is unsupported for copilot, deepseek-harness and gemini-cli', () => {
     for (const id of ['github-copilot-cli', 'deepseek-harness', 'gemini-cli']) {
       expect(catalogEntry(id)!.capabilities.terminalSession.status).toBe('unsupported')

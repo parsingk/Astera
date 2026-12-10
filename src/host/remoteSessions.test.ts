@@ -572,6 +572,28 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
     expect((await h.call('sessions-resume', { id: THEIRS }, h.controller('c3', 'person'))).status).toBe(200)
     expect(h.opened).toHaveLength(2)
   })
+
+  // Final review, Task 6 minor: ADR-UA-11 at the layer an agent actually calls. A shell inside another agent session (a
+  // Claude terminal, another agent terminal) is an agent caller: it neither stops nor resumes an agent terminal session
+  // it did not start, while the session that started one reaches it, and a person's own shell reaches any
+  it("an agent's shell neither stops nor resumes an agent terminal session it did not start", async () => {
+    const h = await agentRig()
+    for (const from of ['ses-other', 'agt_00000000000f']) {
+      for (const cmd of ['sessions-stop', 'sessions-resume']) {
+        const r = await h.call(cmd, { id: THEIRS }, h.cli, from)
+        expect(r.status, `${cmd} from ${from}`).toBe(403)
+        expect(error(r), `${cmd} from ${from}`).toContain(THEIRS)
+      }
+    }
+    expect(h.opened).toEqual([])
+    expect(h.killed).toEqual([])
+    // The shell of the session that started it resumes and stops it
+    expect((await h.call('sessions-resume', { id: BOXED }, h.cli, 'ses-box')).status).toBe(200)
+    expect(await h.call('sessions-stop', { id: BOXED }, h.cli, 'ses-box')).toMatchObject({ status: 200, body: { stopped: true, via: 'killed' } })
+    // A person's own shell (no session) reaches another's
+    expect((await h.call('sessions-resume', { id: THEIRS }, h.cli)).status).toBe(200)
+    expect(h.opened).toHaveLength(2)
+  })
 })
 
 // Phase 9a review M11: the rigs never run index.ts, so its wiring is guarded by its text (the
