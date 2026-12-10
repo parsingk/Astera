@@ -41,7 +41,9 @@ export interface AcpConnectionOptions {
   /** Asked once per permission request of this session. A result after the request was answered (a cancel, the end of
    *  the connection) is dropped; an option the agent did not offer is sent as cancelled. */
   onPermission(ask: AcpPermissionAsk): Promise<AcpPermissionOutcome>
-  /** Once, when the connection ends after it opened for a reason other than dispose: the process ended or broke the protocol. */
+  /** Once, when the connection ends after it opened for a reason other than dispose: the process ended or broke the protocol.
+   *  The connection has killed the process tree by then (nothing the agent started is left running, spec 12.1); `stderrTail`
+   *  is redacted. */
   onEnd?(e: { kind: 'exited' | 'violation'; exitCode?: number; stderrTail?: string; detail?: string }): void
   checkHandshake?(h: HandshakeFacts): void // Task 3: a throw refuses before any session/* request
   timeouts?: { initializeMs?: number; openMs?: number; configMs?: number; closeMs?: number; cancelMs?: number }
@@ -53,13 +55,15 @@ export interface AcpConnection {
   configOptions(): AcpConfigOption[]
   prompt(text: string): Promise<{ stopReason: string }>
   /** Sends session/cancel and answers every open permission request cancelled at once; 'confirmed' when the prompt's
-   *  response arrives within CANCEL_WAIT_MS, else 'unconfirmed'. Kills nothing. 'confirmed' at once with no turn running. */
+   *  response arrives within CANCEL_WAIT_MS, else 'unconfirmed'. Kills nothing. With no turn running it sends nothing,
+   *  still answers the open permission requests, and is 'confirmed' at once. */
   cancel(): Promise<'confirmed' | 'unconfirmed'>
   setConfigOption(configId: string, value: string | boolean): Promise<AcpConfigOption[]>
   closeSession(): Promise<'closed' | 'not-offered'>
   /** Ends the connection on purpose and kills the process tree (killOnce); onEnd is not called. Idempotent. */
   dispose(): void
-  /** Settles when the process is seen to end; never rejects, and never settles for an end that was not seen. */
+  /** Settles when the process is seen to end, its stderr tail redacted; never rejects, and never settles for an end that
+   *  was not seen. */
   readonly exited: Promise<{ exitCode: number; stderrTail?: string }>
   hasExited(): boolean
 }
@@ -148,6 +152,14 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   const open = new Set<(o: AcpPermissionOutcome, why: string) => void>()
   /** Updates held until session/new names the session; null once it has. */
   let early: Array<Record<string, unknown>> | null = []
+  /** Whether a line that came after the end was logged: the peer still reads lines after it is closed, and the first one
+   *  is logged, the rest only dropped. */
+  let lateLogged = false
+  const late = (what: string): void => {
+    if (lateLogged) return
+    lateLogged = true
+    log(`dropped ${what} after the connection ended`)
+  }
 
   // Task 1's limits: one line at most JSONRPC_LINE_MAX_CHARS, JSONRPC_PENDING_MAX requests of ours waiting, JSONRPC_INCOMING_MAX
   // of the agent's in flight. A line over the limit is a violation whether the peer or the process's splitter finds it.
@@ -158,7 +170,8 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   a.proc.onOversize?.((chars) => violation(chars))
 
   /** Ends the connection once: every open permission request is answered cancelled (its in-flight slot comes back),
-   *  every pending call rejects with `failure`, and an end the caller did not ask for is reported. */
+   *  every pending call rejects with `failure`, the process tree is killed when `kill`, and an end the caller did not ask
+   *  for is reported. Nothing the agent says afterwards is delivered or asked. */
   function end(failure: AcpFailure, report: EndReport | null, kill: boolean): void {
     if (terminal) return
     terminal = failure
@@ -181,15 +194,19 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   }
 
   a.proc.onExit((e) => {
-    const tail = e.stderrTail !== undefined ? { stderrTail: e.stderrTail } : {}
+    // The agent's last words may echo a credential: redacted once, here, for every place they go. Not cut: the handle
+    // already bounds the tail, and its end is what explains the crash
+    const stderrTail = e.stderrTail !== undefined ? redactAgentText(e.stderrTail, Number.MAX_SAFE_INTEGER) : undefined
+    const tail = stderrTail !== undefined ? { stderrTail } : {}
     if (e.endNotSeen !== true && !exitSeen) {
       exitSeen = true
       seen({ exitCode: e.exitCode, ...tail })
     }
+    // Killed too: the leader is gone, but what it started may still be running in its group (spec 12.1)
     end(
-      new AcpFailure('exited', `the agent process exited with code ${e.exitCode}${e.stderrTail ? `: ${e.stderrTail}` : ''}`, e.stderrTail),
+      new AcpFailure('exited', `the agent process exited with code ${e.exitCode}${stderrTail ? `: ${stderrTail}` : ''}`, stderrTail),
       { kind: 'exited', exitCode: e.exitCode, ...tail },
-      false
+      true
     )
   })
 
@@ -209,6 +226,10 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   }
 
   function deliver(p: Record<string, unknown>, u: Record<string, unknown>): void {
+    if (terminal) {
+      late('a session/update')
+      return
+    }
     if (p.sessionId !== sessionId) {
       log(`dropped a session/update for another session: ${String(u.sessionUpdate).slice(0, 60)}`)
       return
@@ -218,6 +239,10 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   }
 
   peer.onNotification((method, params) => {
+    if (terminal) {
+      late(`a ${method.slice(0, 60)} notification`)
+      return
+    }
     // Any other notification may carry an account's email (auth/status_update): its payload is not read
     if (method !== 'session/update') {
       log(`ignored a ${method.slice(0, 60)} notification`)
@@ -286,6 +311,12 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   }
 
   peer.onRequest((method, params, id) => {
+    if (terminal) {
+      // No new hold once the connection is over: a permission is answered cancelled without asking anyone
+      late(`a ${method.slice(0, 60)} request`)
+      if (method === 'session/request_permission') return { outcome: { outcome: 'cancelled' } }
+      throw new JsonRpcError(METHOD_NOT_FOUND, `method not found: ${method.slice(0, 100)}`)
+    }
     if (method === 'session/request_permission') return permission(params, id)
     // fs/*, terminal/* and anything else: no client capability is advertised (S5 Ruling)
     log(`refused ${method.slice(0, 60)}`)
@@ -361,8 +392,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       },
       async cancel() {
         const running = turn
-        if (running === null) return 'confirmed'
-        if (!terminal) {
+        if (running !== null && !terminal) {
           log('session/cancel')
           try {
             peer.notify('session/cancel', { sessionId: providerSessionId })
@@ -370,7 +400,9 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
             log(`session/cancel could not be sent: ${messageOf(e)}`)
           }
         }
-        for (const answer of [...open]) answer({ outcome: 'cancelled' }, 'the turn was cancelled')
+        // Every open permission request, a turn running or not
+        for (const answer of [...open]) answer({ outcome: 'cancelled' }, 'cancelled')
+        if (running === null) return 'confirmed'
         let timer: ReturnType<typeof setTimeout> | undefined
         const how = await Promise.race([running, new Promise<'late'>((r) => (timer = setTimeout(() => r('late'), a.timeouts?.cancelMs ?? CANCEL_WAIT_MS)))])
         clearTimeout(timer)

@@ -348,7 +348,7 @@ describe('openAcpConnection over the scenario fake', () => {
  *  has no onOversize, as a Host-backed handle has none: only the peer's own limits stand. */
 function scripted(answer: (msg: { id: number; method: string }) => unknown) {
   let cb: (line: string) => void = () => {}
-  let exit: (e: { exitCode: number }) => void = () => {}
+  let exit: (e: { exitCode: number; stderrTail?: string }) => void = () => {}
   const written: Array<Record<string, unknown>> = []
   let kills = 0
   const emit = (msg: unknown): void => cb(typeof msg === 'string' ? msg : JSON.stringify({ jsonrpc: '2.0', ...(msg as object) }))
@@ -372,8 +372,38 @@ function scripted(answer: (msg: { id: number; method: string }) => unknown) {
       setImmediate(() => exit({ exitCode: 1 }))
     }
   }
-  return { proc, written, emit, kills: () => kills }
+  /** The process ending by itself, as the handle reports it. */
+  const die = (e: { exitCode: number; stderrTail?: string }): void => exit(e)
+  return { proc, written, emit, die, kills: () => kills }
 }
+
+const answersOpen = (m: { method: string }): unknown => (m.method === 'initialize' ? { protocolVersion: 1 } : m.method === 'session/new' ? { sessionId: 'p1' } : undefined)
+
+/** A connection over `s` that records what it hands its caller; onPermission never settles unless `o` says otherwise. */
+function overScripted(s: ReturnType<typeof scripted>, o: Partial<AcpConnectionOptions> = {}) {
+  const updates: AcpUpdate[] = []
+  const asked: AcpPermissionAsk[] = []
+  const ends: Array<Parameters<NonNullable<AcpConnectionOptions['onEnd']>>[0]> = []
+  const logs: string[] = []
+  const opening = openAcpConnection({
+    proc: s.proc,
+    cwd: '.',
+    clientVersion: '1',
+    open: { kind: 'new' },
+    log: (l) => logs.push(l),
+    onUpdate: (u) => updates.push(u),
+    onPermission: (a) => {
+      asked.push(a)
+      return new Promise(() => {})
+    },
+    onEnd: (e) => ends.push(e),
+    ...o
+  })
+  opening.then((c) => conns.push(c), () => {})
+  return { opening, updates, asked, ends, logs }
+}
+
+const SECRET_TAIL = 'request failed: Authorization: Bearer sk-live-123.abc\nGEMINI_API_KEY=AIzaSyABC123\nagent crashed: out of memory'
 
 describe('openAcpConnection over a scripted process', () => {
   it('runs the peer with the in-flight and line limits; an end answers every open permission cancelled', async () => {
@@ -410,5 +440,87 @@ describe('openAcpConnection over a scripted process', () => {
     // The slots the person held are given back: each open request was answered cancelled
     await until(() => (s.written.filter((w) => w.result !== undefined).length === JSONRPC_INCOMING_MAX ? true : undefined))
     expect(s.written.filter((w) => w.result !== undefined).map((w) => w.result)).toEqual(Array.from({ length: JSONRPC_INCOMING_MAX }, () => ({ outcome: { outcome: 'cancelled' } })))
+  })
+
+  it('a stderr tail is redacted in the failure, onEnd and exited, and its end is kept', async () => {
+    const hidden = (t: string | undefined): void => {
+      expect(t).toBeDefined()
+      expect(t).not.toContain('sk-live-123')
+      expect(t).not.toContain('AIzaSyABC123')
+      expect(t).toContain('Bearer [redacted]')
+      // The end of the tail is what explains the crash
+      expect(t?.endsWith('agent crashed: out of memory')).toBe(true)
+    }
+    // A CLI that dies at birth
+    const born = scripted(() => undefined)
+    const opening = overScripted(born).opening
+    born.die({ exitCode: 2, stderrTail: SECRET_TAIL })
+    const f = await failureOf(opening)
+    expect(f.kind).toBe('exited')
+    hidden(f.stderrTail)
+    hidden(f.message)
+    // One that dies mid-turn, after a long tail
+    const long = 'x'.repeat(4_000) + SECRET_TAIL
+    const s = scripted(answersOpen)
+    const o = overScripted(s)
+    const c = await bounded(o.opening)
+    const turn = c.prompt('go')
+    s.die({ exitCode: 3, stderrTail: long })
+    const g = await failureOf(turn)
+    hidden(g.stderrTail)
+    hidden(g.message)
+    expect(o.ends).toHaveLength(1)
+    hidden(o.ends[0].stderrTail)
+    hidden((await bounded(c.exited)).stderrTail)
+  })
+
+  it('an exit mid-session kills the process tree too, once', async () => {
+    const s = scripted(answersOpen)
+    const o = overScripted(s)
+    const c = await bounded(o.opening)
+    const turn = c.prompt('go')
+    s.die({ exitCode: 3 })
+    expect((await failureOf(turn)).kind).toBe('exited')
+    // What the agent started may outlive it (a process group): the tree is ended as the agent exits
+    expect(s.kills()).toBe(1)
+    c.dispose()
+    expect(s.kills()).toBe(1)
+    expect(o.ends).toEqual([{ kind: 'exited', exitCode: 3 }])
+  })
+
+  it('nothing is delivered or asked after a violation or a dispose', async () => {
+    const ask = (id: string) => ({ id, method: 'session/request_permission', params: { sessionId: 'p1', toolCall: TOOL, options: OPTIONS } })
+    const update = { method: 'session/update', params: { sessionId: 'p1', update: text('late') } }
+    const broken = scripted(answersOpen)
+    const b = overScripted(broken)
+    const c = await bounded(b.opening)
+    broken.emit('x'.repeat(JSONRPC_LINE_MAX_CHARS + 1))
+    broken.emit(update)
+    broken.emit(ask('after-violation'))
+    const disposed = scripted(answersOpen)
+    const d = overScripted(disposed)
+    const e = await bounded(d.opening)
+    e.dispose()
+    disposed.emit(update)
+    disposed.emit(ask('after-dispose'))
+    for (const [s, o, id] of [[broken, b, 'after-violation'], [disposed, d, 'after-dispose']] as const) {
+      await until(() => (s.written.some((w) => w.id === id) ? true : undefined))
+      expect(o.updates).toEqual([])
+      expect(o.asked).toEqual([])
+      expect(s.written.find((w) => w.id === id)?.result).toEqual({ outcome: { outcome: 'cancelled' } })
+      expect(o.logs.some((l) => l.includes('after the connection ended'))).toBe(true)
+    }
+    expect(c.hasExited()).toBe(true)
+  })
+
+  it('cancel with no turn running answers an open permission cancelled', async () => {
+    const s = scripted(answersOpen)
+    const o = overScripted(s)
+    const c = await bounded(o.opening)
+    s.emit({ id: 'between', method: 'session/request_permission', params: { sessionId: 'p1', toolCall: TOOL, options: OPTIONS } })
+    await until(() => (o.asked.length > 0 ? true : undefined))
+    expect(await bounded(c.cancel())).toBe('confirmed')
+    await until(() => (s.written.some((w) => w.id === 'between') ? true : undefined))
+    expect(s.written.find((w) => w.id === 'between')?.result).toEqual({ outcome: { outcome: 'cancelled' } })
   })
 })
