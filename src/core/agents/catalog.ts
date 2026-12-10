@@ -17,11 +17,14 @@ function cap<T = boolean>(agentId: string, key: Key, implemented: boolean, value
 
 const NO_COORDINATOR = 'external agents are kept out of coordinator Jobs; no Astera tools handed to an ACP agent (mcpServers: [])'
 
+const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'opencode']
+
 function nativeCaps(id: string, usageReported: boolean): AgentCapabilities {
   const roles = Object.fromEntries(ROLES.map(r => [r, cap(id, `role:${r}`, true)])) as Record<Role, Capability>
   return {
     roles,
     structuredChat: cap(id, 'structuredChat', true),
+    terminalSession: cap(id, 'terminalSession', false),
     streaming: cap(id, 'streaming', true),
     toolCalls: cap(id, 'toolCalls', true),
     permission: cap(id, 'permission', true, 'provider-native' as const),
@@ -50,6 +53,8 @@ function acpCaps(id: string): AgentCapabilities {
       reviewer: cap(id, 'role:reviewer', true),
     },
     structuredChat: cap(id, 'structuredChat', true),
+    // Only Antigravity and OpenCode report their status over an official terminal channel; the other ACP agents stay chat only.
+    terminalSession: cap(id, 'terminalSession', TERMINAL_AGENTS.includes(id)),
     streaming: cap(id, 'streaming', true),
     toolCalls: cap(id, 'toolCalls', true),
     permission: cap(id, 'permission', true, 'host-mediated' as const),

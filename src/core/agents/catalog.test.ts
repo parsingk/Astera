@@ -145,8 +145,22 @@ describe('catalog reasons and keys', () => {
     expect(catalogEntry('claude')!.capabilities.usage).toMatchObject({ status: 'supported', value: 'reported' })
     expect(catalogEntry('codex')!.capabilities.usage).toMatchObject({ status: 'unsupported', value: 'unavailable' })
   })
+  it('terminalSession is unverified with reason contract tests only for antigravity and opencode', () => {
+    for (const id of ['google-antigravity', 'opencode']) {
+      const t = catalogEntry(id)!.capabilities.terminalSession
+      expect(t).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+      expect(t.evidence!.every(e => e.kind === 'contract')).toBe(true)
+      expect(t.evidence!.map(e => e.ref)).toContain('src/host/agentTerminals.test.ts')
+    }
+  })
+  it('terminalSession is unsupported for copilot, deepseek-harness and gemini-cli', () => {
+    for (const id of ['github-copilot-cli', 'deepseek-harness', 'gemini-cli']) {
+      expect(catalogEntry(id)!.capabilities.terminalSession.status).toBe('unsupported')
+    }
+    expect(customEntry('ext_0123abcd', 'Mine').capabilities.terminalSession.status).toBe('unsupported')
+  })
   it('every entry has exactly the contract capability keys', () => {
-    const keys = ['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'mcp', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'toolCalls', 'usage']
+    const keys = ['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'mcp', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage']
     for (const e of BUILTIN_CATALOG) expect(Object.keys(e.capabilities).sort()).toEqual(keys)
   })
 })

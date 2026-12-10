@@ -30,6 +30,8 @@ export interface Capability<T = boolean> {
 export interface AgentCapabilities {
   roles: Record<Role, Capability>
   structuredChat: Capability
+  /** The agent opens as a terminal session the Host owns (agent-terminals), not as an ACP chat. */
+  terminalSession: Capability
   streaming: Capability
   toolCalls: Capability
   permission: Capability<'host-mediated' | 'provider-native' | 'none'>

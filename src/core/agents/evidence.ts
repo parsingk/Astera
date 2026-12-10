@@ -85,6 +85,15 @@ export type CollaborationRecord =
 /** The S5 real-account run of Antigravity's conversation session: one record per capability it showed. */
 const s5Run = (note: string): Evidence => ({ kind: 'real-account', ref: 'S5 real run 2026-12-10, acp_d3fdebad10f8', date: '2026-12-10', version: '1.5.27', platform: 'win32', note })
 
+/** The contract tests of the terminal sessions (S5b): the launch builders, the status channels, the Host's pty ownership and the app's tabs. Real Antigravity and OpenCode runs are not yet recorded. */
+const TERMINAL_CONTRACT = [
+  'src/core/agentTerminals/launch.test.ts',
+  'src/core/agentTerminals/status.test.ts',
+  'src/core/agentTerminals/opencodePlugin.test.ts',
+  'src/host/agentTerminals.test.ts',
+  'src/renderer/src/lib/agentTerminals.test.ts',
+]
+
 const RECORDS: readonly EvidenceRecord[] = [
   { agentId: 'claude', capability: 'role:interactive', evidence: real('existing terminal and chat sessions') },
   { agentId: 'claude', capability: 'role:coordinator', evidence: real('coordinator.ts, astera-orchestration skill, external coordinator design 2026-10-13') },
@@ -104,6 +113,9 @@ const RECORDS: readonly EvidenceRecord[] = [
   // request answered from the app's card in manual mode, config options, and a resume after its process was killed. Its cancel,
   // reviewer role and fork were not exercised by it.
   { agentId: 'google-antigravity', capability: 'role:worker', evidence: { kind: 'real-account', ref: 'PoC-A 2026-12-10, dsp_43156e482407d995, dsp_4323c04284700ee0', date: '2026-12-10', version: '1.5.27', platform: 'win32', note: 'permissions were answered in yolo mode' } },
+  ...(['google-antigravity', 'opencode'] as const).flatMap(agentId => TERMINAL_CONTRACT.map((ref): EvidenceRecord => ({
+    agentId, capability: 'terminalSession', evidence: { kind: 'contract', ref, date: '2026-12-10', note: 'fake agent program and fake status channel; no real agent or account' }
+  }))),
   ...([
     ['role:interactive', 'a person held a conversation with it in an Astera agent session (edit and command turns, then end)'],
     ['structuredChat', 'turns, messages and tool cards showed in the conversation view'],
