@@ -30,10 +30,15 @@ export const AGY_STATUS_FIELDS: readonly string[] = [
 ]
 
 /** Run by `node <script>` from agy's statusLine: reads the payload on stdin, writes the allowlisted projection to
- *  ASTERA_AGENT_STATUS_OUT atomically, prints nothing and never fails. */
+ *  ASTERA_AGENT_STATUS_OUT atomically, prints nothing and never fails. A quota bucket's name is the one key the payload
+ *  chooses that is written, so only a plain one is (BUCKET), and never a name `put` would read as the object's own
+ *  machinery. Each run writes through a temp file of its own process, so two runs that overlap never rename each
+ *  other's half-written file, and one that gives up removes it. */
 export const AGY_CAPTURE_SCRIPT = `'use strict'
 const fs = require('fs')
 const FIELDS = ${JSON.stringify(AGY_STATUS_FIELDS)}
+const BUCKET = /^[A-Za-z0-9_.-]{1,64}$/
+const RESERVED = ['__proto__', 'constructor', 'prototype']
 function isObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v) }
 function put(dst, keys, value) {
   let o = dst
@@ -44,7 +49,7 @@ function pick(src, keys, i, dst, outKeys) {
   if (!isObj(src) && i < keys.length) return
   if (i === keys.length) { if (src !== undefined && (src === null || typeof src !== 'object')) put(dst, outKeys, src); return }
   if (keys[i] === '<bucket>') {
-    for (const b of Object.keys(src)) pick(src[b], keys, i + 1, dst, outKeys.concat(b))
+    for (const b of Object.keys(src)) if (BUCKET.test(b) && !RESERVED.includes(b)) pick(src[b], keys, i + 1, dst, outKeys.concat(b))
     return
   }
   if (Object.prototype.hasOwnProperty.call(src, keys[i])) pick(src[keys[i]], keys, i + 1, dst, outKeys.concat(keys[i]))
@@ -73,9 +78,12 @@ process.stdin.on('end', () => {
     const src = JSON.parse(input)
     const kept = {}
     for (const f of FIELDS) pick(src, f.split('.'), 0, kept, [])
-    const tmp = out + '.tmp'
+    const tmp = out + '.' + process.pid + '.tmp'
     fs.writeFileSync(tmp, JSON.stringify(Object.assign({ at: Date.now() }, kept)))
-    renameRetrying(tmp, out)
+    try { renameRetrying(tmp, out) } catch (e) {
+      try { fs.unlinkSync(tmp) } catch (e2) {}
+      throw e
+    }
   } catch (e) { /* a status line must never fail the agent */ }
 })
 process.stdin.on('error', () => {})

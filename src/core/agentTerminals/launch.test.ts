@@ -156,6 +156,81 @@ describe('AGY_CAPTURE_SCRIPT', () => {
       await fs.rm(root, { recursive: true, force: true })
     }
   })
+
+  // Final review, Task 2 and Task 5 minors: two statusLine runs that overlap must not rename each other's half-written
+  // file, and one that gives up leaves no temp file behind. The preload logs each rename's source and the process's pid.
+  it('writes through a temp file of its own process, and removes it when the rename gives up', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-agy-tmp-'))
+    try {
+      const script = path.join(root, 'cap.cjs')
+      await fs.writeFile(script, AGY_CAPTURE_SCRIPT)
+      const preload = path.join(root, 'watch.cjs')
+      await fs.writeFile(
+        preload,
+        [
+          "const fs = require('fs')",
+          'const real = fs.renameSync',
+          'let calls = 0',
+          'fs.renameSync = (from, to) => {',
+          '  calls++',
+          "  fs.appendFileSync(process.env.REFUSE_LOG, JSON.stringify({ pid: process.pid, from }) + '\\n')",
+          '  if (calls <= Number(process.env.REFUSE_RENAMES)) throw Object.assign(new Error(process.env.REFUSE_CODE), { code: process.env.REFUSE_CODE })',
+          '  return real(from, to)',
+          '}'
+        ].join('\n')
+      )
+      const run = async (name: string, times: number): Promise<{ out: string; renames: Array<{ pid: number; from: string }> }> => {
+        const out = path.join(root, `${name}.json`)
+        const log = path.join(root, `${name}.log`)
+        await runNode(script, '{"agent_state":"idle"}', { ASTERA_AGENT_STATUS_OUT: out, REFUSE_LOG: log, REFUSE_RENAMES: String(times), REFUSE_CODE: 'EBUSY' }, ['--require', preload])
+        const renames = (await fs.readFile(log, 'utf8'))
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => JSON.parse(l) as { pid: number; from: string })
+        return { out, renames }
+      }
+      const once = await run('once', 0)
+      expect(once.renames).toHaveLength(1)
+      expect(once.renames[0].from).toBe(`${once.out}.${once.renames[0].pid}.tmp`)
+      expect(JSON.parse(await fs.readFile(once.out, 'utf8'))).toMatchObject({ agent_state: 'idle' })
+      const gaveUp = await run('gave-up', 99)
+      expect(gaveUp.renames).toHaveLength(5)
+      expect(existsSync(gaveUp.out)).toBe(false)
+      // Nothing of that write is left: no temp file beside where the status would have gone
+      expect((await fs.readdir(root)).filter((n) => n.startsWith('gave-up.json'))).toEqual([])
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  })
+
+  // Final review, Task 2 minor: a quota bucket's name is the one key the statusLine chooses that reaches the disk. Only a
+  // plain key is written: never one that could carry an address or other free text, and never __proto__, which would
+  // walk `put` onto Object.prototype.
+  it('writes a quota bucket only under a plain key name', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-agy-bucket-'))
+    try {
+      const script = path.join(root, 'cap.cjs')
+      await fs.writeFile(script, AGY_CAPTURE_SCRIPT)
+      const outFile = path.join(root, 'status.json')
+      const bucket = { remaining_fraction: 0.5, reset_time: '2026-12-12T00:00:00Z' }
+      const long = 'k'.repeat(65)
+      const payload = {
+        agent_state: 'idle',
+        quota: { weekly: bucket, 'gemini-2.5_pro.v1': bucket, 'x@y.com': bucket, 'a b': bucket, [long]: bucket, '': bucket, constructor: bucket, prototype: bucket }
+      }
+      await runNode(script, JSON.stringify(payload), { ASTERA_AGENT_STATUS_OUT: outFile })
+      const j = JSON.parse(await fs.readFile(outFile, 'utf8'))
+      expect(Object.keys(j.quota).sort()).toEqual(['gemini-2.5_pro.v1', 'weekly'])
+      expect(JSON.stringify(j)).not.toContain('@')
+      // A __proto__ bucket, as JSON can carry one: nothing is written for it
+      await runNode(script, '{"agent_state":"idle","quota":{"__proto__":{"remaining_fraction":0.5}}}', { ASTERA_AGENT_STATUS_OUT: outFile })
+      const p = JSON.parse(await fs.readFile(outFile, 'utf8'))
+      delete p.at
+      expect(p).toEqual({ agent_state: 'idle' })
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  })
 })
 
 describe.runIf(process.platform === 'win32')('the capture command through the shells agy uses on Windows', () => {
