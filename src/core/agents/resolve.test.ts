@@ -46,12 +46,13 @@ describe('resolveAgent', () => {
     for (const c of [ctx(), ctx({ handshake: h })]) {
       const r = resolveAgent(oc, ext('opencode'), c)
       expect(r.roles.coordinator).toMatchObject({ eligible: false, status: 'unsupported' })
-      expect(r.roles.interactive.eligible).toBe(false)
+      expect(r.roles.interactive).toMatchObject({ eligible: true, status: 'unverified' })
     }
   })
-  it("a handshake without loadSession and without resume makes resume 'none'", () => {
+  it("a handshake without loadSession and without resume makes resume 'checkpoint-restart', still unverified", () => {
     const none = resolveAgent(oc, ext('opencode'), ctx({ handshake: parseInitialize({ protocolVersion: 1, agentCapabilities: {} }) }))
-    expect(none.capabilities.resume).toMatchObject({ status: 'unsupported', value: 'none' })
+    expect(none.capabilities.resume).toMatchObject({ status: 'unverified', value: 'checkpoint-restart', reason: 'the agent declared neither loadSession nor session resume at initialize: Astera restarts it from its record' })
+    expect(none.capabilities.resume.evidence).toEqual(oc.capabilities.resume.evidence)
     const ok = resolveAgent(oc, ext('opencode'), ctx({ handshake: parseInitialize({ protocolVersion: 1, agentCapabilities: { loadSession: true } }) }))
     expect(ok.capabilities.resume.status).toBe(oc.capabilities.resume.status)
     expect(resolveAgent(oc, ext('opencode'), ctx()).capabilities.resume).toEqual(oc.capabilities.resume)
@@ -61,7 +62,7 @@ describe('resolveAgent', () => {
     const r = resolveAgent(oc, ext('opencode'), ctx({ handshake: h }))
     expect(h.sessionCapabilities.fork).toBe(true)
     expect(r.capabilities.fork.status).toBe('unsupported')
-    expect(r.capabilities.resume.status).toBe('unsupported')
+    expect(r.capabilities.resume).toEqual(oc.capabilities.resume)
     expect(r.capabilities.mcp.status).toBe('unsupported')
   })
   it('never upgrades a status and does not mutate the catalog', () => {

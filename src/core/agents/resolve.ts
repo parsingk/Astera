@@ -45,7 +45,10 @@ function narrowed<T>(c: Capability<T>, reason: string, value?: T): Capability<T>
 function withHandshake(caps: AgentCapabilities, h: HandshakeFacts): AgentCapabilities {
   const out = { ...caps }
   if (!h.loadSession && !h.sessionCapabilities.resume) {
-    out.resume = narrowed<ResumeKind>(caps.resume, 'the agent declared neither loadSession nor session resume at initialize', 'none')
+    // Astera restarts it from its own record (checkpoint): the status and evidence stay, the way to resume changes.
+    if (caps.resume.status !== 'unsupported') {
+      out.resume = { ...caps.resume, value: 'checkpoint-restart', reason: 'the agent declared neither loadSession nor session resume at initialize: Astera restarts it from its record' }
+    } else out.resume = narrowed<ResumeKind>(caps.resume, 'the agent declared neither loadSession nor session resume at initialize', 'none')
   }
   // stdio is mandatory in ACP v1, so a handshake that parsed always declares one; kept as the rule's data.
   if (!h.mcp.stdio && !h.mcp.http && !h.mcp.sse) out.mcp = narrowed(caps.mcp, 'the agent declared no MCP transport at initialize')

@@ -66,7 +66,7 @@ describe('agentRows', () => {
     expect(agy.instances.map((i) => (i.kind === 'external' ? i.id : null))).toEqual(['ext_0a1b2c3d', 'ext_11111111'])
   })
 
-  it('lists a registration that matches no preset as custom.<ext id> after the catalog, every role unverified but coordinator and interactive', () => {
+  it('lists a registration that matches no preset as custom.<ext id> after the catalog, every role unverified but coordinator', () => {
     const r = rows([], [CUSTOM])
     expect(r).toHaveLength(8)
     const custom = r[7]
@@ -75,7 +75,7 @@ describe('agentRows', () => {
     expect(custom.roles.worker.status).toBe('unverified')
     expect(custom.roles.reviewer.status).toBe('unverified')
     expect(custom.roles.coordinator.status).toBe('unsupported')
-    expect(custom.roles.interactive.status).toBe('unsupported')
+    expect(custom.roles.interactive.status).toBe('unverified')
   })
 
   it('carries the catalog notice of a preview or legacy agent', () => {

@@ -89,8 +89,20 @@ describe('catalog reasons and keys', () => {
       else expect(c.roles.worker).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.roles.coordinator.reason).toContain('mcpServers: []')
-      expect(c.roles.interactive.status).toBe('unsupported')
       expect(c.filesystemIsolation).toMatchObject({ status: 'unverified', value: 'none', reason: 'not run' })
+    }
+  })
+  it("an ACP agent's interactive role is unverified with contract tests only", () => {
+    for (const id of ['google-antigravity', 'opencode']) {
+      expect(catalogEntry(id)!.capabilities.roles.interactive).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+    }
+    expect(customEntry('ext_0123abcd', 'Mine').capabilities.roles.interactive).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+  })
+  it('structuredChat, configOptions and resume are unverified with contract tests only for ACP agents', () => {
+    for (const c of [...ACP.map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
+      expect(c.structuredChat).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+      expect(c.configOptions).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+      expect(c.resume).toMatchObject({ status: 'unverified', reason: 'contract tests only', value: 'native' })
     }
   })
   it('only OpenCode has a real cancel record', () => {
@@ -136,7 +148,7 @@ describe('customEntry', () => {
     expect(e.capabilities.roles.worker).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
     expect(e.capabilities.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
     expect(e.capabilities.roles.coordinator.status).toBe('unsupported')
-    expect(e.capabilities.roles.interactive.status).toBe('unsupported')
+    expect(e.capabilities.roles.interactive.status).toBe('unverified')
     expect(e.capabilities.roles.coordinator.reason).toBe(catalogEntry('opencode')!.capabilities.roles.coordinator.reason)
     expect(customEntry('custom.ext_0123abcd', 'Mine').id).toBe('custom.ext_0123abcd')
   })

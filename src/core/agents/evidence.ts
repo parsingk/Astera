@@ -34,6 +34,10 @@ export const ACP_CONTRACT: readonly { capability: Cap; evidence: Evidence }[] = 
   { capability: 'role:worker', evidence: contract('src/core/orchestration/exec/externalWork.test.ts') },
   { capability: 'role:reviewer', evidence: contract('src/core/orchestration/exec/externalReview.test.ts') },
   { capability: 'cancel', evidence: contract('src/core/acp/client.test.ts') },
+  { capability: 'role:interactive', evidence: contract('src/host/acpSessions.test.ts') },
+  { capability: 'structuredChat', evidence: contract('src/core/acpSessions/conversation.test.ts') },
+  { capability: 'configOptions', evidence: contract('src/core/acp/connection.test.ts') },
+  { capability: 'resume', evidence: contract('src/host/acpResume.test.ts') },
 ]
 
 /** The records a capability of an agent rests on: its own, or, for a registered custom agent, which has none of its own,
