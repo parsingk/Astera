@@ -1,12 +1,17 @@
 // The normalized event envelope (spec 3.4) and the mapping from ACP session/update notifications to it.
 // Every agent-supplied free text passes through redactAgentText. `_meta` is never read.
-import type { AcpUpdate } from '../acp/connection'
+import { configOptionsOf, type AcpUpdate } from '../acp/connection'
+import type { AcpConfigOption } from '../acp/connection'
 import { redactAgentText, TURN_TEXT_MAX } from '../acp/shared'
 
 export const ENVELOPE_SCHEMA_VERSION = 1
 export const TOOL_TEXT_MAX = 2_000
 const TITLE_MAX = 300
 const NAME_MAX = 100
+const DESCRIPTION_MAX = 500
+export const CONFIG_OPTIONS_MAX = 50
+export const CONFIG_VALUES_MAX = 100
+export const PLAN_ENTRIES_MAX = 100
 
 export type EnvelopeKind = 'session.started' | 'session.ready' | 'session.closed' | 'session.state'
   | 'message.delta' | 'message.completed' | 'tool.requested' | 'tool.updated' | 'tool.result'
@@ -47,9 +52,9 @@ function toolText(v: unknown): string | undefined {
 }
 
 function toolPayload(u: Record<string, unknown>): ToolPayload | undefined {
-  const toolCallId = str(u.toolCallId)
-  if (!toolCallId) return undefined
-  const p: ToolPayload = { toolCallId }
+  const id = str(u.toolCallId)
+  if (!id) return undefined
+  const p: ToolPayload = { toolCallId: redactAgentText(id, NAME_MAX) }
   if (typeof u.title === 'string') p.title = redactAgentText(u.title, TITLE_MAX)
   if (typeof u.kind === 'string') p.kind = redactAgentText(u.kind, NAME_MAX)
   if (typeof u.status === 'string' && STATUSES.includes(u.status)) p.status = u.status as ToolPayload['status']
@@ -64,12 +69,31 @@ function toolPayload(u: Record<string, unknown>): ToolPayload | undefined {
   return p
 }
 
+const malformed = (name: unknown): EnvelopeDraft => ({
+  kind: 'notice', payload: { cause: 'malformed-update', update: typeof name === 'string' ? redactAgentText(name, NAME_MAX) : '' }
+})
+
+function safeConfigOptions(v: unknown): AcpConfigOption[] {
+  const r = (s: string, max: number): string => redactAgentText(s, max)
+  return configOptionsOf(v).slice(0, CONFIG_OPTIONS_MAX).map((o) => ({
+    id: r(o.id, NAME_MAX), name: r(o.name, TITLE_MAX), type: o.type,
+    ...(o.description !== undefined ? { description: r(o.description, DESCRIPTION_MAX) } : {}),
+    ...(o.category !== undefined ? { category: r(o.category, NAME_MAX) } : {}),
+    currentValue: typeof o.currentValue === 'string' ? r(o.currentValue, NAME_MAX) : o.currentValue,
+    ...(o.options ? { options: o.options.slice(0, CONFIG_VALUES_MAX).map((x) => ({
+      value: r(x.value, NAME_MAX), name: r(x.name, TITLE_MAX),
+      ...(x.description !== undefined ? { description: r(x.description, DESCRIPTION_MAX) } : {})
+    })) } : {})
+  }))
+}
+
 export function normalizeUpdate(u: AcpUpdate, turnId: string | undefined): EnvelopeDraft[] {
   const up = u.update
   const out = ((): EnvelopeDraft[] => {
     switch (up.sessionUpdate) {
       case 'agent_message_chunk':
       case 'user_message_chunk': {
+        if (blockText(up.content) === '') return []
         const payload: MessageDelta = {
           role: up.sessionUpdate === 'agent_message_chunk' ? 'assistant' : 'user',
           text: redactAgentText(blockText(up.content), TURN_TEXT_MAX)
@@ -84,15 +108,15 @@ export function normalizeUpdate(u: AcpUpdate, turnId: string | undefined): Envel
         return []
       case 'tool_call': {
         const p = toolPayload(up)
-        return p ? [{ kind: 'tool.requested', payload: p }] : []
+        return p ? [{ kind: 'tool.requested', payload: p }] : [malformed(up.sessionUpdate)]
       }
       case 'tool_call_update': {
         const p = toolPayload(up)
-        if (!p) return []
+        if (!p) return [malformed(up.sessionUpdate)]
         return [{ kind: p.status === 'completed' || p.status === 'failed' ? 'tool.result' : 'tool.updated', payload: p }]
       }
       case 'plan': {
-        const entries = Array.isArray(up.entries) ? up.entries.flatMap((e) => {
+        const entries = Array.isArray(up.entries) ? up.entries.slice(0, PLAN_ENTRIES_MAX).flatMap((e) => {
           if (!isObj(e) || typeof e.content !== 'string') return []
           const o: Record<string, string> = { content: redactAgentText(e.content, TITLE_MAX) }
           if (typeof e.priority === 'string') o.priority = redactAgentText(e.priority, NAME_MAX)
@@ -110,12 +134,13 @@ export function normalizeUpdate(u: AcpUpdate, turnId: string | undefined): Envel
         return [{ kind: 'usage.updated', payload: p }]
       }
       case 'config_option_update':
-        return [{ kind: 'config.updated', payload: { configOptions: Array.isArray(up.configOptions) ? up.configOptions : [], confirmed: true } }]
+        return [{ kind: 'config.updated', payload: { configOptions: safeConfigOptions(up.configOptions), confirmed: true } }]
       case 'current_mode_update': {
         const modeId = str(up.currentModeId)
         return modeId ? [{ kind: 'config.updated', payload: { modeId: redactAgentText(modeId, NAME_MAX) } }] : []
       }
       default:
+        if (typeof up.sessionUpdate !== 'string') return [malformed(up.sessionUpdate)]
         return [{ kind: 'notice', payload: { cause: 'unknown-update', update: redactAgentText(String(up.sessionUpdate), NAME_MAX) } }]
     }
   })()

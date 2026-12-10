@@ -122,7 +122,7 @@ function selectValues(v: unknown): NonNullable<AcpConfigOption['options']> {
 }
 
 /** The config options an answer or an update carries; an entry without an id, a name or a current value of its type is left out. */
-function configOptionsOf(v: unknown): AcpConfigOption[] {
+export function configOptionsOf(v: unknown): AcpConfigOption[] {
   const out: AcpConfigOption[] = []
   for (const x of Array.isArray(v) ? v : []) {
     const o = obj(x)
