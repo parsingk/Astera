@@ -1168,6 +1168,16 @@ describe('idleWorkersOf', () => {
     }
     expect(idleWorkersOf(s).map((x) => `${x.runId}:${x.dispatch.id}`)).toEqual(['run_done:d_new'])
   })
+  // PoC-A finding 8: a review session that outlives its Dispatch is the worker's rule, not a gap: neither is closed when its
+  // Dispatch ends (the agent waits for a follow-up), and both are released once the Run has finished and the grace has passed
+  it('treats a review Dispatch of a finished Run as an idle worker as it does an implementer’s', () => {
+    const s: OrchState = {
+      ...base(['run_done']),
+      tasks: [task('t1', 'run_done', 'completed')],
+      dispatches: [disp('d_work', 't1', 'sess_work'), disp('d_review', 't1', 'sess_review', { review: true })]
+    }
+    expect(idleWorkersOf(s).map((x) => x.dispatch.id)).toEqual(['d_work', 'd_review'])
+  })
   it('is one pass: a month of history is read in well under a second', () => {
     const runs = Array.from({ length: 200 }, (_, i) => `run_${i}`)
     const tasks = runs.flatMap((r) => Array.from({ length: 5 }, (_, j) => task(`${r}_t${j}`, r, 'completed')))
