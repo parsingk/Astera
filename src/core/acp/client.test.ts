@@ -195,6 +195,55 @@ describe('openAcpSession over a scripted process', () => {
     s.close()
   })
 
+  // Universal agents Task 21c: what an external agent reports about its own usage, as it reports it
+  describe('usage', () => {
+    const turnWith = async (updates: Array<Record<string, unknown>>, result: Record<string, unknown> = { stopReason: 'end_turn' }) => {
+      let cb: (line: string) => void = () => {}
+      const say = (msg: Record<string, unknown>): void => cb(JSON.stringify({ jsonrpc: '2.0', ...msg }))
+      const proc: ProcLike = {
+        pid: 1,
+        onLine: (c) => {
+          cb = c
+        },
+        onExit: () => {},
+        write: (line) => {
+          const m = JSON.parse(line) as { id?: number; method: string }
+          if (m.id === undefined) return
+          setImmediate(() => {
+            if (m.method === 'initialize') return say({ id: m.id, result: INIT })
+            if (m.method === 'session/new') return say({ id: m.id, result: { sessionId: 's9' } })
+            for (const update of updates) say({ method: 'session/update', params: { sessionId: 's9', update } })
+            say({ id: m.id, result: result })
+          })
+        },
+        kill: () => {}
+      }
+      const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {} })
+      const turn = await bounded(s.prompt('x'))
+      s.close()
+      return turn
+    }
+
+    it('keeps the last usage_update of the turn: context used and size, and the cost with its currency', async () => {
+      const turn = await turnWith([
+        { sessionUpdate: 'usage_update', used: 100, size: 1000 },
+        { sessionUpdate: 'usage_update', used: 250, size: 1000, cost: { amount: 0.0123, currency: 'USD' } }
+      ])
+      expect(turn.usage).toEqual({ context: { used: 250, size: 1000 }, cost: { amount: 0.0123, currency: 'USD' } })
+    })
+
+    it('reads the token counts a prompt response carries', async () => {
+      const turn = await turnWith([], { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14, thoughtTokens: 2, cachedReadTokens: 6 } })
+      expect(turn.usage).toEqual({ tokens: { input: 10, output: 4, total: 14, thought: 2, cachedRead: 6 } })
+    })
+
+    it('records nothing, not zeros, when the agent reported no usage or a malformed one', async () => {
+      expect(await turnWith([])).not.toHaveProperty('usage')
+      const bad = await turnWith([{ sessionUpdate: 'usage_update', used: 'many', size: -1, cost: { amount: 'x' } }], { stopReason: 'end_turn', usage: { inputTokens: -3 } })
+      expect(bad).not.toHaveProperty('usage')
+    })
+  })
+
   it('cancel with no turn in flight sends nothing and resolves at once', async () => {
     const { proc, written } = scripted((m) => (m.method === 'initialize' ? INIT : { sessionId: 's9' }))
     const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {} })
@@ -225,7 +274,7 @@ describe('openAcpSession over the fake agent', () => {
   it('runs a turn: agent info from initialize, the chunks joined, the stop reason', async () => {
     const { s } = await open('approve')
     expect(s.agent).toEqual({ name: 'fake-agent', title: 'Fake Agent', version: '0.0.1' })
-    await expect(bounded(s.prompt('review this'))).resolves.toEqual({ stopReason: 'end_turn', text: 'APPROVE', finalText: 'APPROVE' })
+    await expect(bounded(s.prompt('review this'))).resolves.toEqual({ stopReason: 'end_turn', text: 'APPROVE', finalText: 'APPROVE', usage: { tokens: { input: 1, output: 1 } } })
   })
 
   it('prints the --message text as the final message', async () => {

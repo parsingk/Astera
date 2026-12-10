@@ -29,12 +29,24 @@ export class AcpFailure extends Error {
   }
 }
 
+/** What an agent reported about its own usage in one turn, in the units it reported (universal agents Task 21c). Nothing
+ *  here is computed or priced by Astera: `tokens` come from the prompt response's `usage`, `context` and `cost` from the
+ *  last `usage_update` notification (`used` of a context window of `size`; `cost` in the agent's own currency). A field the
+ *  agent did not send, or sent malformed, is left out, and a turn with none carries no `usage` at all. */
+export interface AcpUsage {
+  tokens?: { input?: number; output?: number; total?: number; thought?: number; cachedRead?: number; cachedWrite?: number }
+  context?: { used: number; size: number }
+  cost?: { amount: number; currency: string }
+}
+
 export interface AcpTurn {
   stopReason: string
   /** Everything the agent said in the turn, for a transcript and a reviewer's verdict. */
   text: string
   /** Its last message: what it said after its last tool call (Phase 5 A1). What came before is narration. */
   finalText: string
+  /** What the agent reported about its usage in the turn; absent when it reported none. */
+  usage?: AcpUsage
 }
 
 /** A permission request as a worker's caller decides it (Phase 5 A1). */
@@ -62,6 +74,34 @@ export interface AcpSession {
 function obj(v: unknown): Record<string, unknown> | undefined {
   return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : undefined
 }
+/** A count the agent reported: a whole number from zero up, else nothing. */
+const count = (v: unknown): number | undefined => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : undefined)
+
+/** The cost of a `usage_update`: a non-negative amount and the currency the agent named. */
+const costOf = (v: unknown): AcpUsage['cost'] => {
+  const c = obj(v)
+  const amount = c?.amount
+  const currency = str(c?.currency)
+  return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 && currency !== undefined && currency !== '' ? { amount, currency: currency.slice(0, 16) } : undefined
+}
+
+/** The token counts of a prompt response's `usage`. */
+const tokensOf = (v: unknown): AcpUsage['tokens'] => {
+  const u = obj(v)
+  if (!u) return undefined
+  const out: NonNullable<AcpUsage['tokens']> = {}
+  const set = (key: keyof typeof out, n: number | undefined): void => {
+    if (n !== undefined) out[key] = n
+  }
+  set('input', count(u.inputTokens))
+  set('output', count(u.outputTokens))
+  set('total', count(u.totalTokens))
+  set('thought', count(u.thoughtTokens))
+  set('cachedRead', count(u.cachedReadTokens))
+  set('cachedWrite', count(u.cachedWriteTokens))
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
 /** `p` whose kill acts once, however often it is called (final fix wave D2): the session's close, the runner's stop and a
@@ -137,6 +177,8 @@ export async function openAcpSession(a: {
   let ended = false
   let sessionId = ''
   /** The message being collected, or null while no prompt is in flight; `size` is the characters held in `parts`. */
+  /** The last usage_update of the turn in flight (ACP reports it cumulatively, so the last one stands for the turn). */
+  let turnUsage: Pick<AcpUsage, 'context' | 'cost'> | null = null
   let turnText: { parts: string[]; size: number; last: string[]; lastSize: number } | null = null
   /** Settles when the prompt in flight ends, however it ends; null while none is. */
   let turnEnd: Promise<void> | null = null
@@ -217,7 +259,18 @@ export async function openAcpSession(a: {
       }
       onToolCall(u)
     }
-    else log(`session/update ${(kind ?? 'unknown').slice(0, 60)}`)
+    else if (kind === 'usage_update') {
+      if (turnUsage) {
+        const used = count(u.used)
+        const size = count(u.size)
+        const cost = costOf(u.cost)
+        const next: Pick<AcpUsage, 'context' | 'cost'> = {}
+        if (used !== undefined && size !== undefined && size > 0) next.context = { used, size }
+        if (cost) next.cost = cost
+        if (next.context || next.cost) turnUsage = { ...turnUsage, ...next }
+      }
+      log('session/update usage_update')
+    } else log(`session/update ${(kind ?? 'unknown').slice(0, 60)}`)
   })
 
   peer.onRequest(async (method, params) => {
@@ -288,20 +341,25 @@ export async function openAcpSession(a: {
       async prompt(text) {
         const collected = { parts: [] as string[], size: 0, last: [] as string[], lastSize: 0 }
         turnText = collected
+        turnUsage = {}
         let settle: () => void = () => {}
         turnEnd = new Promise<void>((r) => (settle = r))
         try {
           const r = obj(await call('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }))
+          const tokens = tokensOf(r?.usage)
+          const reported: AcpUsage = { ...(tokens ? { tokens } : {}), ...turnUsage }
           return {
             stopReason: str(r?.stopReason) ?? 'unknown',
             text: collected.parts.join('').slice(-TURN_TEXT_MAX),
-            finalText: collected.last.join('').slice(-TURN_TEXT_MAX)
+            finalText: collected.last.join('').slice(-TURN_TEXT_MAX),
+            ...(Object.keys(reported).length > 0 ? { usage: reported } : {})
           }
         } catch (e) {
           if (e instanceof AcpFailure) throw e
           throw new AcpFailure('protocol', e instanceof Error ? e.message : String(e))
         } finally {
           turnText = null
+          turnUsage = null
           turnEnd = null
           settle()
         }
