@@ -1299,8 +1299,8 @@ check output; no file contents are returned. `refs.transcript` (`tasks-output`) 
 turn log Astera wrote for it, paged like a terminal tail, with the app closed; an account worker's tail still needs the app. For an earlier revision it reads `tasks-output --revision <n>`, that revision's latest attempt.
 A task cancelled before the revision's first attempt is answered from
 its cancel: `status` is `cancelled` (`unknown` until the cancel is confirmed), and what only an attempt has (`attempt`,
-`agentId`, `instance`, `modelProviderId`, `sessionId`, `report`, `baseCommit`, `resultCommit`, `review` and
-`refs.diff`) is left out. A `--revision` above the task's is a 2; any other revision with no attempt, and an id nothing
+`agentId`, `instance`, `modelProviderId`, `sessionId`, `report`, `baseCommit`, `resultCommit`, `review`,
+`refs.diff` and `refs.transcript`) is left out. A `--revision` above the task's is a 2; any other revision with no attempt, and an id nothing
 has, are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host.
 
 **A delegated task tells its run's coordinator what it came to.** When a task handed out with `tasks delegate` reaches

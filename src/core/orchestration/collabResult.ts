@@ -180,7 +180,8 @@ export function collaborationResultOf(
       observed: { changedPaths: [], checks: observedChecks },
       acceptanceCriteria: [...(task.acceptanceCriteria ?? [])],
       limitations,
-      refs: { checks: `astera tasks-check-output --id ${taskId}`, transcript: `astera tasks-output --id ${taskId}` }
+      // No transcript: the revision has no attempt, and `tasks-output` would answer an earlier revision's
+      refs: { checks: `astera tasks-check-output --id ${taskId}` }
     }
   }
 

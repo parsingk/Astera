@@ -159,8 +159,11 @@ describe('collaborationResultOf', () => {
       observed: { changedPaths: [], checks: [] },
       acceptanceCriteria: ['works'],
       limitations: ['no attempt of revision 1 started: the task was cancelled before one did', 'no checks ran for this Task'],
-      refs: { checks: 'astera tasks-check-output --id tsk_1', transcript: 'astera tasks-output --id tsk_1' }
+      refs: { checks: 'astera tasks-check-output --id tsk_1' }
     })
+    // No attempt of the revision, so no transcript to name: tasks-output would answer an earlier revision's
+    const second = collaborationResultOf(state([task({ status: 'failed', revision: 2, cancelled: { by: 'person', at: 'x', confirmed: true } })], [dsp()]), 'tsk_1')!
+    expect(second.refs).toEqual({ checks: 'astera tasks-check-output --id tsk_1' })
     // A cancel still waiting on an earlier stop is unknown, and says why
     const waiting = collaborationResultOf(state([task({ status: 'failed', cancelled: { by: 'person', at: 'x', confirmed: false } })], []), 'tsk_1')!
     expect(waiting).toMatchObject({ status: 'unknown', limitations: ['the cancel is not confirmed', 'no attempt of revision 1 started: the task was cancelled before one did', 'no checks ran for this Task'] })
