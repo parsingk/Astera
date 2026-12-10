@@ -2109,6 +2109,8 @@ export const en: Record<keyof typeof ko, string> = {
   // S5b Task 9: New Session › Terminal's terminal agents (Antigravity, OpenCode), opened as a session tab
   'session.new.terminalAgents': 'Agents',
   'session.new.terminalAgents.chosen': '{agent} opens in its own terminal and uses its own sign-in, so the account, automatic resume and scheduler do not apply.',
+  'session.new.terminalAgents.bypass': '{agent} may run commands without asking you first, because Settings › Agents › Run agents without permission checks is on. Turn it off there to have it ask.',
+  'session.new.terminalAgents.asks': '{agent} asks you before it runs a command or changes a file, because Settings › Agents › Run agents without permission checks is off.',
   'session.new.terminalAgents.reopen': 'Ended agent sessions you can resume',
   'session.new.terminalAgents.running': 'Running agent sessions with no tab open',
   'session.new.folderNotSelected': '(Not selected)',

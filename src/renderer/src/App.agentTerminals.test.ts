@@ -77,6 +77,9 @@ describe('New Session › Terminal › an agent', () => {
     expect(dialog).toContain("startAgentTerminal(localAcpCall(cwd), { agentId: choice.id, cwd, title, agentName: choice.name })")
     expect(dialog).toContain("if ('tab' in r) return onOpen(r.tab)")
     expect(dialog).toContain('terminalAgentChoices(')
+    // Final review, Minor 2: whether the agent asks before it runs a command, from the app-wide permission mode
+    expect(dialog).toContain('<p className="modal-hint">{tm(terminalAgentAskHint(choice.name, bypass))}</p>')
+    expect(dialog).toContain('bypass={appWideYolo}')
     // A picked agent takes the place of every field an account's session has (account, profile, roll, schedule)
     expect(dialog).toMatch(/\) : terminalChoice && terminalChoices && onAgentTerminal \? \(\s*<TerminalAgentFields/)
     // Offered in the Terminal kind only, below the accounts, and the ended ones listed to open again

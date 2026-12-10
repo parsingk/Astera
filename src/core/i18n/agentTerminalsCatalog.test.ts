@@ -9,6 +9,8 @@ const KEYS = [
   'session.new.terminalAgents.chosen',
   'session.new.terminalAgents.reopen',
   'session.new.terminalAgents.running',
+  'session.new.terminalAgents.bypass',
+  'session.new.terminalAgents.asks',
   'session.spawn.enforce.agentTerminal',
   'session.spawn.sandbox.agentTerminal',
   'agentTerminal.needs.permission',
@@ -25,6 +27,8 @@ const KEYS = [
 // Each placeholder a key's words must keep, in every language
 const PLACEHOLDERS: Record<string, string[]> = {
   'session.new.terminalAgents.chosen': ['{agent}'],
+  'session.new.terminalAgents.bypass': ['{agent}'],
+  'session.new.terminalAgents.asks': ['{agent}'],
   'agentTerminal.noConversation': ['{agent}'],
   'agentTerminal.unsupportedAgent': ['{agent}']
 }
@@ -45,6 +49,15 @@ describe('the agent terminal sessions’ words', () => {
       const m = CATALOGS[lang].messages as Record<string, string>
       expect(m['agentTerminal.unsupportedAgent'], lang).toContain('Google Antigravity')
       expect(m['agentTerminal.unsupportedAgent'], lang).toContain('OpenCode')
+    }
+  })
+
+  // Final review, Minor 2: the hint names where asking is changed as the Settings screen names it, in its own language
+  it('the ask hint names the permission setting as Settings shows it, in every language', () => {
+    for (const lang of LANGS) {
+      const m = CATALOGS[lang].messages as Record<string, string>
+      for (const k of ['session.new.terminalAgents.bypass', 'session.new.terminalAgents.asks'])
+        for (const name of [m['settings.title'], m['settings.tab.agent'], m['settings.agentPermission.label']]) expect(m[k], `${lang} ${k}`).toContain(name)
     }
   })
 

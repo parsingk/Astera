@@ -2068,6 +2068,8 @@ export const ja: Catalog = {
   // S5b Task 9: New Session › Terminal's terminal agents (Antigravity, OpenCode), opened as a session tab
   'session.new.terminalAgents': 'エージェント',
   'session.new.terminalAgents.chosen': '{agent} は自分のターミナルで開き、自分のサインインを使います。そのため、アカウント、自動再開、スケジューラーは適用されません。',
+  'session.new.terminalAgents.bypass': '設定 › エージェント › 権限確認なしでエージェントを実行 がオンのため、{agent} は確認せずにコマンドを実行することがあります。実行前に確認させるには、そこでオフにしてください。',
+  'session.new.terminalAgents.asks': '設定 › エージェント › 権限確認なしでエージェントを実行 がオフのため、{agent} はコマンドを実行したりファイルを変更したりする前に確認します。',
   'session.new.terminalAgents.reopen': '再開できる終了したエージェントのセッション',
   'session.new.terminalAgents.running': 'タブが開いていない実行中のエージェントのセッション',
   'session.new.folderNotSelected': '(未選択)',

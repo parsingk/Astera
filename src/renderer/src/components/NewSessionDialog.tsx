@@ -55,6 +55,7 @@ import {
   agentTerminalTabOf,
   reopenableAgentRows,
   startAgentTerminal,
+  terminalAgentAskHint,
   terminalAgentChoices,
   type AgentTerminalRow,
   type AgentTerminalTab,
@@ -664,6 +665,7 @@ export function NewSessionDialog({
             onCancel={onCancel}
             onStarting={setAgentStarting}
             openAgentIds={openAgentIds}
+            bypass={appWideYolo}
           />
         ) : (
           <>
@@ -1207,7 +1209,8 @@ function TerminalAgentFields({
   onOpen,
   onCancel,
   onStarting,
-  openAgentIds
+  openAgentIds,
+  bypass
 }: {
   choices: TerminalAgentChoice[]
   choice: TerminalAgentChoice
@@ -1218,6 +1221,8 @@ function TerminalAgentFields({
   onCancel: () => void
   onStarting: (starting: boolean) => void
   openAgentIds: ReadonlySet<string>
+  /** Astera's app-wide permission mode is bypass: the Host does not tell the agent to ask (final review, Minor 2). */
+  bypass: boolean
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [title, setTitle] = useState('')
@@ -1259,6 +1264,7 @@ function TerminalAgentFields({
     <>
       <TerminalAgentList choices={choices} value={choice.id} disabled={starting} onChoose={onChoose} />
       <p className="modal-hint">{t('session.new.terminalAgents.chosen', { agent: choice.name })}</p>
+      <p className="modal-hint">{tm(terminalAgentAskHint(choice.name, bypass))}</p>
       <div className="field">
         <label>{t('remote.sessions.sessionTitle')}</label>
         <input type="text" value={title} maxLength={200} disabled={starting} onChange={(e) => setTitle(e.target.value)} />

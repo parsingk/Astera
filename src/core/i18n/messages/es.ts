@@ -2082,6 +2082,8 @@ export const es: Catalog = {
   // S5b Task 9: New Session › Terminal's terminal agents (Antigravity, OpenCode), opened as a session tab
   'session.new.terminalAgents': 'Agentes',
   'session.new.terminalAgents.chosen': '{agent} se abre en su propio terminal y usa su propio inicio de sesión, así que la cuenta, la reanudación automática y el programador no se aplican.',
+  'session.new.terminalAgents.bypass': '{agent} puede ejecutar comandos sin preguntarte antes, porque Configuración › Agentes › Ejecutar agentes sin comprobar permisos está activado. Desactívalo ahí para que pregunte.',
+  'session.new.terminalAgents.asks': '{agent} te pregunta antes de ejecutar un comando o cambiar un archivo, porque Configuración › Agentes › Ejecutar agentes sin comprobar permisos está desactivado.',
   'session.new.terminalAgents.reopen': 'Sesiones de agente terminadas que puedes reanudar',
   'session.new.terminalAgents.running': 'Sesiones de agente en ejecución sin pestaña abierta',
   'session.new.folderNotSelected': '(Sin seleccionar)',
