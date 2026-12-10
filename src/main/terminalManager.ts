@@ -176,6 +176,12 @@ export class TerminalManager {
     return agent ? { ...agent } : null
   }
 
+  /** The folder of each agent terminal session held now: main's folder check allows them as it does a session's (ipc.ts
+   *  assertAllowedPath), so the tab's calls, and the files its terminal links to, go through the session's own folder. */
+  agentCwds(): string[] {
+    return [...this.terminals.values()].flatMap((t) => (t.agent ? [t.agent.cwd] : []))
+  }
+
   /** Every agent terminal session held now, with its replay buffer: the renderer's `terminal.list` for them. */
   agentList(): Array<AgentTerminalInfo & { buffer: string }> {
     return [...this.terminals.values()].flatMap((t) => (t.agent ? [{ ...t.agent, buffer: t.buffer.slice(-OUTPUT_LIMIT) }] : []))

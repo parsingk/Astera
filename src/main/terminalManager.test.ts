@@ -400,6 +400,21 @@ describe('TerminalManager', () => {
       expect(mgr.agentList()).toEqual([])
     })
 
+    // Final review, Important 1: the folder of an agent terminal session main holds is a session's folder, which main's
+    // folder check allows, so the tab's stop and resume, and a file its terminal links to, are not refused for it
+    it('names the folders of the agent sessions it holds, and of nothing else', async () => {
+      const { mgr } = setup()
+      expect(mgr.agentCwds()).toEqual([])
+      const pty = new FakePty()
+      ;(pty as FakePty).outlivesApp = true
+      mgr.adoptAgent({ kind: 'agent', id: ID, pty, restore })
+      mgr.adoptAgent({ kind: 'agent', id: 'agt_ba9876543210', pty: new FakePty(), restore: { agentId: 'ext_1', cwd: 'E:/other' } })
+      mgr.adopt({ kind: 'terminal', id: 'term-1', pty: new FakePty(), restore: { projectPath: 'F:/shell' } })
+      expect(mgr.agentCwds()).toEqual(['D:/work/app', 'E:/other'])
+      pty.exitCb({ exitCode: 0 })
+      expect(mgr.agentCwds()).toEqual(['E:/other'])
+    })
+
     it('reads a note without a title or a conversation, and leaves out a conversation that is not a string', async () => {
       const { mgr } = setup()
       expect(mgr.adoptAgent({ kind: 'agent', id: ID, pty: new FakePty(), restore: { agentId: 'ext_1', cwd: 'D:/p', title: null } })).toEqual({ id: ID, agentId: 'ext_1', cwd: 'D:/p', title: null })

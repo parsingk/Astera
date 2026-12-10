@@ -4792,7 +4792,10 @@ export function registerIpc(
   // root as the projectPath of the Local History snapshot. The throwing conditions and messages are
   // unchanged, so the 21 existing call sites behave identically while ignoring the return value.
   const assertAllowedPath = async (p: string): Promise<string> => {
-    const roots = allSessions().map((s) => s.cwd)
+    // An agent terminal session whose pty main holds (S5b) is a session too, shown in a tab as a Claude terminal is: its
+    // folder is allowed while main holds it, so its tab's stop and resume, and a file its terminal links to, are not
+    // refused there (final review, Important 1)
+    const roots = [...allSessions().map((s) => s.cwd), ...core.terminal.agentCwds()]
     const sessionRoot = roots.find((r) => isPathWithin(r, p))
     if (sessionRoot) return sessionRoot
     const worktree = core.worktrees.list().find((w) => isPathWithin(w.path, p)) // a registered worktree

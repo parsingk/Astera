@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { adoptAgentTerminal, agentAttentionSteps, agentTerminalStateOf, createAgentTerminalStates } from './agentTerminals'
 import { createAttentionState, type Attention } from '../core/sessions/attention'
 import type { PtyLike } from '../core/sessions/pty'
@@ -123,5 +126,16 @@ describe('adoptAgentTerminal: the reattach sweep’s agent adopter', () => {
     }
     expect(adoptAgentTerminal({ id: ID, kind: 'agent', pty: pty(), restore: {} }, d)).toBe(true)
     expect(logs.join(' ')).toMatch(/agentTerminal:created/)
+  })
+})
+
+// Final review, Important 1: a tab's close is refused FOLDER_UNKNOWN when the folder its calls go through is one main's
+// check does not know (no project open, a session started from the CLI elsewhere). main allows the folder of an agent
+// terminal session whose pty it holds, as it allows any session's: ipc.ts is not run by a test, so its text is pinned.
+describe('main’s folder check allows the folders of the agent sessions it holds', () => {
+  const ipc = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ipc.ts'), 'utf8')
+  it('takes them with the sessions’ own folders', () => {
+    const check = ipc.slice(ipc.indexOf('const assertAllowedPath = async (p: string): Promise<string> => {'), ipc.indexOf("throw new Error(t(core.lang, 'files.error.pathNotAllowed'))"))
+    expect(check).toContain('const roots = [...allSessions().map((s) => s.cwd), ...core.terminal.agentCwds()]')
   })
 })
