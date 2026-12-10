@@ -1173,19 +1173,31 @@ ${data.deduplicated === true ? `revised before with this key: still revision ${S
       return `${fields(task)}
 reviewer ${String(review.reviewer)} (${String(independence.label)}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}${note}`
     }
-    // Universal agents Task 19: a row per directed pair (coordinator → worker) with its status, what shows it ran and why
-    // it is blocked, then the counts. A pair with no record reads unverified: nothing here says verified or supported
-    // without one. The triples are counted; the JSON output lists them
+    // Universal agents Task 19: a header, then a row per directed pair with its status, the kinds of record that show it
+    // ran (`ran`, so real-account reads as a kind of run, not as an account it runs on) and why it is blocked. Then the
+    // pair tallies, contract and real-account counted apart, and each role's over its eligible agents. A pair with no
+    // record reads unverified: nothing here says verified or supported without one. The triples are counted; the JSON
+    // output lists them
     case 'agents-matrix': {
       const pairs = asList(data, 'pairs')
-      const ran: Record<string, string> = { 'real-account': 'real-account', contract: 'contract' }
-      const word = (v: unknown): string => ran[str(v)] ?? 'unverified'
+      const ran = (p: Record<string, unknown>): string => {
+        const kinds = Array.isArray(p.records) ? (p.records as unknown[]).map(str) : p.verified === 'real-account' || p.verified === 'contract' ? [str(p.verified)] : []
+        return kinds.length > 0 ? kinds.join(', ') : 'unverified'
+      }
       const counts = data.counts !== null && typeof data.counts === 'object' ? (data.counts as Record<string, unknown>) : {}
+      const roles = data.roles !== null && typeof data.roles === 'object' ? (data.roles as Record<string, Record<string, unknown> | undefined>) : {}
       const blocked = pairs.filter((p) => p.status !== 'eligible').length
+      const roleLines = (['coordinator', 'worker', 'reviewer'] as const).flatMap((role) => {
+        const r = roles[role]
+        return r === undefined || r === null ? [] : [`eligible ${role}s: ${str(r.eligible)} (real-account ${str(r.realAccount)}, contract ${str(r.contract)}, unverified ${str(r.unverified)})`]
+      })
       return [
-        pairs.length === 0 ? '(no agents)' : columns(pairs.map((p) => [`${str(p.coordinator)} → ${str(p.worker)}`, str(p.status), word(p.verified), str(p.reason)])),
+        pairs.length === 0
+          ? '(no agents)'
+          : columns([['coordinator', 'worker', 'status', 'ran', 'reason'], ...pairs.map((p) => [str(p.coordinator), str(p.worker), str(p.status), ran(p), str(p.reason)])]),
         '',
-        `eligible pairs: ${str(counts.eligiblePairs)} (${str(counts.realPassed)} real-account, ${str(counts.contractPassed)} contract, ${str(counts.unverified)} unverified); blocked: ${blocked}`,
+        `eligible pairs: ${str(counts.eligiblePairs)} (real-account ${str(counts.realPassed)}, contract ${str(counts.contractPassed)}, unverified ${str(counts.unverified)}; a pair may count as both kinds); blocked: ${blocked}`,
+        ...roleLines,
         `triples with a reviewer: ${asList(data, 'triples').length} (in the JSON output)`
       ].join('\n')
     }

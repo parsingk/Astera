@@ -1689,18 +1689,27 @@ agent session and MCP (`list_eligible_agents`) may read it.
 the entries `agents eligible` gives, with one candidate per catalog agent (`claude`, `codex`, each ACP agent,
 `custom.<ext id>`) whatever its accounts or registrations, so a new agent adds its pairs and no pair is written down
 anywhere. `data.pairs` holds each directed pair once, the same agent on both sides included, with `coordinator`,
-`worker`, `status` and `verified`. A pair is `eligible` when the coordinator may coordinate and the worker may work;
-otherwise it is `blocked` and `reason` says which side may not and why. An ACP agent may not coordinate yet, so every
-pair it would coordinate is blocked with its catalog reason, and an agent with no account or registration is still a
-candidate, blocked with `AUTH_REQUIRED` or `NOT_REGISTERED`. `verified` is `real-account` or `contract` only when a
-record of that very pair says it ran, alone or with a reviewer, and `none` otherwise: what each agent showed in its own
-role never verifies a pair. `data.triples` holds every reviewer that may review over each eligible pair, with `independence`
-(`same-agent-separate-session` when the reviewer is the worker's agent, `cross-agent` otherwise) and `verified` from a
-record of that triple. `data.counts` gives `eligiblePairs`, then `realPassed`, `contractPassed` and `unverified`,
-which together are the eligible pairs. Eligible pairs come first. With `--human` it prints a row per pair (coordinator
-→ worker, status, `real-account`, `contract` or `unverified`, and the reason), then the counts. `--run` is read as
-`agents eligible` reads it, and so are a sandboxed caller and a worker session. Nothing is started. An agent session
-may read it; MCP has no tool for it.
+`worker`, `status`, `reasons`, `records` and `verified`. A pair is `eligible` when the coordinator may coordinate and
+the worker may work; otherwise it is `blocked`, `reasons` gives each side that may not with its reason
+(`reasons.coordinator`, `reasons.worker`), and `reason` joins them in one line. An ACP agent may not coordinate yet, so
+every pair it would coordinate is blocked with its catalog reason, and an agent with no account or registration is
+still a candidate, blocked with `AUTH_REQUIRED` or `NOT_REGISTERED`. `records` lists each kind of record of that very
+pair, alone or with a reviewer (`contract`, `real-account`), and is empty when there is none; `verified` is the best of
+them, or `none`. What each agent showed in its own role never verifies a pair. A record counts only when the
+coordinator delegated, read the reported result back and sent a follow-up revision through the common tools. A
+real-account record names the versions it ran on, and the matrix does not yet tell when one of those has changed.
+`data.triples` holds every reviewer that may review over each eligible pair, with `independence`, `records` and
+`verified` from records of that triple. `independence` is decided per catalog agent: a reviewer that is the worker's
+agent is `same-agent-separate-session` here even on another account, where the record of an actual review may say
+`cross-agent`. `data.counts` gives `eligiblePairs`, then `contractPassed` (eligible pairs with a contract record),
+`realPassed` (eligible pairs with a real-account record) and `unverified` (eligible pairs with neither). The first two
+are counted apart, so a pair with both kinds is in both and the three can add up to more than `eligiblePairs`.
+`data.roles` gives, for `coordinator`, `worker` and `reviewer`, the catalog agents eligible for it and how many of them
+have a real-account or a contract record of that role, or neither (`eligible`, `realAccount`, `contract`,
+`unverified`); this role evidence verifies no pair. Eligible pairs come first. With `--human` it prints a header and a
+row per pair (coordinator, worker, status, `ran` with the kinds of record or `unverified`, and the reason), then the
+tallies. `--run` is read as `agents eligible` reads it, and so are a sandboxed caller and a worker session. Nothing is
+started. An agent session may read it; MCP has no tool for it.
 
 **`agents doctor --agent <agentId|ext id>` asks an ACP agent's program whether it is there and new enough**, afresh,
 with nothing remembered from an earlier start. It looks for the program the way a start finds it and, when it is

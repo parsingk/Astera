@@ -547,36 +547,50 @@ describe('humanFor', () => {
     expect(quietFor({ task: { id: 't1' }, cancelled: { by: 'person', at, confirmed: true }, dependents: ['t2'] }, 'tasks-cancel')).toBe('t1')
   })
 
-  // Universal agents Task 19: a row per pair (coordinator → worker), its status, what shows it ran and why it is blocked,
-  // then the counts. A pair with no record reads unverified: nothing is called verified or supported without one
-  it('agents matrix prints a row per pair with its status, evidence and reason, then the counts', () => {
+  // Universal agents Task 19: a header, a row per pair with its status, the kinds of record that show it ran and why it is
+  // blocked, then the pair tallies (a pair may count as both kinds) and each role's. A pair with no record reads
+  // unverified: nothing is called verified or supported without one
+  it('agents matrix prints a row per pair under a header, then the tallies of the pairs and of each role', () => {
+    const roles = {
+      coordinator: { eligible: 2, realAccount: 2, contract: 0, unverified: 0 },
+      worker: { eligible: 3, realAccount: 2, contract: 1, unverified: 0 },
+      reviewer: { eligible: 3, realAccount: 2, contract: 0, unverified: 1 }
+    }
     const data = {
       pairs: [
-        { coordinator: 'claude', worker: 'codex', status: 'eligible', verified: 'real-account' },
-        { coordinator: 'claude', worker: 'opencode', status: 'eligible', verified: 'contract' },
-        { coordinator: 'codex', worker: 'claude', status: 'eligible', verified: 'none' },
-        { coordinator: 'opencode', worker: 'claude', status: 'blocked', reason: 'coordinator: no tools', verified: 'none' }
+        { coordinator: 'claude', worker: 'codex', status: 'eligible', reasons: {}, verified: 'real-account', records: ['contract', 'real-account'] },
+        { coordinator: 'claude', worker: 'opencode', status: 'eligible', reasons: {}, verified: 'contract', records: ['contract'] },
+        { coordinator: 'codex', worker: 'claude', status: 'eligible', reasons: {}, verified: 'none', records: [] },
+        { coordinator: 'opencode', worker: 'claude', status: 'blocked', reason: 'coordinator: no tools', reasons: { coordinator: 'no tools' }, verified: 'none', records: [] }
       ],
-      triples: [{ coordinator: 'claude', worker: 'codex', reviewer: 'claude', independence: 'cross-agent', verified: 'none' }],
-      counts: { eligiblePairs: 3, contractPassed: 1, realPassed: 1, unverified: 1 }
+      triples: [{ coordinator: 'claude', worker: 'codex', reviewer: 'claude', independence: 'cross-agent', verified: 'none', records: [] }],
+      counts: { eligiblePairs: 3, contractPassed: 2, realPassed: 1, unverified: 1 },
+      roles
     }
+    const tallies = [
+      'eligible coordinators: 2 (real-account 2, contract 0, unverified 0)',
+      'eligible workers: 3 (real-account 2, contract 1, unverified 0)',
+      'eligible reviewers: 3 (real-account 2, contract 0, unverified 1)'
+    ]
     expect(humanFor('agents-matrix', data)).toBe(
       [
-        'claude → codex     eligible  real-account',
-        'claude → opencode  eligible  contract',
-        'codex → claude     eligible  unverified',
-        'opencode → claude  blocked   unverified    coordinator: no tools',
+        'coordinator  worker    status    ran                     reason',
+        'claude       codex     eligible  contract, real-account',
+        'claude       opencode  eligible  contract',
+        'codex        claude    eligible  unverified',
+        'opencode     claude    blocked   unverified              coordinator: no tools',
         '',
-        'eligible pairs: 3 (1 real-account, 1 contract, 1 unverified); blocked: 1',
+        'eligible pairs: 3 (real-account 1, contract 2, unverified 1; a pair may count as both kinds); blocked: 1',
+        ...tallies,
         'triples with a reviewer: 1 (in the JSON output)'
       ].join('\n')
     )
     const unrecorded = humanFor('agents-matrix', { ...data, pairs: data.pairs.slice(2), counts: { eligiblePairs: 1, contractPassed: 0, realPassed: 0, unverified: 1 } })!
     expect(unrecorded).not.toMatch(/\bverified\b|supported/)
-    // The rows claim no run; only the counts line names the kinds, at 0
+    // The rows claim no run; only the tallies name the kinds
     expect(unrecorded.split('\n\n')[0]).not.toMatch(/real-account|contract/)
-    expect(humanFor('agents-matrix', { pairs: [], triples: [], counts: { eligiblePairs: 0, contractPassed: 0, realPassed: 0, unverified: 0 } })).toBe(
-      ['(no agents)', '', 'eligible pairs: 0 (0 real-account, 0 contract, 0 unverified); blocked: 0', 'triples with a reviewer: 0 (in the JSON output)'].join('\n')
+    expect(humanFor('agents-matrix', { pairs: [], triples: [], counts: { eligiblePairs: 0, contractPassed: 0, realPassed: 0, unverified: 0 }, roles })).toBe(
+      ['(no agents)', '', 'eligible pairs: 0 (real-account 0, contract 0, unverified 0; a pair may count as both kinds); blocked: 0', ...tallies, 'triples with a reviewer: 0 (in the JSON output)'].join('\n')
     )
   })
 

@@ -36,16 +36,41 @@ export const ACP_CONTRACT: readonly { capability: Cap; evidence: Evidence }[] = 
   { capability: 'cancel', evidence: contract('src/core/acp/client.test.ts') },
 ]
 
-/** A run of one collaboration (universal agents Task 19): a coordinator handing a Task to a worker and reading what it came
- *  to, and, with `reviewer`, that reviewer reviewing the worker's revision. Catalog agent ids. Only such a record shows a
- *  pair or triple ran: what each agent showed in its own role (the records above) never does. */
-export interface CollaborationRecord {
+/** The records a capability of an agent rests on: its own, or, for a registered custom agent, which has none of its own,
+ *  the generic ACP contract's, which cover it like any ACP agent. The catalog's statuses and the matrix's role tallies
+ *  both read them this way. */
+export function recordsOf(records: readonly EvidenceRecord[], agentId: string, capability: Cap): Evidence[] {
+  if (agentId.startsWith('custom.')) return ACP_CONTRACT.filter(r => r.capability === capability).map(r => r.evidence)
+  return records.filter(r => r.agentId === agentId && r.capability === capability).map(r => r.evidence)
+}
+
+interface CollaborationRun {
+  /** Catalog agent ids. */
   coordinator: string
   worker: string
   reviewer?: string
-  kind: 'real-account' | 'contract'
   ref: string
+  /** The day it ran, ISO (YYYY-MM-DD). */
+  date: string
+  platform?: NodeJS.Platform
+  note?: string
 }
+
+/**
+ * A run of one collaboration (universal agents Task 19): only such a record shows a pair or a triple ran, and what each
+ * agent showed in its own role (the records below) never does. It counts only when the whole loop ran through the
+ * common tools (spec §10.4 Gate, UA-54): the coordinator delegated a Task to the worker, read the result it reported,
+ * and sent a follow-up revision that the worker worked; with `reviewer`, that reviewer also reviewed the worker's
+ * revision. A session that ran without the report being read back and followed up is no record.
+ *
+ * A real-account record names the version of every agent it involved (`version`, by catalog id), and it is stale once
+ * any of them changes (UA-64): the pair is then to be shown as needing a new run, not as verified.
+ * TODO(universal agents): show that staleness. The matrix starts nothing and so knows no installed version (only
+ * `agents doctor` asks a program for it, afresh), so `agents matrix` reads every record as current for now.
+ */
+export type CollaborationRecord =
+  | (CollaborationRun & { kind: 'contract'; version?: Readonly<Record<string, string>> })
+  | (CollaborationRun & { kind: 'real-account'; version: Readonly<Record<string, string>> })
 
 const RECORDS: readonly EvidenceRecord[] = [
   { agentId: 'claude', capability: 'role:interactive', evidence: real('existing terminal and chat sessions') },

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { collaborationMatrix, matrixEntries } from './matrix'
+import { collaborationMatrix, matrixEntries, type CollaborationMatrix } from './matrix'
 import { eligibleAgents, type EligibleAgent } from './eligible'
 import { BUILTIN_CATALOG } from './catalog'
 import { EVIDENCE, type CollaborationRecord } from './evidence'
@@ -21,6 +21,11 @@ const entries = (regs: ExternalReviewer[] = [AGY], s: OrchState = emptyState(), 
   eligibleAgents(s, { ...(runId !== undefined ? { runId } : {}), rows: rows(regs), callerSandboxed: false })
 const withCollaborations = (collaborations: CollaborationRecord[]): typeof EVIDENCE => Object.assign([...EVIDENCE], { collaborations })
 const NONE = withCollaborations([])
+/** A collaboration record of the kind given; a real-account one names the versions it ran on. */
+const ran = (kind: 'real-account' | 'contract', coordinator: string, worker: string, reviewer?: string): CollaborationRecord =>
+  kind === 'real-account'
+    ? { coordinator, worker, ...(reviewer !== undefined ? { reviewer } : {}), kind, ref: 'a real run', date: '2026-12-10', version: { [coordinator]: '1.0.0', [worker]: '2.0.0', ...(reviewer !== undefined ? { [reviewer]: '3.0.0' } : {}) }, platform: 'win32' }
+    : { coordinator, worker, ...(reviewer !== undefined ? { reviewer } : {}), kind, ref: 'a contract test', date: '2026-12-10' }
 
 /** A hand-made entry for a made-up agent: only what the matrix reads is meaningful. */
 const entry = (agentId: string, role: Role, eligible: boolean, reason?: string): EligibleAgent => ({
@@ -41,7 +46,7 @@ const key = (p: { coordinator: string; worker: string }) => `${p.coordinator}>${
 describe('collaborationMatrix', () => {
   it('the pairs are every agent as coordinator against every agent as worker, eligible exactly on C x W of the eligible sets', () => {
     const input = made({ a: ['coordinator', 'worker', 'reviewer'], b: ['coordinator', 'worker'], c: ['worker', 'reviewer'], d: ['reviewer'] })
-    const m = collaborationMatrix(input, NONE)
+    const m: CollaborationMatrix = collaborationMatrix(input, NONE)
     const agents = ['a', 'b', 'c', 'd']
     // Every directed pair, same-agent ones included, each once
     expect(new Set(m.pairs.map(key))).toEqual(new Set(agents.flatMap((c) => agents.map((w) => `${c}>${w}`))))
@@ -124,6 +129,13 @@ describe('collaborationMatrix', () => {
     })
     const both = m.pairs.find((p) => p.coordinator === 'google-antigravity' && p.worker === 'google-antigravity')!
     expect(both.reason).toMatch(/^coordinator: .+; worker: .*sandbox/)
+    // Each side's reason on its own, so nobody splits the joined one
+    expect(both.reasons.coordinator).toBe(BUILTIN_CATALOG.find((e) => e.id === 'google-antigravity')!.capabilities.roles.coordinator.reason)
+    expect(both.reasons.worker).toMatch(/sandbox/)
+    expect(both.reason).toBe(`coordinator: ${both.reasons.coordinator}; worker: ${both.reasons.worker}`)
+    const workerOnly = m.pairs.find((p) => p.coordinator === 'claude' && p.worker === 'google-antigravity')!
+    expect(Object.keys(workerOnly.reasons)).toEqual(['worker'])
+    for (const p of m.pairs.filter((x) => x.status === 'eligible')) expect(p.reasons).toEqual({})
   })
 
   it('per-role real-account evidence alone verifies no pair; only a record of that pair does', () => {
@@ -132,56 +144,82 @@ describe('collaborationMatrix', () => {
       for (const role of ['coordinator', 'worker'] as const)
         expect(EVIDENCE.some((r) => r.agentId === id && r.capability === `role:${role}` && r.evidence.kind === 'real-account')).toBe(true)
     const m = collaborationMatrix(entries(), EVIDENCE)
-    for (const p of m.pairs) expect(p.verified).toBe('none')
-    for (const t of m.triples) expect(t.verified).toBe('none')
+    for (const p of m.pairs) expect(p).toMatchObject({ verified: 'none', records: [] })
+    for (const t of m.triples) expect(t).toMatchObject({ verified: 'none', records: [] })
 
     const recorded = collaborationMatrix(
       entries(),
       withCollaborations([
-        { coordinator: 'claude', worker: 'codex', kind: 'real-account', ref: 'a real run' },
-        { coordinator: 'claude', worker: 'codex', kind: 'contract', ref: 'a contract test' },
-        { coordinator: 'codex', worker: 'google-antigravity', kind: 'contract', ref: 'a contract test' },
-        { coordinator: 'claude', worker: 'google-antigravity', reviewer: 'codex', kind: 'contract', ref: 'a contract test with a review' }
+        ran('real-account', 'claude', 'codex'),
+        ran('contract', 'claude', 'codex'),
+        ran('contract', 'claude', 'codex'),
+        ran('contract', 'codex', 'google-antigravity'),
+        ran('contract', 'claude', 'google-antigravity', 'codex')
       ])
     )
     const pair = (c: string, w: string) => recorded.pairs.find((p) => p.coordinator === c && p.worker === w)!
-    expect(pair('claude', 'codex').verified).toBe('real-account')
-    expect(pair('codex', 'google-antigravity').verified).toBe('contract')
+    // Both kinds kept apart, each once; verified is the best of them
+    expect(pair('claude', 'codex')).toMatchObject({ verified: 'real-account', records: ['contract', 'real-account'] })
+    expect(pair('codex', 'google-antigravity')).toMatchObject({ verified: 'contract', records: ['contract'] })
     // A triple's record shows its pair ran too
-    expect(pair('claude', 'google-antigravity').verified).toBe('contract')
+    expect(pair('claude', 'google-antigravity')).toMatchObject({ verified: 'contract', records: ['contract'] })
     // The other direction is another pair
-    expect(pair('codex', 'claude').verified).toBe('none')
+    expect(pair('codex', 'claude')).toMatchObject({ verified: 'none', records: [] })
     const triple = (c: string, w: string, r: string) => recorded.triples.find((t) => t.coordinator === c && t.worker === w && t.reviewer === r)!
-    expect(triple('claude', 'google-antigravity', 'codex').verified).toBe('contract')
-    expect(triple('claude', 'google-antigravity', 'claude').verified).toBe('none')
+    expect(triple('claude', 'google-antigravity', 'codex')).toMatchObject({ verified: 'contract', records: ['contract'] })
+    expect(triple('claude', 'google-antigravity', 'claude')).toMatchObject({ verified: 'none', records: [] })
     // A pair's record shows no reviewer ran
-    expect(triple('claude', 'codex', 'google-antigravity').verified).toBe('none')
+    expect(triple('claude', 'codex', 'google-antigravity')).toMatchObject({ verified: 'none', records: [] })
   })
 
-  it('counts the eligible pairs, and each of them is real-account, contract or unverified exactly once', () => {
+  it('tallies the contract and the real-account pairs apart: a pair with both counts in both, unverified is neither', () => {
     const m = collaborationMatrix(
       entries([AGY, BEEF]),
       withCollaborations([
-        { coordinator: 'claude', worker: 'codex', kind: 'real-account', ref: 'r' },
-        { coordinator: 'claude', worker: 'custom.ext_0000beef', kind: 'contract', ref: 'c' },
+        ran('real-account', 'claude', 'codex'),
+        ran('contract', 'claude', 'codex'),
+        ran('contract', 'claude', 'custom.ext_0000beef'),
+        ran('real-account', 'codex', 'claude'),
         // A pair that is blocked here counts in nothing
-        { coordinator: 'google-antigravity', worker: 'claude', kind: 'contract', ref: 'c' }
+        ran('contract', 'google-antigravity', 'claude')
       ])
     )
     const ok = m.pairs.filter((p) => p.status === 'eligible')
-    expect(m.counts).toEqual({ eligiblePairs: ok.length, contractPassed: 1, realPassed: 1, unverified: ok.length - 2 })
-    expect(m.counts.contractPassed + m.counts.realPassed + m.counts.unverified).toBe(m.counts.eligiblePairs)
     // 2 coordinators (claude, codex) x 4 workers
-    expect(m.counts.eligiblePairs).toBe(8)
+    expect(ok).toHaveLength(8)
+    expect(m.counts).toEqual({ eligiblePairs: 8, contractPassed: 2, realPassed: 2, unverified: 5 })
+    expect(m.counts.contractPassed).toBe(ok.filter((p) => p.records.includes('contract')).length)
+    expect(m.counts.realPassed).toBe(ok.filter((p) => p.records.includes('real-account')).length)
+    expect(m.counts.unverified).toBe(ok.filter((p) => p.records.length === 0).length)
+    // Real runs never hide a pair's contract: every eligible pair with a contract record is still counted as one
+    expect(m.counts.contractPassed + m.counts.realPassed + m.counts.unverified).toBe(m.counts.eligiblePairs + 1)
   })
 
-  it('no real-account collaboration record exists yet, and every record names catalog agents', () => {
+  it('counts each role over the eligible catalog agents from their role evidence, which still verifies no pair', () => {
+    const m = collaborationMatrix(entries([AGY, BEEF]), NONE)
+    // Claude and Codex coordinate on real-account records; no ACP agent may coordinate
+    expect(m.roles.coordinator).toEqual({ eligible: 2, realAccount: 2, contract: 0, unverified: 0 })
+    // Antigravity on its contract records, the custom agent on the generic ACP contract, as the catalog reads them
+    expect(m.roles.worker).toEqual({ eligible: 4, realAccount: 2, contract: 2, unverified: 0 })
+    expect(m.roles.reviewer).toEqual({ eligible: 4, realAccount: 2, contract: 2, unverified: 0 })
+    expect(m.counts.unverified).toBe(m.counts.eligiblePairs)
+    // Without Antigravity's worker records it is an unverified worker
+    const less = Object.assign(
+      EVIDENCE.filter((r) => !(r.agentId === 'google-antigravity' && r.capability === 'role:worker')),
+      { collaborations: [] as CollaborationRecord[] }
+    )
+    expect(collaborationMatrix(entries([AGY, BEEF]), less).roles.worker).toEqual({ eligible: 4, realAccount: 2, contract: 1, unverified: 1 })
+  })
+
+  it('no real-account collaboration record exists yet, and every record names catalog agents, its day and its versions', () => {
     expect(EVIDENCE.collaborations.filter((r) => r.kind === 'real-account')).toEqual([])
     const ids = new Set(BUILTIN_CATALOG.map((e) => e.id))
     for (const r of EVIDENCE.collaborations) {
-      expect(ids.has(r.coordinator), r.coordinator).toBe(true)
-      expect(ids.has(r.worker), r.worker).toBe(true)
-      if (r.reviewer !== undefined) expect(ids.has(r.reviewer), r.reviewer).toBe(true)
+      const involved = [r.coordinator, r.worker, ...(r.reviewer !== undefined ? [r.reviewer] : [])]
+      for (const id of involved) expect(ids.has(id), id).toBe(true)
+      expect(r.date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+      // A real run is tied to the versions it ran on (UA-64)
+      if (r.kind === 'real-account') for (const id of involved) expect(typeof r.version[id], id).toBe('string')
     }
   })
 })
@@ -198,7 +236,7 @@ describe('matrixEntries', () => {
     expect(m.pairs.find((p) => p.coordinator === 'codex' && p.worker === 'opencode')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^worker: NOT_REGISTERED/) })
     // Only codex coordinating codex is left
     expect(m.pairs.filter((p) => p.status === 'eligible').map(key)).toEqual(['codex>codex'])
-    expect(m.triples).toEqual([{ coordinator: 'codex', worker: 'codex', reviewer: 'codex', independence: 'same-agent-separate-session', verified: 'none' }])
+    expect(m.triples).toEqual([{ coordinator: 'codex', worker: 'codex', reviewer: 'codex', independence: 'same-agent-separate-session', verified: 'none', records: [] }])
   })
 
   it('keeps the entries `agents eligible` gives, in the order of `agents list`', () => {

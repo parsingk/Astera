@@ -11797,7 +11797,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
   // Universal agents Task 19: agents-matrix, every coordinator and worker as a directed pair, with what shows each ran
   describe('agents-matrix', () => {
     type Pair = { coordinator: string; worker: string; status: string; reason?: string; verified: string }
-    type Matrix = { pairs: Pair[]; triples: Array<{ reviewer: string }>; counts: Record<string, number> }
+    type Matrix = { pairs: Pair[]; triples: Array<{ reviewer: string }>; counts: Record<string, number>; roles: Record<string, Record<string, number>> }
     const pair = (m: Matrix, c: string, w: string) => m.pairs.find((p) => p.coordinator === c && p.worker === w)
 
     it('answers every pair of the agents, starting nothing, for any reader', async () => {
@@ -11815,6 +11815,12 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
         // codex coordinates codex, google-antigravity and the custom agent; nothing has a collaboration record
         expect(m.counts).toEqual({ eligiblePairs: 3, contractPassed: 0, realPassed: 0, unverified: 3 })
         expect(m.triples).toHaveLength(3 * 3)
+        // Each role over the eligible agents, from their role evidence
+        expect(m.roles).toEqual({
+          coordinator: { eligible: 1, realAccount: 1, contract: 0, unverified: 0 },
+          worker: { eligible: 3, realAccount: 1, contract: 2, unverified: 0 },
+          reviewer: { eligible: 3, realAccount: 1, contract: 2, unverified: 0 }
+        })
       }
       noneStarted(s)
     })

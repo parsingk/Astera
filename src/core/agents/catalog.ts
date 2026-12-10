@@ -1,6 +1,6 @@
 // The built-in agents and what each can do, mirroring docs/universal-agents/provider-capability-baseline.json. Every
 // status goes through statusFrom, so nothing is supported without a real-account record.
-import { ACP_CONTRACT, EVIDENCE, statusFrom } from './evidence'
+import { EVIDENCE, recordsOf, statusFrom } from './evidence'
 import type { AgentCapabilities, Capability, CatalogEntry, Role } from './types'
 import { ROLES } from './types'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
@@ -8,10 +8,8 @@ import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 type Key = keyof AgentCapabilities | `role:${Role}`
 
 function cap<T = boolean>(agentId: string, key: Key, implemented: boolean, value?: T, reason?: string): Capability<T> {
-  const own = EVIDENCE.filter(r => r.agentId === agentId && r.capability === key).map(r => r.evidence)
   // A registered custom agent has no records of its own; the generic ACP contract tests cover it like any ACP agent.
-  const records = agentId.startsWith('custom.') ? ACP_CONTRACT.filter(r => r.capability === key).map(r => r.evidence) : own
-  const c = statusFrom(implemented, records) as Capability<T>
+  const c = statusFrom(implemented, recordsOf(EVIDENCE, agentId, key)) as Capability<T>
   if (value !== undefined) c.value = value
   if (!implemented && reason) c.reason = reason
   return c
