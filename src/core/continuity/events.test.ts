@@ -608,3 +608,38 @@ describe('GITHUB_* rows', () => {
     expect(deriveEvents(same, { ...same, tasks: [...same.tasks] }, NOW).filter((e) => e.type.startsWith('GITHUB_'))).toEqual([])
   })
 })
+
+// Universal agents Task 21c: `tasks revise` is journaled as a revision, beside the state move it makes
+describe('deriveEvents — a revision request', () => {
+  const asked = { revision: 2, instruction: 'use the other name', by: 'coord_1', at: NOW }
+  const revise = (instruction = asked.instruction) =>
+    deriveEvents(
+      withRun(run(), [task({ status: 'completed' })]),
+      withRun(run(), [task({ status: 'ready', revision: 2, revisionRequests: [{ ...asked, instruction }], updatedAt: NOW })]),
+      NOW
+    ).filter((e) => e.type.startsWith('TASK_'))
+
+  it('is TASK_REVISION_REQUESTED with the revision, who asked and the instruction, then the state move', () => {
+    const ev = revise()
+    expect(ev.map((e) => e.type)).toEqual(['TASK_REVISION_REQUESTED', 'TASK_STATE_CHANGED'])
+    expect(ev[0]).toMatchObject({
+      runId: 'run_1',
+      taskId: 'tsk_1',
+      idempotencyKey: 'TASK_REVISION_REQUESTED:tsk_1:2',
+      payload: { revision: 2, by: 'coord_1', instruction: 'use the other name', instructionLength: 18 }
+    })
+    expect(isContinuityEventType('TASK_REVISION_REQUESTED')).toBe(true)
+  })
+
+  it('bounds a long instruction to an excerpt and says its full length', () => {
+    const p = revise('x'.repeat(5000))[0].payload
+    expect((p.instruction as string).length).toBeLessThanOrEqual(500)
+    expect(p.instructionLength).toBe(5000)
+  })
+
+  it('a request the Task already carried is not journaled again', () => {
+    const was = task({ status: 'completed', revision: 2, revisionRequests: [asked] })
+    const ev = deriveEvents(withRun(run(), [was]), withRun(run(), [{ ...was, status: 'dispatched' }]), NOW)
+    expect(ev.map((e) => e.type)).not.toContain('TASK_REVISION_REQUESTED')
+  })
+})

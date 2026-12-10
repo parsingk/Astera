@@ -27,6 +27,9 @@ export type ContinuityEventType =
   /** `tasks cancel` failed the Task (universal agents Task 14): who, why and whether its stop was seen yet. In place of
    *  TASK_FAILED, and never with a check verdict, since a cancel out of validating is no check's result. */
   | 'TASK_CANCELLED'
+  /** `tasks revise` asked for a revision (universal agents Task 21c): the new revision number, who asked and the
+   *  instruction (an excerpt and its length). Beside the TASK_STATE_CHANGED the move to ready is. */
+  | 'TASK_REVISION_REQUESTED'
   | 'TASK_REVIEW_STARTED'
   | 'TASK_REVIEW_PASSED'
   | 'TASK_REVIEW_CHANGES_REQUESTED'
@@ -95,6 +98,7 @@ const EVENT_TYPES: Record<ContinuityEventType, true> = {
   TASK_COMPLETED: true,
   TASK_FAILED: true,
   TASK_CANCELLED: true,
+  TASK_REVISION_REQUESTED: true,
   TASK_REVIEW_STARTED: true,
   TASK_REVIEW_PASSED: true,
   TASK_REVIEW_CHANGES_REQUESTED: true,
@@ -301,6 +305,9 @@ function taskTransitionEvents(
   return main === 'TASK_STATE_CHANGED' && verdicts.length > 0 ? verdicts : [...verdicts, main]
 }
 
+/** How much of a revision's instruction the journal keeps; its full length rides beside it. */
+const REVISION_EXCERPT_MAX = 500
+
 const latestGate = (gates: Gate[], taskId: string, status: Gate['status']): Gate | undefined =>
   gates
     .filter((g) => g.taskId === taskId && g.status === status)
@@ -314,6 +321,19 @@ function taskEvents(prev: OrchState, next: OrchState, now: string, stamp: string
     // ready; one that appears `pending` has nothing to say yet.
     const from: TaskStatus = before.get(task.id)?.status ?? 'pending'
     const to = task.status
+    // `tasks revise` (universal agents Task 21c): each request this write added, keyed on the revision it made, so the
+    // same diff never lands twice and a request the Task already carried is not this write's
+    const seen = new Set((before.get(task.id)?.revisionRequests ?? []).map((r) => r.revision))
+    for (const r of task.revisionRequests ?? [])
+      if (!seen.has(r.revision))
+        out.push(
+          ev({ runId: runIdOf(task), taskId: task.id }, 'TASK_REVISION_REQUESTED', r.at, `TASK_REVISION_REQUESTED:${task.id}:${r.revision}`, {
+            revision: r.revision,
+            by: r.by,
+            instruction: r.instruction.slice(0, REVISION_EXCERPT_MAX),
+            instructionLength: r.instruction.length
+          })
+        )
     if (from === to) continue
     const payload: Record<string, unknown> = { from, to }
     const openGate = to === 'blocked' ? latestGate(next.gates, task.id, 'open') : undefined
