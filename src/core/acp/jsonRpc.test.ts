@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createJsonRpcPeer, JsonRpcError, JsonRpcTimeout, type LineTransport } from './jsonRpc'
+import { createJsonRpcPeer, JsonRpcError, JsonRpcLimit, JsonRpcTimeout, type LineTransport } from './jsonRpc'
 
 /** An in-memory line transport: `out` is what the peer wrote, `feed` is what the other side says. */
 function memory(): { t: LineTransport; out: string[]; feed(line: string): void } {
@@ -171,5 +171,68 @@ describe('createJsonRpcPeer', () => {
     await expect(a).rejects.toThrow('gone')
     await expect(peer.request('b', {})).rejects.toThrow('gone')
     expect(m.out).toHaveLength(1)
+  })
+
+  it('a request past maxPending rejects at once with JsonRpcLimit and writes nothing', async () => {
+    const m = memory()
+    const peer = createJsonRpcPeer(m.t, { maxPending: 2 })
+    void peer.request('a', {}).catch(() => {})
+    void peer.request('b', {}).catch(() => {})
+    await expect(peer.request('c', {})).rejects.toBeInstanceOf(JsonRpcLimit)
+    expect(m.out).toHaveLength(2)
+  })
+  it('a request from the other side past maxIncoming is answered -32603 without calling the handler', async () => {
+    const m = memory()
+    const peer = createJsonRpcPeer(m.t, { maxIncoming: 1 })
+    let calls = 0
+    peer.onRequest(() => {
+      calls++
+      return new Promise(() => {})
+    })
+    m.feed(JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'x' }))
+    m.feed(JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'x' }))
+    await tick()
+    expect(calls).toBe(1)
+    expect(m.out).toHaveLength(1)
+    expect(sent(m, 0)).toMatchObject({ id: 8, error: { code: -32603, message: 'too many requests in flight' } })
+  })
+  it('a second response to the same id is ignored and logged as a duplicate', async () => {
+    const m = memory()
+    const log: string[] = []
+    const peer = createJsonRpcPeer(m.t, { log: (l) => log.push(l) })
+    const a = peer.request('a', {})
+    m.feed(JSON.stringify({ jsonrpc: '2.0', id: 1, result: 'first' }))
+    m.feed(JSON.stringify({ jsonrpc: '2.0', id: 1, result: 'second' }))
+    await expect(a).resolves.toBe('first')
+    expect(log.join('\n')).toContain('duplicate response to 1')
+  })
+  it('a response nobody asked for is logged as unknown', () => {
+    const m = memory()
+    const log: string[] = []
+    createJsonRpcPeer(m.t, { log: (l) => log.push(l) })
+    m.feed(JSON.stringify({ jsonrpc: '2.0', id: 99, result: 1 }))
+    expect(log.join('\n')).toContain('response to unknown id 99')
+  })
+  it('a request whose id is an object is answered -32600 with id null and the handler is not called', async () => {
+    const m = memory()
+    const peer = createJsonRpcPeer(m.t)
+    let calls = 0
+    peer.onRequest(() => {
+      calls++
+    })
+    m.feed(JSON.stringify({ jsonrpc: '2.0', id: { a: 1 }, method: 'x' }))
+    await tick()
+    expect(calls).toBe(0)
+    expect(sent(m, 0)).toMatchObject({ id: null, error: { code: -32600 } })
+  })
+  it('a line longer than maxLineChars is not parsed and reports a violation', () => {
+    const m = memory()
+    const v: unknown[] = []
+    const peer = createJsonRpcPeer(m.t, { maxLineChars: 10, onViolation: (x) => v.push(x) })
+    let notes = 0
+    peer.onNotification(() => notes++)
+    m.feed('{"method":"n"}')
+    expect(notes).toBe(0)
+    expect(v).toEqual([{ kind: 'oversize', chars: 14 }])
   })
 })

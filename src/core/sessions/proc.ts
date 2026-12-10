@@ -19,6 +19,9 @@ export interface ProcLike {
    *  reads (it tells a person's prompt by it, observe deferred fix round 2); never a handshake or control line. */
   write(line: string, by?: { person: true }): void
   kill(): void
+  /** Called once for each stdout line dropped for passing `maxLineChars`, with the characters held when the limit was
+   *  passed. Only nodeProcFactory implements it; a Host-backed handle has no such report. */
+  onOversize?(cb: (chars: number) => void): void
   /** Merges keys into the note this process was spawned with. Absent on the fallback for the reason
    *  PtyLike.remember is: only a Host-owned process has anywhere to keep a note. */
   remember?(patch: Record<string, unknown>): void
@@ -39,6 +42,8 @@ export interface ProcSpawnOptions {
   /** An ACP agent (batch C 9): on macOS and Linux the process leads its own process group and a kill ends the whole
    *  group, so what the agent started goes too. Windows already ends the tree. Only nodeProcFactory reads it. */
   group?: boolean
+  /** A stdout line longer than this is dropped and reported by onOversize; unset means no limit. Only nodeProcFactory reads it. */
+  maxLineChars?: number
 }
 
 export type ProcFactory = (file: string, args: string[], opts: ProcSpawnOptions) => ProcLike

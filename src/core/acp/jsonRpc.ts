@@ -21,6 +21,30 @@ export class JsonRpcTimeout extends Error {
   }
 }
 
+/** The ACP callers' limits (S5): the longest line read, requests waiting for an answer, requests of the other side in flight. */
+export const JSONRPC_LINE_MAX_CHARS = 8 * 1024 * 1024
+export const JSONRPC_PENDING_MAX = 64
+export const JSONRPC_INCOMING_MAX = 16
+
+/** A request refused because maxPending requests already wait for an answer; nothing was written. */
+export class JsonRpcLimit extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'JsonRpcLimit'
+  }
+}
+
+export interface JsonRpcPeerOptions {
+  log?(m: string): void
+  /** Requests waiting for an answer; one more rejects with JsonRpcLimit. Unset means no limit. */
+  maxPending?: number
+  /** Requests of the other side being handled; one more is answered -32603. Unset means no limit. */
+  maxIncoming?: number
+  /** A longer line is not parsed. Unset means no limit. */
+  maxLineChars?: number
+  onViolation?(v: { kind: 'oversize'; chars: number }): void
+}
+
 export interface JsonRpcPeer {
   request<T = unknown>(method: string, params: unknown, o?: { timeoutMs?: number }): Promise<T>
   notify(method: string, params: unknown): void
@@ -39,9 +63,14 @@ interface Pending {
 
 const METHOD_NOT_FOUND = -32601
 const INTERNAL_ERROR = -32603
+const INVALID_REQUEST = -32600
+/** How many answered ids are remembered to tell a duplicate response from an unknown one. */
+const ANSWERED_KEPT = 256
 
-export function createJsonRpcPeer(t: LineTransport, o: { log?(m: string): void } = {}): JsonRpcPeer {
+export function createJsonRpcPeer(t: LineTransport, o: JsonRpcPeerOptions = {}): JsonRpcPeer {
   const pending = new Map<string, Pending>()
+  const answered = new Set<string>()
+  let incoming = 0
   let nextId = 1
   let closedReason: string | null = null
   let requestHandler: (method: string, params: unknown) => Promise<unknown> | unknown = () => {
@@ -54,12 +83,15 @@ export function createJsonRpcPeer(t: LineTransport, o: { log?(m: string): void }
   const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
   const answer = async (id: unknown, method: string, params: unknown): Promise<void> => {
+    incoming++
     try {
       const result = await requestHandler(method, params)
       send({ id, result: result ?? null })
     } catch (e) {
       if (e instanceof JsonRpcError) send({ id, error: { code: e.code, message: e.message, ...(e.data !== undefined ? { data: e.data } : {}) } })
       else send({ id, error: { code: INTERNAL_ERROR, message: e instanceof Error ? e.message : 'internal error' } })
+    } finally {
+      incoming--
     }
   }
 
@@ -70,7 +102,25 @@ export function createJsonRpcPeer(t: LineTransport, o: { log?(m: string): void }
     answer(id, method, params).catch((e: unknown) => o.log?.(`could not answer ${method.slice(0, 60)}: ${messageOf(e)}`))
   }
 
+  const remember = (key: string): void => {
+    answered.add(key)
+    if (answered.size > ANSWERED_KEPT) answered.delete(answered.values().next().value as string)
+  }
+
+  const safely = (f: () => void, method: string): void => {
+    try {
+      f()
+    } catch (e) {
+      o.log?.(`could not answer ${method.slice(0, 60)}: ${messageOf(e)}`)
+    }
+  }
+
   t.onLine((line) => {
+    if (o.maxLineChars !== undefined && line.length > o.maxLineChars) {
+      o.log?.(`dropped a line of ${line.length} characters`)
+      o.onViolation?.({ kind: 'oversize', chars: line.length })
+      return
+    }
     let msg: unknown
     try {
       msg = JSON.parse(line)
@@ -84,8 +134,13 @@ export function createJsonRpcPeer(t: LineTransport, o: { log?(m: string): void }
     const m = msg as Record<string, unknown>
     const hasId = m.id !== undefined && m.id !== null
     if (typeof m.method === 'string') {
-      if (hasId) answerSafely(m.id, m.method, m.params)
-      else {
+      if (hasId) {
+        if (typeof m.id !== 'string' && typeof m.id !== 'number') {
+          safely(() => send({ id: null, error: { code: INVALID_REQUEST, message: 'invalid request id' } }), m.method)
+        } else if (o.maxIncoming !== undefined && incoming >= o.maxIncoming) {
+          safely(() => send({ id: m.id, error: { code: INTERNAL_ERROR, message: 'too many requests in flight' } }), m.method)
+        } else answerSafely(m.id, m.method, m.params)
+      } else {
         try {
           notificationHandler(m.method, m.params)
         } catch (e) {
@@ -97,8 +152,12 @@ export function createJsonRpcPeer(t: LineTransport, o: { log?(m: string): void }
     if (!hasId) return
     const key = String(m.id)
     const p = pending.get(key)
-    if (!p) return
+    if (!p) {
+      o.log?.(answered.has(key) ? `duplicate response to ${key.slice(0, 40)}` : `response to unknown id ${key.slice(0, 40)}`)
+      return
+    }
     pending.delete(key)
+    remember(key)
     if (p.timer) clearTimeout(p.timer)
     const err = m.error
     if (typeof err === 'object' && err !== null) {
@@ -110,6 +169,7 @@ export function createJsonRpcPeer(t: LineTransport, o: { log?(m: string): void }
   return {
     request<T = unknown>(method: string, params: unknown, opts?: { timeoutMs?: number }): Promise<T> {
       if (closedReason !== null) return Promise.reject(new Error(closedReason))
+      if (o.maxPending !== undefined && pending.size >= o.maxPending) return Promise.reject(new JsonRpcLimit(`${method} refused: ${pending.size} requests already wait for an answer`))
       const id = nextId++
       return new Promise<T>((resolve, reject) => {
         const key = String(id)

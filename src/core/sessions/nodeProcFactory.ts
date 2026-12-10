@@ -31,7 +31,11 @@ export const nodeProcFactory: ProcFactory = (file, args, opts): ProcLike => {
   let exitTimer: NodeJS.Timeout | null = null
   /** Whether the child started: an `error` before it is a spawn that failed, where nothing ran */
   let spawned = false
-  const splitter = createLineSplitter((line) => onLine(line))
+  let onOversize: (chars: number) => void = () => {}
+  const splitter = createLineSplitter((line) => onLine(line), {
+    ...(opts.maxLineChars !== undefined ? { maxChars: opts.maxLineChars } : {}),
+    onOversize: (chars) => onOversize(chars)
+  })
   const tail = createStderrTail()
   const end = (code: number, notSeen = false): void => {
     if (ended) return
@@ -82,6 +86,9 @@ export const nodeProcFactory: ProcFactory = (file, args, opts): ProcLike => {
     },
     onExit: (cb) => {
       onExit = cb
+    },
+    onOversize: (cb) => {
+      onOversize = cb
     },
     write: (line) => {
       if (!ended) child.stdin?.write(`${line}\n`)
