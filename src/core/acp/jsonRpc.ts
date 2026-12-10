@@ -45,8 +45,19 @@ export interface JsonRpcPeerOptions {
   onViolation?(v: { kind: 'oversize'; chars: number }): void
 }
 
+/** What the other side answered a request: its result or its error. */
+export type JsonRpcAnswer = { result: unknown } | { error: JsonRpcError }
+
+export interface JsonRpcRequestOptions {
+  timeoutMs?: number
+  /** Runs synchronously as the answer's line is read: before the request's promise settles and before any later line, even
+   *  one of the same read, is handled. Whatever must hold for the other side's next message is set here (S5 Task 3: the end
+   *  of a session/load replay). A throw is logged; the request settles as it would have. Not called on a timeout or a close. */
+  onAnswer?(a: JsonRpcAnswer): void
+}
+
 export interface JsonRpcPeer {
-  request<T = unknown>(method: string, params: unknown, o?: { timeoutMs?: number }): Promise<T>
+  request<T = unknown>(method: string, params: unknown, o?: JsonRpcRequestOptions): Promise<T>
   notify(method: string, params: unknown): void
   /** One handler for the other side's requests, given the request's id as sent. Throw JsonRpcError to answer with that error;
    *  any other throw answers -32603. */
@@ -57,9 +68,11 @@ export interface JsonRpcPeer {
 }
 
 interface Pending {
+  method: string
   resolve(v: unknown): void
   reject(e: Error): void
   timer: NodeJS.Timeout | null
+  onAnswer?(a: JsonRpcAnswer): void
 }
 
 const METHOD_NOT_FOUND = -32601
@@ -161,14 +174,24 @@ export function createJsonRpcPeer(t: LineTransport, o: JsonRpcPeerOptions = {}):
     remember(key)
     if (p.timer) clearTimeout(p.timer)
     const err = m.error
+    let answer: JsonRpcAnswer
     if (typeof err === 'object' && err !== null) {
       const e = err as Record<string, unknown>
-      p.reject(new JsonRpcError(typeof e.code === 'number' ? e.code : INTERNAL_ERROR, typeof e.message === 'string' ? e.message : 'error', e.data))
-    } else p.resolve(m.result)
+      answer = { error: new JsonRpcError(typeof e.code === 'number' ? e.code : INTERNAL_ERROR, typeof e.message === 'string' ? e.message : 'error', e.data) }
+    } else answer = { result: m.result }
+    if (p.onAnswer) {
+      try {
+        p.onAnswer(answer)
+      } catch (e) {
+        o.log?.(`onAnswer of ${p.method.slice(0, 60)} failed: ${messageOf(e)}`)
+      }
+    }
+    if ('error' in answer) p.reject(answer.error)
+    else p.resolve(answer.result)
   })
 
   return {
-    request<T = unknown>(method: string, params: unknown, opts?: { timeoutMs?: number }): Promise<T> {
+    request<T = unknown>(method: string, params: unknown, opts?: JsonRpcRequestOptions): Promise<T> {
       if (closedReason !== null) return Promise.reject(new Error(closedReason))
       if (o.maxPending !== undefined && pending.size >= o.maxPending) return Promise.reject(new JsonRpcLimit(`${method} refused: ${pending.size} requests already wait for an answer`))
       const id = nextId++
@@ -181,7 +204,7 @@ export function createJsonRpcPeer(t: LineTransport, o: JsonRpcPeerOptions = {}):
                 pending.delete(key)
                 reject(new JsonRpcTimeout(method, opts.timeoutMs as number))
               }, opts.timeoutMs)
-        pending.set(key, { resolve: resolve as (v: unknown) => void, reject, timer })
+        pending.set(key, { method, resolve: resolve as (v: unknown) => void, reject, timer, onAnswer: opts?.onAnswer })
         try {
           send({ id, method, params })
         } catch (e) {

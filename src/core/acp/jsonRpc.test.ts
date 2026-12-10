@@ -235,4 +235,30 @@ describe('createJsonRpcPeer', () => {
     expect(notes).toBe(0)
     expect(v).toEqual([{ kind: 'oversize', chars: 14 }])
   })
+
+  it('onAnswer runs as the answer line is read, before the next line in the same read; a throw in it is logged', async () => {
+    const m = memory()
+    const logs: string[] = []
+    const peer = createJsonRpcPeer(m.t, { log: (l) => logs.push(l) })
+    const events: string[] = []
+    peer.onNotification((method) => events.push(method))
+    const a = peer.request('a', {}, { onAnswer: (x) => events.push('result' in x ? `result ${String(x.result)}` : `error ${x.error.code}`) })
+    const b = peer.request('b', {}, {
+      onAnswer: (x) => {
+        events.push('error' in x ? `error ${x.error.code}` : 'result')
+        throw new Error('hook broke')
+      }
+    })
+    void a.then(() => events.push('a settled'))
+    m.feed(JSON.stringify({ jsonrpc: '2.0', method: 'before', params: {} }))
+    m.feed(JSON.stringify({ jsonrpc: '2.0', id: 1, result: 'A' }))
+    m.feed(JSON.stringify({ jsonrpc: '2.0', method: 'after', params: {} }))
+    m.feed(JSON.stringify({ jsonrpc: '2.0', id: 2, error: { code: -32000, message: 'sign in' } }))
+    // Synchronous: no promise has settled yet
+    expect(events).toEqual(['before', 'result A', 'after', 'error -32000'])
+    await expect(a).resolves.toBe('A')
+    await expect(b).rejects.toMatchObject({ code: -32000 })
+    expect(events.at(-1)).toBe('a settled')
+    expect(logs).toEqual(['onAnswer of b failed: hook broke'])
+  })
 })
