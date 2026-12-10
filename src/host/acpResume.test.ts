@@ -20,7 +20,7 @@ const BINDING: AcpBinding = {
   cwd: 'D:/work/홍 길동',
   providerSessionId: 'p1'
 }
-const NOW = { registration: REG, runtimeId: 'loc_0123456789abcdef', cwd: 'D:/work/홍 길동' }
+const NOW = { registration: REG, runtimeId: 'loc_0123456789abcdef' }
 
 function handshake(agent: HandshakeFacts['agent']): HandshakeFacts {
   return {
@@ -55,12 +55,11 @@ describe('bindingMismatch', () => {
     expect(bindingMismatch(BINDING, { ...NOW, registration: { ...REG, command: 'x', args: [] } })).toBe('command')
   })
 
-  it('names runtime for another local runtime id, and cwd for another folder', () => {
+  it('names runtime for another local runtime id, after the registration', () => {
     expect(bindingMismatch(BINDING, { ...NOW, runtimeId: 'loc_ffffffffffffffff' })).toBe('runtime')
-    expect(bindingMismatch(BINDING, { ...NOW, cwd: 'D:/work/elsewhere' })).toBe('cwd')
-    // In order: instance, command, args, runtime, cwd
-    expect(bindingMismatch(BINDING, { registration: { ...REG, args: [] }, runtimeId: 'loc_ffffffffffffffff', cwd: 'D:/x' })).toBe('args')
-    expect(bindingMismatch(BINDING, { ...NOW, runtimeId: 'loc_ffffffffffffffff', cwd: 'D:/x' })).toBe('runtime')
+    // In order: instance, command, args, runtime
+    expect(bindingMismatch(BINDING, { registration: { ...REG, args: [] }, runtimeId: 'loc_ffffffffffffffff' })).toBe('args')
+    expect(bindingMismatch(BINDING, { registration: undefined, runtimeId: 'loc_ffffffffffffffff' })).toBe('instance')
   })
 })
 

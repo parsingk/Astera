@@ -8,9 +8,11 @@
 //   the protocol's line limit.
 // - **Resume** (Task 10, acpResume.ts): natively only from disconnected or unknown, and only with the binding the
 //   session was started with (checked before the spawn, and the agent's name and version once it answers initialize);
-//   then recovering, the next generation (its journal closed and opened again), session/resume, else session/load (whose
-//   replay is journaled `replayed` and nothing else), and ready, or unknown with the error. A checkpoint restart closes
-//   the old session and starts a new one restartOf it, whose only prompt is a briefing made from the old journal.
+//   then recovering, the last agent seen to end, the next generation (its journal closed and opened again),
+//   session/resume, else session/load (whose replay, the history the journal already holds, is counted on the reconnect
+//   line and kept nowhere), and ready, or unknown with the error. A checkpoint restart closes the old session and starts
+//   a new one restartOf it, whose only prompt is a briefing made from the old journal; a stop of the old one meanwhile
+//   cancels it.
 // - **Lifecycle** (spec 3.3 and the plan's Ruling edges): every change goes through nextLifecycle, is journaled as
 //   `session.state` and written to the registry. A turn runs only from `ready`; a second prompt meanwhile is refused
 //   (BUSY), never queued or interleaved (Review Focus 2).
@@ -43,7 +45,7 @@ import {
 } from '../core/acp/connection'
 import type { HandshakeFacts } from '../core/acp/handshake'
 import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
-import { AcpFailure, redactAgentText } from '../core/acp/shared'
+import { AcpFailure, redactAgentText, watchExit } from '../core/acp/shared'
 import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion } from '../core/acp/version'
 import { catalogIdOf } from '../core/agents/catalog'
@@ -194,6 +196,8 @@ interface Live {
   /** The generation whose connection is listened to; a callback of any other is ignored (spec 4.3). 0: none. */
   gen: number
   proc: ProcLike | null
+  /** `proc`'s end as it is seen (watchExit): a resume waits for the last agent's, an open's or a generation's. */
+  procExit: { exited: Promise<void>; hasExited(): boolean } | null
   conn: AcpConnection | null
   journal: SessionJournal | null
   journalOpening: Promise<SessionJournal> | null
@@ -212,6 +216,10 @@ interface Live {
   opening: Promise<void> | null
   /** A checkpoint restart from this session is under way: a second one, and a native resume, are refused meanwhile. */
   restarting: boolean
+  /** A stop of this session that is not the restart's own close came during the restart: it cancels the restart. */
+  restartStopped: boolean
+  /** The updates a session/load replayed in this generation: counted on the reconnect line, journaled nowhere. */
+  replayed: number
   stopAsked: boolean
   /** The last turn's end, until it is written and the session is ready again (a turn's lines are flushed first). */
   settling: Promise<void> | null
@@ -316,6 +324,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       rec,
       gen: 0,
       proc: null,
+      procExit: null,
       conn: null,
       journal: null,
       journalOpening: null,
@@ -328,6 +337,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       pendingEnd: null,
       opening: null,
       restarting: false,
+      restartStopped: false,
+      replayed: 0,
       stopAsked: false,
       settling: null,
       ending: null,
@@ -628,7 +639,14 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   }
 
   function onUpdate(s: Live, u: AcpUpdate): void {
-    const turnId = u.replaying ? undefined : s.turn?.id
+    // A session/load's replay is the agent's history again, which the journal holds as it happened: it is counted for the
+    // reconnect line and kept nowhere (fix round 1 ruling). Journaled line by line, each load added the whole history
+    // again and pushed the real turns out of the journal's two segments; nothing reads replayed lines but to skip them
+    if (u.replaying) {
+      s.replayed += 1
+      return
+    }
+    const turnId = s.turn?.id
     for (const draft of normalizeUpdate(u, turnId)) {
       if (draft.kind === 'notice') {
         // Once per name per session: an agent that repeats an update this build does not know is not a flood
@@ -732,12 +750,16 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     s.gen = gen
     s.conn = null
     s.proc = null
+    s.procExit = null
     const current = (): boolean => !disposed && s.gen === gen
     // Nothing is spawned once the Host disposes: dispose would not know of it
     if (disposed) throw new Error('the Host is shutting down')
     let proc: ProcLike
     try {
-      proc = d.spawn(p.file, p.args, { cwd: s.rec.cwd, env: p.env, group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
+      // Its end seen here too: after an open that failed there is no connection to ask
+      const watched = watchExit(d.spawn(p.file, p.args, { cwd: s.rec.cwd, env: p.env, group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS }))
+      proc = watched.proc
+      s.procExit = watched
     } catch (e) {
       throw new AcpFailure('exited', `the agent could not be started: ${messageOf(e)}`)
     }
@@ -834,15 +856,27 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     message = bothEnds(message, TOOL_TEXT_MAX)
     put(s, { kind: 'error', payload: { code, message, agent, ...(field !== undefined ? { field } : {}) } })
     s.lastError = message
-    const conn = s.conn
-    if (conn !== null) {
-      conn.dispose()
-      await exitWithin(conn, EXIT_WAIT_MS)
-    }
+    // Waited for, so a resume right after never runs a second agent beside it (spec 12.1). Not killed again here: the
+    // connection killed its tree when the open failed, and dispose does now (each kill of a tree is a taskkill on
+    // Windows); one not seen to end is recorded so, and the next resume kills it before it starts another
+    s.conn?.dispose()
+    const seen = await lastAgentEnded(s, { kill: false })
     s.pendingEnd = null
     await flushed(s)
-    transition(s, 'unknown', field !== undefined ? 'binding-mismatch' : 'resume-failed')
+    transition(s, 'unknown', field !== undefined ? 'binding-mismatch' : 'resume-failed', (r) => {
+      r.exitObserved = seen
+    })
     return field !== undefined && e instanceof BindingRefused ? e : coded(message, code, agent)
+  }
+
+  /** Waits at most EXIT_WAIT_MS for the end of the session's last agent process, killed first with `kill` when it is
+   *  not seen to have ended. True once it is seen to end, or when this Host started none (a record left by an earlier
+   *  Host: this one holds no handle on its processes). */
+  async function lastAgentEnded(s: Live, o: { kill: boolean }): Promise<boolean> {
+    const last = s.procExit
+    if (last === null || last.hasExited()) return true
+    if (o.kill) s.proc?.kill()
+    return settledWithin(last.exited, EXIT_WAIT_MS)
   }
 
   /** How the agent is asked for the session again, as the record last knew the agent: session/resume, else
@@ -1098,8 +1132,6 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     const stopped = (): CodedError => coded(`session ${id} was stopped while it resumed`, 'CANCELED')
     let settle: () => void = () => {}
     s.opening = new Promise<void>((r) => (settle = r))
-    // The last agent has ended (its connection killed its tree): a stop meanwhile ends only the one this resume starts
-    s.proc = null
     try {
       // The spawn path's refusals, then the binding, before anything is written or spawned (UA-18, UA-23)
       await refuseUnsandboxed(callerBoxed)
@@ -1107,10 +1139,19 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       if (disposed) throw shuttingDown()
       if (s.stopAsked) throw stopped()
       const runtimeId = await localRuntimeId(d.profileDir)
-      const field = bindingMismatch(s.rec.binding, { registration, runtimeId, cwd: s.rec.cwd })
+      const field = bindingMismatch(s.rec.binding, { registration, runtimeId })
       if (field !== null || registration === undefined) throw new BindingRefused(field ?? 'instance')
       const open = reopenOf(s.rec)
       const p = await startable(registration, s.rec.cwd)
+      if (disposed) throw shuttingDown()
+      if (s.stopAsked) throw stopped()
+      // No second agent on the agent's session while the last one may still run it (spec 12.1): a cancel that did not
+      // land left it unseen to end (exitObserved false). Ended now, and waited for; still not seen to end, nothing starts
+      if (!(await lastAgentEnded(s, { kill: true })))
+        throw coded(
+          `session ${id}'s last agent was not seen to end, so no second one is started on its session; try again, or use sessions resume --checkpoint for a new session from this one's record`,
+          'BUSY'
+        )
       if (disposed) throw shuttingDown()
       if (s.stopAsked) throw stopped()
       transition(s, 'recovering', 'resume')
@@ -1120,6 +1161,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         if (disposed) throw shuttingDown()
         if (s.stopAsked) throw stopped()
         const agent = { id: s.rec.agent.id, instanceId: s.rec.agent.instanceId, name: s.rec.agent.name }
+        s.replayed = 0
         conn = await launch(s, p, {
           open,
           // A replay of any length is one request: it gets its own deadline (carried from Task 3)
@@ -1134,7 +1176,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         })
         // The live options, as the agent answered the open; never the journal's redacted copy (carried from Task 4)
         s.rec.configOptions = conn.configOptions()
-        put(s, { kind: 'transport.reconnected', payload: { generation: s.rec.generation, via: `session/${open.kind}` } })
+        put(s, {
+          kind: 'transport.reconnected',
+          payload: { generation: s.rec.generation, via: `session/${open.kind}`, ...(open.kind === 'load' ? { replayed: s.replayed } : {}) }
+        })
         // The replay is written before the session reads ready
         await flushed(s)
         if (disposed) throw shuttingDown()
@@ -1146,7 +1191,11 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         throw failure
       }
       s.lastError = null
-      transition(s, 'ready', 'resumed')
+      // What the record said of the last end is over now
+      transition(s, 'ready', 'resumed', (r) => {
+        delete r.uncertain
+        delete r.exitObserved
+      })
       put(s, { kind: 'session.ready', payload: { generation: s.rec.generation } })
     } finally {
       settle()
@@ -1167,13 +1216,31 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     if (!CHECKPOINT_FROM.includes(l))
       throw coded(`session ${s.id} is ${l}: a checkpoint restart is made from a disconnected, unknown, failed or closed session`, 'BUSY')
     s.restarting = true
+    s.restartStopped = false
+    // After every wait: the Host leaving, or a stop of this session that is not the restart's own close, cancels it
+    // before anything more is done, and no new session is started
+    const goOn = (): void => {
+      if (disposed) throw coded('the Host is shutting down: no ACP session is started', 'CANCELED')
+      if (s.restartStopped) throw coded(`session ${s.id} was stopped while it was restarted: no new session is started`, 'CANCELED')
+    }
     try {
       const old = s.rec
       const p = await prepare(old.agent.instanceId, old.cwd, callerBoxed)
-      if (disposed) throw coded('the Host is shutting down: no ACP session is started', 'CANCELED')
+      goOn()
       const turns = await turnsOf(s)
-      const briefing = checkpointBriefing(turns, { cwd: old.cwd, title: old.title, git: await readGitSummary(old.cwd) })
-      if (s.rec.lifecycle !== 'closed') await stopSession(s, 'checkpoint')
+      goOn()
+      const git = await readGitSummary(old.cwd)
+      goOn()
+      const briefing = checkpointBriefing(turns, { cwd: old.cwd, title: old.title, git })
+      if (s.rec.lifecycle !== 'closed') {
+        try {
+          await stopSession(s, 'checkpoint')
+        } catch (e) {
+          goOn()
+          throw e
+        }
+      }
+      goOn()
       return await startNew(
         {
           agentId: old.agent.instanceId,
@@ -1190,6 +1257,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       )
     } finally {
       s.restarting = false
+      s.restartStopped = false
     }
   }
 
@@ -1348,7 +1416,12 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       return cancelTurn(need(id))
     },
 
-    stop: (id) => stopSession(need(id), 'stopped'),
+    stop: (id) => {
+      const s = need(id)
+      // A person's (or an agent's) stop during a checkpoint restart cancels the restart
+      if (s.restarting) s.restartStopped = true
+      return stopSession(s, 'stopped')
+    },
 
     async resume(id, o, c) {
       const s = need(id)

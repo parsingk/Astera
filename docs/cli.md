@@ -2499,12 +2499,13 @@ astera sessions resume --id acp_0123456789ab --checkpoint
   2 for all three: end it in Astera.
 - **`sessions resume`** brings back a session that lost its agent (`disconnected`, or `unknown` after a
   cancel that did not land): the agent is started again and asked for the same conversation, by
-  `session/resume` or else `session/load`, and the row it answers is the same session, `ready`. What a
-  `session/load` replays is kept in the session's record and nothing in it is run or asked again. It
+  `session/resume` or else `session/load`, and the row it answers is the same session, `ready`, in the
+  folder it was started in. What a `session/load` replays is the history the record already holds: it is
+  counted on the record's reconnect line, not kept again, and nothing in it is run or asked again. It
   resumes only what the session was started with: the same registered agent with the same command and
-  args, this machine, the same folder, and an agent that names the same name and version. Anything else
-  is a 6 with `code` `BINDING_MISMATCH` and the `field` that differs (`instance`, `command`, `args`,
-  `runtime`, `cwd`, `agent-name` or `agent-version`), and an agent that offers neither way back is a 6
+  args, this machine, and an agent that names the same name and version. Anything else is a 6 with
+  `code` `BINDING_MISMATCH` and the `field` that differs (`instance`, `command`, `args`, `runtime`,
+  `agent-name` or `agent-version`), and an agent that offers neither way back is a 6
   with `UNSUPPORTED_CAPABILITY`. A refusal found before the agent is started changes nothing; a resume
   that fails once it was started leaves the session `unknown`. A session that is `ready` or running is
   a 6 naming its lifecycle.

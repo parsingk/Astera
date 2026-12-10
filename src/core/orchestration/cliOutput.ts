@@ -43,7 +43,9 @@ export interface CliError {
  *  later `jobs run` whose coordinator did not start: the run it left behind, host S4+S5 Task 15; and the
  *  Run a `check --ack` of no such batch was checked against, for its `check --run <runId>` step), and
  *  `reason` (a refusal that says why in a word: an agent profile's `agent-profile-bypass-refused`, `in-use`,
- *  `name-taken`, …), and `agent` with its `code` (an ACP agent that did not start, S5 Task 9). Undefined rather than an empty object so a failure that names none prints `details: {}`
+ *  `name-taken`, …), and `agent` with its `code` (an ACP agent that did not start, S5 Task 9), and the `code` and `field`
+ *  of a refused `sessions resume` (BINDING_MISMATCH, UNSUPPORTED_CAPABILITY, S5 Task 10). Undefined rather than an empty
+ *  object so a failure that names none prints `details: {}`
  *  exactly as it did before.
  *  Here rather than in run.ts because `astera mcp serve` builds the same details (cli/mcp/server.ts). */
 export function refusalDetailsOf(body: unknown): Record<string, unknown> | undefined {
@@ -62,6 +64,13 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
   if (typeof agent === 'string' && agent !== '' && typeof code === 'string' && code !== '') {
     out.agent = agent
     out.code = code
+  }
+  // S5 Task 10: a refused `sessions resume` names its own code (the envelope's is CONFLICT), and a binding refusal the
+  // part of it that differs (`field`), as the docs and the usage text say. Only these two codes
+  if (code === 'BINDING_MISMATCH' || code === 'UNSUPPORTED_CAPABILITY') {
+    out.code = code
+    const field = (body as Record<string, unknown>).field
+    if (typeof field === 'string' && field !== '') out.field = field
   }
   return Object.keys(out).length > 0 ? out : undefined
 }

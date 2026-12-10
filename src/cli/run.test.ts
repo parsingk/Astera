@@ -34,6 +34,7 @@ import {
   outputMode,
   renderErr,
   renderOk,
+  hostRefusalOf,
   startKeepalive,
   keepaliveDuring,
   writePendingReport
@@ -526,6 +527,27 @@ describe('refusalDetailsOf — 요청을 이름 댄 거절만 그 id 를 싣는�
     expect(refusalDetailsOf({ error: 'the agent exited', code: 'PROVIDER_CRASH', agent: 'Gemini' })).toEqual({ agent: 'Gemini', code: 'PROVIDER_CRASH' })
     expect(refusalDetailsOf({ error: 'ENFORCE_UNAVAILABLE: acp-agent', code: 'ENFORCE_UNAVAILABLE' })).toBeUndefined()
     expect(refusalDetailsOf({ error: 'x', code: 'AUTH_REQUIRED', agent: '' })).toBeUndefined()
+  })
+
+  // S5 Task 10 fix round 1: a resume's refusal keeps its own code, and a binding's the field that differs, as the docs
+  // and the usage text say; no other refusal's code or field becomes a detail
+  it('carries a resume refusal’s code and its field, and only those codes', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'BINDING_MISMATCH', field: 'args' })).toEqual({ code: 'BINDING_MISMATCH', field: 'args' })
+    expect(refusalDetailsOf({ error: 'x', code: 'UNSUPPORTED_CAPABILITY' })).toEqual({ code: 'UNSUPPORTED_CAPABILITY' })
+    expect(refusalDetailsOf({ error: 'x', code: 'UNSUPPORTED_CAPABILITY', agent: 'Gemini' })).toEqual({ agent: 'Gemini', code: 'UNSUPPORTED_CAPABILITY' })
+    expect(refusalDetailsOf({ error: 'x', code: 'BINDING_MISMATCH', field: 7 })).toEqual({ code: 'BINDING_MISMATCH' })
+    expect(refusalDetailsOf({ error: 'x', code: 'CANCELED', field: 'args' })).toBeUndefined()
+  })
+
+  it('sessions resume --json prints CONFLICT with BINDING_MISMATCH and the field in details, exit 6', () => {
+    const message = "the session was started with another args; native resume is refused. Use sessions resume --checkpoint for a new session from this one's record"
+    const e = hostRefusalOf({ status: 409, body: { error: message, code: 'BINDING_MISMATCH', field: 'args' } })
+    const out = JSON.parse(renderErr(e, 'json', 'sessions-resume'))
+    expect(out.ok).toBe(false)
+    expect(out.error).toMatchObject({ code: 'CONFLICT', message, details: { code: 'BINDING_MISMATCH', field: 'args' } })
+    expect(exitCodeFor(e.code)).toBe(6)
+    const unsupported = hostRefusalOf({ status: 409, body: { error: 'the agent offers neither', code: 'UNSUPPORTED_CAPABILITY' } })
+    expect(JSON.parse(renderErr(unsupported, 'json', 'sessions-resume')).error.details).toEqual({ code: 'UNSUPPORTED_CAPABILITY' })
   })
 
   it('없거나 모양이 아니면 아무것도 올리지 않는다 — 없던 details 를 만들지 않는다', () => {

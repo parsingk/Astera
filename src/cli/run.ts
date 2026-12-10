@@ -2043,17 +2043,21 @@ export async function main(): Promise<void> {
   // Host 는 501 로 답한다. CLI 가 확실히 아는 것은 그대로 나가고, 무엇이 잘못됐는지는 다음 명령이
   // 제 코드로 분명하게 말한다.
   if (parsed.cmd === 'version') versionWithoutHost()
-  // A Runtime's refusal names its own code (remote runtime design §3.10); read from the field, never the sentence.
-  const code = bodyCodeOf(reply.body) ?? codeForStatus(reply.status)
-  fail({
-    code,
+  fail(hostRefusalOf(reply))
+}
+
+/** The Host's refusal as the CLI's error. A Runtime's refusal names its own code (remote runtime design §3.10); read
+ *  from the field, never the sentence.
+ *
+ *  **A refusal that names a request carries that id into `details`** — the 409 for a request already in flight does
+ *  (host/orch.ts), and it is what lets this failure's `nextSteps` say `requests show --id <it>` instead of the general
+ *  `astera status`. `tasks add --validate`'s 404 carries its Job the same way, for `run-configs list --job <it>`, and a
+ *  refused `sessions resume` its own code and the binding's field. Read as fields rather than out of the message,
+ *  because a contract hung on a string is the thing `codeForStatus` refuses to do. */
+export function hostRefusalOf(reply: { status: number; body: unknown }): CliError {
+  return {
+    code: bodyCodeOf(reply.body) ?? codeForStatus(reply.status),
     message: messageFrom(reply.body, `the Host answered ${reply.status}`),
-    // **A refusal that names a request carries that id into `details`** — the 409 for a request
-    // already in flight does (host/orch.ts), and it is what lets this failure's `nextSteps` say
-    // `requests show --id <it>` instead of the general `astera status`. `tasks add --validate`'s 404
-    // carries its Job the same way, for `run-configs list --job <it>`. Read as a field rather than
-    // out of the message, because a contract hung on a string is the thing `codeForStatus` refuses
-    // to do one line above.
     details: refusalDetailsOf(reply.body)
-  })
+  }
 }

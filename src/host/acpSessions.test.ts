@@ -164,14 +164,17 @@ interface Script {
   on?(msg: AgentLine, say: (o: object) => void, exit: (e: AgentEnd) => void): boolean | 'throw' | undefined
   /** How long the process takes to end once killed. */
   killMs?: number
+  /** Whether the `kills`-th kill of process `i` (0 first) ends it; absent, every kill does. One that does not is ignored. */
+  exitOnKill?(i: number, kills: number): boolean
 }
 /** An agent in this process: by default it answers initialize, session/new and every prompt (end_turn). */
 function scriptedAgent(sc: Script = {}) {
-  const procs: Array<{ killed: boolean; exitedAt: number | null }> = []
+  const procs: Array<{ killed: boolean; exitedAt: number | null; kills: number; spawnedAt: number }> = []
   const factory: ProcFactory = () => {
     let onLine: (l: string) => void = () => {}
     let onExit: (e: AgentEnd) => void = () => {}
-    const state = { killed: false, exitedAt: null as number | null }
+    const state = { killed: false, exitedAt: null as number | null, kills: 0, spawnedAt: Date.now() }
+    const index = procs.length
     procs.push(state)
     const exit = (e: AgentEnd): void => {
       if (state.exitedAt !== null) return
@@ -202,7 +205,9 @@ function scriptedAgent(sc: Script = {}) {
         })
       },
       kill: () => {
+        state.kills += 1
         if (state.killed) return
+        if (sc.exitOnKill && !sc.exitOnKill(index, state.kills)) return
         state.killed = true
         setTimeout(() => exit({ exitCode: 1 }), sc.killMs ?? 0)
       }
@@ -1327,6 +1332,9 @@ describe('resume and checkpoint restart', () => {
     expect(ins(rec()).slice(before).map((x) => x.method)).toEqual(['initialize', 'session/resume'])
     expect(states(id).slice(-2)).toEqual(['unknown>recovering', 'recovering>ready'])
     expect(m.record(id)!.generation).toBe(2)
+    // What the record said of the last end is over once the session is ready again (fix round 1)
+    expect(m.record(id)!.exitObserved).toBeUndefined()
+    expect((await onDisk(id))!.exitObserved).toBeUndefined()
     // Nothing is sent again: the interrupted prompt stays the only one
     expect(promptsOf(rec())).toEqual(['long task'])
   })
@@ -1357,15 +1365,12 @@ describe('resume and checkpoint restart', () => {
     expect(m.gate.open(id)).toEqual([])
     expect(told.some((x) => x.type === 'status' && x.status === 'waiting')).toBe(false)
     expect(kinds(id)).not.toContain('permission.requested')
-    expect(ofKind(id, 'transport.reconnected')).toEqual([{ generation: 2, via: 'session/load' }])
-
-    // The history is in the journal, marked replayed, after the new generation's start and before it reads ready
-    const gen2 = journal(id).filter((e) => e.generation === 2)
-    const replayed = gen2.filter((e) => e.replayed === true)
-    expect(replayed.map((e) => e.kind)).toEqual(['message.delta', 'message.delta', 'tool.requested'])
-    expect(gen2.indexOf(replayed[0])).toBeGreaterThan(gen2.findIndex((e) => e.kind === 'session.started'))
-    expect(gen2.indexOf(replayed[2])).toBeLessThan(gen2.findIndex((e) => e.kind === 'transport.reconnected'))
-    // ... and nowhere else: the conversation holds each turn once, and no tool of the replay
+    // Fix round 1 ruling: the replay is the history the journal already holds; it is counted on the reconnect line, and
+    // no line of it is journaled (repeated loads would push the real history out of the journal)
+    expect(ofKind(id, 'transport.reconnected')).toEqual([{ generation: 2, via: 'session/load', replayed: 3 }])
+    expect(journal(id).filter((e) => e.replayed === true)).toEqual([])
+    expect(journal(id).filter((e) => e.generation === 2).map((e) => e.kind)).toEqual(['session.started', 'transport.reconnected', 'session.state', 'session.ready'])
+    // The conversation holds each turn once, and no tool of the replay
     expect(await turnsOf(m, id)).toEqual([
       ['user', 'first'],
       ['assistant', 'one']
@@ -1637,6 +1642,9 @@ describe('resume and checkpoint restart', () => {
     expect(ofKind(id, 'permission.resolved')[0]).toMatchObject({ outcome: 'selected', optionId: 'reject-1', by: 'policy' })
     expect(states(id)).not.toContain('running>awaitingApproval')
     expect(m.record(id)!.lifecycle).toBe('ready')
+    // It ended mid-turn; once resumed that is over (fix round 1)
+    expect(m.record(id)!.uncertain).toBeUndefined()
+    expect(m.facts(id)!.uncertain).toBe(false)
   })
 
   it('a stop during a resume wins: the new agent is ended, the session closed', async () => {
@@ -1680,6 +1688,172 @@ describe('resume and checkpoint restart', () => {
     // A closed session is not resumed again
     expect((await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))).code).toBe('BUSY')
     expect(spawns).toHaveLength(2)
+  })
+
+  it('several load-resumes of a large history keep the real turns from before them', async () => {
+    // Fix round 1 ruling: a replay journaled line by line pushed the real turns out of the journal's two segments
+    const big = (i: number): Record<string, unknown> => text(`${String(i).repeat(10)} ${'history '.repeat(62_500)}`)
+    const history = Array.from({ length: 6 }, (_, i) => big(i))
+    const { reg } = registered({ loadSession: true, history, turns: [[{ update: text('one') }, { stop: 'end_turn' }]] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'first')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    for (let k = 0; k < 3; k++) {
+      await lose(m, spawns, id)
+      expect(await m.resume(id, { checkpoint: false }, { callerBoxed: false })).toMatchObject({ lifecycle: 'ready' })
+    }
+    expect(ofKind<{ replayed: number }>(id, 'transport.reconnected').map((p) => p.replayed)).toEqual([6, 6, 6])
+    expect(await turnsOf(m, id)).toEqual([
+      ['user', 'first'],
+      ['assistant', 'one']
+    ])
+    expect(m.facts(id)!.trimmed).toBe(false)
+    // As the next Host reads it from the disk
+    await m.dispose()
+    const next = managerOf([reg])
+    await next.m.start()
+    expect(await turnsOf(next.m, id)).toEqual([
+      ['user', 'first'],
+      ['assistant', 'one']
+    ])
+  })
+
+  it('a refused agent is gone before the refusal is answered', async () => {
+    // Fix round 1: after an open that failed the connection kills the tree; the resume waits for its end, so a second
+    // resume right after never runs beside it
+    const RESUMES = { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } }
+    const a = scriptedAgent({
+      killMs: 300,
+      on: (msg, say, exit) => {
+        if (msg.method === 'initialize') {
+          // The second process names another version
+          const version = a.procs.length > 1 ? '0.2.0' : '0.1.0'
+          setImmediate(() => say({ id: msg.id, result: { ...RESUMES, agentInfo: { name: 'scripted', version } } }))
+          return true
+        }
+        if (msg.method === 'session/prompt') {
+          setImmediate(() => exit({ exitCode: 1 }))
+          return true
+        }
+        return undefined
+      }
+    })
+    const { m } = managerOf([a.reg], { spawn: a.factory })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'go')
+    await until(() => m.record(id)!.lifecycle === 'disconnected')
+
+    const e = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(e.field).toBe('agent-version')
+    expect(a.procs[1].killed).toBe(true)
+    expect(a.procs[1].exitedAt).not.toBeNull()
+  })
+
+  it('a resume from unknown ends the last agent first, and refuses while it is not seen to end', async () => {
+    // Fix round 1, spec 12.1: a cancel that did not land left the agent unseen to end (exitObserved false); a second agent
+    // on the same session of the agent's is started only once the first is gone
+    let ending = false
+    const a = scriptedAgent({
+      exitOnKill: (i) => i > 0 || ending,
+      on: (msg, say) => {
+        if (msg.method === 'initialize') {
+          setImmediate(() =>
+            say({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } }, agentInfo: { name: 'scripted', version: '0.1.0' } } })
+          )
+          return true
+        }
+        // The prompt hangs, and the cancel is not answered
+        return msg.method === 'session/prompt' ? true : undefined
+      }
+    })
+    const { m, spawns } = managerOf([a.reg], { spawn: a.factory, timeouts: { cancelMs: 300 } })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'hang')
+    expect(await m.cancel(id)).toEqual({ outcome: 'unconfirmed' })
+    expect(m.record(id)).toMatchObject({ lifecycle: 'unknown', exitObserved: false })
+
+    // Still running: nothing is started beside it, and nothing changes
+    const busy = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(busy.code).toBe('BUSY')
+    expect(busy.message).toContain('not seen to end')
+    expect(spawns).toHaveLength(1)
+    expect(m.record(id)).toMatchObject({ lifecycle: 'unknown', generation: 1 })
+
+    // It ends at the next kill: the resume kills it, waits for its end, then starts the next
+    ending = true
+    expect(await m.resume(id, { checkpoint: false }, { callerBoxed: false })).toMatchObject({ lifecycle: 'ready' })
+    expect(spawns).toHaveLength(2)
+    expect(a.procs[0].exitedAt).not.toBeNull()
+    expect(a.procs[0].exitedAt!).toBeLessThanOrEqual(a.procs[1].spawnedAt)
+  }, 30_000)
+
+  it("a person's stop during a checkpoint restart cancels it: no new session is started", async () => {
+    // Fix round 1: a stop that is not the restart's own close
+    const { reg } = registered({ turns: [] })
+    let asked = false
+    let hold: Promise<void> | null = null
+    let release: () => void = () => {}
+    const { m, spawns } = managerOf([], {
+      agents: async () => {
+        if (hold) {
+          asked = true
+          await hold
+        }
+        return [reg]
+      }
+    })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await lose(m, spawns, id)
+    hold = new Promise<void>((r) => (release = r))
+    const restarting = m.resume(id, { checkpoint: true }, { callerBoxed: false }).then(
+      () => null,
+      (e: unknown) => e as Error & { code?: string }
+    )
+    await until(() => asked)
+    expect(await m.stop(id)).toEqual({ via: 'kill' })
+    release()
+    const e = await restarting
+    expect(e).toBeInstanceOf(Error)
+    expect(e!.code).toBe('CANCELED')
+    expect(spawns).toHaveLength(1)
+    expect(m.rows()).toHaveLength(1)
+    expect(m.record(id)!.lifecycle).toBe('closed')
+    expect(ofKind(id, 'session.closed')).toEqual([{ reason: 'stopped', via: 'kill' }])
+  })
+
+  it('a dispose during a checkpoint restart answers CANCELED and starts nothing', async () => {
+    // Fix round 1: the Host leaving is said as such, never as a lifecycle the stop could not leave
+    const { reg } = registered({ turns: [[{ update: text('one') }, { stop: 'end_turn' }]] })
+    const first = managerOf([reg])
+    const { id } = await first.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await first.m.send(id, 'first')
+    await until(() => first.m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    await first.m.dispose()
+    const next = managerOf([reg])
+    await next.m.start()
+    // The restart reads the journal (not read yet by this Host) and is held there
+    const real = vi.mocked(readJournal).getMockImplementation()!
+    let asked = false
+    let release: () => void = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    vi.mocked(readJournal).mockImplementationOnce(async (dir) => {
+      asked = true
+      await held
+      return real(dir)
+    })
+    const restarting = next.m.resume(id, { checkpoint: true }, { callerBoxed: false }).then(
+      () => null,
+      (e: unknown) => e as Error & { code?: string }
+    )
+    await until(() => asked)
+    await next.m.dispose()
+    release()
+    const e = await restarting
+    expect(e).toBeInstanceOf(Error)
+    expect(e!.code).toBe('CANCELED')
+    expect(next.spawns).toHaveLength(0)
+    expect(next.m.rows()).toHaveLength(1)
   })
 
   it('a resume the Host disposes under spawns nothing', async () => {

@@ -18,7 +18,7 @@ import type { ConvTurn } from '../core/history/convTypes'
 import { formatTabResume, type TabResumeInput } from '../core/orchestration/tabResume'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 
-export type BindingMismatch = 'instance' | 'command' | 'args' | 'runtime' | 'cwd' | 'agent-name' | 'agent-version'
+export type BindingMismatch = 'instance' | 'command' | 'args' | 'runtime' | 'agent-name' | 'agent-version'
 
 /** A native resume refused because the session was started with another `field`: 409 BINDING_MISMATCH. */
 export class BindingRefused extends Error {
@@ -62,15 +62,15 @@ export function shownHandshake(h: HandshakeFacts): HandshakeFacts {
 }
 
 /** The first part of `b` that differs from what a resume would start now, in order: the registration (`instance`, then
- *  its `command` and `args`), the local `runtime` id, then the folder (`cwd`, the record's, when given). Null when none
- *  does: a registration renamed in Settings is still the same agent. Runs before anything is spawned. */
-export function bindingMismatch(b: AcpBinding, now: { registration: ExternalReviewer | undefined; runtimeId: string; cwd?: string }): BindingMismatch | null {
+ *  its `command` and `args`), then the local `runtime` id. Null when none does: a registration renamed in Settings is
+ *  still the same agent. Runs before anything is spawned. The folder is not compared: a resume starts the agent in the
+ *  record's own folder, the one the binding was made from (fix round 1). */
+export function bindingMismatch(b: AcpBinding, now: { registration: ExternalReviewer | undefined; runtimeId: string }): BindingMismatch | null {
   const r = now.registration
   if (r === undefined || r.id !== b.instanceId) return 'instance'
   if (r.command !== b.command) return 'command'
   if (r.args.length !== b.args.length || r.args.some((a, i) => a !== b.args[i])) return 'args'
   if (now.runtimeId !== b.runtimeId) return 'runtime'
-  if (now.cwd !== undefined && now.cwd !== b.cwd) return 'cwd'
   return null
 }
 
