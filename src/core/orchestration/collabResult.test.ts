@@ -43,6 +43,13 @@ describe('collaborationResultOf', () => {
     expect(collaborationResultOf(s, 'tsk_1', 3)).toBeNull()
   })
 
+  it('refs.transcript of an earlier revision names that revision’s attempt, the current one’s stays as it was (Task 21c)', () => {
+    const s = state([task({ revision: 2 })], [dsp({ id: 'dsp_1', report: 'one' }), dsp({ id: 'dsp_2', revision: 2, report: 'two' })])
+    expect(collaborationResultOf(s, 'tsk_1', 1)!.refs.transcript).toBe('astera tasks-output --id tsk_1 --revision 1')
+    expect(collaborationResultOf(s, 'tsk_1')!.refs.transcript).toBe('astera tasks-output --id tsk_1')
+    expect(collaborationResultOf(s, 'tsk_1', 2)!.refs.transcript).toBe('astera tasks-output --id tsk_1')
+  })
+
   it('a superseded revision whose attempt failed reads failed, not succeeded', () => {
     const s = state([task({ revision: 2 })], [dsp({ outcome: 'failed' }), dsp({ id: 'dsp_2', revision: 2 })])
     expect(collaborationResultOf(s, 'tsk_1', 1)!.status).toBe('failed')

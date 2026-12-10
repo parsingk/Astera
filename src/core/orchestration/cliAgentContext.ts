@@ -377,7 +377,8 @@ const SESSION = {
     flags: [
       req('id', '<taskId>', 'the Task to read'),
       { name: 'skip-lines', value: '<n>', about: 'lines to skip back from the end (default 0)' },
-      { name: 'lines', value: '<n>', about: 'lines to return, 1 to 500 (default 200)' }
+      { name: 'lines', value: '<n>', about: 'lines to return, 1 to 500 (default 200)' },
+      { name: 'revision', value: '<n>', about: "read that revision's latest attempt (default the Task's latest)" }
     ]
   },
   'github-pr': {

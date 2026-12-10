@@ -4490,10 +4490,13 @@ export async function handleCommand(
       const lines = boundedInt(args.lines, 'lines', 1, 500, 200)
       if (typeof skipLines === 'string') return bad(skipLines)
       if (typeof lines === 'string') return bad(lines)
+      // `tasks result --revision n` names this call with the same revision (universal agents Task 21c)
+      const revision = boundedInt(args.revision, 'revision', 1, Number.MAX_SAFE_INTEGER, 0)
+      if (typeof revision === 'string') return bad(revision)
       const latest = s.dispatches
-        .filter((d) => d.taskId === id && !d.review)
+        .filter((d) => d.taskId === id && !d.review && (revision === 0 || (d.revision ?? 1) === revision))
         .reduce<(typeof s.dispatches)[number] | undefined>((a, d) => (!a || d.startedAt > a.startedAt ? d : a), undefined)
-      if (!latest) return conflict('no worker has run this task yet')
+      if (!latest) return conflict(revision === 0 ? 'no worker has run this task yet' : `no worker has run revision ${revision} of this task`)
       // An external agent has no terminal: what it said is its turn log, a file the Host wrote, read with no app (PoC-A finding 1).
       // The same window as a terminal tail's, so `refs.transcript` of `tasks result` names a call that answers.
       if (latest.externalAgent) {

@@ -82,7 +82,7 @@ const NUMERIC = new Set(['timeoutMs', 'limit'])
  *  for these was always refused (PoC-A finding 2). Not global: `lines` of `sessions read` and `plugins logs` goes on as the
  *  string those handlers already accept and their callers already see. */
 const NUMERIC_OF: Readonly<Record<string, ReadonlySet<string>>> = {
-  'tasks-output': new Set(['lines', 'skipLines']),
+  'tasks-output': new Set(['lines', 'skipLines', 'revision']),
   'tasks-check-output': new Set(['offset'])
 }
 /** Flags to interpret as JSON arrays. ask's --options is CSV, so it is not here */

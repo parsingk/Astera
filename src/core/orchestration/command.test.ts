@@ -8831,6 +8831,22 @@ describe('handleCommand — tasks-check-output and tasks-output', () => {
     expect(((await call(deps, 'worker-show', { dispatch: 'd1' }, '')).body as Record<string, unknown>).provider).toBe('codex')
   })
 
+  // Universal agents Task 21c: `tasks result --revision n` names this call, so it answers for revision n's attempt
+  it('tasks-output --revision reads the latest attempt of that revision, not the Task’s latest', async () => {
+    const r2 = { ...dispatch('d3', '2026-01-03'), revision: 2 }
+    const deps = makeDeps(seeded({ dispatches: [dispatch('d1', '2026-01-01'), dispatch('d2', '2026-01-02'), r2] }, { revision: 2 }))
+    const asked: unknown[] = []
+    deps.readWorker = async (a) => {
+      asked.push(a)
+      return 'x'
+    }
+    expect(((await call(deps, 'tasks-output', { id: 't1', revision: 1 }, '')).body as { dispatchId: string }).dispatchId).toBe('d2')
+    expect(((await call(deps, 'tasks-output', { id: 't1', revision: 2 }, '')).body as { dispatchId: string }).dispatchId).toBe('d3')
+    expect(((await call(deps, 'tasks-output', { id: 't1' }, '')).body as { dispatchId: string }).dispatchId).toBe('d3')
+    expect((await call(deps, 'tasks-output', { id: 't1', revision: 3 }, '')).status).toBe(409)
+    expect((await call(deps, 'tasks-output', { id: 't1', revision: 0 }, '')).status).toBe(400)
+  })
+
   it('tasks-output: a later review Dispatch is not the worker', async () => {
     const rev = { ...dispatch('d3', '2026-01-03'), review: true }
     const deps = makeDeps(seeded({ dispatches: [dispatch('d1', '2026-01-01'), rev] }))

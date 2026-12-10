@@ -216,7 +216,8 @@ export function collaborationResultOf(
     refs: {
       diff: `astera runs-changed-files --id ${task.runId} --task ${taskId} --dispatch ${last.id}`,
       checks: `astera tasks-check-output --id ${taskId}`,
-      transcript: `astera tasks-output --id ${taskId}`
+      // The latest attempt's, which is this revision's last only while it is the Task's current revision
+      transcript: `astera tasks-output --id ${taskId}${current ? '' : ` --revision ${asked}`}`
     }
   }
 }

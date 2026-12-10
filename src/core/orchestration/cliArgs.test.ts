@@ -56,6 +56,7 @@ describe('parseArgs', () => {
     expect(out.args).toMatchObject({ id: 'tsk_1', lines: 50, skipLines: 10 })
     const check = parseArgs(['tasks-check-output', '--id', 'tsk_1', '--offset', '4000', '--limit', '100']) as { args: Record<string, unknown> }
     expect(check.args).toMatchObject({ offset: 4000, limit: 100 })
+    expect((parseArgs(['tasks-output', '--id', 'tsk_1', '--revision', '1']) as { args: Record<string, unknown> }).args).toMatchObject({ revision: 1 })
     expect(parseArgs(['tasks-output', '--id', 'tsk_1', '--lines', 'many'])).toEqual({ error: '--lines must be a number' })
   })
   it('값이 - 인 플래그는 stdin 대상으로 표시한다', () => {
