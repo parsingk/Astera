@@ -124,5 +124,8 @@ describe('OPENCODE_STATUS_PLUGIN', () => {
     process.env.ASTERA_AGENT_STATUS_OUT = bad
     const h = await init()
     await expect(h.event!(ev('session.idle', { sessionID: 'x' }))).resolves.toBeUndefined()
+    fs.rmSync(bad, { recursive: true })
+    await h.event!(ev('session.idle', { sessionID: 'x' }))
+    expect(read(bad)).toMatchObject({ state: 'waiting', sessionId: 'x' })
   })
 })

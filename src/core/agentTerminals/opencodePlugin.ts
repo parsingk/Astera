@@ -26,16 +26,17 @@ export const AsteraStatus = async () => {
       }
       const key = state + '|' + prompt + '|' + root
       if (key === last) return
-      last = key
       try {
         writeFileSync(tmp, JSON.stringify({ at: Date.now(), state, prompt, sessionId: root }))
         renameSync(tmp, out)
+        last = key
       } catch {
         try { unlinkSync(tmp) } catch {}
       }
     } catch {}
   }
 
+  // A status from a session not known as a child becomes the root, so a switch to another session in the TUI is followed.
   const fromRoot = (id) => {
     if (typeof id !== 'string' || children.has(id)) return false
     if (root !== id) { root = id; rootState = 'unknown' }
