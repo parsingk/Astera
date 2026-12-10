@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import type { ProcLike } from '../sessions/proc'
 import { killOnce, redactAgentText, watchExit } from './shared'
 
@@ -39,6 +39,27 @@ describe('redactAgentText keys', () => {
     expect(redactAgentText(`{"apiKey":"${'a'.repeat(n)}"}`, 100)).toBe('{"apiKey":"[redacted]"}')
     expect(redactAgentText(`"${'a_'.repeat(n / 2)}`, 4)).toBe('"a_a')
     expect(redactAgentText(`{"GEMINI_${'A_'.repeat(n / 4)}API_KEY": "x"}`, n)).toBe(`{"GEMINI_${'A_'.repeat(n / 4)}API_KEY": "[redacted]"}`)
+  })
+
+  it('a secret value of 4M escapes, closed or not, is redacted without a throw', () => {
+    const value = `sk-start${'\\n'.repeat(4 * 1024 * 1024)}sk-end`
+    const closed = redactAgentText(`{"apiKey":"${value}","path":"a.txt"}`, 100)
+    expect(closed).toBe('{"apiKey":"[redacted]","path":"a.txt"}')
+    // A value cut before its closing quote is hidden to the end of the text
+    const open = redactAgentText(`{"apiKey":"${value}`, 100)
+    expect(open).toBe('{"apiKey":"[redacted]')
+    for (const out of [closed, open]) expect(out).not.toMatch(/sk-start|sk-end/)
+  })
+
+  it('a redaction that throws answers a placeholder, never the text', () => {
+    const replace = vi.spyOn(String.prototype, 'replace').mockImplementationOnce(() => {
+      throw new RangeError('Maximum call stack size exceeded')
+    })
+    try {
+      expect(redactAgentText('{"apiKey":"sk-secret"} Bearer abc.def', 500)).toBe('[redacted: the text could not be checked for secrets]')
+    } finally {
+      replace.mockRestore()
+    }
   })
 })
 

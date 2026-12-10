@@ -82,26 +82,68 @@ const SECRET_KEYS = 'api[-_]?key|password|secret|access[-_]token|refresh[-_]toke
 /** A JSON name that is a secret key, alone or after words each ended by `_` or `-`. Tested on the name alone, so the
  *  pattern that finds names needs no repeated group: a repeated group over a long name overflows V8's regexp stack. */
 const SECRET_NAME = new RegExp(`(?:^|[_-])(?:${SECRET_KEYS}|authorization)$`, 'i')
+/** A JSON name, the colon and the quote that opens its string value; the value itself is scanned, not matched. */
+const JSON_STRING_FIELD = /"([A-Za-z0-9_-]*)"\s*:\s*"/g
 
-/** The journal's rules beyond redactSecrets (S5 Ruling): bearer credentials and the values of common secret keys. A tool
- *  result can be megabytes, so no pattern repeats a group over plain text (the value loop repeats once per escape only);
- *  shared.test.ts runs them on 8 MiB. */
-const AGENT_RULES: Array<[RegExp, string | ((match: string, ...groups: string[]) => string)]> = [
+/** The journal's rules beyond redactSecrets (S5 Ruling) that a regular expression does: bearer credentials and bare secret
+ *  keys. A tool result can be megabytes, so no pattern repeats a group: each is a plain character-class loop, linear in
+ *  time and stack (shared.test.ts runs them on 8 MiB). JSON values are redactJsonValues's. */
+const AGENT_RULES: Array<[RegExp, string]> = [
   // A bearer credential: `Bearer <token>`, and `authorization: bearer <token>` in any case
   [/(\bBearer\s+)[A-Za-z0-9\-._~+/]+=*/g, '$1[redacted]'],
   [/(\bauthorization\s*:\s*bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi, '$1[redacted]'],
-  // A JSON field whose name is a secret key, escaped quotes in its value included (the value loop unrolled)
-  [/("([A-Za-z0-9_-]*)"\s*:\s*)"[^"\\]*(?:\\.[^"\\]*)*"/g, (m, head, name) => (SECRET_NAME.test(name) ? `${head}"[redacted]"` : m)],
   // A bare key: `password=x`, `api_key: x`, `secret: 'x'`, `GEMINI_API_KEY=x`. A key starts after anything but a letter or a
   // digit, so a prefix ended by `_` or `-` stays in front of it untouched
   [new RegExp(`((?<![A-Za-z0-9])(?:${SECRET_KEYS})\\s*[:=]\\s*)(?:'[^']*'|[^\\s"',;&}]+)`, 'gi'), '$1[redacted]']
 ]
 
+/** The index of the quote that closes the JSON string whose content starts at `i`, or -1 when the text ends first. A
+ *  scan, one step per character or escape: an escape-heavy value costs no regexp recursion. */
+function closingQuote(s: string, i: number): number {
+  while (i < s.length) {
+    const c = s.charCodeAt(i)
+    if (c === 0x22) return i
+    i += c === 0x5c ? 2 : 1
+  }
+  return -1
+}
+
+/** Every JSON string value whose name is a secret key, replaced by `[redacted]`: to its closing quote, or to the end of
+ *  the text when it was cut before one. */
+function redactJsonValues(s: string): string {
+  const field = new RegExp(JSON_STRING_FIELD)
+  let out = ''
+  let from = 0
+  for (let m = field.exec(s); m !== null; m = field.exec(s)) {
+    const content = m.index + m[0].length
+    const close = closingQuote(s, content)
+    const end = close === -1 ? s.length : close + 1
+    if (SECRET_NAME.test(m[1])) {
+      out += `${s.slice(from, content)}[redacted]${close === -1 ? '' : '"'}`
+      from = end
+    }
+    // Past the value either way: nothing inside a string is a name
+    field.lastIndex = end
+  }
+  return from === 0 ? s : out + s.slice(from)
+}
+
+/** What replaces a text whose redaction failed: never the text itself. */
+const UNCHECKED = '[redacted: the text could not be checked for secrets]'
+
 /** `s` with what redactSecrets hides and the journal's rules hidden, then cut to `max` characters (never in the middle of a
- *  character outside the Basic Multilingual Plane). Every agent-supplied text that is journaled or shown passes it. */
+ *  character outside the Basic Multilingual Plane). Every agent-supplied text that is journaled or shown passes it. Should
+ *  a rule throw (a regexp running out of stack on some input nobody foresaw), the whole text is replaced by a placeholder:
+ *  a text that could not be checked is never passed on. */
 export function redactAgentText(s: string, max: number): string {
-  let out = redactSecrets(s)
-  for (const [re, to] of AGENT_RULES) out = typeof to === 'string' ? out.replace(re, to) : out.replace(re, to)
+  let out: string
+  try {
+    out = redactSecrets(s)
+    for (const [re, to] of AGENT_RULES) out = out.replace(re, to)
+    out = redactJsonValues(out)
+  } catch {
+    out = UNCHECKED
+  }
   if (out.length <= max) return out
   let end = Math.max(0, max)
   const last = out.charCodeAt(end - 1)
