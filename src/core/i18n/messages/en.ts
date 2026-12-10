@@ -2110,6 +2110,7 @@ export const en: Record<keyof typeof ko, string> = {
   'session.new.terminalAgents': 'Agents',
   'session.new.terminalAgents.chosen': '{agent} opens in its own terminal and uses its own sign-in, so the account, automatic resume and scheduler do not apply.',
   'session.new.terminalAgents.reopen': 'Ended agent sessions you can resume',
+  'session.new.terminalAgents.running': 'Running agent sessions with no tab open',
   'session.new.folderNotSelected': '(Not selected)',
   'session.new.pickFolder': 'Select…',
   'session.new.useWorktree': 'Start in a separate worktree',

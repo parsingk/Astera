@@ -126,7 +126,9 @@ export function PaneGrid({
   onOpenAcp,
   agentTerminals = [],
   agentBodies = {},
-  onAgentRow
+  onAgentRow,
+  agentEndErrors = {},
+  onAgentEnd
 }: {
   /** This computer's Host's agent terminal sessions open in tabs (S5b Task 9), each in the tab `tab.key`. */
   agentTerminals?: AgentTerminalTab[]
@@ -135,6 +137,10 @@ export function PaneGrid({
   agentBodies?: Record<string, { buffer: string; gen: number }>
   /** A session's row after a resume from its tab. */
   onAgentRow?: (row: AgentTerminalRow) => void
+  /** What a session's end was refused for, by session id, said in its head row while it runs (final review, Important 1). */
+  agentEndErrors?: Record<string, string>
+  /** End session pressed in a session's head row, after its end was refused. */
+  onAgentEnd?: (tab: AgentTerminalTab) => void
   /** This computer's Host's ACP agent sessions open in tabs (S5 Task 11), each in the tab `sessionTab(ref.id)`. */
   acpSessions?: AcpTabRef[]
   /** An ACP session's status by id, from its facts; absent is unknown. */
@@ -539,6 +545,8 @@ export function PaneGrid({
                 onOpenFile={onOpenPath}
                 onOpenFolder={onOpenFolder}
                 onRow={onAgentRow}
+                endError={agentEndErrors[a.sessionId] ?? null}
+                onEnd={onAgentEnd ? () => onAgentEnd(a) : undefined}
               />
             </div>
           </div>

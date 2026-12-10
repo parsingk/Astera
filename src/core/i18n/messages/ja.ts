@@ -2069,6 +2069,7 @@ export const ja: Catalog = {
   'session.new.terminalAgents': 'エージェント',
   'session.new.terminalAgents.chosen': '{agent} は自分のターミナルで開き、自分のサインインを使います。そのため、アカウント、自動再開、スケジューラーは適用されません。',
   'session.new.terminalAgents.reopen': '再開できる終了したエージェントのセッション',
+  'session.new.terminalAgents.running': 'タブが開いていない実行中のエージェントのセッション',
   'session.new.folderNotSelected': '(未選択)',
   'session.new.pickFolder': '選択…',
   'session.new.useWorktree': 'worktree に分離して開始',

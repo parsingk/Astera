@@ -2223,6 +2223,7 @@ export const ko = {
   'session.new.terminalAgents': '에이전트',
   'session.new.terminalAgents.chosen': '{agent}은(는) 자체 터미널에서 열리고 자체 로그인을 씁니다. 그래서 계정, 자동 재개, 스케줄러는 적용되지 않습니다.',
   'session.new.terminalAgents.reopen': '이어서 할 수 있는 끝난 에이전트 세션',
+  'session.new.terminalAgents.running': '탭이 열려 있지 않은 실행 중인 에이전트 세션',
   'session.new.folderNotSelected': '(선택 안 됨)',
   'session.new.pickFolder': '선택…',
   'session.new.useWorktree': 'worktree로 분리해서 시작',

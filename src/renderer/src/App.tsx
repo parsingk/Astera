@@ -200,12 +200,13 @@ import {
   type AcpTabRef
 } from './lib/acpSessions'
 import {
+  agentEndErrorsOf,
   agentTabAfterSync,
   agentTerminalRowsOf,
   agentTerminalTabOfHeld,
+  endAgentTerminal,
   // App's own openAgentTab is an agent's preview tab (a browser tab)
   openAgentTab as openAgentTerminalTab,
-  stopAgentTerminal,
   withAgentHeld,
   withAgentRow,
   withAgentState,
@@ -697,6 +698,14 @@ export default function App(): React.JSX.Element {
   // takes back for it: a resume, a reconnect), by session id. Absent until read, and its terminal is not mounted until
   // then (lib/agentTerminals.ts, components/AgentTerminalPane.tsx).
   const [agentBodies, setAgentBodies] = useState<Record<string, { buffer: string; gen: number }>>({})
+  // What each one's end was refused for (a close or End session the Host or main refused), said in its head row while its
+  // tab is open and its session runs (final review, Important 1); and the sessions whose end is under way, so a second
+  // close or End waits for the first one's answer
+  const [agentEndErrors, setAgentEndErrors] = useState<Record<string, string>>({})
+  const agentEnding = useRef(new Set<string>())
+  useEffect(() => setAgentEndErrors((prev) => agentEndErrorsOf(prev, agentTabs)), [agentTabs])
+  // The sessions with a tab open: New Session offers a running one without (final review, Important 1)
+  const openAgentIds = useMemo(() => new Set(agentTabs.map((a) => a.sessionId)), [agentTabs])
   // The last state main pushed for each agent terminal session, a tab open for it or not: a push can come before its tab
   const agentStatesRef = useRef(new Map<string, AgentTerminalState>())
   /** Each open tab through `f`: the same list when it changes none of them, so nothing draws again. */
@@ -2722,6 +2731,34 @@ export default function App(): React.JSX.Element {
   // ref뿐이라 최신 상태에 대해 동작한다(toggleExplorer와 같은 관례)
   selectWorkbenchTabRef.current = selectWorkbenchTab
 
+  /** An agent terminal session's tab, gone with its terminal. */
+  const dropAgentTab = (id: string, tabId: string = sessionTab(id)): void => {
+    updateAgentTabs((prev) => prev.filter((a) => a.sessionId !== id))
+    setAgentBodies(({ [id]: _b, ...rest }) => rest)
+    dropTabFromTree(tabId)
+  }
+  /** An agent terminal session's end: its tab's close (`close`), which ends it as a Claude or Codex terminal's close ends
+   *  its session (S5b Task 9, the controller's ruling), its tab menu's End session and the End its head row offers after
+   *  a refusal. Through the Host's stop, which ends the agent and its pty, never by closing the pty here. A closed tab goes
+   *  only once the Host says the session stopped or had already ended (final review, Important 1): a refusal, or a call
+   *  that failed, leaves the tab open with what was said in its head row and a toast, since the agent still runs and End
+   *  must be there to press again. One end at a time for a session. */
+  const endAgentTab = async (agent: AgentTerminalTab, close: boolean): Promise<void> => {
+    const id = agent.sessionId
+    if (agentEnding.current.has(id)) return
+    agentEnding.current.add(id)
+    setAgentEndErrors(({ [id]: _e, ...rest }) => rest)
+    try {
+      const said = await endAgentTerminal(localAcpCall(agent.route), agent, (m) => tm(m) ?? '')
+      if (said !== null) {
+        setAgentEndErrors((prev) => ({ ...prev, [id]: said }))
+        toast.error(said)
+      } else if (close) dropAgentTab(id)
+    } finally {
+      agentEnding.current.delete(id)
+    }
+  }
+
   /** A file tab closes through its existing path (a confirmation modal when dirty); a session tab
    *  closes through session mode's tab-close path. A record tab is nothing more than dropping it from
    *  the tree — skip that branch here and its id would be read as a session id and flow into
@@ -2816,18 +2853,11 @@ export default function App(): React.JSX.Element {
       return
     }
     if (isAgentTerminalId(ref.id)) {
-      // An agent terminal session's tab closes as a Claude or Codex terminal's does: the session ends with it (S5b Task 9,
-      // the controller's ruling). Through the Host's stop, which ends the agent and its pty, never by closing the pty
-      // here; an ended one is only dropped. A refusal is said; the tab is gone either way.
+      // An agent terminal session's tab closes as a Claude or Codex terminal's does: the session ends with it, and the tab
+      // goes once the Host says it ended (endAgentTab). An ended one's tab is only dropped.
       const agent = agentTabsRef.current.find((a) => a.sessionId === ref.id)
-      updateAgentTabs((prev) => prev.filter((a) => a.sessionId !== ref.id))
-      setAgentBodies(({ [ref.id]: _b, ...rest }) => rest)
-      dropTabFromTree(tabId)
-      if (agent?.alive)
-        void stopAgentTerminal(localAcpCall(agent.route), agent).then(
-          (refusal) => refusal && toast.error(tm(refusal) ?? ''),
-          (err: unknown) => toast.error(callErrorText(err))
-        )
+      if (agent?.alive) void endAgentTab(agent, true)
+      else dropAgentTab(ref.id, tabId)
       return
     }
     closeSession(ref.id)
@@ -6783,6 +6813,8 @@ export default function App(): React.JSX.Element {
                 agentTerminals={agentTabs}
                 agentBodies={agentBodies}
                 onAgentRow={takeAgentRow}
+                agentEndErrors={agentEndErrors}
+                onAgentEnd={(a) => void endAgentTab(a, false)}
                 renamingTabId={renamingTabId}
                 onRenameStart={setRenamingTabId}
                 onRenameEnd={endTabRename}
@@ -7228,6 +7260,7 @@ export default function App(): React.JSX.Element {
             setNewSessionCwd(null)
             openAgentTerminal(tab, pending)
           }}
+          openAgentIds={openAgentIds}
           onCancel={() => {
             // Cancels the split Ctrl+\ reserved — closing the dialog leaves no empty pane
             pendingSplitRef.current = null
@@ -7969,11 +8002,7 @@ export default function App(): React.JSX.Element {
                       label: t('agentTerminal.end'),
                       danger: true,
                       disabled: !agentTerm.alive,
-                      onSelect: () =>
-                        void stopAgentTerminal(localAcpCall(agentTerm.route), agentTerm).then(
-                          (refusal) => refusal && toast.error(tm(refusal) ?? ''),
-                          (err: unknown) => toast.error(callErrorText(err))
-                        )
+                      onSelect: () => void endAgentTab(agentTerm, false)
                     },
                     'separator'
                   ] as MenuItem[])

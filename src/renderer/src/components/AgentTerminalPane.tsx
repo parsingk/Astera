@@ -2,9 +2,10 @@
 // body as a bottom panel shell, typed into and read by the session id (main holds its pty under it, ruling R6). The
 // terminal is mounted for the tab's whole life once its replay was read (`body`), and again for each new pty main takes
 // back for it (a resume, a reconnect: `body.gen`), so the screen is the Host's replay and the new pty gets this tab's size.
-// While the session lives nothing else is drawn: the agent's own screen is the tab, as a Claude terminal's is. Once it
-// ended, a head row names it and offers Resume, which starts it again on its own conversation; a refusal is said there,
-// in the app's words.
+// While the session lives nothing else is drawn: the agent's own screen is the tab, as a Claude terminal's is, unless its
+// end was refused (a close or End session the Host or main refused): a head row then says why and offers End again,
+// since the agent still runs. Once it ended, a head row names it and offers Resume, which starts it again on its own
+// conversation; a refusal is said there, in the app's words.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useI18n } from '../i18n/I18nProvider'
 import { TerminalBody } from './TerminalBody'
@@ -14,17 +15,19 @@ import { activationFocusHeld } from '../lib/focusHold'
 import { agentBodyFocusesOnMount, resumeAgentTerminal, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
 
 /** The head row of an ended session (or of one whose resume was refused): its agent, that it ended, why a resume did not
- *  happen, and Resume. */
+ *  happen, and Resume. Of a running session whose end was refused: why, and End (`onEnd`) to try again. */
 export function AgentTerminalHead({
   tab,
   resuming,
   error,
-  onResume
+  onResume,
+  onEnd
 }: {
   tab: AgentTerminalTab
   resuming: boolean
   error: string | null
   onResume: () => void
+  onEnd?: () => void
 }): ReactNode {
   const { t } = useI18n()
   return (
@@ -37,6 +40,11 @@ export function AgentTerminalHead({
         </span>
       )}
       <span className="remote-chat-spacer" />
+      {tab.alive && onEnd && (
+        <button type="button" className="remote-chat-button" onClick={onEnd}>
+          {t('agentTerminal.end')}
+        </button>
+      )}
       {!tab.alive && (
         <button type="button" className="remote-chat-button" disabled={resuming} onClick={onResume}>
           {t(resuming ? 'agentTerminal.resuming' : 'agentTerminal.resume')}
@@ -53,7 +61,9 @@ export function AgentTerminalPane({
   onOpenUrl,
   onOpenFile,
   onOpenFolder,
-  onRow
+  onRow,
+  endError = null,
+  onEnd
 }: {
   tab: AgentTerminalTab
   /** The replay its terminal starts from and which pty main holds for it (a new one: a new terminal); undefined until
@@ -65,6 +75,10 @@ export function AgentTerminalPane({
   onOpenFolder?: (path: string) => void
   /** The session's row after a resume the Host did: the tab takes it at once, before main's push says the same. */
   onRow?: (row: AgentTerminalRow) => void
+  /** What its end was refused for (final review, Important 1): said, with End, while the session runs. */
+  endError?: string | null
+  /** End session, pressed again in the head row after a refusal. */
+  onEnd?: () => void
 }): ReactNode {
   const { tm } = useI18n()
   const [resuming, setResuming] = useState(false)
@@ -111,9 +125,14 @@ export function AgentTerminalPane({
     }
   }
 
+  // An end refused is said only while the session runs: once it ended there is nothing left to end
+  const endSaid = tab.alive ? endError : null
+  const said = error ?? endSaid
   return (
     <>
-      {(!tab.alive || error !== null) && <AgentTerminalHead tab={tab} resuming={resuming} error={error} onResume={() => void resume()} />}
+      {(!tab.alive || said !== null) && (
+        <AgentTerminalHead tab={tab} resuming={resuming} error={said} onResume={() => void resume()} {...(endSaid !== null && onEnd ? { onEnd } : {})} />
+      )}
       {body && (
         <TerminalBody
           key={`${tab.termId}:${body.gen}`}

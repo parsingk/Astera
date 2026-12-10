@@ -10,6 +10,7 @@ import { sessionTab } from '../../../core/panes/tabId'
 import type { Message } from '../../../core/i18n'
 import type { AgentTerminalInfo, AgentTerminalState } from '../../../core/types'
 import { acpRefusalMessage, type AcpCall } from './acpSessions'
+import { callErrorText } from './remoteSessions'
 import { agentTerminalCodeMessage } from './spawnErrors'
 
 /** The presets that open as a terminal session (core/agentTerminals/ids.ts TERMINAL_PRESETS). */
@@ -82,9 +83,11 @@ export function agentTerminalRowsOf(body: unknown): AgentTerminalRow[] {
   })
 }
 
-/** The ended sessions the dialog offers to open again, where Resume starts them on their own conversation. */
-export function reopenableAgentRows(rows: readonly AgentTerminalRow[]): AgentTerminalRow[] {
-  return rows.filter((r) => !r.alive)
+/** The sessions the dialog offers to open in a tab: the ended ones, where Resume starts them on their own conversation,
+ *  and a running one no tab is open for (`open`, the sessions with a tab), so a session whose tab went while it ran can
+ *  always be brought back (final review, Important 1). */
+export function reopenableAgentRows(rows: readonly AgentTerminalRow[], open: ReadonlySet<string>): AgentTerminalRow[] {
+  return rows.filter((r) => !r.alive || !open.has(r.id))
 }
 
 /** The tab for a row reached through `route` (by default the folder it was started in). Its prompt is not in a row:
@@ -250,4 +253,26 @@ export async function stopAgentTerminal(call: AcpCall, tab: AgentTerminalTab): P
   const b = (r.body ?? {}) as { error?: unknown; code?: unknown }
   if (r.status === 409 && b.code === undefined && typeof b.error === 'string' && ENDED.test(b.error)) return null
   return agentTerminalRefusalMessage(r, { agent: tab.name })
+}
+
+/** A tab's close and its End session (final review, Important 1): the session's end through stopAgentTerminal. Null once
+ *  it stopped or had already ended, and only then may a closed tab go. Anything else is what its head row says, since the
+ *  agent still runs and End must be there to press again: a refusal in the app's words (`words`; main refusing the folder
+ *  the tab's calls go through included), or a call that failed before any Host answered, in its own. */
+export async function endAgentTerminal(call: AcpCall, tab: AgentTerminalTab, words: (m: Message) => string): Promise<string | null> {
+  try {
+    const refusal = await stopAgentTerminal(call, tab)
+    return refusal === null ? null : words(refusal)
+  } catch (err) {
+    return callErrorText(err)
+  }
+}
+
+/** What an end was refused for, kept only for a tab that is open and whose session runs: one that ended, or whose tab
+ *  went, has nothing left to end. The same object when nothing goes, so nothing draws again. */
+export function agentEndErrorsOf(errors: Readonly<Record<string, string>>, tabs: readonly AgentTerminalTab[]): Record<string, string> {
+  const live = new Set(tabs.filter((a) => a.alive).map((a) => a.sessionId))
+  const ids = Object.keys(errors)
+  if (ids.every((id) => live.has(id))) return errors as Record<string, string>
+  return Object.fromEntries(ids.filter((id) => live.has(id)).map((id) => [id, errors[id]]))
 }

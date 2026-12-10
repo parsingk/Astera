@@ -2083,6 +2083,7 @@ export const es: Catalog = {
   'session.new.terminalAgents': 'Agentes',
   'session.new.terminalAgents.chosen': '{agent} se abre en su propio terminal y usa su propio inicio de sesión, así que la cuenta, la reanudación automática y el programador no se aplican.',
   'session.new.terminalAgents.reopen': 'Sesiones de agente terminadas que puedes reanudar',
+  'session.new.terminalAgents.running': 'Sesiones de agente en ejecución sin pestaña abierta',
   'session.new.folderNotSelected': '(Sin seleccionar)',
   'session.new.pickFolder': 'Seleccionar…',
   'session.new.useWorktree': 'Iniciar en un worktree aparte',

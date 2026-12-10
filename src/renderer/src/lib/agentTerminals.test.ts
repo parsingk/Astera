@@ -3,9 +3,11 @@
 // is given from its code.
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
+import { t as translate, type Message } from '../../../core/i18n'
 import { acpRowsOf, localAcpCall } from './acpSessions'
 import {
   agentBodyFocusesOnMount,
+  agentEndErrorsOf,
   agentTabAfterSync,
   agentTabDraw,
   agentTerminalRefusalMessage,
@@ -13,6 +15,7 @@ import {
   agentTerminalTabOf,
   agentTerminalTabOfHeld,
   createAgentTerminalArgs,
+  endAgentTerminal,
   openAgentTab,
   reopenableAgentRows,
   resumeAgentTerminal,
@@ -94,7 +97,16 @@ describe('the rows of an agent terminal session', () => {
   })
 
   it('offers to open again the ones that are not alive', () => {
-    expect(reopenableAgentRows(agentTerminalRowsOf(body)).map((r) => r.id)).toEqual(['agt_00000000000b'])
+    expect(reopenableAgentRows(agentTerminalRowsOf(body), new Set([AGT])).map((r) => r.id)).toEqual(['agt_00000000000b'])
+  })
+
+  // Final review, Important 1: a session still running with no tab open (its close was refused, or its tab dropped some
+  // other way) can always be brought back from New Session; one whose tab is open is not offered twice
+  it('offers a running session too while no tab of it is open', () => {
+    const rows = agentTerminalRowsOf(body)
+    expect(reopenableAgentRows(rows, new Set()).map((r) => r.id)).toEqual([AGT, 'agt_00000000000b'])
+    expect(reopenableAgentRows(rows, new Set(['agt_00000000000b'])).map((r) => r.id)).toEqual([AGT, 'agt_00000000000b'])
+    expect(reopenableAgentRows(rows, new Set([AGT, 'agt_00000000000b'])).map((r) => r.id)).toEqual(['agt_00000000000b'])
   })
 })
 
@@ -223,6 +235,33 @@ describe('the Host’s commands of an agent terminal', () => {
     expect(command.mock.calls).toEqual([['D:/work', 'sessions-stop', { id: AGT }]])
     stubHost(() => ({ status: 409, body: { error: 'session is being resumed', code: 'BUSY' } }))
     expect(await stopAgentTerminal(localAcpCall('D:/work'), tabOf())).toEqual({ key: 'agentTerminal.busy' })
+  })
+
+  // Final review, Important 1: a tab's close and its End session end the session through endAgentTerminal. Its tab may go
+  // only once that says nothing: the session stopped, or had already ended. Anything else is what its head row says,
+  // and the agent still runs: a refusal in the app's words (main refusing the folder the tab's calls go through
+  // included), or a call that failed before any Host answered, in its own.
+  it('ends a session, saying nothing once it stopped or had ended, and what refused it otherwise', async () => {
+    const words = (m: Message): string => translate('en', m.key, m.params)
+    stubHost(() => ({ status: 200, body: { stopped: true, via: 'killed' } }))
+    expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBeNull()
+    stubHost(() => ({ status: 409, body: { error: `session ${AGT} has ended` } }))
+    expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBeNull()
+    stubHost(() => ({ status: 409, body: { error: 'session is being resumed', code: 'BUSY' } }))
+    expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBe(translate('en', 'agentTerminal.busy'))
+    const throwing = (err: Error) => vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => Promise.reject(err)) } } })
+    throwing(new Error(`Error invoking remote method 'orch.command': Error: ${translate('en', 'files.error.pathNotAllowed')}`))
+    expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBe(translate('en', 'acp.session.folderUnknown'))
+    throwing(new Error("Error invoking remote method 'orch.command': Error: the pipe broke"))
+    expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBe('the pipe broke')
+  })
+
+  it('keeps what an end was refused for only while its tab is open and its session runs', () => {
+    const errors = { [AGT]: 'refused', agt_00000000000b: 'refused too', agt_00000000000c: 'gone' }
+    const tabs = [tabOf(), tabOf({ sessionId: 'agt_00000000000b', alive: false })]
+    expect(agentEndErrorsOf(errors, tabs)).toEqual({ [AGT]: 'refused' })
+    const kept = { [AGT]: 'refused' }
+    expect(agentEndErrorsOf(kept, tabs)).toBe(kept)
   })
 
   // Task 9 review, minor 2: a session that had already ended is what a stop asks for, so closing its tab says nothing

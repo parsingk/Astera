@@ -80,7 +80,8 @@ export function NewSessionDialog({
   agentSessions = false,
   listPath = null,
   onAgentSession,
-  onAgentTerminal
+  onAgentTerminal,
+  openAgentIds = NO_IDS
 }: {
   accounts: Account[]
   runningCount: number
@@ -123,9 +124,12 @@ export function NewSessionDialog({
   listPath?: string | null
   /** An agent session started or picked to open again, for its tab. */
   onAgentSession?: (tab: AcpTabRef) => void
-  /** S5b Task 9: an agent terminal session (Antigravity, OpenCode) started from the Terminal kind's agents, or an ended
-   *  one picked to resume from its tab. Offered while `agentSessions` is (the same Host feature holds them). */
+  /** S5b Task 9: an agent terminal session (Antigravity, OpenCode) started from the Terminal kind's agents, an ended one
+   *  picked to resume from its tab, or a running one with no tab open picked to open. Offered while `agentSessions` is
+   *  (the same Host feature holds them). */
   onAgentTerminal?: (tab: AgentTerminalTab) => void
+  /** The agent terminal sessions with a tab open: a running one without is offered to open (final review, Important 1). */
+  openAgentIds?: ReadonlySet<string>
 }): React.JSX.Element {
   const { t } = useI18n()
   const [cwd, setCwd] = useState<string | null>(initialCwd)
@@ -659,6 +663,7 @@ export function NewSessionDialog({
             onOpen={onAgentTerminal}
             onCancel={onCancel}
             onStarting={setAgentStarting}
+            openAgentIds={openAgentIds}
           />
         ) : (
           <>
@@ -921,7 +926,7 @@ export function NewSessionDialog({
               </p>
             )}
             {terminalAgentsOffered && onAgentTerminal && (
-              <AgentTerminalReopenList route={cwd ?? listPath} disabled={starting} onOpen={onAgentTerminal} />
+              <AgentTerminalReopenList route={cwd ?? listPath} disabled={starting} onOpen={onAgentTerminal} openAgentIds={openAgentIds} />
             )}
           </>
         )}
@@ -1128,17 +1133,23 @@ function TerminalAgentList({
   )
 }
 
-/** The ended agent terminal sessions the Host still lists, to open in a tab, where Resume starts one again on its own
+/** No agent terminal tab open: the default of the dialog's `openAgentIds`. */
+const NO_IDS: ReadonlySet<string> = new Set()
+
+/** The agent terminal sessions the Host still lists that can be opened in a tab: a running one with no tab open (one
+ *  whose tab went while it ran, final review Important 1), and the ended ones, where Resume starts one again on its own
  *  conversation. Read through the folder main checks a call against (the one picked, else the project). Said nothing of
  *  when the Host does not answer: this sits under an account's session's form, which does not need it. */
 function AgentTerminalReopenList({
   route,
   disabled,
-  onOpen
+  onOpen,
+  openAgentIds
 }: {
   route: string | null
   disabled: boolean
   onOpen: (tab: AgentTerminalTab) => void
+  openAgentIds: ReadonlySet<string>
 }): React.JSX.Element | null {
   const { t } = useI18n()
   const [rows, setRows] = useState<AgentTerminalRow[]>([])
@@ -1147,31 +1158,40 @@ function AgentTerminalReopenList({
     if (!route) return
     let cancelled = false
     void localAcpCall(route)('sessions-list', { acp: true }).then(
-      (r) => !cancelled && setRows(r.status === 200 ? reopenableAgentRows(agentTerminalRowsOf(r.body)) : []),
+      (r) => !cancelled && setRows(r.status === 200 ? agentTerminalRowsOf(r.body) : []),
       () => !cancelled && setRows([])
     )
     return () => {
       cancelled = true
     }
   }, [route])
-  if (!route || rows.length === 0) return null
+  // Read at each draw, so a session whose tab opens meanwhile is no longer offered as one without
+  const offered = reopenableAgentRows(rows, openAgentIds)
+  if (!route || offered.length === 0) return null
+  const group = (label: string, list: AgentTerminalRow[]): React.JSX.Element | null =>
+    list.length === 0 ? null : (
+      <div className="field">
+        <label>{label}</label>
+        <ul className="remote-session-list">
+          {list.map((r) => (
+            <li key={r.id}>
+              {/* Through the folder the list was read through, one main allows, whatever the session's own folder */}
+              <button type="button" disabled={disabled} onClick={() => onOpen(agentTerminalTabOf(r, r.id, route))}>
+                <span className="remote-session-head">
+                  <span className="remote-session-name">{r.agent.name}</span>
+                </span>
+                <span className="remote-session-meta">{[r.title, r.cwd, r.id].filter(Boolean).join(' · ')}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
   return (
-    <div className="field">
-      <label>{t('session.new.terminalAgents.reopen')}</label>
-      <ul className="remote-session-list">
-        {rows.map((r) => (
-          <li key={r.id}>
-            {/* Through the folder the list was read through, one main allows, whatever the session's own folder */}
-            <button type="button" disabled={disabled} onClick={() => onOpen(agentTerminalTabOf(r, r.id, route))}>
-              <span className="remote-session-head">
-                <span className="remote-session-name">{r.agent.name}</span>
-              </span>
-              <span className="remote-session-meta">{[r.title, r.cwd, r.id].filter(Boolean).join(' · ')}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <>
+      {group(t('session.new.terminalAgents.running'), offered.filter((r) => r.alive))}
+      {group(t('session.new.terminalAgents.reopen'), offered.filter((r) => !r.alive))}
+    </>
   )
 }
 
@@ -1186,7 +1206,8 @@ function TerminalAgentFields({
   onChoose,
   onOpen,
   onCancel,
-  onStarting
+  onStarting,
+  openAgentIds
 }: {
   choices: TerminalAgentChoice[]
   choice: TerminalAgentChoice
@@ -1196,6 +1217,7 @@ function TerminalAgentFields({
   onOpen: (tab: AgentTerminalTab) => void
   onCancel: () => void
   onStarting: (starting: boolean) => void
+  openAgentIds: ReadonlySet<string>
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [title, setTitle] = useState('')
@@ -1251,7 +1273,7 @@ function TerminalAgentFields({
         </button>
       </div>
       {blocked !== null && <p className="modal-hint start-blocked">{blocked}</p>}
-      <AgentTerminalReopenList route={cwd ?? listPath} disabled={starting} onOpen={onOpen} />
+      <AgentTerminalReopenList route={cwd ?? listPath} disabled={starting} onOpen={onOpen} openAgentIds={openAgentIds} />
     </>
   )
 }

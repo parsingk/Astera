@@ -8,6 +8,7 @@ const KEYS = [
   'session.new.terminalAgents',
   'session.new.terminalAgents.chosen',
   'session.new.terminalAgents.reopen',
+  'session.new.terminalAgents.running',
   'session.spawn.enforce.agentTerminal',
   'session.spawn.sandbox.agentTerminal',
   'agentTerminal.needs.permission',

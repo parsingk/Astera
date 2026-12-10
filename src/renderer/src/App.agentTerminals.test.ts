@@ -26,7 +26,8 @@ vi.mock('./components/TerminalBody', () => ({
 }))
 
 const { localAcpCall } = await import('./lib/acpSessions')
-const { agentTabDraw, agentTerminalTabOf, agentTerminalTabOfHeld, openAgentTab, resumeAgentTerminal, startAgentTerminal } = await import('./lib/agentTerminals')
+const { agentEndErrorsOf, agentTabDraw, agentTerminalRowsOf, agentTerminalTabOf, agentTerminalTabOfHeld, endAgentTerminal, openAgentTab, reopenableAgentRows, resumeAgentTerminal, startAgentTerminal } =
+  await import('./lib/agentTerminals')
 const { WorkbenchTabs } = await import('./components/WorkbenchTabs')
 const { AgentTerminalHead, AgentTerminalPane } = await import('./components/AgentTerminalPane')
 const { holdActivationFocus } = await import('./lib/focusHold')
@@ -80,7 +81,8 @@ describe('New Session › Terminal › an agent', () => {
     expect(dialog).toMatch(/\) : terminalChoice && terminalChoices && onAgentTerminal \? \(\s*<TerminalAgentFields/)
     // Offered in the Terminal kind only, below the accounts, and the ended ones listed to open again
     expect(dialog).toContain("const terminalAgentsOffered = terminalAgentsOn && !agentOn && kind === 'terminal'")
-    expect(dialog).toContain('reopenableAgentRows(agentTerminalRowsOf(r.body))')
+    expect(dialog).toContain('setRows(r.status === 200 ? agentTerminalRowsOf(r.body) : [])')
+    expect(dialog).toContain('const offered = reopenableAgentRows(rows, openAgentIds)')
     // Task 9 review, minor 5: the Agent kind is held only while an agent terminal starts; an ACP start leaves it as it was
     expect(dialog).toContain('disabled={starting || (agentStarting && !agentOn)}')
     expect(app).toMatch(/onAgentTerminal=\{\(tab\) => \{[\s\S]*?openAgentTerminal\(tab, pending\)/)
@@ -100,11 +102,81 @@ describe('New Session › Terminal › an agent', () => {
 
   it('never ends an agent through terminal.close: a tab’s close stops it through sessions-stop, as a Claude tab’s close ends its session', () => {
     const close = app.slice(app.indexOf('if (isAgentTerminalId(ref.id)) {'), app.indexOf('closeSession(ref.id)\n  }'))
-    expect(close).toContain('stopAgentTerminal(localAcpCall(agent.route), agent)')
-    expect(close).toContain('if (agent?.alive)')
-    expect(close).not.toContain('terminal.close')
-    expect(close).not.toContain('sessions.kill')
+    expect(close).toContain('if (agent?.alive) void endAgentTab(agent, true)')
+    expect(close).toContain('else dropAgentTab(ref.id, tabId)')
+    const end = app.slice(app.indexOf('const endAgentTab = async'), app.indexOf('/** A file tab closes through its existing path'))
+    expect(end).toContain('await endAgentTerminal(localAcpCall(agent.route), agent, (m) => tm(m) ?? \'\')')
+    for (const text of [close, end]) {
+      expect(text).not.toContain('terminal.close')
+      expect(text).not.toContain('sessions.kill')
+    }
     expect(pane).not.toContain('terminal.close')
+  })
+
+  // Final review, Important 1: the tab went before the stop was answered, so a refused stop (main not knowing the folder
+  // the tab's calls go through, a failed call) left the agent running with no tab, and nothing in the app to end it.
+  // The tab now goes only once the Host says the session ended; a refusal stays in its head row, with End beside it.
+  it('a close whose stop is refused keeps the tab, says why in its head row, and End there tries again', async () => {
+    const live = agentTerminalTabOf(ROW, AGT, 'D:/project')
+    let tabs = openAgentTab([], live)
+    let tree = placeTab(null, sessionTab(AGT)).root
+    // main refuses the folder (FOLDER_UNKNOWN), as it did with no project open
+    vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => Promise.reject(new Error(translate('en', 'files.error.pathNotAllowed')))) } } })
+    const said = await endAgentTerminal(localAcpCall(live.route), live, (m) => translate('en', m.key, m.params))
+    expect(said).toBe(translate('en', 'acp.session.folderUnknown'))
+    // As endAgentTab does: the tab is dropped only on null
+    if (said === null) tabs = []
+    expect(tabs).toEqual([live])
+    expect(leaves(tree).flatMap((l) => l.tabIds)).toEqual([sessionTab(AGT)])
+    let errors: Record<string, string> = agentEndErrorsOf({ [AGT]: said! }, tabs)
+    bodies.length = 0
+    const html = renderToStaticMarkup(
+      React.createElement(AgentTerminalPane, { tab: live, body: { buffer: '', gen: 0 }, active: true, onOpenUrl: () => {}, onOpenFile: () => {}, endError: errors[AGT], onEnd: () => {} })
+    )
+    expect(html).toContain(translate('en', 'acp.session.folderUnknown'))
+    expect(html).toContain('>agentTerminal.end</button>')
+    expect(html).not.toContain('agentTerminal.resume')
+    // Its terminal stays: the agent still runs
+    expect(bodies).toHaveLength(1)
+    // End pressed again, and the Host stops it this time: the tab goes
+    vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => ({ status: 200, body: { stopped: true, via: 'killed' } })) } } })
+    if ((await endAgentTerminal(localAcpCall(live.route), live, (m) => translate('en', m.key, m.params))) === null) {
+      tabs = tabs.filter((a) => a.sessionId !== AGT)
+      tree = placeTab(tree, 'session:other').root
+    }
+    expect(tabs).toEqual([])
+    errors = agentEndErrorsOf(errors, tabs)
+    expect(errors).toEqual({})
+    // Once the session ended, what its end was refused for is no longer said, and Resume is offered
+    const ended = renderToStaticMarkup(
+      React.createElement(AgentTerminalPane, { tab: { ...live, alive: false }, body: undefined, active: true, onOpenUrl: () => {}, onOpenFile: () => {}, endError: 'old words', onEnd: () => {} })
+    )
+    expect(ended).not.toContain('old words')
+    expect(ended).not.toContain('>agentTerminal.end</button>')
+    expect(ended).toContain('>agentTerminal.resume</button>')
+  })
+
+  it('is wired: one end for the close, the tab menu and the head row, kept apart per session, the tab dropped only once it ended', () => {
+    const end = app.slice(app.indexOf('const endAgentTab = async'), app.indexOf('/** A file tab closes through its existing path'))
+    expect(end).toContain('if (agentEnding.current.has(id)) return')
+    expect(end).toContain('setAgentEndErrors((prev) => ({ ...prev, [id]: said }))')
+    expect(end).toContain('} else if (close) dropAgentTab(id)')
+    expect(app).toContain('onSelect: () => void endAgentTab(agentTerm, false)')
+    expect(app).toContain('useEffect(() => setAgentEndErrors((prev) => agentEndErrorsOf(prev, agentTabs)), [agentTabs])')
+    expect(app).toContain('agentEndErrors={agentEndErrors}')
+    expect(app).toContain('onAgentEnd={(a) => void endAgentTab(a, false)}')
+    expect(grid).toContain('endError={agentEndErrors[a.sessionId] ?? null}')
+    expect(grid).toContain('onEnd={onAgentEnd ? () => onAgentEnd(a) : undefined}')
+    // New Session lists a running session whose tab is not open, so one whose tab went can be brought back
+    expect(app).toContain('openAgentIds={openAgentIds}')
+  })
+
+  it('New Session offers a running session that has no tab, under its own label, and an ended one under the other', () => {
+    const rows = agentTerminalRowsOf([ROW, { ...ROW, id: 'agt_00000000000b', alive: false }])
+    expect(reopenableAgentRows(rows, new Set()).map((r) => r.id)).toEqual([AGT, 'agt_00000000000b'])
+    expect(reopenableAgentRows(rows, new Set([AGT])).map((r) => r.id)).toEqual(['agt_00000000000b'])
+    expect(dialog).toContain("t('session.new.terminalAgents.running')")
+    expect(dialog).toContain("t('session.new.terminalAgents.reopen')")
   })
 
   it('records each open agent tab with the layout and brings back the ones the Host still lists', () => {
