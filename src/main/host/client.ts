@@ -2,7 +2,7 @@
 // `status()`: nothing else in slice 1 depends on the Host being there, and every failure ends here,
 // as a sentence somebody can read, rather than reaching a caller.
 import net from 'node:net'
-import { HOST_PROTOCOL, HOST_YIELD_WORKTREES, HOST_YIELD_DISPATCH, HOST_YIELD_ROLLING, HOST_YIELD_CHAT_TAKEOVER, HOST_YIELD_JOURNAL, HOST_YIELD_UNDERSTANDING, HOST_YIELD_WORKSPACE, HOST_YIELD_ORCH_STATE_LATEST, HOST_YIELD_WORK_UNITS, HOST_YIELD_SLACK, HOST_YIELD_RECOVERY, HOST_YIELD_PERSON_WRITES, type ClientMessage, type HostMessage } from '../../core/host/protocol'
+import { HOST_PROTOCOL, HOST_YIELD_WORKTREES, HOST_YIELD_DISPATCH, HOST_YIELD_ROLLING, HOST_YIELD_CHAT_TAKEOVER, HOST_YIELD_JOURNAL, HOST_YIELD_UNDERSTANDING, HOST_YIELD_WORKSPACE, HOST_YIELD_ORCH_STATE_LATEST, HOST_YIELD_WORK_UNITS, HOST_YIELD_SLACK, HOST_YIELD_RECOVERY, HOST_YIELD_PERSON_WRITES, HOST_YIELD_AGENT_TERMINALS, type ClientMessage, type HostMessage } from '../../core/host/protocol'
 import { HOST_UNRESPONSIVE_MS, PING_MS } from '../../core/host/unresponsive'
 import { hostIsOutdated, hostSpeaksPing } from './outdated'
 import { encodeLine, createLineReader } from '../../host/framing'
@@ -617,6 +617,8 @@ export class HostClient {
     // `slack` (Slack in the Host P4): this app opens no socket and posts nothing in front of a Host that
     // announces `slack-owner`, and forwards what only it sees. Left out while this app holds its own socket
     // (keepsSlack), so that Host stays inactive rather than opening a second one beside it.
+    // `agent-terminals` (S5b Task 8): this app adopts the Host's agent terminal sessions (note kind `agent`) and reads their
+    // `agent-terminal-state`, so the Host shows them to it; an older app is never shown one, which its sweep would kill.
     let keepsSlack = false
     try {
       keepsSlack = this.deps.keepsSlack?.() === true
@@ -635,7 +637,7 @@ export class HostClient {
       // arrives, and its commit hook diffs against the last one it took, so a push a newer one replaced
       // is never missed. The one reader that needs every commit — the app's own journal recorder — is
       // idle while the Host announces `journal`, and every Host that reads this name does.
-      yields: [HOST_YIELD_WORKTREES, HOST_YIELD_DISPATCH, HOST_YIELD_ROLLING, HOST_YIELD_CHAT_TAKEOVER, HOST_YIELD_JOURNAL, HOST_YIELD_UNDERSTANDING, HOST_YIELD_WORKSPACE, HOST_YIELD_ORCH_STATE_LATEST, HOST_YIELD_WORK_UNITS, HOST_YIELD_RECOVERY, HOST_YIELD_PERSON_WRITES, ...(keepsSlack ? [] : [HOST_YIELD_SLACK])],
+      yields: [HOST_YIELD_WORKTREES, HOST_YIELD_DISPATCH, HOST_YIELD_ROLLING, HOST_YIELD_CHAT_TAKEOVER, HOST_YIELD_JOURNAL, HOST_YIELD_UNDERSTANDING, HOST_YIELD_WORKSPACE, HOST_YIELD_ORCH_STATE_LATEST, HOST_YIELD_WORK_UNITS, HOST_YIELD_RECOVERY, HOST_YIELD_PERSON_WRITES, HOST_YIELD_AGENT_TERMINALS, ...(keepsSlack ? [] : [HOST_YIELD_SLACK])],
       nonce
     })
   }

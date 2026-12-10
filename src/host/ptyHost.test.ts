@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { attachPtyHost } from './ptyHost'
 import { ENDED_WITHOUT_A_CODE } from './exits'
 import { PtyRegistry, REDRAW_HOLD_MS, type RegistryPty } from './registry'
-import { HOST_FEATURE_PTY_SEQ, type ClientMessage, type HostMessage } from '../core/host/protocol'
+import { HOST_FEATURE_PTY_SEQ, HOST_YIELD_AGENT_TERMINALS, type ClientMessage, type HostMessage } from '../core/host/protocol'
 
 function fakePty(pid = 11): RegistryPty & { sent: string[]; sizes: [number, number][]; emit(d: string): void; exit(c: number): void } {
   let onData: (d: string) => void = () => {}
@@ -481,5 +481,70 @@ describe('attachPtyHost: every pty message is the app’s alone', () => {
       h.send({ t: 'pty-kill', id: 'p1' })
       expect(killed).toBe(1)
     }
+  })
+})
+
+// S5b Task 8: an agent terminal (note kind `agent`) is for an app that can hold one. An older app's sweep kills every live
+// pty whose note it cannot read, so the Host keeps these from any app whose hello did not yield `agent-terminals`: they
+// are left out of its `pty-listed`, and only a yielding app hears the `pty-opened` that announces a new or resumed one.
+describe('attachPtyHost: agent terminals reach only an app that yields agent-terminals', () => {
+  const opts = { cwd: 'D:/p', cols: 80, rows: 24, env: {} }
+  const agentNote = { kind: 'agent' as const, id: 'agt_0123456789ab', restore: { agentId: 'ext_1', cwd: 'D:/p', title: null } }
+  const termNote = { kind: 'terminal' as const, id: 'trm_1', restore: { projectPath: 'D:/p' } }
+  const rig = () => {
+    let pid = 20
+    const registry = new PtyRegistry({ spawn: () => fakePty(pid++), log: () => {} })
+    // Socket 1 is an older app, socket 2 this build; socket 3 is one the server no longer knows (closed, or never greeted).
+    const yields = new Map<number, ReadonlySet<string>>([
+      [1, new Set(['worktrees', 'rolling'])],
+      [2, new Set(['worktrees', 'rolling', HOST_YIELD_AGENT_TERMINALS])]
+    ])
+    const heard = new Map<number, HostMessage[]>([[1, []], [2, []]])
+    const handle = attachPtyHost({
+      registry,
+      platform: 'win32',
+      yieldsOf: (socket) => yields.get(socket) ?? null,
+      broadcast: (m, to) => {
+        for (const [socket, y] of yields) if (!to || to(y, new Set())) heard.get(socket)!.push(m)
+      }
+    })
+    const listed = (socket: number): string[] => {
+      const replies: HostMessage[] = []
+      expect(handle({ t: 'pty-list' }, (r) => replies.push(r), { socket, role: 'app' })).toBe(true)
+      expect(replies.map((r) => r.t)).toEqual(['pty-listed'])
+      return (replies[0] as Extract<HostMessage, { t: 'pty-listed' }>).entries.map((e) => e.id)
+    }
+    const opened = (socket: number) => heard.get(socket)!.filter((m): m is Extract<HostMessage, { t: 'pty-opened' }> => m.t === 'pty-opened')
+    return { registry, listed, opened }
+  }
+
+  it('pty-list hides agent ptys from a socket without the yield and shows them to one with it', () => {
+    const h = rig()
+    h.registry.open({ id: 'p_term', file: 'cmd.exe', args: [], opts, meta: termNote })
+    h.registry.open({ id: 'p_agent', file: 'agy', args: [], opts, meta: agentNote })
+    h.registry.open({ id: 'p_bare', file: 'cmd.exe', args: [], opts })
+    expect(h.listed(1)).toEqual(['p_term', 'p_bare'])
+    expect(h.listed(2)).toEqual(['p_term', 'p_agent', 'p_bare'])
+    expect(h.listed(3)).toEqual(['p_term', 'p_bare'])
+  })
+
+  it('pty-opened for an agent pty reaches only yielding apps', () => {
+    const h = rig()
+    h.registry.open({ id: 'p_agent', file: 'agy', args: [], opts, meta: agentNote })
+    expect(h.opened(2)).toEqual([{ t: 'pty-opened', entry: { id: 'p_agent', pid: 20, meta: agentNote, alive: true } }])
+    expect(h.opened(1)).toEqual([])
+    // The conversation id merged into the note later is not a second opening
+    h.registry.note('p_agent', { conversationId: 'conv-1' })
+    // Nor is any other pty this registry opens: the app spawned a terminal itself, and a session the Host starts is
+    // announced by its spawner, to every app, as before
+    h.registry.open({ id: 'p_term', file: 'cmd.exe', args: [], opts, meta: termNote })
+    h.registry.open({ id: 'p_session', file: 'claude', args: [], opts, meta: { kind: 'session', id: 'ses_1', restore: {} } })
+    h.registry.open({ id: 'p_bare', file: 'cmd.exe', args: [], opts })
+    expect(h.opened(2).map((m) => m.entry.id)).toEqual(['p_agent'])
+    // A resume opens a new pty on the same session id: announced again, to the same apps
+    const resumed = { ...agentNote, restore: { ...agentNote.restore, conversationId: 'conv-1' } }
+    h.registry.open({ id: 'p_agent_2', file: 'agy', args: [], opts, meta: resumed })
+    expect(h.opened(2).map((m) => [m.entry.id, m.entry.meta])).toEqual([['p_agent', agentNote], ['p_agent_2', resumed]])
+    expect(h.opened(1)).toEqual([])
   })
 })

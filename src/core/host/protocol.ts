@@ -279,6 +279,11 @@ export const HOST_YIELD_RECOVERY = 'recovery'
  *  by them. An older app sends none and marks nothing: the Host reads the turns of a chat it writes to as unknown, so
  *  two minutes after a Run's or Dispatch's end stand in for them, as before the marks. */
 export const HOST_YIELD_PERSON_WRITES = 'person-writes'
+/** `hello.yields` value: this app holds the Host's agent terminal sessions (S5b, note kind `agent`): it adopts their ptys
+ *  into its terminal manager and reads `agent-terminal-state`. Only such an app hears of them at all: the Host leaves them
+ *  out of its `pty-listed`, announces them with `pty-opened`, and pushes their state, to it alone, because an older app's
+ *  sweep kills every live pty whose note it cannot read. */
+export const HOST_YIELD_AGENT_TERMINALS = 'agent-terminals'
 /** The shortest gap between two `orch-state` pushes to one client that reads the latest (above): about
  *  ten a second. The first push after a quiet spell goes out at once. */
 export const ORCH_STATE_PUSH_MS = 100
@@ -501,12 +506,32 @@ export type HostMessage =
    *  the size it has: another computer typed last and owns it (registry `sizeOwner`). `session` is its meta's id. An
    *  older app ignores it. */
   | { t: 'pty-size'; id: string; session?: string; cols: number; rows: number; /** Whether this machine's apps own the size. */ owned: boolean }
+  /** Every pty the Host holds, live or ended, but an agent terminal's (note kind `agent`) to an app whose hello did not
+   *  yield HOST_YIELD_AGENT_TERMINALS. */
   | { t: 'pty-listed'; entries: PtyEntry[] }
   /** A pty the Host opened **itself** — a worker or coordinator it spawned for a CLI call — broadcast
    *  to every greeted client so an attached app can adopt it the way it adopts sessions after a
    *  restart. Never sent in reply to a `pty-spawn`: the client that asked already has `pty-spawned`,
-   *  and the session is its own. An older app ignores it, and adopts the session at its next boot. */
+   *  and the session is its own. An older app ignores it, and adopts the session at its next boot.
+   *  An agent terminal's pty (note kind `agent`, at its start and at each resume) is announced only to the apps that
+   *  yield HOST_YIELD_AGENT_TERMINALS. */
   | { t: 'pty-opened'; entry: PtyEntry }
+  /** An agent terminal session's state (S5b), to the apps that yield HOST_YIELD_AGENT_TERMINALS: each change its manager
+   *  tells (host/agentTerminals.ts `subscribe`), and, right after such an app's hello, where every session it lists
+   *  stands, with `notify` false. `alive` is false once, at its pty's end, and true again from a resume. `notify` is the
+   *  Host's rule for telling a person (the desktop notification): never the first state after a start, a move from
+   *  working to waiting, a move into a waiting with a prompt; the public fields of two pushes in a row can be the same.
+   *  `title` is the agent's own, when the record that moved the state carried one. An older app is sent none. */
+  | {
+      t: 'agent-terminal-state'
+      id: string
+      /** core/hooks/sessionState.ts `SessionState`, spelled out: this file is in the web project, which that one is not. */
+      state: 'working' | 'waiting' | 'unknown'
+      prompt: 'permission' | 'question' | null
+      alive: boolean
+      title?: string
+      notify: boolean
+    }
   /** A chat session's line process the Host started **itself** for `sessions create` (CLI spec §14),
    *  sent once its start has settled (`hostStarting` cleared), to the apps that yield chat takeover, so
    *  an attached app takes it back the way it takes a rolled chat proc. The pty twin is `pty-opened`.

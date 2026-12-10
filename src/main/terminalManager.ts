@@ -4,7 +4,8 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { PtyFactory, PtyLike } from '../core/sessions/pty'
-import type { TerminalBuffer, TerminalInfo } from '../core/types'
+import type { AgentTerminalInfo, TerminalBuffer, TerminalInfo } from '../core/types'
+import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import {
   PROBE_CACHE_TTL_MS,
   PROBE_DEGRADED_TTL_MS,
@@ -55,6 +56,24 @@ interface LiveTerminal {
   projectPath: string
   pty: PtyLike
   buffer: string
+  /** Set for an agent terminal session the Host started (`adoptAgent`): its note. Never one of a project's terminals. */
+  agent?: AgentTerminalInfo
+}
+
+/** An agent terminal's note as the Host wrote it (`{ agentId, cwd, title }`, plus `conversationId` once known), or null
+ *  for one this build cannot read. A title that is not a string or null is unreadable; a conversation that is not a string
+ *  is left out, as one not known yet. */
+function agentNoteOf(id: string, restore: Record<string, unknown>): AgentTerminalInfo | null {
+  const { agentId, cwd, title, conversationId } = restore
+  if (typeof agentId !== 'string' || agentId === '' || typeof cwd !== 'string' || cwd === '') return null
+  if (title !== undefined && title !== null && typeof title !== 'string') return null
+  return {
+    id,
+    agentId,
+    cwd,
+    title: typeof title === 'string' ? title : null,
+    ...(typeof conversationId === 'string' && conversationId !== '' ? { conversationId } : {})
+  }
 }
 
 export class TerminalManager {
@@ -97,8 +116,8 @@ export class TerminalManager {
   /** The bookkeeping half of an open: the live record, the replay buffer and the two callbacks.
    *  `open` calls it for a pty it just created; `adopt` calls it for one the Host was already running.
    *  Shared so the two can never drift apart. */
-  private track(info: TerminalInfo, pty: PtyLike): TerminalInfo {
-    const live: LiveTerminal = { ...info, pty, buffer: '' }
+  private track(info: TerminalInfo, pty: PtyLike, agent?: AgentTerminalInfo): TerminalInfo {
+    const live: LiveTerminal = { ...info, pty, buffer: '', ...(agent ? { agent } : {}) }
     this.terminals.set(info.id, live)
     pty.onData((data) => {
       // Cut once it is twice the cap, not on every chunk (second pass M2-6); `list` hands out the last OUTPUT_LIMIT.
@@ -138,6 +157,30 @@ export class TerminalManager {
     return this.track({ id: a.id, projectPath }, a.pty)
   }
 
+  /** Takes over the pty of an agent terminal session the Host started (S5b, note kind `agent`), as `adopt` does a
+   *  terminal's, **under the session's own `agt_` id** (ruling R6): the renderer's tab types, sizes and reads it on the
+   *  terminal channels by that id. Its output is kept as a terminal's is, for `agentList`. It is never one of a project's
+   *  terminals: `list` leaves it out, so the bottom panel never shows it. Returns null for a note this build cannot read.
+   *  The same rule on a live pty as `adopt`'s: filtering on the Host's `alive` is the caller's job. */
+  adoptAgent(a: { kind: string; id: string; pty: PtyLike; restore: Record<string, unknown> }): AgentTerminalInfo | null {
+    if (a.kind !== 'agent' || !isAgentTerminalId(a.id)) return null
+    const agent = agentNoteOf(a.id, a.restore)
+    if (!agent) return null
+    this.track({ id: a.id, projectPath: agent.cwd }, a.pty, agent)
+    return { ...agent }
+  }
+
+  /** The agent terminal session held under this id, or null. */
+  agentOf(id: string): AgentTerminalInfo | null {
+    const agent = this.terminals.get(id)?.agent
+    return agent ? { ...agent } : null
+  }
+
+  /** Every agent terminal session held now, with its replay buffer: the renderer's `terminal.list` for them. */
+  agentList(): Array<AgentTerminalInfo & { buffer: string }> {
+    return [...this.terminals.values()].flatMap((t) => (t.agent ? [{ ...t.agent, buffer: t.buffer.slice(-OUTPUT_LIMIT) }] : []))
+  }
+
   write(id: string, data: string): void {
     this.terminals.get(id)?.pty.write(data)
   }
@@ -162,10 +205,11 @@ export class TerminalManager {
     return this.terminals.has(id)
   }
 
-  /** That project's terminals plus their replay buffers — on panel re-entry the renderer writes these into xterm first. */
+  /** That project's terminals plus their replay buffers — on panel re-entry the renderer writes these into xterm first.
+   *  Never an agent terminal session, which is not the bottom panel's (`agentList`). */
   list(projectPath: string): TerminalBuffer[] {
     return [...this.terminals.values()]
-      .filter((t) => t.projectPath === projectPath)
+      .filter((t) => t.projectPath === projectPath && !t.agent)
       .map((t) => ({ id: t.id, buffer: t.buffer.slice(-OUTPUT_LIMIT) }))
   }
 

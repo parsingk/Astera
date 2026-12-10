@@ -539,6 +539,38 @@ export interface TerminalBuffer {
   buffer: string
 }
 
+/** An Antigravity or OpenCode session the Host started (S5b, note kind `agent`), as the app holds it: its pty is in the
+ *  terminal manager under `id`, the session's `agt_` id, which is also the terminal id the tab types, sizes and reads
+ *  output by (`terminal.write`, `terminal.resize`, `terminal:data`, `terminal:exit`). Read from the pty's note:
+ *  `agentId` is the `ext_` registration it was started from, `title` the one it was given, `conversationId` the agent's
+ *  own conversation when the Host knew it at the adoption. */
+export interface AgentTerminalInfo {
+  id: string
+  agentId: string
+  cwd: string
+  title: string | null
+  conversationId?: string
+}
+
+/** An agent terminal session's state as the Host last pushed it (`agent-terminal-state`). `state` is `working`,
+ *  `waiting` (on a person, with `prompt` when that is a permission or a question) or `unknown`; `alive` is false once
+ *  its pty ended, and true again after a resume. `title` is the agent's own, when its report carried one. Two in a row
+ *  can be the same. */
+export interface AgentTerminalState {
+  id: string
+  state: 'working' | 'waiting' | 'unknown'
+  prompt: 'permission' | 'question' | null
+  alive: boolean
+  title?: string
+}
+
+/** An agent terminal session main holds, with its replay buffer (what `terminal.list` is to a shell) and the state the
+ *  Host last pushed for it, or null before any. */
+export interface AgentTerminalHeld extends AgentTerminalInfo {
+  buffer: string
+  state: AgentTerminalState | null
+}
+
 /** JobTask.checks 의 한 칸 — CheckResult 에서 칩이 그릴 것만. outputTail·startedAt·endedAt 은 싣지 않는다
  *  (UI 설계 U4): 이 스냅숏은 사이드바가 바뀔 때마다 나가고, 칩이 그리는 것은 기호 하나다. */
 export interface JobCheck {
@@ -1067,6 +1099,14 @@ export interface CoreEvents {
    *  projectPath is not the project it is showing; those stay alive in main, unshown, exactly as the
    *  list query already leaves them (see `terminalsWithCreated`). */
   'terminal:created': TerminalInfo
+  /** Main took one of the Host's agent terminal sessions (S5b) into its terminal manager: at a sweep after a start or a
+   *  reconnect, or for the `pty-opened` of a session started or resumed. Sent before its replay is asked for, as
+   *  `terminal:created` is, and again for the same id after a reconnect or a resume. Never `terminal:created`: an agent is
+   *  not one of the bottom panel's shells. `agentTerminal.list` answers the same for a window that mounts later. */
+  'agentTerminal:created': AgentTerminalInfo
+  /** The Host pushed an agent terminal session's state (S5b): every change, and where each stands after a (re)connect.
+   *  Can arrive before that session's `agentTerminal:created`, and for a session main does not hold (an ended one). */
+  'agentTerminal:state': AgentTerminalState
   // The Jobs sidebar's whole snapshot, re-sent on every orchestration state change. Small enough to
   // send whole (one project's Runs and Tasks) and it removes any question of the renderer's copy
   // drifting from main's. Which project it is folded for is the last one orch.list asked about, after
@@ -2074,6 +2114,13 @@ export interface CoreApi {
     write(id: string, data: string): void
     resize(id: string, cols: number, rows: number): void
     close(id: string): Promise<void>
+  }
+  /** The Host's agent terminal sessions main holds (S5b): typed into, sized and read on `terminal` above by their
+   *  session id. */
+  agentTerminal: {
+    /** Every one main holds now, with its replay buffer and last state: for a window that mounts after their
+     *  `agentTerminal:created` went out (a restart takes them back before the renderer listens). */
+    list(): Promise<AgentTerminalHeld[]>
   }
 }
 

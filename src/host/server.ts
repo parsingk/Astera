@@ -77,8 +77,9 @@ export interface HostServerDeps {
   /** A socket has just proved it is the app (`app-proof`, sandbox follow-ups item 1), or a proved app said hello
    *  again (S6 D4). `send` reaches that socket alone, after the hello reply and the `app-proven` one, so what it sends is
    *  read with the features already known. Never called for a socket that has not proved it, a CLI, or a hello with
-   *  no role. A throw is caught and logged, as `onAppsChanged`'s is. */
-  onAppGreeted?(send: (h: HostMessage) => void): void
+   *  no role. A throw is caught and logged, as `onAppsChanged`'s is. `yields` is what that app's latest hello yielded,
+   *  for a push only an app that yields a duty reads (S5b Task 8: the agent terminals' states). */
+  onAppGreeted?(send: (h: HostMessage) => void, yields: ReadonlySet<string>): void
   /** Feature names announced in `hello` after the built-in ones. Given only by a caller that serves
    *  them: advertising a feature and being able to serve it are the same fact, as the `orch`
    *  condition below says. */
@@ -158,6 +159,7 @@ const HOST_MESSAGE_AUDIENCE: Record<HostMessage['t'], 'app' | 'any'> = {
   'pty-exit': 'app',
   'pty-size': 'app',
   'pty-opened': 'app',
+  'agent-terminal-state': 'app',
   'proc-line': 'app',
   'proc-opened': 'app',
   'proc-exit': 'app',
@@ -667,7 +669,7 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
       tellAppsChanged()
       send({ t: 'app-proven', ok: true })
       try {
-        deps.onAppGreeted?.(send)
+        deps.onAppGreeted?.(send, yields.get(socket) ?? new Set<string>())
       } catch (err) {
         deps.log.write(`onAppGreeted failed: ${String(err)}`)
       }
@@ -727,7 +729,7 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           send({ t: 'hello', ...helloBody(m.nonce), ...(challenge !== null ? { challenge } : {}) })
           if (isApp(socket)) {
             try {
-              deps.onAppGreeted?.(send)
+              deps.onAppGreeted?.(send, yields.get(socket) ?? new Set<string>())
             } catch (err) {
               deps.log.write(`onAppGreeted failed: ${String(err)}`)
             }

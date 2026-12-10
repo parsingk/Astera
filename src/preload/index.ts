@@ -71,6 +71,8 @@ const EVENT_CHANNELS = [
   'terminal:data',
   'terminal:exit',
   'terminal:created',
+  'agentTerminal:created',
+  'agentTerminal:state',
   'orch:state',
   'orch:host',
   'host:driver',
@@ -449,6 +451,9 @@ const api = {
     write: fire('terminal.write'),
     resize: fire('terminal.resize'),
     close: invoke('terminal.close')
+  },
+  agentTerminal: {
+    list: invoke('agentTerminal.list')
   },
   system: {
     pickFolder: invoke('system.pickFolder'),

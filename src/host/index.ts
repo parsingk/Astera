@@ -74,6 +74,7 @@ import { createConhostReaper, reapWindowsConsoleHosts } from './conhostReaper'
 import { createRemoteSessions, type RemoteSessions } from './remoteSessions'
 import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
+import { attachAgentTerminalPush } from './agentTerminalPush'
 import { readPolicyMode } from '../core/audit/policy'
 import { attachPtyHost } from './ptyHost'
 import { attachProcHost } from './procHost'
@@ -794,9 +795,10 @@ async function main(): Promise<void> {
   // nothing can call them before a client has connected.
 
   // **The Host's agent terminal sessions** (S5b): a registered Antigravity or OpenCode agent's own TUI in a pty of this
-  // registry, on no account, held here whether or not an app is attached. The registry itself, not a pty factory: no
-  // `pty-opened` is broadcast for them. Asking follows the app-wide permission mode, the read a Claude terminal's bypass
-  // takes; the environment is a review agent's, as the ACP sessions' below. agy's statusLine capture runs under the node
+  // registry, on no account, held here whether or not an app is attached. The registry itself, not a pty factory: their
+  // `pty-opened` goes out from ptyHost.ts, to the apps that hold agent terminals only (S5b Task 8). Asking follows the
+  // app-wide permission mode, the read a Claude terminal's bypass takes; the environment is a review agent's, as the ACP
+  // sessions' below. agy's statusLine capture runs under the node
   // the spawner's Claude captures run under (its StatusLineManager's rule), looked up once, and under the bare `node` on a
   // Host with no spawner.
   let agentCaptureNode: string | null = null
@@ -820,6 +822,14 @@ async function main(): Promise<void> {
     },
     nodePath: agentCaptureNodeOf,
     orchEnv: () => spawner?.orchEnvNow(),
+    log: (m) => log.write(m)
+  })
+  // S5b Task 8: and their state, to the apps that hold them (those whose hello yields `agent-terminals`): each change, and
+  // where each stands right after such an app's hello (`onAppGreeted` below). Their ptys reach only those apps too
+  // (ptyHost.ts). `server` is assigned below; nothing is told before a session exists, which takes a command.
+  const agentTerminalPush = attachAgentTerminalPush({
+    terminals: agentTerminals,
+    broadcast: (m, to) => server.broadcast(m, to),
     log: (m) => log.write(m)
   })
   /** `astera sessions`' registries: answered here and read back by `sessions create` for its answer. The agent terminal
@@ -1736,7 +1746,7 @@ async function main(): Promise<void> {
       // and who drives, so its Jobs sidebar can say why a parked Host starts nothing. Each isolates itself.
       // Final review I1: and the journal reads app-settings.json again, since a journal-reload the app sent
       // while its socket was down never arrived. Never a load: before one, the state is null.
-      onAppGreeted: (send) => {
+      onAppGreeted: (send, yields) => {
         rollingWiring?.appGreeted(send)
         wiring?.appGreeted(send)
         void hostJournal.appGreeted(() => (orch.loaded() ? orch.state() : null))
@@ -1746,6 +1756,8 @@ async function main(): Promise<void> {
         void mcpHttp.reload()
         // Remote runtime §2.3: and the Gateway, for a runtime-reload that never arrived.
         void gateway.reload()
+        // S5b Task 8: and, to an app that holds agent terminals, where each of them stands now.
+        agentTerminalPush.greeted(send, yields)
       },
       log
     })
@@ -1800,7 +1812,8 @@ async function main(): Promise<void> {
   // to read.
   keepPruning(profileDir, { log: (m) => log.write(m) })
 
-  handlePty = attachPtyHost({ registry, broadcast: (m, to) => server.broadcast(m, to) })
+  // An older app is not shown the agent terminals' ptys: its hello leaves HOST_YIELD_AGENT_TERMINALS out (S5b Task 8)
+  handlePty = attachPtyHost({ registry, broadcast: (m, to) => server.broadcast(m, to), yieldsOf: (socket) => server.yieldsOf(socket) })
   // An older app marks no person's chat line: its hello leaves HOST_YIELD_PERSON_WRITES out
   handleProc = attachProcHost({ registry: procs, broadcast: (m) => server.broadcast(m), marksWrites: (socket) => server.yieldsOf(socket)?.has(HOST_YIELD_PERSON_WRITES) === true })
   // The leftovers of a Host that died with workspaces open (spec, Lifecycle): killed when their start

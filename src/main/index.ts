@@ -73,6 +73,7 @@ import { HookEventWatcher } from '../core/hooks/eventWatcher'
 import { fanOutHookEvent } from './hookFanOut'
 import { extractStatusLineSession } from '../core/usage/statusline'
 import { DesktopNotifier } from './desktopNotifier'
+import { agentTerminalNameOf } from './agentTerminals'
 import { createAttentionState } from '../core/sessions/attention'
 import { createPendingPromptState } from '../core/sessions/pendingPrompt'
 import { CodexRolloutWatcher } from '../core/sessions/codexRolloutWatcher'
@@ -610,6 +611,8 @@ app.whenReady().then(async () => {
     settings: core!.appSettings,
     isFocused: () => !win.isDestroyed() && win.isFocused(),
     getSession: (id) => core!.sessions.list().find((s) => s.id === id) ?? null,
+    // An agent terminal session the Host started (S5b Task 8) has no SessionInfo: it is told by its agent's registered name
+    titleOf: (id) => agentTerminalNameOf(id, { agentOf: (x) => core!.terminal.agentOf(x), reviewers: () => core!.appSettings.getReviewerSettings().reviewers }),
     lang: () => core!.lang,
     attention,
     show: (req) => {

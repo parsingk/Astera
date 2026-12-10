@@ -1,0 +1,97 @@
+import { describe, it, expect } from 'vitest'
+import { attachAgentTerminalPush } from './agentTerminalPush'
+import { HOST_YIELD_AGENT_TERMINALS, type HostMessage } from '../core/host/protocol'
+import type { AgentTerminalSignal, AgentTerminalsPort, HostSession } from '../core/orchestration/command'
+
+const row = (id: string, alive: boolean): HostSession => ({
+  id,
+  kind: 'terminal',
+  title: null,
+  accountId: null,
+  cwd: 'D:/p',
+  alive,
+  state: 'unknown',
+  agent: { id: 'google-antigravity', instanceId: 'ext_1', name: 'Antigravity', adapter: 'pty' }
+})
+
+/** The manager's three members the push reads, over a fixed list of sessions and their turns. */
+const fakeTerminals = (turns: Record<string, { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 'permission' | 'question' | null }>) => {
+  let cb: ((id: string, s: AgentTerminalSignal) => void) | null = null
+  let unsubscribed = 0
+  const terminals: Pick<AgentTerminalsPort, 'subscribe' | 'list' | 'turnOf'> = {
+    subscribe: (f) => {
+      cb = f
+      return () => {
+        cb = null
+        unsubscribed += 1
+      }
+    },
+    list: () => Object.entries(turns).map(([id, t]) => row(id, t.alive)),
+    turnOf: (id) => turns[id] ?? null
+  }
+  return { terminals, tell: (id: string, s: AgentTerminalSignal) => cb?.(id, s), unsubscribed: () => unsubscribed }
+}
+
+describe('the agent terminal state push (S5b Task 8)', () => {
+  // An older app has no use for an agent terminal's state (it holds none), and this message is one it never asked for.
+  it('tells each signal to the apps that yield agent-terminals, and to no other', () => {
+    const f = fakeTerminals({})
+    const sent: Array<{ m: HostMessage; older: boolean; current: boolean }> = []
+    const push = attachAgentTerminalPush({
+      terminals: f.terminals,
+      broadcast: (m, to) =>
+        sent.push({
+          m,
+          older: to?.(new Set(['worktrees', 'rolling']), new Set()) ?? true,
+          current: to?.(new Set(['worktrees', HOST_YIELD_AGENT_TERMINALS]), new Set()) ?? true
+        })
+    })
+    f.tell('agt_0123456789ab', { state: 'working', prompt: null, alive: true, notify: false })
+    f.tell('agt_0123456789ab', { state: 'waiting', prompt: 'permission', alive: true, notify: true, title: '이슈 #4 고치는 중' })
+    f.tell('agt_0123456789ab', { state: 'unknown', prompt: null, alive: false, notify: false })
+    expect(sent).toEqual([
+      { m: { t: 'agent-terminal-state', id: 'agt_0123456789ab', state: 'working', prompt: null, alive: true, notify: false }, older: false, current: true },
+      {
+        m: { t: 'agent-terminal-state', id: 'agt_0123456789ab', state: 'waiting', prompt: 'permission', alive: true, notify: true, title: '이슈 #4 고치는 중' },
+        older: false,
+        current: true
+      },
+      { m: { t: 'agent-terminal-state', id: 'agt_0123456789ab', state: 'unknown', prompt: null, alive: false, notify: false }, older: false, current: true }
+    ])
+    push.dispose()
+    expect(f.unsubscribed()).toBe(1)
+    f.tell('agt_0123456789ab', { state: 'working', prompt: null, alive: true, notify: false })
+    expect(sent).toHaveLength(3)
+  })
+
+  // On a (re)connect the app learns where each session stands right after its hello: what it missed while it was away is
+  // the state now, never a notification.
+  it('tells a yielding app every session where it stands right after its hello, none as a notification', () => {
+    const f = fakeTerminals({
+      agt_aaaaaaaaaaaa: { alive: true, state: 'waiting', prompt: 'question' },
+      agt_bbbbbbbbbbbb: { alive: false, state: 'unknown', prompt: null }
+    })
+    const push = attachAgentTerminalPush({ terminals: f.terminals, broadcast: () => {} })
+    const told: HostMessage[] = []
+    push.greeted((m) => told.push(m), new Set(['worktrees', HOST_YIELD_AGENT_TERMINALS]))
+    expect(told).toEqual([
+      { t: 'agent-terminal-state', id: 'agt_aaaaaaaaaaaa', state: 'waiting', prompt: 'question', alive: true, notify: false },
+      { t: 'agent-terminal-state', id: 'agt_bbbbbbbbbbbb', state: 'unknown', prompt: null, alive: false, notify: false }
+    ])
+    const older: HostMessage[] = []
+    push.greeted((m) => older.push(m), new Set(['worktrees', 'rolling']))
+    expect(older).toEqual([])
+  })
+
+  it('a throwing broadcast costs the manager nothing', () => {
+    const f = fakeTerminals({})
+    attachAgentTerminalPush({
+      terminals: f.terminals,
+      broadcast: () => {
+        throw new Error('socket gone')
+      },
+      log: () => {}
+    })
+    expect(() => f.tell('agt_0123456789ab', { state: 'working', prompt: null, alive: true, notify: false })).not.toThrow()
+  })
+})

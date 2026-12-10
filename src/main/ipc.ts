@@ -77,6 +77,7 @@ import { findHostHeld, hostHeldLive, nativeOfForwardedRekey } from './host/hostN
 import { applyAdoptRolling } from './host/adoptRolling'
 import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdopt'
 import { reattachSessions, type ReattachResult } from './host/reattach'
+import { adoptAgentTerminal, createAgentTerminalStates } from './agentTerminals'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
 import { createPluginsRoute, hostSender } from './host/pluginsRoute'
 import { createPanelAsker } from './plugins/panelAsk'
@@ -696,7 +697,8 @@ export function hostHoldings(entries: PtyEntry[], procEntries: PtyEntry[]): Host
   let chats = 0
   for (const e of entries) {
     if (!e.alive || !e.meta) continue
-    if (e.meta.kind === 'session') sessions += 1
+    // An agent terminal session the Host started (S5b) is a session to the person, and outlives the app as one does
+    if (e.meta.kind === 'session' || e.meta.kind === 'agent') sessions += 1
     else if (e.meta.kind === 'terminal') terminals += 1
     else if (e.meta.kind === 'run') runs += 1
   }
@@ -1066,6 +1068,9 @@ export function registerIpc(
   // Every attention change, for every session — unlike conversation:append this is not gated on an
   // open conversation. It is the same per-session verdict the desktop notifier already reads.
   attention.subscribe((sessionId, value) => send('conversation:attention', { sessionId, value }))
+  // S5b Task 8: the Host's agent terminal sessions' state, as it pushes it (`agent-terminal-state`), to the renderer and
+  // to the attention verdict above, whose move into waiting is the desktop notification. Fed by the Host wiring below.
+  const agentTerminalStates = createAgentTerminalStates({ attention, send, log: (m) => hostWiring?.log(`host: ${m}`) })
   pendingPrompt.subscribe((sessionId, prompt) => send('conversation:pendingPrompt', { sessionId, prompt }))
   // A renderer reload leaves every open conversation with nobody watching it — the same kind of gap
   // the preview.registerAgentGuest handler's own 'destroyed' listener exists for below, just with a
@@ -6185,6 +6190,12 @@ export function registerIpc(
     core.terminal.resize(id, cols, rows)
   )
   ipcMain.handle('terminal.close', (_e, id: string) => core.terminal.close(id))
+  // S5b Task 8: the Host's agent terminal sessions held here, with their replay buffers and last state, for a window that
+  // mounts after their `agentTerminal:created` went out. Takes no path; nothing in it opens anything.
+  ipcMain.handle('agentTerminal.list', () => {
+    terminalBatcher.flush()
+    return core.terminal.agentList().map((a) => ({ ...a, state: agentTerminalStates.stateOf(a.id) }))
+  })
 
   // The live-update watcher: watches the explorer root and refreshes the tree and viewer through
   // files:changedBatch — one message per batching window, not one per event. The path guard is reused —
@@ -7780,6 +7791,8 @@ export function registerIpc(
     takeBackRolledProc = (procId) => takeSessionsBack('the Host rolled a chat session', undefined, procId)
     // The two roll pushes. `pushed` never throws.
     client.onMessage((m) => hostRollView.pushed(m))
+    // S5b Task 8: an agent terminal session's state. `pushed` never throws.
+    client.onMessage((m) => agentTerminalStates.pushed(m))
     /** `only`: the Host id of the one pty a `pty-opened` named. Every other entry is left alone, and
      *  line processes are not asked for (`ReattachDeps.only`). `onlyProc`: the Host id of the one line
      *  process a chat roll's `session-rolled` named; the pty list is then not asked for
@@ -7825,6 +7838,8 @@ export function registerIpc(
           if (a.kind === 'session') return core.sessions.list().some((s) => s.id === a.id && s.status === 'running')
           if (a.kind === 'run') return core.run.get(a.id)?.status === 'running'
           if (a.kind === 'terminal') return core.terminal.holds(a.id)
+          // An agent terminal session is held in the terminal manager under its session id (S5b Task 8), as a terminal is
+          if (a.kind === 'agent') return core.terminal.agentOf(a.id) !== null
           if (a.kind === 'chat') return core.chat.info(a.id)?.status === 'running'
           return false
         },
@@ -8024,6 +8039,11 @@ export function registerIpc(
             }
             return true
           },
+          // S5b Task 8: an Antigravity or OpenCode session the Host started (note kind `agent`). Never a SessionManager
+          // session (no SessionInfo, no account): the terminal manager holds its pty under the `agt_` session id (R6),
+          // and the renderer hears `agentTerminal:created`, never `terminal:created`, which would put it in the bottom
+          // panel. Without this adopter the sweep killed it as a note this build cannot read.
+          agent: (a) => adoptAgentTerminal(a, { terminals: core.terminal, send, log: hostLog }),
           // A chat session comes back the same way a pty session does: the manager rebuilds its record
           // from the note, and `session:created` puts the tab back on screen — reattaching can land
           // well after the renderer has mounted, so without that event a session taken back
