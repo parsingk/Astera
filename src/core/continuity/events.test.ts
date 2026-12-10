@@ -217,6 +217,15 @@ describe('deriveEvents — dispatches', () => {
     expect(ev?.payload).toEqual({ externalAgent: 'ext_0a1b2c3d', retryOf: null, review: false, repair: null })
   })
 
+  // Universal agents Task 21c: an external reviewer's attempt stores the implementer's provider and no account
+  it('an external reviewer’s start request names the reviewer and no provider or account', () => {
+    const rev = withDispatch(dispatch({ provider: 'codex', accountId: '', review: true, sessionId: 'acp:review-1', externalReviewer: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }))
+    const ev = deriveEvents(withDispatch(null, task({ status: 'ready' })), rev, NOW).find((e) => e.type === 'ATTEMPT_START_REQUESTED')
+    expect(ev?.payload).toEqual({ externalReviewer: 'ext_0a1b2c3d', retryOf: null, review: true, repair: null })
+    const bound = deriveEvents(rev, withDispatch(dispatch({ provider: 'codex', accountId: '', review: true, sessionId: 'acp:review-1', externalReviewer: { id: 'ext_0a1b2c3d', name: 'Antigravity' }, nativeSessionId: 'n1' })), NOW).find((e) => e.type === 'AGENT_NATIVE_SESSION_BOUND')
+    expect(bound?.payload).toEqual({ nativeSessionId: 'n1', externalReviewer: 'ext_0a1b2c3d' })
+  })
+
   // Final review M12: who asked is the commit's actor; which findings is the attempt's own record, by reference
   it('names the findings a person asked a repair for, by reference only', () => {
     const asked = withDispatch(dispatch({ repair: 'check-failure', askedFindings: [{ ref: 'check:tsk_1:aaaaaaaaaaaa', text: 'error a.ts:3 x' }] }))

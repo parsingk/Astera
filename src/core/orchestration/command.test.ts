@@ -8847,6 +8847,15 @@ describe('handleCommand — tasks-check-output and tasks-output', () => {
     expect((await call(deps, 'tasks-output', { id: 't1', revision: 0 }, '')).status).toBe(400)
   })
 
+  it('worker-show gives an external reviewer’s attempt its reviewer and no provider or account (Task 21c)', async () => {
+    const rev = { ...dispatch('d3', '2026-01-03'), provider: 'codex' as const, accountId: '', review: true, sessionId: 'acp:review-1', externalReviewer: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }
+    const deps = makeDeps(seeded({ dispatches: [rev] }))
+    const one = (await call(deps, 'worker-show', { dispatch: 'd3' }, '')).body as Record<string, unknown>
+    expect(one).toMatchObject({ id: 'd3', externalReviewer: { id: 'ext_0a1b2c3d' } })
+    expect(one).not.toHaveProperty('provider')
+    expect(one).not.toHaveProperty('accountId')
+  })
+
   it('tasks-output: a later review Dispatch is not the worker', async () => {
     const rev = { ...dispatch('d3', '2026-01-03'), review: true }
     const deps = makeDeps(seeded({ dispatches: [dispatch('d1', '2026-01-01'), rev] }))

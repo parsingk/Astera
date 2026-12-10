@@ -399,6 +399,14 @@ function endingOf(d: Dispatch): ContinuityEventType {
   return 'ATTEMPT_EXITED'
 }
 
+/** An external agent's attempt (work: `externalAgent`, review: `externalReviewer`) stores a placeholder provider and no account
+ *  (the implementer's, for a review): the journal names the agent instead, never the placeholder as an account's attempt. */
+function externalSeat(d: Dispatch, account: Record<string, unknown>): Record<string, unknown> {
+  if (d.externalAgent !== undefined) return { externalAgent: d.externalAgent.id }
+  if (d.externalReviewer !== undefined) return { externalReviewer: d.externalReviewer.id }
+  return account
+}
+
 function dispatchEvents(prev: OrchState, next: OrchState, now: string, stamp: string): ContinuityEvent[] {
   const before = new Map(prev.dispatches.map((d) => [d.id, d]))
   // One map per commit (second pass C2-3): a find over every Task per Dispatch grew with the whole retained history.
@@ -423,7 +431,7 @@ function dispatchEvents(prev: OrchState, next: OrchState, now: string, stamp: st
       out.push(
         ev(ids, 'ATTEMPT_START_REQUESTED', d.startedAt, `ATTEMPT_START_REQUESTED:${d.id}`, {
           // An external agent's attempt stores a placeholder provider and no account: the journal names the agent instead
-          ...(d.externalAgent !== undefined ? { externalAgent: d.externalAgent.id } : { provider: d.provider, accountId: d.accountId }),
+          ...externalSeat(d, { provider: d.provider, accountId: d.accountId }),
           retryOf: d.retryOf ?? null,
           review: d.review === true,
           repair: d.repair ?? null,
@@ -480,7 +488,7 @@ function dispatchEvents(prev: OrchState, next: OrchState, now: string, stamp: st
       out.push(
         ev(ids, type, now, `${type}:${d.id}:${d.nativeSessionId}`, {
           nativeSessionId: d.nativeSessionId,
-          ...(d.externalAgent !== undefined ? { externalAgent: d.externalAgent.id } : { provider: d.provider })
+          ...externalSeat(d, { provider: d.provider })
         })
       )
     }
