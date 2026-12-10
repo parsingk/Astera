@@ -8816,6 +8816,44 @@ describe('handleCommand — tasks-check-output and tasks-output', () => {
     expect((await call(onlyReview, 'tasks-output', { id: 't1' }, '')).status).toBe(409)
   })
 
+  // PoC-A finding 1: an external agent's turn log is a file the Host writes itself, so it is read with no app and no tail
+  it('tasks-output: an external attempt is read from its log, paged as a terminal tail is, and never asks the app', async () => {
+    const ext = { ...dispatch('d2', '2026-01-02'), provider: 'claude' as const, accountId: '', sessionId: 'acp:work-1', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }
+    const deps = makeDeps(seeded({ dispatches: [dispatch('d1', '2026-01-01'), ext] }))
+    const readWorker = vi.fn(async () => {
+      throw new Error('APP_REQUIRED: readWorker needs the Astera app running')
+    })
+    deps.readWorker = readWorker
+    const asked: unknown[] = []
+    deps.readExternalLog = async (a) => {
+      asked.push(a)
+      return ['t1 start', 't2 agent message', 't3 turn ended', 't4 reported'].join('\n') + '\n'
+    }
+    const r = await call(deps, 'tasks-output', { id: 't1', lines: 2 }, '')
+    expect(asked).toEqual([{ taskId: 't1', dispatchId: 'd2' }])
+    expect(readWorker).not.toHaveBeenCalled()
+    expect(r).toEqual({ status: 200, body: { taskId: 't1', dispatchId: 'd2', recorded: true, totalLines: 4, more: true, lines: ['t3 turn ended', 't4 reported'] } })
+    expect((await call(deps, 'tasks-output', { id: 't1', lines: 2, skipLines: 2 }, '')).body).toMatchObject({ lines: ['t1 start', 't2 agent message'], more: false })
+  })
+
+  it('tasks-output: an external attempt whose log is not there says it recorded nothing, and an empty one says it is empty', async () => {
+    const ext = { ...dispatch('d2', '2026-01-02'), externalAgent: { id: 'ext_0a1b2c3d', name: '' } }
+    const deps = makeDeps(seeded({ dispatches: [ext] }))
+    deps.readExternalLog = async () => null
+    expect((await call(deps, 'tasks-output', { id: 't1' }, '')).body).toEqual({ taskId: 't1', dispatchId: 'd2', recorded: false, totalLines: 0, more: false, lines: [] })
+    deps.readExternalLog = async () => ''
+    expect((await call(deps, 'tasks-output', { id: 't1' }, '')).body).toMatchObject({ recorded: true, totalLines: 0, lines: [] })
+  })
+
+  it('tasks-output: an account worker still reads its tail, with the external log reader there', async () => {
+    const deps = makeDeps(seeded({ dispatches: [dispatch('d1', '2026-01-01')] }))
+    deps.readExternalLog = async () => {
+      throw new Error('an account worker has no such log')
+    }
+    deps.readWorker = async () => 'a\nb'
+    expect((await call(deps, 'tasks-output', { id: 't1' }, '')).body).toMatchObject({ recorded: true, lines: ['a', 'b'] })
+  })
+
   it('tasks-check-output: a named check that is unknown or has no output is 409', async () => {
     const deps = makeDeps(seeded({}, { checks: [...failed.checks, { configId: 'c0', name: 'lint', status: 'passed' }] }))
     expect((await call(deps, 'tasks-check-output', { id: 't1', check: 'nope' }, '')).status).toBe(409)

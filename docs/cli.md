@@ -1293,7 +1293,9 @@ recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths`,
 with its `independence` label when the task's own reviewer took it (`tasks review`). `status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
 never comes from the report; `unknown` is not a success. `limitations` lists what is not recorded here, for example
 `no checks ran for this Task` or `superseded by revision 2`, and `refs` names the commands that read the diff and the
-check output; no file contents are returned. A task cancelled before the revision's first attempt is answered from
+check output; no file contents are returned. `refs.transcript` (`tasks-output`) answers for an external agent's attempt from the
+turn log Astera wrote for it, paged like a terminal tail, with the app closed; an account worker's tail still needs the app.
+A task cancelled before the revision's first attempt is answered from
 its cancel: `status` is `cancelled` (`unknown` until the cancel is confirmed), and what only an attempt has (`attempt`,
 `agentId`, `instance`, `modelProviderId`, `sessionId`, `report`, `baseCommit`, `resultCommit`, `review` and
 `refs.diff`) is left out. A `--revision` above the task's is a 2; any other revision with no attempt, and an id nothing

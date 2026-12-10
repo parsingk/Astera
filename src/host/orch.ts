@@ -15,7 +15,7 @@ import { readAgentPermissionMode } from '../core/settings/agentPermissionMode'
 import type { PluginManager } from './plugins/manager'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { jobsViewOf, runsTimelineOf, type RuntimeFacts } from './remoteReads'
 import { archivedProfilesOfJob, profileIdsOfJob } from '../core/orchestration/archivedProfiles'
 import { createPresence } from './presence'
@@ -28,6 +28,7 @@ import { writeOffDispatch, type OrchState } from '../core/orchestration/state'
 import { runningRunCount } from '../core/orchestration/running'
 import { CHECK_TIMEOUT_MS, isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
+import { transcriptFileOf } from '../core/orchestration/exec/externalReview'
 import { coordinatorReleaseOf } from '../core/orchestration/exec/releaseDefer'
 import type { ControllerKind, OrchCall, OrchCaller } from '../core/host/orchProtocol'
 import { mcpRefusal } from '../core/host/mcpGate'
@@ -962,6 +963,16 @@ export function createHostOrch(a: {
       // starts work as a profile that runs without permission checks (Agent Profiles final review)
       appWideYolo: async () => (await readAgentPermissionMode(path.join(a.profileDir, 'app-settings.json'))) === 'yolo',
       ...(a.changes ? { changes: a.changes } : {}),
+      // An external agent's turn log is a file this Host's driver writes in its own profile (exec/externalWork.ts), so
+      // `tasks-output` reads it here, with no app. A log that is not there is null; any other failure throws.
+      readExternalLog: async ({ taskId, dispatchId }) => {
+        try {
+          return await readFile(transcriptFileOf(path.join(a.profileDir, 'orch', 'specs'), taskId, dispatchId), 'utf8')
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+          throw e
+        }
+      },
       ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
       ...(a.jobSources ? { jobSources: a.jobSources } : {}),
       ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),

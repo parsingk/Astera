@@ -111,6 +111,8 @@ const agentWords = (text: string): string => oneLine(text).slice(0, AGENT_TEXT_I
 /** The folder of the review transcripts: beside the specs folder, not in it, since the spec sweep removes every file of an
  *  ended Dispatch there within one Host tick and the transcript is read after the review ends (final fix wave C1). */
 export const reviewLogsDir = (specsDir: string): string => path.join(path.dirname(specsDir), 'review-logs')
+/** The transcript of one external attempt or review: written by its driver, read back by `tasks-output`. One place names it. */
+export const transcriptFileOf = (specsDir: string, taskId: string, dispatchId: string): string => path.join(reviewLogsDir(specsDir), `${taskId}-${dispatchId}.log`)
 
 /** The summary, then one line per finding: `- [severity] title (file:line): description`, each part only when present. */
 function bodyWithIssues(summary: string, issues: ExternalVerdict['issues']): string {
@@ -161,7 +163,7 @@ export function createExternalReviews(c: {
     const { reviewer, taskId, cwd } = a
     const name = reviewer.name
     const specPath = path.join(c.specsDir, specFileName(taskId, d.id))
-    const logFile = path.join(reviewLogsDir(c.specsDir), `${taskId}-${d.id}.log`)
+    const logFile = transcriptFileOf(c.specsDir, taskId, d.id)
     const log = (line: string): void => {
       try {
         ext.appendLog(logFile, `${new Date().toISOString()} ${line}`)

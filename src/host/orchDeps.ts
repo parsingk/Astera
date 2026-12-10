@@ -456,6 +456,7 @@ const NOT_FORWARDED = [
   'readAgentProfiles',
   'appWideYolo',
   'changes',
+  'readExternalLog',
   'auditWrites',
   'jobSources',
   'pluginTools',
@@ -611,6 +612,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (remote runtime design Phase 10): git reads on this Host's machine, never the app's. It
   // runs `git diff` and leaves nothing outside the call.
   changes: false,
+  // NOT_FORWARDED as well (PoC-A finding 1): a read of a transcript file this Host's external drivers wrote, never the app's.
+  // It leaves nothing outside the call.
+  readExternalLog: false,
   // NOT_FORWARDED as well (Phase 3 Part 4): a read of this Host's observe audit, never the app's. It leaves nothing
   // outside the call.
   auditWrites: false,
@@ -755,6 +759,8 @@ export function hostOrchDeps(a: {
   appWideYolo?: OrchServerDeps['appWideYolo']
   /** A Run's changed files and diffs from this Host's git (Phase 10). Absent: the two commands answer 409. */
   changes?: OrchServerDeps['changes']
+  /** An external attempt's turn log, for `tasks-output` (the file `exec/externalWork.ts` writes). Absent: such an attempt reads as recorded nothing. */
+  readExternalLog?: OrchServerDeps['readExternalLog']
   /** The files this Host's observe audit saw a Task write (Phase 3 Part 4). Absent: no attribution is confirmed by it. */
   auditWrites?: OrchServerDeps['auditWrites']
   /** This Host's job-source plugins (plugin Phase 4 J10). Absent: the sources are GitHub's alone. */
@@ -1357,6 +1363,7 @@ export function hostOrchDeps(a: {
     ...(a.readAgentProfiles ? { readAgentProfiles: a.readAgentProfiles } : {}),
     ...(a.appWideYolo ? { appWideYolo: a.appWideYolo } : {}),
     ...(a.changes ? { changes: a.changes } : {}),
+    ...(a.readExternalLog ? { readExternalLog: a.readExternalLog } : {}),
     ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
     ...(a.jobSources ? { jobSources: a.jobSources } : {}),
     ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),

@@ -2021,6 +2021,31 @@ describe('요청 영수증', () => {
     expect(act).not.toHaveBeenCalledWith('listAccounts', expect.anything())
   })
 
+  // PoC-A finding 1: an external agent's turn log is a file the Host's own driver writes, so `tasks-output` reads it with the
+  // app closed. An account worker's tail is the app's and stays refused without it.
+  it('with no app, tasks-output of an external attempt reads its review-logs file and an account worker still needs the app', async () => {
+    const { taskId } = await seed()
+    const st = JSON.parse(await fs.readFile(path.join(dir, 'orchestration.json'), 'utf8')) as OrchState
+    const base = { taskId, cwd: 'D:/p', specPath: '', startedAt: NOW, workerState: 'stopped', retained: false, outcome: 'succeeded', endedAt: NOW }
+    st.dispatches = [{ ...base, id: 'dsp_1', provider: 'claude', accountId: '', sessionId: 'acp:work-1', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } } as never]
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(st), 'utf8')
+    await fs.mkdir(path.join(dir, 'orch', 'review-logs'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'orch', 'review-logs', `${taskId}-dsp_1.log`), 'a\nb\nc\n', 'utf8')
+    const act = vi.fn()
+    const orch = orchOver({ act, hasApp: () => false })
+    const r = await orch.call({ cmd: 'tasks-output', args: { id: taskId, lines: 2 }, sessionId: '' })
+    expect(r).toEqual({ status: 200, body: { taskId, dispatchId: 'dsp_1', recorded: true, totalLines: 3, more: true, lines: ['b', 'c'] } })
+    expect(act).not.toHaveBeenCalled()
+    await fs.rm(path.join(dir, 'orch', 'review-logs', `${taskId}-dsp_1.log`))
+    expect((await orch.call({ cmd: 'tasks-output', args: { id: taskId }, sessionId: '' })).body).toMatchObject({ recorded: false, lines: [] })
+    st.dispatches = [{ ...base, id: 'dsp_2', provider: 'claude', accountId: 'acc1', sessionId: 'ses_1' } as never]
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(st), 'utf8')
+    const account = orchOver({ act, hasApp: () => false })
+    const refused = await account.call({ cmd: 'tasks-output', args: { id: taskId }, sessionId: '' })
+    expect(refused.status).toBe(409)
+    expect(JSON.stringify(refused.body)).toContain('APP_REQUIRED')
+  })
+
   // phase D. 실행 구성도 같다 — 프로필의 run-configs.json 과 계획의 폴더를 Host 가 읽는다.
   it('앱이 없으면 run-configs.json 과 폴더로 구성을 답하고 tasks add --validate 가 돈다', async () => {
     const project = path.join(dir, 'proj')

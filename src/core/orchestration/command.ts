@@ -732,6 +732,10 @@ export interface OrchServerDeps {
    *  over a base, and the worktree's uncommitted change count (throws when git cannot read it).
    *  **Only the Host injects it**: gh runs on the Host's PATH and login. Absent, the `github-*`
    *  commands answer 409. */
+  /** The turn log of an external agent's attempt, a file the Host writes itself (exec/externalWork.ts, `<profile>/orch/review-logs`), or null
+   *  when none was written. `tasks-output` answers an external attempt from it, so it needs no app and no terminal tail. Absent,
+   *  such an attempt reads as recorded nothing. */
+  readExternalLog?(a: { taskId: string; dispatchId: string }): Promise<string | null>
   /** A Run's changed files and one file's diff from this machine's git (remote runtime design Phase 10):
    *  `core/git/changes.ts` over a repo and a range. The Host and the app both inject it. Absent, `runs-changed-files`
    *  and `runs-diff` answer 409. */
@@ -4466,6 +4470,13 @@ export async function handleCommand(
         .filter((d) => d.taskId === id && !d.review)
         .reduce<(typeof s.dispatches)[number] | undefined>((a, d) => (!a || d.startedAt > a.startedAt ? d : a), undefined)
       if (!latest) return conflict('no worker has run this task yet')
+      // An external agent has no terminal: what it said is its turn log, a file the Host wrote, read with no app (PoC-A finding 1).
+      // The same window as a terminal tail's, so `refs.transcript` of `tasks result` names a call that answers.
+      if (latest.externalAgent) {
+        const log = (await deps.readExternalLog?.({ taskId: id, dispatchId: latest.id })) ?? null
+        if (log === null) return okBody({ taskId: id, dispatchId: latest.id, recorded: false, totalLines: 0, more: false, lines: [] })
+        return okBody({ taskId: id, dispatchId: latest.id, recorded: true, ...tailWindow(log, skipLines, lines) })
+      }
       const raw = await deps.readWorker({ dispatchId: latest.id, limit: 100000 })
       if (raw === TAIL_UNTRACKED)
         return okBody({ taskId: id, dispatchId: latest.id, recorded: false, totalLines: 0, more: false, lines: [] })

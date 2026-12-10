@@ -133,6 +133,7 @@ import { createOrchCommitHook } from './orchestration/commitHook'
 import { createReviewStarter } from '../core/orchestration/exec/review'
 import { createExternalWorks } from '../core/orchestration/exec/externalWork'
 import { externalReviewIo } from '../core/orchestration/exec/externalReviewIo'
+import { transcriptFileOf } from '../core/orchestration/exec/externalReview'
 import { probeReviewer, type ReviewerProbe } from '../core/acp/probe'
 import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import {
@@ -3617,6 +3618,15 @@ export function registerIpc(
       // The completion check plugins are the Host's (plugin Phase 5 C7, C8): this copy's early refusals and the app's
       // own checks ask it, as the app.
       completionChecks: createAppCompletionChecks({ call: (m) => orchCall(m) }),
+      // An external agent's turn log, read from this profile's own review-logs folder, as the Host reads it (`tasks-output`)
+      readExternalLog: async ({ taskId, dispatchId }) => {
+        try {
+          return await fs.readFile(transcriptFileOf(path.join(app.getPath('userData'), 'orch', 'specs'), taskId, dispatchId), 'utf8')
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+          throw e
+        }
+      },
       // A local Run's changed files and diffs (remote runtime design Phase 10), from this machine's git, as the Host
       // reads them for a remote one.
       changes: {

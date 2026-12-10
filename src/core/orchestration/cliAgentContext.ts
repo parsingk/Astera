@@ -373,7 +373,7 @@ const SESSION = {
     ]
   },
   'tasks-output': {
-    summary: "the latest worker's terminal tail for a Task, paged from the end (the MCP server's get_task_output)",
+    summary: "the latest worker's terminal tail for a Task, paged from the end (the MCP server's get_task_output); an external agent's attempt is its turn log, read with no app",
     flags: [
       req('id', '<taskId>', 'the Task to read'),
       { name: 'skip-lines', value: '<n>', about: 'lines to skip back from the end (default 0)' },

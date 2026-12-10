@@ -34,7 +34,7 @@ import { revisionSectionOf, type RevisionSection } from '../revise'
 import { repairSectionOf } from './repair'
 import { observeStopEnd } from '../cancelTask'
 import { dispatchesWorkingIn } from '../integrate'
-import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX } from './externalReview'
+import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX, transcriptFileOf } from './externalReview'
 import type { ExternalReviewDeps } from './review'
 
 /** The budget of one external agent's work, counted while it works: a permission question a person has not answered yet
@@ -200,7 +200,7 @@ export function createExternalWorks(c: {
     let name = agentId
     let command = agentId
     const specPath = path.join(c.specsDir, specFileName(taskId, d.id))
-    const logFile = path.join(reviewLogsDir(c.specsDir), `${taskId}-${d.id}.log`)
+    const logFile = transcriptFileOf(c.specsDir, taskId, d.id)
     const log = (line: string): void => {
       try {
         ext.appendLog(logFile, `${new Date().toISOString()} ${line}`)
