@@ -63,9 +63,9 @@ describe('terminalLaunchOf', () => {
   })
 })
 
-const runNode = (script: string, input: string, env: Record<string, string>): Promise<string> =>
+const runNode = (script: string, input: string, env: Record<string, string>, nodeArgs: string[] = []): Promise<string> =>
   new Promise((resolve, reject) => {
-    const c = spawn(process.execPath, [script], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'ignore'] })
+    const c = spawn(process.execPath, [...nodeArgs, script], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'ignore'] })
     let out = ''
     c.stdout.on('data', (d) => { out += d })
     c.on('error', reject)
@@ -108,6 +108,50 @@ describe('AGY_CAPTURE_SCRIPT', () => {
       expect(await runNode(script, 'not json', { ASTERA_AGENT_STATUS_OUT: path.join(root, 'b.json') })).toBe('')
       expect(existsSync(path.join(root, 'b.json'))).toBe(false)
       expect(await runNode(script, '{}', { ASTERA_AGENT_STATUS_OUT: '' })).toBe('')
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  })
+
+  // Controller ruling R7: on Windows the Host reading the file refuses a rename over it for a moment. A preload makes
+  // the script's own `fs.renameSync` refuse the first REFUSE_RENAMES calls with `code`, and counts every call.
+  it("retries a rename the Host's read refuses, gives up quietly after five, and never retries another error", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-agy-retry-'))
+    try {
+      const script = path.join(root, 'cap.cjs')
+      await fs.writeFile(script, AGY_CAPTURE_SCRIPT)
+      const preload = path.join(root, 'refuse.cjs')
+      await fs.writeFile(
+        preload,
+        [
+          "const fs = require('fs')",
+          'const real = fs.renameSync',
+          'let calls = 0',
+          'fs.renameSync = (from, to) => {',
+          '  calls++',
+          "  fs.appendFileSync(process.env.REFUSE_LOG, 'x')",
+          '  if (calls <= Number(process.env.REFUSE_RENAMES)) throw Object.assign(new Error(process.env.REFUSE_CODE), { code: process.env.REFUSE_CODE })',
+          '  return real(from, to)',
+          '}'
+        ].join('\n')
+      )
+      const run = async (name: string, times: number, code: string): Promise<{ stdout: string; calls: number; out: string }> => {
+        const out = path.join(root, `${name}.json`)
+        const log = path.join(root, `${name}.log`)
+        const stdout = await runNode(script, '{"agent_state":"idle"}', { ASTERA_AGENT_STATUS_OUT: out, REFUSE_LOG: log, REFUSE_RENAMES: String(times), REFUSE_CODE: code }, [
+          '--require',
+          preload
+        ])
+        return { stdout, calls: (await fs.readFile(log, 'utf8')).length, out }
+      }
+      const twice = await run('twice', 2, 'EPERM')
+      expect(twice).toMatchObject({ stdout: '', calls: 3 })
+      expect(JSON.parse(await fs.readFile(twice.out, 'utf8'))).toMatchObject({ agent_state: 'idle' })
+      const always = await run('always', 99, 'EBUSY')
+      expect(always).toMatchObject({ stdout: '', calls: 5 })
+      expect(existsSync(always.out)).toBe(false)
+      const other = await run('other', 99, 'ENOENT')
+      expect(other).toMatchObject({ stdout: '', calls: 1 })
     } finally {
       await fs.rm(root, { recursive: true, force: true })
     }

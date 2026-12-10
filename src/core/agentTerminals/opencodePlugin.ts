@@ -16,6 +16,21 @@ export const AsteraStatus = async () => {
   let rootState = 'unknown'
   let last = ''
 
+  // Windows refuses a rename over a file another process holds open, as the Astera Host does for the moment it reads
+  // it: a few tries, a short wait apart, and only for that refusal. Waited out here, so the writes keep their order.
+  const BUSY = ['EPERM', 'EACCES', 'EBUSY']
+  const pause = (ms) => {
+    try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } catch { const end = Date.now() + ms; while (Date.now() < end) {} }
+  }
+  const renameRetrying = (from, to) => {
+    for (let attempt = 1; ; attempt++) {
+      try { renameSync(from, to); return } catch (e) {
+        if (attempt >= 5 || !BUSY.includes(e && e.code)) throw e
+        pause(10 + attempt * 5)
+      }
+    }
+  }
+
   const flush = () => {
     try {
       let state = rootState
@@ -28,7 +43,7 @@ export const AsteraStatus = async () => {
       if (key === last) return
       try {
         writeFileSync(tmp, JSON.stringify({ at: Date.now(), state, prompt, sessionId: root }))
-        renameSync(tmp, out)
+        renameRetrying(tmp, out)
         last = key
       } catch {
         try { unlinkSync(tmp) } catch {}

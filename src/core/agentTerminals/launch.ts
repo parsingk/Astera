@@ -49,6 +49,20 @@ function pick(src, keys, i, dst, outKeys) {
   }
   if (Object.prototype.hasOwnProperty.call(src, keys[i])) pick(src[keys[i]], keys, i + 1, dst, outKeys.concat(keys[i]))
 }
+// Windows refuses a rename over a file another process holds open, as the Astera Host does for the moment it reads it:
+// a few tries, a short wait apart, and only for that refusal
+const BUSY = ['EPERM', 'EACCES', 'EBUSY']
+function pause(ms) {
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } catch (e) { const end = Date.now() + ms; while (Date.now() < end) {} }
+}
+function renameRetrying(from, to) {
+  for (let attempt = 1; ; attempt++) {
+    try { fs.renameSync(from, to); return } catch (e) {
+      if (attempt >= 5 || !BUSY.includes(e && e.code)) throw e
+      pause(10 + attempt * 5)
+    }
+  }
+}
 let input = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (c) => { input += c })
@@ -61,7 +75,7 @@ process.stdin.on('end', () => {
     for (const f of FIELDS) pick(src, f.split('.'), 0, kept, [])
     const tmp = out + '.tmp'
     fs.writeFileSync(tmp, JSON.stringify(Object.assign({ at: Date.now() }, kept)))
-    fs.renameSync(tmp, out)
+    renameRetrying(tmp, out)
   } catch (e) { /* a status line must never fail the agent */ }
 })
 process.stdin.on('error', () => {})

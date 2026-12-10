@@ -1,9 +1,37 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { OPENCODE_STATUS_PLUGIN } from './opencodePlugin'
+
+/** `renameSync` refused `times` times with `code`, as Windows refuses a rename over a file the Host is reading, then the
+ *  real one. The plugin's own `import { renameSync } from 'node:fs'` sees it: a builtin's named exports follow its
+ *  module object once synced. */
+function refuseRenames(times: number, code = 'EPERM') {
+  const real = fs.renameSync
+  let calls = 0
+  fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    calls++
+    if (calls <= times) throw Object.assign(new Error(`${code}: operation not permitted, rename`), { code })
+    return real(from, to)
+  }) as typeof fs.renameSync
+  syncBuiltinESMExports()
+  const r = {
+    calls: () => calls,
+    restore: () => {
+      fs.renameSync = real
+      syncBuiltinESMExports()
+    }
+  }
+  refusals.push(r)
+  return r
+}
+const refusals: Array<{ restore(): void }> = []
+afterEach(() => {
+  for (const r of refusals.splice(0)) r.restore()
+})
 
 type Hooks = { event?: (a: { event: { type: string; properties: unknown } }) => Promise<void> }
 const savedEnv = { ...process.env }
@@ -127,5 +155,43 @@ describe('OPENCODE_STATUS_PLUGIN', () => {
     fs.rmSync(bad, { recursive: true })
     await h.event!(ev('session.idle', { sessionID: 'x' }))
     expect(read(bad)).toMatchObject({ state: 'waiting', sessionId: 'x' })
+  })
+
+  // Controller ruling R7: on Windows the Host reading the file refuses a rename over it for a moment
+  it("retries a rename the Host's read refuses, then writes", async () => {
+    const init = await load()
+    const out = outPath()
+    process.env.ASTERA_AGENT_STATUS_OUT = out
+    const h = await init()
+    const refused = refuseRenames(2)
+    await h.event!(ev('session.idle', { sessionID: 'root' }))
+    expect(refused.calls()).toBe(3)
+    expect(read(out)).toMatchObject({ state: 'waiting', sessionId: 'root' })
+  })
+
+  it('gives up after five refusals, leaves no temp file, and writes the same state at the next event', async () => {
+    const init = await load()
+    const out = outPath()
+    process.env.ASTERA_AGENT_STATUS_OUT = out
+    const h = await init()
+    const refused = refuseRenames(Infinity)
+    await expect(h.event!(ev('session.idle', { sessionID: 'root' }))).resolves.toBeUndefined()
+    expect(refused.calls()).toBe(5)
+    expect(fs.existsSync(out)).toBe(false)
+    expect(fs.readdirSync(dir).filter((f) => f.startsWith(path.basename(out)) && f.endsWith('.tmp'))).toEqual([])
+    refused.restore()
+    // Nothing new happened, but the last write did not land: the next event writes it
+    await h.event!(ev('session.idle', { sessionID: 'root' }))
+    expect(read(out)).toMatchObject({ state: 'waiting', sessionId: 'root' })
+  })
+
+  it('does not retry a rename that fails for another reason', async () => {
+    const init = await load()
+    const out = outPath()
+    process.env.ASTERA_AGENT_STATUS_OUT = out
+    const h = await init()
+    const refused = refuseRenames(Infinity, 'ENOENT')
+    await h.event!(ev('session.idle', { sessionID: 'root' }))
+    expect(refused.calls()).toBe(1)
   })
 })
