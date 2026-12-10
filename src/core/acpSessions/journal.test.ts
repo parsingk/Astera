@@ -5,7 +5,9 @@ import path from 'node:path'
 import {
   DELTA_FLUSH_MS, DELTA_MERGE_MAX_CHARS, JOURNAL_SEGMENT_MAX_BYTES, openSessionJournal, readJournal, type JournalFs
 } from './journal'
-import type { EnvelopeDraft, MessageDelta } from './envelope'
+import { normalizeUpdate, type EnvelopeDraft, type MessageDelta, type ProviderEventEnvelope } from './envelope'
+import { conversationOf } from './conversation'
+import type { AcpUpdate } from '../acp/connection'
 
 const SID = 'acp_0123456789ab'
 const base = { sessionId: SID, providerId: 'ext_1234abcd', runtimeId: 'loc_0123456789abcdef', generation: 1, log: (): void => {} }
@@ -201,6 +203,116 @@ describe('openSessionJournal', () => {
     expect(j.incomplete).toBe(true)
     expect(log).toHaveBeenCalledTimes(1)
     expect(fs.statSync(path.join(dir, 'events.jsonl')).size).toBeLessThan(1_000)
+  })
+
+  it('logs the first failure of each cause', async () => {
+    const log = vi.fn()
+    let code = 'ENOSPC'
+    const failing: JournalFs = {
+      ...fs.promises,
+      appendFile: async () => {
+        throw Object.assign(new Error(`${code}: write failed`), { code })
+      }
+    }
+    const j = await openSessionJournal(dir, { ...base, log, fs: failing })
+    j.append({ kind: 'session.started', payload: {} })
+    j.append(fin())
+    await j.flush()
+    code = 'EACCES'
+    j.append(fin('t2'))
+    j.append(fin('t3'))
+    await j.flush()
+    const paths = Array.from({ length: 5_000 }, (_, i) => `/p/${i}/${'d'.repeat(1_000)}`)
+    j.append({ kind: 'tool.requested', payload: { toolCallId: 'c1', paths } })
+    j.append({ kind: 'tool.requested', payload: { toolCallId: 'c2', paths } })
+    await j.close()
+    expect(log.mock.calls.map(([m]) => String(m))).toEqual([
+      expect.stringContaining('ENOSPC'),
+      expect.stringContaining('EACCES'),
+      expect.stringContaining('larger than a journal segment')
+    ])
+  })
+
+  it('a journal folder deleted under the Host is made again and the line written', async () => {
+    const log = vi.fn()
+    const j = await openSessionJournal(dir, { ...base, log })
+    j.append({ kind: 'session.started', payload: {} })
+    await j.flush()
+    fs.rmSync(dir, { recursive: true, force: true })
+    j.append({ kind: 'turn.started', turnId: 't1', payload: { turnId: 't1' } })
+    await j.close()
+    expect(log).not.toHaveBeenCalled()
+    expect(j.incomplete).toBe(false)
+    expect((await readJournal(dir)).events.map((e) => [e.sequence, e.kind])).toEqual([[2, 'turn.started']])
+  })
+
+  it('onWrite sees every line once it is written: held deltas, notices and flushed lines, in sequence order', async () => {
+    const seen: ProviderEventEnvelope[] = []
+    const j = await openSessionJournal(dir, { ...base, onWrite: (e) => seen.push(e) })
+    j.append({ kind: 'session.started', payload: {} }) // 1
+    expect(seen).toEqual([]) // queued, not yet on disk
+    j.append(delta('a')) // held, written as 2 before the next kind
+    j.append({ kind: 'turn.started', turnId: 't1', payload: { turnId: 't1' } }) // 3
+    j.append(delta('b')) // held, written as 4 by the timer
+    await new Promise((r) => setTimeout(r, DELTA_FLUSH_MS + 100))
+    const paths = Array.from({ length: 5_000 }, (_, i) => `/p/${i}/${'d'.repeat(1_000)}`)
+    j.append({ kind: 'tool.requested', payload: { toolCallId: 'c1', paths } }) // 5, as a notice
+    j.append(delta('c')) // held, written as 6 by flush
+    await j.flush()
+    expect(seen.map((e) => [e.sequence, e.kind])).toEqual([
+      [1, 'session.started'], [2, 'message.delta'], [3, 'turn.started'], [4, 'message.delta'], [5, 'notice'], [6, 'message.delta']
+    ])
+    expect(seen).toEqual((await readJournal(dir)).events)
+  })
+
+  it('onWrite is not called for a line that failed, and one that throws stops nothing', async () => {
+    const failed: ProviderEventEnvelope[] = []
+    const bad: JournalFs = {
+      ...fs.promises,
+      appendFile: async () => {
+        throw Object.assign(new Error('ENOSPC: write failed'), { code: 'ENOSPC' })
+      }
+    }
+    const j = await openSessionJournal(dir, { ...base, fs: bad, onWrite: (e) => failed.push(e) })
+    j.append({ kind: 'session.started', payload: {} })
+    await j.close()
+    expect(failed).toEqual([])
+
+    const k = await openSessionJournal(path.join(dir, 'other'), {
+      ...base,
+      onWrite: () => {
+        throw new Error('listener failed')
+      }
+    })
+    expect(() => k.append({ kind: 'session.started', payload: {} })).not.toThrow()
+    await expect(k.close()).resolves.toBeUndefined()
+    expect(k.incomplete).toBe(false)
+  })
+
+  describe('a secret split across chunks, as the normalizer hands them over', () => {
+    // Each chunk went through normalizeUpdate, so each was redacted alone before the journal sees it
+    const chunk = (text: string): EnvelopeDraft => {
+      const [d] = normalizeUpdate({ update: { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text } } as AcpUpdate['update'], replaying: false }, 't1')
+      return d
+    }
+    const cases: [string, string[], boolean, string, string[]][] = [
+      ['Bearer, one window', ['Authorization: Bearer eyJhbG', 'ciOiJIUzI1NiJ9.e30.sig done'], false, 'Authorization: Bearer [redacted] done', ['eyJhbG', 'ciOiJIUzI1NiJ9', 'e30.sig']],
+      ['Bearer, two windows', ['Authorization: Bearer eyJhbG', 'ciOiJIUzI1NiJ9.e30.sig done'], true, 'Authorization: Bearer [redacted] done', ['eyJhbG', 'ciOiJIUzI1NiJ9', 'e30.sig']],
+      ['password=, two windows', ['the password=hun', 'ter2 ok'], true, 'the password=[redacted] ok', ['hun', 'ter2']]
+    ]
+    it.each(cases)('%s: neither the disk nor the conversation holds the tail', async (_name, chunks, flushBetween, shown, hidden) => {
+      const j = await openSessionJournal(dir, base)
+      for (const c of chunks) {
+        j.append(chunk(c))
+        if (flushBetween) await j.flush()
+      }
+      j.append(fin())
+      await j.close()
+      const disk = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8')
+      for (const h of hidden) expect(disk).not.toContain(h)
+      const turns = conversationOf((await readJournal(dir)).events)
+      expect(turns).toEqual([expect.objectContaining({ role: 'assistant', parts: [{ kind: 'text', text: shown }] })])
+    })
   })
 })
 

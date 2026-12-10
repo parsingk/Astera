@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { chatTurnsOf, conversationOf, resumeInputOf } from './conversation'
-import type { ProviderEventEnvelope, ToolPayload } from './envelope'
+import { normalizeUpdate, type ProviderEventEnvelope, type ToolPayload } from './envelope'
+import type { AcpUpdate } from '../acp/connection'
 import { TURN_TEXT_MAX } from '../acp/shared'
 import { chatTurnOf } from '../sessions/chatRead'
 import type { ConvTurn } from '../history/convTypes'
@@ -114,8 +115,20 @@ describe('conversationOf', () => {
   })
 
   it('a secret split across two deltas is redacted in the merged text', () => {
-    const turns = conversationOf([said('assistant', 'use pass', 'a1'), said('assistant', 'word=hunter2 now', 'a1')])
-    expect(turns[0].parts).toEqual([{ kind: 'text', text: 'use password=[redacted] now' }])
+    // Each chunk as the normalizer hands it over (redacted alone), one journal line each
+    const line = (text: string): ProviderEventEnvelope => {
+      const [d] = normalizeUpdate({ update: { sessionUpdate: 'agent_message_chunk', messageId: 'a1', content: { type: 'text', text } } as AcpUpdate['update'], replaying: false }, 't1')
+      return env(d.kind, d.payload)
+    }
+    const shown = (chunks: string[]): string => {
+      const [turn] = conversationOf(chunks.map(line))
+      return turn.parts[0].kind === 'text' ? turn.parts[0].text : ''
+    }
+    expect(shown(['use pass', 'word=hunter2 now'])).toBe('use password=[redacted] now')
+    expect(shown(['the password=hun', 'ter2 ok'])).toBe('the password=[redacted] ok')
+    const bearer = shown(['Authorization: Bearer eyJhbG', 'ciOiJIUzI1NiJ9.e30.sig done'])
+    expect(bearer).toBe('Authorization: Bearer [redacted] done')
+    expect(bearer).not.toMatch(/eyJhbG|ciOiJIUzI1NiJ9|e30\.sig/)
   })
 
   it('an error yields a failure part with its redacted message, or its code', () => {

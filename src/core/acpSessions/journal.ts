@@ -2,7 +2,8 @@
 // over `<dir>/events.1.jsonl`, so a session keeps at most two segments of JOURNAL_SEGMENT_MAX_BYTES (Review Focus 1).
 // Crash-safe in the sense a line journal can be: every line is appended whole or not at all as far as a reader is
 // concerned, since a torn line (a crash or a failed write mid-line) is skipped on read and never joined to the next one.
-// A write that fails never reaches the caller: it is logged once and the journal says it is incomplete (Review Focus 4).
+// A write that fails never reaches the caller: the first failure of each cause is logged and the journal says it is
+// incomplete (Review Focus 4). A journal folder deleted under the Host is made again for the line that found it gone.
 import { promises as nodeFs } from 'node:fs'
 import path from 'node:path'
 import { redactAgentText, TURN_TEXT_MAX } from '../acp/shared'
@@ -16,7 +17,7 @@ export type JournalFs = Pick<typeof import('node:fs').promises, 'appendFile' | '
 export interface SessionJournal {
   /** `d`'s written envelope: the line it went out in. null while a delta is held for merging, and for a delta whose text
    *  is still held after the lines this call wrote. A held delta's line is written later (by the timer, the next other
-   *  kind, flush or close), and `version()` changes then. */
+   *  kind, flush or close), and `version()` changes then. Every line, those included, reaches the `onWrite` option. */
   append(d: EnvelopeDraft): ProviderEventEnvelope | null
   /** Writes what is held under the old generation first; the sequence restarts at 1. */
   setGeneration(g: number): void
@@ -36,6 +37,8 @@ const OLDER = 'events.1.jsonl'
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 const isMissing = (err: unknown): boolean => isObj(err) && err.code === 'ENOENT'
+/** A failure's cause for the once-per-cause log: the system error code (ENOSPC, EACCES, ...) when there is one. */
+const causeOf = (err: unknown): string => (isObj(err) && typeof err.code === 'string' ? err.code : 'error')
 
 const isEnvelope = (v: unknown): v is ProviderEventEnvelope =>
   isObj(v) && typeof v.eventId === 'string' && typeof v.kind === 'string' && Number.isInteger(v.generation) && Number.isInteger(v.sequence)
@@ -68,6 +71,16 @@ async function readText(fs: Pick<JournalFs, 'readFile'>, file: string): Promise<
     if (isMissing(err)) return null
     throw err
   }
+}
+
+/** How much of a message's last written text the next line of the same message is redacted with. */
+const REDACT_OVERLAP_CHARS = 256
+
+/** The last `n` characters of `s`, never starting inside a surrogate pair. */
+function lastChars(s: string, n: number): string {
+  if (s.length <= n) return s
+  const c = s.charCodeAt(s.length - n)
+  return s.slice(c >= 0xdc00 && c <= 0xdfff ? s.length - n + 1 : s.length - n)
 }
 
 /** Where to cut a text of at least `n` characters into a first piece of at most `n`, never inside a surrogate pair. */
@@ -106,7 +119,13 @@ interface Held {
 
 export async function openSessionJournal(
   dir: string,
-  o: { sessionId: string; providerId: string; runtimeId: string; generation: number; now?(): Date; log(m: string): void; fs?: JournalFs }
+  o: {
+    sessionId: string; providerId: string; runtimeId: string; generation: number; now?(): Date; log(m: string): void; fs?: JournalFs
+    /** Each line once it is on the disk (its append succeeded), in sequence order: held deltas the timer, the next kind,
+     *  flush or close wrote, and the notices that replaced an event, included. Not called for a line whose write failed.
+     *  A listener that throws stops nothing. */
+    onWrite?(e: ProviderEventEnvelope): void
+  }
 ): Promise<SessionJournal> {
   const fs = o.fs ?? nodeFs
   const now = o.now ?? ((): Date => new Date())
@@ -114,11 +133,11 @@ export async function openSessionJournal(
   const olderPath = path.join(dir, OLDER)
 
   let incomplete = false
-  let logged = false
-  const fail = (what: string, err?: unknown): void => {
+  const logged = new Set<string>()
+  const fail = (cause: string, what: string, err?: unknown): void => {
     incomplete = true
-    if (logged) return
-    logged = true
+    if (logged.has(cause)) return
+    logged.add(cause)
     try {
       o.log(`acp journal ${o.sessionId}: ${what}${err === undefined ? '' : ` (${errText(err)})`}; this session's record may be incomplete`)
     } catch {
@@ -144,7 +163,7 @@ export async function openSessionJournal(
     for (const e of all) if (e.generation === o.generation && e.sequence > sequence) sequence = e.sequence
   } catch (err) {
     size = null
-    fail('opening the journal', err)
+    fail(causeOf(err), 'opening the journal', err)
   }
 
   let generation = o.generation
@@ -153,32 +172,52 @@ export async function openSessionJournal(
   let chain: Promise<void> = Promise.resolve()
   let closed = false
 
-  async function put(line: string): Promise<void> {
-    try {
-      if (size === null) {
-        try {
-          size = (await fs.stat(currentPath)).size
-          needsNewline = size > 0
-        } catch (err) {
-          if (!isMissing(err)) throw err
-          size = 0
-          needsNewline = false
-        }
-      }
-      let text = needsNewline ? `\n${line}` : line
-      let bytes = Buffer.byteLength(text)
-      if (size > 0 && size + bytes > JOURNAL_SEGMENT_MAX_BYTES) {
-        await fs.rename(currentPath, olderPath)
+  /** Appends `line` to events.jsonl, after rotating it when the line would take it past a segment. */
+  async function place(line: string): Promise<void> {
+    if (size === null) {
+      try {
+        size = (await fs.stat(currentPath)).size
+        needsNewline = size > 0
+      } catch (err) {
+        if (!isMissing(err)) throw err
         size = 0
-        text = line
-        bytes = Buffer.byteLength(line)
+        needsNewline = false
       }
-      await fs.appendFile(currentPath, text)
-      size += bytes
-      needsNewline = false
+    }
+    let text = needsNewline ? `\n${line}` : line
+    let bytes = Buffer.byteLength(text)
+    if (size > 0 && size + bytes > JOURNAL_SEGMENT_MAX_BYTES) {
+      await fs.rename(currentPath, olderPath)
+      size = 0
+      text = line
+      bytes = Buffer.byteLength(line)
+    }
+    await fs.appendFile(currentPath, text)
+    size += bytes
+    needsNewline = false
+  }
+
+  async function put(line: string, e: ProviderEventEnvelope): Promise<void> {
+    try {
+      try {
+        await place(line)
+      } catch (err) {
+        if (!isMissing(err)) throw err
+        // The journal folder (or its file) was deleted under the Host: made again, and the line tried once more
+        await fs.mkdir(dir, { recursive: true })
+        size = 0
+        needsNewline = false
+        await place(line)
+      }
     } catch (err) {
       size = null
-      fail('writing an event', err)
+      fail(causeOf(err), 'writing an event', err)
+      return
+    }
+    try {
+      o.onWrite?.(e)
+    } catch {
+      // A listener that throws is no reason to stop journaling
     }
   }
 
@@ -199,19 +238,39 @@ export async function openSessionJournal(
       line = null
     }
     if (line === null || Buffer.byteLength(line) > JOURNAL_SEGMENT_MAX_BYTES) {
-      fail(`a ${kind} event ${line === null ? 'could not be serialized' : 'is larger than a journal segment'} and was not recorded`)
+      fail(line === null ? 'unserializable' : 'oversize', `a ${kind} event ${line === null ? 'could not be serialized' : 'is larger than a journal segment'} and was not recorded`)
       e = { ...head, kind: 'notice', payload: { cause: 'unrecorded-event', kind }, ...tail }
       line = `${JSON.stringify(e)}\n`
     }
     const ready = line
-    chain = chain.then(() => put(ready))
+    const written = e
+    chain = chain.then(() => put(ready, written))
     return e
   }
 
+  // The last REDACT_OVERLAP_CHARS of the text this journal wrote for the message it wrote last
+  let lastText: { key: string; tail: string } | null = null
+  const keyOf = (h: Held): string => JSON.stringify([h.messageId ?? null, h.role, h.turnId ?? null, h.replayed])
+
   /** A held message's text as one line. Redacted again as a whole: a secret split across the chunks it was merged from
-   *  is caught here, where each chunk alone passed the normalizer. */
-  const writeDelta = (h: Held, text: string): ProviderEventEnvelope => {
-    const payload: MessageDelta = { ...(h.messageId !== undefined ? { messageId: h.messageId } : {}), role: h.role, text: redactAgentText(text, TURN_TEXT_MAX) }
+   *  is caught here, where each chunk alone passed the normalizer. A secret split across two lines of the same message
+   *  (a 100 ms window or a DELTA_MERGE_MAX_CHARS piece between them) is caught by redacting this piece behind the last
+   *  line's tail and writing only what follows that tail's own redaction; when the two do not line up, the piece is
+   *  redacted alone. Known gap (controller ruling): a quoted value (`password: 'hun` | `ter2'`) split across two lines
+   *  stays on the disk in two halves, since the first half carries no closing quote for any rule to match and went out
+   *  as it was; conversationOf, which redacts the joined message, still hides it. */
+  const writeDelta = (h: Held, piece: string): ProviderEventEnvelope => {
+    const key = keyOf(h)
+    const prior = lastText !== null && lastText.key === key ? lastText.tail : ''
+    let text: string | null = null
+    if (prior !== '') {
+      const before = redactAgentText(prior, TURN_TEXT_MAX)
+      const joined = redactAgentText(prior + piece, TURN_TEXT_MAX)
+      if (joined.startsWith(before)) text = joined.slice(before.length)
+    }
+    if (text === null) text = redactAgentText(piece, TURN_TEXT_MAX)
+    lastText = { key, tail: lastChars(prior + text, REDACT_OVERLAP_CHARS) }
+    const payload: MessageDelta = { ...(h.messageId !== undefined ? { messageId: h.messageId } : {}), role: h.role, text }
     return write('message.delta', payload, h.turnId, h.replayed, h.occurredAt)
   }
 
@@ -265,7 +324,7 @@ export async function openSessionJournal(
         release()
         return write(d.kind, d.payload, d.turnId, d.replayed === true, occurredAt)
       } catch (err) {
-        fail(`journaling a ${String(d?.kind)} event`, err)
+        fail(causeOf(err), `journaling a ${String(d?.kind)} event`, err)
         return null
       }
     },
@@ -273,6 +332,7 @@ export async function openSessionJournal(
       release()
       generation = g
       sequence = 0
+      lastText = null
     },
     version: () => `${generation}:${sequence}`,
     async flush() {

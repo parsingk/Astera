@@ -34,6 +34,19 @@ describe('redactAgentText keys', () => {
     expect(redactAgentText('secretary: Bob, password_hint: blue', 500)).toBe('secretary: Bob, password_hint: blue')
   })
 
+  it('a token run glued to a marker is taken in, so a chunk redacted alone leaves no tail once merged', () => {
+    // `Bearer eyJhbG` was one chunk (redacted alone), `ciOiJIUzI1NiJ9.e30.sig` the next
+    expect(redactAgentText('Authorization: Bearer [redacted]ciOiJIUzI1NiJ9.e30.sig', 500)).toBe('Authorization: Bearer [redacted]')
+    expect(redactAgentText('Bearer [redacted]ciOi+/_~-== then text', 500)).toBe('Bearer [redacted] then text')
+    expect(redactAgentText('password=[redacted]ter2 ok', 500)).toBe('password=[redacted] ok')
+    expect(redactAgentText('{"apiKey":"[redacted]def", "x": 1}', 500)).toBe('{"apiKey":"[redacted]", "x": 1}')
+    // A marker followed by a space or punctuation outside a token keeps what follows
+    expect(redactAgentText('see [redacted] here, and [redacted]: done', 500)).toBe('see [redacted] here, and [redacted]: done')
+    // Twice is the same as once
+    const once = redactAgentText('Authorization: Bearer abc.def and password=x', 500)
+    expect(redactAgentText(once, 500)).toBe(once)
+  })
+
   it('takes an 8 MiB text without overflowing the regular expression stack', () => {
     const n = 8 * 1024 * 1024
     expect(redactAgentText(`{"apiKey":"${'a'.repeat(n)}"}`, 100)).toBe('{"apiKey":"[redacted]"}')

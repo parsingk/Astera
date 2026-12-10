@@ -128,6 +128,11 @@ function redactJsonValues(s: string): string {
   return from === 0 ? s : out + s.slice(from)
 }
 
+/** A redaction marker with a token run glued to it: what a merge of message chunks leaves when the chunk with the start of
+ *  a credential was redacted alone (`Bearer [redacted]`) and the next brought the rest (`ciOiJIUz…`), which no rule above
+ *  matches any more since `[` is outside their character classes. The run is taken into the marker. */
+const GLUED_TOKEN = /\[redacted\][A-Za-z0-9\-._~+/]+=*/g
+
 /** What replaces a text whose redaction failed: never the text itself. */
 const UNCHECKED = '[redacted: the text could not be checked for secrets]'
 
@@ -141,6 +146,7 @@ export function redactAgentText(s: string, max: number): string {
     out = redactSecrets(s)
     for (const [re, to] of AGENT_RULES) out = out.replace(re, to)
     out = redactJsonValues(out)
+    out = out.replace(GLUED_TOKEN, '[redacted]')
   } catch {
     out = UNCHECKED
   }
