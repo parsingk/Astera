@@ -21,7 +21,9 @@
 //
 // **`state` comes from the hook event files** the capture script appends under the profile
 // (core/hooks/sessionState.ts says what each event means). Read only: the agent CLI writes them and
-// the app drains them; the Host opens each for reading and never writes, moves or deletes one.
+// the app drains them; the Host opens each for reading and never writes, moves or deletes one. An agent
+// terminal session's state and turn are its manager's (agy's OSC 7501 records, OpenCode's status plugin):
+// its rows carry the state, and `sessionTurn` asks it.
 //
 // **A chat session is read from the file its agent CLI writes and typed into in the app's own bytes**
 // (CLI phase D4). The file is the conversation view's source (core/sessions/chatRead.ts), found the way
@@ -196,8 +198,9 @@ export function registrySessions(a: {
   accounts(): Promise<Account[]>
   /** The JSON-RPC id of a Codex turn the Host writes. Test injection; the wiring leaves it out. */
   mintId?: () => string
-  /** The Host's agent terminal sessions (S5b): their rows are listed after the registries', and found by id. */
-  agentTerminals?: Pick<AgentTerminalsPort, 'list'>
+  /** The Host's agent terminal sessions (S5b): their rows are listed after the registries', and found by id; their turn
+   *  is the manager's. */
+  agentTerminals?: Pick<AgentTerminalsPort, 'list' | 'turnOf'>
 }): HostSessions & Required<Pick<HostSessions, 'sessionTurn'>> {
   const mintId = a.mintId ?? (() => `astera-host-${randomUUID()}`)
   /** The pty behind an agent session's id — only an agent session's, so a shell tab's id is nobody. */
@@ -293,7 +296,8 @@ export function registrySessions(a: {
     sessionTurn: async (id, since) => {
       const all = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
       const e = all.find((x) => x.alive) ?? all[0]
-      if (!e) return null
+      // Not a hook session: an agent terminal's, read from its manager by the same rule for `since`, or nobody's
+      if (!e) return a.agentTerminals?.turnOf(id, since) ?? null
       if (!e.alive) return { alive: false, state: 'unknown', prompt: null }
       const last = await latestEvent(hookEventsFileIn(a.hookEventsDir, id))
       let state = sessionStateOf({ lastLine: last?.line ?? null, eventAt: last?.at ?? null, lastInputAt: a.ptys.lastWrite(e.id) })

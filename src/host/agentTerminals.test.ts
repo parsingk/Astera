@@ -16,8 +16,11 @@ import { readAgentTerminalRegistry } from '../core/agentTerminals/registry'
 import { captureCommand } from '../core/sessions/statusline'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import type { PtyMeta, PtyOpenOptions } from '../core/host/protocol'
+import type { AgentTerminalSignal } from '../core/orchestration/command'
 import { PtyRegistry } from './registry'
 import { createAgentTerminals, type AgentTerminalDeps } from './agentTerminals'
+import { registrySessions } from './sessions'
+import { createSessionFacts } from './sessionFacts'
 
 const FAKE_TUI = fileURLToPath(new URL('../core/agentTerminals/__fixtures__/fakeTui.mjs', import.meta.url))
 const AT = new Date('2026-12-10T09:00:00.000Z')
@@ -28,10 +31,17 @@ const COPILOT: ExternalReviewer = { id: 'ext_0000c0b1', name: 'Copilot CLI', com
 
 const roots: string[] = []
 const pids: number[] = []
+/** Every fake registry a test made: its ptys are ended after the test, so no session's status watch outlives it. */
+const fakes: Array<{ opened: Array<{ id: string }>; exit(id: string): void }> = []
 afterEach(async () => {
+  for (const f of fakes.splice(0)) for (const o of f.opened) f.exit(o.id)
+  // The last read an ended session makes of its status file
+  await sleep(50)
   await waitPidsGone(pids.splice(0))
   for (const r of roots.splice(0)) await removeFixture(r)
 })
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** A temp root with a profile and a work folder; `name` may hold a space and Hangul. */
 function folders(profileName = 'profile', workName = 'work') {
@@ -46,14 +56,18 @@ function folders(profileName = 'profile', workName = 'work') {
 
 type Opened = { id: string; file: string; args: string[] | string; opts: PtyOpenOptions; meta?: PtyMeta }
 
-/** The registry members the manager uses, recording each open; `refuse` makes every open fail as a spawn that threw. */
+/** The registry members the manager uses, recording each open and note; `refuse` makes every open fail as a spawn that
+ *  threw. `data` is a pty's output, `exit` its end. */
 function fakePtys(o: { refuse?: string } = {}) {
   const opened: Opened[] = []
   const killed: string[] = []
+  const notes: Array<[string, Record<string, unknown>]> = []
   const exitCbs = new Set<(id: string, code: number) => void>()
-  return {
+  const dataCbs = new Set<(id: string, data: string) => void>()
+  const f = {
     opened,
     killed,
+    notes,
     open: (a: Opened) => {
       opened.push(a)
       return o.refuse !== undefined ? { ok: false as const, error: o.refuse } : { ok: true as const, pid: 4321 }
@@ -62,11 +76,46 @@ function fakePtys(o: { refuse?: string } = {}) {
       exitCbs.add(cb)
       return () => exitCbs.delete(cb)
     },
+    onData: (cb: (id: string, data: string) => void) => {
+      dataCbs.add(cb)
+      return () => dataCbs.delete(cb)
+    },
+    note: (id: string, patch: Record<string, unknown>) => {
+      notes.push([id, patch])
+    },
     kill: (id: string) => {
       killed.push(id)
     },
     exit: (id: string, code = 0) => {
       for (const cb of exitCbs) cb(id, code)
+    },
+    data: (id: string, chunk: string) => {
+      for (const cb of dataCbs) cb(id, chunk)
+    },
+    /** How many listeners the manager holds on the registry. */
+    listeners: () => exitCbs.size + dataCbs.size
+  }
+  fakes.push(f)
+  return f
+}
+
+/** An OSC 7501 record as agy prints it with AGY_CLI_OSC7501=on. */
+const osc = (body: string): string => `\x1b]7501;${body}\x07`
+const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64')
+
+/** Written as agy's capture and OpenCode's plugin write it: a temp file, then a rename over the old one. Retried as a
+ *  writer must on Windows (core/renameRetry.ts): while the Host reads the file, a rename over it is refused. The wait
+ *  between tries yields, since the reader here is this same process and must get to closing the file. */
+async function writeStatus(file: string, v: unknown): Promise<void> {
+  const tmp = `${file}.test.tmp`
+  fs.writeFileSync(tmp, typeof v === 'string' ? v : JSON.stringify(v))
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.renameSync(tmp, file)
+      return
+    } catch (e) {
+      if (attempt >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(String((e as { code?: unknown }).code))) throw e
+      await sleep(10)
     }
   }
 }
@@ -96,11 +145,15 @@ function managerOf(profileDir: string, agents: ExternalReviewer[], over: Partial
       return { ok: true, file: r.command, args: r.args }
     },
     now: () => AT,
+    // Read often, so a test waits a moment rather than the Host's second
+    statusPollMs: 25,
     log: () => {},
     ...over
   }
   return { m: createAgentTerminals(deps), ptys: (over.ptys as ReturnType<typeof fakePtys> | undefined) ?? ptys, asked, versions }
 }
+
+const statusFileOf = (profileDir: string, id: string): string => path.join(terminalsDir(profileDir), id, 'status.json')
 
 const errorOf = async (p: Promise<unknown>): Promise<Error & { code?: string; agent?: string }> => {
   const e = await p.then(
@@ -384,6 +437,293 @@ describe('agent terminals: refusals', () => {
   })
 })
 
+// S5b Task 5: where a session stands. agy's state is its OSC 7501 records in the pty's output; OpenCode's is the status
+// file its plugin writes. agy's status file gives its conversation, model and usage, and its state only until a record
+// arrives. A person is told of a turn into waiting (the manager's `notify`), never of the first state after the start.
+describe('agent terminals: state', () => {
+  it('agy: working, blocked permission and done from the pty give working, waiting permission and waiting', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ptyId = ptys.opened[0].id
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    ptys.data(ptyId, `\x1b[2Jhello ${osc('state=working')} more`)
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'working', prompt: null })
+    expect(m.list()[0]).toMatchObject({ id: row.id, state: 'working' })
+    // A record cut across two chunks
+    const blocked = osc('state=blocked:kind=permission')
+    ptys.data(ptyId, blocked.slice(0, 9))
+    expect(m.turnOf(row.id)?.state).toBe('working')
+    ptys.data(ptyId, blocked.slice(9))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    // A child's record says nothing about the session
+    ptys.data(ptyId, osc('state=working:id=sub1'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    ptys.data(ptyId, osc('state=done'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null })
+    expect(m.list()[0]).toMatchObject({ state: 'waiting' })
+    // Another pty's output is not this session's
+    ptys.data('another-pty', osc('state=working'))
+    expect(m.turnOf(row.id)?.state).toBe('waiting')
+    // clear: the program no longer says
+    ptys.data(ptyId, osc('state=clear'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    expect(m.turnOf('agt_000000000000')).toBeNull()
+  })
+
+  it('the first state after start never notifies; working to waiting notifies once', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const told: Array<[string, AgentTerminalSignal]> = []
+    const off = m.subscribe((id, s) => told.push([id, s]))
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ptyId = ptys.opened[0].id
+    ptys.data(ptyId, osc(`state=working:title=${b64('빌드 고치기')}`))
+    // The same state again is no news at all
+    ptys.data(ptyId, osc('state=working'))
+    ptys.data(ptyId, osc('state=idle'))
+    ptys.data(ptyId, osc('state=done'))
+    ptys.data(ptyId, osc('state=working'))
+    ptys.data(ptyId, osc('state=blocked:kind=permission'))
+    ptys.data(ptyId, osc('state=blocked:kind=permission'))
+    // A question after a permission is another prompt
+    ptys.data(ptyId, osc('state=blocked:kind=question'))
+    ptys.data(ptyId, osc('state=idle'))
+    expect(told).toEqual([
+      [row.id, { state: 'working', prompt: null, title: '빌드 고치기', notify: false }],
+      [row.id, { state: 'waiting', prompt: null, notify: true }],
+      [row.id, { state: 'working', prompt: null, notify: false }],
+      [row.id, { state: 'waiting', prompt: 'permission', notify: true }],
+      [row.id, { state: 'waiting', prompt: 'question', notify: true }],
+      [row.id, { state: 'waiting', prompt: null, notify: false }]
+    ])
+    // A subscriber that throws does not stop the others or the session
+    m.subscribe(() => {
+      throw new Error('a bad subscriber')
+    })
+    ptys.data(ptyId, osc('state=working'))
+    expect(told[told.length - 1]).toEqual([row.id, { state: 'working', prompt: null, notify: false }])
+    off()
+    ptys.data(ptyId, osc('state=idle'))
+    expect(told).toHaveLength(7)
+    expect(m.turnOf(row.id)?.state).toBe('waiting')
+  })
+
+  it('a state reported before a send reads unknown to the wait that began after it', async () => {
+    const { profileDir, cwd } = folders()
+    let clock = 1_000_000
+    const { m, ptys } = managerOf(profileDir, [AGY], { now: () => new Date(clock) })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ptyId = ptys.opened[0].id
+    ptys.data(ptyId, osc('state=idle'))
+    clock = 1_000_500
+    // The send began at 1_000_200: the idle is the turn before's
+    expect(m.turnOf(row.id, 1_000_200)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null })
+    ptys.data(ptyId, osc('state=working'))
+    expect(m.turnOf(row.id, 1_000_200)).toEqual({ alive: true, state: 'working', prompt: null })
+    clock = 1_000_900
+    ptys.data(ptyId, osc('state=idle'))
+    expect(m.turnOf(row.id, 1_000_200)).toEqual({ alive: true, state: 'waiting', prompt: null })
+  })
+
+  it('opencode: status.json busy then permission gives working then waiting permission', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE])
+    const told: AgentTerminalSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const file = statusFileOf(profileDir, row.id)
+    await writeStatus(file, { at: 1, state: 'working', prompt: null, sessionId: 'ses_one' })
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    await writeStatus(file, { at: 2, state: 'waiting', prompt: 'permission', sessionId: 'ses_one' })
+    await until(() => m.turnOf(row.id)?.state === 'waiting')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    expect(m.list()[0]).toMatchObject({ state: 'waiting' })
+    expect(told).toEqual([
+      { state: 'working', prompt: null, notify: false },
+      { state: 'waiting', prompt: 'permission', notify: true }
+    ])
+    // A half-written file, and one that is not the plugin's, keep the last good state
+    fs.writeFileSync(file, '{"at": 3, "state": "work')
+    await sleep(150)
+    await writeStatus(file, '[1, 2, 3]')
+    await sleep(150)
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    // OSC 7501 in an OpenCode pty is not its source
+    ptys.data(ptys.opened[0].id, osc('state=working'))
+    expect(m.turnOf(row.id)?.state).toBe('waiting')
+    // OpenCode reports no usage
+    expect(m.usageOf(row.id)).toBeNull()
+  })
+
+  it("agy: the status file gives the state only until an OSC 7501 record arrives, and the model and usage always", async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const file = statusFileOf(profileDir, row.id)
+    await writeStatus(file, { agent_state: 'working' })
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    ptys.data(ptys.opened[0].id, osc('state=idle'))
+    expect(m.turnOf(row.id)?.state).toBe('waiting')
+    await writeStatus(file, { agent_state: 'working', model: { display_name: 'Gemini 3 Pro' } })
+    await until(() => m.modelOf(row.id) === 'Gemini 3 Pro')
+    expect(m.turnOf(row.id)?.state).toBe('waiting')
+    expect(m.usageOf(row.id)).toBeNull()
+  })
+
+  it('a status file change the folder watch reports is read at once', async () => {
+    const { profileDir, cwd } = folders()
+    const watches: Array<{ dir: string; cb: (event: string, name: string | null) => void; closed: boolean }> = []
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], {
+      // Only the watch reads it: the poll is far off
+      statusPollMs: 60_000,
+      watch: (dir, cb) => {
+        const w = { dir, cb, closed: false }
+        watches.push(w)
+        return { close: () => void (w.closed = true), on: () => undefined }
+      }
+    })
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(watches.map((w) => w.dir)).toEqual([path.join(terminalsDir(profileDir), row.id)])
+    // The first read at the start found no file yet
+    await sleep(50)
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, state: 'working', prompt: null, sessionId: null })
+    watches[0].cb('rename', 'status.json')
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    // Its end closes the watch
+    ptys.exit(ptys.opened[0].id)
+    expect(watches[0].closed).toBe(true)
+  })
+
+  it('two sessions in one cwd keep their own states', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE])
+    const agyA = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const agyB = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ocA = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const ocB = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    ptys.data(ptys.opened[0].id, osc('state=working'))
+    ptys.data(ptys.opened[1].id, osc('state=blocked:kind=question'))
+    await writeStatus(statusFileOf(profileDir, ocA.id), { at: 1, state: 'waiting', prompt: 'permission', sessionId: 'ses_a' })
+    await writeStatus(statusFileOf(profileDir, ocB.id), { at: 1, state: 'working', prompt: null, sessionId: 'ses_b' })
+    await until(() => m.turnOf(ocA.id)?.state === 'waiting' && m.turnOf(ocB.id)?.state === 'working')
+    expect(m.turnOf(agyA.id)).toEqual({ alive: true, state: 'working', prompt: null })
+    expect(m.turnOf(agyB.id)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    expect(m.turnOf(ocA.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    expect(m.turnOf(ocB.id)).toEqual({ alive: true, state: 'working', prompt: null })
+  })
+
+  it('the conversation id reaches the registry and the pty note', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE])
+    const agy = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const [agyPty, ocPty] = ptys.opened.map((o) => o.id)
+    const conversations = async (): Promise<Record<string, string | undefined>> =>
+      Object.fromEntries((await readAgentTerminalRegistry(profileDir)).map((r) => [r.id, r.conversationId]))
+    await writeStatus(statusFileOf(profileDir, agy.id), { agent_state: 'idle', conversation_id: 'conv-1' })
+    await writeStatus(statusFileOf(profileDir, oc.id), { at: 1, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await untilAsync(async () => {
+      const c = await conversations()
+      return c[agy.id] === 'conv-1' && c[oc.id] === 'ses_1'
+    })
+    // The same id again is not written again; a new one is
+    await writeStatus(statusFileOf(profileDir, agy.id), { agent_state: 'working', conversation_id: 'conv-1', model: { id: 'gemini-3-pro' } })
+    await until(() => m.modelOf(agy.id) === 'gemini-3-pro')
+    await writeStatus(statusFileOf(profileDir, agy.id), { agent_state: 'idle', conversation_id: 'conv-2' })
+    await untilAsync(async () => (await conversations())[agy.id] === 'conv-2')
+    expect(ptys.notes.filter(([id]) => id === agyPty)).toEqual([
+      [agyPty, { conversationId: 'conv-1' }],
+      [agyPty, { conversationId: 'conv-2' }]
+    ])
+    expect(ptys.notes.filter(([id]) => id === ocPty)).toEqual([[ocPty, { conversationId: 'ses_1' }]])
+    // The record keeps everything else it had
+    expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === agy.id)).toMatchObject({ agentId: AGY.id, preset: 'antigravity', cwd, status: 'osc7501' })
+  })
+
+  it("agy usage reaches sessions facts; an opencode row's usage is null", async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY, OPENCODE])
+    const agy = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, agy.id), {
+      agent_state: 'idle',
+      model: { id: 'gemini-3-pro', display_name: 'Gemini 3 Pro' },
+      context_window: { used_percentage: 41.6, total_input_tokens: 83_200, context_window_size: 200_000 },
+      quota: { gemini_weekly: { remaining_fraction: 0.75, reset_time: '2026-12-14T00:00:00Z' } }
+    })
+    await writeStatus(statusFileOf(profileDir, oc.id), { at: 1, state: 'waiting', prompt: 'question', sessionId: 'ses_1' })
+    await until(() => m.usageOf(agy.id) !== null && m.turnOf(oc.id)?.state === 'waiting')
+    // The Host's own reads: the rows and turns through the sessions it lists, the usage from the manager
+    const sessions = registrySessions({
+      ptys: { list: () => [] } as never,
+      procs: { list: () => [] } as never,
+      hookEventsDir: path.join(profileDir, 'hook-events'),
+      accounts: async () => [],
+      agentTerminals: m
+    })
+    const facts = createSessionFacts({
+      sessionById: (id) => sessions.sessionById!(id),
+      sessionTurn: (id) => sessions.sessionTurn(id),
+      statusLinePayload: async () => null,
+      rolloutOf: () => null,
+      lastWrite: () => null,
+      chats: null,
+      agentTerminals: m
+    })
+    expect(await facts.factsOf(agy.id)).toEqual({
+      id: agy.id,
+      alive: true,
+      status: 'waiting',
+      prompt: null,
+      usage: { context: { usedPercent: 42, usedTokens: 83_200, windowSize: 200_000 }, session: null, weekly: { usedPercent: 25, resetsAt: '2026-12-14T00:00:00Z' } },
+      model: 'Gemini 3 Pro',
+      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'none' }
+    })
+    expect(await facts.factsOf(oc.id)).toEqual({
+      id: oc.id,
+      alive: true,
+      status: 'waiting',
+      prompt: 'question',
+      usage: null,
+      model: null,
+      sources: { status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'none' }
+    })
+  })
+
+  it('pty exit makes the state unknown and alive false', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ptyId = ptys.opened[0].id
+    const file = statusFileOf(profileDir, row.id)
+    ptys.data(ptyId, osc('state=working'))
+    await writeStatus(file, { agent_state: 'working', conversation_id: 'conv-1' })
+    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir))[0]?.conversationId === 'conv-1')
+    const told: AgentTerminalSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    // Its last words before it ended: the file is read once more at the end, for the conversation a resume needs
+    await writeStatus(file, { agent_state: 'idle', conversation_id: 'conv-2' })
+    ptys.exit(ptyId)
+    expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
+    expect(m.list()[0]).toMatchObject({ id: row.id, alive: false, state: 'unknown' })
+    expect(told).toEqual([{ state: 'unknown', prompt: null, notify: false }])
+    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir))[0]?.conversationId === 'conv-2')
+    expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
+    // Nothing after its end moves it, and its status file is no longer read
+    ptys.data(ptyId, osc('state=working'))
+    await sleep(100)
+    await writeStatus(file, { agent_state: 'working', conversation_id: 'conv-3' })
+    await sleep(200)
+    expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
+    expect(told).toEqual([{ state: 'unknown', prompt: null, notify: false }])
+    expect((await readAgentTerminalRegistry(profileDir))[0]?.conversationId).toBe('conv-2')
+    // One data and one exit listener for the whole manager, whatever its sessions
+    expect(ptys.listeners()).toBe(2)
+  })
+})
+
 describe('agent terminals: a real pty', () => {
   it('a session whose cwd and profile hold a space and Hangul starts', async () => {
     const { profileDir, cwd } = folders(path.join('홍 길동', 'astera profile'), '작업 폴더 one')
@@ -418,12 +758,28 @@ describe('agent terminals: a real pty', () => {
     expect(seen.argv).toEqual(['--settings', path.join(terminalsDir(profileDir), row.id, 'agy-settings.json')])
     expect(fs.realpathSync.native(seen.cwd)).toBe(fs.realpathSync.native(cwd))
     expect(m.list()[0]).toMatchObject({ id: row.id, alive: true, ptyId })
+    // Its OSC 7501 record comes through the pty (ConPTY included) to the session's state
+    registry.write(ptyId, 'osc state=blocked:kind=permission\r')
+    await until(() => m.turnOf(row.id)?.state === 'waiting')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    // Its conversation reaches the real pty's note
+    registry.write(ptyId, 'status {"conversation_id":"conv-1"}\r')
+    await until(() => registry.metaOf(ptyId)?.restore?.conversationId === 'conv-1')
     // It ends itself, as an agent the person quits
     registry.write(ptyId, 'exit 0\r')
     await exited
-    expect(m.list()[0]).toMatchObject({ id: row.id, alive: false })
+    expect(m.list()[0]).toMatchObject({ id: row.id, alive: false, state: 'unknown' })
   })
 })
+
+/** `until` for a check that reads asynchronously. */
+async function untilAsync(check: () => Promise<boolean>, ms = 20_000): Promise<void> {
+  const t0 = Date.now()
+  while (!(await check())) {
+    if (Date.now() - t0 > ms) throw new Error('timed out')
+    await sleep(25)
+  }
+}
 
 /** Resolves with the first value `check` gives that is not undefined or false; 20 s, for a real process on a loaded machine. */
 function until<T>(check: () => T | undefined | false, ms = 20_000): Promise<T> {

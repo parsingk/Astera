@@ -6,7 +6,8 @@
 //   folder it runs in, so a test can see a path with a space or Hangul arrived as one argument;
 // - `exit <code>` ends it with that code, as an agent the person quits (a test then needs no pty kill);
 // - anything else is echoed back.
-// Each write to the status file goes through a temp file and a rename, as the real writers do.
+// Each write to the status file goes through a temp file and a rename, as the real writers do. The rename is retried
+// while the Host holds the file open to read it, which Windows refuses a rename over.
 import { renameSync, writeFileSync } from 'node:fs'
 
 const writeStatus = (text) => {
@@ -14,7 +15,15 @@ const writeStatus = (text) => {
   if (!out) return
   const tmp = `${out}.${process.pid}.tmp`
   writeFileSync(tmp, text)
-  renameSync(tmp, out)
+  for (let attempt = 1; ; attempt++) {
+    try {
+      renameSync(tmp, out)
+      return
+    } catch (e) {
+      if (attempt >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(e && e.code)) throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+    }
+  }
 }
 
 const handle = (line) => {

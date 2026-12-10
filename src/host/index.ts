@@ -875,6 +875,8 @@ async function main(): Promise<void> {
     chats: rollingWiring?.chats ?? null,
     rolling: rollingWiring?.rolling ?? null,
     acp,
+    // The agent terminal sessions' turns into waiting, as their manager judges them (S5b Task 5)
+    agentTerminals,
     log: (m) => log.write(`session events: ${m}`)
   })
   const projectRoots = createHostProjectRoots({ profileDir, repoPaths: () => worktrees.repoPaths() })
@@ -1336,7 +1338,9 @@ async function main(): Promise<void> {
       accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
       chats: rollingWiring?.chats ?? null,
       // An ACP agent session's facts, conversation, cancel, option, stop and card (S5 Task 9)
-      acp
+      acp,
+      // An agent terminal session's usage and model (S5b Task 5); its status comes through `sessions`
+      agentTerminals
     })),
     // Whether a caller's session runs in the sandbox, from its pty's or chat proc's note: what it starts then starts in
     // the sandbox too (final fix pass, C3)

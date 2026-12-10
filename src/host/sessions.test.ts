@@ -248,11 +248,34 @@ describe('registrySessions — agent terminals', () => {
     const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
     ptys.open({ id: 'pty-s', file: 'claude', args: [], opts, meta: { kind: 'session', id: 'ses-s', restore: { cwd: 'D:/repo' } } })
     ptys.open({ id: 'pty-agt', file: 'agy', args: [], opts, meta: { kind: 'agent', id: 'agt_0123456789ab', restore: { agentId: 'ext_0000a9a9', cwd: 'D:/repo', title: null } } })
-    const sessions = registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [], agentTerminals: { list: () => [agentRow] } })
+    const sessions = registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [], agentTerminals: { list: () => [agentRow], turnOf: () => null } })
     expect((await sessions.listSessions()).map((r) => r.id)).toEqual(['ses-s', 'agt_0123456789ab'])
     expect((await sessions.listSessions())[1]).toEqual(agentRow)
     expect(await sessions.sessionById!('agt_0123456789ab')).toEqual(agentRow)
     expect(await sessions.sessionById!('agt_ba9876543210')).toBeNull()
+  })
+
+  // S5b Task 5: an agent terminal's turn is its manager's, from OSC 7501 or the status plugin; never a hook file
+  it("sessionTurn reads an agent terminal's turn from its manager, with the send's start", async () => {
+    const ptys = new PtyRegistry({ spawn: fakePty, log: () => {} })
+    const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
+    ptys.open({ id: 'pty-s', file: 'claude', args: [], opts, meta: { kind: 'session', id: 'ses-s', restore: { cwd: 'D:/repo' } } })
+    const asked: Array<[string, number | undefined]> = []
+    const turnOf = (id: string, since?: number) => {
+      asked.push([id, since])
+      return id === agentRow.id ? { alive: true, state: 'waiting' as const, prompt: 'question' as const } : null
+    }
+    const sessions = registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [], agentTerminals: { list: () => [agentRow], turnOf } })
+    expect(await sessions.sessionTurn(agentRow.id)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    expect(await sessions.sessionTurn(agentRow.id, 1_000)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    expect(await sessions.sessionTurn('agt_ba9876543210')).toBeNull()
+    // A Claude terminal's turn is still its hooks'
+    expect(await sessions.sessionTurn('ses-s')).toMatchObject({ alive: true })
+    expect(asked).toEqual([
+      [agentRow.id, undefined],
+      [agentRow.id, 1_000],
+      ['agt_ba9876543210', undefined]
+    ])
   })
 
   it('sourcesOf gives osc7501 for antigravity and plugin for opencode', () => {

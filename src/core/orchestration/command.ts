@@ -136,7 +136,7 @@ import { isTerminal as taskFinished, outcomeOf, progressOf } from './view'
 import { runningRunCount, withoutSupersededLifecycle } from './running'
 import { FINISHED_RUN_GRACE_MS } from './exec/dispatchLoop'
 import { appDriven } from './schedule'
-import type { JobEvent, SandboxKind, WorktreeInfo } from '../types'
+import type { JobEvent, SandboxKind, SessionUsage, WorktreeInfo } from '../types'
 import { ghFailureSentence, type GhFailed, type GhRunner } from '../github/gh'
 import { ciRunHead, failedLogTail, readPrChecks, rerunFailed } from '../github/checks'
 import { ghRepoArg, repoOfBinding, type GitHubRepo } from '../github/remote'
@@ -312,9 +312,31 @@ export interface AgentTerminalsPort {
    *  (and `agent`) for a command that cannot be run as registered. A pty that cannot be opened rejects with `code:
    *  'PROVIDER_CRASH'` (and `agent`), and no session is recorded. */
   create(o: AgentTerminalCreate, c: { callerBoxed: boolean }): Promise<HostSession>
-  /** Every session this Host started, as `terminal` rows. */
+  /** Every session this Host started, as `terminal` rows, each with the state it last reported. */
   list(): HostSession[]
   has(id: string): boolean
+  /** Where the session stands, as `sessions send --wait` and the facts read it; null for an id this Host does not hold.
+   *  An ended one is `unknown` and not alive. `since` (epoch ms) is when a send began: a state the agent last reported
+   *  before then is the turn before's, and reads `unknown`. */
+  turnOf(id: string, since?: number): { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
+  /** agy's context and weekly quota from its statusLine, as last reported; null before it has, and always for OpenCode. */
+  usageOf(id: string): SessionUsage | null
+  /** The model agy's statusLine last named; null before it has, and always for OpenCode. */
+  modelOf(id: string): string | null
+  /** Each change of a session's state or prompt, its end included. Returns the unsubscribe. */
+  subscribe(cb: (id: string, s: AgentTerminalSignal) => void): () => void
+}
+
+/** One agent terminal session's state as its manager tells it (S5b). */
+export interface AgentTerminalSignal {
+  state: SessionState
+  prompt: 'permission' | 'question' | null
+  /** The agent's own title, when the OSC 7501 record that moved the state carried one. */
+  title?: string
+  /** A person is to be told (`session.input_needed`, the desktop notification): a move from `working` to `waiting`, or
+   *  into a waiting with a prompt from any other state or prompt. Never the first state after the start, which the
+   *  person who opened the session is looking at (agy's sign-in screen), and never a repeat. */
+  notify: boolean
 }
 
 /** The members of the ACP sessions' permission gate (host/acpPermissions.ts) the command layer and orchDeps call, as a

@@ -91,6 +91,8 @@ export interface RemoteSessionDeps {
   readTail?: SessionFactsDeps['readTail']
   /** The Host's ACP agent sessions (S5 Task 9). Null or absent: an `acp_` id is no session here. */
   acp?: RemoteAcpSessions | null
+  /** The Host's agent terminal sessions (S5b Task 5), for agy's usage and model in their facts. */
+  agentTerminals?: SessionFactsDeps['agentTerminals']
 }
 
 export interface RemoteSessions {
@@ -126,6 +128,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     },
     lastWrite: (ptyId) => d.ptys.lastWrite(ptyId),
     chats: d.chats,
+    agentTerminals: d.agentTerminals ?? null,
     ...(d.readTail ? { readTail: d.readTail } : {})
   })
   const find = async (id: unknown): Promise<HostSession | null> => (typeof id === 'string' && id !== '' ? byId(id) : null)
