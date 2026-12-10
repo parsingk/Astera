@@ -6,7 +6,17 @@
 // `--error-message <text>` replaces the error text of 'auth-required' and 'new-session-error'; `--title <text>` the tool
 // call's title in 'edits-without-asking'; `--stop-reason <text>` the stop reason of 'stop-reason'. A session/cancel is
 // recorded as `cancel <sessionId>` in the `--record` file.
-import { appendFileSync, writeFileSync } from 'node:fs'
+//
+// The contract behaviours (universal agents Task 20) read which role a prompt gives them: Astera's brief of a Task (it
+// ends with "How this task ends") or of a review (it asks for "Your verdict"). On a Task's brief the agent writes work.txt
+// in its folder and reports; on a review's it gives an approved verdict as a fenced json block; anything else ends the
+// turn with its message.
+// - 'approve' without `--message`: so. With `--message` every turn ends with that message, as it always did.
+// - 'needs-permission': as 'approve', asking session/request_permission first, an edit before it writes (it writes only
+//   when allowed, and reports FAILED otherwise) and a read before it reviews.
+// - 'fails-first-then-passes': as 'approve', but its first Task brief writes `broken`, which no check passes, and every
+//   later one `worked`. The briefs are counted in the `--state <file>` it is given, across its processes.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const argv = process.argv.slice(2)
@@ -61,11 +71,69 @@ const finish = (id, text) => {
   reply(id, { stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } })
 }
 
-async function runPrompt(id) {
+const WORK_BRIEF = '## How this task ends (assembled by Astera'
+const REVIEW_BRIEF = '## Your verdict'
+const FENCE = '`'.repeat(3)
+const APPROVED = [
+  'I read the change and it meets the criteria.',
+  '',
+  `${FENCE}json`,
+  JSON.stringify({ outcome: 'approved', summary: 'work.txt holds the word worked.', issues: [] }),
+  FENCE
+].join('\n')
+
+/** The Task briefs this agent has been given before, across its processes (`--state`). */
+const briefsBefore = () => {
+  const file = option('--state')
+  if (file === undefined) return null
+  const n = existsSync(file) ? Number(readFileSync(file, 'utf8')) || 0 : 0
+  writeFileSync(file, String(n + 1))
+  return n
+}
+
+/** One turn of a contract behaviour, by the role its prompt gives it. */
+async function contractTurn(id, text) {
+  const asks = mode === 'needs-permission'
+  // A review's prompt quotes the Task it reviews, so the review is told apart first
+  if (text.includes(REVIEW_BRIEF)) {
+    if (asks) {
+      update({ sessionUpdate: 'tool_call', toolCallId: 't2', kind: 'read', status: 'pending', title: 'Read work.txt' })
+      const r = await permission('read', 'Read work.txt')
+      if (outcomeOf(r) !== 'allow-once') return finish(id, `I could not read the change (${outcomeOf(r)}).`)
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed' })
+    }
+    return finish(id, APPROVED)
+  }
+  if (text.includes(WORK_BRIEF)) {
+    let content = 'worked'
+    if (mode === 'fails-first-then-passes') {
+      const before = briefsBefore()
+      if (before === null) return fail(id, -32602, 'fails-first-then-passes needs --state <file>')
+      if (before === 0) content = 'broken'
+    }
+    update({ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'edit', status: 'pending', title: 'Edit work.txt' })
+    if (asks) {
+      const r = await permission('edit', 'Edit work.txt')
+      if (outcomeOf(r) !== 'allow-once') {
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed' })
+        return finish(id, `FAILED: the edit was not allowed (${outcomeOf(r)})`)
+      }
+    }
+    writeFileSync('work.txt', content)
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' })
+    return finish(id, `Wrote work.txt\nIt holds the word ${content}. Nothing is left.`)
+  }
+  return finish(id, message ?? 'APPROVE')
+}
+
+async function runPrompt(id, text) {
   prompts++
   switch (mode) {
     case 'approve':
-      return finish(id, message ?? 'APPROVE')
+      return message === undefined ? contractTurn(id, text) : finish(id, message)
+    case 'needs-permission':
+    case 'fails-first-then-passes':
+      return contractTurn(id, text)
     case 'reject':
       return finish(id, message ?? 'REJECT')
     case 'noisy': {
@@ -173,7 +241,7 @@ function onRequest(msg) {
     case 'session/prompt':
       if (recordFile && echoEnv && prompts === 0) appendFileSync(recordFile, JSON.stringify(`env ${echoEnv}=${process.env[echoEnv] ?? ''}`) + '\n')
       if (recordFile) appendFileSync(recordFile, JSON.stringify(msg.params?.prompt?.[0]?.text ?? '') + '\n')
-      return void runPrompt(msg.id)
+      return void runPrompt(msg.id, String(msg.params?.prompt?.[0]?.text ?? ''))
     default:
       return fail(msg.id, -32601, 'method not found')
   }

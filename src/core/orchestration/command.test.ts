@@ -11811,9 +11811,10 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
         // makeDeps' one account is a Codex account: claude has none, and its pairs say so
         expect(pair(m, 'claude', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: AUTH_REQUIRED/) })
         expect(pair(m, 'google-antigravity', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: /) })
-        expect(pair(m, 'codex', 'custom.ext_00c0ffee')).toMatchObject({ status: 'eligible', verified: 'none' })
-        // codex coordinates codex, google-antigravity and the custom agent; nothing has a collaboration record
-        expect(m.counts).toEqual({ eligiblePairs: 3, contractPassed: 0, realPassed: 0, unverified: 3 })
+        expect(pair(m, 'codex', 'custom.ext_00c0ffee')).toMatchObject({ status: 'eligible', verified: 'contract' })
+        // codex coordinates codex, google-antigravity and the custom agent; the contract suite drove all three (the ACP
+        // ones with the fake ACP agent, recorded as the class `acp`), and none has run with real accounts
+        expect(m.counts).toEqual({ eligiblePairs: 3, contractPassed: 3, realPassed: 0, unverified: 0 })
         expect(m.triples).toHaveLength(3 * 3)
         // Each role over the eligible agents, from their role evidence
         expect(m.roles).toEqual({

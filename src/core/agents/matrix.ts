@@ -8,7 +8,8 @@
 import type { OrchState } from '../orchestration/state'
 import type { ReviewIndependence } from '../orchestration/types'
 import { eligibleAgents, entryOf, statusReasonOf, COLLABORATION_ROLES, type EligibleAgent } from './eligible'
-import { recordsOf, type CollaborationRecord, type EVIDENCE } from './evidence'
+import { ACP_CLASS, recordsOf, type CollaborationRecord, type EVIDENCE } from './evidence'
+import { catalogEntry } from './catalog'
 import type { AgentInstance } from './resolve'
 import type { Role } from './types'
 import type { AgentRow } from './view'
@@ -74,10 +75,19 @@ function roleCheck(eligible: EligibleAgent[], agentId: string, role: Role): Role
 
 const kindsOf = (kinds: readonly RunRecordKind[]): RunRecordKind[] => [...new Set(kinds)].sort()
 
+/** Whether a record's agent names this agent: its own catalog id, or the class `acp` (ACP_CLASS), which names every agent
+ *  whose integration is ACP, a built-in ACP entry or a registered custom one, and no other. */
+const names = (recorded: string, agentId: string): boolean =>
+  recorded === agentId || (recorded === ACP_CLASS && (agentId.startsWith('custom.') || catalogEntry(agentId)?.kind === 'acp'))
+
 /** The kinds of record of this pair (or, given a reviewer, this triple). A triple's record shows its pair ran too; a
  *  pair's record shows no reviewer did. */
 function recordsOfRun(records: readonly CollaborationRecord[], coordinator: string, worker: string, reviewer?: string): RunRecordKind[] {
-  return kindsOf(records.filter((r) => r.coordinator === coordinator && r.worker === worker && (reviewer === undefined || r.reviewer === reviewer)).map((r) => r.kind))
+  return kindsOf(
+    records
+      .filter((r) => names(r.coordinator, coordinator) && names(r.worker, worker) && (reviewer === undefined || (r.reviewer !== undefined && names(r.reviewer, reviewer))))
+      .map((r) => r.kind)
+  )
 }
 
 const best = (kinds: readonly RunRecordKind[]): MatrixPair['verified'] => (kinds.includes('real-account') ? 'real-account' : kinds.includes('contract') ? 'contract' : 'none')

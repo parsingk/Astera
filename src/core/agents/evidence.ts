@@ -44,8 +44,14 @@ export function recordsOf(records: readonly EvidenceRecord[], agentId: string, c
   return records.filter(r => r.agentId === agentId && r.capability === capability).map(r => r.evidence)
 }
 
+/** The class a collaboration record names an ACP agent by when a contract test drove it with the generic fake ACP agent:
+ *  it stands for every agent whose integration is ACP (a built-in ACP entry, or a registered custom agent), since each of
+ *  them takes the one shared ACP path, and for no other (matrix.ts). Only a real-account record, which names the agent
+ *  itself, verifies a named product. */
+export const ACP_CLASS = 'acp'
+
 interface CollaborationRun {
-  /** Catalog agent ids. */
+  /** Catalog agent ids, or `acp` (ACP_CLASS) for every ACP agent at once. */
   coordinator: string
   worker: string
   reviewer?: string
@@ -88,8 +94,34 @@ const RECORDS: readonly EvidenceRecord[] = [
   { agentId: 'opencode', capability: 'cancel', evidence: { kind: 'real-account', ref: 'OpenCode 1.19.6 real cancel mid turn', date: '2026-12-07', version: '1.19.6', platform: 'win32' } },
 ]
 
-/** No pair or triple has run yet, with real accounts or in a contract test that drives that pair end to end. */
-const COLLABORATIONS: readonly CollaborationRecord[] = []
+const CONTRACT_SUITE = 'src/core/orchestration/collabContract.test.ts'
+/** A direction the contract suite drove to the end, reviewed by `reviewer`. */
+const driven = (coordinator: string, worker: string, reviewer: string): CollaborationRecord => ({
+  kind: 'contract',
+  coordinator,
+  worker,
+  reviewer,
+  ref: CONTRACT_SUITE,
+  date: '2026-12-10',
+  platform: 'win32',
+  note: [coordinator, worker, reviewer].includes(ACP_CLASS)
+    ? 'driven with a fake ACP agent on the shared ACP path, and fake Claude and Codex worker sessions; no real agent program or account'
+    : 'driven with fake Claude and Codex worker sessions; no real agent program or account'
+})
+
+/** What the contract suite (universal agents Task 20) drove end to end through the common tools: every eligible pair of
+ *  its registry, reviewed by its first independent reviewer, and the core triples. Contract records only: no pair or
+ *  triple has run with real accounts yet. The suite checks that these are exactly the directions it drove. */
+const COLLABORATIONS: readonly CollaborationRecord[] = [
+  driven('claude', 'claude', 'codex'),
+  driven('claude', 'codex', 'claude'),
+  driven('claude', ACP_CLASS, 'claude'),
+  driven('claude', ACP_CLASS, 'codex'),
+  driven('claude', 'codex', ACP_CLASS),
+  driven('codex', 'claude', 'codex'),
+  driven('codex', 'codex', 'claude'),
+  driven('codex', ACP_CLASS, 'claude')
+]
 
 /** The per-agent records, with the collaboration records beside them as `collaborations`. */
 export const EVIDENCE: readonly EvidenceRecord[] & { readonly collaborations: readonly CollaborationRecord[] } = Object.assign([...RECORDS], {

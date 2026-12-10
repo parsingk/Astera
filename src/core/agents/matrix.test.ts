@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { collaborationMatrix, matrixEntries, type CollaborationMatrix } from './matrix'
 import { eligibleAgents, type EligibleAgent } from './eligible'
 import { BUILTIN_CATALOG } from './catalog'
-import { EVIDENCE, type CollaborationRecord } from './evidence'
+import { ACP_CLASS, EVIDENCE, type CollaborationRecord } from './evidence'
 import { agentRows } from './view'
 import { emptyState, type OrchState } from '../orchestration/state'
 import type { ExternalReviewer } from '../settings/externalReviewers'
@@ -143,7 +143,7 @@ describe('collaborationMatrix', () => {
     for (const id of ['claude', 'codex'])
       for (const role of ['coordinator', 'worker'] as const)
         expect(EVIDENCE.some((r) => r.agentId === id && r.capability === `role:${role}` && r.evidence.kind === 'real-account')).toBe(true)
-    const m = collaborationMatrix(entries(), EVIDENCE)
+    const m = collaborationMatrix(entries(), NONE)
     for (const p of m.pairs) expect(p).toMatchObject({ verified: 'none', records: [] })
     for (const t of m.triples) expect(t).toMatchObject({ verified: 'none', records: [] })
 
@@ -216,11 +216,45 @@ describe('collaborationMatrix', () => {
     const ids = new Set(BUILTIN_CATALOG.map((e) => e.id))
     for (const r of EVIDENCE.collaborations) {
       const involved = [r.coordinator, r.worker, ...(r.reviewer !== undefined ? [r.reviewer] : [])]
-      for (const id of involved) expect(ids.has(id), id).toBe(true)
+      // The class `acp` only in a contract record: a real run names the product it ran
+      for (const id of involved) expect(ids.has(id) || (r.kind === 'contract' && id === ACP_CLASS), id).toBe(true)
       expect(r.date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
       // A real run is tied to the versions it ran on (UA-64)
       if (r.kind === 'real-account') for (const id of involved) expect(typeof r.version[id], id).toBe('string')
     }
+  })
+
+  // Universal agents Task 20: the contract suite drives ACP agents with the generic fake agent, so its records name the
+  // class `acp`, which stands for every ACP agent and for nothing else
+  it('a record naming acp matches every ACP agent, built-in or custom, and never Claude or Codex', () => {
+    const regs = [AGY, BEEF, { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }]
+    const m = collaborationMatrix(entries(regs), withCollaborations([ran('contract', 'claude', ACP_CLASS, ACP_CLASS)]))
+    const pair = (c: string, w: string) => m.pairs.find((p) => p.coordinator === c && p.worker === w)!
+    for (const w of ['google-antigravity', 'opencode', 'custom.ext_0000beef']) expect(pair('claude', w), w).toMatchObject({ verified: 'contract', records: ['contract'] })
+    for (const w of ['claude', 'codex']) expect(pair('claude', w), w).toMatchObject({ verified: 'none', records: [] })
+    // Not the coordinator it does not name
+    expect(pair('codex', 'opencode')).toMatchObject({ verified: 'none' })
+    const triple = (c: string, w: string, r: string) => m.triples.find((t) => t.coordinator === c && t.worker === w && t.reviewer === r)!
+    expect(triple('claude', 'opencode', 'custom.ext_0000beef')).toMatchObject({ verified: 'contract' })
+    expect(triple('claude', 'opencode', 'google-antigravity')).toMatchObject({ verified: 'contract' })
+    for (const r of ['claude', 'codex']) expect(triple('claude', 'opencode', r), r).toMatchObject({ verified: 'none' })
+    // `acp` as the coordinator names the ACP agents only; a record naming claude matches no ACP agent
+    const acpCoordinated = collaborationMatrix(entries(regs), withCollaborations([ran('contract', ACP_CLASS, 'claude'), ran('contract', 'codex', 'claude')]))
+    expect(acpCoordinated.pairs.find((p) => p.coordinator === 'claude' && p.worker === 'claude')).toMatchObject({ verified: 'none' })
+    expect(acpCoordinated.pairs.find((p) => p.coordinator === 'opencode' && p.worker === 'claude')).toMatchObject({ records: ['contract'] })
+    expect(acpCoordinated.pairs.find((p) => p.coordinator === 'opencode' && p.worker === 'codex')).toMatchObject({ records: [] })
+  })
+
+  it('the contract suite’s records verify the pairs it drove, as contract, and no pair as real-account', () => {
+    const m = collaborationMatrix(entries([AGY, BEEF]), EVIDENCE)
+    const ok = m.pairs.filter((p) => p.status === 'eligible')
+    // Claude and Codex coordinate Claude, Codex, Antigravity and the custom agent: every one of those pairs was driven
+    expect(ok.map((p) => [p.coordinator, p.worker, p.verified])).toEqual(ok.map((p) => [p.coordinator, p.worker, 'contract']))
+    expect(m.counts).toEqual({ eligiblePairs: 8, contractPassed: 8, realPassed: 0, unverified: 0 })
+    for (const r of EVIDENCE.collaborations)
+      expect(r, JSON.stringify(r)).toMatchObject({ kind: 'contract', ref: 'src/core/orchestration/collabContract.test.ts', date: '2026-12-10', platform: 'win32' })
+    // Each record says how it was driven: with the fake ACP agent wherever it names the class
+    for (const r of EVIDENCE.collaborations.filter((x) => [x.coordinator, x.worker, x.reviewer].includes(ACP_CLASS))) expect(r.note).toContain('fake ACP agent')
   })
 })
 
