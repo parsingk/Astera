@@ -93,7 +93,7 @@ const RECORDS: readonly EvidenceRecord[] = [
   // A real OpenCode cancelled mid turn; it never ran a Task with a real model, so nothing real on worker or reviewer.
   { agentId: 'opencode', capability: 'cancel', evidence: { kind: 'real-account', ref: 'OpenCode 1.19.6 real cancel mid turn', date: '2026-12-07', version: '1.19.6', platform: 'win32' } },
   // Antigravity worked two delegated attempts with its own sign-in (PoC-A). It was not run as a reviewer, and its cancel was not exercised.
-  { agentId: 'google-antigravity', capability: 'role:worker', evidence: { kind: 'real-account', ref: 'PoC-A 2026-12-10, dsp_43156e482407d995, dsp_4323c04284700ee0', date: '2026-12-10', version: '1.5.27', platform: 'win32' } },
+  { agentId: 'google-antigravity', capability: 'role:worker', evidence: { kind: 'real-account', ref: 'PoC-A 2026-12-10, dsp_43156e482407d995, dsp_4323c04284700ee0', date: '2026-12-10', version: '1.5.27', platform: 'win32', note: 'permissions were answered in yolo mode' } },
 ]
 
 const CONTRACT_SUITE = 'src/core/orchestration/collabContract.test.ts'
@@ -112,8 +112,9 @@ const driven = (coordinator: string, worker: string, reviewer: string): Collabor
 })
 
 /** What the contract suite (universal agents Task 20) drove end to end through the common tools: every eligible pair of
- *  its registry, reviewed by its first independent reviewer, and the core triples. Contract records only: no pair or
- *  triple has run with real accounts yet. The suite checks that these are exactly the directions it drove. */
+ *  its registry, reviewed by its first independent reviewer, and the core triples, each a contract record, then the one
+ *  record of a run with real accounts (PoC-A: Claude, Antigravity, Codex). Every other pair or triple has a contract
+ *  record only. The suite checks that its contract records are exactly the directions it drove. */
 const COLLABORATIONS: readonly CollaborationRecord[] = [
   driven('claude', 'claude', 'codex'),
   driven('claude', 'codex', 'claude'),
@@ -133,7 +134,7 @@ const COLLABORATIONS: readonly CollaborationRecord[] = [
     date: '2026-12-10',
     platform: 'win32',
     version: { claude: '2.1.341', 'google-antigravity': '1.5.27', codex: '0.172.0' },
-    note: 'scratch Host at 8f599031; Claude delegated tsk_d0e339396d408b12 to agy acp, read revisions 1 and 2 with tasks result, revised once; agy committed both in the project folder (seed:npm:test exit 0 each); Codex reviewed revision 2, cross-agent, approved'
+    note: 'scratch Host at 8f599031; Claude delegated tsk_d0e339396d408b12 to agy acp, read revisions 1 and 2 with tasks result, revised once; the coordinator also asked it to commit; agy committed both in the project folder (seed:npm:test exit 0 each); Codex reviewed revision 2, cross-agent, approved'
   }
 ]
 
