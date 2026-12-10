@@ -1,0 +1,77 @@
+// The agent terminal session registry (S5b): <profile>/agent-terminals/registry.json as { schemaVersion: 1, sessions: [...] }.
+// Written by the Host alone, one change at a time, each through a temp file of its own and a rename. A record's unknown
+// fields are carried through untouched.
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { profilePaths } from '../profile/paths'
+import { hasKeptCopy, keepDamaged, readStoreFile, StoreUnread } from '../storeFile'
+import { oneAtATime, writeThroughTmp } from '../accounts/fileQueue'
+import type { PresetKey } from '../settings/externalReviewers'
+import type { TerminalLaunch } from './launch'
+
+/** One agent terminal session. `agentId`, `name`, `preset` and `command` are its registration's as it was started.
+ *  `ask`: it asks before acting (Astera's permission mode was not bypass). `status`: where its status comes from, as the
+ *  launch found it (`none` with `statusReason` when it could not be wired). `conversationId`: the agent's own conversation,
+ *  once it reports one. */
+export interface AgentTerminalRecord {
+  id: string
+  agentId: string
+  name: string
+  preset: PresetKey
+  command: string
+  cwd: string
+  title: string | null
+  createdAt: string
+  createdBy?: string
+  startedBy?: 'agent'
+  conversationId?: string
+  ask: boolean
+  status: TerminalLaunch['status']
+  statusReason?: string
+}
+
+const registryFile = (profileDir: string): string => path.join(profilePaths(profileDir).agentTerminals, 'registry.json')
+
+const hasId = (s: unknown): s is AgentTerminalRecord => s !== null && typeof s === 'object' && typeof (s as { id?: unknown }).id === 'string'
+
+/** Keeps the text as a .bak unless an identical copy is already there, so repeated reads leave one. */
+async function keepOnce(file: string, text: string): Promise<void> {
+  if (!(await hasKeptCopy(file, text))) await keepDamaged(file, text)
+}
+
+async function readRegistryFile(file: string): Promise<AgentTerminalRecord[]> {
+  const r = await readStoreFile(file)
+  if (r.kind === 'missing') return []
+  if (r.kind === 'unreadable') throw new StoreUnread(file, r.error)
+  try {
+    const sessions = (JSON.parse(r.text) as { sessions?: unknown } | null)?.sessions
+    if (!Array.isArray(sessions)) throw new Error('no sessions list')
+    const kept = sessions.filter(hasId)
+    if (kept.length !== sessions.length) await keepOnce(file, r.text) // an entry dropped is data kept, not lost
+    return kept
+  } catch {
+    await keepOnce(file, r.text)
+    return []
+  }
+}
+
+/** The records; a missing file is empty, a damaged one (or an entry without an id) is kept as .bak. A file that could not
+ *  be read at all throws StoreUnread: nothing read, nothing healed. */
+export async function readAgentTerminalRegistry(profileDir: string): Promise<AgentTerminalRecord[]> {
+  return readRegistryFile(registryFile(profileDir))
+}
+
+/** Read, change and write inside the file's one queue, so two callers' changes both land. `fn` returns the new list. */
+export async function updateAgentTerminalRegistry(
+  profileDir: string,
+  fn: (records: AgentTerminalRecord[]) => AgentTerminalRecord[]
+): Promise<AgentTerminalRecord[]> {
+  const file = registryFile(profileDir)
+  let out: AgentTerminalRecord[] = []
+  await oneAtATime(file, async () => {
+    out = fn(await readRegistryFile(file))
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await writeThroughTmp(file, JSON.stringify({ schemaVersion: 1, sessions: out }, null, 2))
+  })
+  return out
+}

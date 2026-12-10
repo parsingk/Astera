@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { PtyRegistry, type RegistryPty } from './registry'
 import { ProcRegistry, type RegistryProc } from './procRegistry'
-import { registrySessions } from './sessions'
+import { registrySessions, sourcesOf } from './sessions'
+import type { HostSession } from '../core/orchestration/command'
 import { ENTER_MAX_WAIT_MS, ENTER_QUIET_MS } from '../core/sessions/sessionDriver'
 import { encodeUserTurn } from '../core/chat/claudeProtocol'
 import { encodeRequest, turnStartParams } from '../core/chat/codexProtocol'
@@ -223,6 +224,49 @@ describe('registrySessions — list', () => {
     expect(await registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [] }).listSessions()).toEqual([
       { id: 's', kind: 'terminal', title: null, accountId: null, cwd: null, alive: true, state: 'unknown', ptyId: 'p', sources: { status: 'none', prompt: 'none', usage: 'none', conversation: 'none' } }
     ])
+  })
+})
+
+// S5b Task 4: an Antigravity or OpenCode terminal session is held by the Host's agent terminal manager, which knows its
+// agent and where its facts come from; its pty's `agent` note is not a row of the registries'.
+describe('registrySessions — agent terminals', () => {
+  const agentRow: HostSession = {
+    id: 'agt_0123456789ab',
+    kind: 'terminal',
+    title: null,
+    accountId: null,
+    cwd: 'D:/repo',
+    alive: true,
+    state: 'unknown',
+    ptyId: 'pty-agt',
+    agent: { id: 'google-antigravity', instanceId: 'ext_0000a9a9', name: 'Google Antigravity', adapter: 'pty' },
+    sources: sourcesOf('terminal', undefined, { preset: 'antigravity', status: 'osc7501' })
+  }
+
+  it("lists the manager's rows after the registries' and finds one by id; its pty's note is not listed twice", async () => {
+    const ptys = new PtyRegistry({ spawn: fakePty, log: () => {} })
+    const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
+    ptys.open({ id: 'pty-s', file: 'claude', args: [], opts, meta: { kind: 'session', id: 'ses-s', restore: { cwd: 'D:/repo' } } })
+    ptys.open({ id: 'pty-agt', file: 'agy', args: [], opts, meta: { kind: 'agent', id: 'agt_0123456789ab', restore: { agentId: 'ext_0000a9a9', cwd: 'D:/repo', title: null } } })
+    const sessions = registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [], agentTerminals: { list: () => [agentRow] } })
+    expect((await sessions.listSessions()).map((r) => r.id)).toEqual(['ses-s', 'agt_0123456789ab'])
+    expect((await sessions.listSessions())[1]).toEqual(agentRow)
+    expect(await sessions.sessionById!('agt_0123456789ab')).toEqual(agentRow)
+    expect(await sessions.sessionById!('agt_ba9876543210')).toBeNull()
+  })
+
+  it('sourcesOf gives osc7501 for antigravity and plugin for opencode', () => {
+    expect(sourcesOf('terminal', undefined, { preset: 'antigravity', status: 'osc7501' })).toEqual({
+      status: 'osc7501',
+      prompt: 'osc7501',
+      usage: 'agent-statusline',
+      conversation: 'none'
+    })
+    expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'plugin' })).toEqual({ status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'none' })
+    // An OpenCode session started without the plugin (a user's own OPENCODE_CONFIG_DIR) has no status source
+    expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'none' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
+    // A preset that opens no terminal has no source at all
+    expect(sourcesOf('terminal', undefined, { preset: 'copilot', status: 'osc7501' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
   })
 })
 

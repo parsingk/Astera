@@ -6,9 +6,11 @@
 // note, as `meta.id` — that is `ASTERA_SESSION` inside the session and a Dispatch's `sessionId`, the
 // id a person or an agent already has. So every lookup goes through the note.
 //
-// **Which notes are sessions.** Four kinds reach the Host (core/host/protocol.ts `PtyMeta`):
+// **Which notes are sessions.** Five kinds reach the Host (core/host/protocol.ts `PtyMeta`):
 // - `session` — an agent CLI in a pty (core/sessions/manager.ts). Listed, as `terminal`.
 // - `chat` — a chat session's line process, in the other registry (core/chat/manager.ts). Listed.
+// - `agent` — an Antigravity or OpenCode terminal session the Host started (host/agentTerminals.ts). Listed as `terminal`,
+//   from that manager's own rows (`agentTerminals`), which know its agent and its sources; never from the note.
 // - `terminal` — a plain shell tab (main/terminalManager.ts): no account, no agent. Not listed.
 // - `run` — a run configuration's process (main/runManager.ts), a build or a server. Not listed.
 //
@@ -28,7 +30,9 @@
 // `turn/start`). Whether the Host writes it at all, or the app does, is orchDeps' decision (`chatSend`).
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
-import type { HostSession, SessionScreen, SessionSources } from '../core/orchestration/command'
+import type { AgentTerminalsPort, HostSession, SessionScreen, SessionSources } from '../core/orchestration/command'
+import type { TerminalLaunch } from '../core/agentTerminals/launch'
+import type { PresetKey } from '../core/settings/externalReviewers'
 import { hookEventPrompt, hookEventsFileIn, latestEventLine, sessionStateOf, type SessionState } from '../core/hooks/sessionState'
 import { hookEventAt } from '../core/hooks/eventTime'
 import type { PtyEntry } from '../core/host/protocol'
@@ -83,9 +87,25 @@ export interface SessionTurn {
 /** A note key as the app wrote it, or `null` — the note is the app's, and nothing checks its keys. */
 const text = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
-/** X1-06's matrix: where the Host reads each fact, by provider and kind. An unknown provider has no source. */
-export function sourcesOf(kind: HostSession['kind'], provider: 'claude' | 'codex' | undefined): SessionSources {
-  if (provider === undefined) return { status: 'none', prompt: 'none', usage: 'none', conversation: 'none' }
+const NO_SOURCES: SessionSources = { status: 'none', prompt: 'none', usage: 'none', conversation: 'none' }
+
+/** X1-06's matrix: where the Host reads each fact, by provider and kind. An unknown provider has no source. An agent
+ *  terminal session (S5b, `agent`) has no provider: its status and prompt come from agy's OSC 7501 records or OpenCode's
+ *  status plugin, unless its launch could not wire them (`status: 'none'`), and agy's usage from its statusLine. No
+ *  conversation is read from either. */
+export function sourcesOf(
+  kind: HostSession['kind'],
+  provider: 'claude' | 'codex' | undefined,
+  agent?: { preset: PresetKey; status: TerminalLaunch['status'] }
+): SessionSources {
+  if (agent !== undefined) {
+    const wired = agent.status !== 'none'
+    if (agent.preset === 'antigravity')
+      return { status: wired ? 'osc7501' : 'none', prompt: wired ? 'osc7501' : 'none', usage: 'agent-statusline', conversation: 'none' }
+    if (agent.preset === 'opencode') return { status: wired ? 'plugin' : 'none', prompt: wired ? 'plugin' : 'none', usage: 'none', conversation: 'none' }
+    return { ...NO_SOURCES }
+  }
+  if (provider === undefined) return { ...NO_SOURCES }
   if (kind === 'chat') return { status: 'chat', prompt: 'chat', usage: provider === 'claude' ? 'chat' : 'none', conversation: 'chat' }
   return provider === 'claude'
     ? { status: 'hooks', prompt: 'hooks', usage: 'statusline', conversation: 'transcript' }
@@ -176,6 +196,8 @@ export function registrySessions(a: {
   accounts(): Promise<Account[]>
   /** The JSON-RPC id of a Codex turn the Host writes. Test injection; the wiring leaves it out. */
   mintId?: () => string
+  /** The Host's agent terminal sessions (S5b): their rows are listed after the registries', and found by id. */
+  agentTerminals?: Pick<AgentTerminalsPort, 'list'>
 }): HostSessions & Required<Pick<HostSessions, 'sessionTurn'>> {
   const mintId = a.mintId ?? (() => `astera-host-${randomUUID()}`)
   /** The pty behind an agent session's id — only an agent session's, so a shell tab's id is nobody. */
@@ -232,7 +254,7 @@ export function registrySessions(a: {
     sessionById: async (id) => {
       const terminals = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
       const chats = a.procs.list().filter((e) => e.meta?.kind === 'chat' && e.meta.id === id)
-      if (terminals.length === 0 && chats.length === 0) return null
+      if (terminals.length === 0 && chats.length === 0) return a.agentTerminals?.list().find((r) => r.id === id) ?? null
       const [states, accounts] = await Promise.all([Promise.all(terminals.map(stateOf)), a.accounts().catch(() => [] as Account[])])
       const providers = new Map(accounts.map((x) => [x.id, x.provider ?? 'claude'] as const))
       const rows = [...terminals.map((e, i) => rowOf(e, 'terminal', states[i], providers)), ...chats.map((e) => rowOf(e, 'chat', 'unknown', providers))]
@@ -255,7 +277,7 @@ export function registrySessions(a: {
         const had = byId.get(r.id)
         if (!had || (!had.alive && r.alive)) byId.set(r.id, r)
       }
-      return [...byId.values()]
+      return [...byId.values(), ...(a.agentTerminals?.list() ?? [])]
     },
     readSession: (id, lines) => {
       const pty = ptyOf(id)

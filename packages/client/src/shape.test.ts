@@ -518,6 +518,26 @@ describe('publicFor', () => {
     expect(pkg.SESSION_FIELDS).toEqual(expect.arrayContaining(['agent', 'lifecycle', 'restartOf']))
   })
 
+  // S5b Task 4: an Antigravity or OpenCode terminal session is a terminal row on no account whose agent runs in a pty, its
+  // status read from OSC 7501 or the plugin; the pty id stays the Host's own
+  it("keeps an agent terminal's agent and sources, and drops its pty id", () => {
+    const row = {
+      id: 'agt_0123456789ab',
+      kind: 'terminal',
+      title: null,
+      accountId: null,
+      cwd: 'D:/p',
+      alive: true,
+      state: 'unknown',
+      ptyId: 'p1',
+      agent: { id: 'google-antigravity', instanceId: 'ext_0000a9a9', name: 'Google Antigravity', adapter: 'pty' },
+      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'none' }
+    }
+    const { ptyId: _, ...shown } = row
+    expect(publicFor('sessions-list', [row])).toEqual([shown])
+    expect(publicFor('sessions-create', row)).toEqual(shown)
+  })
+
   it('객체가 아닌 것은 그대로 둔다', () => {
     expect(publicFor('jobs-list', [])).toEqual([])
     expect(publicFor('questions-get', null)).toBe(null)

@@ -38,4 +38,8 @@ describe('profilePaths', () => {
     const p = path.join('C:', 'r', 'astera')
     expect(profilePaths(p).acpSessions).toBe(path.join(p, 'acp-sessions'))
   })
+  it('keeps the agent terminal sessions folder under the profile', () => {
+    const p = path.join('C:', 'r', 'astera')
+    expect(profilePaths(p).agentTerminals).toBe(path.join(p, 'agent-terminals'))
+  })
 })

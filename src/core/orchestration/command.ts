@@ -250,9 +250,10 @@ export interface HostSession {
   /** Where the Host reads each fact of this session from (X1-06); `none` means the Host cannot say, and the fact is
    *  shown as unknown, never as idle. */
   sources?: SessionSources
-  /** An ACP agent session's agent (S5): its catalog id, the `ext_` registration it was started from, and the name it was
-   *  started with. Absent for every other session. */
-  agent?: { id: string; instanceId: string; name: string; adapter: 'acp' }
+  /** A registered agent's session: its catalog id, the `ext_` registration it was started from, and the name it was
+   *  started with; `acp` for an ACP conversation (S5, a `chat` row), `pty` for an agent's own terminal screen in a Host pty
+   *  (S5b, a `terminal` row on no account). Absent for every other session. */
+  agent?: { id: string; instanceId: string; name: string; adapter: 'acp' | 'pty' }
   /** An ACP agent session's lifecycle (spec 3.3); `state` reads it coarsely, this is the truth. */
   lifecycle?: AcpLifecycle
   /** The ACP session this one was restarted from by checkpoint (S5 Task 10); never shown as that session resumed. */
@@ -291,6 +292,31 @@ export interface AcpSessionsPort {
   chatTurns(id: string, last: number): Promise<ChatTurn[]>
 }
 
+/** What a terminal session of a registered agent is started with (S5b): `agentId` is the registration's `ext_` id, whose
+ *  preset must be one that opens in a terminal (Antigravity, OpenCode). */
+export interface AgentTerminalCreate {
+  agentId: string
+  cwd: string
+  title?: string
+  createdBy?: string
+  startedBy?: 'agent'
+}
+
+/** The Host's agent terminal sessions (host/agentTerminals.ts, S5b) as a structural port, so nothing in core imports the
+ *  Host. */
+export interface AgentTerminalsPort {
+  /** Rejects, before anything is written or started: `ENFORCE_UNAVAILABLE: agent-terminal` / `SANDBOX_UNAVAILABLE:
+   *  agent-terminal`; `code: 'NOT_FOUND'` for an unknown registration; `code: 'UNSUPPORTED_AGENT'` for one whose preset
+   *  does not open in a terminal; `CWD_MISSING: …` for a folder that is not there; the settings file's own error when it
+   *  cannot be read; `code: 'UNSUPPORTED_VERSION'` (and `agent`) below the preset's minimum; `code: 'COMMAND_REFUSED'`
+   *  (and `agent`) for a command that cannot be run as registered. A pty that cannot be opened rejects with `code:
+   *  'PROVIDER_CRASH'` (and `agent`), and no session is recorded. */
+  create(o: AgentTerminalCreate, c: { callerBoxed: boolean }): Promise<HostSession>
+  /** Every session this Host started, as `terminal` rows. */
+  list(): HostSession[]
+  has(id: string): boolean
+}
+
 /** The members of the ACP sessions' permission gate (host/acpPermissions.ts) the command layer and orchDeps call, as a
  *  structural port beside AcpSessionsPort: the open cards of one session, every open card as `chats pending` lists it,
  *  and one answer. `by` is who answered: the app is a person, a shell's CLI is `cli`. */
@@ -300,11 +326,13 @@ export interface AcpGatePort {
   answer(sessionId: string, requestId: string, a: ChatAnswer, by: 'person' | 'cli'): ChatAnswerResult
 }
 
-/** The Host's source for each fact of a session, by provider and kind (remote runtime design Phase 9, X1-06). */
+/** The Host's source for each fact of a session, by provider and kind (remote runtime design Phase 9, X1-06). An agent
+ *  terminal session (S5b) reads its status and prompt from agy's OSC 7501 records (`osc7501`) or OpenCode's status plugin
+ *  (`plugin`), and agy's usage from its statusLine (`agent-statusline`). */
 export interface SessionSources {
-  status: 'hooks' | 'rollout' | 'chat' | 'none'
-  prompt: 'hooks' | 'chat' | 'none'
-  usage: 'statusline' | 'rollout' | 'chat' | 'none'
+  status: 'hooks' | 'rollout' | 'chat' | 'osc7501' | 'plugin' | 'none'
+  prompt: 'hooks' | 'chat' | 'osc7501' | 'plugin' | 'none'
+  usage: 'statusline' | 'rollout' | 'chat' | 'agent-statusline' | 'none'
   conversation: 'transcript' | 'rollout' | 'chat' | 'none'
 }
 

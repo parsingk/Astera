@@ -29,7 +29,11 @@ export const MANAGED_ENV_KEYS = [
   'ASTERA_GATEWAY_TOKEN',
   'ASTERA_GATEWAY_GRANT',
   // Where the Host's loopback endpoint is, for a session whose sandbox cannot open the Host's pipe (sandbox design §6)
-  'ASTERA_LOOPBACK'
+  'ASTERA_LOOPBACK',
+  // An agent terminal session's status file (S5b), which its agy capture or OpenCode plugin writes. Only this one: the
+  // agents' own variables that session sets (AGY_CLI_OSC7501, OPENCODE_CONFIG_DIR, OPENCODE_PERMISSION) are a person's
+  // to set too, and every other session keeps what it inherits of them (S5b ruling R4)
+  'ASTERA_AGENT_STATUS_OUT'
 ] as const
 
 /**

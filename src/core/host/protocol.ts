@@ -329,7 +329,9 @@ export const HOST_ACT_SLACK_ANSWER = 'slackChatAnswer'
  *  session's title). The Host merges the keys it is given into `restore` without reading any of
  *  them. */
 export interface PtyMeta {
-  kind: 'session' | 'run' | 'terminal' | 'chat'
+  /** `agent`: an Antigravity or OpenCode terminal session the Host itself started (S5b, host/agentTerminals.ts): `id` is
+   *  its `agt_` session id and `restore` is `{ agentId, cwd, title }`. */
+  kind: 'session' | 'run' | 'terminal' | 'chat' | 'agent'
   /** The app's own id for this thing, not the Host's id for the pty. */
   id: string
   restore: Record<string, unknown>

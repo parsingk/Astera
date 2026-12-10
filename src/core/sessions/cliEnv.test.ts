@@ -37,3 +37,19 @@ describe('cliEnvFor, the Gateway variables', () => {
     expect(MANAGED_ENV_KEYS).toEqual(expect.arrayContaining(['ASTERA_GATEWAY_TOKEN', 'ASTERA_GATEWAY_GRANT', 'ASTERA_LOOPBACK']))
   })
 })
+
+// S5b Task 4 (ruling R4): an agent terminal's status file is Astera's own, so no session inherits it; the agents' own
+// variables a terminal session sets for itself (AGY_CLI_OSC7501, OPENCODE_CONFIG_DIR, OPENCODE_PERMISSION) are a person's
+// to set too, so every other session keeps the value it inherits
+describe('cliEnvFor, the agent terminal variables', () => {
+  it("drops an inherited agent status path and keeps the agents' own variables", () => {
+    const env = cliEnvFor({
+      base: { PATH: 'p', ASTERA_AGENT_STATUS_OUT: '/parent/status.json', AGY_CLI_OSC7501: 'on', OPENCODE_CONFIG_DIR: '/home/me/oc', OPENCODE_PERMISSION: '{}' },
+      account: account('C:/accounts/a1'),
+      descriptor: descriptors.codex,
+      homeDir: 'C:/Users/me'
+    })
+    expect(env).not.toHaveProperty('ASTERA_AGENT_STATUS_OUT')
+    expect(env).toMatchObject({ AGY_CLI_OSC7501: 'on', OPENCODE_CONFIG_DIR: '/home/me/oc', OPENCODE_PERMISSION: '{}' })
+  })
+})

@@ -97,6 +97,9 @@ export interface ProfilePaths {
   findingsHistory: string
   /** The ACP conversation sessions' folder: `registry.json`, the local `runtime-id` and one journal per session. */
   acpSessions: string
+  /** The agent terminal sessions' folder (S5b): `registry.json`, the agy status capture script and one folder per session
+   *  (its agy settings or OpenCode config folder, and its `status.json`). */
+  agentTerminals: string
 }
 
 export function profilePaths(profileDir: string): ProfilePaths {
@@ -113,6 +116,7 @@ export function profilePaths(profileDir: string): ProfilePaths {
     enforceEvents: path.join(profileDir, 'enforce'),
     findingsIgnored: path.join(profileDir, 'findings-ignored.json'),
     findingsHistory: path.join(profileDir, 'findings-history.json'),
-    acpSessions: path.join(profileDir, 'acp-sessions')
+    acpSessions: path.join(profileDir, 'acp-sessions'),
+    agentTerminals: path.join(profileDir, 'agent-terminals')
   }
 }

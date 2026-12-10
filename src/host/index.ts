@@ -67,12 +67,13 @@ import { controllerRecordsFile, createControllerRegistry } from './controllers'
 import { openSecretStore, type SecretStore } from '../core/secrets/secretStore'
 import { randomBytes } from 'node:crypto'
 import { ensureAppKey, ensureHostKey, readAppKeySync } from '../core/host/hostKey'
-import { pruneSandboxTwins } from '../core/sessions/statusline'
+import { pruneSandboxTwins, resolveNodePath } from '../core/sessions/statusline'
 import { completeWindowsPath } from '../core/sessions/windowsPath'
 import { PtyRegistry } from './registry'
 import { createConhostReaper, reapWindowsConsoleHosts } from './conhostReaper'
 import { createRemoteSessions, type RemoteSessions } from './remoteSessions'
 import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
+import { createAgentTerminals } from './agentTerminals'
 import { readPolicyMode } from '../core/audit/policy'
 import { attachPtyHost } from './ptyHost'
 import { attachProcHost } from './procHost'
@@ -298,7 +299,7 @@ async function main(): Promise<void> {
   const useRecorder = createUseRecorder({ profileDir, log: (m) => log.write(m) })
   const sessionOfOwner = (ownerId: string): string | undefined => {
     const meta = registry.metaOf(ownerId) ?? procs.list().find((e) => e.id === ownerId)?.meta ?? null
-    return meta && (meta.kind === 'session' || meta.kind === 'chat') ? meta.id : undefined
+    return meta && (meta.kind === 'session' || meta.kind === 'chat' || meta.kind === 'agent') ? meta.id : undefined
   }
   const mcpGateway = createGatewayHub({
     profileDir,
@@ -581,6 +582,9 @@ async function main(): Promise<void> {
   //
   // It writes nothing until its first spawn (R6). `server` and `orch` are assigned below; its
   // closures only run inside a command, long after both exist.
+  // The Host runtime's node.exe runs the capture scripts (spawner.ts); Electron run as node cannot,
+  // since it needs ELECTRON_RUN_AS_NODE, which no agent may inherit (HOST_ONLY_ENV).
+  const captureNode = process.versions.electron ? undefined : process.execPath
   const spawner = createHostSpawner({
     profileDir,
     // Synced first, so a spawn right after an import finds the listener open
@@ -593,9 +597,7 @@ async function main(): Promise<void> {
     getState: () => orch.state(),
     log: (m) => log.write(m),
     worktrees,
-    // The Host runtime's node.exe runs the capture scripts (spawner.ts); Electron run as node cannot,
-    // since it needs ELECTRON_RUN_AS_NODE, which no agent may inherit (HOST_ONLY_ENV).
-    captureNode: process.versions.electron ? undefined : process.execPath,
+    captureNode,
     // R4: an app old enough to have no S3 worktree module of its own still keeps doing this work
     // itself, and says so in its `hello.yields` (HOST_YIELD_WORKTREES).
     appKeepsWorktrees: () => server.appKeeps(HOST_YIELD_WORKTREES),
@@ -790,12 +792,44 @@ async function main(): Promise<void> {
   //
   // `server` is assigned a few lines down; every one of these closures runs long after that, because
   // nothing can call them before a client has connected.
-  /** `astera sessions`' registries: answered here and read back by `sessions create` for its answer. */
+
+  // **The Host's agent terminal sessions** (S5b): a registered Antigravity or OpenCode agent's own TUI in a pty of this
+  // registry, on no account, held here whether or not an app is attached. The registry itself, not a pty factory: no
+  // `pty-opened` is broadcast for them. Asking follows the app-wide permission mode, the read a Claude terminal's bypass
+  // takes; the environment is a review agent's, as the ACP sessions' below. agy's statusLine capture runs under the node
+  // the spawner's Claude captures run under (its StatusLineManager's rule), looked up once, and under the bare `node` on a
+  // Host with no spawner.
+  let agentCaptureNode: string | null = null
+  const agentCaptureNodeOf = (): string => {
+    if (agentCaptureNode !== null) return agentCaptureNode
+    if (spawner === null) agentCaptureNode = 'node'
+    else if (process.platform === 'win32') agentCaptureNode = captureNode ?? 'node'
+    else agentCaptureNode = resolveNodePath(process.env as { PATH?: string }, existsSync, process.platform)
+    return agentCaptureNode
+  }
+  const agentTerminals = createAgentTerminals({
+    profileDir,
+    platform: process.platform,
+    ptys: registry,
+    agents: async () => (await readReviewerSettings(path.join(profileDir, 'app-settings.json'))).reviewers,
+    bypass: async () => (await readAgentPermissionMode(path.join(profileDir, 'app-settings.json'))) === 'yolo',
+    policyMode: () => readPolicyMode(profileDir),
+    env: (cwd) => {
+      const base = hostWorkerBaseEnv(process.env)
+      return spawner?.checkEnv ? spawner.checkEnv(base, cwd).env : base
+    },
+    nodePath: agentCaptureNodeOf,
+    orchEnv: () => spawner?.orchEnvNow(),
+    log: (m) => log.write(m)
+  })
+  /** `astera sessions`' registries: answered here and read back by `sessions create` for its answer. The agent terminal
+   *  sessions are rows too, from their manager. */
   const hostSessions = registrySessions({
     ptys: registry,
     procs,
     hookEventsDir: hookEventsDirIn(profileDir),
-    accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json'))
+    accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
+    agentTerminals
   })
   // **The Host's ACP agent sessions** (S5 Task 9): conversations with the registered ACP agents, started by this
   // process's own factory (spawner or not) and held here whether or not an app is attached. Their permission cards follow

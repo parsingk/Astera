@@ -821,25 +821,30 @@ export type AcpLifecycle =
   | 'closed'
   | 'failed'
 
-/** An ACP agent session's agent: its catalog id, the `ext_` registration it was started from, and its name then. */
+/** A registered agent's session's agent: its catalog id, the `ext_` registration it was started from, and its name then.
+ *  `acp` for an ACP conversation (a `chat` row), `pty` for the agent's own terminal screen (a `terminal` row on no account:
+ *  Antigravity, OpenCode). */
 export interface SessionAgent {
   readonly id: string
   readonly instanceId: string
   readonly name: string
-  readonly adapter: 'acp'
+  readonly adapter: 'acp' | 'pty'
 }
 
-/** Where the Host reads each fact of a session from; `none` means it cannot say. */
+/** Where the Host reads each fact of a session from; `none` means it cannot say. An agent terminal session reads its status
+ *  and prompt from Antigravity's OSC 7501 records (`osc7501`) or OpenCode's status plugin (`plugin`), and Antigravity's
+ *  usage from its statusLine (`agent-statusline`). */
 export interface SessionSources {
-  readonly status: 'hooks' | 'rollout' | 'chat' | 'none'
-  readonly prompt: 'hooks' | 'chat' | 'none'
-  readonly usage: 'statusline' | 'rollout' | 'chat' | 'none'
+  readonly status: 'hooks' | 'rollout' | 'chat' | 'osc7501' | 'plugin' | 'none'
+  readonly prompt: 'hooks' | 'chat' | 'osc7501' | 'plugin' | 'none'
+  readonly usage: 'statusline' | 'rollout' | 'chat' | 'agent-statusline' | 'none'
   readonly conversation: 'transcript' | 'rollout' | 'chat' | 'none'
 }
 
 /** One session as `astera sessions list` and `sessions create` answer it. An ACP agent session (`--agent`) is a `chat`
- *  row with no account, naming its `agent` and `lifecycle`, and `restartOf` when it was restarted from another; the
- *  other sessions have none of the three. */
+ *  row with no account, naming its `agent` and `lifecycle`, and `restartOf` when it was restarted from another; an agent
+ *  terminal session (Antigravity, OpenCode) is a `terminal` row with no account naming its `agent`; the other sessions
+ *  have none of the three. */
 export interface HostSession {
   readonly id: string
   readonly kind: 'terminal' | 'chat'
