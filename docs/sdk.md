@@ -318,18 +318,21 @@ Task without it. `tasks.list({ runId, status, ready, brief })` and
 lifecycle Run is completed, to carry the Run through GitHub: it has no worker, and `tasks.create` on that Run is
 refused while it is open.
 
-`tasks.delegate({ runId, objective, agent, acceptance?, title?, deps?, review?, reviewer?, key? })` hands a Task in a
-Run to any agent that may take it, as `astera tasks delegate` does, and Astera places it whoever drives the Run, a Run
-its coordinator drives included. `agent` is account ids (a string, comma separated, or a list, in failover order) or a
-registered external agent's `ext_` id, one `agents.eligible({ runId, role: 'worker' })` lists as eligible: one that is
-not is `INVALID_ARGUMENTS` with its reason, and an id nothing has is `NOT_FOUND`. The Task's spec is `objective`, then
-each of `acceptance` (1 to 20 criteria of at most 500 characters) under an `## Acceptance criteria` heading, and the
-criteria are kept as `acceptanceCriteria`. `reviewer` is checked the same way against the reviewer role and kept as the
-Task's `reviewer`. It answers a `DelegatedTask`: `{ task, placedBy: 'astera' }`. `key` makes a retry safe for good:
-the same key in the same Run with the same input answers the Task it made with `deduplicated: true` and starts
-nothing, after the Host restarts too; with other input it is `CONFLICT`. A `requestId` protects a retry only while
-the same Host is up. From inside an agent session only the Run's coordinator may delegate (`PERMISSION_DENIED`
-otherwise); a sandboxed Job takes no external agent (`CONFLICT`). An Astera from before it answers
+`tasks.delegate({ runId, objective, agent, acceptance?, validate?, title?, deps?, review?, reviewer?, key? })` hands a
+Task in a Run to any agent that may take it, as `astera tasks delegate` does, and Astera places it whoever drives the
+Run, a Run its coordinator drives included. `agent` is account ids (a string, comma separated, or a list, in failover
+order) or a registered external agent's `ext_` id, one `agents.eligible({ runId, role: 'worker' })` lists as eligible:
+one that is not is `INVALID_ARGUMENTS` with its reason, and an id nothing has is `NOT_FOUND`. The Task's spec is
+`objective`, then each of `acceptance` (1 to 20 criteria of at most 500 characters) under an `## Acceptance criteria`
+heading, and the criteria are kept as `acceptanceCriteria`. `validate` names the checks its result must pass before it
+counts as done, as `tasks.create`'s `validate` does and refused as it is (an unknown run configuration is `NOT_FOUND`, a
+plugin that offers no completion checks `PLUGIN_CAPABILITY_MISSING`), so a delegated Task's `succeeded` is Astera's own
+check, not its worker's word alone; they are kept as `validateConfigIds`. `reviewer` is checked the same way against the
+reviewer role and kept as the Task's `reviewer`. It answers a `DelegatedTask`: `{ task, placedBy: 'astera' }`. `key`
+makes a retry safe for good: the same key in the same Run with the same input answers the Task it made with
+`deduplicated: true` and starts nothing, after the Host restarts too; with other input it is `CONFLICT`. A `requestId`
+protects a retry only while the same Host is up. From inside an agent session only the Run's coordinator may delegate
+(`PERMISSION_DENIED` otherwise); a sandboxed Job takes no external agent (`CONFLICT`). An Astera from before it answers
 `VERSION_MISMATCH`.
 
 `tasks.result(taskId, { revision? })` answers what a Task came to, as `astera tasks result` does: a `CollaborationResult`
