@@ -83,6 +83,20 @@ describe('createAgentTerminalStates', () => {
     expect(states.stateOf(ID)).toBeNull()
     expect(attention.get(ID)).toBe('idle')
   })
+
+  // Task 8's review, carried to Task 9: a push without a title (most of them) kept replacing the whole entry, so the title
+  // an earlier push carried was gone from the state a window that mounts later reads (agentTerminal.list)
+  it('keeps the title an earlier push carried when a later one carries none, and takes a new one', () => {
+    const states = createAgentTerminalStates({ attention: createAttentionState(), send: () => {} })
+    states.pushed({ t: 'agent-terminal-state', id: ID, state: 'working', prompt: null, alive: true, notify: false, title: 'Fix the build' })
+    states.pushed({ t: 'agent-terminal-state', id: ID, state: 'waiting', prompt: 'permission', alive: true, notify: true })
+    expect(states.stateOf(ID)).toEqual({ id: ID, state: 'waiting', prompt: 'permission', alive: true, title: 'Fix the build' })
+    states.pushed({ t: 'agent-terminal-state', id: ID, state: 'working', prompt: null, alive: true, notify: false, title: 'Fix the tests' })
+    expect(states.stateOf(ID)?.title).toBe('Fix the tests')
+    // Another session's title is its own
+    states.pushed({ t: 'agent-terminal-state', id: 'agt_00000000000b', state: 'working', prompt: null, alive: true, notify: false })
+    expect(states.stateOf('agt_00000000000b')).toEqual({ id: 'agt_00000000000b', state: 'working', prompt: null, alive: true })
+  })
 })
 
 describe('adoptAgentTerminal: the reattach sweep’s agent adopter', () => {

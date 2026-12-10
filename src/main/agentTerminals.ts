@@ -72,7 +72,9 @@ export function createAgentTerminalStates(d: {
       }
       const { notify, ...state } = s
       try {
-        if (state.alive) last.set(state.id, state)
+        // Most pushes carry no title: the one an earlier push carried stays (what a window that mounts later reads)
+        const held = last.get(state.id)?.title
+        if (state.alive) last.set(state.id, state.title === undefined && held !== undefined ? { ...state, title: held } : state)
         else last.delete(state.id)
         for (const v of agentAttentionSteps(d.attention.get(state.id), s)) d.attention.set(state.id, v)
         // The session ended: its verdict goes, as a chat session's does at its exit. A resume starts from idle.
