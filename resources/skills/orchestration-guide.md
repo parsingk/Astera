@@ -1365,7 +1365,7 @@ should be a specific agent whose own words you must not take for the outcome.
 |---|---|
 | know which agents exist and what each has been verified for | `agents list`, `agents inspect --agent <agentId>`; `agents doctor --agent <agentId>` asks whether the program is installed |
 | know who can take a role right now, and why another cannot | `agents eligible --run <runId> --role worker` (or `--role reviewer`) |
-| hand a Task with acceptance criteria to one of them | `tasks delegate --run <runId> --objective <text> --agent <who> --acceptance <criterion>` (repeat the flag; add `--key` so a retry is safe) |
+| hand a Task with acceptance criteria to one of them | `tasks delegate --run <runId> --objective <text> --agent <who> --acceptance <criterion>` (repeat the flag; `--validate <configId,…>` names the checks it must pass; add `--key` so a retry is safe) |
 | learn what a Task came to | `tasks result --task <taskId> [--revision <n>]` |
 | ask for follow-up work on it | `tasks revise --task <taskId> --instruction <text>` |
 | have the work reviewed by a chosen agent | `tasks review --task <taskId> --reviewer <id> [--require-independent]` |

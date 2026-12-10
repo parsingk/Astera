@@ -12066,6 +12066,41 @@ describe('tasks-delegate (task-delegate)', () => {
     expect((await as(person, { ...args, run: 'rNope' })).status).toBe(404)
   })
 
+  // Universal agents Task 20 (a gap the contract suite found): a delegated Task names the checks its result must pass, as
+  // tasks add does, so its success is the Host's own check and not its worker's word alone
+  it('--validate names the checks the result must pass, refused as tasks add refuses them, and is part of the keyed request', async () => {
+    const { deps, as } = setup(runState({ coordinator: 'coordC' }))
+    const asked: string[] = []
+    deps.listRunConfigs = async (p) => {
+      asked.push(p)
+      return [{ id: 'unit', name: 'unit tests', type: 'npm' }, { id: 'lint', name: 'lint', type: 'npm' }]
+    }
+    const coordinator: Caller = { sessionId: 'coordC', role: 'cli' }
+    const args = { run: 'rD', objective: 'o', agent: EXT.id, key: 'k-v' }
+    const r = await as(coordinator, { ...args, validate: 'unit, lint' })
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    expect(body(r).task.validateConfigIds).toEqual(['unit', 'lint'])
+    // The Run's Job's project folder is where the configurations are read
+    expect(asked).toEqual(['D:/p'])
+    // The same key and checks answer it again; other checks, or none, are another request
+    expect(body(await as(coordinator, { ...args, validate: 'unit,lint' }))).toMatchObject({ deduplicated: true })
+    for (const validate of ['unit', 'lint,unit', undefined])
+      expect((await as(coordinator, { ...args, validate })).status, String(validate)).toBe(409)
+    // Refused as tasks add refuses them: an unknown configuration is 404 naming the Job, a bad list or github:ci 400
+    expect(await as(coordinator, { ...args, key: 'k-x', validate: 'unit,nope' })).toEqual({
+      status: 404,
+      body: { error: "unknown run configuration: nope (not one of job jD's)", jobId: 'jD' }
+    })
+    for (const validate of ['unit,', '', 'github:ci', 'unit,github:ci']) expect((await as(coordinator, { ...args, key: 'k-x', validate })).status, validate).toBe(400)
+    expect(deps.getState().tasks).toHaveLength(1)
+    // Without it the Task has no checks, as before
+    expect(body(await as(coordinator, { run: 'rD', objective: 'o2', agent: EXT.id })).task.validateConfigIds).toBeUndefined()
+    expect(parseArgs(['tasks', 'delegate', '--run', 'rD', '--objective', 'o', '--agent', EXT.id, '--validate', 'unit,lint'])).toMatchObject({
+      cmd: 'tasks-delegate',
+      args: { validate: 'unit,lint' }
+    })
+  })
+
   it('(f) acceptance criteria are 1 to 20, each non-empty and at most 500 characters', async () => {
     const { deps, as } = setup(runState({ app: true }))
     const args = { run: 'rD', objective: 'o', agent: EXT.id }

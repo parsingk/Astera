@@ -14,6 +14,7 @@ import { callerScopeOf } from './scope'
 import { createTask, type OrchState, type Res } from './state'
 import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DEFAULT_TITLE_MAX, DELEGATION_KEY_MAX, type Task } from './types'
 import { EXTERNAL_AGENT_ID } from '../settings/externalReviewers'
+import { GITHUB_CI_CHECK } from '../github/lifecycle'
 
 type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
@@ -32,6 +33,9 @@ export interface DelegateRequest {
   /** The objective, then the criteria under `## Acceptance criteria`: what the worker reads. */
   spec: string
   acceptance?: string[]
+  /** The checks the result must pass (`--validate`, as tasks add takes it): run configuration ids or `plugin:<id>`, still
+   *  unchecked against the Run's Job. Absent: none. */
+  validate?: string[]
   target: DelegateTarget
   deps: string[]
   review: boolean
@@ -73,6 +77,15 @@ export function parseDelegation(args: Record<string, unknown>): { ok: true; req:
       acceptance.push(c.trim())
     }
   }
+  let validate: string[] | undefined
+  if (args.validate !== undefined) {
+    const raw = text(args.validate)
+    if (raw === null) return no('--validate needs a value: run configuration ids (from `run-configs list`) or plugin:<id> checks')
+    const ids = raw.split(',').map((x) => x.trim())
+    if (ids.some((x) => x === '')) return no('--validate must not contain an empty entry')
+    if (ids.includes(GITHUB_CI_CHECK)) return no("github:ci is the GitHub lifecycle's own check; Astera adds it")
+    validate = ids
+  }
   const agent = text(args.agent)
   if (agent === null) return no('--agent is required: an account id (several separated by commas) or an external agent id, from `agents eligible --role worker`')
   const target = targetOf(agent.trim(), '--agent')
@@ -101,6 +114,7 @@ export function parseDelegation(args: Record<string, unknown>): { ok: true; req:
       objective,
       spec: delegationSpec(objective, acceptance),
       ...(acceptance !== undefined ? { acceptance } : {}),
+      ...(validate !== undefined ? { validate } : {}),
       target,
       deps: deps as string[],
       review: args.review === true,
@@ -131,8 +145,8 @@ const reviewerOf = (t: DelegateTarget, accountIds?: string[]): NonNullable<Task[
 const sameList = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
   (a ?? []).length === (b ?? []).length && (a ?? []).every((x, i) => x === (b ?? [])[i])
 
-/** Whether a Task this key made is the same request: its stored title, spec, criteria, worker, deps, review and reviewer.
- *  What Astera derived (the sandbox mark, the inherited agent profile) is not the caller's and is not compared. */
+/** Whether a Task this key made is the same request: its stored title, spec, criteria, checks, worker, deps, review and
+ *  reviewer. What Astera derived (the sandbox mark, the inherited agent profile) is not the caller's and is not compared. */
 export function sameDelegation(task: Task, req: DelegateRequest): boolean {
   const worker = 'externalAgentId' in req.target
     ? task.externalAgentId === req.target.externalAgentId && (task.accountIds?.length ?? 0) === 0
@@ -149,6 +163,7 @@ export function sameDelegation(task: Task, req: DelegateRequest): boolean {
     task.title === req.title &&
     task.spec === req.spec &&
     sameList(task.acceptanceCriteria, req.acceptance) &&
+    sameList(task.validateConfigIds, req.validate) &&
     worker &&
     sameList(task.deps, req.deps) &&
     (task.reviewRequested === true) === req.review &&
@@ -188,6 +203,9 @@ export interface DelegatePorts {
   /** task-create's checks of a new Task's worker in this Run (command.ts), with the coordinator's refusal of an external
    *  agent lifted, since Astera places this Task: the ids it runs on and the agent profile it inherits, or the refusal. */
   target(runId: string, target: DelegateTarget): Promise<{ ok: true; accountIds?: string[]; externalAgentId?: string; agentProfileId?: string } | { ok: false; reply: Reply }>
+  /** tasks add's check of `--validate`'s ids against the Run's Job (its run configurations, and the plugins that offer
+   *  checks): the refusal, or null when each may be named. */
+  checks(runId: string, ids: string[]): Promise<Reply | null>
   /** task-create's account check (`parseAccountList`), for `--reviewer`'s accounts. */
   accounts(raw: string, flag: string): Promise<{ ok: true; ids: string[] } | { ok: false; reply: Reply }>
   /** `agents eligible --run --role` for this caller (its sandbox included); a Reply when the agents cannot answer. */
@@ -234,6 +252,10 @@ export async function delegateTask(io: DelegatePorts, args: Record<string, unkno
     if (refused) return refused
     reviewer = reviewerOf(named, ids)
   }
+  if (req.validate !== undefined) {
+    const refused = await io.checks(req.runId, req.validate)
+    if (refused) return refused
+  }
   // The state again: the checks above awaited, and a second delegate with this key may have landed meanwhile
   const latest = io.state()
   const raced = keyedAnswer(latest, req)
@@ -253,6 +275,7 @@ export async function delegateTask(io: DelegatePorts, args: Record<string, unkno
       ...(io.callerBoxed ? { sandboxed: true } : {}),
       ...(req.review ? { reviewRequested: true } : {}),
       ...(req.acceptance !== undefined ? { acceptanceCriteria: req.acceptance } : {}),
+      ...(req.validate !== undefined ? { validateConfigIds: req.validate } : {}),
       delegation: { by: io.caller.agent ? io.caller.sessionId : 'person', ...(req.key !== undefined ? { key: req.key } : {}), at: io.now },
       ...(reviewer !== undefined ? { reviewer } : {}),
       hostPlaced: true

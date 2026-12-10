@@ -135,6 +135,9 @@ export interface DelegateTaskInput {
   readonly agent: string | readonly string[]
   /** What the result must meet: 1 to 20 criteria of at most 500 characters. */
   readonly acceptance?: readonly string[]
+  /** The checks the result must pass before it counts as done, as `tasks.add` takes them: run configuration ids, or
+   *  `plugin:<id>` for a completion check plugin. */
+  readonly validate?: readonly string[]
   /** A short name. Default: the objective's first line. */
   readonly title?: string
   /** The ids of the Tasks it waits for. */
@@ -480,6 +483,7 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
       const objective = need('objective', input.objective)
       const agent = who('agent', input.agent)
       const reviewer = input.reviewer !== undefined ? who('reviewer', input.reviewer) : undefined
+      const validate = input.validate !== undefined ? idList('validate', input.validate) : undefined
       if (input.acceptance !== undefined && (!Array.isArray(input.acceptance) || input.acceptance.some((c) => typeof c !== 'string')))
         throw invalid('acceptance is a list of criteria')
       if (input.title !== undefined) need('title', input.title)
@@ -491,6 +495,7 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
         objective,
         agent,
         ...(input.acceptance !== undefined ? { acceptance: [...input.acceptance] } : {}),
+        ...(validate !== undefined ? { validate } : {}),
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.deps !== undefined && input.deps.length > 0 ? { deps: [...input.deps] } : {}),
         ...(input.review === true ? { review: true } : {}),

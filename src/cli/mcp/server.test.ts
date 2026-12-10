@@ -849,6 +849,12 @@ describe('the MCP server', () => {
     expect(calls[1]).toEqual({ cmd: 'tasks-delegate', args: { run: 'run_1', objective: 'o', agent: 'acc_1,acc_2', reviewer: 'acc_3,acc_4', key }, request: undefined })
     expect((await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1', key: `${key}k` } })).isError).toBe(true)
     expect(calls).toHaveLength(2)
+    // Universal agents Task 20: the checks its result must pass go as tasks add's --validate list
+    const checked = await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1', validate: ['unit', 'plugin:lint'] } })
+    expect(checked.isError, JSON.stringify(checked.content)).toBeFalsy()
+    expect(calls[2]).toEqual({ cmd: 'tasks-delegate', args: { run: 'run_1', objective: 'o', agent: 'acc_1', validate: 'unit,plugin:lint' }, request: undefined })
+    expect((await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1', validate: [] } })).isError).toBe(true)
+    expect(calls).toHaveLength(3)
     const { tools } = await client.listTools()
     const tool = tools.find((t) => t.name === 'delegate_task')
     expect(tool?.annotations?.readOnlyHint).toBe(false)

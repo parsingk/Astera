@@ -1986,6 +1986,25 @@ async function sessionAliveOf(deps: OrchServerDeps, cmd: string): Promise<(sessi
   return (id) => running === null || running.has(id)
 }
 
+/** Why `--validate`'s ids cannot be the checks of a Task of Job `owner`, or null when each can (tasks add, and tasks delegate
+ *  through its port). A plugin's check (plugin Phase 5 C7): its plugin must be here, offer checks and be enabled; it is no
+ *  run configuration, so the configuration list neither knows it nor is needed for it. Every other id is one of the run
+ *  configurations of the Job's project folder. */
+async function checksRefusal(deps: OrchServerDeps, owner: Job, ids: string[]): Promise<Reply | null> {
+  const pluginRefusal = await pluginCheckRefusal(deps, ids)
+  if (pluginRefusal) return pluginRefusal
+  const configIds = ids.filter((x) => pluginIdOfCheck(x) === null)
+  if (configIds.length > 0 && !deps.listRunConfigs) return conflict('run configurations cannot be listed here')
+  const known = new Set(configIds.length > 0 ? (await deps.listRunConfigs!(owner.cwd)).map((c) => c.id) : [])
+  const unknown = configIds.filter((x) => !known.has(x))
+  if (unknown.length > 0)
+    return {
+      status: 404,
+      body: { error: `unknown run configuration: ${unknown.join(', ')} (not one of job ${owner.id}'s)`, jobId: owner.id }
+    }
+  return null
+}
+
 /** The agents' rows as `agents list` answers them (universal agents Task 6), or the refusal when this caller has no
  *  agents: only the Host injects them. Read by `agents eligible`, `tasks delegate` and `tasks review`. */
 async function agentRows(deps: OrchServerDeps): Promise<AgentRow[] | Reply> {
@@ -3074,19 +3093,8 @@ export async function handleCommand(
         if (ids.includes(GITHUB_CI_CHECK)) return bad("github:ci is the GitHub lifecycle's own check; Astera adds it")
         const owner = job !== null ? s.jobs.find((j) => j.id === job) : jobOf(s, s.runs.find((r) => r.id === run)!)
         if (!owner) return notFound(`unknown job for run: ${String(run)}`)
-        // A plugin's check (plugin Phase 5 C7): its plugin must be here, offer checks and be enabled. It is no run
-        // configuration, so the configuration list neither knows it nor is needed for it.
-        const pluginRefusal = await pluginCheckRefusal(deps, ids)
-        if (pluginRefusal) return pluginRefusal
-        const configIds = ids.filter((x) => pluginIdOfCheck(x) === null)
-        if (configIds.length > 0 && !deps.listRunConfigs) return conflict('run configurations cannot be listed here')
-        const known = new Set(configIds.length > 0 ? (await deps.listRunConfigs!(owner.cwd)).map((c) => c.id) : [])
-        const unknown = configIds.filter((x) => !known.has(x))
-        if (unknown.length > 0)
-          return {
-            status: 404,
-            body: { error: `unknown run configuration: ${unknown.join(', ')} (not one of job ${owner.id}'s)`, jobId: owner.id }
-          }
+        const refused = await checksRefusal(deps, owner, ids)
+        if (refused) return refused
       }
       const profiled = publicProfileArgs(args)
       if ('error' in profiled) return bad(profiled.error)
@@ -4342,6 +4350,11 @@ export async function handleCommand(
               hostPlaced: true,
               flags: { externalAgent: '--agent', account: '--agent' }
             }),
+          checks: async (runId, ids) => {
+            const run = deps.getState().runs.find((r) => r.id === runId)
+            const owner = run && jobOf(deps.getState(), run)
+            return owner ? checksRefusal(deps, owner, ids) : notFound(`unknown job for run: ${runId}`)
+          },
           accounts: async (raw, flag) => {
             const parsed = parseAccountList(raw, await deps.listAccounts(), flag)
             return parsed.ok ? parsed : { ok: false, reply: parsed.missing ? notFound(parsed.reason) : bad(parsed.reason) }

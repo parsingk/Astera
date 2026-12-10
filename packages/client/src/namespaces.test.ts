@@ -375,7 +375,7 @@ describe('astera.tasks.delegate', () => {
   it('sends the run, objective, agent and the rest as the Host names them, and answers the public shape', async () => {
     const { host, astera } = await setup(answers)
     const made = await astera.tasks.delegate(
-      { runId: 'run_1', objective: 'Fix it', agent: ['acc_1', 'acc_2'], acceptance: ['tests pass'], deps: ['tsk_0'], review: true, reviewer: 'ext_0a1b2c3d', key: 'k-1' },
+      { runId: 'run_1', objective: 'Fix it', agent: ['acc_1', 'acc_2'], acceptance: ['tests pass'], validate: ['unit', 'plugin:lint'], deps: ['tsk_0'], review: true, reviewer: 'ext_0a1b2c3d', key: 'k-1' },
       { requestId: 'req-1' }
     )
     expect(made).toEqual({ task: { ...TASK, delegation: { by: 'person', at: 'T' } }, placedBy: 'astera' })
@@ -384,7 +384,7 @@ describe('astera.tasks.delegate', () => {
     expect(sent(host)).toEqual([
       [
         'tasks-delegate',
-        { run: 'run_1', objective: 'Fix it', agent: 'acc_1,acc_2', acceptance: ['tests pass'], deps: ['tsk_0'], review: true, reviewer: 'ext_0a1b2c3d', key: 'k-1' },
+        { run: 'run_1', objective: 'Fix it', agent: 'acc_1,acc_2', acceptance: ['tests pass'], validate: 'unit,plugin:lint', deps: ['tsk_0'], review: true, reviewer: 'ext_0a1b2c3d', key: 'k-1' },
         'req-1'
       ],
       ['tasks-delegate', { run: 'run_1', objective: 'Fix it', agent: 'ext_0a1b2c3d', key: 'k-again' }, undefined]
@@ -398,7 +398,9 @@ describe('astera.tasks.delegate', () => {
       { runId: 'r', objective: '', agent: 'a' },
       { runId: 'r', objective: 'o', agent: [] },
       { runId: 'r', objective: 'o', agent: 'a', key: '' },
-      { runId: 'r', objective: 'o', agent: 'a', acceptance: 'one' }
+      { runId: 'r', objective: 'o', agent: 'a', acceptance: 'one' },
+      { runId: 'r', objective: 'o', agent: 'a', validate: [] },
+      { runId: 'r', objective: 'o', agent: 'a', validate: ['unit,lint'] }
     ])
       expect((await rejection(astera.tasks.delegate(input as never))).code, JSON.stringify(input)).toBe('INVALID_ARGUMENTS')
     expect(sent(host)).toEqual([])

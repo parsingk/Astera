@@ -956,7 +956,7 @@ astera runs    reconverge --id <runId>
 
 astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
 astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>]
-astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--key <text>]
+astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--validate <configId,…>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--key <text>]
 astera tasks   result --task <taskId> [--revision <n>]
 astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
 astera tasks   review --task <taskId> --reviewer <accountId|ext_id> [--revision <n>] [--require-independent]
@@ -1258,10 +1258,12 @@ registered external agent's `ext_` id: one that `agents eligible --run <runId> -
 agent that may not take the role is a 2 with its reason, and an id nothing has is a 4. The accounts are checked as
 `tasks add --account` checks them, and the task runs as its Job's agent profile as a `tasks add` task does. The task's
 spec is the objective, then each `--acceptance` criterion (repeat the flag, up to 20, each at most 500 characters)
-under an `## Acceptance criteria` heading, and the criteria are kept on the task. Astera places the task itself,
-through the same loop and the same doors as any task it places, whoever drives the run: a run its coordinator drives
-takes a delegated task, even one an external agent works, and the coordinator does not start it: `worker-start` on a
-delegated task is a 6 for everyone but Astera's own loop and the app's
+under an `## Acceptance criteria` heading, and the criteria are kept on the task. `--validate` names the checks its
+result must pass before it counts as done, as `tasks add --validate` names them and refuses them (an unknown run
+configuration is a 4), so a delegated task's `succeeded` is the Host's own check, not its worker's word alone. Astera
+places the task itself, through the same loop and the same doors as any task it places, whoever drives the run:
+a run its coordinator drives takes a delegated task, even one an external agent works, and the coordinator does not
+start it: `worker-start` on a delegated task is a 6 for everyone but Astera's own loop and the app's
 manual Start. On a run made with `run-create` that has no worktree of its
 own, the task works in the run's folder, where that coordinator's own `worker-start` puts a worker by default, and
 Astera neither makes a worktree for the run nor merges the coordinator's worktrees there. A delegated task waits there
