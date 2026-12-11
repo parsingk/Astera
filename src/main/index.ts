@@ -55,6 +55,7 @@ import { registerPreviewCapture } from './preview/capture'
 import { RollingCoordinator } from '../core/rolling/claudeCoordinator'
 import { SchedulerCoordinator } from './scheduler'
 import { hostAgentDriver, isAgentSessionId, ptyWriteOrThrow } from './agentSend'
+import { agentReplyDeps } from './slackAgentFeed'
 import { agentRoutedDriver, chatDriver, ptyDriver, routedDriver } from '../core/sessions/sessionDriver'
 import { CodexRollingCoordinator } from '../core/rolling/codexCoordinator'
 import { rolloutOwnerReader } from '../core/rolling/rolloutOwner'
@@ -689,6 +690,8 @@ app.whenReady().then(async () => {
       // A person's reply, written marked as a person's (observe deferred fix round 2, Important a)
       deliverChat: (sid, text) => sessionDriver.deliver(sid, text, { person: true }),
       answerChat: (sid, requestId, answer) => core!.chat.answer(sid, requestId, answer),
+      // An Antigravity or OpenCode session's thread: its reply goes only to the Host's `agent-send`, never to the pty above
+      ...agentReplyDeps({ notifier: slack, driver: hostAgents }),
       log: slackLog
     }),
     createClient: (appToken) => createSocketClient(appToken),
@@ -843,13 +846,10 @@ app.whenReady().then(async () => {
   // only when the agent is free. The route is built by registerIpc and handed back (onAgentSendReady); until then a send
   // is refused, and no schedule is armed before it (they come from the Host's pushes).
   let agentSendRoute: Parameters<typeof hostAgentDriver>[0] | null = null
-  const schedulerDriver = agentRoutedDriver(
-    isAgentSessionId,
-    hostAgentDriver((cmd, args) =>
-      agentSendRoute ? agentSendRoute(cmd, args) : Promise.reject(new Error('the Host route is not ready'))
-    ),
-    sessionDriver
+  const hostAgents = hostAgentDriver((cmd, args) =>
+    agentSendRoute ? agentSendRoute(cmd, args) : Promise.reject(new Error('the Host route is not ready'))
   )
+  const schedulerDriver = agentRoutedDriver(isAgentSessionId, hostAgents, sessionDriver)
   // Session scheduler: runs periodic commands automatically. Logs share rolling.log ([sched] prefix)
   const scheduler = new SchedulerCoordinator({
     deliver: (id, text) => schedulerDriver.deliver(id, text),

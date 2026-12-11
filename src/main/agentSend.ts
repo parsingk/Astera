@@ -19,7 +19,9 @@ export class AgentSendError extends Error {
   constructor(
     readonly code: AgentSendCode,
     message: string,
-    readonly typed?: true
+    readonly typed?: true,
+    /** `AGENT_BUSY`: why nothing was typed (the Host's `details.reason`). */
+    readonly reason?: string
   ) {
     super(message)
     this.name = 'AgentSendError'
@@ -48,8 +50,8 @@ export function hostAgentDriver(call: AgentSendCall): SessionDriver {
       const message = typeof body.error === 'string' ? body.error : `the Host answered ${answer.status}`
       const code = typeof body.code === 'string' && CODES.has(body.code) ? (body.code as AgentSendCode) : 'HOST'
       const details = typeof body.details === 'object' && body.details !== null ? (body.details as { reason?: unknown; typed?: unknown }) : null
-      const reason = code === 'AGENT_BUSY' && typeof details?.reason === 'string' ? ` (${details.reason})` : ''
-      throw new AgentSendError(code, `${message}${reason}`, details?.typed === true ? true : undefined)
+      const why = code === 'AGENT_BUSY' && typeof details?.reason === 'string' ? details.reason : undefined
+      throw new AgentSendError(code, `${message}${why !== undefined ? ` (${why})` : ''}`, details?.typed === true ? true : undefined, why)
     }
   }
 }

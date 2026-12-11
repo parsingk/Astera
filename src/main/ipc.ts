@@ -79,6 +79,7 @@ import { applyAdoptRolling } from './host/adoptRolling'
 import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdopt'
 import { reattachSessions, type ReattachResult } from './host/reattach'
 import { adoptAgentTerminal, agentTerminalNameOf, agentTerminalStateOf, createAgentTerminalStates } from './agentTerminals'
+import { createSlackAgentFeed } from './slackAgentFeed'
 import { agentScheduleTap, createAcpScheduleFeed, registerAgentSchedule } from './agentSend'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
 import { createPluginsRoute, hostSender } from './host/pluginsRoute'
@@ -7862,6 +7863,25 @@ export function registerIpc(
     client.onMessage((m) => hostRollView.pushed(m))
     // S5b Task 8: an agent terminal session's state. `pushed` never throws.
     client.onMessage((m) => agentTerminalStates.pushed(m))
+    // The app's own Slack follows the agent sessions the same way the Host's does, while this app holds Slack: from the same two
+    // pushes. `owns` is read per push, so a hand-over either way takes effect at the next one.
+    if (slack) {
+      const slackFeed = createSlackAgentFeed({
+        notifier: slack.notifier,
+        owns: () => slack.ownership.local(),
+        lastAnswer: async (id) => {
+          const r = await hostAcpSessions('sessions-read', { id, turns: 1 })
+          const turns = (r.body as { turns?: unknown } | null)?.turns
+          const last = Array.isArray(turns) ? (turns.at(-1) as { role?: unknown; text?: unknown } | undefined) : undefined
+          return r.status === 200 && last?.role === 'assistant' && typeof last.text === 'string' && last.text.trim() !== '' ? last.text.trim() : null
+        },
+        log: (m) => hostWiring?.log(`host: ${m}`)
+      })
+      client.onMessage((m) => {
+        slackFeed.agentTerminal(m)
+        slackFeed.acpSession(m)
+      })
+    }
     // The same push is the scheduler's busy signal for an `agt_` session, its end, and its re-arm of a saved schedule.
     if (scheduler) {
       const tap = agentScheduleTap({ scheduler, savedConfig: (id) => core.schedulerConfig.get(id) })

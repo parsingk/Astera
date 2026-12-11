@@ -1,0 +1,154 @@
+// The app's Slack following Antigravity and OpenCode sessions (release step 5) when the APP holds Slack: an older Host
+// with no `HOST_YIELD_SLACK` handover, or an app that kept the socket. The Host's own Slack does this in
+// host/slackAgentSessions.ts, from its managers' signals; the app hears the same things as pushes, `agent-terminal-state`
+// (an `agt_` terminal) and `acp-session-state` (an `acp_` chat), and maps them the same way:
+//
+// - an agent terminal: `notify` with a prompt is a needs-you, `notify` with none a turn end, `alive: false` its end;
+// - an agent chat: `waiting` with a permission card is a needs-you, working→idle a turn end quoting its last answer,
+//   `ended` its end.
+//
+// A session is followed from its first push that says `slack: true` (an older Host says nothing, and is not followed).
+// **The app keeps an agent thread in memory only**: after an app restart a new root post starts a new thread, and the
+// notifier has no way to move a thread from one id to another, so a checkpoint restart (`restartOf`) starts a new thread
+// under the new id while the old id's ends with its own end note.
+//
+// A reply typed into a thread goes only through `slackAgentDeliver`: the Host's `agent-send` (by 'slack'), never a pty write.
+import { isAcpSessionId } from '../core/acpSessions/ids'
+import { isAgentTerminalId } from '../core/agentTerminals/ids'
+import type { AgentInputResult } from '../core/sessions/agentInput'
+import type { SessionDriver } from '../core/sessions/sessionDriver'
+import type { SlackNotifier } from '../core/slack/notifier'
+import { AgentSendError } from './agentSend'
+
+const REASONS: ReadonlySet<string> = new Set(['working', 'prompt', 'unknown', 'not-ready'])
+
+/** A Slack reply for an agent session, through the Host's `agent-send` as a person's, answered as the inbox reads it. A
+ *  refusal says nothing was typed unless the Host said the text is already in the agent's input (`typed`); an answer this
+ *  does not know reads as nothing typed (`BUSY`, `unknown`), the safe reading. */
+export function slackAgentDeliver(driver: SessionDriver): (id: string, text: string) => Promise<AgentInputResult> {
+  return async (id, text) => {
+    try {
+      await driver.deliver(id, text, { person: true })
+      return { ok: true }
+    } catch (e) {
+      if (!(e instanceof AgentSendError)) return { ok: false, code: 'BUSY', reason: 'unknown' }
+      const typed = e.typed === true ? ({ typed: true } as const) : {}
+      switch (e.code) {
+        case 'NOT_FOUND':
+          return { ok: false, code: 'NOT_FOUND' }
+        case 'SESSION_ENDED':
+          return { ok: false, code: 'ENDED', ...typed }
+        case 'EMPTY_TEXT':
+          return { ok: false, code: 'EMPTY' }
+        case 'AGENT_BUSY':
+          return { ok: false, code: 'BUSY', reason: e.reason !== undefined && REASONS.has(e.reason) ? (e.reason as 'working') : 'unknown', ...typed }
+        default:
+          return { ok: false, code: 'BUSY', reason: 'unknown' }
+      }
+    }
+  }
+}
+
+/** The two inbox deps an app-held Slack gives for agent sessions: which ids are agent sessions (the notifier's), and the
+ *  reply's route, the Host's `agent-send`. Passing both is what keeps a reply from being read as a Claude Code or Codex
+ *  session's (a pty write) or a chat's (a card answer). */
+export function agentReplyDeps(d: {
+  notifier: Pick<SlackNotifier, 'isAgent'>
+  driver: SessionDriver
+}): { isAgent(id: string): boolean; deliverAgent(id: string, text: string): Promise<AgentInputResult> } {
+  return { isAgent: (id) => d.notifier.isAgent(id), deliverAgent: slackAgentDeliver(d.driver) }
+}
+
+export interface SlackAgentFeed {
+  /** One Host message; only `agent-terminal-state` is read. Never throws. */
+  agentTerminal(m: unknown): void
+  /** One Host message; only `acp-session-state` is read. Never throws. */
+  acpSession(m: unknown): void
+}
+
+const record = (m: unknown): Record<string, unknown> | null => (typeof m === 'object' && m !== null ? (m as Record<string, unknown>) : null)
+const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+
+export function createSlackAgentFeed(d: {
+  notifier: Pick<SlackNotifier, 'registerAgent' | 'onAgentNeedsYou' | 'onAgentTurnDone' | 'onAgentEnded' | 'isAgent'>
+  /** Whether this app holds Slack now. */
+  owns(): boolean
+  /** The session's last answer (`sessions-read --id <acp> --turns 1`), or null. */
+  lastAnswer(id: string): Promise<string | null>
+  log?(m: string): void
+}): SlackAgentFeed {
+  const log = (m: string): void => {
+    try {
+      d.log?.(m)
+    } catch {
+      /* nowhere to say it */
+    }
+  }
+  /** Told ended while the notifier still holds them for the end's delay: a start again inside it is followed anew. */
+  const ending = new Set<string>()
+  /** Each followed agent chat's last status, for its working→idle edge. */
+  const chatStatus = new Map<string, string>()
+  const followed = (id: string): boolean => d.notifier.isAgent(id) && !ending.has(id)
+  const follow = (id: string, title: string, cwd: string): void => {
+    ending.delete(id)
+    d.notifier.registerAgent({ id, title, cwd })
+  }
+  const ended = (id: string): void => {
+    if (!followed(id)) return
+    ending.add(id)
+    d.notifier.onAgentEnded(id)
+  }
+  const guarded = (what: string, fn: () => void): void => {
+    try {
+      if (d.owns()) fn()
+    } catch (err) {
+      log(`slack agent feed: ${what} failed: ${String(err)}`)
+    }
+  }
+
+  return {
+    agentTerminal: (m) =>
+      guarded('an agent terminal push', () => {
+        const v = record(m)
+        if (v === null || v.t !== 'agent-terminal-state' || typeof v.id !== 'string' || !isAgentTerminalId(v.id)) return
+        if (typeof v.alive !== 'boolean') return
+        if (!v.alive) return ended(v.id)
+        if (!followed(v.id)) {
+          if (v.slack !== true) return
+          follow(v.id, str(v.title) || str(v.name) || v.id, str(v.cwd))
+        }
+        if (v.notify !== true) return
+        if (v.prompt === null || v.prompt === undefined) d.notifier.onAgentTurnDone(v.id, null)
+        else d.notifier.onAgentNeedsYou(v.id)
+      }),
+    acpSession: (m) =>
+      guarded('an agent chat push', () => {
+        const v = record(m)
+        if (v === null || v.t !== 'acp-session-state' || typeof v.id !== 'string' || !isAcpSessionId(v.id)) return
+        const id = v.id
+        const status = v.status
+        if (status === 'ended') {
+          chatStatus.delete(id)
+          return ended(id)
+        }
+        if (status !== 'idle' && status !== 'working' && status !== 'waiting') return
+        if (!followed(id)) {
+          if (v.slack !== true) return
+          follow(id, str(v.title) || str(v.name) || id, str(v.cwd))
+        }
+        const before = chatStatus.get(id)
+        chatStatus.set(id, status)
+        if (status === 'waiting' && v.prompt === 'permission') d.notifier.onAgentNeedsYou(id)
+        else if (before === 'working' && status === 'idle') {
+          // Its last answer, read once; a read that fails still posts the turn's end, with no excerpt.
+          void d
+            .lastAnswer(id)
+            .catch((err: unknown) => {
+              log(`slack agent feed: the last answer of ${id} could not be read: ${String(err)}`)
+              return null
+            })
+            .then((text) => guarded('a turn end', () => d.notifier.onAgentTurnDone(id, text)))
+        }
+      })
+  }
+}
