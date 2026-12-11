@@ -1387,6 +1387,7 @@ export const ja: Catalog = {
   'settings.history.deleteBusy': '{name} が実行中のため {count} 件をスキップしました。',
   'history.delete.inUseUnknown': 'このプロジェクトフォルダーを使っているセッションがないことを確認できなかったため、削除しませんでした。少し待ってからもう一度お試しください。',
   'settings.history.deleteFailed': '{count} 件は削除できませんでした。',
+  'settings.history.deleteAgentKept': 'Antigravity・OpenCode の会話は削除しないため、{count} 件は非表示のままにします。',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': 'テーマ',
   'settings.theme.hint': '色・角丸・書体がまとめて変わります。ターミナルのフォントは下で個別に選びます。',

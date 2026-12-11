@@ -381,7 +381,8 @@ export interface ProjectSummary {
   updatedAt: string // ISO — mtime of that project's newest file
 }
 
-/** history.deleteProjects 의 결과. reason 은 SESSION:<제목> / RUN:<이름> / FAILED 중 하나다 —
+/** history.deleteProjects 의 결과. reason 은 SESSION:<제목> / RUN:<이름> / UNKNOWN / FAILED / AGENT_HISTORY(지우지 않는
+ *  Antigravity·OpenCode 대화가 남아 숨긴 채로 둔다) 중 하나다 —
  *  문장이 아니라 태그로 오는 이유는 worktrees 쪽과 같다(번역은 렌더러의 몫). */
 export interface HistoryDeletionResult {
   deleted: string[]

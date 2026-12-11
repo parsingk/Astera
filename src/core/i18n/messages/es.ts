@@ -1398,6 +1398,7 @@ export const es: Catalog = {
   'settings.history.deleteBusy': 'Se omitieron {count}: {name} está en ejecución.',
   'history.delete.inUseUnknown': 'No se pudo confirmar que nada esté usando esta carpeta de proyecto, así que no se eliminó nada. Vuelve a intentarlo en un momento.',
   'settings.history.deleteFailed': 'No se pudieron eliminar {count}.',
+  'settings.history.deleteAgentKept': 'Las conversaciones de Antigravity y OpenCode no se eliminan, así que {count} proyecto(s) siguen ocultos.',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': 'Tema',
   'settings.theme.hint':

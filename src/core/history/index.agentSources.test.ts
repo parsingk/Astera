@@ -144,6 +144,17 @@ describe('HistoryIndex with agent sources', () => {
     expect(await onlyAgent.deletionTargets('/w/q')).toEqual({ files: [], dirs: [], scanRoots: [] })
   })
 
+  // What "숨긴 프로젝트 기록 삭제" asks before it reports a folder as cleared: an agent row would bring it back.
+  it('hasAgentHistory says whether a folder still has agent rows, comparing paths as the list does', async () => {
+    const a = account('acc-a')
+    await claudeSession(a, '/w/claude', 's1')
+    const src = fakeSource(async () => [conv('c1', 'F:/w/a', '2099-01-01T00:00:00Z')])
+    index = new HistoryIndex(() => [a], undefined, undefined, {}, [src])
+    expect(await index.hasAgentHistory(process.platform === 'linux' ? 'F:/w/a' : 'f:\\w\\a')).toBe(true)
+    expect(await index.hasAgentHistory('/w/claude')).toBe(false)
+    expect(await new HistoryIndex(() => [a]).hasAgentHistory('F:/w/a')).toBe(false)
+  })
+
   it('a source that rejects contributes nothing, is logged once, and leaves the others and the accounts', async () => {
     const a = account('acc-a')
     await claudeSession(a, '/w/a', 's1')

@@ -376,6 +376,16 @@ export class HistoryIndex {
     return all
   }
 
+  /** Whether an agent source still lists a conversation in this folder. Deleting a hidden project's history asks it:
+   *  agent rows are never deleted, so such a folder would come back to the list if it were un-hidden. */
+  async hasAgentHistory(projectPath: string): Promise<boolean> {
+    const key = comparablePath(projectPath)
+    for (const source of this.agentSources) {
+      if ((await this.agentListOf(source)).some((c) => comparablePath(c.folder) === key)) return true
+    }
+    return false
+  }
+
   /** On expanding a project — parses only that project's (or those projects') transcripts to build
    *  the session list. */
   async page(req?: { accountId?: string; projectPath?: string; offset?: number; limit?: number }): Promise<{

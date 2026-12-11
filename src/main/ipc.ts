@@ -4618,10 +4618,12 @@ export function registerIpc(
       inUse: await inUseCheck(),
       targetsOf: (p) => core.history.deletionTargets(p),
       trash: (p) => shell.trashItem(p),
-      isEmptyDir: async (p) => (await fs.readdir(p)).length === 0
+      isEmptyDir: async (p) => (await fs.readdir(p)).length === 0,
+      hasAgentHistory: (p) => core.history.hasAgentHistory(p)
     })
-    // 목록이 지운 기록을 계속 들고 있지 않게. 아무것도 못 지웠으면 훑을 이유도 없다
-    if (result.deleted.length > 0) await core.history.refresh()
+    // 목록이 지운 기록을 계속 들고 있지 않게. 아무것도 못 지웠으면 훑을 이유도 없다. AGENT_HISTORY 로 남은
+    // 폴더도 그 Claude·Codex 파일은 이미 치워졌다
+    if (result.deleted.length > 0 || result.skipped.some((s) => s.reason === 'AGENT_HISTORY')) await core.history.refresh()
     return result
   })
 

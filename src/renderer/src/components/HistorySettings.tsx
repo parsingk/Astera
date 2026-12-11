@@ -81,8 +81,12 @@ export function HistorySettings(): React.JSX.Element {
         toast.success(t('settings.history.deleteDone', { count: r.deleted.length }))
       }
       setPicked(new Set())
-      // 이유는 태그로 온다(SESSION:<제목> / RUN:<이름> / UNKNOWN / FAILED) — 문장은 여기서 만든다
-      for (const m of historySkipMessages(r.skipped)) toast.error(t(m.key, m.params))
+      // 이유는 태그로 온다(SESSION:<제목> / RUN:<이름> / UNKNOWN / FAILED / AGENT_HISTORY) — 문장은 여기서 만든다.
+      // AGENT_HISTORY 는 실패가 아니다: 에이전트 대화는 원래 지우지 않으므로 그 폴더를 숨긴 채로 둔다는 안내다
+      for (const m of historySkipMessages(r.skipped)) {
+        if (m.key === 'settings.history.deleteAgentKept') toast.info(t(m.key, m.params))
+        else toast.error(t(m.key, m.params))
+      }
     } catch {
       toast.error(t('settings.history.deleteFailed', { count: targets.length }))
     } finally {
