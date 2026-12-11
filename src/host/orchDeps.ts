@@ -3,6 +3,7 @@
 // **The command layer never learns which is which.** That is the whole point of the split (host
 // control plane design §5) — S2 made startWorker local (HOST_LOCAL), and this file changed while
 // `handleCommand` did not.
+import type { AgentInputBy } from '../core/sessions/agentInput'
 import type { CheckWaits } from '../core/orchestration/checkWaits'
 import { keptBecause, keptPhrase, type CoordinatorStart, type OrchAccount, type OrchRunConfig, type OrchServerDeps } from '../core/orchestration/command'
 import type { JobEvent, Provider } from '../core/types'
@@ -466,7 +467,8 @@ const NOT_FORWARDED = [
   'spentTokens',
   'agents',
   'acpSessions',
-  'agentTerminals'
+  'agentTerminals',
+  'agentInput'
 ] as const
 
 /** Every name the groups above classify between them. Nothing is unsupplied any more: the four
@@ -644,7 +646,10 @@ const EFFECTFUL: Record<Classified, boolean> = {
   acpSessions: true,
   // NOT_FORWARDED as well (S5b Task 7): this Host's agent terminal sessions, never the app's. A create starts an agent in a
   // pty, marked once it runs (the wrapper in hostOrchDeps); the list leaves nothing.
-  agentTerminals: true
+  agentTerminals: true,
+  // NOT_FORWARDED as well (release step 5): this Host's one input path into agent sessions, never the app's. A delivery types
+  // into a session, marked once it went (the wrapper in hostOrchDeps).
+  agentInput: true
 }
 
 /** The names an action really travels under, narrowed to the effectful ones — the NESTED groups
@@ -791,6 +796,8 @@ export function hostOrchDeps(a: {
   /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts). Absent: `--agent --kind terminal` answers
    *  409, and no Antigravity or OpenCode coordinator is started. */
   agentTerminals?: OrchServerDeps['agentTerminals']
+  /** This Host's one input path into agent sessions (release step 5, host/agentInput.ts). Absent: `agent-send` answers 409. */
+  agentInput?: OrchServerDeps['agentInput']
   /** The spec folder this Host writes into (`<profile>/orch/specs`), given with its spawner as `createHostOrch`'s is: an
    *  agent coordinator's brief goes there (release step 2). Absent: no agent coordinator is started. */
   specsDir?: string
@@ -1492,6 +1499,17 @@ export function hostOrchDeps(a: {
     ...(a.agents ? { agents: a.agents } : {}),
     ...(acpSessions ? { acpSessions } : {}),
     ...(agentTerminals ? { agentTerminals } : {}),
+    ...(a.agentInput
+      ? {
+          agentInput: {
+            deliver: async (id: string, text: string, by: AgentInputBy) => {
+              const r = await a.agentInput!.deliver(id, text, by)
+              if (r.ok) a.onEffect?.()
+              return r
+            }
+          }
+        }
+      : {}),
     canStartAgentCoordinator: agentTerminals !== undefined && a.specsDir !== undefined,
     ...(a.checkWaits
       ? {

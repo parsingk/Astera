@@ -74,6 +74,7 @@ import { createConhostReaper, reapWindowsConsoleHosts } from './conhostReaper'
 import { createRemoteSessions, type RemoteSessions } from './remoteSessions'
 import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
+import { createAgentInput } from './agentInput'
 import { attachAgentTerminalPush } from './agentTerminalPush'
 import { readPolicyMode } from '../core/audit/policy'
 import { attachPtyHost } from './ptyHost'
@@ -1253,6 +1254,18 @@ async function main(): Promise<void> {
       findings: () => findings.current(),
       log: (m) => log.write(m)
     })
+  // The one input path into agent sessions for the scheduler and Slack (release step 5): typed only when the agent is
+  // free. An agent terminal's pty is the live `kind: 'agent'` one of that id, never a shell tab's or a session's.
+  const agentInput = createAgentInput({
+    agentTurn: (id) => agentTerminals.turnOf(id),
+    agentPty: (id) => {
+      const pty = registry.sessionPty(id)
+      return pty !== null && registry.metaOf(pty)?.kind === 'agent' ? pty : null
+    },
+    write: (pty, data, by) => registry.write(pty, data, by),
+    lastOutput: (pty) => registry.lastOutput(pty),
+    acp: () => acpSessions
+  })
   const orch = createHostOrch({
     profileDir,
     runReports: { finished: (id) => runReportPoster?.finished(id) },
@@ -1309,6 +1322,7 @@ async function main(): Promise<void> {
     // The agent terminal sessions (S5b Task 7): `sessions create --agent --kind terminal`, and `sessions list --acp`. Their
     // read, send and turn go through `sessions`, which joins their rows
     agentTerminals,
+    agentInput,
     now: () => new Date().toISOString(),
     // The handshake's own string, not a second one taken here: `requests show` answers with it so a
     // caller can tell "this Host never saw my request" from "it never arrived" (request receipts

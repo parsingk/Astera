@@ -190,6 +190,7 @@ import { dispatchView } from './dispatchView'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
 import { appCoordinatorOf, type AppCoordinator } from './appCoordinator'
+import type { AgentInput } from '../sessions/agentInput'
 
 /** One row of `listAccounts`. Named only because the declaration below is a union and repeating the
  *  shape on both sides invites the two halves to drift. */
@@ -875,6 +876,9 @@ export interface OrchServerDeps {
    *  the Host joins them into. **Only the Host injects it**; absent, `--agent --kind terminal` answers 409. `stop` ends an
    *  agent coordinator (release step 2): the Host's `stopCoordinator` sends it an `agt_` id. */
   agentTerminals?: Pick<AgentTerminalsPort, 'create' | 'list' | 'stop'>
+  /** The Host's one input path into agent sessions (release step 5, host/agentInput.ts): the scheduler's and Slack's text,
+   *  typed only when the agent is free. **Only the Host injects it**; absent, `agent-send` answers 409. */
+  agentInput?: AgentInput
   /** Whether this Host can start an Antigravity or OpenCode coordinator (agent terminals and a specs folder). False: run-create
    *  refuses `--coordinator-agent` before anything is written. Absent is as before: only `agentTerminals` decides. */
   canStartAgentCoordinator?: boolean
@@ -1039,6 +1043,11 @@ const refused = (r: { error: string; missing?: true }): Reply =>
   r.missing ? notFound(r.error) : bad(r.error)
 const denied = (msg: string): Reply => ({ status: 403, body: { error: msg } })
 const conflict = (msg: string): Reply => ({ status: 409, body: { error: msg } })
+/** An answer that names its failure by `code` (and what else the caller needs to tell it apart, `details`). */
+const coded = (status: number, msg: string, code: string, details?: Record<string, unknown>): Reply => ({
+  status,
+  body: { error: msg, code, ...(details ? { details } : {}) }
+})
 
 /** A lifecycle Task is carried by Astera (GitHub lifecycle §3.3): no worker is started on it by request. */
 const LIFECYCLE_NO_WORKER = 'Astera carries this Task through GitHub itself; it has no worker'
@@ -2653,6 +2662,28 @@ export async function handleCommand(
     // A sandboxed session's page lives in a partition of its own, empty of the person's logins
     const outcome = await deps.browserRun(caller.sessionId, script, await sandboxedCaller(deps, caller))
     return outcome.ok ? okBody(outcome.result) : { status: outcome.status, body: { error: outcome.error } }
+  }
+  // 스케줄러와 Slack 이 에이전트 세션(`agt_`·`acp_`)에 글을 넣는 하나뿐인 길 — 내부 명령이다(앱과 Host 의 Slack 이 부르고,
+  // CLI 사용법에는 없다: 스키마 밖이라 아래 switch 가 아니라 여기서 답한다). 에이전트가 일하는 중이거나 확인 창이 떠 있거나
+  // 상태를 모르면 치지 않는다: 확인 창의 Enter 는 승인이다. 막힌 이유는 `AGENT_BUSY` 의 details.reason 이다.
+  if (cmd === 'agent-send') {
+    const id = str(args.id)
+    if (id === null) return bad('--id is required: an agent session id')
+    const text = str(args.text)
+    if (text === null) return bad('--text is required: what to type')
+    if (args.by !== 'schedule' && args.by !== 'slack') return bad("--by must be 'schedule' or 'slack'")
+    if (!deps.agentInput) return conflict('agent sessions are answered by the Astera Host, and this caller is not one')
+    let r
+    try {
+      r = await deps.agentInput.deliver(id, text, args.by)
+    } catch (e) {
+      return conflict(`could not send to ${id}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    if (r.ok) return okBody({ ok: true })
+    if (r.code === 'BUSY') return coded(409, `session ${id} is not free (${r.reason})`, 'AGENT_BUSY', { reason: r.reason })
+    if (r.code === 'NOT_FOUND') return coded(404, `unknown session: ${id}`, 'NOT_FOUND')
+    if (r.code === 'ENDED') return coded(409, `session ${id} has ended`, 'SESSION_ENDED')
+    return coded(400, 'there is no text to type', 'EMPTY_TEXT')
   }
   if (cmd === 'handoff') {
     // Its own toggle and none of the orchestration state below — the same footing as browser-js

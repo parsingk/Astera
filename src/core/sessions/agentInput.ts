@@ -1,0 +1,27 @@
+// The one way text goes into an agent session (an `agt_` terminal or an `acp_` chat) from something that is not the
+// person at the keyboard: the scheduler and a Slack reply. The Host answers it (host/agentInput.ts); this file is the
+// shape of its answer and the one cleaning of the text, node-free so core/slack can use both.
+
+/** Who is typing: a schedule's round, or a person's Slack reply. */
+export type AgentInputBy = 'schedule' | 'slack'
+
+/** `BUSY` says why nothing was typed: the agent is working, shows a prompt, is in a state nobody has read, or (a chat
+ *  session) is not ready for a turn. */
+export type AgentInputResult =
+  | { ok: true }
+  | { ok: false; code: 'NOT_FOUND' | 'ENDED' | 'EMPTY' }
+  | { ok: false; code: 'BUSY'; reason: 'working' | 'prompt' | 'unknown' | 'not-ready' }
+
+export interface AgentInput {
+  deliver(id: string, text: string, by: AgentInputBy): Promise<AgentInputResult>
+}
+
+/** The text as one line a TUI takes as typing: line breaks and runs of spaces become one space, other control
+ *  characters (an ESC or Ctrl-C would act on the agent, not type) are dropped, the ends are trimmed. */
+export function agentInputText(text: string): string {
+  return text
+    .replace(/\r\n|\r|\n/g, ' ')
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}

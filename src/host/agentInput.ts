@@ -1,0 +1,89 @@
+// The Host's one input path into agent sessions for the scheduler and Slack (release step 5). An Enter at a confirm
+// prompt approves it, so nothing is typed unless the agent is free right now (agentTerminalBusy: alive, waiting, no
+// prompt; working, a prompt, an unread state and a gone session all refuse), and the Enter is not sent when a prompt
+// opened while the text was being drawn. An `acp_` chat session takes the text as one structured prompt through its
+// manager, which refuses unless it is ready (so a permission card can never be answered by it).
+import { agentTerminalBusy } from '../core/agentTerminals/busy'
+import type { SessionState } from '../core/hooks/sessionState'
+import { untilEnter } from '../core/sessions/sessionDriver'
+import { agentInputText, type AgentInput, type AgentInputResult } from '../core/sessions/agentInput'
+import type { AcpSessionManager } from './acpSessions'
+
+type Turn = { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null }
+
+const busyReason = (t: Turn): 'working' | 'prompt' | 'unknown' =>
+  t.prompt !== null ? 'prompt' : t.state === 'working' ? 'working' : 'unknown'
+
+export function createAgentInput(d: {
+  agentTurn(id: string): Turn | null
+  agentPty(id: string): string | null
+  write(pty: string, data: string, by?: { person: true }): void
+  lastOutput(pty: string): number | null
+  acp(): Pick<AcpSessionManager, 'has' | 'send'> | null
+  wait?: (ms: number) => Promise<void>
+  now?: () => number
+}): AgentInput {
+  const now = d.now ?? Date.now
+  // One delivery at a time per session: the text and its Enter are two writes with a wait between them.
+  const queues = new Map<string, Promise<unknown>>()
+  const serial = <T>(id: string, run: () => Promise<T>): Promise<T> => {
+    const prev = queues.get(id)
+    const p = prev ? prev.then(run) : run()
+    const settled = p.catch(() => {})
+    queues.set(id, settled)
+    void settled.then(() => {
+      if (queues.get(id) === settled) queues.delete(id)
+    })
+    return p
+  }
+
+  const toAcp = async (acp: Pick<AcpSessionManager, 'send'>, id: string, text: string): Promise<AgentInputResult> => {
+    try {
+      await acp.send(id, text)
+      return { ok: true }
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code
+      if (code === 'BUSY') return { ok: false, code: 'BUSY', reason: 'not-ready' }
+      if (code === 'NOT_FOUND') return { ok: false, code: 'NOT_FOUND' }
+      throw e
+    }
+  }
+
+  const toTerminal = async (id: string, text: string, by: 'schedule' | 'slack'): Promise<AgentInputResult> => {
+    const before = d.agentTurn(id)
+    if (before === null) return { ok: false, code: 'NOT_FOUND' }
+    if (!before.alive) return { ok: false, code: 'ENDED' }
+    if (agentTerminalBusy(before)) return { ok: false, code: 'BUSY', reason: busyReason(before) }
+    const pty = d.agentPty(id)
+    if (pty === null) return { ok: false, code: 'ENDED' }
+    const person = by === 'slack' ? ({ person: true } as const) : undefined
+    const wroteAt = now()
+    d.write(pty, text, person)
+    await untilEnter({
+      wroteAt,
+      now,
+      wait: d.wait,
+      outputAfter: () => {
+        const last = d.lastOutput(pty)
+        return last !== null && last >= wroteAt ? last : null
+      }
+    })
+    // The agent may have opened a prompt, or ended, while the text was being drawn: an Enter now would answer it.
+    const after = d.agentTurn(id)
+    if (after === null || !after.alive) return { ok: false, code: 'ENDED' }
+    if (after.prompt !== null) return { ok: false, code: 'BUSY', reason: 'prompt' }
+    d.write(pty, '\r', person)
+    return { ok: true }
+  }
+
+  return {
+    deliver(id, text, by) {
+      if (agentInputText(text) === '') return Promise.resolve({ ok: false, code: 'EMPTY' })
+      return serial(id, async () => {
+        const acp = d.acp()
+        if (acp?.has(id)) return toAcp(acp, id, text)
+        return toTerminal(id, agentInputText(text), by)
+      })
+    }
+  }
+}

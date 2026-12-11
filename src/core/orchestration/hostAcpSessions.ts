@@ -24,6 +24,8 @@ export function needsHostAcpSessions(cmd: string, args: Record<string, unknown>)
     case 'sessions-list':
       return args.acp === true
     case 'sessions-send':
+    // release step 5: the scheduler's and Slack's input into an agent session, answered by the Host's input path
+    case 'agent-send':
     case 'sessions-read':
     case 'sessions-facts':
     case 'sessions-stop':

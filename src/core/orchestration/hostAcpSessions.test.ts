@@ -44,6 +44,10 @@ const ROUTED: [string, Record<string, unknown>, boolean][] = [
   ['sessions-create', { agent: 'ext_0000a9a9', kind: 'terminal', cwd: 'D:/p' }, true],
   ['sessions-send', { id: AGT, text: 'hi' }, true],
   ['sessions-read', { id: AGT }, true],
+  // release step 5: the scheduler's and Slack's input path
+  ['agent-send', { id: AGT, text: 'hi', by: 'schedule' }, true],
+  ['agent-send', { id: ACP, text: 'hi', by: 'slack' }, true],
+  ['agent-send', { id: 'sess_1', text: 'hi', by: 'slack' }, false],
   ['sessions-facts', { id: AGT }, true],
   ['sessions-stop', { id: AGT }, true],
   ['sessions-resume', { id: AGT }, true],
