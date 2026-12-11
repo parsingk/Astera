@@ -548,7 +548,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     // sessions, so it starts as a plain terminal that is given no way to run `astera`
     const unreadable = isOpencode && (version?.version ?? null) === null
     if (isOpencode) {
-      if (unreadable) log(`agent terminal ${id}: opencode version unreadable: ${reg.command}; started without Astera's commands, asking through both permission variables`)
+      if (unreadable) log(`agent terminal ${id}: opencode version unreadable: ${reg.command}; started without Astera's commands, ${ask ? 'asking through both permission variables' : 'permission mode bypass'}`)
       else log(`agent terminal ${id}: opencode ${version?.version ?? ''} → ${(opencodeMajor(version?.version ?? null) ?? 0) >= 2 ? '2.x' : '1.x'} launch`)
     }
     const guide = unreadable ? undefined : await readGuide()

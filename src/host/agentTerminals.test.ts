@@ -1491,6 +1491,17 @@ describe('agent terminals: OpenCode 2.x', () => {
       expect(lines.filter((l) => l.includes("opencode version unreadable: opencode; started without Astera's commands, asking through both permission variables"))).toHaveLength(1)
     })
 
+    it('does not claim asking in the unreadable-version line under bypass', async () => {
+      const { profileDir, cwd } = folders()
+      const lines: string[] = []
+      const { m } = managerOf(profileDir, [OPENCODE], { ...answering([null]), bypass: async () => true, log: (l) => void lines.push(l) })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      const line = lines.filter((l) => l.includes('opencode version unreadable'))
+      expect(line).toHaveLength(1)
+      expect(line[0]).toContain("opencode version unreadable: opencode; started without Astera's commands, permission mode bypass")
+      expect(line[0]).not.toContain('asking')
+    })
+
     it('logs the launch kind of every OpenCode start', async () => {
       const { profileDir, cwd } = folders()
       const lines: string[] = []
