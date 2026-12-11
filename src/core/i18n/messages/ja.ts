@@ -2174,6 +2174,7 @@ export const ja: Catalog = {
   'session.new.schedHintAgent': '指定した間隔でこのコマンドをセッションに送信 · 作業中は終わるまで待ちます',
   'session.new.schedHintAgentChat': '指定した間隔でこのプロンプトを新しいターンとして送信 · 作業中は終わるまで待ちます',
   'session.new.slackAgentHint': '確認待ち・ターン終了・終了をこのセッションのスレッドに送ります。スレッドに返信するとこのセッションに入力されます。',
+  'session.new.schedRegisterFailed': 'スケジュールを設定できませんでした。セッションは開きましたが、予約したコマンドは実行されません。',
   // Weekday button labels. Index 0 = Sunday (matches the Date.getDay() convention)
   'session.sched.weekday.sun': '日',
   'session.sched.weekday.mon': '月',

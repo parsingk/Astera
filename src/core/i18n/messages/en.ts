@@ -2219,6 +2219,7 @@ export const en: Record<keyof typeof ko, string> = {
   'session.new.schedHintAgent': 'Sent to the session on each scheduled run · waits while it is working',
   'session.new.schedHintAgentChat': 'Sends this prompt as a new turn at each due time · waits while it is working',
   'session.new.slackAgentHint': "Posts needs-you, turn done and ended to this session's thread. A reply in the thread is typed into this session.",
+  'session.new.schedRegisterFailed': 'The schedule could not be set. The session opened, but the scheduled command will not run.',
   'session.sched.weekday.sun': 'Sun',
   'session.sched.weekday.mon': 'Mon',
   'session.sched.weekday.tue': 'Tue',

@@ -74,7 +74,7 @@ describe('New Session › Terminal › an agent', () => {
   })
 
   it('is wired: the dialog starts through the Host and hands the tab to App, which places it as a session tab', () => {
-    expect(dialog).toContain("startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name })")
+    expect(dialog).toContain("startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, ...(slackReady && slack ? { slack: true } : {}) })")
     expect(dialog).toContain("if ('tab' in r) return onOpen(r.tab)")
     expect(dialog).toContain('sessionPickGroups(')
     // S5c: the agent is an item of the one account list, and S5b's agent list, its hints and the Agent kind are gone

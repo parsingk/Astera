@@ -1552,6 +1552,9 @@ export default function App(): React.JSX.Element {
           // live until main's list and the Host's row say otherwise (syncAgentTerminals, once the restore is done)
           const agents = restoredAgentTerminalTabs(saved, kept)
           if (agents.length > 0) updateAgentTabs((prev) => [...prev, ...agents.filter((a) => !prev.some((x) => x.sessionId === a.sessionId))])
+          // Their schedule banners: main pushes a schedule's state on changes only, so a reload would leave them bare
+          for (const a of acp) seedSchedState(a.id)
+          for (const a of agents) seedSchedState(a.sessionId)
           if (held.length > 0) setHeldTabs(new Set(held))
         }
         const named = new Set(root ? leaves(root).flatMap((l) => l.tabIds) : [])

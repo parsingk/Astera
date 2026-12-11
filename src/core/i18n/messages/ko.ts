@@ -2340,6 +2340,7 @@ export const ko = {
   'session.new.schedHintAgent': '지정 주기마다 이 명령을 세션에 전송 · 일하는 중이면 끝날 때까지 미룹니다',
   'session.new.schedHintAgentChat': '지정 주기마다 이 프롬프트를 새 턴으로 전송 · 일하는 중이면 끝날 때까지 미룹니다',
   'session.new.slackAgentHint': '확인 필요, 턴 끝남, 종료를 이 세션의 스레드로 보냅니다. 스레드에 답장하면 이 세션에 입력됩니다.',
+  'session.new.schedRegisterFailed': '예약을 걸지 못했습니다. 세션은 열렸지만 예약한 명령은 실행되지 않습니다.',
   // Shared by NewSessionDialog.tsx and TerminalView.tsx — weekday button labels, weekday text in the schedule summary.
   // Index 0 = Sunday (matches the Date.getDay() convention)
   'session.sched.weekday.sun': '일',

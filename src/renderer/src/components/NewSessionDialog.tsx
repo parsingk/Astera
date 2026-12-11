@@ -25,6 +25,7 @@ import {
 } from '../../../core/sessions/startBlocked'
 import type { MessageKey } from '../../../core/i18n'
 import { toast } from '../lib/toast'
+import { registerAgentScheduleAfterStart } from '../lib/agentSchedule'
 import { trackWorktreeCreate } from '../lib/worktreeCreate'
 import { useI18n } from '../i18n/I18nProvider'
 import { AccountSelect } from './AccountSelect'
@@ -1073,7 +1074,7 @@ function AgentSchedSlackRows({
 /** The Chat kind with an agent picked in the account list (S5 Task 11, S5c): the agent started on this computer's Host in
  *  the dialog's folder (`sessions-create --agent`), or one of the Host's agent sessions not closed, opened again in a tab.
  *  Only the picker, Cancel and Start are offered, as for a Claude account (R13): no title or first message, and nothing
- *  an account's session takes (a profile, a roll, a schedule), which an agent session has none of. The session takes
+ *  an account's session takes (a profile, a roll) beyond its scheduler and Slack rows. The session takes
  *  its default name and its first request is typed in it. A refusal is the app's own words, from its code. */
 export function AgentChatStart({
   picker,
@@ -1142,8 +1143,7 @@ export function AgentChatStart({
       // Its calls go through the folder it was started in, which main has just allowed
       if (row) {
         // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
-        const sched = schedOn ? schedule : null
-        if (sched) void window.api.scheduler.registerAgent(row.id, sched, 'chat').catch(() => {})
+        await registerAgentScheduleAfterStart({ id: row.id, kind: 'chat', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
         // The tab opens either way; a remember that fails needs no words
         if (remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'chat' }).catch(() => {})
         return onOpen(acpTabOf(row, folder.cwd))
@@ -1419,8 +1419,7 @@ export function AgentTerminalStart({
       const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, ...(slackReady && slack ? { slack: true } : {}) })
       if (!mounted.current) return
       // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
-      const sched = schedOn ? schedule : null
-      if ('tab' in r && sched) void window.api.scheduler.registerAgent(r.tab.sessionId, sched, 'terminal').catch(() => {})
+      if ('tab' in r) await registerAgentScheduleAfterStart({ id: r.tab.sessionId, kind: 'terminal', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
       // The tab opens either way; a remember that fails needs no words
       if ('tab' in r && remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'terminal' }).catch(() => {})
       if ('tab' in r) return onOpen(r.tab)
