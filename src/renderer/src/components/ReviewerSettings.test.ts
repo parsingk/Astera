@@ -17,6 +17,14 @@ describe('ReviewerSettings', () => {
     expect(body.indexOf('withoutKey')).toBeGreaterThan(body.indexOf("'error' in next"))
   })
 
+  // S5c final review I1: read during the start-up agent search, the list could be the one from before it, and a save here
+  // writes the whole list back, dropping the registration the search made. A failed state read still lets the settings load.
+  it('reads the settings only after the agent search under way ended, whatever that read answers', () => {
+    const from = source.indexOf('alive.current = true')
+    const effect = source.slice(from, source.indexOf('return () => {', from))
+    expect(effect).toMatch(/window\.api\.agentAccounts\s*\.state\(\)\s*\.catch\(\(\) => undefined\)\s*\.then\(\(\) => window\.api\.settings\.getReviewerSettings\(\)\)/)
+  })
+
   it('terminal-preset registrations point to Settings › Accounts and cannot be edited or removed here', () => {
     expect(source).toContain('isTerminalPresetRegistration(r)')
     expect(source).toContain("t('settings.reviewer.managedInAccounts')")

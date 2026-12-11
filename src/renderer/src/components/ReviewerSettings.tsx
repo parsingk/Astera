@@ -39,8 +39,12 @@ export function ReviewerSettings(): React.JSX.Element {
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
-    window.api.settings
-      .getReviewerSettings()
+    // Read after the agent search under way (S5c): read during the start-up search, the list could be the one from before
+    // it, and a save here writes the whole list back, dropping the registration it made. Its failure does not matter here.
+    window.api.agentAccounts
+      .state()
+      .catch(() => undefined)
+      .then(() => window.api.settings.getReviewerSettings())
       .then((s) => {
         if (alive.current) setSettings(s)
       })

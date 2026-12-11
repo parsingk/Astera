@@ -94,15 +94,14 @@ export function AgentAccountRows(): React.JSX.Element {
   const [usage, setUsage] = useState<AgentUsageStore>({})
   const alive = useRef(true)
 
+  // The settings a save writes back are read after the search under way, as loadAgentPickData reads them: read beside it,
+  // they could be the list from before the start-up search, and a save would drop the registration it made
   const load = useCallback(async (): Promise<void> => {
-    const [data, s] = await Promise.all([
-      loadAgentPickData(window.api),
-      window.api.settings.getReviewerSettings().catch((): ReviewerSettings | null => null)
-    ])
+    const data = await loadAgentPickData(window.api)
     if (!alive.current) return
     setDet(data.detection)
     setUsage(data.usage)
-    setSettings(s)
+    setSettings(data.settings)
   }, [])
 
   useEffect(() => {

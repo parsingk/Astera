@@ -76,13 +76,17 @@ describe('sessionPick', () => {
   it('loadAgentPickData reads the registrations only after the search under way ended', async () => {
     const order: string[] = []
     const api = { agentAccounts: { state: async () => (order.push('state'), DET), refresh: async () => DET, usage: async () => (order.push('usage'), {}) }, settings: { getReviewerSettings: async () => (order.push('regs'), { reviewers: [AGY], reviewBy: null }) } }
-    expect((await loadAgentPickData(api as never)).regs).toEqual([AGY])
+    const d = await loadAgentPickData(api as never)
+    expect(d.regs).toEqual([AGY])
+    // The whole settings, for a screen that saves them back (final review I1): read after the search too
+    expect(d.settings).toEqual({ reviewers: [AGY], reviewBy: null })
     expect(order[0]).toBe('state')
   })
   it('loadAgentPickData gives an empty value for a read that fails and does not reject', async () => {
     const boom = async (): Promise<never> => { throw new Error('no host') }
     const r = await loadAgentPickData({ agentAccounts: { state: boom, refresh: boom, usage: boom }, settings: { getReviewerSettings: boom } } as never)
     expect(r.regs).toEqual([])
+    expect(r.settings).toBeNull()
     expect(r.usage).toEqual({})
     expect(r.detection.commandExists).toEqual({})
   })

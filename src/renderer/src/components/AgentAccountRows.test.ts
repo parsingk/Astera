@@ -21,6 +21,7 @@ const DET = {
   searchedAt: '2026-12-11T03:00:00.000Z'
 }
 const none = { onSavePath: () => null, onHide: () => {}, onShow: () => {} }
+const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'AgentAccountRows.tsx'), 'utf8')
 const render = (p: React.ComponentProps<typeof AgentAccountRow>): string => renderToStaticMarkup(React.createElement(AgentAccountRow, p))
 
 describe('AgentAccountRow', () => {
@@ -47,10 +48,18 @@ describe('AgentAccountRow', () => {
     expect(html).not.toMatch(/\bCLI\b/)
   })
   it('a successful save reads the rows again so their status is recomputed, and starts no new search', () => {
-    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'AgentAccountRows.tsx'), 'utf8')
     const from = src.indexOf('.setReviewerSettings(next)')
     const body = src.slice(from, src.indexOf('.catch', from))
     expect(body).toContain('void load()')
     expect(body).not.toContain('refresh')
+  })
+  // Final review I1: settings read beside the search's state could be the list from before the start-up search, and a save
+  // here writes the whole list back, dropping the registration that search made
+  it('the settings a save writes back are read only after the search under way ended', () => {
+    const from = src.indexOf('const load = useCallback(')
+    const body = src.slice(from, src.indexOf('}, [])', from))
+    expect(body).toContain('await loadAgentPickData(window.api)')
+    expect(body).not.toContain('getReviewerSettings')
+    expect(body).toContain('setSettings(data.settings)')
   })
 })

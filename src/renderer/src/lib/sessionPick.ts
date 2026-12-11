@@ -123,14 +123,15 @@ const NO_DETECTION: AgentDetection = {
 }
 
 /** What the picker reads when New Session opens. The detection is awaited first so a registration made by the search at
- *  start is in the list. A failed read gives that part's empty value, so the accounts still show. */
+ *  start is in the list, and in `settings`, which a screen that saves the whole list back writes from. A failed read gives
+ *  that part's empty value (`settings` null), so the accounts still show. */
 export async function loadAgentPickData(
   api: Pick<CoreApi, 'agentAccounts' | 'settings'>
-): Promise<{ regs: ExternalReviewer[]; detection: AgentDetection; usage: AgentUsageStore }> {
+): Promise<{ regs: ExternalReviewer[]; settings: ReviewerSettings | null; detection: AgentDetection; usage: AgentUsageStore }> {
   const detection = await api.agentAccounts.state().catch(() => NO_DETECTION)
   const [s, usage] = await Promise.all([
     api.settings.getReviewerSettings().catch((): ReviewerSettings | null => null),
     api.agentAccounts.usage().catch((): AgentUsageStore => ({}))
   ])
-  return { regs: s?.reviewers ?? [], detection, usage }
+  return { regs: s?.reviewers ?? [], settings: s, detection, usage }
 }
