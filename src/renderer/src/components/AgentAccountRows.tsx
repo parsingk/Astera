@@ -124,7 +124,10 @@ export function AgentAccountRows(): React.JSX.Element {
     window.api.settings
       .setReviewerSettings(next)
       .then((saved) => {
-        if (alive.current) setSettings(saved)
+        if (!alive.current) return
+        setSettings(saved)
+        // The saved command is checked again so each row's status describes it, not the one before the edit
+        void load()
       })
       .catch(() => {
         if (!alive.current) return

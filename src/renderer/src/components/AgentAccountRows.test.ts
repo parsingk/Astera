@@ -1,4 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { t as translate } from '../../../core/i18n'
@@ -42,5 +45,12 @@ describe('AgentAccountRow', () => {
     expect(html).toContain('gemini-daily 리셋됨 · 아직 확인 안 함')
     expect(html).toContain('마지막 확인')
     expect(html).not.toMatch(/\bCLI\b/)
+  })
+  it('a successful save reads the rows again so their status is recomputed, and starts no new search', () => {
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'AgentAccountRows.tsx'), 'utf8')
+    const from = src.indexOf('.setReviewerSettings(next)')
+    const body = src.slice(from, src.indexOf('.catch', from))
+    expect(body).toContain('void load()')
+    expect(body).not.toContain('refresh')
   })
 })
