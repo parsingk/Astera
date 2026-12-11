@@ -1,0 +1,146 @@
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { listOpencodeSessions, opencodeDbPath, opencodeLastAnswer, readOpencodeSession } from './opencodeStore'
+
+let dir: string
+let dbPath: string
+beforeEach(async () => {
+  dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'astera-oc-'))
+  dbPath = path.join(dir, 'opencode.db')
+})
+afterEach(async () => {
+  await fs.promises.rm(dir, { recursive: true, force: true })
+})
+
+const J = JSON.stringify
+
+function v2(db: DatabaseSync): void {
+  db.exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+    CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+    CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, session_id TEXT, type TEXT, data TEXT, PRIMARY KEY (message_id, ordinal))`)
+}
+function v1(db: DatabaseSync): void {
+  db.exec(`CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+    CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+    CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)`)
+}
+
+function seedV2(): void {
+  const db = new DatabaseSync(dbPath)
+  v2(db)
+  const s = db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)')
+  s.run('ses_a', null, 'F:/a/b', 'Title A', 1796871072832, null)
+  s.run('ses_arch', null, 'F:/a/c', 'archived', 1796871072000, 1796871073000)
+  s.run('ses_child', 'ses_a', 'F:/a/d', 'child', 1796871072000, null)
+  s.run('ses_notitle', null, 'C:/x', '', 1796871000000, null)
+  const m = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)')
+  m.run('msg_1', 'ses_a', 'user', 1, 1796871000000, 0, J({ text: 'hello' }))
+  m.run('msg_2', 'ses_a', 'assistant', 2, 1796871001000, 0, J({ content: [] }))
+  m.run('msg_3', 'ses_a', 'idle', 3, 1796871002000, 0, J({ outcome: 'succeeded' }))
+  m.run('msg_4', 'ses_a', 'user', 4, 1796871003000, 0, J({ text: 'again' }))
+  m.run('msg_5', 'ses_a', 'assistant', 5, 1796871004000, 0, J({}))
+  const p = db.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?)')
+  p.run('msg_2', 0, 'ses_a', 'reasoning', J({ text: 'thinking' }))
+  p.run('msg_2', 2, 'ses_a', 'text', J({ text: 'second part' }))
+  p.run('msg_2', 1, 'ses_a', 'text', J({ text: 'first part' }))
+  p.run('msg_5', 0, 'ses_a', 'tool', J({ name: 'shell' }))
+  db.close()
+}
+
+describe('opencodeDbPath', () => {
+  it('uses an absolute OPENCODE_DB as it is', () => {
+    expect(opencodeDbPath({ OPENCODE_DB: 'C:\\x\\a.db' }, 'h')).toBe('C:\\x\\a.db')
+  })
+  it('puts a relative OPENCODE_DB in the data folder of XDG_DATA_HOME', () => {
+    expect(opencodeDbPath({ OPENCODE_DB: 'b.db', XDG_DATA_HOME: 'F:\\d' }, 'h')).toBe(path.join('F:\\d', 'opencode', 'b.db'))
+  })
+  it('defaults to ~/.local/share/opencode/opencode.db', () => {
+    expect(opencodeDbPath({}, 'h')).toBe(path.join('h', '.local', 'share', 'opencode', 'opencode.db'))
+  })
+})
+
+describe('2.x store', () => {
+  it('lists live top-level sessions', async () => {
+    seedV2()
+    const list = await listOpencodeSessions(dbPath)
+    expect(list.map((c) => c.id)).toEqual(['ses_a', 'ses_notitle'])
+    const a = list[0]
+    expect(a).toMatchObject({ kind: 'opencode', store: 'opencode-v2', title: 'Title A', updatedAt: new Date(1796871072832).toISOString() })
+    expect(a.folder).toBe(process.platform === 'win32' ? 'F:\\a\\b' : 'F:/a/b')
+    expect(list[1].title).toBe('ses_notitle')
+  })
+
+  it('reads user text from the message and assistant text from its text parts in order', async () => {
+    seedV2()
+    const t = await readOpencodeSession(dbPath, 'ses_a', 50)
+    expect(t.truncated).toBe(false)
+    expect(t.messages.map((m) => [m.role, m.text])).toEqual([
+      ['user', 'hello'], ['assistant', 'first part\nsecond part'], ['user', 'again']
+    ])
+    const cut = await readOpencodeSession(dbPath, 'ses_a', 1)
+    expect(cut.messages.map((m) => m.text)).toEqual(['again'])
+    expect(cut.truncated).toBe(true)
+  })
+
+  it('takes the last answer from the last assistant message, null when it has no text', async () => {
+    seedV2()
+    expect(await opencodeLastAnswer(dbPath, 'ses_a')).toBeNull() // msg_5 only ran a tool
+    const db = new DatabaseSync(dbPath)
+    db.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?)').run('msg_5', 1, 'ses_a', 'text', J({ text: 'done' }))
+    db.close()
+    expect(await opencodeLastAnswer(dbPath, 'ses_a')).toBe('done')
+    expect(await opencodeLastAnswer(dbPath, 'ses_none')).toBeNull()
+  })
+})
+
+describe('1.x store', () => {
+  it('lists sessions and joins text parts to the message role', async () => {
+    const db = new DatabaseSync(dbPath)
+    v1(db)
+    db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)').run('ses_o', null, 'F:/old', 'Old one', 1796871072832, null)
+    const m = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)')
+    m.run('msg_1', 'ses_o', 1000, 0, J({ role: 'user' }))
+    m.run('msg_2', 'ses_o', 2000, 0, J({ role: 'assistant' }))
+    const p = db.prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)')
+    p.run('prt_1', 'msg_1', 'ses_o', 1000, 0, J({ type: 'text', text: 'question' }))
+    p.run('prt_2', 'msg_2', 'ses_o', 2000, 0, J({ type: 'step-start' }))
+    p.run('prt_3', 'msg_2', 'ses_o', 2001, 0, J({ type: 'text', text: 'one' }))
+    p.run('prt_4', 'msg_2', 'ses_o', 2002, 0, J({ type: 'text', text: 'two' }))
+    db.close()
+    const list = await listOpencodeSessions(dbPath)
+    expect(list).toHaveLength(1)
+    expect(list[0]).toMatchObject({ store: 'opencode-v1', id: 'ses_o', title: 'Old one' })
+    const t = await readOpencodeSession(dbPath, 'ses_o', 10)
+    expect(t.messages.map((x) => [x.role, x.text])).toEqual([['user', 'question'], ['assistant', 'one\ntwo']])
+    expect(await opencodeLastAnswer(dbPath, 'ses_o')).toBe('one\ntwo')
+  })
+})
+
+describe('mixed and unknown stores', () => {
+  it('reads v2 only when both table sets exist', async () => {
+    seedV2()
+    const db = new DatabaseSync(dbPath)
+    v1(db)
+    db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)').run('ses_legacy', null, 'F:/old', 'legacy', 1796871072832, null)
+    db.close()
+    const list = await listOpencodeSessions(dbPath)
+    expect(list.every((c) => c.store === 'opencode-v2')).toBe(true)
+    expect(list.map((c) => c.id)).not.toContain('ses_legacy')
+  })
+
+  it('answers [] and logs once for a db with neither', async () => {
+    const db = new DatabaseSync(dbPath)
+    db.exec('CREATE TABLE other (x INTEGER)')
+    db.close()
+    const logs: string[] = []
+    expect(await listOpencodeSessions(dbPath, { log: (m) => logs.push(m) })).toEqual([])
+    expect(logs).toHaveLength(1)
+  })
+
+  it('answers [] for a missing db', async () => {
+    expect(await listOpencodeSessions(path.join(dir, 'none.db'))).toEqual([])
+  })
+})

@@ -1,0 +1,185 @@
+// Antigravity (agy) conversations: the summaries database lists them, brain/<id>/.../transcript.jsonl holds
+// what was said. Everything is read from a copy or with a plain file read; nothing is written.
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import type { TranscriptMessage } from '../types'
+import { withDbSnapshot } from './snapshot'
+import type { AgentConversation, AgentTranscript } from './types'
+
+const APP_DATA_DIR = 'antigravity-cli'
+// Astera's own guide folder is added to every agent terminal with --add-dir; it is never the working folder.
+const GUIDE_SUFFIX = 'agent-terminals/guide'
+
+export function agyHome(homedir: string): string {
+  return path.join(homedir, '.gemini', 'antigravity-cli')
+}
+
+export function fileUriToPath(uri: string, platform: NodeJS.Platform): string | null {
+  let url: URL
+  try {
+    url = new URL(uri)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'file:') return null
+  let p: string
+  try {
+    p = decodeURIComponent(url.pathname)
+  } catch {
+    return null
+  }
+  if (platform !== 'win32') return p
+  const drive = /^\/([A-Za-z]):(.*)$/.exec(p)
+  if (!drive) return p.replace(/\//g, '\\')
+  return `${drive[1].toUpperCase()}:${drive[2]}`.replace(/\//g, '\\')
+}
+
+function isGuide(uri: string): boolean {
+  let p: string
+  try {
+    p = decodeURIComponent(uri)
+  } catch {
+    p = uri
+  }
+  return p.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase().endsWith(GUIDE_SUFFIX)
+}
+
+function folderOf(workspaceUris: string | null, platform: NodeJS.Platform): string | null {
+  if (!workspaceUris) return null
+  let list: unknown
+  try {
+    list = JSON.parse(workspaceUris)
+  } catch {
+    return null
+  }
+  if (!Array.isArray(list)) return null
+  for (const uri of list) {
+    if (typeof uri !== 'string' || isGuide(uri)) continue
+    const p = fileUriToPath(uri, platform)
+    if (p) return p
+  }
+  return null
+}
+
+/** 'YYYY-MM-DD HH:MM:SS[.fffffff]+00:00' to ISO; the fraction is cut to milliseconds so every length parses. */
+function isoOf(time: string): string | null {
+  const t = time.trim().replace(' ', 'T').replace(/(\.\d{3})\d*/, '$1')
+  const ms = Date.parse(t)
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString()
+}
+
+interface SummaryRow {
+  conversation_id: string
+  title: string | null
+  preview: string | null
+  step_count: number
+  last_modified_time: string | null
+  workspace_uris: string | null
+}
+
+export async function listAgyConversations(
+  home: string,
+  o: { platform?: NodeJS.Platform; log?: (m: string) => void } = {}
+): Promise<AgentConversation[]> {
+  const platform = o.platform ?? process.platform
+  const rows = await withDbSnapshot(
+    path.join(home, 'conversation_summaries.db'),
+    (db) =>
+      // Columns by name: the table also holds a protobuf blob that is never needed here.
+      db
+        .prepare(
+          `SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris
+             FROM conversation_summaries
+            WHERE app_data_dir = ? AND step_count > 0
+              AND (parent_conversation_id IS NULL OR parent_conversation_id = '')`
+        )
+        .all(APP_DATA_DIR) as unknown as SummaryRow[],
+    { log: o.log }
+  )
+  const out: AgentConversation[] = []
+  for (const r of rows ?? []) {
+    const folder = folderOf(r.workspace_uris, platform)
+    const updatedAt = r.last_modified_time ? isoOf(r.last_modified_time) : null
+    if (!folder || !updatedAt) continue
+    out.push({
+      kind: 'antigravity',
+      store: 'agy',
+      id: r.conversation_id,
+      title: r.title?.trim() || r.preview?.trim() || r.conversation_id,
+      folder,
+      updatedAt,
+      steps: r.step_count
+    })
+  }
+  return out
+}
+
+interface TranscriptLine {
+  source?: unknown
+  type?: unknown
+  content?: unknown
+  created_at?: unknown
+}
+
+async function readLines(home: string, id: string): Promise<TranscriptLine[]> {
+  // An id becomes a folder name; anything that is not one is not a conversation.
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) return []
+  let raw: string
+  try {
+    raw = await fs.promises.readFile(path.join(home, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl'), 'utf8')
+  } catch {
+    return []
+  }
+  const lines: TranscriptLine[] = []
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const v = JSON.parse(line) as unknown
+      if (v && typeof v === 'object') lines.push(v as TranscriptLine)
+    } catch {
+      // a half-written last line is not a reason to drop the rest
+    }
+  }
+  return lines
+}
+
+function userText(content: string): string {
+  const request = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(content)
+  if (request) return request[1].trim()
+  return content.replace(/<([A-Z_]+)>[\s\S]*?<\/\1>/g, '').trim()
+}
+
+function messageOf(l: TranscriptLine): TranscriptMessage | null {
+  if (typeof l.content !== 'string') return null
+  const timestamp = typeof l.created_at === 'string' ? l.created_at : undefined
+  if (l.source === 'USER_EXPLICIT' && l.type === 'USER_INPUT') {
+    const text = userText(l.content)
+    return text ? { role: 'user', text, timestamp } : null
+  }
+  if (l.source === 'MODEL' && l.type === 'PLANNER_RESPONSE') {
+    const text = l.content.trim()
+    return text ? { role: 'assistant', text, timestamp } : null
+  }
+  return null
+}
+
+export async function readAgyTranscript(home: string, id: string, maxMessages: number): Promise<AgentTranscript> {
+  const all: TranscriptMessage[] = []
+  for (const l of await readLines(home, id)) {
+    const m = messageOf(l)
+    if (m) all.push(m)
+  }
+  if (all.length <= maxMessages) return { messages: all, truncated: false }
+  return { messages: all.slice(all.length - Math.max(0, maxMessages)), truncated: true }
+}
+
+export async function agyLastAnswer(home: string, id: string): Promise<string | null> {
+  const lines = await readLines(home, id)
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const l = lines[i]
+    if (l.source === 'MODEL' && l.type === 'PLANNER_RESPONSE' && typeof l.content === 'string' && l.content.trim()) {
+      return l.content.trim()
+    }
+  }
+  return null
+}

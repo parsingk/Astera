@@ -1,0 +1,155 @@
+// OpenCode sessions, from a copy of its database. 2.x keeps them in session_v2 / session_message /
+// session_part, 1.x in session / message / part; the two are never merged (a conversation can only be
+// continued by the version that wrote it).
+import * as path from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import type { TranscriptMessage } from '../types'
+import { withDbSnapshot } from './snapshot'
+import type { AgentConversation, AgentHistoryStore, AgentTranscript } from './types'
+
+export function opencodeDbPath(env: Record<string, string | undefined>, homedir: string): string {
+  const dataDir = path.join(env.XDG_DATA_HOME || path.join(homedir, '.local', 'share'), 'opencode')
+  const name = env.OPENCODE_DB
+  if (!name) return path.join(dataDir, 'opencode.db')
+  if (path.isAbsolute(name) || path.win32.isAbsolute(name)) return name
+  return path.join(dataDir, name)
+}
+
+function hasTable(db: DatabaseSync, name: string): boolean {
+  return db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) !== undefined
+}
+
+function storeOf(db: DatabaseSync): AgentHistoryStore | null {
+  if (hasTable(db, 'session_v2')) return 'opencode-v2'
+  if (hasTable(db, 'session')) return 'opencode-v1'
+  return null
+}
+
+function folderOf(directory: string, platform: NodeJS.Platform): string {
+  return platform === 'win32' ? directory.replace(/\//g, '\\') : directory
+}
+
+function jsonOf(data: unknown): Record<string, unknown> {
+  if (typeof data !== 'string') return {}
+  try {
+    const v = JSON.parse(data) as unknown
+    return v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function textOf(data: unknown): string {
+  const t = jsonOf(data).text
+  return typeof t === 'string' ? t.trim() : ''
+}
+
+function isoMs(ms: unknown): string | undefined {
+  return typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toISOString() : undefined
+}
+
+interface SessionRow {
+  id: string
+  title: string | null
+  directory: string | null
+  time_updated: number
+}
+
+export async function listOpencodeSessions(dbPath: string, o: { log?: (m: string) => void } = {}): Promise<AgentConversation[]> {
+  let unknown = false
+  const found = await withDbSnapshot(
+    dbPath,
+    (db) => {
+      const store = storeOf(db)
+      if (!store) {
+        unknown = true
+        return null
+      }
+      const table = store === 'opencode-v2' ? 'session_v2' : 'session'
+      const rows = db
+        .prepare(
+          `SELECT id, title, directory, time_updated FROM ${table}
+            WHERE time_archived IS NULL AND (parent_id IS NULL OR parent_id = '')
+            ORDER BY time_updated DESC`
+        )
+        .all() as unknown as SessionRow[]
+      return { store, rows }
+    },
+    { log: o.log }
+  )
+  if (unknown) o.log?.(`agent history: ${path.basename(dbPath)} has no session tables this reader knows`)
+  if (!found) return []
+  const out: AgentConversation[] = []
+  for (const r of found.rows) {
+    const updatedAt = isoMs(r.time_updated)
+    if (!r.directory || !updatedAt) continue
+    out.push({
+      kind: 'opencode',
+      store: found.store,
+      id: r.id,
+      title: r.title?.trim() || r.id,
+      folder: folderOf(r.directory, process.platform),
+      updatedAt
+    })
+  }
+  return out
+}
+
+interface MsgRow {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  at: string | undefined
+}
+
+/** `keepEmpty` keeps messages with no text (a tool-only assistant turn), for the one reader that needs the last message itself. */
+function readMessages(db: DatabaseSync, id: string, keepEmpty = false): MsgRow[] {
+  const out: MsgRow[] = []
+  const join = (parts: string[]): string => parts.filter(Boolean).join('\n')
+  if (storeOf(db) === 'opencode-v2') {
+    const msgs = db
+      .prepare(`SELECT id, type, time_created, data FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant') ORDER BY seq`)
+      .all(id) as unknown as { id: string; type: 'user' | 'assistant'; time_created: number; data: string }[]
+    const parts = db
+      .prepare(`SELECT message_id, data FROM session_part WHERE session_id = ? AND type = 'text' ORDER BY message_id, ordinal`)
+      .all(id) as unknown as { message_id: string; data: string }[]
+    const byMessage = new Map<string, string[]>()
+    for (const p of parts) byMessage.set(p.message_id, [...(byMessage.get(p.message_id) ?? []), textOf(p.data)])
+    for (const m of msgs) {
+      const text = m.type === 'user' ? textOf(m.data) : join(byMessage.get(m.id) ?? [])
+      if (text || keepEmpty) out.push({ id: m.id, role: m.type, text, at: isoMs(m.time_created) })
+    }
+    return out
+  }
+  const msgs = db
+    .prepare(`SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created, id`)
+    .all(id) as unknown as { id: string; time_created: number; data: string }[]
+  const parts = db
+    .prepare(`SELECT message_id, data FROM part WHERE session_id = ? ORDER BY time_created, id`)
+    .all(id) as unknown as { message_id: string; data: string }[]
+  const byMessage = new Map<string, string[]>()
+  for (const p of parts) {
+    if (jsonOf(p.data).type !== 'text') continue
+    byMessage.set(p.message_id, [...(byMessage.get(p.message_id) ?? []), textOf(p.data)])
+  }
+  for (const m of msgs) {
+    const role = jsonOf(m.data).role
+    if (role !== 'user' && role !== 'assistant') continue
+    const text = join(byMessage.get(m.id) ?? [])
+    if (text || keepEmpty) out.push({ id: m.id, role, text, at: isoMs(m.time_created) })
+  }
+  return out
+}
+
+export async function readOpencodeSession(dbPath: string, id: string, maxMessages: number): Promise<AgentTranscript> {
+  const rows = (await withDbSnapshot(dbPath, (db) => readMessages(db, id))) ?? []
+  const all: TranscriptMessage[] = rows.map((r) => ({ role: r.role, text: r.text, timestamp: r.at }))
+  if (all.length <= maxMessages) return { messages: all, truncated: false }
+  return { messages: all.slice(all.length - Math.max(0, maxMessages)), truncated: true }
+}
+
+export async function opencodeLastAnswer(dbPath: string, id: string): Promise<string | null> {
+  const rows = (await withDbSnapshot(dbPath, (db) => readMessages(db, id, true))) ?? []
+  for (let i = rows.length - 1; i >= 0; i -= 1) if (rows[i].role === 'assistant') return rows[i].text || null
+  return null
+}
