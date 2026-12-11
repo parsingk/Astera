@@ -10,6 +10,7 @@ import { renameRetrying } from '../renameRetry'
 import { hasKeptCopy, keepDamaged, readStoreFile, StoreUnread } from '../storeFile'
 import { oneAtATime, writeThroughTmp } from '../accounts/fileQueue'
 import type { AcpLifecycle } from './lifecycle'
+import type { NotedThread } from '../slack/threadNote'
 
 /** `command`/`args` are the registration's own, never the resolved spawn values (a Windows shim would read as changed). */
 export interface AcpBinding {
@@ -37,6 +38,9 @@ export interface AcpSessionRecord {
   unattended?: 'hold' | 'deny-after-60s'
   startedBy?: 'agent'
   createdBy?: string
+  /** The session posts its progress to Slack (release step 5), and the thread it owns there, once it has one. */
+  slack?: boolean
+  slackThread?: NotedThread | null
   restartOf?: string
   uncertain?: true
   journalIncomplete?: true

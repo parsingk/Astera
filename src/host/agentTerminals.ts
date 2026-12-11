@@ -460,7 +460,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       state: s.state,
       ...(s.ptyId !== null ? { ptyId: s.ptyId } : {}),
       agent: { id: catalogIdOf({ id: r.agentId, command: r.command, args: [], preset: r.preset }), instanceId: r.agentId, name: r.name, adapter: 'pty' },
-      sources: sourcesOf('terminal', undefined, { preset: r.preset, status: r.status })
+      sources: sourcesOf('terminal', undefined, { preset: r.preset, status: r.status }),
+      ...(r.slack !== undefined ? { slack: r.slack } : {}),
+      ...(r.slackThread !== undefined ? { slackThread: r.slackThread } : {})
     }
   }
 
@@ -632,6 +634,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       createdAt: now().toISOString(),
       ...(o.createdBy !== undefined ? { createdBy: o.createdBy } : {}),
       ...(o.startedBy !== undefined ? { startedBy: o.startedBy } : {}),
+      ...(o.slack === true ? { slack: true } : {}),
       ask: p.ask,
       status: p.launch.status,
       ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {}),
@@ -808,6 +811,14 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     record: (id) => {
       const s = sessions.get(id)
       return s === undefined ? undefined : { ...s.rec }
+    },
+    setSlackThread: (id, t) => {
+      const s = sessions.get(id)
+      if (s === undefined) return
+      s.rec = { ...s.rec, slackThread: t }
+      updateAgentTerminalRegistry(d.profileDir, (records) => records.map((r) => (r.id === id ? { ...r, slackThread: t } : r))).catch((e) =>
+        log(`agent terminal ${id}: its Slack thread could not be written to its record (${codeOf(e)})`)
+      )
     },
     turnOf: (id, since) => {
       const s = sessions.get(id)

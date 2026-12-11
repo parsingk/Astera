@@ -113,6 +113,19 @@ describe('sessions create --agent', () => {
     expect(acp.create).toHaveBeenCalledTimes(1)
   })
 
+  it('--slack reaches the chat session create, and only a flag is taken', async () => {
+    const acp = stubAcp()
+    const deps = makeDeps(acp)
+    expect((await handleCommand(deps, shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p', slack: true })).status).toBe(200)
+    expect(acp.create).toHaveBeenLastCalledWith({ agentId: 'ext_0000abcd', cwd: 'D:/p', slack: true }, { callerBoxed: false })
+    expect((await handleCommand(deps, shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p', slack: false })).status).toBe(200)
+    expect(acp.create).toHaveBeenLastCalledWith({ agentId: 'ext_0000abcd', cwd: 'D:/p' }, { callerBoxed: false })
+    const r = await handleCommand(deps, shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p', slack: 'yes' })
+    expect(r.status).toBe(400)
+    expect(error(r)).toContain('--slack')
+    expect(acp.create).toHaveBeenCalledTimes(2)
+  })
+
   // `--kind terminal` beside it is an agent's own terminal now (S5b Task 7, command.agentTerminals.test.ts)
   it('sessions create --agent with --account, --agent-profile or --roll-accounts is refused naming the flag', async () => {
     const acp = stubAcp()

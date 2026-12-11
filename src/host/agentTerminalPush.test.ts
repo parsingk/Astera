@@ -3,7 +3,7 @@ import { attachAgentTerminalPush } from './agentTerminalPush'
 import { HOST_YIELD_AGENT_TERMINALS, type HostMessage } from '../core/host/protocol'
 import type { AgentTerminalSignal, AgentTerminalsPort, HostSession } from '../core/orchestration/command'
 
-const row = (id: string, alive: boolean): HostSession => ({
+const row = (id: string, alive: boolean, slack?: boolean): HostSession => ({
   id,
   kind: 'terminal',
   title: null,
@@ -11,11 +11,14 @@ const row = (id: string, alive: boolean): HostSession => ({
   cwd: 'D:/p',
   alive,
   state: 'unknown',
-  agent: { id: 'google-antigravity', instanceId: 'ext_1', name: 'Antigravity', adapter: 'pty' }
+  agent: { id: 'google-antigravity', instanceId: 'ext_1', name: 'Antigravity', adapter: 'pty' },
+  ...(slack !== undefined ? { slack } : {})
 })
 
 /** The manager's three members the push reads, over a fixed list of sessions and their turns. */
-const fakeTerminals = (turns: Record<string, { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 'permission' | 'question' | null }>) => {
+const fakeTerminals = (
+  turns: Record<string, { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 'permission' | 'question' | null; slack?: boolean }>
+) => {
   let cb: ((id: string, s: AgentTerminalSignal) => void) | null = null
   let unsubscribed = 0
   const terminals: Pick<AgentTerminalsPort, 'subscribe' | 'list' | 'turnOf'> = {
@@ -26,7 +29,7 @@ const fakeTerminals = (turns: Record<string, { alive: boolean; state: 'working' 
         unsubscribed += 1
       }
     },
-    list: () => Object.entries(turns).map(([id, t]) => row(id, t.alive)),
+    list: () => Object.entries(turns).map(([id, t]) => row(id, t.alive, t.slack)),
     turnOf: (id) => turns[id] ?? null
   }
   return { terminals, tell: (id: string, s: AgentTerminalSignal) => cb?.(id, s), unsubscribed: () => unsubscribed }
@@ -75,12 +78,28 @@ describe('the agent terminal state push (S5b Task 8)', () => {
     const told: HostMessage[] = []
     push.greeted((m) => told.push(m), new Set(['worktrees', HOST_YIELD_AGENT_TERMINALS]))
     expect(told).toEqual([
-      { t: 'agent-terminal-state', id: 'agt_aaaaaaaaaaaa', state: 'waiting', prompt: 'question', alive: true, notify: false },
-      { t: 'agent-terminal-state', id: 'agt_bbbbbbbbbbbb', state: 'unknown', prompt: null, alive: false, notify: false }
+      { t: 'agent-terminal-state', id: 'agt_aaaaaaaaaaaa', state: 'waiting', prompt: 'question', alive: true, name: 'Antigravity', cwd: 'D:/p', slack: false, notify: false },
+      { t: 'agent-terminal-state', id: 'agt_bbbbbbbbbbbb', state: 'unknown', prompt: null, alive: false, name: 'Antigravity', cwd: 'D:/p', slack: false, notify: false }
     ])
     const older: HostMessage[] = []
     push.greeted((m) => older.push(m), new Set(['worktrees', 'rolling']))
     expect(older).toEqual([])
+  })
+
+  // The app's scheduler and Slack feed need the session's name, folder and Slack choice with every state.
+  it('carries the session name, folder and Slack choice, from its row, on each signal and in the greeting', () => {
+    const f = fakeTerminals({ agt_0123456789ab: { alive: true, state: 'working', prompt: null, slack: true } })
+    const sent: HostMessage[] = []
+    const push = attachAgentTerminalPush({ terminals: f.terminals, broadcast: (m) => sent.push(m) })
+    f.tell('agt_0123456789ab', { state: 'waiting', prompt: null, alive: true, notify: true })
+    expect(sent).toEqual([
+      { t: 'agent-terminal-state', id: 'agt_0123456789ab', state: 'waiting', prompt: null, alive: true, name: 'Antigravity', cwd: 'D:/p', slack: true, notify: true }
+    ])
+    const told: HostMessage[] = []
+    push.greeted((m) => told.push(m), new Set([HOST_YIELD_AGENT_TERMINALS]))
+    expect(told).toEqual([
+      { t: 'agent-terminal-state', id: 'agt_0123456789ab', state: 'working', prompt: null, alive: true, name: 'Antigravity', cwd: 'D:/p', slack: true, notify: false }
+    ])
   })
 
   it('a throwing broadcast costs the manager nothing', () => {

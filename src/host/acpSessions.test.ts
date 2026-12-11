@@ -618,6 +618,24 @@ describe('createAcpSessionManager', () => {
     expect(second.spawns).toHaveLength(0)
   })
 
+  it('a created session keeps slack across a Host restart, with the thread set for it', async () => {
+    const { reg } = registered({ turns: [[{ update: text('hi') }, { stop: 'end_turn' }]] })
+    const first = managerOf([reg])
+    const row = await first.m.create({ agentId: AGENT_ID, cwd, slack: true }, { callerBoxed: false })
+    const plain = await first.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(row).toMatchObject({ slack: true })
+    expect(plain).not.toHaveProperty('slack')
+    first.m.setSlackThread(row.id, { channel: 'C1', ts: '1700000000.000100' })
+    first.m.setSlackThread('acp_000000000000', null) // an unknown id is ignored
+    await first.m.dispose()
+
+    const after = managerOf([reg])
+    await after.m.start()
+    expect(after.m.record(row.id)).toMatchObject({ slack: true, slackThread: { channel: 'C1', ts: '1700000000.000100' } })
+    expect(after.m.rows().find((r) => r.id === row.id)).toMatchObject({ slack: true, slackThread: { channel: 'C1', ts: '1700000000.000100' } })
+    expect(after.m.record(plain.id)).not.toHaveProperty('slack')
+  })
+
   it('a journal marked incomplete stays marked after a Host restart', async () => {
     // Review Focus 4: the turn goes on, the failure is logged once, the record says so
     const { reg } = registered({ turns: [[{ update: text('still here') }, { stop: 'end_turn' }]] })
@@ -1411,6 +1429,19 @@ describe('resume and checkpoint restart', () => {
     expect(spawns).toHaveLength(1)
     expect(m.record(id)).toMatchObject({ lifecycle: 'disconnected', generation: 1 })
     expect(journal(id)).toHaveLength(lines)
+  })
+
+  it('a restart keeps slack and the thread of the session it replaces', async () => {
+    const { f, reg } = registered({ turns: [[{ update: text('half way') }, { sleepMs: 100 }, { exit: 3 }]] })
+    const { m } = managerOf([reg])
+    const old = await m.create({ agentId: AGENT_ID, cwd, title: 'T', slack: true }, { callerBoxed: false })
+    m.setSlackThread(old.id, { channel: 'C1', ts: '1700000000.000100' })
+    await m.send(old.id, 'go')
+    await until(() => m.record(old.id)!.lifecycle === 'disconnected')
+    rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
+    const row = await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
+    expect(m.record(row.id)).toMatchObject({ restartOf: old.id, slack: true, slackThread: { channel: 'C1', ts: '1700000000.000100' } })
+    expect(row).toMatchObject({ slack: true, slackThread: { channel: 'C1', ts: '1700000000.000100' } })
   })
 
   it('--checkpoint starts a new session restartOf the old one with the briefing as its first prompt', async () => {

@@ -38,8 +38,8 @@ export function attachAcpSessionPush(d: {
       title: r.title || r.agent.name,
       name: r.agent.name,
       cwd: r.cwd,
-      // The record's own choice (a later task adds the field): only an explicit true is a Slack thread.
-      slack: (r as { slack?: unknown }).slack === true,
+      // The record's own choice: only an explicit true is a Slack thread.
+      slack: r.slack === true,
       ...(r.restartOf !== undefined ? { restartOf: r.restartOf } : {})
     }
   }

@@ -78,6 +78,7 @@ import { ACP_LOAD_OPEN_MS, BindingRefused, bindingMismatch, checkpointBriefing, 
 import type { AcpSessionCreate, AcpSessionsPort, ChatSendResult, ChatTurnState, HostSession, SessionSources } from '../core/orchestration/command'
 import type { ConvTurn } from '../core/history/convTypes'
 import type { ChatTurn } from '../core/sessions/chatRead'
+import type { NotedThread } from '../core/slack/threadNote'
 
 export type { AcpSessionCreate } from '../core/orchestration/command'
 
@@ -132,6 +133,8 @@ export interface AcpSessionManager {
   setOption(id: string, configId: string, value: string | boolean): Promise<AcpConfigOption[]>
   conversation(id: string, before?: number): Promise<{ turns: ConvTurn[]; from: number; more: boolean; available: true; version: string } | null>
   chatTurns(id: string, last: number): Promise<ChatTurn[]>
+  /** Remembers the Slack thread the session owns (null: none) in its record. An unknown id is ignored. */
+  setSlackThread(id: string, t: NotedThread | null): void
   subscribe(cb: (id: string, s: AcpSessionSignal) => void): () => void
   /** Task 10. Without `checkpoint`: the session itself again, natively (session/resume, else session/load), from
    *  NATIVE_RESUME_FROM and only with the binding it was started with (BINDING_MISMATCH names what differs). With it: a
@@ -977,7 +980,9 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       agent: { ...r.agent },
       lifecycle: r.lifecycle,
       sources: { ...ROW_SOURCES },
-      ...(r.restartOf !== undefined ? { restartOf: r.restartOf } : {})
+      ...(r.restartOf !== undefined ? { restartOf: r.restartOf } : {}),
+      ...(r.slack !== undefined ? { slack: r.slack } : {}),
+      ...(r.slackThread !== undefined ? { slackThread: r.slackThread } : {})
     }
   }
 
@@ -1008,6 +1013,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       ...(o.unattended !== undefined ? { unattended: o.unattended } : {}),
       ...(o.startedBy !== undefined ? { startedBy: o.startedBy } : {}),
       ...(o.createdBy !== undefined ? { createdBy: o.createdBy } : {}),
+      ...(o.slack === true ? { slack: true } : {}),
+      ...(o.slackThread !== undefined ? { slackThread: o.slackThread } : {}),
       ...(o.restartOf !== undefined ? { restartOf: o.restartOf } : {}),
       createdAt: at,
       updatedAt: at
@@ -1252,7 +1259,9 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           restartOf: s.id,
           ...(old.unattended !== undefined ? { unattended: old.unattended } : {}),
           ...(old.startedBy !== undefined ? { startedBy: old.startedBy } : {}),
-          ...(old.createdBy !== undefined ? { createdBy: old.createdBy } : {})
+          ...(old.createdBy !== undefined ? { createdBy: old.createdBy } : {}),
+          ...(old.slack === true ? { slack: true } : {}),
+          ...(old.slackThread !== undefined ? { slackThread: old.slackThread } : {})
         },
         p,
         { from: s.id, turns: turns.length }
@@ -1460,6 +1469,14 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const s = sessions.get(id)
       if (s === undefined) return []
       return chatTurnsOf(await turnsOf(s), last)
+    },
+
+    setSlackThread(id, t) {
+      const s = sessions.get(id)
+      if (s === undefined) return
+      s.rec.slackThread = t
+      s.rec.updatedAt = now().toISOString()
+      void persist(s)
     },
 
     subscribe(cb) {

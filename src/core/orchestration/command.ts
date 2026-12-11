@@ -191,6 +191,7 @@ import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
 import { appCoordinatorOf, type AppCoordinator } from './appCoordinator'
 import type { AgentInput } from '../sessions/agentInput'
+import type { NotedThread } from '../slack/threadNote'
 
 /** One row of `listAccounts`. Named only because the declaration below is a union and repeating the
  *  shape on both sides invites the two halves to drift. */
@@ -240,6 +241,9 @@ export interface HostSession {
   procId?: string
   /** The session's account's provider; absent when the account is gone. */
   provider?: 'claude' | 'codex'
+  /** An agent session's own choice of a Slack thread (release step 5), and the thread it owns; absent for every other row. */
+  slack?: boolean
+  slackThread?: NotedThread | null
   /** The session this one replaced in an account roll (the note's `restore.rolledFrom`). */
   rolledFrom?: string
   /** The agent profile it was started from, by its id (the note's `restore.agentProfileId`, Agent Profiles design §6). */
@@ -274,6 +278,10 @@ export interface AcpSessionCreate {
   createdBy?: string
   restartOf?: string
   briefing?: string
+  /** The session posts its progress to Slack (release step 5). */
+  slack?: boolean
+  /** The Slack thread it owns: a checkpoint restart carries the old session's, so the thread goes on. */
+  slackThread?: NotedThread | null
 }
 
 /** The members of the Host's ACP session manager (host/acpSessions.ts) the command layer and orchDeps call, as a
@@ -302,6 +310,8 @@ export interface AgentTerminalCreate {
   title?: string
   createdBy?: string
   startedBy?: 'agent'
+  /** The session posts its progress to Slack (release step 5). */
+  slack?: boolean
   /** The session's first prompt, on the agent's command line (release step 2: an agent coordinator's one-line launch
    *  prompt, coordinatorLaunchPrompt). Never given again on a resume. */
   initialPrompt?: string
@@ -329,6 +339,8 @@ export interface AgentTerminalsPort {
   has(id: string): boolean
   /** Who started the session (`createdBy`), as its record says: the agent rules read it (ADR-UA-11). */
   record(id: string): { createdBy?: string } | undefined
+  /** Remembers the Slack thread the session owns (null: none), in its record, so a Host restart finds it. An unknown id is ignored. */
+  setSlackThread(id: string, t: NotedThread | null): void
   /** Ends the session's pty: `killed` once it is sent its kill (the end itself comes through the pty's exit, as any end
    *  does), `already-closed` for a session that is not running. The record and the folder stay: a resume needs them.
    *  Rejects `code: 'BUSY'` while the session is being resumed, `code: 'NOT_FOUND'` for an id this Host does not hold. */
@@ -6743,11 +6755,13 @@ export async function handleCommand(
         if ('error' in unattendedAcp) return bad(unattendedAcp.error)
         if (args.title !== undefined && str(args.title) === null) return bad('--title needs a value')
         if (args.prompt !== undefined && str(args.prompt) === null) return bad('--prompt needs a value: the first thing the session is asked')
+        if (args.slack !== undefined && typeof args.slack !== 'boolean') return bad('--slack is a flag: the session posts its progress to Slack')
         const fromAgent = agentCaller(caller)
         const creator = fromAgent ? acpCreatorOf(caller) : undefined
         const started = {
           agentId,
           cwd: where.cwd,
+          ...(args.slack === true ? { slack: true as const } : {}),
           ...(args.title !== undefined ? { title: str(args.title)! } : {}),
           ...(creator !== undefined ? { createdBy: creator } : {}),
           ...(fromAgent ? { startedBy: 'agent' as const } : {})

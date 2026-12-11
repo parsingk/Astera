@@ -8,6 +8,7 @@ import { hasKeptCopy, keepDamaged, readStoreFile, StoreUnread } from '../storeFi
 import { oneAtATime, writeThroughTmp } from '../accounts/fileQueue'
 import type { PresetKey } from '../settings/externalReviewers'
 import type { TerminalLaunch } from './launch'
+import type { NotedThread } from '../slack/threadNote'
 
 /** One agent terminal session. `agentId`, `name`, `preset` and `command` are its registration's as it was started.
  *  `ask`: it asks before acting (Astera's permission mode was not bypass). `status`: where its status comes from, as the
@@ -25,6 +26,9 @@ export interface AgentTerminalRecord {
   createdBy?: string
   startedBy?: 'agent'
   conversationId?: string
+  /** The session posts its progress to Slack (release step 5), and the thread it owns there, once it has one. */
+  slack?: boolean
+  slackThread?: NotedThread | null
   ask: boolean
   status: TerminalLaunch['status']
   statusReason?: string

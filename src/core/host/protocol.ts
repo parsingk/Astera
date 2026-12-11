@@ -539,6 +539,10 @@ export type HostMessage =
       prompt: 'permission' | 'question' | null
       alive: boolean
       title?: string
+      /** The agent's name, the session's folder, and its own choice of a Slack thread (release step 5), as its record says. */
+      name?: string
+      cwd?: string
+      slack?: boolean
       notify: boolean
     }
   /** An agent chat session's (`acp_`) state, to the apps that yield HOST_YIELD_ACP_SESSIONS: each change its manager tells

@@ -200,6 +200,8 @@ describe('the Host’s commands of an agent terminal', () => {
   it('starts with the agent, kind terminal, the folder and a title only when given', async () => {
     expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '  ' })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w' })
     expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: ' Fix ' })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', title: 'Fix' })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', slack: true })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', slack: true })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', slack: false })).not.toHaveProperty('slack')
     const command = stubHost(() => ({ status: 200, body: row({ state: 'unknown' }) }))
     const r = await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'Antigravity (work)' })
     expect(command.mock.calls).toEqual([['D:/w', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w' }]])

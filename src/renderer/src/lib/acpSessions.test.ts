@@ -107,6 +107,13 @@ describe('createAgentSessionArgs', () => {
     })
   })
 
+  it('carries slack: true only when asked', () => {
+    const base = { agentId: 'ext_0000abcd', cwd: 'D:/p', title: '', prompt: '' }
+    expect(createAgentSessionArgs({ ...base, slack: true })).toEqual({ agent: 'ext_0000abcd', cwd: 'D:/p', slack: true })
+    expect(createAgentSessionArgs({ ...base, slack: false })).not.toHaveProperty('slack')
+    expect(createAgentSessionArgs(base)).not.toHaveProperty('slack')
+  })
+
   // No account, profile or roll: an agent session runs on no account of Astera's, and the Host refuses each beside --agent
   it('carries nothing a start with --agent refuses', () => {
     const args = createAgentSessionArgs({ agentId: 'ext_0000abcd', cwd: 'D:/p', title: 't', prompt: 'p' })

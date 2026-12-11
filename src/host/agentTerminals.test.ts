@@ -482,6 +482,26 @@ describe('agent terminals: create', () => {
   })
 })
 
+describe('agent terminals: slack', () => {
+  it('a created agent terminal keeps slack across a Host restart, with the thread set for it', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd, slack: true }, { callerBoxed: false })
+    const plain = await before.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    expect(row).toMatchObject({ slack: true })
+    expect(plain).not.toHaveProperty('slack')
+    before.m.setSlackThread(row.id, { channel: 'C1', ts: '1700000000.000100' })
+    before.m.setSlackThread('agt_000000000000', null) // an unknown id is ignored
+    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.slackThread !== undefined)
+    const after = managerOf(profileDir, [AGY])
+    await after.m.boot()
+    expect(after.m.list().find((r) => r.id === row.id)).toMatchObject({ slack: true, slackThread: { channel: 'C1', ts: '1700000000.000100' } })
+    expect(after.m.list().find((r) => r.id === plain.id)).not.toHaveProperty('slack')
+    after.m.setSlackThread(row.id, null)
+    expect(after.m.list().find((r) => r.id === row.id)).toMatchObject({ slack: true, slackThread: null })
+  })
+})
+
 describe('agent terminals: refusals', () => {
   it('Enforce and a sandboxed caller are refused before anything is written', async () => {
     const { profileDir, cwd } = folders()

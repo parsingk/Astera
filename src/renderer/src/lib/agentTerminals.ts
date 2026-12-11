@@ -208,9 +208,9 @@ export function agentTabDraw(tab: AgentTerminalTab): { title: string; hint: stri
 
 /** `sessions-create --agent <ext> --kind terminal` as New Session sends it: the folder, and a title only when given. No
  *  prompt: a terminal agent starts without one (Task 7), and the person types the first in its screen. */
-export function createAgentTerminalArgs(f: { agentId: string; cwd: string; title: string }): Record<string, unknown> {
+export function createAgentTerminalArgs(f: { agentId: string; cwd: string; title: string; slack?: boolean }): Record<string, unknown> {
   const title = f.title.trim()
-  return { agent: f.agentId, kind: 'terminal', cwd: f.cwd, ...(title ? { title } : {}) }
+  return { agent: f.agentId, kind: 'terminal', cwd: f.cwd, ...(title ? { title } : {}), ...(f.slack === true ? { slack: true } : {}) }
 }
 
 /** What a refusal of an agent terminal session's command says, in the app's words: its own codes (UNSUPPORTED_AGENT,
@@ -224,7 +224,7 @@ export function agentTerminalRefusalMessage(r: { status: number; body: unknown }
  *  words. A call that failed before any Host answered throws, its own words. */
 export async function startAgentTerminal(
   call: AcpCall,
-  f: { agentId: string; cwd: string; title: string; agentName: string }
+  f: { agentId: string; cwd: string; title: string; agentName: string; slack?: boolean }
 ): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
   const r = await call('sessions-create', createAgentTerminalArgs(f))
   const [row] = r.status === 200 ? agentTerminalRowsOf([r.body]) : []

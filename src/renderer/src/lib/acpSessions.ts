@@ -105,10 +105,10 @@ export function headerActionsOf(f: Pick<AcpFacts, 'lifecycle' | 'resume' | 'load
 
 /** `sessions-create --agent` as the New Session dialog sends it: the registration's `ext_` id and the folder, a title
  *  and a first prompt only when given. Nothing a start with --agent refuses (an account, a profile, a roll, a kind). */
-export function createAgentSessionArgs(f: { agentId: string; cwd: string; title: string; prompt: string }): Record<string, unknown> {
+export function createAgentSessionArgs(f: { agentId: string; cwd: string; title: string; prompt: string; slack?: boolean }): Record<string, unknown> {
   const title = f.title.trim()
   const prompt = f.prompt.trim()
-  return { agent: f.agentId, cwd: f.cwd, ...(title ? { title } : {}), ...(prompt ? { prompt } : {}) }
+  return { agent: f.agentId, cwd: f.cwd, ...(title ? { title } : {}), ...(prompt ? { prompt } : {}), ...(f.slack === true ? { slack: true } : {}) }
 }
 
 /** A row of the Host's `sessions-list --acp` (command.ts HostSession of an ACP session), as the app reads it. A
