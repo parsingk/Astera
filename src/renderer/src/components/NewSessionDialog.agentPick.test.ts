@@ -14,7 +14,7 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string) => key, tm: (m: { key: string }) => translate('en', m.key as never, (m as { params?: never }).params) })
 }))
 
-const { AgentChatStart, AgentTerminalStart } = await import('./NewSessionDialog')
+const { AcpReopenList, AcpReopenRows, AgentChatStart, AgentTerminalStart } = await import('./NewSessionDialog')
 
 const dialog = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'NewSessionDialog.tsx'), 'utf8')
 
@@ -59,5 +59,40 @@ describe('New Session › the account start', () => {
     expect(dialog).toContain("if (kind === 'chat' && !chatOffered && !chatChecking) setKind('terminal')")
     expect(dialog).toContain("localAcpCall(cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd, title: '', prompt: '' }))")
     expect(dialog).toContain("const blocked = kind === 'chat' && !chatEnabled ? 'no-account' : startBlockedBy({")
+  })
+})
+
+// Task 7a fix round 1: the Host's ACP sessions not closed stay reachable from New Session › Chat whatever the account
+// list shows. A tab closed does not end one, and with every chat agent hidden, missing or removed no agent's form is
+// there to list them (R9: the reopen lists ignore hidden).
+describe('New Session › the agent sessions to open again', () => {
+  const row = {
+    id: 'acp_0123456789ab',
+    kind: 'chat' as const,
+    title: 'Fix the login',
+    cwd: 'D:/work/app',
+    alive: true,
+    state: 'waiting',
+    lifecycle: 'ready' as const,
+    agent: { id: 'github-copilot', instanceId: 'ext_0000000b', name: 'Copilot', adapter: 'acp' as const }
+  }
+
+  it('draws nothing, not even its heading, when no session can be opened again', () => {
+    expect(renderToStaticMarkup(React.createElement(AcpReopenRows, { rows: [], route: 'D:/work/app', disabled: false, onOpen: () => {} }))).toBe('')
+    // Before the Host answered, and with its words not to be said, the list draws nothing either
+    expect(renderToStaticMarkup(React.createElement(AcpReopenList, { route: 'D:/work/app', disabled: false, onOpen: () => {}, showError: false }))).toBe('')
+  })
+
+  it('lists a session not closed under its heading, by its title and its agent', () => {
+    const html = renderToStaticMarkup(React.createElement(AcpReopenRows, { rows: [row], route: 'D:/work/app', disabled: false, onOpen: () => {} }))
+    expect(html).toContain('<label>session.new.agent.reopen</label>')
+    expect(html).toContain('Fix the login · Copilot')
+  })
+
+  it('is wired: under the Chat account form while the Host holds agent sessions, with no error words; a picked chat agent keeps its own', () => {
+    expect(dialog).toMatch(/\{kind === 'chat' && agentSessions && onAgentSession && \(\s*<AcpReopenList route=\{cwd \?\? listPath\} disabled=\{starting\} onOpen=\{onAgentSession\} showError=\{false\} \/>/)
+    expect(dialog).toContain('<AcpReopenList route={cwd ?? listPath} disabled={starting} onOpen={onOpen} showError />')
+    expect(dialog).toContain('setRows(reopenableOf(acpRowsOf(r.body)))')
+    expect(dialog).toContain('{showError && listError !== null && <p className="modal-hint">{listError}</p>}')
   })
 })

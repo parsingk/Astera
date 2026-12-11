@@ -1710,6 +1710,8 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
 }
 .session-pick { display: flex; align-items: center; gap: 8px; }
 .session-pick .sel { flex: 1; min-width: 0; }
+/* In New Session's slot 0 the picker is the account row's flex item: it grows as the roll slots' AccountSelect does */
+.account-slot > .session-pick { flex: 1; min-width: 0; }
 .session-pick-kind { font-size: 11px; color: var(--text-dim); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
 .sel-group { padding: 7px 8px 3px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-faint); }
 .session-pick-select .sel-group { text-transform: none; letter-spacing: 0; }

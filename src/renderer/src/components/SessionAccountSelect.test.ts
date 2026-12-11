@@ -46,4 +46,9 @@ describe('SessionAccountSelect', () => {
   it("the picker's group headings keep their case", () => {
     expect(css).toMatch(/\.session-pick-select \.sel-group \{ text-transform: none;/)
   })
+  // Task 7a fix round 1: in New Session's slot 0 the picker is the flex item of the account row, so it grows as the roll
+  // slots' AccountSelect does, and the primary account control keeps its width
+  it('fills slot 0 of the account row as the roll slots do', () => {
+    expect(css).toContain('.account-slot > .session-pick { flex: 1; min-width: 0; }')
+  })
 })

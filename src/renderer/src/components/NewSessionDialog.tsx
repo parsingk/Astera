@@ -948,6 +948,11 @@ export function NewSessionDialog({
             {terminalAgentsOffered && onAgentTerminal && (
               <AgentTerminalReopenList route={cwd ?? listPath} disabled={starting} onOpen={onAgentTerminal} openAgentIds={openAgentIds} />
             )}
+            {/* The Chat side's counterpart: the Host's agent sessions to open again are reachable whatever the account
+                list shows (R9), and a refusal of their read says nothing in an account's form */}
+            {kind === 'chat' && agentSessions && onAgentSession && (
+              <AcpReopenList route={cwd ?? listPath} disabled={starting} onOpen={onAgentSession} showError={false} />
+            )}
           </>
         )}
       </div>
@@ -980,8 +985,6 @@ export function AgentChatStart({
   const { t, tm } = useI18n()
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [rows, setRows] = useState<AcpSessionRow[] | null>(null)
-  const [listError, setListError] = useState<string | null>(null)
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -989,37 +992,6 @@ export function AgentChatStart({
       mounted.current = false
     }
   }, [])
-
-  // The Host's agent sessions, through the folder main checks a call against: the one picked here, else the project.
-  // Asked again when the folder changes; the words of a refusal are this render's (through a ref, so a new `tm` does
-  // not ask again).
-  const route = cwd ?? listPath
-  const tmRef = useRef(tm)
-  tmRef.current = tm
-  useEffect(() => {
-    if (!route) return
-    let cancelled = false
-    void localAcpCall(route)('sessions-list', { acp: true }).then(
-      (r) => {
-        if (cancelled) return
-        if (r.status === 200) {
-          setRows(reopenableOf(acpRowsOf(r.body)))
-          setListError(null)
-        } else {
-          setRows(null)
-          setListError(tmRef.current(acpRefusalMessage(r)))
-        }
-      },
-      (err: unknown) => {
-        if (cancelled) return
-        setRows(null)
-        setListError(callErrorText(err))
-      }
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [route])
 
   const start = async (): Promise<void> => {
     if (!cwd || starting) return
@@ -1060,29 +1032,97 @@ export function AgentChatStart({
         </button>
       </div>
       {blocked !== null && <p className="modal-hint start-blocked">{blocked}</p>}
-      {/* The Host's agent sessions not closed, to open again: a tab closed does not end one */}
-      {rows !== null && rows.length > 0 && (
-        <div className="field">
-          <label>{t('session.new.agent.reopen')}</label>
-          <ul className="remote-session-list">
-            {rows.map((r) => (
-              <li key={r.id}>
-                {/* Through the folder the list was read through, one main allows, whatever the session's own folder */}
-                <button type="button" disabled={starting} onClick={() => onOpen(acpTabOf(r, route ?? ''))}>
-                  <span className="remote-session-head">
-                    <span className="remote-session-name">{acpTabTitle({ id: r.id, title: r.title, agentName: r.agent?.name ?? null })}</span>
-                  </span>
-                  <span className="remote-session-meta">
-                    {[r.lifecycle ? t(lifecycleLabelKey(r.lifecycle)) : null, r.cwd, r.id].filter(Boolean).join(' · ')}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {listError !== null && <p className="modal-hint">{listError}</p>}
+      <AcpReopenList route={cwd ?? listPath} disabled={starting} onOpen={onOpen} showError />
     </>
+  )
+}
+
+/** The Host's ACP agent sessions not closed, to open again in a tab: a tab closed does not end one. Read through the
+ *  folder main checks a call against (the one picked, else the project), and asked again when it changes. Under a
+ *  picked chat agent a refusal of the read is said (`showError`); under an account's Chat form nothing is, since that
+ *  form does not need the list. Listed whatever the account list shows, hidden registrations included (R9). */
+export function AcpReopenList({
+  route,
+  disabled,
+  onOpen,
+  showError
+}: {
+  route: string | null
+  disabled: boolean
+  onOpen: (tab: AcpTabRef) => void
+  showError: boolean
+}): React.JSX.Element {
+  const { tm } = useI18n()
+  const [rows, setRows] = useState<AcpSessionRow[] | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
+  // The words of a refusal are this render's (through a ref, so a new `tm` does not ask again)
+  const tmRef = useRef(tm)
+  tmRef.current = tm
+  useEffect(() => {
+    if (!route) return
+    let cancelled = false
+    void localAcpCall(route)('sessions-list', { acp: true }).then(
+      (r) => {
+        if (cancelled) return
+        if (r.status === 200) {
+          setRows(reopenableOf(acpRowsOf(r.body)))
+          setListError(null)
+        } else {
+          setRows(null)
+          setListError(tmRef.current(acpRefusalMessage(r)))
+        }
+      },
+      (err: unknown) => {
+        if (cancelled) return
+        setRows(null)
+        setListError(callErrorText(err))
+      }
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [route])
+  return (
+    <>
+      <AcpReopenRows rows={rows ?? []} route={route} disabled={disabled} onOpen={onOpen} />
+      {showError && listError !== null && <p className="modal-hint">{listError}</p>}
+    </>
+  )
+}
+
+/** The rows of AcpReopenList under their heading; nothing at all when there are none. */
+export function AcpReopenRows({
+  rows,
+  route,
+  disabled,
+  onOpen
+}: {
+  rows: readonly AcpSessionRow[]
+  route: string | null
+  disabled: boolean
+  onOpen: (tab: AcpTabRef) => void
+}): React.JSX.Element | null {
+  const { t } = useI18n()
+  if (rows.length === 0) return null
+  return (
+    <div className="field">
+      <label>{t('session.new.agent.reopen')}</label>
+      <ul className="remote-session-list">
+        {rows.map((r) => (
+          <li key={r.id}>
+            {/* Through the folder the list was read through, one main allows, whatever the session's own folder */}
+            <button type="button" disabled={disabled} onClick={() => onOpen(acpTabOf(r, route ?? ''))}>
+              <span className="remote-session-head">
+                <span className="remote-session-name">{acpTabTitle({ id: r.id, title: r.title, agentName: r.agent?.name ?? null })}</span>
+              </span>
+              <span className="remote-session-meta">
+                {[r.lifecycle ? t(lifecycleLabelKey(r.lifecycle)) : null, r.cwd, r.id].filter(Boolean).join(' · ')}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 
