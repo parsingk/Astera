@@ -1,5 +1,5 @@
 // The evidence records the catalog's statuses come from (provider-capability-baseline.json, measured 2026-12-09). Only
-// real-account records make a status supported; of the ACP agents only Antigravity has any (its worker role from PoC-A, and seven conversation-session capabilities from the S5 real run, and its terminal session from the S5b real run), plus OpenCode's cancel, so every other ACP status stays unverified.
+// real-account records make a status supported; of the ACP agents only Antigravity has any (its worker role from PoC-A, and seven conversation-session capabilities from the S5 real run, and its terminal session from the S5b real run), plus OpenCode's cancel and its terminal session (S5b real run), so every other ACP status stays unverified.
 import type { AgentCapabilities, Capability, Evidence, Role } from './types'
 
 export interface EvidenceRecord {
@@ -85,7 +85,7 @@ export type CollaborationRecord =
 /** The S5 real-account run of Antigravity's conversation session: one record per capability it showed. */
 const s5Run = (note: string): Evidence => ({ kind: 'real-account', ref: 'S5 real run 2026-12-10, acp_d3fdebad10f8', date: '2026-12-10', version: '1.5.27', platform: 'win32', note })
 
-/** The contract tests of the terminal sessions (S5b): the launch builders, the status channels, the Host's pty ownership and the app's tabs. The 2026-12-11 real run is recorded for Antigravity only (below); OpenCode's rests on these alone. */
+/** The contract tests of the terminal sessions (S5b): the launch builders, the status channels, the Host's pty ownership and the app's tabs. The 2026-12-11 real run is recorded for Antigravity and OpenCode (below). */
 const TERMINAL_CONTRACT = [
   'src/core/agentTerminals/launch.test.ts',
   'src/core/agentTerminals/status.test.ts',
@@ -116,11 +116,10 @@ const RECORDS: readonly EvidenceRecord[] = [
   ...(['google-antigravity', 'opencode'] as const).flatMap(agentId => TERMINAL_CONTRACT.map((ref): EvidenceRecord => ({
     agentId, capability: 'terminalSession', evidence: { kind: 'contract', ref, date: '2026-12-10', note: 'fake agent program and fake status channel; no real agent or account' }
   }))),
-  // The S5b real run (2026-12-11) opened Antigravity as a terminal session tab and saw the whole path. OpenCode 1.19.6 on
-  // Ollama passed only the tab, the spinner, done, and stop then resume on the same OpenCode session. No local model (llama3.2
-  // 3B, qwen2.5-coder 1.5B printed the call as text; qwen3 4B hit an Ollama 0.9.0 tool-call parse error) made a real tool call,
-  // so its permission prompt, needs-you mark and notification were never seen. It gets no real-account record: unverified.
+  // The S5b real run (2026-12-11) opened Antigravity as a terminal session tab and saw the whole path.
   { agentId: 'google-antigravity', capability: 'terminalSession', evidence: { kind: 'real-account', ref: 'S5b real run 2026-12-11, agt_beb2ddbce382, agt_3643a3510b2e', date: '2026-12-11', version: '1.5.28', platform: 'win32', note: 'session tab from New Session › Terminal; OSC 7501 spinner; Default mode asked before a command, needs-you mark and desktop notification; app reopen kept the tab; Host restart gave Ended with Resume; stop then resume on the same conversation' } },
+  // OpenCode 1.19.6 saw the whole path too, with qwen3:4b on Ollama 0.40.21 (llama3.2 and qwen2.5-coder could not call tools, and qwen3 hit a parse error on the older Ollama 0.9.0).
+  { agentId: 'opencode', capability: 'terminalSession', evidence: { kind: 'real-account', ref: 'S5b real run 2026-12-11, agt_4c7fea8f3af5, agt_87f47cdef06e', date: '2026-12-11', version: '1.19.6', platform: 'win32', note: 'session tab from New Session › Terminal; status plugin spinner and done; it asked before a shell command, with the needs-you mark in front and in the background and a desktop notification; allowed, it ran; stop then resume reopened the same session; local model qwen3:4b on Ollama 0.40.21' } },
   ...([
     ['role:interactive', 'a person held a conversation with it in an Astera agent session (edit and command turns, then end)'],
     ['structuredChat', 'turns, messages and tool cards showed in the conversation view'],
