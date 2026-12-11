@@ -78,7 +78,9 @@ import { findHostHeld, hostHeldLive, nativeOfForwardedRekey } from './host/hostN
 import { applyAdoptRolling } from './host/adoptRolling'
 import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdopt'
 import { reattachSessions, type ReattachResult } from './host/reattach'
-import { adoptAgentTerminal, agentTerminalNameOf, createAgentTerminalStates } from './agentTerminals'
+import { adoptAgentTerminal, agentTerminalNameOf, agentTerminalStateOf, createAgentTerminalStates } from './agentTerminals'
+import { agentScheduleTap } from './agentSend'
+import { scheduleConfigOf, type ScheduleRule } from '../core/scheduler/rule'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
 import { createPluginsRoute, hostSender } from './host/pluginsRoute'
 import { createPanelAsker } from './plugins/panelAsk'
@@ -105,6 +107,7 @@ import { needsHostAgents } from '../core/orchestration/hostAgents'
 import { needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordinator'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
+import { isAcpSessionId } from '../core/acpSessions/ids'
 import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions } from '../core/orchestration/hostAcpSessions'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
 import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
@@ -430,6 +433,9 @@ export interface OrchWiring {
    *  "a rejection means not sent" contract to drift. `by.person`: a person sent it (a Slack reply the Host relays, a
    *  person's `sessions send`), written marked as a person's (observe deferred fix round 2). */
   deliverChat: (sessionId: string, text: string, by?: { person: true }) => Promise<void>
+  /** Hands index.ts the app's route to the Host for `agent-send` (`hostAcpSessions`), once registerIpc has built it: the
+   *  scheduler's driver for an `agt_`/`acp_` session sends through it. Called before any schedule can fire. */
+  onAgentSendReady?: (call: (cmd: 'agent-send', args: { id: string; text: string; by: 'schedule' | 'slack' }) => Promise<{ status: number; body: unknown }>) => void
 }
 
 /** The index.ts side of the Astera Host (design §4). Its own wiring rather than a member of
@@ -4532,6 +4538,17 @@ export function registerIpc(
   }))
 
   // Turning a schedule off — the banner button
+  // An Antigravity or OpenCode session's schedule, keyed by the session's own id. False for a config that is not valid or an
+  // id that is not that kind's (`agt_` for a terminal, `acp_` for a chat). The scheduler holds it busy until the Host says free.
+  ipcMain.handle('scheduler.registerAgent', (_e, id: unknown, schedule: unknown, kind: unknown): boolean => {
+    if (!scheduler || typeof id !== 'string' || (kind !== 'terminal' && kind !== 'chat')) return false
+    if (!(kind === 'terminal' ? isAgentTerminalId(id) : isAcpSessionId(id))) return false
+    const s = schedule as { rule?: ScheduleRule | null; command?: unknown } | null
+    const config = scheduleConfigOf(s?.rule ?? null, typeof s?.command === 'string' ? s.command : '')
+    if (config === null) return false
+    scheduler.registerAgent(id, config, kind)
+    return true
+  })
   ipcMain.handle('scheduler.disable', (_e, sessionId: string) => scheduler?.disable(sessionId))
   // The banner's snapshot, read once per session as the renderer adopts it: session:schedState is
   // pushed on changes only, so a renderer that mounted after the schedule was registered (a reload)
@@ -5228,6 +5245,7 @@ export function registerIpc(
     notRunning: ACP_NOT_RUNNING
   })
   const hostAcpSessions = createHostRoute({ call: (m) => orchCall(m), notRunning: ACP_NOT_RUNNING })
+  orchWiring?.onAgentSendReady?.((cmd, args) => hostAcpSessions(cmd, args))
   const orchLocalCommand = async (projectPath: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
       await assertAllowedPath(projectPath)
       // The server is not up — a boot that failed, or one still in flight. Not 'orchestration is
@@ -7846,6 +7864,19 @@ export function registerIpc(
     client.onMessage((m) => hostRollView.pushed(m))
     // S5b Task 8: an agent terminal session's state. `pushed` never throws.
     client.onMessage((m) => agentTerminalStates.pushed(m))
+    // The same push is the scheduler's busy signal for an `agt_` session, its end, and its re-arm of a saved schedule.
+    if (scheduler) {
+      const tap = agentScheduleTap({ scheduler, savedConfig: (id) => core.schedulerConfig.get(id) })
+      client.onMessage((m) => {
+        const s = agentTerminalStateOf(m)
+        if (s === null) return
+        try {
+          tap(s, 'terminal')
+        } catch (err) {
+          hostWiring?.log(`host: the scheduler could not take the state of ${s.id}: ${String(err)}`)
+        }
+      })
+    }
     /** `only`: the Host id of the one pty a `pty-opened` named. Every other entry is left alone, and
      *  line processes are not asked for (`ReattachDeps.only`). `onlyProc`: the Host id of the one line
      *  process a chat roll's `session-rolled` named; the pty list is then not asked for

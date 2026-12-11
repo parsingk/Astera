@@ -232,6 +232,7 @@ const api = {
     restore: invoke('localHistory.restore')
   },
   scheduler: {
+    registerAgent: invoke('scheduler.registerAgent'),
     disable: invoke('scheduler.disable'),
     state: invoke('scheduler.state')
   },

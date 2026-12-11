@@ -54,7 +54,8 @@ import { registerPreviewEmulation } from './preview/emulation'
 import { registerPreviewCapture } from './preview/capture'
 import { RollingCoordinator } from '../core/rolling/claudeCoordinator'
 import { SchedulerCoordinator } from './scheduler'
-import { chatDriver, ptyDriver, routedDriver } from '../core/sessions/sessionDriver'
+import { hostAgentDriver, isAgentSessionId, ptyWriteOrThrow } from './agentSend'
+import { agentRoutedDriver, chatDriver, ptyDriver, routedDriver } from '../core/sessions/sessionDriver'
 import { CodexRollingCoordinator } from '../core/rolling/codexCoordinator'
 import { rolloutOwnerReader } from '../core/rolling/rolloutOwner'
 import { BlockRegistry } from '../core/rolling/blockRegistry'
@@ -817,9 +818,12 @@ app.whenReady().then(async () => {
   const sessionDriver = routedDriver(
     (id) => core!.chat.has(id),
     ptyDriver({
-      write: (id, d, by) => {
-        core!.sessions.write(id, d, by) // a throw is the rejection the caller sees
-      },
+      // An id this process does not hold throws (NOT_FOUND): SessionManager.write would return silently, and the
+      // driver would read that as delivered.
+      write: ptyWriteOrThrow({
+        isRunning: (id) => core!.sessions.list().some((s) => s.id === id && s.status !== 'exited'),
+        write: (id, d, by) => core!.sessions.write(id, d, by) // a throw is the rejection the caller sees
+      }),
       // Enter waits for the session to have drawn the text and gone quiet: Codex swallows an Enter that comes right
       // after a long text (openai/codex#56982)
       lastOutputAt: (id) => core!.sessions.lastOutput(id)
@@ -835,9 +839,20 @@ app.whenReady().then(async () => {
         core!.chat.has(id) ? core!.chat.send(id, text, by) : Promise.reject(new Error(`no chat session: ${id}`))
     })
   )
+  // An Antigravity or OpenCode session is the Host's alone: its text goes through the Host's `agent-send`, which types
+  // only when the agent is free. The route is built by registerIpc and handed back (onAgentSendReady); until then a send
+  // is refused, and no schedule is armed before it (they come from the Host's pushes).
+  let agentSendRoute: Parameters<typeof hostAgentDriver>[0] | null = null
+  const schedulerDriver = agentRoutedDriver(
+    isAgentSessionId,
+    hostAgentDriver((cmd, args) =>
+      agentSendRoute ? agentSendRoute(cmd, args) : Promise.reject(new Error('the Host route is not ready'))
+    ),
+    sessionDriver
+  )
   // Session scheduler: runs periodic commands automatically. Logs share rolling.log ([sched] prefix)
   const scheduler = new SchedulerCoordinator({
-    deliver: (id, text) => sessionDriver.deliver(id, text),
+    deliver: (id, text) => schedulerDriver.deliver(id, text),
     readStatusPayload: (id) => core!.statusLinePayload(id),
     send: (channel, payload) => {
       try {
@@ -1325,7 +1340,10 @@ app.whenReady().then(async () => {
       onTabResumeReady: (fn) => {
         tabResumeTextRef = fn
       },
-      deliverChat: (sid, text, by) => sessionDriver.deliver(sid, text, by)
+      deliverChat: (sid, text, by) => sessionDriver.deliver(sid, text, by),
+      onAgentSendReady: (call) => {
+        agentSendRoute = call
+      }
     },
     () => refreshTrayMenu(win), // rebuild Open/Quit in the new language after settings.setLang
     // 위 두 send 탭이 부를 자리를 받아 둔다. registerIpc 가 돌아오면서 바로 채워지고,

@@ -114,6 +114,36 @@ export class SchedulerCoordinator {
     )
   }
 
+  /** An Antigravity or OpenCode session (`agt_` terminal, `acp_` chat): its own id is the key, so nothing is learned.
+   *  It starts busy, because nothing is typed until the Host has said the agent is free (handleBusy). The config is
+   *  saved under the id, which also re-stamps the 30-day expiry each time the session is re-armed. */
+  registerAgent(id: string, config: ScheduleConfig, kind: 'terminal' | 'chat'): void {
+    const nextAt = nextFireAt(config.rule, this.now())
+    if (!Number.isFinite(nextAt)) return
+    const old = this.entries.get(id)
+    if (old) this.dispose(old)
+    const entry: Entry = {
+      liveId: id,
+      config,
+      nextAt,
+      pending: false,
+      busy: true,
+      suppressed: false,
+      provider: 'claude', // unused for an agent: it learns nothing
+      kind: kind === 'chat' ? 'chat' : 'terminal',
+      sessionKey: id,
+      learnable: false,
+      learning: false,
+      rejections: 0,
+      disposed: false
+    }
+    this.entries.set(id, entry)
+    this.ensureTicker()
+    this.deps.persistConfig?.(id, config)
+    this.pushState(entry)
+    this.deps.log(`schedule registered session=${id} rule=${JSON.stringify(config.rule)} nextAt=${new Date(nextAt).toISOString()}`)
+  }
+
   /** Taps the busy signal of either kind — a terminal session's session:busy, a chat session's protocol
    *  `status` — and on the transition to idle a backed-up round is sent immediately (without waiting for
    *  a tick). Unlike 'none' (handleRollState) this fires straight away, because for both kinds the clear
@@ -332,6 +362,14 @@ export class SchedulerCoordinator {
       },
       (err: unknown) => {
         if (entry.disposed || entry.liveId !== liveId) return
+        // The session is gone (unknown, or ended): there is nothing to retry into. The entry goes the way handleExit
+        // takes it, but the saved schedule stays, so a resume of the session picks it up again.
+        const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined
+        if (code === 'NOT_FOUND' || code === 'SESSION_ENDED') {
+          this.dispose(entry)
+          this.deps.log(`schedule dropped session=${liveId} (session gone)`)
+          return
+        }
         entry.rejections += 1
         const reason = err instanceof Error ? err.message : String(err)
         if (entry.rejections < MAX_REJECTIONS_PER_ROUND) {

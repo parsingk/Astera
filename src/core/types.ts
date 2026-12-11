@@ -1632,6 +1632,8 @@ export interface CoreApi {
     restore(projectPath: string, id: string): Promise<string> // returns the path actually restored to (uniqueName avoids a name collision)
   }
   scheduler: {
+    // An Antigravity or OpenCode session's schedule under its own id (`agt_` terminal, `acp_` chat). False for an invalid config or an id of the other kind.
+    registerAgent(id: string, schedule: ScheduleConfig, kind: 'terminal' | 'chat'): Promise<boolean>
     disable(sessionId: string): Promise<void> // turn off the schedule of a running session — the banner button
     // What the banner would say for this session right now, or null when it has no live schedule. The
     // 'session:schedState' event is pushed on changes only, so a renderer that mounted after the
