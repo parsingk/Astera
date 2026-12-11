@@ -7,7 +7,6 @@ import { formFailure, type OrchDoor } from '../lib/orchDoor'
 import { AccountSelect } from './AccountSelect'
 import { AgentProfileField } from './AgentProfileField'
 import { useAgentProfiles } from '../lib/agentProfiles'
-import { AUTOMATIC_REVIEWER, reviewerArgOf, reviewerEntriesOf, reviewerItemsOf, type ReviewerEntry } from '../lib/reviewerChoices'
 import { Select, type SelectOption } from './Select'
 import { X } from 'lucide-react'
 
@@ -98,31 +97,6 @@ export function NewTaskModal({
    *  아니라 배열이고, 순서를 바꾸는 손잡이(↑↓)가 있다. */
   const [checks, setChecks] = useState<string[]>([])
   const [review, setReview] = useState(false)
-  /** Universal agents Task 18: who reviews it, picked from who may review a Task of this Run (the Host's agents-eligible).
-   *  AUTOMATIC_REVIEWER sends none, and Settings decide as they always did. Offered once a review is asked for. */
-  const [reviewer, setReviewer] = useState(AUTOMATIC_REVIEWER)
-  /** The list as read: still reading, could not be read (the picker stays on Automatic and says so), or its entries. */
-  const [reviewers, setReviewers] = useState<{ state: 'loading' } | { state: 'failed' } | { state: 'ready'; entries: ReviewerEntry[] }>({ state: 'loading' })
-  useEffect(() => {
-    // A paired Runtime answers no agents-eligible to a controller (controllerGate) and its agents are its own: its Task
-    // keeps Automatic, as it has no external agent field either
-    if (door.runtimeId) return
-    let alive = true
-    door
-      .command('agents-eligible', { run: runId, role: 'reviewer' })
-      .then((r) => {
-        const entries = reviewerEntriesOf(r)
-        if (alive) setReviewers(entries === null ? { state: 'failed' } : { state: 'ready', entries })
-      })
-      .catch(() => {
-        if (alive) setReviewers({ state: 'failed' })
-      })
-    return () => {
-      alive = false
-    }
-  }, [door, runId])
-  /** The picked reviewer as sent: only with a review asked for and a list it was picked from. */
-  const chosenReviewer = review && reviewers.state === 'ready' && door.runtimeId === undefined ? reviewer : AUTOMATIC_REVIEWER
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** The Task may have been made on a Runtime whose answer was lost: not sent again from this form. */
@@ -204,8 +178,6 @@ export function NewTaskModal({
         // 하나도 안 골랐으면 키를 보내지 않는다: 빈 문자열은 서버가 400 으로 거절한다.
         ...(checks.length > 0 ? { validate: checks.join(',') } : {}),
         ...(review ? { review: true } : {}),
-        // Automatic sends none: task-create then makes the Task as it always did
-        ...reviewerArgOf(chosenReviewer),
         ...(agentProfileId !== '' && !external ? { agentProfileId } : {})
         // parent 는 보내지 않는다 — parentId 는 통합(integration) Task 의 표식이라, 이 폼에서 보내면
         // 스케줄러가 이 Task 를 병합 단계 없이 프로젝트 폴더에서 돌리는 통합 Task 로 취급하게 된다.
@@ -431,32 +403,6 @@ export function NewTaskModal({
           <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} />
           {t('jobs.task.review')}
         </label>
-        {/* Universal agents Task 18: who reviews it. Automatic first; an eligible agent with its status as the Host gave it,
-            one that may not review here listed disabled with its reason. While the list is read, or when it could not be,
-            the picker stays on Automatic and says so. */}
-        {review && door.runtimeId === undefined && (
-          <div className="field">
-            <label>{t('jobs.task.reviewer')}</label>
-            <Select
-              items={
-                reviewers.state === 'ready'
-                  ? reviewerItemsOf(reviewers.entries, accounts ?? [], t as never)
-                  : [{ value: AUTOMATIC_REVIEWER, label: t('jobs.task.reviewerAuto') }]
-              }
-              value={reviewers.state === 'ready' ? reviewer : AUTOMATIC_REVIEWER}
-              onChange={setReviewer}
-              ariaLabel={t('jobs.task.reviewer')}
-              disabled={reviewers.state !== 'ready'}
-            />
-            <p className="modal-hint">
-              {reviewers.state === 'ready'
-                ? t('jobs.task.reviewerHint')
-                : reviewers.state === 'failed'
-                  ? t('jobs.task.reviewerFailed')
-                  : t('jobs.task.reviewerLoading')}
-            </p>
-          </div>
-        )}
         {error && <p className="warn">{error}</p>}
       </div>
       <div className="row right">

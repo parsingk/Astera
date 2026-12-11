@@ -1,8 +1,8 @@
-// The New Task form's reviewer picker (universal agents Task 18): who may review the Task, read from the Host's
-// `agents-eligible --role reviewer` for the Task's Run, Automatic first. Automatic sends no reviewer (Settings decide, as
-// they always did); a chosen one is sent as task-create's `reviewer`. A list that cannot be read leaves the picker on
-// Automatic and says so. This suite has no DOM, so the form is called as a function with a stand-in for React's hooks:
-// each call is a render that reads the state the last one left, and runs the effects React would, by their dependencies.
+// The New Task form's 검토 box, as c102087c had it (the person's rule, 2026-12-12: "검토할 에이전트도 1번"): ticking it asks
+// for a review and nothing more. Who reviews is Settings > 검토자's choice, an Antigravity or OpenCode registration
+// included; a Task's own reviewer stays in the command layer (`tasks add --reviewer`). This suite has no DOM, so the form is
+// called as a function with a stand-in for React's hooks: each call is a render that reads the state the last one left,
+// and runs the effects React would, by their dependencies.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type React from 'react'
 
@@ -64,28 +64,6 @@ function elements(node: unknown): El[] {
 }
 
 const ACCOUNTS: Account[] = [{ id: 'x1', label: 'me@home', configDir: '', color: '#000', createdAt: '', provider: 'codex' }]
-const ELIGIBLE = [
-  { agentId: 'codex', instance: { kind: 'account', provider: 'codex', accountIds: ['x1'] }, role: 'reviewer', eligible: true, status: 'supported', ref: 'x1' },
-  {
-    agentId: 'opencode',
-    instance: { kind: 'external', id: 'ext_0a1b2c3d', name: 'OpenCode', command: 'opencode', args: ['acp'] },
-    role: 'reviewer',
-    eligible: true,
-    status: 'unverified',
-    statusReason: 'contract tests only',
-    ref: 'ext_0a1b2c3d'
-  },
-  {
-    agentId: 'custom.ext_11111111',
-    instance: { kind: 'external', id: 'ext_11111111', name: 'Boxed out', command: '/opt/x', args: [] },
-    role: 'reviewer',
-    eligible: false,
-    status: 'unverified',
-    reason: 'this Job runs in a sandbox, and an external agent cannot be sandboxed',
-    ref: 'ext_11111111'
-  }
-]
-
 let command: ReturnType<typeof vi.fn<(cmd: string, args: Record<string, unknown>) => Promise<CommandReply>>>
 const door = (runtimeId?: string): OrchDoor => ({ ...(runtimeId ? { runtimeId } : {}), projectKey: 'D:/p', readOnlyReason: null, command }) as unknown as OrchDoor
 const settle = async (): Promise<void> => {
@@ -96,7 +74,6 @@ const settle = async (): Promise<void> => {
 const form = (d: OrchDoor = door()) => () =>
   NewTaskModal({ door: d, runId: 'run_1', tasks: [], accounts: ACCOUNTS, runConfigs: [], onClose: () => {}, onCreated: () => {} }) as unknown
 const find = (tree: unknown, pick: (el: El) => boolean): El | undefined => elements(tree).find(pick)
-const picker = (tree: unknown) => find(tree, (el) => el.props.ariaLabel === 'jobs.task.reviewer')
 
 /** Fills what the form needs to make a Task and ticks the review box. */
 async function fill(f: () => unknown): Promise<void> {
@@ -117,105 +94,52 @@ async function create(f: () => unknown): Promise<Record<string, unknown>> {
 
 beforeEach(() => {
   hooks.reset()
-  command = vi.fn(async (cmd: string) =>
-    cmd === 'agents-eligible' ? { status: 200, body: ELIGIBLE } : { status: 200, body: { id: 'tsk_1' } }
-  )
+  command = vi.fn(async () => ({ status: 200, body: { id: 'tsk_1' } }))
   vi.stubGlobal('window', { api: { settings: { getReviewerSettings: async () => ({ reviewers: [], reviewBy: null }) } } })
 })
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('NewTaskModal reviewer picker', () => {
-  it('asks the Host who may review a Task of this Run', async () => {
-    hooks.render(form())
-    await settle()
-    expect(command).toHaveBeenCalledWith('agents-eligible', { run: 'run_1', role: 'reviewer' })
-  })
-
-  it('lists the eligible reviewers with their status labels, an unverified one with its reason, and an ineligible one disabled with its reason', async () => {
-    const f = form()
-    await fill(f)
-    const items = picker(hooks.render(f))!.props.items as Array<{ value: string; label: string; meta?: string; disabled?: boolean }>
-    expect(items.map((i) => i.value)).toEqual(['', 'x1', 'ext_0a1b2c3d', 'ext_11111111'])
-    expect(items[0].label).toBe('jobs.task.reviewerAuto')
-    expect(items[1]).toMatchObject({ meta: 'jobs.task.reviewerStatus.supported' })
-    expect(items[1].disabled).toBeUndefined()
-    expect(items[2]).toMatchObject({
-      label: 'OpenCode',
-      meta: `jobs.task.reviewerStatusWhy ${JSON.stringify({ status: 'jobs.task.reviewerStatus.unverified', reason: 'contract tests only' })}`
-    })
-    expect(items[3]).toMatchObject({ label: 'Boxed out', disabled: true })
-    expect(items[3].meta).toContain('this Job runs in a sandbox')
-    expect(picker(hooks.render(f))!.props.value).toBe('')
-  })
-
-  it('shows the picker only once a review is asked for', async () => {
+describe('NewTaskModal review box', () => {
+  it('asks the Host nothing about reviewers', async () => {
     const f = form()
     hooks.render(f)
-    await settle()
-    expect(picker(hooks.render(f))).toBeUndefined()
     await fill(f)
-    expect(picker(hooks.render(f))).toBeDefined()
+    expect(command.mock.calls.map((c) => c[0])).not.toContain('agents-eligible')
   })
 
-  it('Automatic, the default, sends no reviewer', async () => {
+  it('shows no reviewer field once a review is asked for: the box alone, as before', async () => {
+    const f = form()
+    await fill(f)
+    const tree = hooks.render(f)
+    const texts = elements(tree)
+      .flatMap((el) => [...[el.props.children].flat(), el.props.ariaLabel, el.props.label])
+      .filter((v): v is string => typeof v === 'string')
+    expect(texts.some((v) => v.startsWith('jobs.task.reviewer'))).toBe(false)
+    expect(texts).toContain('jobs.task.review')
+  })
+
+  it('draws the same form with the box ticked as unticked, save the box itself', async () => {
+    const f = form()
+    let tree = hooks.render(f)
+    ;(find(tree, (el) => el.type === 'textarea')!.props.onChange as (e: unknown) => void)({ target: { value: 'do it' } })
+    tree = hooks.render(f)
+    ;(find(tree, (el) => typeof el.props.allLabel === 'string')!.props.onChange as (id: string) => void)('x1')
+    await settle()
+    const shape = (t: unknown): string[] =>
+      elements(t).map((el) => `${typeof el.type === 'string' ? el.type : (el.type as { name?: string }).name}.${String(el.props.className ?? '')}`)
+    const unticked = shape(hooks.render(f))
+    ;(find(hooks.render(f), (el) => el.type === 'input' && el.props.type === 'checkbox')!.props.onChange as (e: unknown) => void)({ target: { checked: true } })
+    await settle()
+    expect(shape(hooks.render(f))).toEqual(unticked)
+  })
+
+  it('asks for a review with no reviewer: Settings > 검토자 decides', async () => {
     const f = form()
     await fill(f)
     const args = await create(f)
     expect(args).toMatchObject({ runId: 'run_1', spec: 'do it', account: 'x1', review: true })
     expect(args).not.toHaveProperty('reviewer')
-  })
-
-  it('a chosen reviewer is sent as task-create’s reviewer', async () => {
-    const f = form()
-    await fill(f)
-    ;(picker(hooks.render(f))!.props.onChange as (v: string) => void)('ext_0a1b2c3d')
-    expect(await create(f)).toMatchObject({ review: true, reviewer: 'ext_0a1b2c3d' })
-  })
-
-  it('a list it could not load leaves the picker on Automatic, says so, and sends no reviewer', async () => {
-    command = vi.fn(async (cmd: string) =>
-      cmd === 'agents-eligible'
-        ? { status: 409, body: { code: 'HOST_NOT_RUNNING', error: 'The Astera Host is not running' } }
-        : { status: 200, body: { id: 'tsk_1' } }
-    )
-    const f = form()
-    await fill(f)
-    const tree = hooks.render(f)
-    const p = picker(tree)!
-    expect(p.props.value).toBe('')
-    expect((p.props.items as Array<{ value: string }>).map((i) => i.value)).toEqual([''])
-    expect(p.props.disabled).toBe(true)
-    expect(elements(tree).some((el) => el.props.children === 'jobs.task.reviewerFailed')).toBe(true)
-    expect(await create(f)).not.toHaveProperty('reviewer')
-  })
-
-  it('a request that rejects is a list it could not load too', async () => {
-    command = vi.fn(async (cmd: string) => {
-      if (cmd === 'agents-eligible') throw new Error('ipc gone')
-      return { status: 200, body: { id: 'tsk_1' } }
-    })
-    const f = form()
-    await fill(f)
-    expect(elements(hooks.render(f)).some((el) => el.props.children === 'jobs.task.reviewerFailed')).toBe(true)
-  })
-
-  it('while the list is read, the picker stays on Automatic and says it is reading', async () => {
-    command = vi.fn(() => new Promise<CommandReply>(() => {}))
-    const f = form()
-    await fill(f)
-    const tree = hooks.render(f)
-    expect(picker(tree)!.props.value).toBe('')
-    expect(picker(tree)!.props.disabled).toBe(true)
-    expect(elements(tree).some((el) => el.props.children === 'jobs.task.reviewerLoading')).toBe(true)
-  })
-
-  // A paired Runtime answers no agents-eligible to a controller (controllerGate), and its agents are its own
-  it('a Runtime’s Task has no reviewer picker and asks nothing', async () => {
-    const f = form(door('rt_1'))
-    await fill(f)
-    expect(picker(hooks.render(f))).toBeUndefined()
-    expect(command).not.toHaveBeenCalledWith('agents-eligible', expect.anything())
   })
 })

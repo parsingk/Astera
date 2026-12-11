@@ -128,6 +128,17 @@ describe('helpers', () => {
     expect(chosenReviewer(EMPTY_REVIEWER_SETTINGS)).toBeNull()
     expect(chosenReviewer({ reviewers: s.reviewers, reviewBy: null })).toBeNull()
   })
+  // R8 (2026-12-12): a Task with 검토 ticked and no reviewer of its own is reviewed by Settings > 검토자's choice, and that
+  // choice can be the Antigravity or OpenCode registration the agent search made, as it can be any registered reviewer
+  it('Settings’ choice can be a detected Antigravity or OpenCode registration, kept through the settings file', () => {
+    const agy = { id: 'ext_00000001', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity', source: 'detected' }
+    const oc = { id: 'ext_00000002', name: 'OpenCode', command: 'C:\\npm\\opencode.cmd', args: ['acp'], preset: 'opencode', source: 'detected' }
+    for (const pick of [agy, oc]) {
+      const s = reviewerSettingsOf({ externalReviewers: [agy, oc], reviewBy: pick.id })
+      expect(s.reviewBy).toBe(pick.id)
+      expect(chosenReviewer(s)).toMatchObject({ id: pick.id, preset: pick.preset })
+    }
+  })
   it('presets are exact', () => {
     expect(REVIEWER_PRESETS).toEqual([
       { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
