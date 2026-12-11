@@ -173,6 +173,8 @@ describe('buildHandoverPrompt for an agent coordinator', () => {
     const p = buildHandoverPrompt({ ...planning, coordinator: 'agent', workerAccountId: 'acc_w' })
     expect(p).toContain(
       [
+        '- Create each one with `astera task-create --run run_abc --spec - --account acc_w` (the spec on',
+        '  stdin, in full: the worker reads only that). Pass `--title <text>` for a short name.',
         "- Order them with `--deps '[\"<tsk>\", ...]'` (a JSON array of the Task ids it waits for).",
         '- Account: `--account acc_w`, the only Claude or Codex account you may use;',
         '  or hand a Task to a registered agent with `astera tasks delegate`. Other accounts are refused.',
@@ -189,15 +191,24 @@ describe('buildHandoverPrompt for an agent coordinator', () => {
     const p = buildHandoverPrompt({ ...planning, coordinator: 'agent' })
     expect(p).toContain(
       [
+        'Break the objective into Tasks, then run them under the same rules as any other plan:',
+        '- Create each one with `astera tasks delegate --run run_abc --objective - --agent <ext_id>` (the work',
+        '  on stdin, in full: the worker reads only that). Pass `--title <text>` for a short name.',
         "- Order them with `--deps '[\"<tsk>\", ...]'` (a JSON array of the Task ids it waits for).",
-        '- Account: none. Hand each Task to a registered agent with `astera tasks delegate`; accounts are refused.',
+        '- Agent: a registered agent, never an account (accounts are refused). See which ones you may hand a Task to',
+        '  with `astera agents eligible --run run_abc --role worker --json` (each by its `ext_` id).',
         "- Checks: `astera run-configs list --job job_42 --json` lists the project's run"
       ].join('\n')
     )
+    expect(p).not.toContain('task-create')
+    expect(p).not.toContain('--account')
     expect(p).not.toContain('accounts list --json')
     // Every other line is the account coordinator's
-    const lines = (q: string): string[] => q.split('\n').filter((l) => !l.startsWith('- Account:') && !l.includes('`astera accounts list --json` lists the rest'))
+    const lines = (q: string): string[] =>
+      q.split('\n').filter((l) => !/^(- Create each one|  stdin, in full|  on stdin, in full|- Account:|- Agent:|  with `astera agents eligible)/.test(l) && !l.includes('`astera accounts list --json` lists the rest'))
     expect(lines(p)).toEqual(lines(buildHandoverPrompt(planning)))
+    // An empty worker account is none, as an empty coordinator id is (appCoordinatorOf)
+    expect(buildHandoverPrompt({ ...planning, coordinator: 'agent', workerAccountId: '' })).toBe(p)
     // With Tasks there is no planning section, and nothing differs
     expect(buildHandoverPrompt({ ...planning, taskCount: 2, coordinator: 'agent', workerAccountId: 'acc_w' })).toBe(buildHandoverPrompt({ ...planning, taskCount: 2 }))
   })

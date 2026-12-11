@@ -12285,7 +12285,18 @@ describe('an agent coordinator is started where an account coordinator is', () =
     const bare = setup()
     const bareJob = await agentJob(bare, { workerAccount: undefined })
     await as(bare, 'run-start', { run: bareJob })
-    expect(sent(bare).brief).toContain('- Account: none. Hand each Task to a registered agent with `astera tasks delegate`; accounts are refused.')
+    const bareRun = bare.getState().runs[0].id
+    expect(sent(bare).brief).toContain(`- Create each one with \`astera tasks delegate --run ${bareRun} --objective - --agent <ext_id>\``)
+    expect(sent(bare).brief).toContain('- Agent: a registered agent, never an account (accounts are refused).')
+    expect(sent(bare).brief).not.toContain('task-create')
+    // A hand-edited empty worker account is none, as an empty coordinator id is
+    const empty = setup()
+    const emptyJob = await agentJob(empty)
+    const es = empty.getState()
+    await empty.setState({ ...es, jobs: es.jobs.map((j) => ({ ...j, workerAccountId: '' })) })
+    await as(empty, 'run-start', { run: emptyJob })
+    expect(sent(empty).brief).toContain('- Agent: a registered agent, never an account (accounts are refused).')
+    expect(sent(empty).brief).not.toContain('--account')
   })
 
   it('a scheduled fire of a coordinator-agent Job hands the Run to the agent', async () => {
@@ -12382,6 +12393,26 @@ describe('an agent coordinator is started where an account coordinator is', () =
     expect(after.coordinatorSessionId).toBeUndefined()
     expect(after.coordinatorStartingAt).toBeUndefined()
     expect(after.worktree).toBeUndefined()
+  })
+
+  // Review fix round 1: a hidden registration is refused when the Job is made too, as an unknown id is, so no Job is made
+  // with an agent that could never start
+  it('run-create refuses a hidden registration as the coordinator agent, as it refuses an unknown one', async () => {
+    const deps = setup()
+    deps.agents = createHostAgents({
+      registrations: async () => [{ ...AGY, hidden: true }],
+      platform: 'win32',
+      env: () => ({}),
+      spawn: () => {
+        throw new Error('nothing may be started')
+      },
+      clientVersion: 'test'
+    })
+    const r = await as(deps, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' })
+    expect(r.status).toBe(400)
+    expect((r.body as { error: string }).error).toBe('ext_agy is not a registered agent that can coordinate')
+    expect(deps.getState().jobs).toEqual([])
+    expect(deps.getState().runs).toEqual([])
   })
 
   // A hand-edited "" names no coordinator, as it did before an agent could coordinate (truthy checks at the start sites)

@@ -314,9 +314,10 @@ export interface AgentTerminalCreate {
 export interface AgentTerminalsPort {
   /** Rejects, before anything is written or started: `ENFORCE_UNAVAILABLE: agent-terminal` / `SANDBOX_UNAVAILABLE:
    *  agent-terminal`; `code: 'NOT_FOUND'` for an unknown registration, and for a hidden one a `coordinator` start names;
-   *  `code: 'UNSUPPORTED_AGENT'` for one whose preset does not open in a terminal; `CWD_MISSING: …` for a folder that is not there; the settings file's own error when it
-   *  cannot be read; `code: 'UNSUPPORTED_VERSION'` (and `agent`) below the preset's minimum; `code: 'COMMAND_REFUSED'`
-   *  (and `agent`) for a command that cannot be run as registered. A program that is not there, and a pty that cannot be
+   *  `code: 'UNSUPPORTED_AGENT'` for one whose preset does not open in a terminal; `CWD_MISSING: …` for a folder that is
+   *  not there; the settings file's own error when it cannot be read; `code: 'UNSUPPORTED_VERSION'` (and `agent`) below
+   *  the preset's minimum, and for a `coordinator` start of an OpenCode whose version cannot be read, which would start
+   *  without Astera's commands; `code: 'COMMAND_REFUSED'` (and `agent`) for a command that cannot be run as registered. A program that is not there, and a pty that cannot be
    *  opened, reject with `code: 'PROVIDER_CRASH'` (and `agent`), and no session is recorded: on Windows the pty's own open
    *  refuses a missing program (`File not found`); on macOS and Linux it is looked up on PATH before the pty is opened,
    *  where node-pty would start a pty that ends at once. */
@@ -452,9 +453,9 @@ export interface StartedWorker {
  *  (handover.ts's coordinatorLaunchPrompt), since several lines cannot pass through argv. `sandbox`: the Job was made by
  *  a sandboxed session (Job.sandboxed), and its coordinator starts in its CLI's sandbox (final fix pass, C3); never sent
  *  with an agent. */
-export type CoordinatorStart = { runId: string; cwd: string; brief: string; sandbox?: true } & (
-  | { accountId: string; agentId?: never }
-  | { agentId: string; accountId?: never }
+export type CoordinatorStart = { runId: string; cwd: string; brief: string } & (
+  | { accountId: string; agentId?: never; sandbox?: true }
+  | { agentId: string; accountId?: never; sandbox?: never }
 )
 
 export interface OrchServerDeps {
@@ -2316,7 +2317,10 @@ async function coordinatorAgentArgs(
   const rows = await agentRows(deps)
   if (!Array.isArray(rows)) return rows
   const entry = eligibleAgents(s, { role: 'coordinator', rows, callerSandboxed }).find((e) => e.ref === agentId && e.instance.kind === 'external')
-  if (entry === undefined) return bad(`${agentId} is not a registered agent that can coordinate`)
+  // A hidden registration is refused as an unknown one is: its start would be (host/agentTerminals.ts), so no Job is made
+  // with an agent that could never start
+  if (entry === undefined || (await deps.agents?.registrationHidden?.(agentId)) === true)
+    return bad(`${agentId} is not a registered agent that can coordinate`)
   if (!entry.eligible) return conflict(`${agentId} cannot coordinate: ${entry.reason ?? 'not eligible'}`)
   if (workerAccountId !== null) {
     const account = (await deps.listAccounts()).find((a) => a.id === workerAccountId)
@@ -2914,7 +2918,8 @@ export async function handleCommand(
         // An agent runs on no account: its planning section names the worker account it may use instead (release step 2)
         ...(coord.kind === 'account'
           ? { accountId: coord.id }
-          : { coordinator: 'agent' as const, ...(job.workerAccountId !== undefined ? { workerAccountId: job.workerAccountId } : {}) })
+          : // An empty worker account is none, as appCoordinatorOf reads an empty id
+            { coordinator: 'agent' as const, ...(job.workerAccountId ? { workerAccountId: job.workerAccountId } : {}) })
       })
       const spawned = await deps.startCoordinator(
         coord.kind === 'account'

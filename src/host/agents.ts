@@ -176,6 +176,10 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
   }
 
   return {
+    async registrationHidden(id) {
+      const regs = await registrations()
+      return !isReply(regs) && regs.some((r) => r.id === id && r.hidden === true)
+    },
     async command({ cmd, args, accounts }) {
       if (cmd === 'agents-doctor') return doctor(args)
       const id = cmd === 'agents-inspect' ? agentArg(args) : null

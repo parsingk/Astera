@@ -529,8 +529,15 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
   /** The rest of what can refuse a start, a create's and a resume's alike, before anything is written: the folder, the
    *  permission setting, the version gate, the launch and its command. Then the environment. `resume` is the
    *  conversation the agent is started on. `initialPrompt` is a create's first prompt (release step 2: an agent
-   *  coordinator's launch prompt); a resume never passes one. */
-  async function prepare(reg: ExternalReviewer, id: string, cwd: string, resume?: string, initialPrompt?: string): Promise<Prepared> {
+   *  coordinator's launch prompt); a resume never passes one. `coordinator`: a Run's coordinator, refused where it could
+   *  not coordinate. */
+  async function prepare(
+    reg: ExternalReviewer,
+    id: string,
+    cwd: string,
+    o: { resume?: string; initialPrompt?: string; coordinator?: true } = {}
+  ): Promise<Prepared> {
+    const { resume, initialPrompt } = o
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
     const ask = !(await d.bypass())
     const base = d.env(cwd)
@@ -548,6 +555,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     // Still unreadable: it may be a 2.x, whose shared background service would carry this session's id and token to later
     // sessions, so it starts as a plain terminal that is given no way to run `astera`
     const unreadable = isOpencode && (version?.version ?? null) === null
+    // A coordinator with no way to run `astera` would hold its Run's slot and coordinate nothing (release step 2)
+    if (unreadable && o.coordinator === true)
+      throw coded(`${reg.name}'s version could not be read, so it cannot coordinate a Run: it would start without Astera's commands`, 'UNSUPPORTED_VERSION', reg.name)
     if (isOpencode) {
       if (unreadable) log(`agent terminal ${id}: opencode version unreadable: ${reg.command}; started without Astera's commands, ${ask ? 'asking through both permission variables' : 'permission mode bypass'}`)
       else log(`agent terminal ${id}: opencode ${version?.version ?? ''} → ${(opencodeMajor(version?.version ?? null) ?? 0) >= 2 ? '2.x' : '1.x'} launch`)
@@ -606,7 +616,10 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     const preset = terminalPresetOf(reg)
     let id = newAgentTerminalId()
     while (sessions.has(id)) id = newAgentTerminalId()
-    const p = await prepare(reg, id, o.cwd, undefined, o.initialPrompt)
+    const p = await prepare(reg, id, o.cwd, {
+      ...(o.initialPrompt !== undefined ? { initialPrompt: o.initialPrompt } : {}),
+      ...(o.coordinator === true ? { coordinator: true as const } : {})
+    })
 
     const rec: AgentTerminalRecord = {
       id,
@@ -706,7 +719,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       throw coded(`session ${id} holds a conversation of ${s.rec.name}, and ${reg.id} is now registered as ${reg.name}, which cannot open it: start a new session`, 'UNSUPPORTED_AGENT')
     // The last one reported: the end's last read may have brought a newer one meanwhile
     const conversation = s.rec.conversationId ?? checked
-    const p = await prepare(reg, id, s.rec.cwd, conversation)
+    const p = await prepare(reg, id, s.rec.cwd, { resume: conversation })
 
     // The last run's status goes, and its reading with it (S5b ruling R8): the first read is the new run's, and a read
     // the last run began is not taken

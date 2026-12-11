@@ -1451,6 +1451,8 @@ export function hostOrchDeps(a: {
    */
   const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string }> => {
     if (s.agentId === undefined) return startAccountCoordinator(s)
+    // An agent runs outside any sandbox: a start that asks for one is refused, never run without it
+    if ((s as { sandbox?: unknown }).sandbox !== undefined) throw new Error('an Antigravity or OpenCode coordinator never starts in a sandbox')
     if (!agentTerminals || a.specsDir === undefined)
       throw new Error('this Astera Host cannot start an Antigravity or OpenCode coordinator: it was started without the astera command')
     return startAgentCoordinator({ specsDir: a.specsDir, terminals: agentTerminals }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief })

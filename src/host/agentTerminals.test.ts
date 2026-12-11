@@ -541,6 +541,36 @@ describe('agent terminals: refusals', () => {
     expect(ptys.opened).toHaveLength(1)
   })
 
+  // Review fix round 1: an OpenCode whose version cannot be read starts with none of Astera's commands, so it could not
+  // coordinate: the start is refused, the way a hidden or deleted registration's is
+  it('a coordinator start refuses an OpenCode whose version cannot be read, before anything is written', async () => {
+    const { profileDir, cwd } = folders()
+    const lines: string[] = []
+    const seen: unknown[] = []
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], {
+      checkVersion: async (_a, _e, o) => {
+        seen.push(o)
+        return { version: null, min: null, refusal: null }
+      },
+      log: (l) => void lines.push(l)
+    })
+    const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd, startedBy: 'agent', initialPrompt: 'Read x', coordinator: true }, { callerBoxed: false }))
+    expect(e).toMatchObject({
+      code: 'UNSUPPORTED_VERSION',
+      agent: 'OpenCode',
+      message: "OpenCode's version could not be read, so it cannot coordinate a Run: it would start without Astera's commands"
+    })
+    // Read twice first, as any start reads it
+    expect(seen).toEqual([undefined, { fresh: true, timeoutMs: 15_000 }])
+    expect(ptys.opened).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+    expect(m.list()).toEqual([])
+    expect(lines.filter((l) => l.includes('version unreadable'))).toEqual([])
+    // Any other start of it goes on as a plain terminal, as before
+    await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(ptys.opened).toHaveLength(1)
+  })
+
   it('an agent older than its preset allows and a command that cannot be run are refused naming the agent, before anything is written', async () => {
     const { profileDir, cwd } = folders()
     const old = managerOf(profileDir, [OPENCODE], { checkVersion: async () => ({ version: '1.0.0', min: '1.19.6', refusal: 'OpenCode 1.0.0 is older than 1.19.6' }) })

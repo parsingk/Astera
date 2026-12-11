@@ -14,6 +14,7 @@ import { registrySessions } from './sessions'
 import { encodeUserTurn } from '../core/chat/claudeProtocol'
 import type { ChatPrompt } from '../core/sessions/chatRead'
 import { emptyState } from '../core/orchestration/state'
+import type { CoordinatorStart } from '../core/orchestration/command'
 
 const base = (over: Partial<Parameters<typeof hostOrchDeps>[0]> = {}): Parameters<typeof hostOrchDeps>[0] => ({
   getState: () => ({}) as never,
@@ -1243,6 +1244,25 @@ describe('an agent coordinator', () => {
         await expect(without.startCoordinator!(agent)).rejects.toThrow('Antigravity or OpenCode coordinator')
       }
       expect(t.create).toHaveBeenCalledTimes(2)
+      expect(act).not.toHaveBeenCalled()
+    } finally {
+      await fsp.rm(specsDir, { recursive: true, force: true })
+    }
+  })
+
+  // Review fix round 1: an agent runs outside any sandbox, so a start that asks for one is refused, never run without it
+  it('startCoordinator refuses an agent start that asks for a sandbox, before anything is written', async () => {
+    const specsDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'astera-orchdeps-coord-'))
+    try {
+      const t = terminals()
+      const act = vi.fn()
+      let effects = 0
+      const deps = hostOrchDeps(base({ act, local: fakeLocal(), specsDir, onEffect: () => void (effects += 1), agentTerminals: t }))
+      const boxed = { runId: 'run_abcdefghijklmnop', cwd: 'D:/p', agentId: 'ext_0000a9a9', brief: 'B', sandbox: true } as unknown as CoordinatorStart
+      await expect(deps.startCoordinator!(boxed)).rejects.toThrow('an Antigravity or OpenCode coordinator never starts in a sandbox')
+      expect(t.create).not.toHaveBeenCalled()
+      expect(await fsp.readdir(specsDir)).toEqual([])
+      expect(effects).toBe(0)
       expect(act).not.toHaveBeenCalled()
     } finally {
       await fsp.rm(specsDir, { recursive: true, force: true })
