@@ -22,7 +22,9 @@ const wt = React.createElement('i', { 'data-wt': '1' })
 const wtProps = { worktree: wt, prepareFolder: async () => ({ kind: 'ready' as const, cwd: 'D:/work/app', worktreeName: null }), checking: false }
 const picker = React.createElement('span', { id: 'picker' })
 const agent = { id: 'ext_0000000a', name: 'Antigravity' }
-const NOT_FOR_AGENTS = ['session.new.rollLabel', 'session.new.schedLabel', 'session.new.schedLabelChat', 'session.new.bypassPermissions', 'session.new.addAccountSlot', 'session.new.slackNotify', 'chat.unattended.heading', 'agentProfiles.pick.permission', 'session.new.terminalAgents.chosen']
+// Release step 5 Task 7 (the person, 2026-12-12: "claude랑 동일하게"): the agent forms now carry the scheduler and Slack rows, so
+// session.new.schedLabel, session.new.schedLabelChat and session.new.slackNotify left this list on purpose.
+const NOT_FOR_AGENTS = ['session.new.rollLabel', 'session.new.bypassPermissions', 'session.new.addAccountSlot', 'chat.unattended.heading', 'agentProfiles.pick.permission', 'session.new.terminalAgents.chosen']
 
 describe('New Session › a picked agent', () => {
   // The approved mockup (AgyStart, OpencodeStart): the agent forms use the Claude form's account-slot row, 계정 1 then the picker
@@ -71,7 +73,7 @@ describe('New Session › the account start', () => {
     expect(dialog).toMatch(/slot === 0 \? \(?\s*picker\s*\)? : \(?\s*<AccountSelect/)
     expect(dialog).toContain('const chatOffered = chatEnabled || chatAgentsOn')
     expect(dialog).toContain("if (kind === 'chat' && !chatOffered && !chatChecking) setKind('terminal')")
-    expect(dialog).toContain("localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '' }))")
+    expect(dialog).toContain("localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '', ...(slackReady && slack ? { slack: true } : {}) }))")
     expect(dialog).toContain("const blocked = kind === 'chat' && !chatEnabled && !chatChecking ? 'no-account' : startBlockedBy({")
   })
 })
@@ -233,5 +235,56 @@ describe('New Session › an agent starts in a new worktree', () => {
       expect(body).toContain('localAcpCall(folder.cwd)')
       expect(body).toContain('cwd: folder.cwd')
     }
+  })
+})
+
+// Release step 5 Task 7: the scheduler and Slack rows of the Antigravity and OpenCode start forms (mockup AgyStart, step 5)
+describe('New Session › a picked agent › the scheduler and Slack rows', () => {
+  const base = { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps }
+  const term = (extra: object = {}): string => renderToStaticMarkup(React.createElement(AgentTerminalStart, { ...base, openAgentIds: new Set<string>(), ...extra }))
+  const chat = (extra: object = {}): string => renderToStaticMarkup(React.createElement(AgentChatStart, { ...base, ...extra }))
+
+  it('draws the scheduler box and the Slack box between the worktree block and the remember row, the label by kind', () => {
+    for (const [html, label, other] of [[term(), 'session.new.schedLabel<', 'session.new.schedLabelChat'], [chat(), 'session.new.schedLabelChat<', null]] as const) {
+      const at = [html.indexOf('data-wt'), html.indexOf(label), html.indexOf('session.new.slackNotify'), html.indexOf('session.new.slackAgentHint'), html.indexOf('session.new.saveDefaultAccount')]
+      expect(at.every((i) => i >= 0)).toBe(true)
+      expect([...at].sort((a, b) => a - b)).toEqual(at)
+      if (other) expect(html).not.toContain(other)
+      // unticked: no schedule fields yet
+      expect(html).not.toContain('sched-field')
+    }
+  })
+
+  it('the Slack box is disabled with its words until a webhook is set, and enabled once it is', () => {
+    for (const draw of [term, chat]) {
+      const off = draw()
+      expect(off).toContain('session.new.slackNeedsWebhook')
+      expect(off).toMatch(/<input type="checkbox" disabled=""[^>]*\/>session\.new\.slackNotify/)
+      const on = draw({ slackReady: true })
+      expect(on).not.toContain('session.new.slackNeedsWebhook')
+      expect(on).not.toMatch(/disabled=""[^>]*\/>session\.new\.slackNotify/)
+    }
+  })
+
+  it('ScheduleFields takes a hintKey for its hint line and leaves the Claude form’s hints as they were', async () => {
+    const { ScheduleFields } = await import('./ScheduleFields')
+    const draw = (p: object): string => renderToStaticMarkup(React.createElement(ScheduleFields, { onChange: () => {}, ...p }))
+    expect(draw({ hintKey: 'session.new.schedHintAgent' })).toContain('session.new.schedHintAgent<')
+    expect(draw({ chat: true, hintKey: 'session.new.schedHintAgentChat' })).toContain('session.new.schedHintAgentChat<')
+    expect(draw({})).toContain('session.new.schedHint<')
+    expect(draw({ chat: true })).toContain('session.new.schedHintChat<')
+  })
+
+  it('is wired: the same ScheduleFields, the agent hints, Start blocked without a schedule, slack and registerAgent only when ticked', () => {
+    const forms = dialog.slice(dialog.indexOf('export function AgentChatStart'))
+    expect(forms.match(/<AgentSchedSlackRows/g)).toHaveLength(2)
+    expect(dialog).toContain("hintKey={chat ? 'session.new.schedHintAgentChat' : 'session.new.schedHintAgent'}")
+    expect(dialog).toContain('<ScheduleFields initial={schedule} onChange={onSchedule} chat={chat}')
+    expect(dialog.match(/startBlockedBy\(\{ cwd: cwd \?\? '', starting: false/g)).toHaveLength(2)
+    expect(dialog).toContain("noSchedule")
+    expect(forms).toContain('...(slackReady && slack ? { slack: true } : {})')
+    expect(forms).toContain("void window.api.scheduler.registerAgent(row.id, sched, 'chat')")
+    expect(forms).toContain("void window.api.scheduler.registerAgent(r.tab.sessionId, sched, 'terminal')")
+    expect(dialog).toContain('slackReady={slackReady}')
   })
 })

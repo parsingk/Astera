@@ -5,6 +5,8 @@
 // say what the record holds: a turn whose outcome is unknown, earlier turns trimmed, a part not saved, the session it
 // restarted from. Every refusal is the app's own words, from its code (never the Host's English sentence).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { SessionStateBanners, stateBannerHeight } from "../SessionStateBanners";
+import type { SchedStateEvent } from "../../../../core/types";
 import { RemoteConversationPane, REMOTE_CHAT_POLL_MS } from "./RemoteConversationPane";
 import { useI18n } from "../../i18n/I18nProvider";
 import { toast } from "../../lib/toast";
@@ -29,7 +31,8 @@ export function AcpConversationPane({
   remote = false,
   sessionKey,
   agentName,
-  onOpen
+  onOpen,
+  schedState = null
 }: {
   sessionId: string;
   call: AcpCall;
@@ -43,6 +46,8 @@ export function AcpConversationPane({
   agentName?: string | null;
   /** A session restarted from this one's record, to open beside it. */
   onOpen?: (row: AcpSessionRow) => void;
+  /** The session's schedule, when it has a live one (release step 5): the banner a Claude chat wears, in a strip of its own. */
+  schedState?: SchedStateEvent | null;
 }): ReactNode {
   const { t, tm } = useI18n();
   const callRef = useRef(call);
@@ -173,16 +178,28 @@ export function AcpConversationPane({
     () => ({ runtimeId: "", sessionId, key: sessionKey ?? sessionId, kind: "chat", title: null, accountId: null, cwd: null, alive: true }),
     [sessionId, sessionKey]
   );
+  // The banner is absolutely positioned: the strip gives it a box of its own above the thread, as ConversationPane does.
+  // The wrapper is always there, so the pane below it is not mounted again when a schedule starts or ends.
+  const bannerHeight = stateBannerHeight(null, schedState);
   return (
-    <RemoteConversationPane
-      session={session}
-      readOnly={readOnly}
-      call={call}
-      header={header}
-      notices={notices}
-      canInterrupt={actions.cancel}
-      canSend={actions.send}
-      agentName={name || undefined}
-    />
+    <div className="relative flex h-full min-h-0 flex-col">
+      {bannerHeight > 0 && (
+        <div className="relative shrink-0" style={{ height: bannerHeight }}>
+          <SessionStateBanners sessionId={sessionId} rollState={null} schedState={schedState} />
+        </div>
+      )}
+      <div className="min-h-0 flex-1">
+        <RemoteConversationPane
+          session={session}
+          readOnly={readOnly}
+          call={call}
+          header={header}
+          notices={notices}
+          canInterrupt={actions.cancel}
+          canSend={actions.send}
+          agentName={name || undefined}
+        />
+      </div>
+    </div>
   );
 }

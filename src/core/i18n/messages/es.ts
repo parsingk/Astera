@@ -2185,6 +2185,9 @@ export const es: Catalog = {
   'session.new.schedLabelChat': 'Programador: enviar un prompt periódicamente',
   'session.new.schedCommandPlaceholderChat': 'Prompt que enviar (obligatorio)',
   'session.new.schedHintChat': 'Envía este prompt como un turno nuevo en cada hora indicada',
+  'session.new.schedHintAgent': 'Se envía a la sesión en cada ejecución programada · espera mientras está trabajando',
+  'session.new.schedHintAgentChat': 'Envía este prompt como un turno nuevo en cada hora programada · espera mientras está trabajando',
+  'session.new.slackAgentHint': 'Publica las confirmaciones pendientes, el fin de cada turno y el cierre en el hilo de esta sesión. Una respuesta en el hilo se escribe en esta sesión.',
   // Weekday button labels. Index 0 = Sunday (matches the Date.getDay() convention)
   'session.sched.weekday.sun': 'dom',
   'session.sched.weekday.mon': 'lun',

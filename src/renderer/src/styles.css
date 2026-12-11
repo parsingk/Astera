@@ -1776,6 +1776,8 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
 .roll-prompt-field { display: flex; flex-direction: column; gap: 3px; margin-top: -2px; }
 .roll-prompt-input { width: 100%; font-size: 12px; }
 .roll-prompt-hint { font-size: 10.5px; color: var(--text-faint); }
+/* the Slack line under the agent forms' box: a line of its own, set in under the checkbox's text */
+.roll-prompt-hint.slack-agent-hint { display: block; margin: -4px 0 6px 22px; }
 /* 체크박스와 글자 사이의 간격을 **이 한 규칙이 정한다.** 지금까지는 자리마다 달랐다: 이 라벨들
    중 여럿이 `.field` 안에 있어 `.field label { display: block }`(0,1,1)이 `.row`(0,1,0)의 flex 를
    이기고, 그러면 `.row` 의 gap 은 적용되지 않아 네이티브 체크박스가 주는 3px 만 남는다 —

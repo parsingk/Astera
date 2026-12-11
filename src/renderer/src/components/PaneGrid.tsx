@@ -506,6 +506,7 @@ export function PaneGrid({
                   sessionId={a.id}
                   call={localAcpCall(a.route)}
                   agentName={a.agentName}
+                  schedState={schedStates[a.id] ?? null}
                   onOpen={(row) => onOpenAcp?.(row, null, a.route)}
                 />
               )}
@@ -546,6 +547,7 @@ export function PaneGrid({
                 onOpenFolder={onOpenFolder}
                 onRow={onAgentRow}
                 endError={agentEndErrors[a.sessionId] ?? null}
+                schedState={schedStates[a.sessionId] ?? null}
                 onEnd={onAgentEnd ? () => onAgentEnd(a) : undefined}
               />
             </div>

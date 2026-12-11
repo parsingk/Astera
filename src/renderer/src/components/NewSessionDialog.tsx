@@ -674,13 +674,6 @@ export function NewSessionDialog({
     schedOn,
     hasSchedule: schedule !== null
   })
-  const BLOCKED_KEY: Record<StartBlocked, MessageKey> = {
-    'no-cwd': 'session.new.blocked.noCwd',
-    'no-account': 'session.new.blocked.noAccount',
-    'cli-missing': 'session.new.blocked.cliMissing',
-    'no-schedule': 'session.new.blocked.noSchedule',
-    'checking-folder': 'session.new.blocked.checkingFolder'
-  }
 
   return (
     // While starting, an outside click does not close this — the worktree creation and spawn already
@@ -785,6 +778,7 @@ export function NewSessionDialog({
             worktree={worktreeFields}
             prepareFolder={prepareAgentFolderHere}
             checking={resolvingRepo}
+            slackReady={slackReady}
             remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}
           />
         ) : agentChosen && kind === 'terminal' && onAgentTerminal ? (
@@ -800,6 +794,7 @@ export function NewSessionDialog({
             prepareFolder={prepareAgentFolderHere}
             checking={resolvingRepo}
             openAgentIds={openAgentIds}
+            slackReady={slackReady}
             remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}
           />
         ) : (
@@ -1000,7 +995,7 @@ export function NewSessionDialog({
               // 중" 이 똑같이 읽히고, 회색 버튼 앞에서 사람이 찾는 답이 바로 그 둘 중 어느 쪽이냐다.
               <p className="modal-hint start-blocked">
                 {isWaitingReason(blocked) && <span className="loading-spinner small" aria-hidden="true" />}
-                {t(BLOCKED_KEY[blocked])}
+                {t(START_BLOCKED_KEY[blocked])}
               </p>
             )}
             {/* The per-folder CLI check does not hold Start, but on a slow share it can run for its full
@@ -1026,6 +1021,55 @@ export function NewSessionDialog({
   )
 }
 
+/** What a blocked Start says, by the reason startBlockedBy gives (the Claude form's and the agent forms' alike). */
+const START_BLOCKED_KEY: Record<StartBlocked, MessageKey> = {
+  'no-cwd': 'session.new.blocked.noCwd',
+  'no-account': 'session.new.blocked.noAccount',
+  'cli-missing': 'session.new.blocked.cliMissing',
+  'no-schedule': 'session.new.blocked.noSchedule',
+  'checking-folder': 'session.new.blocked.checkingFolder'
+}
+
+/** The scheduler and Slack rows of the Antigravity and OpenCode start forms (release step 5, mockup AgyStart): the
+ *  Claude form's own rows (same classes, same ScheduleFields with its repeat dropdown), with the words of a session that
+ *  is sent a command or a prompt and posts to its own Slack thread. The form holds the state. */
+function AgentSchedSlackRows({
+  chat,
+  schedOn,
+  onSchedOn,
+  schedule,
+  onSchedule,
+  slackReady,
+  slack,
+  onSlack
+}: {
+  chat: boolean
+  schedOn: boolean
+  onSchedOn: (v: boolean) => void
+  schedule: ScheduleConfig | null
+  onSchedule: (v: ScheduleConfig | null) => void
+  slackReady: boolean
+  slack: boolean
+  onSlack: (v: boolean) => void
+}): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <>
+      <label className="row check-small">
+        <input type="checkbox" checked={schedOn} onChange={(e) => onSchedOn(e.target.checked)} />
+        {t(chat ? 'session.new.schedLabelChat' : 'session.new.schedLabel')}
+      </label>
+      {schedOn && <ScheduleFields initial={schedule} onChange={onSchedule} chat={chat} hintKey={chat ? 'session.new.schedHintAgentChat' : 'session.new.schedHintAgent'} />}
+      <label className="row check-small">
+        <input type="checkbox" checked={slackReady && slack} disabled={!slackReady} onChange={(e) => onSlack(e.target.checked)} />
+        {t('session.new.slackNotify')}
+        {!slackReady && <span className="check-note">{t('session.new.slackNeedsWebhook')}</span>}
+      </label>
+      <span className="roll-prompt-hint slack-agent-hint">{t('session.new.slackAgentHint')}</span>
+    </>
+  )
+}
+
 /** The Chat kind with an agent picked in the account list (S5 Task 11, S5c): the agent started on this computer's Host in
  *  the dialog's folder (`sessions-create --agent`), or one of the Host's agent sessions not closed, opened again in a tab.
  *  Only the picker, Cancel and Start are offered, as for a Claude account (R13): no title or first message, and nothing
@@ -1044,6 +1088,7 @@ export function AgentChatStart({
   checking,
   remember,
   onRemember,
+  slackReady = false,
   rememberAt
 }: {
   picker: React.ReactNode
@@ -1058,10 +1103,16 @@ export function AgentChatStart({
   checking: boolean
   remember: boolean
   onRemember: (v: boolean) => void
+  /** Whether a webhook is set: the Slack box is off and says so until it is. */
+  slackReady?: boolean
   rememberAt: string | null
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [starting, setStarting] = useState(false)
+  // The scheduler and Slack rows (release step 5): this form holds what they ask, as the Claude form's dialog does
+  const [schedOn, setSchedOn] = useState(false)
+  const [schedule, setSchedule] = useState<ScheduleConfig | null>(null)
+  const [slack, setSlack] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mounted = useRef(true)
   useEffect(() => {
@@ -1085,11 +1136,14 @@ export function AgentChatStart({
       if (folder.kind === 'cancelled') return setError(t('worktree.error.cancelled'))
       if (folder.kind === 'failed') return setError(tm(spawnErrorMessage(folder.raw)))
       kept = folder.worktreeName
-      const r = await localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '' }))
+      const r = await localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '', ...(slackReady && slack ? { slack: true } : {}) }))
       if (!mounted.current) return
       const [row] = r.status === 200 ? acpRowsOf([r.body]) : []
       // Its calls go through the folder it was started in, which main has just allowed
       if (row) {
+        // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
+        const sched = schedOn ? schedule : null
+        if (sched) void window.api.scheduler.registerAgent(row.id, sched, 'chat').catch(() => {})
         // The tab opens either way; a remember that fails needs no words
         if (remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'chat' }).catch(() => {})
         return onOpen(acpTabOf(row, folder.cwd))
@@ -1105,7 +1159,8 @@ export function AgentChatStart({
     }
   }
 
-  const blocked = !cwd ? t('session.new.blocked.noCwd') : checking ? t('session.new.blocked.checkingFolder') : null
+  const blockedBy = startBlockedBy({ cwd: cwd ?? '', starting: false, resolvingRepo: checking, accountIds: [], cliMissing: false, schedOn, hasSchedule: schedule !== null })
+  const blocked = blockedBy ? t(START_BLOCKED_KEY[blockedBy]) : null
   return (
     <>
       <div className="field">
@@ -1116,6 +1171,16 @@ export function AgentChatStart({
         </div>
       </div>
       {worktree}
+      <AgentSchedSlackRows
+        chat={true}
+        schedOn={schedOn}
+        onSchedOn={setSchedOn}
+        schedule={schedule}
+        onSchedule={setSchedule}
+        slackReady={slackReady}
+        slack={slack}
+        onSlack={setSlack}
+      />
       <label className="row check-small"><input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />{t('session.new.saveDefaultAccount')}</label>
       {error !== null && <p className="warn">{error}</p>}
       <div className="row right">
@@ -1301,6 +1366,7 @@ export function AgentTerminalStart({
   openAgentIds,
   remember,
   onRemember,
+  slackReady = false,
   rememberAt
 }: {
   picker: React.ReactNode
@@ -1316,10 +1382,16 @@ export function AgentTerminalStart({
   openAgentIds: ReadonlySet<string>
   remember: boolean
   onRemember: (v: boolean) => void
+  /** Whether a webhook is set: the Slack box is off and says so until it is. */
+  slackReady?: boolean
   rememberAt: string | null
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [starting, setStarting] = useState(false)
+  // The scheduler and Slack rows (release step 5): this form holds what they ask, as the Claude form's dialog does
+  const [schedOn, setSchedOn] = useState(false)
+  const [schedule, setSchedule] = useState<ScheduleConfig | null>(null)
+  const [slack, setSlack] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mounted = useRef(true)
   useEffect(() => {
@@ -1344,8 +1416,11 @@ export function AgentTerminalStart({
       if (folder.kind === 'failed') return setError(tm(spawnErrorMessage(folder.raw)))
       kept = folder.worktreeName
       // Through the folder it starts in (a new worktree's path once made), which main allows; its tab's calls go through it too
-      const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name })
+      const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, ...(slackReady && slack ? { slack: true } : {}) })
       if (!mounted.current) return
+      // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
+      const sched = schedOn ? schedule : null
+      if ('tab' in r && sched) void window.api.scheduler.registerAgent(r.tab.sessionId, sched, 'terminal').catch(() => {})
       // The tab opens either way; a remember that fails needs no words
       if ('tab' in r && remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'terminal' }).catch(() => {})
       if ('tab' in r) return onOpen(r.tab)
@@ -1360,7 +1435,8 @@ export function AgentTerminalStart({
     }
   }
 
-  const blocked = !cwd ? t('session.new.blocked.noCwd') : checking ? t('session.new.blocked.checkingFolder') : null
+  const blockedBy = startBlockedBy({ cwd: cwd ?? '', starting: false, resolvingRepo: checking, accountIds: [], cliMissing: false, schedOn, hasSchedule: schedule !== null })
+  const blocked = blockedBy ? t(START_BLOCKED_KEY[blockedBy]) : null
   return (
     <>
       <div className="field">
@@ -1371,6 +1447,16 @@ export function AgentTerminalStart({
         </div>
       </div>
       {worktree}
+      <AgentSchedSlackRows
+        chat={false}
+        schedOn={schedOn}
+        onSchedOn={setSchedOn}
+        schedule={schedule}
+        onSchedule={setSchedule}
+        slackReady={slackReady}
+        slack={slack}
+        onSlack={setSlack}
+      />
       <label className="row check-small"><input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />{t('session.new.saveDefaultAccount')}</label>
       {error !== null && <p className="warn">{error}</p>}
       <div className="row right">
