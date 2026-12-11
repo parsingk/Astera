@@ -18,13 +18,15 @@ const { AcpReopenList, AcpReopenRows, AgentChatStart, AgentTerminalStart } = awa
 
 const dialog = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'NewSessionDialog.tsx'), 'utf8')
 
+const wt = React.createElement('i', { 'data-wt': '1' })
+const wtProps = { worktree: wt, prepareFolder: async () => ({ kind: 'ready' as const, cwd: 'D:/work/app', worktreeName: null }), checking: false }
 const picker = React.createElement('span', { id: 'picker' })
 const agent = { id: 'ext_0000000a', name: 'Antigravity' }
-const NOT_FOR_AGENTS = ['session.new.rollLabel', 'session.new.schedLabel', 'session.new.schedLabelChat', 'session.new.bypassPermissions', 'session.new.addAccountSlot', 'session.new.slackNotify', 'chat.unattended.heading', 'session.new.useWorktree', 'agentProfiles.pick.permission', 'session.new.terminalAgents.chosen']
+const NOT_FOR_AGENTS = ['session.new.rollLabel', 'session.new.schedLabel', 'session.new.schedLabelChat', 'session.new.bypassPermissions', 'session.new.addAccountSlot', 'session.new.slackNotify', 'chat.unattended.heading', 'agentProfiles.pick.permission', 'session.new.terminalAgents.chosen']
 
 describe('New Session › a picked agent', () => {
   it('a picked terminal agent shows the picker and Start, with no title, none of an account’s options and no hint', () => {
-    const html = renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, openAgentIds: new Set<string>(), remember: false, onRemember: () => {}, rememberAt: 'D:/work/app' }))
+    const html = renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, openAgentIds: new Set<string>(), remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps }))
     expect(html).toContain('<span id="picker"></span>')
     expect(html).not.toContain('remote.sessions.sessionTitle')
     for (const k of NOT_FOR_AGENTS) expect(html).not.toContain(k)
@@ -32,7 +34,7 @@ describe('New Session › a picked agent', () => {
   })
 
   it('a picked chat agent shows the picker and Start, with no title or first message, none of an account’s options and no hint', () => {
-    const html = renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app' }))
+    const html = renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps }))
     expect(html).toContain('<span id="picker"></span>')
     expect(html).not.toContain('remote.sessions.sessionTitle')
     expect(html).not.toContain('remote.sessions.prompt')
@@ -57,7 +59,7 @@ describe('New Session › the account start', () => {
     expect(dialog).toMatch(/slot === 0 \? \(?\s*picker\s*\)? : \(?\s*<AccountSelect/)
     expect(dialog).toContain('const chatOffered = chatEnabled || chatAgentsOn')
     expect(dialog).toContain("if (kind === 'chat' && !chatOffered && !chatChecking) setKind('terminal')")
-    expect(dialog).toContain("localAcpCall(cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd, title: '', prompt: '' }))")
+    expect(dialog).toContain("localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '' }))")
     expect(dialog).toContain("const blocked = kind === 'chat' && !chatEnabled && !chatChecking ? 'no-account' : startBlockedBy({")
   })
 })
@@ -98,7 +100,7 @@ describe('New Session › the agent sessions to open again', () => {
 })
 
 describe('New Session › the kind switch and the folder default', () => {
-  const noRemember = { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app' }
+  const noRemember = { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps }
   it('a picked agent keeps "remember this account for this project", unticked by default', () => {
     for (const html of [
       renderToStaticMarkup(React.createElement(AgentTerminalStart, { ...noRemember, openAgentIds: new Set<string>() })),
@@ -144,13 +146,13 @@ describe('New Session › the kind switch and the folder default', () => {
     expect(dialog).toContain('if (agentPick === null && hasAccountGroup(groups)) return')
     expect(dialog).toContain('const next = pickAfterKindSwitch(current, groups)')
     // Chat offered only through agent sessions: no account group, so the account pick moves to the first enabled agent
-    expect(dialog).toContain('[kind, groupsKey, chatChecking]')
+    expect(dialog).toContain('[kind, groupsKey, chatChecking, cwd]')
     expect(dialog).toContain("else { setAgentPick(null); setAccountIds([next.id]) }")
   })
   // Final review M1: an unanswered Host status reads as no proc, so Chat listed no account and the first agent was picked
   it('while Chat is still being checked no agent is picked for it and no account start is blocked', () => {
     const from = dialog.indexOf('// The kind switch (R15)')
-    const effect = dialog.slice(from, dialog.indexOf('}, [kind, groupsKey, chatChecking])', from))
+    const effect = dialog.slice(from, dialog.indexOf('}, [kind, groupsKey, chatChecking, cwd])', from))
     expect(effect).toContain("if (kind === 'chat' && chatChecking) return")
     expect(effect.indexOf("if (kind === 'chat' && chatChecking) return")).toBeLessThan(effect.indexOf('pickAfterKindSwitch'))
     expect(dialog).toContain("const blocked = kind === 'chat' && !chatEnabled && !chatChecking ? 'no-account' : startBlockedBy({")
@@ -160,5 +162,43 @@ describe('New Session › the kind switch and the folder default', () => {
     const from = dialog.indexOf('export function AgentChatStart(')
     const body = dialog.slice(from, dialog.indexOf('const start = async', from))
     expect(body).toContain('useEffect(() => setError(null), [agent.id])')
+  })
+})
+
+describe('New Session › an agent starts in a new worktree', () => {
+  const forms = (over: object = {}) => [
+    renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, openAgentIds: new Set<string>(), remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...over })),
+    renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...over }))
+  ]
+  it('the worktree fields sit after the account field and before the remember box', () => {
+    for (const html of forms()) {
+      const at = html.indexOf('data-wt="1"')
+      expect(at).toBeGreaterThan(html.indexOf('<span id="picker"></span>'))
+      expect(at).toBeLessThan(html.indexOf('session.new.saveDefaultAccount'))
+    }
+  })
+  it('while the folder is being checked Start is disabled and says so', () => {
+    for (const html of forms({ checking: true })) {
+      expect(html).toContain('session.new.blocked.checkingFolder')
+      expect(html).toMatch(/<button class="primary" disabled=""/)
+    }
+  })
+  it('is wired: the arms pass the fields, the folder step and the check; the overlay shows for a worktree start', () => {
+    expect(dialog.match(/worktree=\{worktreeFields\}/g)).toHaveLength(2)
+    expect(dialog.match(/prepareFolder=\{prepareAgentFolderHere\}/g)).toHaveLength(2)
+    expect(dialog.match(/checking=\{resolvingRepo\}/g)).toHaveLength(2)
+    expect(dialog).toContain('(starting || (agentStarting && withWorktree)) && (')
+    expect(dialog.match(/<WorktreeFields/g)).toHaveLength(1)
+    expect(dialog).toContain('{worktreeFields}')
+  })
+  it('each agent form prepares the folder before it calls the Host, and starts with that folder', () => {
+    for (const name of ['AgentChatStart', 'AgentTerminalStart']) {
+      const from = dialog.indexOf('export function ' + name + '(')
+      const body = dialog.slice(from, dialog.indexOf('\n}\n', from))
+      expect(body.indexOf('await prepareFolder()')).toBeGreaterThan(-1)
+      expect(body.indexOf('await prepareFolder()')).toBeLessThan(body.indexOf('localAcpCall('))
+      expect(body).toContain('localAcpCall(folder.cwd)')
+      expect(body).toContain('cwd: folder.cwd')
+    }
   })
 })

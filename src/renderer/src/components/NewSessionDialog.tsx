@@ -35,6 +35,10 @@ import { BranchGlyph } from './BranchGlyph'
 import { Select, type SelectOption } from './Select'
 import { ScheduleFields } from './ScheduleFields'
 import { StartingOverlay } from './WorktreeCreateStatus'
+import { WorktreeFields } from './WorktreeFields'
+import { agentStartFailureText, prepareAgentFolder, type AgentFolder } from '../lib/agentWorktree'
+import { notifyCreated } from '../lib/worktreeBus'
+import { spawnErrorMessage } from '../lib/spawnErrors'
 import { X } from 'lucide-react'
 import { backdropProps } from '../lib/backdrop'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
@@ -461,7 +465,7 @@ export function NewSessionDialog({
     if (next.kind === 'agent') setAgentPick(next.id)
     else { setAgentPick(null); setAccountIds([next.id]) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, groupsKey, chatChecking])
+  }, [kind, groupsKey, chatChecking, cwd])
   // The folder's remembered agent, the first time the list has it for the kind, unless the person has picked something
   // themselves or changed the kind; at most once per folder
   useEffect(() => {
@@ -531,6 +535,64 @@ export function NewSessionDialog({
 
   const wtOption = worktreeOption(repoProbe)
   const withWorktree = !!repoRoot && useWorktree
+  const worktreeFields = (
+    <WorktreeFields
+      option={wtOption}
+      unknownHint={repoUnknownHint(repoProbe?.kind === 'unknown' ? repoProbe.reason : 'error')}
+      useWorktree={useWorktree}
+      onUseWorktree={setUseWorktree}
+      name={wtName}
+      onName={setWtName}
+      branchItems={branchItems}
+      baseRef={wtBaseRef}
+      onBaseRef={setWtBaseRef}
+      showBase={!!branches && branches.length > 0}
+      branchesUnavailable={branchesUnavailable}
+    />
+  )
+
+  // The folder an agent session starts in: this folder, or a new worktree made for it the way an account's start makes
+  // one (progress and Cancel on the same overlay). The start itself is the agent form's.
+  const prepareAgentFolderHere = async (): Promise<AgentFolder> => {
+    if (!cwd) return { kind: 'failed', raw: '' }
+    if (!withWorktree || !repoRoot) return { kind: 'ready', cwd, worktreeName: null }
+    setWtProgress(null)
+    setWtCreated(false)
+    setCancelling(false)
+    const track = trackWorktreeCreate(
+      {
+        on: (channel, cb) => window.api.on(channel, cb),
+        cancelCreate: (opId) => window.api.worktrees.cancelCreate(opId)
+      },
+      crypto.randomUUID(),
+      (p) => {
+        if (!mounted.current) return
+        if (p === null) setWtCreated(true)
+        else setWtProgress(p)
+      }
+    )
+    wtTrack.current = track
+    try {
+      return await prepareAgentFolder({
+        cwd,
+        worktree: { repoRoot, name: wtName, baseRef: wtBaseRef, opId: track.opId },
+        create: window.api.worktrees.create,
+        onWarning: (w) => toast.info(t(w.key, w.params)),
+        onCreated: notifyCreated
+      })
+    } finally {
+      track.stop()
+      wtTrack.current = null
+    }
+  }
+  const onAgentStarting = (s: boolean): void => {
+    setAgentStarting(s)
+    if (!s && mounted.current) {
+      setWtProgress(null)
+      setWtCreated(false)
+      setCancelling(false)
+    }
+  }
 
   const start = async (): Promise<void> => {
     if (!cwd || starting) return
@@ -621,7 +683,7 @@ export function NewSessionDialog({
     // Cancelling a worktree creation is the overlay's own Cancel button.
     <div className="modal-backdrop" {...backdropProps(() => !starting && !agentStarting && onCancel())}>
       <div className="modal new-session" onClick={(e) => e.stopPropagation()}>
-        {starting && (
+        {(starting || (agentStarting && withWorktree)) && (
           <StartingOverlay
             withWorktree={withWorktree}
             progress={wtProgress}
@@ -714,7 +776,10 @@ export function NewSessionDialog({
             listPath={listPath}
             onOpen={onAgentSession}
             onCancel={onCancel}
-            onStarting={setAgentStarting}
+            onStarting={onAgentStarting}
+            worktree={worktreeFields}
+            prepareFolder={prepareAgentFolderHere}
+            checking={resolvingRepo}
             remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}
           />
         ) : agentChosen && kind === 'terminal' && onAgentTerminal ? (
@@ -725,64 +790,16 @@ export function NewSessionDialog({
             listPath={listPath}
             onOpen={onAgentTerminal}
             onCancel={onCancel}
-            onStarting={setAgentStarting}
+            onStarting={onAgentStarting}
+            worktree={worktreeFields}
+            prepareFolder={prepareAgentFolderHere}
+            checking={resolvingRepo}
             openAgentIds={openAgentIds}
             remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}
           />
         ) : (
           <>
-            {wtOption === 'unknown' && (
-              <>
-                <label className="row check-small">
-                  <input type="checkbox" checked={false} disabled />
-                  {t('session.new.useWorktree')}
-                </label>
-                <span className="modal-hint">
-                  {t(repoUnknownHint(repoProbe?.kind === 'unknown' ? repoProbe.reason : 'error'))}
-                </span>
-              </>
-            )}
-            {wtOption === 'available' && (
-              <>
-                <label className="row check-small">
-                  <input
-                    type="checkbox"
-                    checked={useWorktree}
-                    onChange={(e) => setUseWorktree(e.target.checked)}
-                  />
-                  {t('session.new.useWorktree')}
-                </label>
-                {useWorktree && (
-                  <div className="field">
-                    <input
-                      type="text"
-                      value={wtName}
-                      maxLength={80}
-                      placeholder={t('session.new.worktreeNamePlaceholder')}
-                      onChange={(e) => setWtName(e.target.value)}
-                    />
-                    {/* The container is a div, not a label. Clicking inside a <label> makes the browser forward
-                        a second click to the control it labels — here the trigger button — so picking an item
-                        closed the menu and the forwarded click reopened it straight away. The trigger carries
-                        ariaLabel, so dropping the label element costs nothing. */}
-                    {branches && branches.length > 0 && (
-                      <div className="worktree-base-row">
-                        <span>{t('session.new.worktreeBaseRef')}</span>
-                        <Select
-                          items={branchItems}
-                          value={wtBaseRef}
-                          onChange={setWtBaseRef}
-                          ariaLabel={t('session.new.worktreeBaseRef')}
-                        />
-                      </div>
-                    )}
-                    {branchesUnavailable && (
-                      <span className="modal-hint">{t('session.new.worktreeBranchesUnavailable')}</span>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
+            {worktreeFields}
             <AgentProfileField
               profiles={profiles}
               accounts={accounts}
@@ -1017,6 +1034,9 @@ export function AgentChatStart({
   onOpen,
   onCancel,
   onStarting,
+  worktree,
+  prepareFolder,
+  checking,
   remember,
   onRemember,
   rememberAt
@@ -1028,6 +1048,9 @@ export function AgentChatStart({
   onOpen: (tab: AcpTabRef) => void
   onCancel: () => void
   onStarting: (s: boolean) => void
+  worktree: React.ReactNode
+  prepareFolder: () => Promise<AgentFolder>
+  checking: boolean
   remember: boolean
   onRemember: (v: boolean) => void
   rememberAt: string | null
@@ -1050,19 +1073,25 @@ export function AgentChatStart({
     setStarting(true)
     onStarting(true)
     setError(null)
+    let kept: string | null = null
     try {
-      const r = await localAcpCall(cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd, title: '', prompt: '' }))
+      const folder = await prepareFolder()
+      if (!mounted.current) return
+      if (folder.kind === 'cancelled') return setError(t('worktree.error.cancelled'))
+      if (folder.kind === 'failed') return setError(tm(spawnErrorMessage(folder.raw)))
+      kept = folder.worktreeName
+      const r = await localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '' }))
       if (!mounted.current) return
       const [row] = r.status === 200 ? acpRowsOf([r.body]) : []
       // Its calls go through the folder it was started in, which main has just allowed
       if (row) {
         // The tab opens either way; a remember that fails needs no words
         if (remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'chat' }).catch(() => {})
-        return onOpen(acpTabOf(row, cwd))
+        return onOpen(acpTabOf(row, folder.cwd))
       }
-      setError(tm(acpRefusalMessage(r, { agent: agent.name })))
+      setError(agentStartFailureText(tm(acpRefusalMessage(r, { agent: agent.name })) ?? '', kept, t))
     } catch (err) {
-      if (mounted.current) setError(callErrorText(err))
+      if (mounted.current) setError(agentStartFailureText(callErrorText(err), kept, t))
     } finally {
       if (mounted.current) {
         setStarting(false)
@@ -1071,13 +1100,14 @@ export function AgentChatStart({
     }
   }
 
-  const blocked = !cwd ? t('session.new.blocked.noCwd') : null
+  const blocked = !cwd ? t('session.new.blocked.noCwd') : checking ? t('session.new.blocked.checkingFolder') : null
   return (
     <>
       <div className="field">
         <label>{t('session.field.account')}</label>
         {picker}
       </div>
+      {worktree}
       <label className="row check-small"><input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />{t('session.new.saveDefaultAccount')}</label>
       {error !== null && <p className="warn">{error}</p>}
       <div className="row right">
@@ -1257,6 +1287,9 @@ export function AgentTerminalStart({
   onOpen,
   onCancel,
   onStarting,
+  worktree,
+  prepareFolder,
+  checking,
   openAgentIds,
   remember,
   onRemember,
@@ -1269,6 +1302,9 @@ export function AgentTerminalStart({
   onOpen: (tab: AgentTerminalTab) => void
   onCancel: () => void
   onStarting: (s: boolean) => void
+  worktree: React.ReactNode
+  prepareFolder: () => Promise<AgentFolder>
+  checking: boolean
   openAgentIds: ReadonlySet<string>
   remember: boolean
   onRemember: (v: boolean) => void
@@ -1292,16 +1328,22 @@ export function AgentTerminalStart({
     setStarting(true)
     onStarting(true)
     setError(null)
+    let kept: string | null = null
     try {
-      // Through the folder picked, which main allows; its tab's calls go through it too
-      const r = await startAgentTerminal(localAcpCall(cwd), { agentId: agent.id, cwd, title: '', agentName: agent.name })
+      const folder = await prepareFolder()
+      if (!mounted.current) return
+      if (folder.kind === 'cancelled') return setError(t('worktree.error.cancelled'))
+      if (folder.kind === 'failed') return setError(tm(spawnErrorMessage(folder.raw)))
+      kept = folder.worktreeName
+      // Through the folder it starts in (a new worktree's path once made), which main allows; its tab's calls go through it too
+      const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name })
       if (!mounted.current) return
       // The tab opens either way; a remember that fails needs no words
       if ('tab' in r && remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'terminal' }).catch(() => {})
       if ('tab' in r) return onOpen(r.tab)
-      setError(tm(r.refusal))
+      setError(agentStartFailureText(tm(r.refusal) ?? '', kept, t))
     } catch (err) {
-      if (mounted.current) setError(callErrorText(err))
+      if (mounted.current) setError(agentStartFailureText(callErrorText(err), kept, t))
     } finally {
       if (mounted.current) {
         setStarting(false)
@@ -1310,13 +1352,14 @@ export function AgentTerminalStart({
     }
   }
 
-  const blocked = !cwd ? t('session.new.blocked.noCwd') : null
+  const blocked = !cwd ? t('session.new.blocked.noCwd') : checking ? t('session.new.blocked.checkingFolder') : null
   return (
     <>
       <div className="field">
         <label>{t('session.field.account')}</label>
         {picker}
       </div>
+      {worktree}
       <label className="row check-small"><input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />{t('session.new.saveDefaultAccount')}</label>
       {error !== null && <p className="warn">{error}</p>}
       <div className="row right">
