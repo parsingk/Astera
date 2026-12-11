@@ -50,6 +50,7 @@ import {
   runGatedForTask,
   answerCheckUnavailable,
   liveCheckResume,
+  rootFromAstera,
   type OrchState
 } from './state'
 import { DELIVERY_MAX, FAILURE_LIMIT, canTransition, type Task, type Gate, type Dispatch, type CheckResult } from './types'
@@ -4799,5 +4800,42 @@ describe('Dispatch revision and report (task-result)', () => {
     const rev = unwrap<Dispatch>(openReviewDispatch(reviewing.state, { taskId, provider: 'claude', accountId: 'acc2', sessionId: 'rev', cwd: 'D:/p', specPath: '' }, NOW) as never)
     const done = unwrap(applyWorkerDone(rev.state, { taskId, dispatchId: rev.value.id, outcome: 'succeeded', subject: 's', body: 'review verdict text' }, NOW) as never)
     expect(done.state.dispatches.find((x) => x.id === rev.value.id)).not.toHaveProperty('report')
+  })
+})
+
+describe('a Job with a coordinator agent', () => {
+  const made = (over: Record<string, unknown>) => createJob(emptyState(), { objective: 'o', cwd: 'D:/p', ...over }, NOW)
+
+  it('createJob keeps a coordinator agent and its worker account', () => {
+    const r = made({ coordinatorAgentId: 'ext_1', workerAccountId: 'acc_w' })
+    expect(r.ok && r.value.coordinatorAgentId).toBe('ext_1')
+    expect(r.ok && r.value.workerAccountId).toBe('acc_w')
+  })
+
+  it('createJob refuses a coordinator account and a coordinator agent together', () => {
+    const r = made({ coordinatorAccountId: 'acc_1', coordinatorAgentId: 'ext_1' })
+    expect(!r.ok && r.error).toBe('a Job takes a coordinator account or a coordinator agent, not both')
+  })
+
+  it('createJob refuses a worker account without a coordinator agent', () => {
+    const r = made({ workerAccountId: 'acc_w' })
+    expect(!r.ok && r.error).toBe('a worker account goes with a coordinator agent')
+    const r2 = made({ coordinatorAccountId: 'acc_1', workerAccountId: 'acc_w' })
+    expect(!r2.ok && r2.error).toBe('a worker account goes with a coordinator agent')
+  })
+
+  it('a scheduled Job with a coordinator agent gets no autoDispatch on its Run', () => {
+    const { s, templateId } = template()
+    const withAgent: OrchState = {
+      ...s,
+      jobs: s.jobs.map((j) => (j.id === templateId ? { ...j, coordinatorAgentId: 'ext_1' } : j))
+    }
+    const { state, value: child } = unwrap<{ id: string }>(startJobRun(withAgent, templateId, FIRE) as never)
+    expect(state.runs.find((r) => r.id === child.id)).not.toHaveProperty('autoDispatch')
+  })
+
+  it('rootFromAstera is true for a Run of a Job with a coordinator agent', () => {
+    const job = { id: 'job_1', objective: 'o', cwd: '/w', createdAt: NOW, coordinatorAgentId: 'ext_1' } as never
+    expect(rootFromAstera(job, { id: 'run_1', jobId: 'job_1' } as never)).toBe(true)
   })
 })

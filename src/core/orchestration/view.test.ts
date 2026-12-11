@@ -474,6 +474,13 @@ describe('snapshotFor', () => {
     expect(r.coordinatorMissing).toBe(true)
   })
 
+  it('a running Run of a coordinator-agent Job with no coordinator shows coordinatorMissing', () => {
+    const base = withRuns([run('r1', absPath('p'))], [task('t1', 'r1', 'ready')])
+    const s: OrchState = { ...base, jobs: base.jobs.map((j) => ({ ...j, coordinatorAgentId: 'ext_1' })) }
+    const [r] = snapshotFor(s, absPath('p'), anySession, noWorktrees, noFires, allExist).runs
+    expect(r.coordinatorMissing).toBe(true)
+  })
+
   it('세션이 붙어 있으면 그 칸이 없다', () => {
     const s = withRuns([
       { ...run('r1', absPath('p')), coordinatorAccountId: 'acc1', coordinatorSessionId: 'sess1' }

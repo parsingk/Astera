@@ -52,6 +52,7 @@ import { failedChecksSummary } from './completion'
 import { oneLine, pluginCheckText, skippedResult } from './pluginChecks'
 import { nextGitHubState, type RunGitHubPatch } from '../github/runState'
 import { isLifecycleTask, latestLifecycleTaskOf, lifecycleTaskFor, mergeReadyOf, withLifecycleTask, workerProfileOf } from './lifecycleTask'
+import { appCoordinatorOf } from './appCoordinator'
 
 export interface OrchState {
   /** 계획. 설계 §4 — 여기 있는 것이 "무엇을 시킬 것인가" 이고, 아래 runs 가 "실제로 돈 것" 이다. */
@@ -179,7 +180,7 @@ export function placedByApp(job: Job | undefined, run: JobRun): boolean {
  *  by default. worker-start refuses a start with no `--worktree` on a Run Astera gives one before it has it, and the
  *  dispatch loop places a delegated Task in the current root of a Run Astera gives none (integrate.ts worksInCurrentRoot). */
 export function rootFromAstera(job: Job | undefined, run: JobRun): boolean {
-  return placedByApp(job, run) || job?.coordinatorAccountId !== undefined
+  return placedByApp(job, run) || appCoordinatorOf(job) !== undefined
 }
 
 /**
@@ -277,6 +278,11 @@ export function createJob(
      *  아는 것이고, 부르는 쪽(server.ts 의 run-create)이 실재하는 계정인지 본다.
      *  Task.accountIds 와 같은 관례다. */
     coordinatorAccountId?: string
+    /** A registered agent (`ext_` id) Astera starts as the coordinator; exclusive with coordinatorAccountId. The caller
+     *  checks the registration, as it does the account. */
+    coordinatorAgentId?: string
+    /** The one account an agent coordinator may start work on; only with coordinatorAgentId. */
+    workerAccountId?: string
     autoDispatch?: boolean
     /** 사용자가 '실행' 을 누르기 전까지 아무것도 시작하지 않게 한다 — Job.pendingStart 의 주석 */
     pendingStart?: boolean
@@ -299,6 +305,8 @@ export function createJob(
   now: string
 ): Res<Job> {
   if (!a.objective.trim()) return err('objective is required')
+  if (a.coordinatorAccountId && a.coordinatorAgentId) return err('a Job takes a coordinator account or a coordinator agent, not both')
+  if (a.workerAccountId && !a.coordinatorAgentId) return err('a worker account goes with a coordinator agent')
   const job: Job = {
     id: newId('job'),
     objective: a.objective,
@@ -311,6 +319,8 @@ export function createJob(
     // 빈 문자열은 싣지 않는다 — "지정 없음" 과 값이 갈라지고, 그 구분으로 코디네이터를 띄울지
     // 정하기 때문이다
     ...(a.coordinatorAccountId ? { coordinatorAccountId: a.coordinatorAccountId } : {}),
+    ...(a.coordinatorAgentId ? { coordinatorAgentId: a.coordinatorAgentId } : {}),
+    ...(a.workerAccountId ? { workerAccountId: a.workerAccountId } : {}),
     ...(a.agentProfileId ? { agentProfileId: a.agentProfileId } : {}),
     ...(a.sandboxed ? { sandboxed: true as const } : {}),
     ...(a.createdBy ? { createdBy: a.createdBy } : {}),
@@ -386,7 +396,7 @@ export function startJobRun(s: OrchState, jobId: string, now: string): Res<JobRu
     // U1 and R2: a Run of a scheduled Job with no coordinator account is placed automatically, as
     // `jobs run` places one of a Job without a coordinator. Decided here, from the Job as it is now,
     // and stamped on this Run only (JobRun.autoDispatch says why not on the Job).
-    ...(job.schedule !== undefined && job.coordinatorAccountId === undefined ? { autoDispatch: true } : {})
+    ...(job.schedule !== undefined && appCoordinatorOf(job) === undefined ? { autoDispatch: true } : {})
   }
   // createdAt 오름차순 — snapshotFor 가 쓰는 순서이고, 의존 사슬을 읽는 순서다
   const byCreated = (a: Task, b: Task): number => a.createdAt.localeCompare(b.createdAt)

@@ -25,6 +25,7 @@ import { runRootOf } from './integrate'
 import { isLifecycleTask, openLifecycleTaskOf } from './lifecycleTask'
 import { builtOn, readyForRepair } from './taskRepair'
 import { DELEGATION_KEY_MAX, MAX_REVISIONS, REVISION_INSTRUCTION_MAX, REVISION_REPORT_MAX, revisionOf, type JobRun, type Task } from './types'
+import { appCoordinatorOf } from './appCoordinator'
 
 export { MAX_REVISIONS, REVISION_INSTRUCTION_MAX, REVISION_REPORT_MAX }
 
@@ -92,7 +93,7 @@ function carriedToGitHub(s: OrchState, run: JobRun): boolean {
 export function placementOf(s: OrchState, task: Task, run: JobRun, now: string, alive?: (sessionId: string) => boolean): 'astera' | 'driver' | 'hand' | 'nobody' {
   const job = jobOf(s, run)
   if (task.hostPlaced === true || placedByApp(job, run)) return 'astera'
-  if (job?.coordinatorAccountId === undefined && run.coordinatorSessionId === undefined && run.externalCoordinatorSessionId === undefined)
+  if (appCoordinatorOf(job) === undefined && run.coordinatorSessionId === undefined && run.externalCoordinatorSessionId === undefined)
     return coordinatorStarting(run, Date.parse(now)) ? 'driver' : 'hand'
   if (alive === undefined || coordinatorStarting(run, Date.parse(now))) return 'driver'
   const drivers = [run.coordinatorStopPending === undefined ? run.coordinatorSessionId : undefined, run.externalCoordinatorSessionId]

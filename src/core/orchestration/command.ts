@@ -189,6 +189,7 @@ import { collaborationResultOf, reportedAttemptOf, type ChangedPathsReading } fr
 import { dispatchView } from './dispatchView'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
+import { appCoordinatorOf } from './appCoordinator'
 
 /** One row of `listAccounts`. Named only because the declaration below is a union and repeating the
  *  shape on both sides invites the two halves to drift. */
@@ -2185,8 +2186,8 @@ async function newTaskTarget(
   if (externalAgentArg !== null && ownerJob && !a.hostPlaced) {
     const ownerRun = s.runs.find((r) => r.id === runId)
     const coordinated = ownerRun
-      ? ownerRun.coordinatorSessionId !== undefined || (ownerJob.coordinatorAccountId !== undefined && !placedByApp(ownerJob, ownerRun))
-      : ownerJob.coordinatorAccountId !== undefined && ownerJob.autoDispatch !== true
+      ? ownerRun.coordinatorSessionId !== undefined || (appCoordinatorOf(ownerJob) !== undefined && !placedByApp(ownerJob, ownerRun))
+      : appCoordinatorOf(ownerJob) !== undefined && ownerJob.autoDispatch !== true
     if (coordinated)
       return no(conflict('a coordinator places this Job’s tasks, and only Astera itself starts an external agent: put the Task in a Job without a coordinator'))
   }

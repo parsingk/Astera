@@ -21,6 +21,7 @@ import { checkConfigIdsOf, ofCurrentRevision, policyOfJob, repairCountIn, review
 import { githubLifecycleOf } from '../github/view'
 import { isLifecycleTask, lifecycleFactsIn } from './lifecycleTask'
 import type { Dispatch, Gate, Job, JobRun, Message, Task } from './types'
+import { appCoordinatorOf } from './appCoordinator'
 
 /** 한 프로젝트에 속한 Run 들, 최신순.
  *
@@ -433,7 +434,7 @@ export function snapshotFor(
       // Not while its start is in flight (I1: a second ▶ would start a second coordinator), and not on a
       // finished Run (I3: there is nothing left to manage), and not on a paused one (`runs resume` takes
       // it back; a Run a fire replaced is paused, U4). run-start answers all three the same way.
-      ...(job.coordinatorAccountId !== undefined &&
+      ...(appCoordinatorOf(job) !== undefined &&
       run !== undefined &&
       run.coordinatorSessionId === undefined &&
       run.paused !== true &&

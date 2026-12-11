@@ -5,6 +5,7 @@ import { outcomeOf, runEndOf, tasksOwnedBy, withoutSupersededLifecycle } from '.
 import { jobOf, type OrchState } from '../orchestration/state'
 import { jobName } from '../findings/make'
 import { runTokensOf, type SpentTokens } from '../orchestration/publicViews'
+import { appCoordinatorOf } from '../orchestration/appCoordinator'
 import { HISTORY_MAX, type ActorGroup, type Dispatch, type Task } from '../orchestration/types'
 import { GITHUB_CI_CHECK, RERUNS_MAX } from '../github/lifecycle'
 import { mergeReadyHolds } from '../github/view'
@@ -186,7 +187,8 @@ export function buildRunReport(s: OrchState, runId: string, o: { spent?: readonl
     see(d.accountId)
     for (const r of d.resumes ?? []) see(r.toAccountId)
   }
-  see(job?.coordinatorAccountId)
+  // An agent coordinator is named by its `ext_` id; the report's account names skip an id that is no account
+  see(appCoordinatorOf(job)?.id)
   const tokens = o.spent ? runTokensOf(s, runId, o.spent) : {}
   const cost = tokens.tokens || tokens.coordinatorTokens || accountIds.length > 0 ? { ...tokens, accountIds } : undefined
 
