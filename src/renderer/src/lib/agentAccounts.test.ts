@@ -44,6 +44,22 @@ describe('agentAccounts', () => {
     expect(withAgentAdded(full, 'opencode', 'C:\\oc\\opencode.exe')).toEqual({ error: 'limit' })
     expect(withAgentAdded({ reviewers: [], reviewBy: null }, 'opencode', 'oc')).toEqual({ error: 'command' })
   })
+  // Final review M5: presetOf reads a registration by its program's name and does not take its stored preset over another
+  // program, so a path to a file not named agy or opencode left its row and Terminal, and the next search added another
+  it('a typed path must name the row’s own program, in any form presetOf reads', () => {
+    const s = { reviewers: [AGY, AGY2, OC], reviewBy: null }
+    const empty = { reviewers: [], reviewBy: null }
+    expect(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\gemini.exe')).toEqual({ error: 'command' })
+    expect(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\agy-wrapper.cmd')).toEqual({ error: 'command' })
+    expect(withAgentPath(s, 'ext_0000000b', 'D:\\tools\\opencode.exe')).toEqual({ error: 'command' })
+    expect(withAgentAdded(empty, 'opencode', 'C:\\oc\\oc.exe', () => 'ext_00000009')).toEqual({ error: 'command' })
+    expect(withAgentAdded(empty, 'antigravity', 'C:\\oc\\opencode.exe', () => 'ext_00000009')).toEqual({ error: 'command' })
+    // A launcher's extension, none, or upper case: still the program
+    same(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\AGY.CMD'))
+    same(withAgentPath(s, 'ext_0000000b', 'D:\\tools\\agy'))
+    same(withAgentPath(s, 'ext_0000000c', '/usr/local/bin/opencode'))
+    same(withAgentAdded(empty, 'antigravity', 'C:\\agy\\bin\\agy.exe', () => 'ext_00000009'))
+  })
   it('remove from list hides and show again brings it back, the registration kept', () => {
     const s = { reviewers: [AGY, OC], reviewBy: null }
     const h = withAgentHidden(s, 'ext_0000000a', true)
