@@ -514,7 +514,7 @@ export function createHostDriving(d: {
   /** The live session ids this Host's registry holds — the spec sweep's live set. */
   const liveSessions = (): Set<string> => {
     const ids = new Set<string>()
-    for (const e of d.registry.list()) if (e.alive && e.meta?.kind === 'session') ids.add(e.meta.id)
+    for (const e of d.registry.list()) if (e.alive && (e.meta?.kind === 'session' || e.meta?.kind === 'agent')) ids.add(e.meta.id)
     return ids
   }
 

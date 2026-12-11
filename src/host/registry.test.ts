@@ -659,6 +659,25 @@ describe('the last screen of a session that ended badly', () => {
     r.open({ id: 'p2', file: 'agy', args: [], opts, meta: note })
     expect(r.sessionPty('agt_0123456789ab')).toBe('p2')
   })
+  it('sessionExitCode answers for an ended agent terminal', () => {
+    const p = fakePty()
+    const h = registry({ pty: p })
+    h.r.open({ id: 'p1', file: 'agy', args: [], opts, meta: meta({ kind: 'agent', id: 'agt_0123456789ab', restore: { agentId: 'ext_0000a9a9', cwd: 'D:/p', title: null } }) })
+    expect(h.r.sessionExitCode('agt_0123456789ab')).toBeNull()
+    p.exit(5)
+    expect(h.r.sessionExitCode('agt_0123456789ab')).toEqual({ code: 5 })
+  })
+  it('aliveSessionIds counts a live session and a live agent terminal, and nothing else', () => {
+    const ptys = [fakePty(1), fakePty(2), fakePty(3), fakePty(4)]
+    let i = 0
+    const r = new PtyRegistry({ spawn: () => ptys[i++], log: () => {} })
+    r.open({ id: 'p1', file: 'cmd.exe', args: [], opts, meta: meta({ kind: 'session', id: 'ses_1', restore: {} }) })
+    r.open({ id: 'p2', file: 'agy', args: [], opts, meta: meta({ kind: 'agent', id: 'agt_0123456789ab', restore: { agentId: 'ext_0000a9a9', cwd: 'D:/p', title: null } }) })
+    r.open({ id: 'p3', file: 'cmd.exe', args: [], opts, meta: meta({ kind: 'terminal', id: 'trm_1' }) })
+    r.open({ id: 'p4', file: 'agy', args: [], opts, meta: meta({ kind: 'agent', id: 'agt_ba9876543210', restore: { agentId: 'ext_0000a9a9', cwd: 'D:/p', title: null } }) })
+    ptys[3].exit(0)
+    expect([...r.aliveSessionIds()].sort()).toEqual(['agt_0123456789ab', 'ses_1'])
+  })
   it('has no exit code for a session that is alive or was never here', () => {
     const h = registry()
     h.r.open({ id: 'p1', file: 'cmd.exe', args: [], opts, meta: meta({ kind: 'session', id: 'ses_1', restore: {} }) })

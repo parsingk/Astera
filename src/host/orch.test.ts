@@ -32,6 +32,7 @@ import {
   type OrchState
 } from '../core/orchestration/state'
 import { outcomeOf } from '../core/orchestration/view'
+import { coordinatorBriefName } from '../core/orchestration/exec/specFiles'
 import { slotsToFill } from '../core/orchestration/schedule'
 import { CHECK_TIMEOUT_MS, type FindingRecord } from '../core/orchestration/types'
 import type { HostChecks } from './checks'
@@ -4022,6 +4023,44 @@ describe('the spec sweep at the Host load (S2)', () => {
   })
 })
 
+describe('a store load with a live agt_ coordinator (Task 4)', () => {
+  /** A Run whose coordinator slot holds an agt_ session, a real registry holding that session's pty, and the brief file. */
+  const rig = async (live: boolean) => {
+    const job = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW); if (!job.ok) throw new Error(job.error)
+    const run = startJobRun(job.state, job.value.id, NOW); if (!run.ok) throw new Error(run.error)
+    const sessionId = 'agt_0123456789ab'
+    const attached = attachCoordinator(run.state, { runId: run.value.id, sessionId }); if (!attached.ok) throw new Error(attached.error)
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(attached.state), 'utf8')
+    const specs = path.join(dir, 'orch', 'specs'); await fs.mkdir(specs, { recursive: true })
+    const brief = path.join(specs, coordinatorBriefName(run.value.id))
+    await fs.writeFile(brief, 'brief')
+    const registry = new PtyRegistry({
+      spawn: () => ({ pid: 1, onData() {}, onExit() {}, write() {}, resize() {}, kill() {}, pause() {}, resume() {} }),
+      log: () => {}
+    })
+    if (live) {
+      const r = registry.open({ id: 'p1', file: 'agy', args: [], opts: { cwd: 'D:/p', cols: 80, rows: 24, env: {} }, meta: { kind: 'agent', id: sessionId, restore: { agentId: 'ext_0000a9a9', cwd: 'D:/p', title: null } } })
+      if (!r.ok) throw new Error(r.error)
+    }
+    const orch = orchOver({ specsDir: specs, aliveSessionIds: () => registry.aliveSessionIds() })
+    await orch.ready()
+    return { orch, runId: run.value.id, sessionId, brief }
+  }
+  it('a store load keeps the slot of a live agt_ coordinator', async () => {
+    const h = await rig(true)
+    expect(h.orch.state().runs.find((r) => r.id === h.runId)?.coordinatorSessionId).toBe(h.sessionId)
+  })
+  it('a load with a live agt_ coordinator keeps its brief', async () => {
+    const h = await rig(true)
+    await expect(fs.access(h.brief)).resolves.toBeUndefined()
+  })
+  it('a store load empties the slot of an agt_ coordinator that is not alive, and sweeps its brief', async () => {
+    const h = await rig(false)
+    expect(h.orch.state().runs.find((r) => r.id === h.runId)?.coordinatorSessionId).toBeUndefined()
+    await expect(fs.access(h.brief)).rejects.toThrow()
+  })
+})
+
 describe('the Host handles exits (S2)', () => {
   /** One Job, one Run, and one open Dispatch per session id given, each on its own Task. */
   const withDispatches = (sessionIds: string[]): { state: OrchState; runId: string; taskIds: string[] } => {
@@ -4062,6 +4101,27 @@ describe('the Host handles exits (S2)', () => {
     await orch.sessionExited({ sessionId: 'ses_c', exitCode: 0 })
     expect(orch.state().runs.find((r) => r.id === runId)?.coordinatorSessionId).toBeUndefined()
     expect(logs).toContain(`coordinator gone run=${runId} session=ses_c — restart it from the Jobs list`)
+  })
+
+  it("an agt_ coordinator's exit empties its Run's slot", async () => {
+    const { state, runId } = withDispatches([])
+    const attached = attachCoordinator(state, { runId, sessionId: 'agt_0123456789ab' }); if (!attached.ok) throw new Error(attached.error)
+    await write(attached.state)
+    const orch = orchOver({ hasApp: () => false, act: vi.fn(), aliveSessionIds: () => new Set(['agt_0123456789ab']) })
+    await orch.sessionExited({ sessionId: 'agt_0123456789ab', exitCode: 0 })
+    expect(orch.state().runs.find((r) => r.id === runId)?.coordinatorSessionId).toBeUndefined()
+    expect(logs).toContain(`coordinator gone run=${runId} session=agt_0123456789ab — restart it from the Jobs list`)
+  })
+
+  it('handling an agt_ exit leaves every Dispatch as it was', async () => {
+    const { state, runId } = withDispatches(['ses_x', 'ses_y'])
+    const attached = attachCoordinator(state, { runId, sessionId: 'agt_0123456789ab' }); if (!attached.ok) throw new Error(attached.error)
+    await write(attached.state)
+    const orch = orchOver({ hasApp: () => false, act: vi.fn(), aliveSessionIds: () => new Set(['agt_0123456789ab', 'ses_x', 'ses_y']) })
+    await orch.ready()
+    const before = JSON.parse(JSON.stringify(orch.state().dispatches))
+    await orch.sessionExited({ sessionId: 'agt_0123456789ab', exitCode: 0 })
+    expect(orch.state().dispatches).toEqual(before)
   })
 
   // Review of Task 12, M3: releaseCoordinator's rule, whole. An exit that only says the session was

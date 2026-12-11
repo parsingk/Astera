@@ -801,7 +801,7 @@ export class PtyRegistry {
   sessionExitCode(sessionId: string): { code: number | null } | null {
     let ended: { code: number | null } | null = null
     for (const e of this.entries.values()) {
-      if (e.meta?.kind !== 'session' || e.meta.id !== sessionId) continue
+      if ((e.meta?.kind !== 'session' && e.meta?.kind !== 'agent') || e.meta.id !== sessionId) continue
       if (e.alive) return null
       ended = { code: e.exitCode ?? null }
     }
@@ -815,6 +815,14 @@ export class PtyRegistry {
   exitCodeOf(id: string): { code: number | null } | null {
     const e = this.entries.get(id)
     return e && !e.alive ? { code: e.exitCode ?? null } : null
+  }
+
+  /** The session ids of the live ptys: an agent session (`session`) and an agent terminal (`agent`). What a store load
+   *  and the spec sweep judge a Dispatch or a coordinator slot by. */
+  aliveSessionIds(): Set<string> {
+    const ids = new Set<string>()
+    for (const e of this.entries.values()) if (e.alive && (e.meta?.kind === 'session' || e.meta?.kind === 'agent')) ids.add(e.meta.id)
+    return ids
   }
 
   list(): PtyEntry[] {
