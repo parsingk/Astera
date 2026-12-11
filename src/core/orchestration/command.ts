@@ -282,6 +282,10 @@ export interface AcpSessionCreate {
   slack?: boolean
   /** The Slack thread it owns: a checkpoint restart carries the old session's, so the thread goes on. */
   slackThread?: NotedThread | null
+  /** The session's own choice of running without permission checks (release step 5, Task 7a: the start form's box): its
+   *  requests within a turn are answered allow_once at once (true) or put to a card (false), whatever the app-wide mode
+   *  says. Absent, the app-wide mode is read at each request, as before. A checkpoint restart carries the old session's. */
+  bypassPermissions?: boolean
 }
 
 /** The members of the Host's ACP session manager (host/acpSessions.ts) the command layer and orchDeps call, as a
@@ -312,6 +316,10 @@ export interface AgentTerminalCreate {
   startedBy?: 'agent'
   /** The session posts its progress to Slack (release step 5). */
   slack?: boolean
+  /** The session's own choice of running without permission checks (release step 5, Task 7a: the start form's box): the
+   *  agent's own flag that approves without asking (true), or its asking launch (false), at the start and at every resume,
+   *  whatever the app-wide mode says. Absent, the app-wide mode is read at each start, as before. */
+  bypassPermissions?: boolean
   /** The session's first prompt, on the agent's command line (release step 2: an agent coordinator's one-line launch
    *  prompt, coordinatorLaunchPrompt). Never given again on a resume. */
   initialPrompt?: string
@@ -946,8 +954,9 @@ export interface OrchServerDeps {
   readAgentProfiles?(): Promise<AgentProfileStore>
   /** Whether the app-wide permission mode skips permission checks (app-settings.json's agentPermissionMode is 'yolo'),
    *  read per call when an agent's shell, an MCP client or a plugin starts work as a profile that runs without them
-   *  (`profileBypassRefusal`). Rejects with RepairNeeded when the file cannot be read. **Only the Host injects it**: the
-   *  app answers only its own UI, a person. Absent, such a caller is refused. */
+   *  (`profileBypassRefusal`), or an agent session that does (`agentSessionBypassRefusal`). Rejects with RepairNeeded when
+   *  the file cannot be read. **Only the Host injects it**: the app answers only its own UI, a person. Absent, such a
+   *  caller is refused. */
   appWideYolo?(): Promise<boolean>
   /** The job-source plugins (plugin Phase 4 J10): which there are and a question to one. **Only the Host injects it**,
    *  from its plugin manager and runtime; absent, the sources are GitHub's alone. */
@@ -2053,14 +2062,9 @@ function revokedPauseRefusal(s: OrchState, caller: RuleCaller, cmd: string, args
  *  Null when the caller may. */
 async function profileBypassRefusal(deps: OrchServerDeps, caller: RuleCaller, profile: AgentProfile): Promise<Reply | null> {
   if (profile.permission !== 'bypass' || !agentCaller(caller)) return null
-  let yolo: boolean
-  try {
-    yolo = (await deps.appWideYolo?.()) === true
-  } catch (e) {
-    const refused = conflict(`Astera's permission setting could not be read: ${e instanceof Error ? e.message : String(e)}`)
-    return e instanceof RepairNeeded ? { ...refused, body: { ...(refused.body as object), repair: e.file } } : refused
-  }
-  if (yolo) return null
+  const yolo = await appWideYoloOrRefusal(deps)
+  if (yolo === true) return null
+  if (yolo !== false) return yolo
   return {
     status: 403,
     body: {
@@ -2071,6 +2075,41 @@ async function profileBypassRefusal(deps: OrchServerDeps, caller: RuleCaller, pr
           `from the app or your own shell`
       ),
       reason: 'agent-profile-bypass-refused'
+    }
+  }
+}
+
+/** Whether the app-wide mode skips permission checks, for the refusals of an agent's start without them; absent (a caller
+ *  that is not the Host), false. A settings file that cannot be read is the reply that refuses and names the file: it may
+ *  have said manual. */
+async function appWideYoloOrRefusal(deps: OrchServerDeps): Promise<boolean | Reply> {
+  try {
+    return (await deps.appWideYolo?.()) === true
+  } catch (e) {
+    const refused = conflict(`Astera's permission setting could not be read: ${e instanceof Error ? e.message : String(e)}`)
+    return e instanceof RepairNeeded ? { ...refused, body: { ...(refused.body as object), repair: e.file } } : refused
+  }
+}
+
+/** The same decision for an agent session's own choice (release step 5, Task 7a): an agent (`agentCaller`) may start an
+ *  Antigravity, OpenCode or other external agent's session that runs without permission checks only while the app-wide
+ *  mode already skips them, so the start form's box is never an agent's way around the app's own setting. A person is not
+ *  asked, and neither is a start that keeps the checks. Null when the caller may. */
+async function agentSessionBypassRefusal(deps: OrchServerDeps, caller: RuleCaller): Promise<Reply | null> {
+  if (!agentCaller(caller)) return null
+  const yolo = await appWideYoloOrRefusal(deps)
+  if (yolo === true) return null
+  if (yolo !== false) return yolo
+  return {
+    status: 403,
+    body: {
+      error: withUnsaidNote(
+        caller,
+        `${caller.role === 'controller' ? REMOTE_AGENT : 'an agent or a plugin'} may start an agent session that runs without permission checks ` +
+          `only while Astera's own setting "Run agents without permission checks" is on. Turn that on in Settings, start the session ` +
+          `with its checks, or start it yourself from the app or your own shell`
+      ),
+      reason: 'agent-session-bypass-refused'
     }
   }
 }
@@ -6723,7 +6762,8 @@ export async function handleCommand(
        * its own screen), then whatever the manager refuses (Enforce, a sandboxed caller, an unknown registration, one that
        * opens no terminal, a start that failed: acpStartRefusal, agentTerminalStartRefusal). The folder rule is the one
        * below. From an agent the session is that agent's (ADR-UA-11): only it reaches an ACP one, and only it stops or
-       * resumes a terminal one.
+       * resumes a terminal one. `bypassPermissions` (release step 5, Task 7a: the start form's box) is the session's own
+       * choice, true or false, for both kinds; from an agent, true only while the app-wide mode skips the checks.
        */
       if (args.agent !== undefined) {
         const agentId = str(args.agent)
@@ -6756,12 +6796,20 @@ export async function handleCommand(
         if (args.title !== undefined && str(args.title) === null) return bad('--title needs a value')
         if (args.prompt !== undefined && str(args.prompt) === null) return bad('--prompt needs a value: the first thing the session is asked')
         if (args.slack !== undefined && typeof args.slack !== 'boolean') return bad('--slack is a flag: the session posts its progress to Slack')
+        // Release step 5, Task 7a: the start form's "권한 확인 없이 실행", the session's own choice either way
+        if (args.bypassPermissions !== undefined && typeof args.bypassPermissions !== 'boolean')
+          return bad('bypassPermissions is true or false: whether the session runs without permission checks')
+        if (args.bypassPermissions === true) {
+          const refused = await agentSessionBypassRefusal(deps, caller)
+          if (refused) return refused
+        }
         const fromAgent = agentCaller(caller)
         const creator = fromAgent ? acpCreatorOf(caller) : undefined
         const started = {
           agentId,
           cwd: where.cwd,
           ...(args.slack === true ? { slack: true as const } : {}),
+          ...(typeof args.bypassPermissions === 'boolean' ? { bypassPermissions: args.bypassPermissions } : {}),
           ...(args.title !== undefined ? { title: str(args.title)! } : {}),
           ...(creator !== undefined ? { createdBy: creator } : {}),
           ...(fromAgent ? { startedBy: 'agent' as const } : {})

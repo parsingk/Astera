@@ -202,10 +202,16 @@ describe('the Host’s commands of an agent terminal', () => {
     expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: ' Fix ' })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', title: 'Fix' })
     expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', slack: true })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', slack: true })
     expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', slack: false })).not.toHaveProperty('slack')
+    // Release step 5, Task 7a: the form's "권한 확인 없이 실행" is sent either way, since unticked asks under the app-wide bypass
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', bypassPermissions: true })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', bypassPermissions: true })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', bypassPermissions: false })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', bypassPermissions: false })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '' })).not.toHaveProperty('bypassPermissions')
     const command = stubHost(() => ({ status: 200, body: row({ state: 'unknown' }) }))
     const r = await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'Antigravity (work)' })
     expect(command.mock.calls).toEqual([['D:/w', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w' }]])
     expect(r).toEqual({ tab: { ...agentTerminalTabOf(row({ state: 'unknown' }), AGT, 'D:/w') } })
+    await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'Antigravity (work)', bypassPermissions: false })
+    expect(command.mock.calls[1]).toEqual(['D:/w', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', bypassPermissions: false }])
   })
 
   it('words a refused start from its code, never the Host’s sentence', async () => {

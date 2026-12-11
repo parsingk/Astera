@@ -185,7 +185,8 @@ export function NewSessionDialog({
   // **전역 권한 모드가 이 칸의 기본값이다**(AgentPermissionMode, 기본 'yolo'). 초기값을 true 로 두는
   // 것은 아래 fetch 가 돌아오기 전의 한 프레임을 위해서다 — false 로 시작하면 기본이 켜짐인 설정에서
   // 체크박스가 꺼진 채 잠깐 보였다가 켜진다. 사람이 이 모달에서 끄면 그 세션에만 적용되고 전역
-  // 설정은 그대로다: 이 체크박스는 언제나 "이번 세션"을 말한다.
+  // 설정은 그대로다: 이 체크박스는 언제나 "이번 세션"을 말한다. The Antigravity and OpenCode forms show the same box from
+  // the same state (release step 5, Task 7a).
   const [bypassPermissions, setBypassPermissions] = useState(true) // start without permission prompts
   // chat takeover P8: the new chat session's policy for a permission prompt nobody answers while a
   // Host holds it as the writer. Meaningless once bypassPermissions is on — that session never holds a
@@ -781,6 +782,7 @@ export function NewSessionDialog({
             checking={resolvingRepo}
             slackReady={slackReady}
             remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}
+            bypass={bypassPermissions} onBypass={setBypassPermissions}
           />
         ) : agentChosen && kind === 'terminal' && onAgentTerminal ? (
           <AgentTerminalStart
@@ -797,6 +799,7 @@ export function NewSessionDialog({
             openAgentIds={openAgentIds}
             slackReady={slackReady}
             remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}
+            bypass={bypassPermissions} onBypass={setBypassPermissions}
           />
         ) : (
           <>
@@ -1074,8 +1077,9 @@ function AgentSchedSlackRows({
 /** The Chat kind with an agent picked in the account list (S5 Task 11, S5c): the agent started on this computer's Host in
  *  the dialog's folder (`sessions-create --agent`), or one of the Host's agent sessions not closed, opened again in a tab.
  *  Only the picker, Cancel and Start are offered, as for a Claude account (R13): no title or first message, and nothing
- *  an account's session takes (a profile, a roll) beyond its scheduler and Slack rows. The session takes
- *  its default name and its first request is typed in it. A refusal is the app's own words, from its code. */
+ *  an account's session takes (a profile, a roll) beyond its scheduler and Slack rows and its "권한 확인 없이 실행" box
+ *  (release step 5). The session takes its default name and its first request is typed in it. A refusal is the app's own
+ *  words, from its code. */
 export function AgentChatStart({
   picker,
   agent,
@@ -1090,7 +1094,9 @@ export function AgentChatStart({
   remember,
   onRemember,
   slackReady = false,
-  rememberAt
+  rememberAt,
+  bypass,
+  onBypass
 }: {
   picker: React.ReactNode
   agent: { id: string; name: string }
@@ -1107,6 +1113,10 @@ export function AgentChatStart({
   /** Whether a webhook is set: the Slack box is off and says so until it is. */
   slackReady?: boolean
   rememberAt: string | null
+  /** "권한 확인 없이 실행" for this session (release step 5, Task 7a): the dialog's box, seeded from the app-wide mode as the
+   *  Claude form's is. Ticked, Astera answers the agent's requests allow once; unticked, each opens a card. */
+  bypass: boolean
+  onBypass: (v: boolean) => void
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [starting, setStarting] = useState(false)
@@ -1137,7 +1147,7 @@ export function AgentChatStart({
       if (folder.kind === 'cancelled') return setError(t('worktree.error.cancelled'))
       if (folder.kind === 'failed') return setError(tm(spawnErrorMessage(folder.raw)))
       kept = folder.worktreeName
-      const r = await localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '', ...(slackReady && slack ? { slack: true } : {}) }))
+      const r = await localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '', bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}) }))
       if (!mounted.current) return
       const [row] = r.status === 200 ? acpRowsOf([r.body]) : []
       // Its calls go through the folder it was started in, which main has just allowed
@@ -1182,6 +1192,7 @@ export function AgentChatStart({
         onSlack={setSlack}
       />
       <label className="row check-small"><input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />{t('session.new.saveDefaultAccount')}</label>
+      <label className="row check-small"><input type="checkbox" checked={bypass} onChange={(e) => onBypass(e.target.checked)} />{t('session.new.bypassPermissions')}</label>
       {error !== null && <p className="warn">{error}</p>}
       <div className="row right">
         <button onClick={onCancel} disabled={starting}>
@@ -1350,8 +1361,9 @@ function AgentTerminalReopenList({
 
 /** The Terminal kind with an agent picked in the account list (S5b Task 9, S5c): Start starts it on this computer's Host
  *  in the dialog's folder (`sessions-create --agent --kind terminal`). Only the picker, Cancel and Start are offered, as
- *  for a Claude account (R13): no title, and nothing an account's session takes, since the agent signs in on its own.
- *  The tab takes its default name. A refusal is the app's own words, from its code. */
+ *  for a Claude account (R13): no title, and nothing an account's session takes, since the agent signs in on its own,
+ *  beyond its scheduler and Slack rows and its "권한 확인 없이 실행" box (release step 5). The tab takes its default name.
+ *  A refusal is the app's own words, from its code. */
 export function AgentTerminalStart({
   picker,
   agent,
@@ -1367,7 +1379,9 @@ export function AgentTerminalStart({
   remember,
   onRemember,
   slackReady = false,
-  rememberAt
+  rememberAt,
+  bypass,
+  onBypass
 }: {
   picker: React.ReactNode
   agent: { id: string; name: string }
@@ -1385,6 +1399,10 @@ export function AgentTerminalStart({
   /** Whether a webhook is set: the Slack box is off and says so until it is. */
   slackReady?: boolean
   rememberAt: string | null
+  /** "권한 확인 없이 실행" for this session (release step 5, Task 7a): the dialog's box, seeded from the app-wide mode as the
+   *  Claude form's is. Ticked, the agent's own flag that approves without asking; unticked, it asks. Every resume keeps it. */
+  bypass: boolean
+  onBypass: (v: boolean) => void
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [starting, setStarting] = useState(false)
@@ -1416,7 +1434,7 @@ export function AgentTerminalStart({
       if (folder.kind === 'failed') return setError(tm(spawnErrorMessage(folder.raw)))
       kept = folder.worktreeName
       // Through the folder it starts in (a new worktree's path once made), which main allows; its tab's calls go through it too
-      const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, ...(slackReady && slack ? { slack: true } : {}) })
+      const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}) })
       if (!mounted.current) return
       // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
       if ('tab' in r) await registerAgentScheduleAfterStart({ id: r.tab.sessionId, kind: 'terminal', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
@@ -1457,6 +1475,7 @@ export function AgentTerminalStart({
         onSlack={setSlack}
       />
       <label className="row check-small"><input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />{t('session.new.saveDefaultAccount')}</label>
+      <label className="row check-small"><input type="checkbox" checked={bypass} onChange={(e) => onBypass(e.target.checked)} />{t('session.new.bypassPermissions')}</label>
       {error !== null && <p className="warn">{error}</p>}
       <div className="row right">
         <button onClick={onCancel} disabled={starting}>

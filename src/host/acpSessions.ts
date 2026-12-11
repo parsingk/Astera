@@ -25,11 +25,13 @@
 //   Host start (Review Focus 1).
 // - **Host restart**: records are mapped through restartMapping and journaled; nothing is spawned or re-prompted (§3.5).
 // - **Permissions** (Task 8, acpPermissions.ts): a request asked within a turn goes to the approval gate with the
-//   agentPermissionMode (yolo/manual) and the record's unattended policy; while a card is open the session is
-//   awaitingApproval, and a card never outlives its turn (a cancel, the turn's end or the agent's end closes it). Outside a
-//   turn (a request read with an open's answer, while the session starts or recovers, between turns, or late from a
-//   cancelled turn) ACP v1 gives a request no use and no card can wait: it is refused (reject_once, else cancelled), in
-//   yolo too. During a cancel, a close or the agent's end it is answered cancelled. Never an option the agent did not offer.
+//   session's own choice when its start gave one (release step 5, Task 7a: a tick answers allow_once alone, an untick
+//   asks), else the agentPermissionMode (yolo/manual) read then, and the record's unattended policy; while a card is open
+//   the session is awaitingApproval, and a card never outlives its turn (a cancel, the turn's end or the agent's end
+//   closes it). Outside a turn (a request read with an open's answer, while the session starts or recovers, between
+//   turns, or late from a cancelled turn) ACP v1 gives a request no use and no card can wait: it is refused (reject_once,
+//   else cancelled), in yolo too, and under a session's own tick. During a cancel, a close or the agent's end it is
+//   answered cancelled. Never an option the agent did not offer.
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import type { ProcFactory, ProcLike } from '../core/sessions/proc'
@@ -674,16 +676,22 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
    *  outlast a cancel): within a turn to the gate's policy and cards; during a cancel, a close or the end answered
    *  cancelled; outside a turn refused, yolo or not (a cancelled turn's tool asking late is never allowed). Never throws. */
   async function permission(s: Live, ask: AcpPermissionAsk, current: () => boolean): Promise<AcpPermissionOutcome> {
+    // The session's own choice (release step 5, Task 7a), which needs no settings file; else the app-wide mode, read now
+    const own = typeof s.rec.bypass === 'boolean' ? s.rec.bypass : undefined
     let mode: 'yolo' | 'manual' = 'manual'
-    try {
-      mode = await d.permissionMode()
-    } catch (e) {
-      log(`acp session ${s.id}: the permission mode could not be read (${messageOf(e)}); answered as manual`)
+    if (own !== undefined) mode = own ? 'yolo' : 'manual'
+    else {
+      try {
+        mode = await d.permissionMode()
+      } catch (e) {
+        log(`acp session ${s.id}: the permission mode could not be read (${messageOf(e)}); answered as manual`)
+      }
     }
     if (!current()) return { outcome: 'cancelled' }
     const l = s.rec.lifecycle
     if (l === 'canceling' || l === 'closing' || s.stopAsked || s.ending !== null || NO_PROCESS.has(l)) return gate.refuse(s.id, ask, 'cancel')
-    if ((l === 'running' || l === 'awaitingApproval') && s.turn !== null) return gate.ask(s.id, ask, { mode, unattended: s.rec.unattended ?? 'hold' })
+    if ((l === 'running' || l === 'awaitingApproval') && s.turn !== null)
+      return gate.ask(s.id, ask, { mode, unattended: s.rec.unattended ?? 'hold', ...(own === true ? { onceOnly: true } : {}) })
     // Starting, recovering, ready, or a turn's end being written: no turn asked for it, and none holds a card
     return gate.refuse(s.id, ask, 'no-turn')
   }
@@ -1015,6 +1023,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       ...(o.createdBy !== undefined ? { createdBy: o.createdBy } : {}),
       ...(o.slack === true ? { slack: true } : {}),
       ...(o.slackThread !== undefined ? { slackThread: o.slackThread } : {}),
+      ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}),
       ...(o.restartOf !== undefined ? { restartOf: o.restartOf } : {}),
       createdAt: at,
       updatedAt: at
@@ -1261,7 +1270,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           ...(old.startedBy !== undefined ? { startedBy: old.startedBy } : {}),
           ...(old.createdBy !== undefined ? { createdBy: old.createdBy } : {}),
           ...(old.slack === true ? { slack: true } : {}),
-          ...(old.slackThread !== undefined ? { slackThread: old.slackThread } : {})
+          ...(old.slackThread !== undefined ? { slackThread: old.slackThread } : {}),
+          ...(typeof old.bypass === 'boolean' ? { bypassPermissions: old.bypass } : {})
         },
         p,
         { from: s.id, turns: turns.length }

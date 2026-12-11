@@ -112,6 +112,30 @@ describe('createAcpPermissionGate', () => {
     expect(r.payloads('permission.resolved')).toEqual([])
   })
 
+  // Release step 5, Task 7a (controller ruling): a session's own tick answers allow_once alone. An allow_always could make
+  // the agent write a lasting rule into its own config, so a request offering only that opens a card for the person
+  it("a session's own bypass answers allow_once at once and opens a card when only allow_always is offered", async () => {
+    const r = rig()
+    const once = { ...yolo, onceOnly: true } as const
+    expect(await r.gate.ask('s1', askOf([REJECT_ONCE, ALLOW_ALWAYS, ALLOW_ONCE]), once)).toEqual({ outcome: 'selected', optionId: 'allow-1' })
+    expect(r.gate.open('s1')).toEqual([])
+    expect(r.payloads('permission.resolved')).toEqual([expect.objectContaining({ outcome: 'selected', optionId: 'allow-1', by: 'policy' })])
+    expect(r.signals).toEqual([])
+
+    const p = track(r.gate.ask('s1', askOf([ALLOW_ALWAYS, REJECT_ONCE], { requestKey: '8' }), once))
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(p.out()).toBeUndefined()
+    const [card] = r.gate.open('s1')
+    expect(card).toMatchObject({ kind: 'approval', decisions: ['acceptForSession', 'decline'] })
+    expect(r.signals).toEqual([['s1', true]])
+    expect(r.payloads('permission.resolved')).toHaveLength(1)
+    // The person decides it
+    expect(r.gate.answer('s1', card.id, { kind: 'approval', decision: 'acceptForSession' }, 'person')).toEqual({ answered: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(p.out()).toEqual({ outcome: 'selected', optionId: 'always-1' })
+    expect(r.payloads('permission.resolved')[1]).toMatchObject({ optionId: 'always-1', by: 'person' })
+  })
+
   it('manual opens a card, a person allows once, the agent gets allow_once', async () => {
     // UA-13; every agent-supplied text on the card is redacted
     const r = rig()

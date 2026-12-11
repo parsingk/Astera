@@ -114,6 +114,14 @@ describe('createAgentSessionArgs', () => {
     expect(createAgentSessionArgs(base)).not.toHaveProperty('slack')
   })
 
+  // Release step 5, Task 7a: the form's "권한 확인 없이 실행" is sent either way, since unticked asks under the app-wide bypass
+  it('carries bypassPermissions as the form gives it, true or false', () => {
+    const base = { agentId: 'ext_0000abcd', cwd: 'D:/p', title: '', prompt: '' }
+    expect(createAgentSessionArgs({ ...base, bypassPermissions: true })).toEqual({ agent: 'ext_0000abcd', cwd: 'D:/p', bypassPermissions: true })
+    expect(createAgentSessionArgs({ ...base, bypassPermissions: false })).toEqual({ agent: 'ext_0000abcd', cwd: 'D:/p', bypassPermissions: false })
+    expect(createAgentSessionArgs(base)).not.toHaveProperty('bypassPermissions')
+  })
+
   // No account, profile or roll: an agent session runs on no account of Astera's, and the Host refuses each beside --agent
   it('carries nothing a start with --agent refuses', () => {
     const args = createAgentSessionArgs({ agentId: 'ext_0000abcd', cwd: 'D:/p', title: 't', prompt: 'p' })

@@ -13,7 +13,7 @@ import { AGENT_TERMINAL_ID } from '../core/agentTerminals/ids'
 import { guidePathsOf } from '../core/agentTerminals/guide'
 import { AGY_CAPTURE_SCRIPT } from '../core/agentTerminals/launch'
 import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
-import { readAgentTerminalRegistry } from '../core/agentTerminals/registry'
+import { readAgentTerminalRegistry, updateAgentTerminalRegistry } from '../core/agentTerminals/registry'
 import { agentUsageFile, readAgentUsage } from '../core/agentTerminals/usageFile'
 import { captureCommand } from '../core/sessions/statusline'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
@@ -499,6 +499,111 @@ describe('agent terminals: slack', () => {
     expect(after.m.list().find((r) => r.id === plain.id)).not.toHaveProperty('slack')
     after.m.setSlackThread(row.id, null)
     expect(after.m.list().find((r) => r.id === row.id)).toMatchObject({ slack: true, slackThread: null })
+  })
+})
+
+// Release step 5, Task 7a: the start form's "권한 확인 없이 실행" is the session's own choice, kept in its record. Given, it
+// decides the launch at the start and at every resume, whatever the app-wide mode says then; not given (a Host or CLI
+// start, a Run's coordinator), the app-wide mode is read at each start and resume as before
+describe("agent terminals: the session's own permission choice", () => {
+  const unreadable = async (): Promise<boolean> => {
+    throw new Error('app-settings.json is damaged; open Astera to repair it')
+  }
+  const agySettings = (profileDir: string, id: string): Record<string, unknown> =>
+    JSON.parse(fs.readFileSync(path.join(terminalsDir(profileDir), id, 'agy-settings.json'), 'utf8')) as Record<string, unknown>
+
+  it('an unticked box asks under the app-wide bypass, and the record holds the choice', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { bypass: async () => true })
+    const agy = await m.create({ agentId: AGY.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+    expect(agySettings(profileDir, agy.id).agentMode).toBe('')
+    expect(ptys.opened[0].args).not.toContain('--dangerously-skip-permissions')
+    expect(ptys.opened[1].args).not.toContain('--auto')
+    expect(ptys.opened[1].opts.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => [r.id, r.bypass, r.ask])).toEqual([
+      [agy.id, false, true],
+      [oc.id, false, true]
+    ])
+  })
+
+  it("a ticked box skips the checks with the agent's own flag under the app-wide manual mode", async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, asked } = managerOf(profileDir, [AGY, OPENCODE], { bypass: async () => false })
+    const agy = await m.create({ agentId: AGY.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+    const settingsPath = path.join(terminalsDir(profileDir), agy.id, 'agy-settings.json')
+    expect(asked[0]).toEqual({ command: 'agy', args: ['--settings', settingsPath, '--dangerously-skip-permissions'] })
+    expect(ptys.opened[0].args).toEqual(['--settings', settingsPath, '--dangerously-skip-permissions'])
+    expect(agySettings(profileDir, agy.id)).not.toHaveProperty('agentMode')
+    expect(ptys.opened[1].args).toEqual(['--auto'])
+    expect(ptys.opened[1].opts.env).not.toHaveProperty('OPENCODE_PERMISSION')
+    expect(ptys.opened[1].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => [r.id, r.bypass, r.ask])).toEqual([
+      [agy.id, true, false],
+      [oc.id, true, false]
+    ])
+  })
+
+  it('a choice given starts even when the settings file cannot be read: it does not need the file', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY], { bypass: unreadable })
+    const ticked = await m.create({ agentId: AGY.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+    const unticked = await m.create({ agentId: AGY.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+    expect(ptys.opened[0].args).toContain('--dangerously-skip-permissions')
+    expect(agySettings(profileDir, unticked.id).agentMode).toBe('')
+    expect([ticked.alive, unticked.alive]).toEqual([true, true])
+    // None given: refused, as before
+    expect((await errorOf(m.create({ agentId: AGY.id, cwd }, { callerBoxed: false }))).message).toContain('damaged')
+    expect(ptys.opened).toHaveLength(2)
+  })
+
+  it('a resume keeps the choice after the app-wide mode flipped, and after a Host restart', async () => {
+    const { profileDir, cwd } = folders()
+    let bypass = false
+    const { m, ptys } = managerOf(profileDir, [AGY], { bypass: async () => bypass })
+    const ticked = await m.create({ agentId: AGY.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, ticked, 'antigravity', 'conv-t')
+    bypass = true
+    const unticked = await m.create({ agentId: AGY.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, unticked, 'antigravity', 'conv-u')
+    // The app-wide mode flips both ways; each session keeps its own
+    bypass = false
+    await m.resume(ticked.id, { callerBoxed: false })
+    expect(ptys.opened[2].args).toContain('--dangerously-skip-permissions')
+    expect(agySettings(profileDir, ticked.id)).not.toHaveProperty('agentMode')
+    bypass = true
+    await m.resume(unticked.id, { callerBoxed: false })
+    expect(ptys.opened[3].args).not.toContain('--dangerously-skip-permissions')
+    expect(agySettings(profileDir, unticked.id).agentMode).toBe('')
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => [r.id, r.bypass, r.ask])).toEqual([
+      [ticked.id, true, false],
+      [unticked.id, false, true]
+    ])
+    ptys.exit(ptys.opened[2].id)
+    ptys.exit(ptys.opened[3].id)
+
+    // A Host restart reads the choice back from the record, with a settings file it cannot read
+    const after = managerOf(profileDir, [AGY], { bypass: unreadable })
+    await after.m.boot()
+    await after.m.resume(ticked.id, { callerBoxed: false })
+    await after.m.resume(unticked.id, { callerBoxed: false })
+    expect(after.ptys.opened[0].args).toContain('--dangerously-skip-permissions')
+    expect(after.ptys.opened[1].args).not.toContain('--dangerously-skip-permissions')
+    expect(agySettings(profileDir, unticked.id).agentMode).toBe('')
+  })
+
+  it('a record whose choice is not a boolean is read as one with none: the app-wide mode decides', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, row, 'antigravity', 'conv-1')
+    await updateAgentTerminalRegistry(profileDir, (records) => records.map((r) => ({ ...r, bypass: 'yes' as unknown as boolean })))
+    const after = managerOf(profileDir, [AGY], { bypass: async () => false })
+    await after.m.boot()
+    await after.m.resume(row.id, { callerBoxed: false })
+    expect(after.ptys.opened[0].args).not.toContain('--dangerously-skip-permissions')
+    expect(agySettings(profileDir, row.id).agentMode).toBe('')
   })
 })
 

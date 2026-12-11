@@ -108,6 +108,45 @@ describe('sessions create --agent --kind terminal', () => {
     expect(terminals.create).toHaveBeenLastCalledWith(expect.objectContaining({ agentId: AGY }), { callerBoxed: true })
   })
 
+  // Release step 5, Task 7a: the start form's "권한 확인 없이 실행" reaches the manager as the session's own choice
+  it('bypassPermissions reaches the terminal create as given, and only true or false is taken', async () => {
+    const terminals = stubTerminals()
+    const deps = makeDeps(terminals)
+    for (const v of [true, false]) {
+      expect((await handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', bypassPermissions: v })).status).toBe(200)
+      expect(terminals.create).toHaveBeenLastCalledWith({ agentId: AGY, cwd: 'D:/p', bypassPermissions: v }, { callerBoxed: false })
+    }
+    for (const v of ['true', 1, null]) {
+      const r = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', bypassPermissions: v })
+      expect(r.status).toBe(400)
+      expect(error(r)).toContain('bypassPermissions')
+    }
+    expect(terminals.create).toHaveBeenCalledTimes(2)
+  })
+
+  it("an agent asks a session without permission checks only while the app-wide mode skips them, as for a profile", async () => {
+    const terminals = stubTerminals()
+    const ask = (deps: OrchServerDeps, bypassPermissions: boolean) => handleCommand(deps, agent, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', bypassPermissions })
+    // Manual, or no way to read the mode: refused, nothing started
+    for (const extra of [{ appWideYolo: async () => false }, {}]) {
+      const r = await ask(makeDeps(terminals, extra), true)
+      expect(r.status).toBe(403)
+      expect(r.body).toMatchObject({ reason: 'agent-session-bypass-refused' })
+      expect(error(r)).toContain('Run agents without permission checks')
+    }
+    const unread = await ask(makeDeps(terminals, { appWideYolo: async () => Promise.reject(new Error('app-settings.json is damaged')) }), true)
+    expect(unread.status).toBe(409)
+    expect(error(unread)).toContain('damaged')
+    expect(terminals.create).not.toHaveBeenCalled()
+    // Asking checks, or the app-wide mode already skips them: started
+    expect((await ask(makeDeps(terminals, { appWideYolo: async () => false }), false)).status).toBe(200)
+    expect(terminals.create).toHaveBeenLastCalledWith(expect.objectContaining({ bypassPermissions: false, startedBy: 'agent' }), { callerBoxed: false })
+    expect((await ask(makeDeps(terminals, { appWideYolo: async () => true }), true)).status).toBe(200)
+    expect(terminals.create).toHaveBeenLastCalledWith(expect.objectContaining({ bypassPermissions: true, startedBy: 'agent' }), { callerBoxed: false })
+    // A person is not asked
+    expect((await handleCommand(makeDeps(terminals, { appWideYolo: async () => false }), shell, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', bypassPermissions: true })).status).toBe(200)
+  })
+
   it('--agent without --kind, or with --kind chat, stays the ACP conversation', async () => {
     const terminals = stubTerminals()
     const deps = makeDeps(terminals)

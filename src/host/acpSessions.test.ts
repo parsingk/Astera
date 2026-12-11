@@ -636,6 +636,21 @@ describe('createAcpSessionManager', () => {
     expect(after.m.record(plain.id)).not.toHaveProperty('slack')
   })
 
+  it("a created session keeps its own permission choice across a Host restart; one started without it has none", async () => {
+    const { reg } = registered({ turns: [] })
+    const first = managerOf([reg])
+    const ticked = await first.m.create({ agentId: AGENT_ID, cwd, bypassPermissions: true }, { callerBoxed: false })
+    const unticked = await first.m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
+    const plain = await first.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await first.m.dispose()
+    const after = managerOf([reg])
+    await after.m.start()
+    expect(after.m.record(ticked.id)).toMatchObject({ bypass: true })
+    expect(after.m.record(unticked.id)).toMatchObject({ bypass: false })
+    expect(after.m.record(plain.id)).not.toHaveProperty('bypass')
+    expect((await onDisk(ticked.id))?.bypass).toBe(true)
+  })
+
   it('a journal marked incomplete stays marked after a Host restart', async () => {
     // Review Focus 4: the turn goes on, the failure is logged once, the record says so
     const { reg } = registered({ turns: [[{ update: text('still here') }, { stop: 'end_turn' }]] })
@@ -1252,6 +1267,72 @@ describe('permissions through the approval cards', () => {
     expect(ofKind(id, 'permission.resolved')[0]).toMatchObject({ outcome: 'selected', optionId: 'reject-1', by: 'policy' })
     expect(m.record(id)!.lifecycle).toBe('ready')
   })
+
+  // Release step 5, Task 7a: the start form's "권한 확인 없이 실행" is the session's own choice. Given, it decides every
+  // request within a turn, whatever the app-wide mode says (and without reading it); a tick answers allow_once alone
+  describe("the session's own permission choice", () => {
+    it('a tick allows at once under the app-wide manual mode, with no card, and needs no settings file', async () => {
+      for (const over of [manual, { permissionMode: async (): Promise<'yolo' | 'manual'> => Promise.reject(new Error('app-settings.json is damaged')) }]) {
+        const { reg, rec } = registered({ turns: [[{ permission: PERM, id: 'perm-t' }, { stop: 'end_turn' }]] })
+        const { m } = managerOf([reg], over)
+        const { id } = await m.create({ agentId: AGENT_ID, cwd, bypassPermissions: true }, { callerBoxed: false })
+        expect(m.record(id)).toMatchObject({ bypass: true })
+        await m.send(id, 'edit a.txt')
+        await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+        expect(answersTo(rec(), 'perm-t')).toEqual([{ outcome: 'selected', optionId: 'allow-1' }])
+        expect(m.gate.open(id)).toEqual([])
+        expect(states(id)).not.toContain('running>awaitingApproval')
+        expect(ofKind(id, 'permission.resolved')).toEqual([expect.objectContaining({ outcome: 'selected', optionId: 'allow-1', by: 'policy' })])
+      }
+    })
+
+    it('an untick opens a card under the app-wide yolo mode', async () => {
+      const { reg, rec } = registered({ turns: [[{ permission: PERM, id: 'perm-u' }, { stop: 'end_turn' }]] })
+      const { m } = managerOf([reg])
+      const { id } = await m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
+      expect(m.record(id)).toMatchObject({ bypass: false })
+      await m.send(id, 'edit a.txt')
+      await until(() => m.record(id)!.lifecycle === 'awaitingApproval')
+      const [card] = m.gate.open(id)
+      expect(card).toMatchObject({ kind: 'approval', decisions: ['accept', 'acceptForSession', 'decline'] })
+      expect(answersTo(rec(), 'perm-u')).toEqual([])
+      expect(m.gate.answer(id, card.id, { kind: 'approval', decision: 'decline' }, 'person')).toEqual({ answered: true })
+      await until(() => answersTo(rec(), 'perm-u').length === 1)
+      expect(answersTo(rec(), 'perm-u')).toEqual([{ outcome: 'selected', optionId: 'reject-1' }])
+    })
+
+    it('a tick never answers allow_always: with only that offered a card opens for the person', async () => {
+      const ALWAYS_ONLY = { ...PERM, options: OPTIONS.filter((o) => o.kind !== 'allow_once') }
+      const { reg, rec } = registered({ turns: [[{ permission: ALWAYS_ONLY, id: 'perm-a' }, { stop: 'end_turn' }]] })
+      const { m } = managerOf([reg], manual)
+      const { id } = await m.create({ agentId: AGENT_ID, cwd, bypassPermissions: true }, { callerBoxed: false })
+      await m.send(id, 'edit a.txt')
+      await until(() => m.record(id)!.lifecycle === 'awaitingApproval')
+      expect(m.gate.open(id)[0]).toMatchObject({ decisions: ['acceptForSession', 'decline'] })
+      expect(answersTo(rec(), 'perm-a')).toEqual([])
+    })
+
+    it('a request outside a turn is still refused under a tick', async () => {
+      const heard: Array<{ id?: number | string; result?: unknown }> = []
+      const a = scriptedAgent({
+        on: (msg, say) => {
+          if (msg.method === undefined && msg.id !== undefined) heard.push(msg as { id: number; result: unknown })
+          if (msg.method !== 'session/prompt') return undefined
+          say({ id: msg.id, result: { stopReason: 'end_turn' } })
+          setTimeout(() => say({ id: 904, method: 'session/request_permission', params: { sessionId: 's1', ...PERM } }), 300)
+          return true
+        }
+      })
+      const { m } = managerOf([a.reg], { ...manual, spawn: a.factory })
+      const { id } = await m.create({ agentId: AGENT_ID, cwd, bypassPermissions: true }, { callerBoxed: false })
+      await m.send(id, 'go')
+      await until(() => heard.some((h) => h.id === 904))
+      expect(heard.find((h) => h.id === 904)!.result).toEqual({ outcome: { outcome: 'selected', optionId: 'reject-1' } })
+      expect(m.gate.open(id)).toEqual([])
+      await until(() => ofKind(id, 'permission.resolved').length === 1)
+      expect(ofKind(id, 'permission.resolved')[0]).toMatchObject({ outcome: 'selected', optionId: 'reject-1', by: 'policy' })
+    })
+  })
 })
 
 // S5 Task 10: native resume (session/resume, else session/load) only with the binding the session was started with, and
@@ -1442,6 +1523,22 @@ describe('resume and checkpoint restart', () => {
     const row = await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
     expect(m.record(row.id)).toMatchObject({ restartOf: old.id, slack: true, slackThread: { channel: 'C1', ts: '1700000000.000100' } })
     expect(row).toMatchObject({ slack: true, slackThread: { channel: 'C1', ts: '1700000000.000100' } })
+    // Started with no permission choice of its own, it is restarted with none
+    expect(m.record(row.id)).not.toHaveProperty('bypass')
+  })
+
+  it("a restart keeps the replaced session's own permission choice, and the new session's requests follow it", async () => {
+    const { f, reg, rec } = registered({ turns: [[{ update: text('half way') }, { sleepMs: 100 }, { exit: 3 }]] })
+    const { m } = managerOf([reg], { permissionMode: async () => 'manual' })
+    const old = await m.create({ agentId: AGENT_ID, cwd, title: 'T', bypassPermissions: true }, { callerBoxed: false })
+    await m.send(old.id, 'go')
+    await until(() => m.record(old.id)!.lifecycle === 'disconnected')
+    rewrite(f, { turns: [[{ permission: PERM, id: 'perm-r' }, { update: text('picking up') }, { stop: 'end_turn' }]] })
+    const row = await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
+    expect(m.record(row.id)).toMatchObject({ restartOf: old.id, bypass: true })
+    await until(() => answersTo(rec(), 'perm-r').length === 1)
+    expect(answersTo(rec(), 'perm-r')).toEqual([{ outcome: 'selected', optionId: 'allow-1' }])
+    expect(m.gate.open(row.id)).toEqual([])
   })
 
   it('--checkpoint starts a new session restartOf the old one with the briefing as its first prompt', async () => {

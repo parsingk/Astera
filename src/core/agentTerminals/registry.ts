@@ -11,9 +11,9 @@ import type { TerminalLaunch } from './launch'
 import type { NotedThread } from '../slack/threadNote'
 
 /** One agent terminal session. `agentId`, `name`, `preset` and `command` are its registration's as it was started.
- *  `ask`: it asks before acting (Astera's permission mode was not bypass). `status`: where its status comes from, as the
- *  launch found it (`none` with `statusReason` when it could not be wired). `conversationId`: the agent's own conversation,
- *  once it reports one. */
+ *  `ask`: it asks before acting, as it was last started (by its own choice, else Astera's permission mode). `status`:
+ *  where its status comes from, as the launch found it (`none` with `statusReason` when it could not be wired).
+ *  `conversationId`: the agent's own conversation, once it reports one. */
 export interface AgentTerminalRecord {
   id: string
   agentId: string
@@ -29,6 +29,10 @@ export interface AgentTerminalRecord {
   /** The session posts its progress to Slack (release step 5), and the thread it owns there, once it has one. */
   slack?: boolean
   slackThread?: NotedThread | null
+  /** The session's own choice of running without permission checks (release step 5, Task 7a: the start form's box),
+   *  which every resume takes again. Absent for a session started without one (by the Host, the CLI, a Run): each of its
+   *  starts reads Astera's permission mode. */
+  bypass?: boolean
   ask: boolean
   status: TerminalLaunch['status']
   statusReason?: string

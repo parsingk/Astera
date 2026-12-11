@@ -158,6 +158,11 @@ type Options = {
    *  ASTERA_AGENT_STATUS_OUT from its process environment. */
   opencodeConfigDir: string
   ask: boolean
+  /** The session's own "run without permission checks" (release step 5, Task 7a: the start form's box, ticked): the
+   *  agent's own flag that approves without asking, agy `--dangerously-skip-permissions` (with no `agentMode` in its
+   *  settings), OpenCode `--auto`. Each is one argument of this run, written nowhere, so a resume passes it again. `ask`
+   *  wins over it. Absent under the app-wide bypass alone, and the agent runs in its own mode (ADR-UA-16, ADR-UA-17). */
+  skipPermissions?: boolean
   /** The OpenCode version the Host read for its gate; null when it could not. From 2.0 the session opens on a private
    *  server and reports its state in OSC 7501 itself. */
   opencodeVersion: string | null
@@ -180,6 +185,7 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
   if (preset === null || !TERMINAL_PRESETS.has(preset)) return { error: 'This agent has no terminal session.' }
   const statusOut = path.join(o.sessionDir, 'status.json')
   const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  const skip = o.skipPermissions === true && !o.ask
   if (preset === 'antigravity') {
     const settingsPath = path.join(o.sessionDir, 'agy-settings.json')
     const statusLine = agyStatusLineOf(o.platform, o.nodePath, o.captureScriptPath)
@@ -191,6 +197,7 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
       args: [
         '--settings',
         settingsPath,
+        ...(skip ? ['--dangerously-skip-permissions'] : []),
         ...(o.guideDir !== undefined ? ['--add-dir', o.guideDir] : []),
         ...(o.resume !== undefined ? ['--conversation', o.resume] : []),
         ...(prompt !== undefined ? ['-i', prompt] : [])
@@ -207,6 +214,8 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
   // environment and token. --session creates the conversation under the id Astera chose
   const args = [
     ...(v2 ? ['--standalone', '--session', conversationId] : o.resume !== undefined ? ['--session', o.resume] : []),
+    // Both majors take it, and approve in the TUI what no rule of the person's denies
+    ...(skip ? ['--auto'] : []),
     ...(prompt !== undefined ? ['--prompt', prompt] : [])
   ]
   const env: Record<string, string> = { ASTERA_AGENT_STATUS_OUT: statusOut }

@@ -41,6 +41,10 @@ export interface AcpSessionRecord {
   /** The session posts its progress to Slack (release step 5), and the thread it owns there, once it has one. */
   slack?: boolean
   slackThread?: NotedThread | null
+  /** The session's own choice of running without permission checks (release step 5, Task 7a: the start form's box): its
+   *  requests within a turn are answered allow_once at once (true) or put to a card (false). Absent, Astera's permission
+   *  mode is read at each request. */
+  bypass?: boolean
   restartOf?: string
   uncertain?: true
   journalIncomplete?: true

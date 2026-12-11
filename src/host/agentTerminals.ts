@@ -9,8 +9,11 @@
 //   registration, its preset, the folder, the permission setting), the version gate, the command as the reviewers resolve
 //   it (and off Windows its program looked up on PATH, as Windows' pty open does), then the files, the pty and the record.
 //   A refusal writes nothing; a pty that cannot be opened leaves no record.
-// - **Asking** follows Astera's permission mode, the value a Claude terminal's bypass is read from: anything but bypass,
-//   and the session asks before acting.
+// - **Asking** follows the session's own choice when its start gave one (release step 5, Task 7a: the start form's "권한 확인
+//   없이 실행"), kept in its record for every resume: ticked, the agent's own flag that approves without asking; unticked,
+//   it asks. A session started without one (by the Host, the CLI, a Run) follows Astera's permission mode, the value a
+//   Claude terminal's bypass is read from, at each start: anything but bypass, and the session asks before acting; bypass,
+//   and the agent runs in its own mode.
 // - **The environment**: the agent's own (agentChildEnv: without Astera's keys, the parent session's identity and the
 //   Host's switches), then what a Claude terminal gets from Astera (the CLI with its shuttle on PATH, the profile, the
 //   skills, the session id), a workload token with no shared server granted, and the launch's own variables.
@@ -26,9 +29,10 @@
 // - **A stop** (Task 6) kills the pty: a TUI has no stop protocol. Its end comes through the pty's exit as any end does,
 //   and the record and the folder stay, since a resume needs them.
 // - **A resume** starts the agent again in the same session (id, folder, cwd, title, record) on the conversation it last
-//   reported, through a start's refusals and steps: asking, the version gate and the session's files are read and
-//   written again. The last run's `status.json` is removed and the status reading starts over (S5b ruling R8), so the
-//   first state read is the new run's, and is silent as a start's first state is.
+//   reported, through a start's refusals and steps: asking (the session's own choice again, else the permission mode),
+//   the version gate and the session's files are read and written again. The last run's `status.json` is removed and
+//   the status reading starts over (S5b ruling R8), so the first state read is the new run's, and is silent as a start's
+//   first state is.
 // - **A Host restart** (`boot`): ptys die with the Host, so every record an earlier Host left is listed as ended, and is
 //   resumed like any ended session.
 import { randomUUID } from 'node:crypto'
@@ -69,8 +73,8 @@ export interface AgentTerminalDeps {
   ptys: Pick<PtyRegistry, 'open' | 'onExit' | 'onData' | 'note' | 'kill'>
   /** This profile's registrations, read at each start. */
   agents(): Promise<ExternalReviewer[]>
-  /** Whether Astera's permission mode is bypass, read at each start. Rejects on a settings file it cannot read, which
-   *  may have said ask: the start is refused. */
+  /** Whether Astera's permission mode is bypass, read at each start of a session that made no choice of its own. Rejects
+   *  on a settings file it cannot read, which may have said ask: the start is refused. */
   bypass(): Promise<boolean>
   policyMode(): Promise<AuditMode>
   /** The environment an agent started in `cwd` gets before agentChildEnv takes Astera's own keys out. */
@@ -532,16 +536,19 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
    *  permission setting, the version gate, the launch and its command. Then the environment. `resume` is the
    *  conversation the agent is started on. `initialPrompt` is a create's first prompt (release step 2: an agent
    *  coordinator's launch prompt); a resume never passes one. `coordinator`: a Run's coordinator, refused where it could
-   *  not coordinate. */
+   *  not coordinate. `bypass`: the session's own choice (release step 5, Task 7a), which needs no settings file; absent,
+   *  Astera's permission mode is read. */
   async function prepare(
     reg: ExternalReviewer,
     id: string,
     cwd: string,
-    o: { resume?: string; initialPrompt?: string; coordinator?: true } = {}
+    o: { resume?: string; initialPrompt?: string; coordinator?: true; bypass?: boolean } = {}
   ): Promise<Prepared> {
     const { resume, initialPrompt } = o
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
-    const ask = !(await d.bypass())
+    const ask = o.bypass !== undefined ? !o.bypass : !(await d.bypass())
+    // Only the session's own tick is the agent's flag; the app-wide bypass alone leaves the agent in its own mode
+    const skip = o.bypass === true
     const base = d.env(cwd)
     // Every start, so an agent downgraded since it was added is caught before it runs
     let version = await checkVersion(reg, base)
@@ -561,12 +568,12 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     if (unreadable && o.coordinator === true)
       throw coded(`${reg.name}'s version could not be read, so it cannot coordinate a Run: it would start without Astera's commands`, 'UNSUPPORTED_VERSION', reg.name)
     if (isOpencode) {
-      if (unreadable) log(`agent terminal ${id}: opencode version unreadable: ${reg.command}; started without Astera's commands, ${ask ? 'asking through both permission variables' : 'permission mode bypass'}`)
+      if (unreadable) log(`agent terminal ${id}: opencode version unreadable: ${reg.command}; started without Astera's commands, ${ask ? 'asking through both permission variables' : skip ? 'approving without asking (--auto)' : 'permission mode bypass'}`)
       else log(`agent terminal ${id}: opencode ${version?.version ?? ''} → ${(opencodeMajor(version?.version ?? null) ?? 0) >= 2 ? '2.x' : '1.x'} launch`)
     }
     const guide = unreadable ? undefined : await readGuide()
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}) })
+    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, ...(skip ? { skipPermissions: true } : {}), opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}) })
     if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
     const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
     if (!resolved.ok) {
@@ -620,7 +627,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     while (sessions.has(id)) id = newAgentTerminalId()
     const p = await prepare(reg, id, o.cwd, {
       ...(o.initialPrompt !== undefined ? { initialPrompt: o.initialPrompt } : {}),
-      ...(o.coordinator === true ? { coordinator: true as const } : {})
+      ...(o.coordinator === true ? { coordinator: true as const } : {}),
+      ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {})
     })
 
     const rec: AgentTerminalRecord = {
@@ -635,6 +643,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       ...(o.createdBy !== undefined ? { createdBy: o.createdBy } : {}),
       ...(o.startedBy !== undefined ? { startedBy: o.startedBy } : {}),
       ...(o.slack === true ? { slack: true } : {}),
+      ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}),
       ask: p.ask,
       status: p.launch.status,
       ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {}),
@@ -722,7 +731,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       throw coded(`session ${id} holds a conversation of ${s.rec.name}, and ${reg.id} is now registered as ${reg.name}, which cannot open it: start a new session`, 'UNSUPPORTED_AGENT')
     // The last one reported: the end's last read may have brought a newer one meanwhile
     const conversation = s.rec.conversationId ?? checked
-    const p = await prepare(reg, id, s.rec.cwd, { resume: conversation })
+    // Its own choice, as it was started; a record without one (or with one an edit spoiled) reads the permission mode
+    const own = typeof s.rec.bypass === 'boolean' ? s.rec.bypass : undefined
+    const p = await prepare(reg, id, s.rec.cwd, { resume: conversation, ...(own !== undefined ? { bypass: own } : {}) })
 
     // The last run's status goes, and its reading with it (S5b ruling R8): the first read is the new run's, and a read
     // the last run began is not taken

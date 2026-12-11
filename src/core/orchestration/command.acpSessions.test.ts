@@ -126,6 +126,27 @@ describe('sessions create --agent', () => {
     expect(acp.create).toHaveBeenCalledTimes(2)
   })
 
+  // Release step 5, Task 7a: the start form's "권한 확인 없이 실행" reaches the chat session create as its own choice
+  it('bypassPermissions reaches the chat session create as given; only true or false is taken; an agent is held to the app-wide mode', async () => {
+    const acp = stubAcp()
+    const deps = makeDeps(acp)
+    for (const v of [true, false]) {
+      expect((await handleCommand(deps, shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p', bypassPermissions: v })).status).toBe(200)
+      expect(acp.create).toHaveBeenLastCalledWith({ agentId: 'ext_0000abcd', cwd: 'D:/p', bypassPermissions: v }, { callerBoxed: false })
+    }
+    const odd = await handleCommand(deps, shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p', bypassPermissions: 'yes' })
+    expect(odd.status).toBe(400)
+    expect(error(odd)).toContain('bypassPermissions')
+    expect(acp.create).toHaveBeenCalledTimes(2)
+    // An agent under the manual mode is refused a session without checks, and nothing is started
+    const refused = await handleCommand(makeDeps(acp, { appWideYolo: async () => false }), agent, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p', bypassPermissions: true })
+    expect(refused.status).toBe(403)
+    expect(refused.body).toMatchObject({ reason: 'agent-session-bypass-refused' })
+    expect(acp.create).toHaveBeenCalledTimes(2)
+    expect((await handleCommand(makeDeps(acp, { appWideYolo: async () => true }), agent, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p', bypassPermissions: true })).status).toBe(200)
+    expect(acp.create).toHaveBeenLastCalledWith(expect.objectContaining({ bypassPermissions: true, startedBy: 'agent' }), { callerBoxed: false })
+  })
+
   // `--kind terminal` beside it is an agent's own terminal now (S5b Task 7, command.agentTerminals.test.ts)
   it('sessions create --agent with --account, --agent-profile or --roll-accounts is refused naming the flag', async () => {
     const acp = stubAcp()

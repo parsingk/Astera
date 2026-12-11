@@ -74,11 +74,14 @@ describe('New Session › Terminal › an agent', () => {
   })
 
   it('is wired: the dialog starts through the Host and hands the tab to App, which places it as a session tab', () => {
-    expect(dialog).toContain("startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, ...(slackReady && slack ? { slack: true } : {}) })")
+    expect(dialog).toContain("startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}) })")
     expect(dialog).toContain("if ('tab' in r) return onOpen(r.tab)")
     expect(dialog).toContain('sessionPickGroups(')
     // S5c: the agent is an item of the one account list, and S5b's agent list, its hints and the Agent kind are gone
     for (const gone of ['terminalAgentAskHint', 'session.new.terminalAgents.chosen', 'bypass={appWideYolo}', "t('session.kind.agent')", 'setAgentKind', 'TerminalAgentList', 'AgentSessionFields']) expect(dialog).not.toContain(gone)
+    // Release step 5 Task 7a, on purpose: the agent forms take the session's own "권한 확인 없이 실행" box, as the Claude form
+    // does, never the app-wide mode as a hint (S5b's bypass={appWideYolo}, gone above)
+    expect(dialog.match(/bypass=\{bypassPermissions\} onBypass=\{setBypassPermissions\}/g)).toHaveLength(2)
     // A picked agent takes the place of every field an account's session has (account, profile, roll, schedule)
     expect(dialog).toMatch(/\) : agentChosen && kind === 'terminal' && onAgentTerminal \? \(\s*<AgentTerminalStart/)
     // The ended and running ones listed to open again, in the Terminal kind once a terminal agent is registered

@@ -4,6 +4,8 @@
 //
 // - **yolo** (agentPermissionMode): a request that offers an allow option is answered with it at once (allow_once over
 //   allow_always), journaled `by: 'policy'`, and no card opens. One with no allow option opens a card, as in manual.
+//   A session's own bypass (release step 5, Task 7a: `onceOnly`) answers allow_once alone: an allow_always could have the
+//   agent write a lasting rule into its own config, so a request offering no allow_once opens a card for the person.
 // - **manual**: a card (a `ChatRequest` approval, its agent-supplied words redacted) until a person, the CLI, the
 //   unattended policy or a cancel closes it. `signal` tells the manager when a session's first card opens and its last
 //   closes, so its lifecycle reads awaitingApproval meanwhile.
@@ -69,8 +71,9 @@ export function optionFor(decision: ApprovalDecision, options: Options): string 
 }
 
 export interface AcpPermissionGate {
-  /** Answers the request by the policy or opens a card for it; settles once it is answered (never rejects). */
-  ask(sessionId: string, ask: AcpPermissionAsk, o: { mode: 'yolo' | 'manual'; unattended: UnattendedPermission }): Promise<AcpPermissionOutcome>
+  /** Answers the request by the policy or opens a card for it; settles once it is answered (never rejects). `onceOnly`:
+   *  yolo answers allow_once alone, as a session's own bypass does. */
+  ask(sessionId: string, ask: AcpPermissionAsk, o: { mode: 'yolo' | 'manual'; unattended: UnattendedPermission; onceOnly?: boolean }): Promise<AcpPermissionOutcome>
   /** A request the manager will not put to anyone (outside a turn: `no-turn`; during a cancel or a close: `cancel`),
    *  journaled and answered at once: reject_once when offered, else cancelled, for `no-turn`; cancelled for `cancel`. Never
    *  an allow, and never reject_always, which would refuse the agent for the rest of its session. */
@@ -271,7 +274,7 @@ export function createAcpPermissionGate(d: AcpPermissionGateDeps): AcpPermission
         return Promise.resolve(answeredAtOnce(sid, ask, CANCELLED, 'policy'))
       }
       if (o.mode === 'yolo') {
-        const allow = allowOnlyOf(ask.options)
+        const allow = o.onceOnly === true ? firstOf(ask.options, 'allow_once') : allowOnlyOf(ask.options)
         if (allow !== null) return Promise.resolve(answeredAtOnce(sid, ask, { outcome: 'selected', optionId: allow }, 'policy'))
       }
       const decisions = decisionsOf(ask.options)

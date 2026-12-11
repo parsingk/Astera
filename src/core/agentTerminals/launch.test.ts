@@ -268,6 +268,58 @@ describe('terminalLaunchOf', () => {
     })
   })
 
+  // Release step 5, Task 7a: the start form's "권한 확인 없이 실행", ticked for this session, is the agent's own flag that
+  // approves without asking. Unticked, today's ask levers. A bypass of the app-wide mode alone (no tick) stays the agent's
+  // own mode, as the tests above pin (ADR-UA-16, ADR-UA-17)
+  describe("the session's own skip of permission checks", () => {
+    const settings = path.join(dir, 'agy-settings.json')
+    const settingsOf = (l: TerminalLaunch): Record<string, unknown> => JSON.parse(l.files[0].content) as Record<string, unknown>
+
+    it('agy takes --dangerously-skip-permissions after its settings, and its settings name no agentMode', () => {
+      const l = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, skipPermissions: true }))
+      expect(l.args).toEqual(['--settings', settings, '--dangerously-skip-permissions'])
+      expect(settingsOf(l)).not.toHaveProperty('agentMode')
+      // On a resume, with the guide and a first prompt, the flag stays where it is
+      const resumed = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, skipPermissions: true, guideDir: 'G', resume: 'c-1' }))
+      expect(resumed.args).toEqual(['--settings', settings, '--dangerously-skip-permissions', '--add-dir', 'G', '--conversation', 'c-1'])
+      const prompted = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, skipPermissions: true, initialPrompt: 'P' }))
+      expect(prompted.args).toEqual(['--settings', settings, '--dangerously-skip-permissions', '-i', 'P'])
+    })
+
+    it('agy asking keeps agentMode "" and takes no flag, and asking wins over a skip given beside it', () => {
+      for (const o of [{ ask: true }, { ask: true, skipPermissions: true }, { ask: true, skipPermissions: false }]) {
+        const l = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, ...o }))
+        expect(l.args).toEqual(['--settings', settings])
+        expect(settingsOf(l).agentMode).toBe('')
+      }
+    })
+
+    it('OpenCode 1.x, 2.x and a version that cannot be read take --auto and no permission variable', () => {
+      const hostEnv = { OPENCODE_CONFIG_CONTENT: '{"model":"x/y"}' }
+      const v2 = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: '2.5.1', opencodeSessionId: 'ses_A', skipPermissions: true, hostEnv }))
+      expect(v2.args).toEqual(['--standalone', '--session', 'ses_A', '--auto'])
+      for (const opencodeVersion of ['1.19.6', null]) {
+        const v1 = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion, skipPermissions: true, hostEnv }))
+        expect(v1.args, String(opencodeVersion)).toEqual(['--auto'])
+        expect(ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion, skipPermissions: true, resume: 's-9', initialPrompt: 'P' })).args).toEqual(['--session', 's-9', '--auto'])
+        expect(ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion, skipPermissions: true, initialPrompt: 'P' })).args).toEqual(['--auto', '--prompt', 'P'])
+      }
+      for (const opencodeVersion of ['2.5.1', '1.19.6', null]) {
+        const l = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion, skipPermissions: true, hostEnv }))
+        expect(l.env, String(opencodeVersion)).not.toHaveProperty('OPENCODE_PERMISSION')
+        expect(l.env, String(opencodeVersion)).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+      }
+    })
+
+    it('OpenCode asking takes no --auto, and asking wins over a skip given beside it', () => {
+      for (const opencodeVersion of ['2.5.1', '1.19.6', null]) {
+        const l = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion, ask: true, skipPermissions: true }))
+        expect(l.args, String(opencodeVersion)).not.toContain('--auto')
+        expect(Boolean(l.env.OPENCODE_PERMISSION ?? l.env.OPENCODE_CONFIG_CONTENT), String(opencodeVersion)).toBe(true)
+      }
+    })
+  })
+
   it('a copilot or custom registration is refused', () => {
     expect(terminalLaunchOf(reviewer('copilot'), base)).toHaveProperty('error')
     expect(terminalLaunchOf({ id: 'ext_00000002', name: 'x', command: 'mine', args: [] }, base)).toHaveProperty('error')

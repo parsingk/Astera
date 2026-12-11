@@ -14,6 +14,7 @@ import { PtyRegistry, type RegistryPty } from './registry'
 import { ProcRegistry, type RegistryProc } from './procRegistry'
 import { registrySessions } from './sessions'
 import { createAgentTerminals } from './agentTerminals'
+import { readAgentTerminalRegistry } from '../core/agentTerminals/registry'
 import { sessionHeldIn, sessionSandboxedIn } from './sandboxedSession'
 import { emptyState } from '../core/orchestration/state'
 import type { HostSession } from '../core/orchestration/command'
@@ -89,8 +90,10 @@ function rig() {
   fs.mkdirSync(profileDir, { recursive: true })
   fs.mkdirSync(cwd, { recursive: true })
   fs.writeFileSync(path.join(profileDir, 'orchestration.json'), JSON.stringify(emptyState()), 'utf8')
+  const spawned: Array<{ file: string; args: string[] | string }> = []
   const ptys = new PtyRegistry({
-    spawn: () => {
+    spawn: (file, args) => {
+      spawned.push({ file, args })
       const p = fakePty()
       made.push(p)
       return p
@@ -137,7 +140,7 @@ function rig() {
   const cli = { role: 'cli', toOthers: () => {} } as unknown as OrchCaller
   /** A call from a person's own shell (no session), or from inside the session `sessionId`. */
   const call = (cmd: string, args: Record<string, unknown>, sessionId = '') => orch.call({ cmd, args, sessionId, from: cli })
-  return { profileDir, cwd, ptys, agentTerminals, call }
+  return { profileDir, cwd, ptys, agentTerminals, call, spawned }
 }
 
 const error = (r: { body: unknown }): string => (r.body as { error: string }).error
@@ -163,6 +166,25 @@ describe('sessions create --agent --kind terminal (S5b Task 7)', () => {
     expect(h.ptys.sessionPty(row.id)).toBe(row.ptyId)
     // A person's shell started it: no creator is recorded
     expect(h.agentTerminals.record(row.id)?.createdBy).toBeUndefined()
+  })
+
+  // Release step 5, Task 7a: the start form's "권한 확인 없이 실행" through the Host's own entry, to the agent's launch
+  it("bypassPermissions reaches the agent's launch and its record: agy's own flag when ticked, its asking settings when not", async () => {
+    const h = rig()
+    const ticked = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: true })).body as HostSession
+    const unticked = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: false })).body as HostSession
+    const oc = (await h.call('sessions-create', { agent: OPENCODE.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: true })).body as HostSession
+    expect(h.spawned.map((x) => x.file)).toEqual(['agy', 'agy', 'opencode'])
+    expect(h.spawned[0].args).toContain('--dangerously-skip-permissions')
+    expect(h.spawned[1].args).not.toContain('--dangerously-skip-permissions')
+    expect(h.spawned[2].args).toContain('--auto')
+    const settings = JSON.parse(fs.readFileSync(path.join(h.profileDir, 'agent-terminals', unticked.id, 'agy-settings.json'), 'utf8')) as Record<string, unknown>
+    expect(settings.agentMode).toBe('')
+    const records = await readAgentTerminalRegistry(h.profileDir)
+    expect([ticked, unticked, oc].map((r) => records.find((x) => x.id === r.id)?.bypass)).toEqual([true, false, true])
+    const odd = await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: 'on' })
+    expect(odd.status).toBe(400)
+    expect(made).toHaveLength(3)
   })
 
   it('--kind terminal for a copilot registration is refused 2 naming the presets that open in a terminal', async () => {
