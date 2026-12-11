@@ -103,9 +103,9 @@ describe('collaborationMatrix', () => {
 
   it('a terminal agent may coordinate on its contract record, and any other ACP agent is a candidate coordinator whose pairs are blocked with the reason its capability gives', () => {
     const m = collaborationMatrix(entries([AGY, BEEF]), NONE)
-    // Antigravity runs `astera run create` from its own terminal session: unverified, so its pairs follow the worker side
+    // Antigravity runs `astera run create` from its own terminal session: supported since R3 run B (2026-12-11), so its pairs follow the worker side
     const terminal = BUILTIN_CATALOG.find((e) => e.id === 'google-antigravity')!.capabilities.roles.coordinator
-    expect(terminal).toMatchObject({ status: 'unverified', reason: 'terminal sessions only; contract tests only' })
+    expect(terminal).toMatchObject({ status: 'supported' })
     const byAgy = m.pairs.filter((p) => p.coordinator === 'google-antigravity')
     // Every worker, none dropped
     expect(byAgy).toHaveLength(4)
@@ -207,8 +207,8 @@ describe('collaborationMatrix', () => {
 
   it('counts each role over the eligible catalog agents from their role evidence, which still verifies no pair', () => {
     const m = collaborationMatrix(entries([AGY, BEEF]), NONE)
-    // Claude and Codex coordinate on real-account records; Antigravity on its contract record; the custom agent may not
-    expect(m.roles.coordinator).toEqual({ eligible: 3, realAccount: 2, contract: 1, unverified: 0 })
+    // Claude, Codex and Antigravity (R3 run B, 2026-12-11) coordinate on real-account records; the custom agent may not
+    expect(m.roles.coordinator).toEqual({ eligible: 3, realAccount: 3, contract: 1, unverified: 0 })
     // Antigravity's worker on its PoC-A real-account record, its reviewer and the custom agent on contract records, as the catalog reads them
     expect(m.roles.worker).toEqual({ eligible: 4, realAccount: 3, contract: 2, unverified: 0 })
     expect(m.roles.reviewer).toEqual({ eligible: 4, realAccount: 2, contract: 2, unverified: 0 })
@@ -221,9 +221,13 @@ describe('collaborationMatrix', () => {
     expect(collaborationMatrix(entries([AGY, BEEF]), less).roles.worker).toEqual({ eligible: 4, realAccount: 2, contract: 1, unverified: 1 })
   })
 
-  it('one real-account collaboration record exists (PoC-A), and every record names catalog agents, its day and its versions', () => {
+  it('the real-account collaboration records are PoC-A and the four release step 3 triples, and every record names catalog agents, its day and its versions', () => {
     expect(EVIDENCE.collaborations.filter((r) => r.kind === 'real-account')).toMatchObject([
-      { coordinator: 'claude', worker: 'google-antigravity', reviewer: 'codex', ref: 'PoC-A 2026-12-10, run_548ca9398c113e94', date: '2026-12-10' }
+      { coordinator: 'claude', worker: 'google-antigravity', reviewer: 'codex', ref: 'PoC-A 2026-12-10, run_548ca9398c113e94', date: '2026-12-10' },
+      { coordinator: 'google-antigravity', worker: 'codex', reviewer: 'opencode', date: '2026-12-11' },
+      { coordinator: 'claude', worker: 'opencode', reviewer: 'codex', date: '2026-12-11' },
+      { coordinator: 'opencode', worker: 'claude', reviewer: 'codex', date: '2026-12-11' },
+      { coordinator: 'opencode', worker: 'codex', reviewer: 'claude', date: '2026-12-11' }
     ])
     const ids = new Set(BUILTIN_CATALOG.map((e) => e.id))
     for (const r of EVIDENCE.collaborations) {
@@ -257,15 +261,15 @@ describe('collaborationMatrix', () => {
     expect(acpCoordinated.pairs.find((p) => p.coordinator === 'opencode' && p.worker === 'codex')).toMatchObject({ records: [] })
   })
 
-  it('the contract suite’s records verify the pairs it drove, as contract, and only PoC-A’s pair as real-account', () => {
+  it('the contract suite’s records verify the pairs it drove, as contract, and only PoC-A’s and R3 run B’s pairs as real-account', () => {
     const m = collaborationMatrix(entries([AGY, BEEF]), EVIDENCE)
     const ok = m.pairs.filter((p) => p.status === 'eligible')
     // Claude and Codex coordinate Claude, Codex, Antigravity and the custom agent: every one of those pairs was driven.
-    // Antigravity may coordinate from its terminal session, but no collaboration record has it as coordinator: its pairs are unverified
+    // Antigravity coordinates from its terminal session: only its R3 run B (with Codex as worker) is a record, so its other pairs are unverified
     expect(ok.map((p) => [p.coordinator, p.worker, p.verified])).toEqual(
-      ok.map((p) => [p.coordinator, p.worker, p.coordinator === 'google-antigravity' ? 'none' : p.coordinator === 'claude' && p.worker === 'google-antigravity' ? 'real-account' : 'contract'])
+      ok.map((p) => [p.coordinator, p.worker, p.coordinator === 'google-antigravity' ? (p.worker === 'codex' ? 'real-account' : 'none') : p.coordinator === 'claude' && p.worker === 'google-antigravity' ? 'real-account' : 'contract'])
     )
-    expect(m.counts).toEqual({ eligiblePairs: 12, contractPassed: 8, realPassed: 1, unverified: 4 })
+    expect(m.counts).toEqual({ eligiblePairs: 12, contractPassed: 8, realPassed: 2, unverified: 3 })
     for (const r of EVIDENCE.collaborations.filter((x) => x.kind === 'contract'))
       expect(r, JSON.stringify(r)).toMatchObject({ kind: 'contract', ref: 'src/core/orchestration/collabContract.test.ts', date: '2026-12-10', platform: 'win32' })
     // Each record says how it was driven: with the fake ACP agent wherever it names the class

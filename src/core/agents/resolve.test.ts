@@ -36,17 +36,17 @@ describe('resolveAgent', () => {
     expect(unknown.roles.worker.eligible).toBe(true)
     expect(resolveAgent(oc, ext('opencode'), ctx({ installed: true })).roles.worker.eligible).toBe(true)
   })
-  it('an unverified role stays eligible but keeps status unverified', () => {
+  it('a role with a real-account record is supported and stays eligible (OpenCode worker and reviewer, R3 2026-12-11)', () => {
     const r = resolveAgent(oc, ext('opencode'), ctx())
-    expect(r.roles.worker).toMatchObject({ eligible: true, status: 'unverified' })
-    expect(r.roles.reviewer).toMatchObject({ eligible: true, status: 'unverified' })
+    expect(r.roles.worker).toMatchObject({ eligible: true, status: 'supported' })
+    expect(r.roles.reviewer).toMatchObject({ eligible: true, status: 'supported' })
   })
-  it('the coordinator role of OpenCode is unverified with or without an MCP handshake, since it runs from its own terminal shell', () => {
+  it('the coordinator role of OpenCode is supported (R3 real runs) with or without an MCP handshake, since it runs from its own terminal shell', () => {
     const h = parseInitialize({ protocolVersion: 1, agentCapabilities: { loadSession: true } })
     for (const c of [ctx(), ctx({ handshake: h })]) {
       const r = resolveAgent(oc, ext('opencode'), c)
-      expect(r.roles.coordinator).toMatchObject({ eligible: true, status: 'unverified' })
-      expect(r.roles.interactive).toMatchObject({ eligible: true, status: 'unverified' })
+      expect(r.roles.coordinator).toMatchObject({ eligible: true, status: 'supported' })
+      expect(r.roles.interactive).toMatchObject({ eligible: true, status: 'supported' })
     }
   })
   it("a handshake without loadSession and without resume makes resume 'checkpoint-restart', still unverified", () => {
@@ -69,7 +69,7 @@ describe('resolveAgent', () => {
     const before = JSON.stringify(oc)
     const r = resolveAgent(oc, ext('opencode'), ctx({ handshake: parseInitialize({}) }))
     expect(JSON.stringify(oc)).toBe(before)
-    expect(Object.values(r.roles).some(x => x.status === 'supported')).toBe(false)
+    for (const [role, x] of Object.entries(r.roles)) expect(x.status, role).toBe(oc.capabilities.roles[role as keyof typeof oc.capabilities.roles].status)
   })
   it('resolves a custom registration like any ACP agent', () => {
     const id = catalogIdOf({ id: 'ext_0123abcd', command: 'my-agent', args: [] })

@@ -1,5 +1,5 @@
 // The evidence records the catalog's statuses come from (provider-capability-baseline.json, measured 2026-12-09). Only
-// real-account records make a status supported; of the ACP agents only Antigravity has any (its worker role from PoC-A, and seven conversation-session capabilities from the S5 real run, and its terminal session from the S5b real run), plus OpenCode's cancel and its terminal session (S5b real run), so every other ACP status stays unverified. The S5c real run added records for both agents' terminal sessions and Antigravity's conversation, each opened from New Session's account list.
+// real-account records make a status supported; of the ACP agents only Antigravity has any (its worker role from PoC-A, and seven conversation-session capabilities from the S5 real run, and its terminal session from the S5b real run), plus OpenCode's cancel and its terminal session (S5b real run), so every other ACP status stays unverified. The S5c real run added records for both agents' terminal sessions and Antigravity's conversation, each opened from New Session's account list. Release step 3 (2026-12-11) ran real role runs B, A', C, D and F' on a scratch Host (coordinator, worker and reviewer, and an OpenCode chat); Antigravity's run E and Antigravity as worker and reviewer again wait for its weekly quota reset.
 import type { AgentCapabilities, Capability, Evidence, Role } from './types'
 
 export interface EvidenceRecord {
@@ -114,7 +114,7 @@ const RECORDS: readonly EvidenceRecord[] = [
   // reviewer role and fork were not exercised by it.
   { agentId: 'google-antigravity', capability: 'role:worker', evidence: { kind: 'real-account', ref: 'PoC-A 2026-12-10, dsp_43156e482407d995, dsp_4323c04284700ee0', date: '2026-12-10', version: '1.5.27', platform: 'win32', note: 'permissions were answered in yolo mode' } },
   // A terminal agent session's own CLI starts a Run and keeps it with check --run, which makes it the Run's external coordinator.
-  // Contract only: no real agent has coordinated a Run yet.
+  // Contract records for both agents (below); release step 3 (2026-12-11) added real ones: Antigravity coordinated from its own session (run B), OpenCode when Astera started it (run C) and from its own session (run F').
   ...(['google-antigravity', 'opencode'] as const).map((agentId): EvidenceRecord => ({
     agentId, capability: 'role:coordinator', evidence: { kind: 'contract', ref: 'src/host/agentTerminals.commands.test.ts', date: '2026-12-11', note: 'fake pty; the Host command layer called as the agt_ session, opened as this agent in the test; the command-layer path does not depend on the preset; no real agent or account' }
   })),
@@ -140,6 +140,17 @@ const RECORDS: readonly EvidenceRecord[] = [
     ['configOptions', 'thought_level set high, low, high; a bad value was refused naming the offered values'],
     ['resume', 'agy process killed; the same provider session reopened (reason resumed) and recalled the earlier turn'],
   ] as [Cap, string][]).map(([capability, note]): EvidenceRecord => ({ agentId: 'google-antigravity', capability, evidence: s5Run(note) })),
+  // Release step 3 real role runs (2026-12-11, scratch Host, permission mode yolo, no hand nudges).
+  { agentId: 'google-antigravity', capability: 'role:coordinator', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, run_b1bad5c82ad2c7ef, agt_ec4c19469cdc', date: '2026-12-11', version: '1.5.29', platform: 'win32', note: 'coordinated from its own terminal session (sessions create --agent, prompt typed): made the Run, delegated to Codex, read the result, sent tasks revise, then asked OpenCode for the review; yolo; its terminal stays in its own auto mode and asked before astera commands, answered run once by the harness (not a nudge)' } },
+  { agentId: 'opencode', capability: 'role:reviewer', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, run_b1bad5c82ad2c7ef, agt_ec4c19469cdc', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'reviewed Codex\'s revision 2 over ACP (dsp_32ca0ea560ee2ab1), asked by an Antigravity coordinator, and approved; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
+  { agentId: 'opencode', capability: 'role:worker', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, run_68b23904bcbbad88, 01ffb339-0b84-496a-b6f9-087e4009fd23', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'worked two revisions over ACP for a Claude coordinator (dsp_31ca6034c00821d1, dsp_2c64f473fc5ffa6e); Codex reviewed revision 2 and approved; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
+  { agentId: 'opencode', capability: 'role:coordinator', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, run_c7709459e8372639, agt_078037eaa1c0', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'started by Astera as the Run\'s coordinator (run-create --coordinator-agent, run-start); the brief path was typed by the app and the app nudged it once after the verdict; it made the Task, started the Claude worker account, sent tasks revise; the review path was asked for from outside the Run (task-create gave no default review), Codex reviewed and approved; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
+  { agentId: 'opencode', capability: 'terminalSession', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, run_c7709459e8372639, agt_078037eaa1c0', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'the coordinator terminal Astera started, OpenCode TUI; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
+  { agentId: 'opencode', capability: 'role:coordinator', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, run_b9fb6de1fd7dbcac, agt_eb30d3192db6', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'coordinated from its own terminal session (sessions create --agent, prompt typed): run-create, tasks delegate to Codex, tasks revise, asked Claude for the review, approved; yolo; the model edited files itself twice despite delegating (committed the fix before delegating, wrote the test file after revision 1); model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
+  { agentId: 'opencode', capability: 'role:interactive', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, acp_92d9897af8f0', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'a conversation in an Astera agent session, three turns (read a file; change sum.js and sum.test.js; run node --test, 2 pass), seen in sessions read; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
+  { agentId: 'opencode', capability: 'structuredChat', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, acp_92d9897af8f0', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'turns, messages and tool cards showed in sessions read; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
+  { agentId: 'opencode', capability: 'streaming', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, acp_92d9897af8f0', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'message.delta events (100) were in the journal; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
+  { agentId: 'opencode', capability: 'toolCalls', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, acp_92d9897af8f0', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'tool.requested and tool.result (9 each) for read, edit and execute; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
 ]
 
 const CONTRACT_SUITE = 'src/core/orchestration/collabContract.test.ts'
@@ -158,8 +169,7 @@ const driven = (coordinator: string, worker: string, reviewer: string): Collabor
 })
 
 /** What the contract suite (universal agents Task 20) drove end to end through the common tools: every eligible pair of
- *  its registry, reviewed by its first independent reviewer, and the core triples, each a contract record, then the one
- *  record of a run with real accounts (PoC-A: Claude, Antigravity, Codex). Every other pair or triple has a contract
+ *  its registry, reviewed by its first independent reviewer, and the core triples, each a contract record, then the records of runs with real accounts (PoC-A: Claude, Antigravity, Codex; release step 3: four triples). Every other pair or triple has a contract
  *  record only. The suite checks that its contract records are exactly the directions it drove. */
 const COLLABORATIONS: readonly CollaborationRecord[] = [
   driven('claude', 'claude', 'codex'),
@@ -181,6 +191,50 @@ const COLLABORATIONS: readonly CollaborationRecord[] = [
     platform: 'win32',
     version: { claude: '2.1.341', 'google-antigravity': '1.5.27', codex: '0.172.0' },
     note: 'scratch Host at 8f599031; Claude delegated tsk_d0e339396d408b12 to agy acp, read revisions 1 and 2 with tasks result, revised once; the coordinator also asked it to commit; agy committed both in the project folder (seed:npm:test exit 0 each); Codex reviewed revision 2, cross-agent, approved'
+  },
+  {
+    kind: 'real-account',
+    coordinator: 'google-antigravity',
+    worker: 'codex',
+    reviewer: 'opencode',
+    ref: 'R3 real run 2026-12-11, run_b1bad5c82ad2c7ef, agt_ec4c19469cdc',
+    date: '2026-12-11',
+    platform: 'win32',
+    version: { 'google-antigravity': '1.5.29', codex: '0.172.0', opencode: '2.5.1' },
+    note: 'scratch Host, yolo, no hand nudges; Antigravity coordinated from its own terminal session, delegated to Codex, which worked revisions 1 (67d08c5) and 2 (3cfda2a) after tasks revise; OpenCode reviewed revision 2 over ACP (dsp_32ca0ea560ee2ab1), cross-agent, approved; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21'
+  },
+  {
+    kind: 'real-account',
+    coordinator: 'claude',
+    worker: 'opencode',
+    reviewer: 'codex',
+    ref: 'R3 real run 2026-12-11, run_68b23904bcbbad88, 01ffb339-0b84-496a-b6f9-087e4009fd23',
+    date: '2026-12-11',
+    platform: 'win32',
+    version: { claude: '2.1.345', opencode: '2.5.1', codex: '0.172.0' },
+    note: 'scratch Host, yolo, no hand nudges; a Claude terminal session coordinated (bypass permissions), delegated to OpenCode, which worked revision 1 (dsp_31ca6034c00821d1, 86581e7) and revision 2 (dsp_2c64f473fc5ffa6e, 9ec6b0c) after tasks revise; Codex reviewed revision 2 (dsp_d0c53a80404579b8), cross-agent, approved; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21'
+  },
+  {
+    kind: 'real-account',
+    coordinator: 'opencode',
+    worker: 'claude',
+    reviewer: 'codex',
+    ref: 'R3 real run 2026-12-11, run_c7709459e8372639, agt_078037eaa1c0',
+    date: '2026-12-11',
+    platform: 'win32',
+    version: { opencode: '2.5.1', claude: '2.1.345', codex: '0.172.0' },
+    note: 'scratch Host, yolo, no hand nudges by the person; Astera started OpenCode as coordinator (the app typed the brief path and nudged it once after the verdict); Claude worker account worked revision 1 (dsp_faf065d193599377, 8cb6696) and revision 2 (dsp_e205799851cbe6da, 483bd25 + 58f6e12, from a new worktree); review path: task-create gave no default review, so tasks review --reviewer Codex was asked from outside the Run; Codex reviewed (dsp_97e6fcafc2e28e9d), cross-agent, approved; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21'
+  },
+  {
+    kind: 'real-account',
+    coordinator: 'opencode',
+    worker: 'codex',
+    reviewer: 'claude',
+    ref: 'R3 real run 2026-12-11, run_b9fb6de1fd7dbcac, agt_eb30d3192db6',
+    date: '2026-12-11',
+    platform: 'win32',
+    version: { opencode: '2.5.1', codex: '0.172.0', claude: '2.1.345' },
+    note: 'scratch Host at 5f286f182, yolo, no hand nudges; OpenCode coordinated from its own terminal session, delegated to Codex, which worked revision 1 (dsp_3ff80b4ab9fca9a6, 12fd306) and revision 2 (dsp_680a80198d7f45bd, b5f9519) after tasks revise; Claude reviewed revision 2 (dsp_f85a33d50ce5859a), cross-agent, approved; the model edited files itself twice despite delegating; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21'
   }
 ]
 
