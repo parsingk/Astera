@@ -53,6 +53,41 @@ interface SessionRow {
   title: string | null
   directory: string | null
   time_updated: number
+  /** The conversation's first user message as one line, read for an untitled conversation only. */
+  first?: string
+}
+
+function oneLine(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > 80 ? `${line.slice(0, 80)}…` : line
+}
+
+/** The first user message that has text, by name and with a limit, so a conversation with a long history costs little. */
+function firstUserText(db: DatabaseSync, store: AgentHistoryStore, id: string): string {
+  if (store === 'opencode-v2') {
+    const rows = db
+      .prepare(`SELECT data FROM session_message WHERE session_id = ? AND type = 'user' ORDER BY seq LIMIT 5`)
+      .all(id) as unknown as { data: string }[]
+    for (const r of rows) {
+      const text = textOf(r.data)
+      if (text) return oneLine(text)
+    }
+    return ''
+  }
+  const msgs = db
+    .prepare(`SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created, id LIMIT 20`)
+    .all(id) as unknown as { id: string; data: string }[]
+  const parts = db.prepare(`SELECT data FROM part WHERE message_id = ? ORDER BY time_created, id`)
+  for (const m of msgs) {
+    if (jsonOf(m.data).role !== 'user') continue
+    const text = (parts.all(m.id) as unknown as { data: string }[])
+      .filter((p) => jsonOf(p.data).type === 'text')
+      .map((p) => textOf(p.data))
+      .filter(Boolean)
+      .join(' ')
+    if (text) return oneLine(text)
+  }
+  return ''
 }
 
 export async function listOpencodeSessions(dbPath: string, o: { log?: (m: string) => void } = {}): Promise<AgentConversation[]> {
@@ -73,6 +108,15 @@ export async function listOpencodeSessions(dbPath: string, o: { log?: (m: string
             ORDER BY time_updated DESC`
         )
         .all() as unknown as SessionRow[]
+      // An untitled conversation is named by what was first asked; a store that cannot say still lists its rows by id
+      for (const r of rows) {
+        if (r.title?.trim()) continue
+        try {
+          r.first = firstUserText(db, store, r.id)
+        } catch {
+          r.first = ''
+        }
+      }
       return { store, rows }
     },
     { log: o.log }
@@ -87,7 +131,7 @@ export async function listOpencodeSessions(dbPath: string, o: { log?: (m: string
       kind: 'opencode',
       store: found.store,
       id: r.id,
-      title: r.title?.trim() || r.id,
+      title: r.title?.trim() || r.first || r.id,
       folder: folderOf(r.directory, process.platform),
       updatedAt
     })

@@ -4,7 +4,7 @@ import { presetOf } from '../../../core/settings/externalReviewers'
 import { useI18n } from '../i18n/I18nProvider'
 import { backdropProps } from '../lib/backdrop'
 import { localAcpCall } from '../lib/acpSessions'
-import { agentChoices, assistantLabel, continueConversation } from '../lib/agentHistory'
+import { agentChoices, assistantLabel, continueConversation, continueDialogState } from '../lib/agentHistory'
 import type { AgentTerminalTab } from '../lib/agentTerminals'
 import { callErrorText } from '../lib/remoteSessions'
 import { loadAgentPickData } from '../lib/sessionPick'
@@ -32,6 +32,8 @@ export function AgentResumeDialog({
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mounted = useRef(true)
+  // State is stale for a second click in the same tick, so the guard is a ref as well
+  const startingRef = useRef(false)
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -60,17 +62,14 @@ export function AgentResumeDialog({
 
   const agent = assistantLabel(entry, undefined)
   const chosen = choices?.find((c) => c.id === agentId)
-  const notice =
-    error ??
-    (folderOk === false
-      ? t('history.agent.folderMissing', { folder: entry.projectPath })
-      : choices !== null && choices.length === 0
-        ? t('history.agent.none', { agent })
-        : null)
-  const canOpen = chosen !== undefined && folderOk === true && !starting
+  const { notice, canOpen } = continueDialogState(
+    { folderExists: folderOk, choices, chosenId: agentId, starting, refusal: error },
+    (key) => t(key, { folder: entry.projectPath, agent })
+  )
 
   const open = async (): Promise<void> => {
-    if (!chosen || starting) return
+    if (!chosen || startingRef.current) return
+    startingRef.current = true
     setStarting(true)
     setError(null)
     try {
@@ -86,12 +85,16 @@ export function AgentResumeDialog({
     } catch (err) {
       if (mounted.current) setError(callErrorText(err))
     } finally {
+      startingRef.current = false
       if (mounted.current) setStarting(false)
     }
   }
 
   return (
-    <div className="modal-backdrop" {...backdropProps(onCancel)}>
+    <div className="modal-backdrop" {...backdropProps(() => {
+        // A start in flight opens its tab when it lands, so the dialog stays until then
+        if (!startingRef.current) onCancel()
+      })}>
       <div className="modal resume" onClick={(e) => e.stopPropagation()}>
         <h2>{t('history.agent.continue')}</h2>
         <div className="field">
@@ -113,7 +116,7 @@ export function AgentResumeDialog({
         <p className="modal-hint">{t('history.agent.where', { folder: entry.projectPath, agent: chosen?.name ?? agent })}</p>
         {notice !== null && <p className="warn">{notice}</p>}
         <div className="row right">
-          <button onClick={onCancel}>{t('common.cancel')}</button>
+          <button disabled={starting} onClick={onCancel}>{t('common.cancel')}</button>
           <button className="primary" disabled={!canOpen} onClick={() => void open()}>
             {t('history.agent.open')}
           </button>

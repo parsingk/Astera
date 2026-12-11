@@ -73,6 +73,32 @@ describe('2.x store', () => {
     expect(list[1].title).toBe('ses_notitle')
   })
 
+  it('titles an untitled conversation by its first user message on one line, cut at 80 characters, else its id', async () => {
+    const db = new DatabaseSync(dbPath)
+    v2(db)
+    const s = db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)')
+    s.run('ses_blank', null, 'C:/x', '  ', 5, null)
+    s.run('ses_long', null, 'C:/x', null, 4, null)
+    s.run('ses_none', null, 'C:/x', '', 3, null)
+    const m = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)')
+    m.run('m1', 'ses_blank', 'assistant', 1, 1, 0, J({}))
+    m.run('m2', 'ses_blank', 'user', 2, 2, 0, J({ text: '  fix the\n  bug\there ' }))
+    m.run('m3', 'ses_blank', 'user', 3, 3, 0, J({ text: 'second' }))
+    m.run('m4', 'ses_long', 'user', 1, 1, 0, J({ text: 'x'.repeat(100) }))
+    db.close()
+    const t = Object.fromEntries((await listOpencodeSessions(dbPath)).map((c) => [c.id, c.title]))
+    expect(t).toEqual({ ses_blank: 'fix the bug here', ses_long: `${'x'.repeat(80)}…`, ses_none: 'ses_none' })
+  })
+
+  it('still lists its rows under their ids when the first-message query fails', async () => {
+    const db = new DatabaseSync(dbPath)
+    v2(db)
+    db.exec('DROP TABLE session_message')
+    db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)').run('ses_x', null, 'C:/x', '', 5, null)
+    db.close()
+    expect((await listOpencodeSessions(dbPath)).map((c) => c.title)).toEqual(['ses_x'])
+  })
+
   it('reads user text from the message and assistant text from its text parts in order', async () => {
     seedV2()
     const t = await readOpencodeSession(dbPath, 'ses_a', 50)
@@ -142,5 +168,27 @@ describe('mixed and unknown stores', () => {
 
   it('answers [] for a missing db', async () => {
     expect(await listOpencodeSessions(path.join(dir, 'none.db'))).toEqual([])
+  })
+})
+
+describe('1.x store untitled conversations', () => {
+  it('titles them by the first user message, else the id', async () => {
+    const db = new DatabaseSync(dbPath)
+    v1(db)
+    const s = db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)')
+    s.run('ses_u', null, 'C:/x', '', 5, null)
+    s.run('ses_n', null, 'C:/x', '', 4, null)
+    const m = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)')
+    m.run('m0', 'ses_u', 1, 0, J({ role: 'assistant' }))
+    m.run('m1', 'ses_u', 2, 0, J({ role: 'user' }))
+    m.run('m2', 'ses_u', 3, 0, J({ role: 'user' }))
+    const p = db.prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)')
+    p.run('p0', 'm0', 'ses_u', 1, 0, J({ type: 'text', text: 'answer' }))
+    p.run('p1', 'm1', 'ses_u', 2, 0, J({ type: 'tool' }))
+    p.run('p2', 'm1', 'ses_u', 3, 0, J({ type: 'text', text: 'hello\nthere' }))
+    p.run('p3', 'm2', 'ses_u', 4, 0, J({ type: 'text', text: 'later' }))
+    db.close()
+    const t = Object.fromEntries((await listOpencodeSessions(dbPath)).map((c) => [c.id, c.title]))
+    expect(t).toEqual({ ses_u: 'hello there', ses_n: 'ses_n' })
   })
 })

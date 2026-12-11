@@ -33,3 +33,15 @@ export function continueConversation(
 ): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
   return sendAgentTerminalCreate(call, continueArgs(entry, f), { cwd: entry.projectPath, agentName: f.agentName })
 }
+
+/** What the 이어서 열기 dialog says and whether 열기 works: a refusal first, then a folder that is gone, then no registration of
+ *  the agent. Nothing is said, and nothing opens, while the folder or the registrations are still being read. */
+export function continueDialogState(
+  s: { folderExists: boolean | null; choices: { id: string }[] | null; chosenId: string; starting: boolean; refusal: string | null },
+  t: (key: 'history.agent.folderMissing' | 'history.agent.none') => string
+): { notice: string | null; canOpen: boolean } {
+  const notice =
+    s.refusal ?? (s.folderExists === false ? t('history.agent.folderMissing') : s.choices !== null && s.choices.length === 0 ? t('history.agent.none') : null)
+  const chosen = s.choices?.some((c) => c.id === s.chosenId) === true
+  return { notice, canOpen: chosen && s.folderExists === true && !s.starting }
+}

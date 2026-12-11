@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { HistoryEntry } from '../../../core/types'
-import { agentChoices, assistantLabel, continueArgs } from './agentHistory'
+import { agentChoices, assistantLabel, continueArgs, continueDialogState } from './agentHistory'
 
 const base: HistoryEntry = {
   id: 'agent:antigravity:abc',
@@ -54,5 +54,31 @@ describe('continueArgs', () => {
       bypassPermissions: false
     })
     expect(continueArgs(opencode, { agentId: 'b', bypassPermissions: true })).toMatchObject({ conversationStore: 'opencode-v2', bypassPermissions: true })
+  })
+})
+
+describe('continueDialogState', () => {
+  const choices = [{ id: 'r1' }]
+  const ok = { folderExists: true as boolean | null, choices: choices as { id: string }[] | null, chosenId: 'r1', starting: false, refusal: null as string | null }
+  const msg = (k: string): string => k
+  it('opens when the folder exists, a registration is chosen and nothing is starting', () => {
+    expect(continueDialogState(ok, msg)).toEqual({ notice: null, canOpen: true })
+  })
+  it('says a missing folder and cannot open', () => {
+    expect(continueDialogState({ ...ok, folderExists: false }, msg)).toEqual({ notice: 'history.agent.folderMissing', canOpen: false })
+  })
+  it('says no registration when the list came back empty', () => {
+    expect(continueDialogState({ ...ok, choices: [], chosenId: '' }, msg)).toEqual({ notice: 'history.agent.none', canOpen: false })
+  })
+  it('shows a refusal before every other notice', () => {
+    expect(continueDialogState({ ...ok, folderExists: false, refusal: 'refused' }, msg).notice).toBe('refused')
+  })
+  it('waits while the folder or the registrations are not known yet, with no notice', () => {
+    expect(continueDialogState({ ...ok, folderExists: null }, msg)).toEqual({ notice: null, canOpen: false })
+    expect(continueDialogState({ ...ok, choices: null, chosenId: '' }, msg)).toEqual({ notice: null, canOpen: false })
+  })
+  it('cannot open with no chosen registration or while starting', () => {
+    expect(continueDialogState({ ...ok, chosenId: 'gone' }, msg).canOpen).toBe(false)
+    expect(continueDialogState({ ...ok, starting: true }, msg)).toEqual({ notice: null, canOpen: false })
   })
 })

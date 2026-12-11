@@ -2305,6 +2305,7 @@ export const ja: Catalog = {
   'history.agent.none': 'この会話を続けられる {agent} の登録がありません。',
   'history.agent.folderMissing': '会話のフォルダーがありません: {folder}',
   'history.agent.storeMismatch': 'この会話は OpenCode {store} で作られました。登録済みの OpenCode は {major}.x のため、続きを開けません。',
+  'history.agent.storeMismatchNoMajor': 'この会話は OpenCode {store} で作られました。登録済みの OpenCode のバージョンでは続きを開けません。',
   'history.agent.versionUnknown': 'OpenCode のバージョンを読み取れないため、続きを開けません。',
   'history.agent.otherAgent': 'この会話は {agent} のものではないため、続きを開けません。',
   'history.preview.truncated': '(最近の会話のみ)',

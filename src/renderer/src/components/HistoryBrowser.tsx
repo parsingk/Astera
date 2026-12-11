@@ -92,7 +92,9 @@ export function SessionRow({
       )}
       {unread && <span className="unread-dot" />}
       <span className="entry-title">{e.title}</span>
-      <span className="entry-sub">{e.agent?.steps !== undefined ? `${t('history.agent.steps', { n: e.agent.steps })} · ${time}` : time}</span>
+      <span className="entry-sub">
+        {e.agent ? [assistantLabel(e, undefined), ...(e.agent.steps !== undefined ? [t('history.agent.steps', { n: e.agent.steps })] : []), time].join(' · ') : time}
+      </span>
       {/* Same ghost button as the worktree row actions — .icon-btn (28×28) is for panel header
           toolbars and is far too big inside a row */}
       <button
@@ -625,6 +627,7 @@ export function HistoryBrowser({
       )}
       {agentResume && (
         <AgentResumeDialog
+          key={agentResume.id}
           entry={agentResume}
           onOpen={(tab) => {
             setAgentResume(null)

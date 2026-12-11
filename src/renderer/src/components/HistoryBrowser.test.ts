@@ -3,6 +3,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { HistoryEntry, ProjectSummary } from '../../../core/types'
 import { ProjectRow, ScanStatus, SessionRow } from './HistoryBrowser'
+import { assistantLabel } from '../lib/agentHistory'
 
 // UnderstandingView.test.ts 와 같은 이유 — I18nProvider 의 효과는 renderToStaticMarkup 에서 돌지
 // 않고 실제 window.api 도 없다. 훅을 갈아 끼우면 jsdom 없이 진짜 렌더를 볼 수 있다.
@@ -90,6 +91,19 @@ describe('SessionRow', () => {
     expect(html).not.toContain('color-dot')
     expect(html).toContain('Antigravity ·')
     expect(html).toContain('history.agent.steps {&quot;n&quot;:14} · ')
+  })
+
+  it('reads "<Agent> · <steps> · <time>" in the row\'s meta, and "<Agent> · <time>" with no steps', () => {
+    const sub = (h: string): string => /<span class="entry-sub">([^<]*)<\/span>/.exec(h)?.[1] ?? ''
+    expect(sub(renderRow(agentEntry))).toMatch(/^Antigravity · history\.agent\.steps \{&quot;n&quot;:14\} · \S/)
+    const oc = sub(renderRow({ ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2' } }))
+    expect(oc).toMatch(/^OpenCode · [^·]+$/)
+    expect(sub(renderRow(claudeEntry))).not.toContain('·')
+  })
+
+  it('names Codex for a Codex row and the agent for an agent row', () => {
+    expect(assistantLabel(claudeEntry, 'codex')).toBe('Codex')
+    expect(assistantLabel(agentEntry, undefined)).toBe('Antigravity')
   })
 
   it('leaves a Claude row as it was, and a row with no step count without one', () => {

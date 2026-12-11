@@ -344,6 +344,8 @@ describe('agentTerminalRefusalMessage', () => {
     // History's 이어서 열기 (release step 6): a conversation the registered agent cannot open
     expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v1', agentMajor: 2 } }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.storeMismatch', params: { store: '1.x', major: '2' } })
     expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v2', agentMajor: 1 } }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.storeMismatch', params: { store: '2.x', major: '1' } })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v1' } }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.storeMismatchNoMajor', params: { store: '1.x' } })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_STORE_MISMATCH' }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.storeMismatchNoMajor', params: { store: '2.x' } })
     expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_VERSION_UNKNOWN' }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.versionUnknown' })
     expect(agentTerminalRefusalMessage(r(400, { code: 'CONVERSATION_AGENT_MISMATCH' }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.otherAgent', params: { agent: 'OpenCode' } })
     expect(agentTerminalRefusalMessage(r(409, { error: 'SANDBOX_UNAVAILABLE: agent-terminal', code: 'SANDBOX_UNAVAILABLE' }), {})).toEqual({ key: 'session.spawn.sandbox.agentTerminal' })

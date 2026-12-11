@@ -124,7 +124,11 @@ export function agentTerminalCodeMessage(r: { status: number; body: unknown }, a
     // History's 이어서 열기 (release step 6): a conversation the registered agent cannot open
     case 'CONVERSATION_STORE_MISMATCH': {
       const d = ((r.body ?? {}) as { details?: { store?: unknown; agentMajor?: unknown } }).details
-      return { key: 'history.agent.storeMismatch', params: { store: d?.store === 'opencode-v1' ? '1.x' : '2.x', major: String(d?.agentMajor ?? '') } }
+      const store = d?.store === 'opencode-v1' ? '1.x' : '2.x'
+      // No major to name (an older answer): the sentence without it
+      return d?.agentMajor === undefined || d.agentMajor === null || d.agentMajor === ''
+        ? { key: 'history.agent.storeMismatchNoMajor', params: { store } }
+        : { key: 'history.agent.storeMismatch', params: { store, major: String(d.agentMajor) } }
     }
     case 'CONVERSATION_VERSION_UNKNOWN':
       return { key: 'history.agent.versionUnknown' }
