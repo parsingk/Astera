@@ -455,6 +455,10 @@ const api = {
   agentTerminal: {
     list: invoke('agentTerminal.list')
   },
+  agentAccounts: {
+    state: invoke('agentAccounts.state'),
+    refresh: invoke('agentAccounts.refresh')
+  },
   system: {
     pickFolder: invoke('system.pickFolder'),
     pickFile: invoke('system.pickFile'),

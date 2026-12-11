@@ -18,6 +18,7 @@ import type {
 import type { K8sObject } from './kube/objects'
 import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, KindDef, LiveOp, LivePreview, LogMessage, LogSpec, ManifestMatch, ObjectRef, Read, SecretValue, ShellMessage, ShellSpec, WatchMessage, WatchSpec } from './kube/cluster/types'
 import type { PresetKey, ReviewerSettings } from './settings/externalReviewers'
+import type { AgentDetection } from './agents/detect'
 import type { TextSearchAnswer } from './files/textMatch'
 import type { Diagnostic } from './problems/diagnostic'
 import type { PanelRefusalCode } from './plugins/pluginRows'
@@ -2121,6 +2122,11 @@ export interface CoreApi {
     /** Every one main holds now, with its replay buffer and last state: for a window that mounts after their
      *  `agentTerminal:created` went out (a restart takes them back before the renderer listens). */
     list(): Promise<AgentTerminalHeld[]>
+  }
+  /** Where Antigravity and OpenCode are, as main last searched (S5c). `state` starts no search; `refresh` runs one. */
+  agentAccounts: {
+    state(): Promise<AgentDetection>
+    refresh(): Promise<AgentDetection>
   }
 }
 

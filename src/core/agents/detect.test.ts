@@ -1,0 +1,49 @@
+import { describe, it, expect } from 'vitest'
+import { agyDefaultPath, commandExistsOf, detectedCommandOf, withDetectedRegistrations } from './detect'
+
+const AGY = 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe'
+const OC = 'C:\\Users\\me\\AppData\\Roaming\\npm\\opencode.cmd'
+const seq = (): (() => string) => {
+  let n = 0
+  return () => `ext_${String(++n).padStart(8, '0')}`
+}
+
+describe('agent detection', () => {
+  it('registers what was found with its absolute path, the preset args and source detected', () => {
+    expect(withDetectedRegistrations({ reviewers: [], reviewBy: null }, { antigravity: AGY, opencode: OC }, seq())).toEqual({ reviewBy: null, reviewers: [
+      { id: 'ext_00000001', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' },
+      { id: 'ext_00000002', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode', source: 'detected' }] })
+  })
+  it('a profile that already registers agy by hand gets no second Antigravity', () => {
+    const hand = { id: 'ext_a9e70001', name: 'agy', command: 'agy', args: ['acp'] }
+    expect(withDetectedRegistrations({ reviewers: [hand], reviewBy: null }, { antigravity: AGY }, seq()).reviewers).toEqual([hand])
+  })
+  it('a hidden registration of the preset, a full list and nothing found each add nothing', () => {
+    const s = { reviewers: [{ id: 'ext_0000000c', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode' as const, hidden: true }], reviewBy: null }
+    expect(withDetectedRegistrations(s, { opencode: OC }, seq())).toBe(s)
+    const full = { reviewers: Array.from({ length: 10 }, (_, i) => ({ id: `ext_1000000${i}`, name: `C${i}`, command: 'copilot', args: ['--acp'] })), reviewBy: null }
+    expect(withDetectedRegistrations(full, { antigravity: AGY }, seq())).toBe(full)
+    expect(withDetectedRegistrations({ reviewers: [], reviewBy: null }, {}, seq()).reviewers).toEqual([])
+  })
+  it('a located .ps1 is the .cmd beside it; none beside it is not found; a bare name is not found', () => {
+    const ps1 = 'C:\\Users\\me\\AppData\\Roaming\\npm\\opencode.ps1'
+    expect(detectedCommandOf(ps1, 'win32', (p) => p === OC)).toBe(OC)
+    expect(detectedCommandOf(ps1, 'win32', () => false)).toBeNull()
+    expect(detectedCommandOf(AGY, 'win32', () => true)).toBe(AGY)
+    expect(detectedCommandOf('agy', 'win32', () => true)).toBeNull()
+    expect(detectedCommandOf('/usr/local/bin/opencode', 'linux', () => true)).toBe('/usr/local/bin/opencode')
+    expect(detectedCommandOf(null, 'win32', () => true)).toBeNull()
+  })
+  it('agy’s default place is under LOCALAPPDATA on Windows only', () => {
+    expect(agyDefaultPath('win32', { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' })).toBe(AGY)
+    expect(agyDefaultPath('win32', {})).toBeNull()
+    expect(agyDefaultPath('darwin', { LOCALAPPDATA: 'C:\\x' })).toBeNull()
+  })
+  it('commandExistsOf: a path by the file, a preset program by its search, any other name as there', () => {
+    const presets = { antigravity: { found: false, path: null }, opencode: { found: true, path: OC } }
+    expect(commandExistsOf({ id: 'ext_0000000a', name: 'A', command: AGY, args: ['acp'] }, presets, (p) => p !== AGY)).toBe(false)
+    expect(commandExistsOf({ id: 'ext_0000000b', name: 'B', command: 'agy', args: ['acp'] }, presets, () => true)).toBe(false)
+    expect(commandExistsOf({ id: 'ext_0000000c', name: 'C', command: 'opencode', args: ['acp'] }, presets, () => false)).toBe(true)
+    expect(commandExistsOf({ id: 'ext_0000000d', name: 'D', command: 'copilot', args: ['--acp'] }, presets, () => false)).toBe(true)
+  })
+})

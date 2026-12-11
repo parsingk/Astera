@@ -1,0 +1,79 @@
+// Finds an installed agy and opencode and registers each preset that has no registration (S5c). Main's memory of the last
+// search; `state` never starts one (R4). Never runs an agent: `locate` asks the OS where a program is, `exists` checks a file,
+// and the only thing written is Astera's own app settings.
+import {
+  agyDefaultPath, commandExistsOf, detectedCommandOf, withDetectedRegistrations, TERMINAL_PRESET_ORDER,
+  type AgentDetection, type TerminalPresetKey
+} from '../core/agents/detect'
+import { MAX_EXTERNAL_REVIEWERS, newExternalReviewerId, type ReviewerSettings } from '../core/settings/externalReviewers'
+
+export interface AgentAccountsPort {
+  state(): Promise<AgentDetection>
+  refresh(): Promise<AgentDetection>
+}
+
+export interface AgentDetectionDeps {
+  platform: NodeJS.Platform
+  env: NodeJS.ProcessEnv
+  locate(program: 'agy' | 'opencode'): Promise<string | null>
+  exists(file: string): boolean
+  settings: { get(): ReviewerSettings; set(next: ReviewerSettings): Promise<ReviewerSettings> }
+  newId?: () => string
+  now?: () => Date
+  log(m: string): void
+}
+
+const PROGRAM: Record<TerminalPresetKey, 'agy' | 'opencode'> = { antigravity: 'agy', opencode: 'opencode' }
+
+export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
+  const newId = d.newId ?? newExternalReviewerId
+  const now = d.now ?? (() => new Date())
+  let presets: AgentDetection['presets'] = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+  let searchedAt: string | null = null
+  let running: Promise<AgentDetection> | null = null
+
+  const snapshot = (): AgentDetection => {
+    const commandExists: Record<string, boolean> = {}
+    for (const r of d.settings.get().reviewers) commandExists[r.id] = commandExistsOf(r, presets, d.exists)
+    return { presets: { antigravity: { ...presets.antigravity }, opencode: { ...presets.opencode } }, commandExists, searchedAt }
+  }
+
+  const search = async (): Promise<AgentDetection> => {
+    const found: Partial<Record<TerminalPresetKey, string>> = {}
+    const next: AgentDetection['presets'] = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+    for (const key of TERMINAL_PRESET_ORDER) {
+      let located: string | null = null
+      try { located = await d.locate(PROGRAM[key]) } catch (e) { d.log(`agent search: ${PROGRAM[key]} failed: ${String(e)}`) }
+      let command = detectedCommandOf(located, d.platform, d.exists)
+      if (command === null && key === 'antigravity') {
+        const fallback = agyDefaultPath(d.platform, d.env)
+        if (fallback !== null && d.exists(fallback)) command = fallback
+      }
+      if (command !== null) { found[key] = command; next[key] = { found: true, path: command } }
+    }
+    presets = next
+    searchedAt = now().toISOString()
+    const before = d.settings.get()
+    const after = withDetectedRegistrations(before, found, newId)
+    if (after !== before) await d.settings.set(after)
+    else if (before.reviewers.length >= MAX_EXTERNAL_REVIEWERS && Object.keys(found).length > 0) {
+      d.log(`agent search: found a program but there are already ${MAX_EXTERNAL_REVIEWERS} registrations, none added`)
+    }
+    return snapshot()
+  }
+
+  const refresh = (): Promise<AgentDetection> => {
+    if (running === null) {
+      running = search().finally(() => { running = null })
+    }
+    return running
+  }
+
+  return {
+    refresh,
+    async state() {
+      if (running !== null) await running.catch(() => undefined)
+      return snapshot()
+    }
+  }
+}
