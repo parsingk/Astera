@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -13,11 +13,21 @@ const reviewer = (key: string): ExternalReviewer => {
   return { id: 'ext_00000001', name: p.name, command: p.command, args: p.args, preset: p.key }
 }
 const dir = path.join(os.tmpdir(), 'sess')
-const base = { sessionDir: dir, nodePath: 'node', captureScriptPath: path.join(dir, 'cap.cjs'), opencodeConfigDir: path.join(os.tmpdir(), 'shared-oc'), ask: false, hostEnv: {} }
+const base = {
+  sessionDir: dir,
+  nodePath: 'node',
+  captureScriptPath: path.join(dir, 'cap.cjs'),
+  opencodeConfigDir: path.join(os.tmpdir(), 'shared-oc'),
+  ask: false,
+  hostEnv: {},
+  platform: 'linux' as NodeJS.Platform
+}
 const ok = (r: TerminalLaunch | { error: string }): TerminalLaunch => {
   if ('error' in r) throw new Error(r.error)
   return r
 }
+/** The statusLine command an agy launch's settings file holds. */
+const statusLineOf = (l: TerminalLaunch): string => (JSON.parse(l.files[0].content) as { statusLine: { command: string } }).statusLine.command
 
 describe('terminalLaunchOf', () => {
   it('agy launch: args, env and settings file, asking and not asking', () => {
@@ -31,6 +41,64 @@ describe('terminalLaunchOf', () => {
     expect(JSON.parse(l.files[0].content)).toEqual({ statusLine: { type: 'command', command, stack_with_default: true } })
     const asking = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, ask: true }))
     expect(JSON.parse(asking.files[0].content)).toEqual({ statusLine: { type: 'command', command, stack_with_default: true }, agentMode: '' })
+  })
+
+  it("off Windows agy's statusLine is captureCommand's form, as before, and the launch adds no variable for it", () => {
+    for (const platform of ['linux', 'darwin'] as const) {
+      const nodePath = '/Users/a b/.nvm/versions/node/v24/bin/node'
+      const script = '/Users/a b/Library/Application Support/astera/agent-terminals/astera-agy-status.cjs'
+      const l = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, platform, nodePath, captureScriptPath: script }))
+      expect(statusLineOf(l)).toBe(captureCommand(nodePath, script))
+      expect(l.env).toEqual({ AGY_CLI_OSC7501: 'on', ASTERA_AGENT_STATUS_OUT: path.join(dir, 'status.json') })
+    }
+  })
+
+  // Measured with agy 1.5.28 (S5b Task 11): on Windows agy runs its statusLine through `cmd /C` as one argument, quoted as
+  // Go quotes one, so a double quote reaches cmd as \" and a single quote stays literal. No quoting survives: the
+  // command holds none, and the paths go through the environment, which agy hands the command
+  describe('on Windows', () => {
+    const W = String.fromCharCode(92)
+    const win = (...parts: string[]): string => parts.join(W)
+    const script = win('C:', 'Users', '홍 길동', 'AppData', 'Roaming', 'astera', 'agent-terminals', 'astera-agy-status.cjs')
+    const launchOf = (nodePath: string): TerminalLaunch =>
+      ok(terminalLaunchOf(reviewer('antigravity'), { ...base, platform: 'win32', nodePath, captureScriptPath: script }))
+    const statusEnv = { AGY_CLI_OSC7501: 'on', ASTERA_AGENT_STATUS_OUT: path.join(dir, 'status.json') }
+
+    it('a node at a path runs from its own folder, named by ASTERA_AGY_NODE_DIR, with no quote in the command', () => {
+      const folder = win('C:', 'Users', '홍 길동', 'AppData', 'Local', 'astera', 'host-runtime', 'node-24.15.0 (x86)')
+      const l = launchOf(win(folder, 'astera-host.exe'))
+      const command = statusLineOf(l)
+      expect(command).toBe(`cd /d %ASTERA_AGY_NODE_DIR%&&.${W}astera-host.exe -e require(process.env.ASTERA_AGY_CAPTURE)`)
+      expect(command).not.toMatch(/["']/)
+      expect(l.env).toEqual({ ...statusEnv, ASTERA_AGY_CAPTURE: script, ASTERA_AGY_NODE_DIR: folder })
+      // A path written with forward slashes names the same folder, as cmd's cd reads it
+      const fwd = launchOf('C:/Program Files/nodejs/node.exe')
+      expect(statusLineOf(fwd)).toBe(`cd /d %ASTERA_AGY_NODE_DIR%&&.${W}node.exe -e require(process.env.ASTERA_AGY_CAPTURE)`)
+      expect(fwd.env.ASTERA_AGY_NODE_DIR).toBe(win('C:', 'Program Files', 'nodejs'))
+    })
+
+    it('a bare node is looked up on PATH, and only the script goes through the environment', () => {
+      const l = launchOf('node')
+      expect(statusLineOf(l)).toBe('node -e require(process.env.ASTERA_AGY_CAPTURE)')
+      expect(l.env).toEqual({ ...statusEnv, ASTERA_AGY_CAPTURE: script })
+    })
+
+    it("falls back to the bare node for a path cmd would act on or cannot cd to, and for a program name that is not a plain one", () => {
+      for (const nodePath of [
+        win('C:', 'a&b', 'node.exe'),
+        win('C:', 'a^b', 'node.exe'),
+        win('C:', 'a%b', 'node.exe'),
+        win('C:', 'a|b', 'node.exe'),
+        win('C:', 'tools', 'my node.exe'),
+        win('C:', 'tools', '노드.exe'),
+        win('', '', 'server', 'share', 'node.exe'),
+        win('tools', 'node.exe')
+      ]) {
+        const l = launchOf(nodePath)
+        expect(statusLineOf(l), nodePath).toBe('node -e require(process.env.ASTERA_AGY_CAPTURE)')
+        expect(l.env, nodePath).toEqual({ ...statusEnv, ASTERA_AGY_CAPTURE: script })
+      }
+    })
   })
 
   it('agy resume adds --conversation <id>', () => {
@@ -233,28 +301,38 @@ describe('AGY_CAPTURE_SCRIPT', () => {
   })
 })
 
-describe.runIf(process.platform === 'win32')('the capture command through the shells agy uses on Windows', () => {
-  const bash = 'C:\\Program Files\\Git\\bin\\bash.exe'
-  const shells: Array<[string, string, (cmd: string) => string[]]> = [
-    ['PowerShell', 'powershell.exe', (cmd) => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', cmd]],
-    ...(existsSync(bash) ? [['Git Bash', bash, (cmd: string) => ['-c', cmd]] as [string, string, (cmd: string) => string[]]] : [])
-  ]
-  for (const [name, file, args] of shells) {
-    it(`the capture command for a profile with a space and Hangul runs through ${name}`, async () => {
-      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-agy-sh-'))
+// The statusLine command run as agy runs it on Windows: `cmd /C <command>`, one argument, which node's spawn quotes as
+// Go's does. The capture script sits under a folder with a space, Hangul and parentheses; the node is this runner's own
+// (C:\Program Files\nodejs has a space) and the bare `node` on PATH. NoDefaultCurrentDirectoryInExePath is the agent
+// environment's (agentChildEnv), so a program in the current folder runs only through `.\`.
+describe.runIf(process.platform === 'win32')('the capture command through cmd, as agy runs it on Windows', () => {
+  for (const [name, nodePath] of [
+    ["this runner's node at its path", process.execPath],
+    ['the bare node', 'node']
+  ] as const) {
+    it(`runs the capture for ${name}`, async () => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-agy-cmd-'))
       try {
-        const profile = path.join(root, '홍 길동')
+        const profile = path.join(root, '홍 길동 (x86)', 'agent-terminals')
         await fs.mkdir(profile, { recursive: true })
         const script = path.join(profile, 'astera-agy-status.cjs')
         await fs.writeFile(script, AGY_CAPTURE_SCRIPT)
+        const work = path.join(root, 'work folder')
+        await fs.mkdir(work)
+        const l = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, platform: 'win32', sessionDir: path.join(root, 'sess'), nodePath, captureScriptPath: script }))
+        const command = statusLineOf(l)
+        expect(command).not.toMatch(/["']/)
+        // The runner's node is at a plain path, so this is the `cd /d` form, not the fallback
+        if (nodePath !== 'node') expect(l.env.ASTERA_AGY_NODE_DIR).toBe(path.dirname(process.execPath))
         const out = path.join(root, 'status.json')
-        const cmd = captureCommand(process.execPath, script)
-        await new Promise<void>((resolve, reject) => {
-          const c = spawn(file, args(cmd), { env: { ...process.env, ASTERA_AGENT_STATUS_OUT: out }, stdio: ['pipe', 'ignore', 'ignore'] })
-          c.on('error', reject)
-          c.on('close', () => resolve())
-          c.stdin.end('{"conversation_id":"한글","email":"x@y"}')
+        const r = spawnSync('cmd', ['/C', command], {
+          cwd: work,
+          env: { ...process.env, ...l.env, NoDefaultCurrentDirectoryInExePath: '1', ASTERA_AGENT_STATUS_OUT: out },
+          input: '{"conversation_id":"한글","email":"x@y"}',
+          encoding: 'utf8'
         })
+        expect(r.status, r.stderr).toBe(0)
+        expect(r.stdout).toBe('')
         const j = JSON.parse(await fs.readFile(out, 'utf8'))
         expect(j.conversation_id).toBe('한글')
         expect(j.email).toBeUndefined()

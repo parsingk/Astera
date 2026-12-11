@@ -52,4 +52,18 @@ describe('cliEnvFor, the agent terminal variables', () => {
     expect(env).not.toHaveProperty('ASTERA_AGENT_STATUS_OUT')
     expect(env).toMatchObject({ AGY_CLI_OSC7501: 'on', OPENCODE_CONFIG_DIR: '/home/me/oc', OPENCODE_PERMISSION: '{}' })
   })
+
+  // S5b Task 11 fix B: on Windows an agy session's statusLine finds its capture script and node through these two, which
+  // are Astera's own as the status path is
+  it("drops an inherited agy capture script and node folder", () => {
+    const env = cliEnvFor({
+      base: { PATH: 'p', ASTERA_AGY_CAPTURE: 'C:/parent/astera-agy-status.cjs', ASTERA_AGY_NODE_DIR: 'C:/parent/node' },
+      account: account('C:/accounts/a1'),
+      descriptor: descriptors.codex,
+      homeDir: 'C:/Users/me'
+    })
+    expect(env).not.toHaveProperty('ASTERA_AGY_CAPTURE')
+    expect(env).not.toHaveProperty('ASTERA_AGY_NODE_DIR')
+    expect(env.PATH).toBe('p')
+  })
 })

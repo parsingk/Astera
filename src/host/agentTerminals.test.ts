@@ -185,15 +185,19 @@ describe('agent terminals: create', () => {
     const o = ptys.opened[0]
     expect(o).toMatchObject({ file: 'agy', args: ['--settings', settingsPath], opts: { cwd } })
     expect(o.meta).toEqual({ kind: 'agent', id, restore: { agentId: AGY.id, cwd, title: 'agy work' } })
+    // The statusLine as the Host's platform runs it: through cmd on Windows, its paths in the environment (fix B)
+    const win = process.platform === 'win32'
+    const command = win ? 'cd /d %ASTERA_AGY_NODE_DIR%&&.\\node -e require(process.env.ASTERA_AGY_CAPTURE)' : captureCommand('/opt/node/bin/node', capturePath)
     expect(o.opts.env).toMatchObject({
       AGY_CLI_OSC7501: 'on',
       ASTERA_AGENT_STATUS_OUT: path.join(sessionDir, 'status.json'),
       ASTERA_SESSION: id,
-      NO_BROWSER: 'true'
+      NO_BROWSER: 'true',
+      ...(win ? { ASTERA_AGY_CAPTURE: capturePath, ASTERA_AGY_NODE_DIR: '\\opt\\node\\bin' } : {})
     })
     // The per-session settings (bypass on: no agentMode) and the profile's capture script it names
     expect(JSON.parse(fs.readFileSync(settingsPath, 'utf8'))).toEqual({
-      statusLine: { type: 'command', command: captureCommand('/opt/node/bin/node', capturePath), stack_with_default: true }
+      statusLine: { type: 'command', command, stack_with_default: true }
     })
     expect(fs.readFileSync(capturePath, 'utf8')).toBe(AGY_CAPTURE_SCRIPT)
     // The record, on the disk
@@ -275,6 +279,26 @@ describe('agent terminals: create', () => {
     const env = ptys.opened[0].opts.env
     for (const k of ['ASTERA_CLI', 'ASTERA_PROFILE_DIR', 'ASTERA_SKILLS', 'ASTERA_SESSION']) expect(env, k).not.toHaveProperty(k)
     expect(env).toMatchObject({ PATH: '/usr/bin', ASTERA_GATEWAY_TOKEN: 'workload-token', AGY_CLI_OSC7501: 'on' })
+  })
+
+  // S5b Task 11 fix B: agy runs its statusLine through cmd on Windows, so its form is the Host's platform's (d.platform)
+  it("agy's statusLine follows the Host's platform: through cmd with its paths in the environment on win32, captureCommand's form elsewhere", async () => {
+    for (const platform of ['win32', 'darwin'] as const) {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [AGY], { platform })
+      const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      const capturePath = path.join(terminalsDir(profileDir), 'astera-agy-status.cjs')
+      const settings = JSON.parse(fs.readFileSync(path.join(terminalsDir(profileDir), row.id, 'agy-settings.json'), 'utf8')) as { statusLine: { command: string } }
+      const env = ptys.opened[0].opts.env
+      if (platform === 'win32') {
+        expect(settings.statusLine.command).toBe('cd /d %ASTERA_AGY_NODE_DIR%&&.\\node -e require(process.env.ASTERA_AGY_CAPTURE)')
+        expect(env).toMatchObject({ ASTERA_AGY_CAPTURE: capturePath, ASTERA_AGY_NODE_DIR: '\\opt\\node\\bin' })
+      } else {
+        expect(settings.statusLine.command).toBe(captureCommand('/opt/node/bin/node', capturePath))
+        expect(env).not.toHaveProperty('ASTERA_AGY_CAPTURE')
+        expect(env).not.toHaveProperty('ASTERA_AGY_NODE_DIR')
+      }
+    }
   })
 
   it("asks before acting when Astera's permission mode is not bypass: agy's agentMode and OpenCode's permission", async () => {

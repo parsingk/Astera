@@ -33,7 +33,11 @@ export const MANAGED_ENV_KEYS = [
   // An agent terminal session's status file (S5b), which its agy capture or OpenCode plugin writes. Only this one: the
   // agents' own variables that session sets (AGY_CLI_OSC7501, OPENCODE_CONFIG_DIR, OPENCODE_PERMISSION) are a person's
   // to set too, and every other session keeps what it inherits of them (S5b ruling R4)
-  'ASTERA_AGENT_STATUS_OUT'
+  'ASTERA_AGENT_STATUS_OUT',
+  // Where, on Windows, an agy session's statusLine finds its capture script and the node that runs it (S5b Task 11 fix B):
+  // Astera's own as the status file is, so no session inherits them
+  'ASTERA_AGY_CAPTURE',
+  'ASTERA_AGY_NODE_DIR'
 ] as const
 
 /**

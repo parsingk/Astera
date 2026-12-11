@@ -28,8 +28,8 @@ export const AGY_STATUS_FIELDS: readonly string[] = [
   'version'
 ]
 
-/** Run by `node <script>` from agy's statusLine: reads the payload on stdin, writes the allowlisted projection to
- *  ASTERA_AGENT_STATUS_OUT atomically, prints nothing and never fails. A quota bucket's name is the one key the payload
+/** Run by node from agy's statusLine, as `node <script>` or, on Windows, `require`d from `node -e`: reads the payload on
+ *  stdin, writes the allowlisted projection to ASTERA_AGENT_STATUS_OUT atomically, prints nothing and never fails. A quota bucket's name is the one key the payload
  *  chooses that is written, so only a plain one is (BUCKET), and never a name `put` would read as the object's own
  *  machinery. Each run writes through a temp file of its own process, so two runs that overlap never rename each
  *  other's half-written file, and one that gives up removes it. */
@@ -88,7 +88,44 @@ process.stdin.on('end', () => {
 process.stdin.on('error', () => {})
 `
 
+/** What node runs in agy's statusLine on Windows: the capture script, found through the environment. It names no path,
+ *  so it needs no quote. The script reads nothing of how it was started (no argv, `__filename` or `require.main`). */
+const AGY_REQUIRE_CAPTURE = 'require(process.env.ASTERA_AGY_CAPTURE)'
+/** A program name the `.\<name>` of the statusLine carries as it is. */
+const PLAIN_PROGRAM = /^[A-Za-z0-9._-]+$/
+/** What cmd acts on in a line after it expands `%ASTERA_AGY_NODE_DIR%` into it. */
+const CMD_ACTS_ON = /[%&|<>^"]/
+
+/**
+ * agy's statusLine command and the variables it reads.
+ *
+ * **On Windows agy runs it through `cmd /C`, as one argument quoted as Go quotes one** (measured with agy 1.5.28): a
+ * double quote reaches cmd as `\"` and breaks the line, and a single quote stays a literal character, so no quoting of a
+ * path works there. The command holds no quote and no path: the script's path is in ASTERA_AGY_CAPTURE, which agy hands
+ * the command with the rest of its environment, and node at a path runs from its own folder, ASTERA_AGY_NODE_DIR. `.\`,
+ * since the agent's environment turns off the current-folder lookup (NoDefaultCurrentDirectoryInExePath, agentChildEnv).
+ * Measured through agy and through `cmd /C` with a node folder holding a space, Hangul and parentheses.
+ *
+ * A node whose folder cmd would act on once expanded, or cannot `cd` to (a UNC path), or whose file name is not a plain
+ * one, gives the bare `node` instead, found on PATH: a capture that may not find node beats a line cmd misreads. The Host's
+ * node on Windows is its runtime's `astera-host.exe` under %LOCALAPPDATA%\astera\host-runtime, or the bare `node` already.
+ *
+ * Anywhere else agy runs the command through a POSIX shell, which reads captureCommand's quoted form.
+ */
+function agyStatusLineOf(platform: NodeJS.Platform, node: string, script: string): { command: string; env: Record<string, string> } {
+  if (platform !== 'win32') return { command: captureCommand(node, script), env: {} }
+  const env: Record<string, string> = { ASTERA_AGY_CAPTURE: script }
+  const bare = { command: `node -e ${AGY_REQUIRE_CAPTURE}`, env }
+  if (!/[\\/]/.test(node)) return PLAIN_PROGRAM.test(node) ? { command: `${node} -e ${AGY_REQUIRE_CAPTURE}`, env } : bare
+  const dir = path.win32.dirname(node).replace(/\//g, '\\')
+  const name = path.win32.basename(node)
+  if (!path.win32.isAbsolute(node) || dir.startsWith('\\\\') || CMD_ACTS_ON.test(dir) || !PLAIN_PROGRAM.test(name)) return bare
+  return { command: `cd /d %ASTERA_AGY_NODE_DIR%&&.\\${name} -e ${AGY_REQUIRE_CAPTURE}`, env: { ...env, ASTERA_AGY_NODE_DIR: dir } }
+}
+
 type Options = {
+  /** The Host's platform: agy runs its statusLine through cmd on Windows and through a POSIX shell elsewhere. */
+  platform: NodeJS.Platform
   sessionDir: string
   nodePath: string
   captureScriptPath: string
@@ -110,13 +147,14 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
   const statusOut = path.join(o.sessionDir, 'status.json')
   if (preset === 'antigravity') {
     const settingsPath = path.join(o.sessionDir, 'agy-settings.json')
+    const statusLine = agyStatusLineOf(o.platform, o.nodePath, o.captureScriptPath)
     const settings: Record<string, unknown> = {
-      statusLine: { type: 'command', command: captureCommand(o.nodePath, o.captureScriptPath), stack_with_default: true }
+      statusLine: { type: 'command', command: statusLine.command, stack_with_default: true }
     }
     if (o.ask) settings.agentMode = ''
     return {
       args: ['--settings', settingsPath, ...(o.resume !== undefined ? ['--conversation', o.resume] : [])],
-      env: { AGY_CLI_OSC7501: 'on', ASTERA_AGENT_STATUS_OUT: statusOut },
+      env: { AGY_CLI_OSC7501: 'on', ASTERA_AGENT_STATUS_OUT: statusOut, ...statusLine.env },
       files: [{ path: settingsPath, content: JSON.stringify(settings) }],
       status: 'osc7501'
     }

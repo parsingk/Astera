@@ -488,7 +488,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     if (version?.refusal) throw coded(version.refusal, agentErrorOf({ kind: 'too-old' }).code, reg.name)
     const sessionDir = path.join(root, id)
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, hostEnv: base, ...(resume !== undefined ? { resume } : {}) })
+    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, hostEnv: base, ...(resume !== undefined ? { resume } : {}) })
     if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
     const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
     if (!resolved.ok) {
