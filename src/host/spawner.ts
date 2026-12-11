@@ -37,7 +37,8 @@ import { binDirFor } from '../core/orchestration/cliInstall'
 import {
   preTrustWorkspace,
   startCoordinatorSession,
-  startWorkerWithChain
+  startWorkerWithChain,
+  type StartCoordinatorArgs
 } from '../core/orchestration/exec/workerStart'
 import { readAccountEntries } from '../core/accounts/accountsFile'
 import { isLoggedIn } from '../core/accounts/loginCheck'
@@ -92,7 +93,8 @@ export type HostLocalName =
 
 export interface HostLocal {
   startWorker: OrchServerDeps['startWorker']
-  startCoordinator: NonNullable<OrchServerDeps['startCoordinator']>
+  /** An account coordinator's start only: `hostOrchDeps` sends an agent coordinator to the agent terminals (release step 2). */
+  startCoordinator(a: StartCoordinatorArgs): Promise<{ sessionId: string }>
   releaseWorker: OrchServerDeps['releaseWorker']
   readWorker: OrchServerDeps['readWorker']
   probeLimit: NonNullable<OrchServerDeps['probeLimit']>

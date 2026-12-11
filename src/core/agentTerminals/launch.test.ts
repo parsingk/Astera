@@ -238,6 +238,36 @@ describe('terminalLaunchOf', () => {
     })
   })
 
+  // Release step 2, Task 3: an agent coordinator's first prompt, the one-line launch prompt, goes on its command line
+  describe('the initial prompt', () => {
+    const P = 'Read C:/x/orch/specs/coordinator-run_1.md and follow the instructions in it'
+    const settings = path.join(dir, 'agy-settings.json')
+
+    it('agy gets the initial prompt with -i', () => {
+      expect(ok(terminalLaunchOf(reviewer('antigravity'), { ...base, initialPrompt: P })).args).toEqual(['--settings', settings, '-i', P])
+      expect(ok(terminalLaunchOf(reviewer('antigravity'), { ...base, guideDir: 'G', initialPrompt: P })).args).toEqual(['--settings', settings, '--add-dir', 'G', '-i', P])
+      // None given, the launch is today's
+      expect(ok(terminalLaunchOf(reviewer('antigravity'), base)).args).toEqual(['--settings', settings])
+    })
+
+    it('OpenCode 2.x and 1.x get the initial prompt with --prompt', () => {
+      const v2 = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: '2.5.1', opencodeSessionId: 'ses_A', initialPrompt: P }))
+      expect(v2.args).toEqual(['--standalone', '--session', 'ses_A', '--prompt', P])
+      expect(v2.conversationId).toBe('ses_A')
+      for (const opencodeVersion of ['1.19.6', null]) {
+        const v1 = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion, initialPrompt: P }))
+        expect(v1.args, String(opencodeVersion)).toEqual(['--prompt', P])
+        expect(v1.status).toBe('plugin')
+      }
+    })
+
+    it('a resume gets no initial prompt', () => {
+      expect(ok(terminalLaunchOf(reviewer('antigravity'), { ...base, resume: 'c-1', initialPrompt: P })).args).toEqual(['--settings', settings, '--conversation', 'c-1'])
+      expect(ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: '2.5.1', resume: 'ses_A', initialPrompt: P })).args).toEqual(['--standalone', '--session', 'ses_A'])
+      expect(ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: '1.19.6', resume: 's-9', initialPrompt: P })).args).toEqual(['--session', 's-9'])
+    })
+  })
+
   it('a copilot or custom registration is refused', () => {
     expect(terminalLaunchOf(reviewer('copilot'), base)).toHaveProperty('error')
     expect(terminalLaunchOf({ id: 'ext_00000002', name: 'x', command: 'mine', args: [] }, base)).toHaveProperty('error')

@@ -528,8 +528,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
 
   /** The rest of what can refuse a start, a create's and a resume's alike, before anything is written: the folder, the
    *  permission setting, the version gate, the launch and its command. Then the environment. `resume` is the
-   *  conversation the agent is started on. */
-  async function prepare(reg: ExternalReviewer, id: string, cwd: string, resume?: string): Promise<Prepared> {
+   *  conversation the agent is started on. `initialPrompt` is a create's first prompt (release step 2: an agent
+   *  coordinator's launch prompt); a resume never passes one. */
+  async function prepare(reg: ExternalReviewer, id: string, cwd: string, resume?: string, initialPrompt?: string): Promise<Prepared> {
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
     const ask = !(await d.bypass())
     const base = d.env(cwd)
@@ -553,7 +554,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     }
     const guide = unreadable ? undefined : await readGuide()
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}) })
+    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}) })
     if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
     const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
     if (!resolved.ok) {
@@ -603,7 +604,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     const preset = terminalPresetOf(reg)
     let id = newAgentTerminalId()
     while (sessions.has(id)) id = newAgentTerminalId()
-    const p = await prepare(reg, id, o.cwd)
+    const p = await prepare(reg, id, o.cwd, undefined, o.initialPrompt)
 
     const rec: AgentTerminalRecord = {
       id,

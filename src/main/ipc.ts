@@ -243,6 +243,7 @@ import { addToUserPath, removeFromUserPath, takeOffUserPathIfItBreaks, userPathS
 import { WorkerTails } from '../core/orchestration/exec/tail'
 import { releaseArgsFor } from '../core/orchestration/exec/release'
 import {
+  accountCoordinatorStart,
   preTrustWorkspace as preTrustWorkspaceFor,
   startCoordinatorSession,
   startWorkerWithChain
@@ -3685,8 +3686,9 @@ export function registerIpc(
         forkWorktree({ repoPath: a.repoPath, name: a.name }, { registry: core.worktrees, log: orchLog }),
       /** 이 Run 을 관리할 코디네이터 세션을 띄운다 — the body, and the reasoning for its brief file,
        *  its one-account chain and its permission mode, is startCoordinatorSession in
-       *  core/orchestration/exec/workerStart.ts. What stays here is the app's spawn adapter. */
-      startCoordinator: (a) =>
+       *  core/orchestration/exec/workerStart.ts. What stays here is the app's spawn adapter.
+       *  An Antigravity or OpenCode coordinator is refused: only the Host opens agent terminals (release step 2). */
+      startCoordinator: async (a) =>
         startCoordinatorSession(
           {
             specsDir,
@@ -3713,7 +3715,7 @@ export function registerIpc(
             },
             log: orchLog
           },
-          a
+          accountCoordinatorStart(a)
         ),
       // A coordinator a hand-over started and cannot use: another one already holds the Run's slot
       // (Task 1 fix round 1, I2). Killed the way worker-stop kills a worker, the app's or the Host's pty.

@@ -189,7 +189,7 @@ import { collaborationResultOf, reportedAttemptOf, type ChangedPathsReading } fr
 import { dispatchView } from './dispatchView'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
-import { appCoordinatorOf } from './appCoordinator'
+import { appCoordinatorOf, type AppCoordinator } from './appCoordinator'
 
 /** One row of `listAccounts`. Named only because the declaration below is a union and repeating the
  *  shape on both sides invites the two halves to drift. */
@@ -301,6 +301,9 @@ export interface AgentTerminalCreate {
   title?: string
   createdBy?: string
   startedBy?: 'agent'
+  /** The session's first prompt, on the agent's command line (release step 2: an agent coordinator's one-line launch
+   *  prompt, coordinatorLaunchPrompt). Never given again on a resume. */
+  initialPrompt?: string
 }
 
 /** The Host's agent terminal sessions (host/agentTerminals.ts, S5b) as a structural port, so nothing in core imports the
@@ -439,6 +442,17 @@ export interface StartedWorker {
   specPath: string
   sandboxKind?: SandboxKind
 }
+
+/** What `startCoordinator` is handed: one Run's coordinator, started on a Claude or Codex account, or as a registered
+ *  Antigravity or OpenCode agent (`ext_` id, release step 2), which the Host opens as an agent terminal session.
+ *  `brief` is the hand-over brief's **body**: the wiring writes it to a file and gives the session one line pointing at it
+ *  (handover.ts's coordinatorLaunchPrompt), since several lines cannot pass through argv. `sandbox`: the Job was made by
+ *  a sandboxed session (Job.sandboxed), and its coordinator starts in its CLI's sandbox (final fix pass, C3); never sent
+ *  with an agent. */
+export type CoordinatorStart = { runId: string; cwd: string; brief: string; sandbox?: true } & (
+  | { accountId: string; agentId?: never }
+  | { agentId: string; accountId?: never }
+)
 
 export interface OrchServerDeps {
   getState(): OrchState
@@ -582,20 +596,11 @@ export interface OrchServerDeps {
    *
    *  주입되지 않으면 코디네이터를 띄우지 않는다 — `probeLimit`·`removeWorktrees` 와 같은 관례이고,
    *  그때 Run 은 앱이 돌린다(옛 동작). */
-  startCoordinator?(a: {
-    runId: string
-    cwd: string
-    accountId: string
-    /** 인계 브리핑의 **본문**. 배선이 이것을 파일로 쓰고, 세션에는 그 파일을 가리키는 한 줄만
-     *  넣는다(handover.ts 의 coordinatorLaunchPrompt) — 여러 줄은 argv 를 지나갈 수 없다. */
-    brief: string
-    /** The Job was made by a sandboxed session (Job.sandboxed): its coordinator starts in its CLI's sandbox (final fix
-     *  pass, C3). */
-    sandbox?: true
-  }): Promise<{ sessionId: string }>
+  startCoordinator?(a: CoordinatorStart): Promise<{ sessionId: string }>
   /** Stops a coordinator session `startCoordinator` opened, when the hand-over finds another one
    *  already in the Run's slot (Task 1 fix round 1, I2). Optional: without it that session is left
-   *  running and the command says so in the log. `reason` is why, for the log line of whoever stops it. */
+   *  running and the command says so in the log. `reason` is why, for the log line of whoever stops it.
+   *  An agent coordinator's `agt_` id is stopped by the Host's agent terminals (release step 2). */
   stopCoordinator?(sessionId: string, reason?: string): Promise<void>
   /** How long `runs resume` waits for a stopped coordinator's slot to empty before it refuses (review
    *  fix round 1, I2). Absent means RESUME_STOP_WAIT_MS; tests shorten it. */
@@ -863,8 +868,9 @@ export interface OrchServerDeps {
   /** The Host's agent terminal sessions (S5b, host/agentTerminals.ts): `sessions create --agent --kind terminal` starts
    *  one, and `sessions list --acp` lists them beside the ACP sessions, as the agent sessions started with --agent. Their
    *  read, send and turn are a terminal's, through `listSessions`, `readSession`, `sendSession` and `sessionTurn`, which
-   *  the Host joins them into. **Only the Host injects it**; absent, `--agent --kind terminal` answers 409. */
-  agentTerminals?: Pick<AgentTerminalsPort, 'create' | 'list'>
+   *  the Host joins them into. **Only the Host injects it**; absent, `--agent --kind terminal` answers 409. `stop` ends an
+   *  agent coordinator (release step 2): the Host's `stopCoordinator` sends it an `agt_` id. */
+  agentTerminals?: Pick<AgentTerminalsPort, 'create' | 'list' | 'stop'>
   /** GitHub through the user's gh (MCP P2-B): the runner, and the worktree registry's entry for a
    *  Run's worktree (its branch, base and repository), or null when the registry does not hold it.
    *  `worktreeOf` is absent on a Host that never loaded its registry (one with no spawner).
@@ -2444,12 +2450,13 @@ const PROFILE_NEEDS_VALUE = '--agent-profile needs a value: a profile id or name
 const PLUGIN_CHECKS_PASSED: unique symbol = Symbol('plugin-checks-passed')
 
 /** Whether `run-start` of a Run id would start a coordinator for it: the one case it does anything. A finished Run, a
- *  paused one, one with a coordinator, or one whose Job names no coordinator account is answered as it is. */
+ *  paused one, one with a coordinator, or one whose Job names no coordinator Astera starts (an account or an agent,
+ *  `appCoordinatorOf`) is answered as it is. */
 function coordinatorWanted(deps: OrchServerDeps, s: OrchState, run: JobRun, job: Job): boolean {
   return (
     !run.coordinatorSessionId &&
     run.paused !== true &&
-    !!job.coordinatorAccountId &&
+    appCoordinatorOf(job) !== undefined &&
     !!deps.startCoordinator &&
     outcomeOf(s, run.id) === 'running'
   )
@@ -2699,9 +2706,10 @@ export async function handleCommand(
   }
 
   /**
-   * Hands `target` to a coordinator started on `accountId` (U1): the Run worktree first, then the
-   * session, then **one** commit of `base` with the worktree recorded, the Job's `autoDispatch` dropped
-   * and the slot attached.
+   * Hands `target` to the coordinator `coord` names (U1): one started on a Claude or Codex account, or a registered
+   * Antigravity or OpenCode agent the Host opens as an agent terminal session (release step 2). The Run worktree first,
+   * then the session, then **one** commit of `base` with the worktree recorded, the Job's `autoDispatch` dropped and the
+   * slot attached.
    *
    * **The one way a Run gets its coordinator.** `run-start` calls it for the sidebar's '실행' and for
    * the ▶ on a Run row; `run-spawn` calls it for a fire and a later `jobs run`. A fire used to start no
@@ -2736,11 +2744,11 @@ export async function handleCommand(
     base: OrchState,
     job: Job,
     target: JobRun,
-    accountId: string,
+    coord: AppCoordinator,
     rebase = false,
     marked = false
   ): Promise<Reply> => {
-    if (!rebase) return startAndAttach(base, job, target, accountId, false)
+    if (!rebase) return startAndAttach(base, job, target, coord, false)
     if (!marked) {
       const current = deps.getState()
       const run = current.runs.find((r) => r.id === target.id)
@@ -2751,7 +2759,7 @@ export async function handleCommand(
         runs: current.runs.map((r) => (r.id === target.id ? { ...r, coordinatorStartingAt: now } : r))
       })
     }
-    const reply = await startAndAttach(deps.getState(), job, target, accountId, true)
+    const reply = await startAndAttach(deps.getState(), job, target, coord, true)
     if (reply.status < 200 || reply.status >= 300) await dropStartMark(target.id, now)
     return reply
   }
@@ -2850,11 +2858,15 @@ export async function handleCommand(
     base: OrchState,
     job: Job,
     target: JobRun,
-    accountId: string,
+    coord: AppCoordinator,
     rebase: boolean
   ): Promise<Reply> => {
     // Both callers ask first and take their own no-coordinator path; this is for the compiler.
     if (!deps.startCoordinator) return bad('starting a coordinator is not available in this build')
+    // An agent runs outside any sandbox, so a sandboxed Job never starts one (run-create refuses to make such a Job; only a
+    // hand-edited file holds one). Refused before the worktree, so there is nothing to clean up.
+    if (coord.kind === 'agent' && job.sandboxed === true)
+      return conflict('a sandboxed Job cannot be coordinated by an Antigravity or OpenCode agent')
     // **워크트리를 먼저 만든다.** 코디네이터를 띄운 뒤에 만들면 그 세션이 첫 명령을 부르는 사이에
     // 워크트리 없는 Run 을 보게 된다. 실패하면 아래 spawn 실패와 같은 처리다 — 아무것도 바꾸지
     // 않고 거절한다(run-start 라면 `pendingStart` 가 남는다).
@@ -2879,32 +2891,41 @@ export async function handleCommand(
     }
     let sessionId: string
     try {
-      const spawned = await deps.startCoordinator({
+      const brief = buildHandoverPrompt({
         runId: target.id,
-        cwd: job.cwd,
-        accountId,
-        // A Job a sandboxed session made: its coordinator starts in the sandbox too (final fix pass, C3)
-        ...(job.sandboxed === true ? { sandbox: true as const } : {}),
-        brief: buildHandoverPrompt({
-          runId: target.id,
-          objective: job.objective,
-          concurrency: job.concurrency ?? DEFAULT_CONCURRENCY,
-          // 같은 이유로 `s` 가 아니다 — '실행' 이 방금 베껴 넣은 Task 들이 그 스냅샷에는 없다.
-          taskCount: base.tasks.filter((t) => t.runId === target.id).length,
-          // policyOf 로 판정한다, target.convergence !== undefined 가 아니다 — 손으로 고친
-          // "convergence": null 은 !== undefined 로는 정책이 있다고 잘못 읽혀 코디네이터 브리핑이
-          // "수렴 중인 Task 는 건드리지 말라"는 문단을 얻는데, 다른 모든 관문(reconciler.ts,
-          // core/orchestration/exec/validation.ts 의 startValidation)은 이미 이 실수를 policyOf 로 고쳐 두었다 — 여기만 남아
-          // 있었다(전체 브랜치 리뷰, Finding 2).
-          // **`s` 가 아니라 방금 만든 회차가 들어 있는 상태로 묻는다.** `s` 는 명령 진입 시점의
-          // 스냅샷이라 이 회차가 없고, 그러면 policyOf 가 회차를 찾지 못해 정책이 걸린 Job 도
-          // "정책 없음" 으로 읽힌다 — 코디네이터가 수렴 절 없는 브리핑을 받는다.
-          convergence: policyOf(base, { runId: target.id }) !== null,
-          githubLifecycle: job.github !== undefined,
-          jobId: job.id,
-          accountId
-        })
+        objective: job.objective,
+        concurrency: job.concurrency ?? DEFAULT_CONCURRENCY,
+        // 같은 이유로 `s` 가 아니다 — '실행' 이 방금 베껴 넣은 Task 들이 그 스냅샷에는 없다.
+        taskCount: base.tasks.filter((t) => t.runId === target.id).length,
+        // policyOf 로 판정한다, target.convergence !== undefined 가 아니다 — 손으로 고친
+        // "convergence": null 은 !== undefined 로는 정책이 있다고 잘못 읽혀 코디네이터 브리핑이
+        // "수렴 중인 Task 는 건드리지 말라"는 문단을 얻는데, 다른 모든 관문(reconciler.ts,
+        // core/orchestration/exec/validation.ts 의 startValidation)은 이미 이 실수를 policyOf 로 고쳐 두었다 — 여기만 남아
+        // 있었다(전체 브랜치 리뷰, Finding 2).
+        // **`s` 가 아니라 방금 만든 회차가 들어 있는 상태로 묻는다.** `s` 는 명령 진입 시점의
+        // 스냅샷이라 이 회차가 없고, 그러면 policyOf 가 회차를 찾지 못해 정책이 걸린 Job 도
+        // "정책 없음" 으로 읽힌다 — 코디네이터가 수렴 절 없는 브리핑을 받는다.
+        convergence: policyOf(base, { runId: target.id }) !== null,
+        githubLifecycle: job.github !== undefined,
+        jobId: job.id,
+        // An agent runs on no account: its planning section names the worker account it may use instead (release step 2)
+        ...(coord.kind === 'account'
+          ? { accountId: coord.id }
+          : { coordinator: 'agent' as const, ...(job.workerAccountId !== undefined ? { workerAccountId: job.workerAccountId } : {}) })
       })
+      const spawned = await deps.startCoordinator(
+        coord.kind === 'account'
+          ? {
+              runId: target.id,
+              cwd: job.cwd,
+              accountId: coord.id,
+              // A Job a sandboxed session made: its coordinator starts in the sandbox too (final fix pass, C3)
+              ...(job.sandboxed === true ? { sandbox: true as const } : {}),
+              brief
+            }
+          : // The Host opens the agent as an agent terminal session (agt_), with no sandbox: a sandboxed Job was refused above
+            { runId: target.id, cwd: job.cwd, agentId: coord.id, brief }
+      )
       sessionId = spawned.sessionId
     } catch (e) {
       // **`pendingStart` 를 그대로 둔다.** 걷어 버리면 실행 버튼이 사라져 사람이 다시 누를 수
@@ -3553,7 +3574,7 @@ export async function handleCommand(
         entry?.paused === true &&
         entry.coordinatorStopPending !== undefined &&
         entry.coordinatorSessionId !== undefined &&
-        jobOf(base, entry)?.coordinatorAccountId !== undefined &&
+        appCoordinatorOf(jobOf(base, entry)) !== undefined &&
         deps.startCoordinator
       ) {
         const stopping = entry.coordinatorSessionId
@@ -3573,21 +3594,23 @@ export async function handleCommand(
       // stop ended it, and without one nothing drives a coordinator Job's Run. The same guard and the
       // same hand-over as the ▶ on a Run row (`run-start` given a run id); the new coordinator's TAKE
       // STOCK section covers joining part-way. A slot that still names a coordinator whose stop is not
-      // pending (a hand-edited file) is left as it is. A Job with no coordinator account,
-      // or a Run that was not paused, resumes as it always did.
+      // pending (a hand-edited file) is left as it is. A Job with no coordinator Astera starts (an account
+      // or an agent), or a Run that was not paused, resumes as it always did.
       const after = deps.getState()
       const run = after.runs.find((r) => r.id === id)
       const job = run && jobOf(after, run)
+      const coord = appCoordinatorOf(job)
       if (
         base.runs.find((r) => r.id === id)?.paused === true &&
         run &&
-        job?.coordinatorAccountId &&
+        job &&
+        coord &&
         deps.startCoordinator &&
         run.coordinatorSessionId === undefined &&
         run.paused !== true &&
         outcomeOf(after, id) === 'running'
       ) {
-        const handed = await handToCoordinator(after, job, run, job.coordinatorAccountId, true)
+        const handed = await handToCoordinator(after, job, run, coord, true)
         if (handed.status < 200 || handed.status >= 300)
           return { status: handed.status, body: { ...(handed.body as object), runId: id } }
         const handedState = deps.getState()
@@ -3988,7 +4011,7 @@ export async function handleCommand(
         // handToCoordinator (I1). **So does a paused Run**: `runs resume` takes it back, not ▶, and a Run
         // a fire replaced (U4) is paused with its coordinator stopped on purpose. The view shows no ▶ on it.
         if (!coordinatorWanted(deps, s, namedRun, runJob)) return okBody(namedRun)
-        return handToCoordinator(s, runJob, namedRun, runJob.coordinatorAccountId!, true)
+        return handToCoordinator(s, runJob, namedRun, appCoordinatorOf(runJob)!, true)
       }
       // **그 밖의 id 는 Job 이다.** '실행' 은 계획을 푸는 일이고, 회차는 그 결과로 생긴다.
       const job = s.jobs.find((j) => j.id === id)
@@ -4025,11 +4048,12 @@ export async function handleCommand(
       if (target.coordinatorSessionId) return commit(jobResForCaller(caller, started))
       // A Run that was already there and has finished: the same as its own row's ▶ (I3).
       if (s.runs.some((r) => r.id === target.id) && outcomeOf(s, target.id) !== 'running') return commit(jobResForCaller(caller, started))
-      const accountId = job.schedule ? undefined : job.coordinatorAccountId
-      if (!accountId || !deps.startCoordinator) return commit(jobResForCaller(caller, started))
+      // An account or a registered agent (release step 2), the same way
+      const coord = job.schedule ? undefined : appCoordinatorOf(job)
+      if (!coord || !deps.startCoordinator) return commit(jobResForCaller(caller, started))
       // Rebased when this call changes nothing on its own (no gate to release, no first Run): the ▶
       // on a Job row restarting its latest Run's coordinator (handToCoordinator's `rebase`).
-      return handToCoordinator(started.state, job, target, accountId, started.state === s)
+      return handToCoordinator(started.state, job, target, coord, started.state === s)
     }
     case 'run-pause': {
       const id = str(args.run)
@@ -4437,7 +4461,7 @@ export async function handleCommand(
       const made = startJobRun(base, id, now)
       // **The Run is committed already marked "coordinator starting"** when it will get one (I1): there
       // is no moment in which a ▶ sees it with neither a coordinator nor a start in flight.
-      const willHandOver = made.ok && base.jobs.find((j) => j.id === id)?.coordinatorAccountId !== undefined && deps.startCoordinator !== undefined
+      const willHandOver = made.ok && appCoordinatorOf(base.jobs.find((j) => j.id === id)) !== undefined && deps.startCoordinator !== undefined
       const spawned: typeof made =
         made.ok && willHandOver
           ? (() => {
@@ -4450,8 +4474,9 @@ export async function handleCommand(
       const after = deps.getState()
       const job = after.jobs.find((j) => j.id === id)
       const run = after.runs.find((r) => r.id === spawned.value.id)
-      if (!willHandOver || !job?.coordinatorAccountId || !run) return reply
-      const handed = await handToCoordinator(after, job, run, job.coordinatorAccountId, true, true)
+      const coord = appCoordinatorOf(job)
+      if (!willHandOver || !job || !coord || !run) return reply
+      const handed = await handToCoordinator(after, job, run, coord, true, true)
       if (handed.status >= 200 && handed.status < 300) {
         const withCoordinator = deps.getState().runs.find((r) => r.id === run.id)
         return withCoordinator ? okBody(withCoordinator) : reply

@@ -12184,6 +12184,195 @@ describe('run-create --coordinator-agent and --worker-account', () => {
   })
 })
 
+// Release step 2, Task 3: a Job coordinated by an Antigravity or OpenCode agent hands each Run to that agent wherever an
+// account coordinator's Job hands it to the account: '실행' and the ▶ (run-start), a fire (run-spawn) and runs resume.
+// The Host opens it as an agent terminal session, so the slot holds an agt_ id; the command layer only sends `agentId`.
+describe('an agent coordinator is started where an account coordinator is', () => {
+  const AGY: ExternalReviewer = { id: 'ext_agy', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+  const AGT = 'agt_0123456789ab'
+  const person = { sessionId: '', role: 'cli' as const }
+  const setup = () => {
+    const made: string[] = []
+    const discarded: string[] = []
+    const stopped: string[] = []
+    const startCoordinator = vi.fn(async (_a: Parameters<NonNullable<OrchServerDeps['startCoordinator']>>[0]) => ({ sessionId: AGT }))
+    const deps = Object.assign(makeDeps(), {
+      listAccounts: () => [{ id: 'acc_c', label: 'c', provider: 'claude' as const }],
+      agents: createHostAgents({
+        registrations: async () => [AGY],
+        platform: 'win32',
+        env: () => ({}),
+        spawn: () => {
+          throw new Error('nothing may be started')
+        },
+        clientVersion: 'test'
+      }),
+      // The Host's agent terminals: the command layer reaches them only through startCoordinator and stopCoordinator
+      agentTerminals: {
+        create: vi.fn(async (): Promise<HostSession> => {
+          throw new Error('the command layer opens no terminal itself')
+        }),
+        list: () => [],
+        stop: vi.fn(async () => ({ via: 'killed' as const }))
+      },
+      makeRunWorktree: async (a: { repoPath: string; name: string }) => {
+        made.push(a.name)
+        return `D:/wt/${a.name}`
+      },
+      discardRunWorktree: async (p: string) => {
+        discarded.push(p)
+        return { removed: true, inUse: false }
+      },
+      startCoordinator,
+      stopCoordinator: async (sessionId: string) => {
+        stopped.push(sessionId)
+      }
+    })
+    return Object.assign(deps, { startCoordinator, made, discarded, stopped })
+  }
+  const as = (deps: OrchServerDeps, cmd: string, args: Record<string, unknown>) => handleCommand(deps, person, cmd, args)
+  /** A Job as New Run makes one for an agent: `auto`, waiting for '실행'. */
+  const agentJob = async (deps: OrchServerDeps, extra: Record<string, unknown> = {}): Promise<string> => {
+    const r = await as(deps, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c', ...extra })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    return (r.body as { id: string }).id
+  }
+  const exited = async (deps: OrchServerDeps, sessionId: string): Promise<void> => {
+    const released = coordinatorReleaseOf(deps.getState(), sessionId, 0)
+    if (released) await deps.setState(released.state)
+  }
+  /** What the n-th start sent, and that it sent no account and no sandbox. */
+  const sent = (deps: ReturnType<typeof setup>, n = 0) => {
+    const a = deps.startCoordinator.mock.calls[n][0] as Record<string, unknown>
+    expect(a).not.toHaveProperty('accountId')
+    expect(a).not.toHaveProperty('sandbox')
+    return a
+  }
+
+  it('run-create with coordinatorAgent and auto, as New Run sends it, starts the agent coordinator', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps)
+    // Nothing runs until '실행', as for an account
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    expect((await as(deps, 'run-start', { run: jobId })).status).toBe(200)
+    expect(deps.startCoordinator).toHaveBeenCalledTimes(1)
+    const a = sent(deps)
+    expect(a).toMatchObject({ runId: deps.getState().runs[0].id, cwd: 'D:/p', agentId: 'ext_agy' })
+    // The planning brief names the worker account as the only one
+    expect(a.brief).toContain('- Account: `--account acc_c`, the only Claude or Codex account you may use;')
+    expect(a.brief).not.toContain('accounts list --json')
+  })
+
+  it('run-start of a coordinator-agent Job starts the agent and attaches its agt_ session', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps)
+    expect((await as(deps, 'run-start', { run: jobId })).status).toBe(200)
+    const run = deps.getState().runs[0]
+    expect(run.coordinatorSessionId).toBe(AGT)
+    expect(run.coordinatorStartingAt).toBeUndefined()
+    expect(run.worktree).toBe(`D:/wt/${deps.made[0]}`)
+    const job = deps.getState().jobs[0]
+    expect(job).not.toHaveProperty('autoDispatch')
+    expect(job).not.toHaveProperty('pendingStart')
+    expect(sent(deps)).toMatchObject({ agentId: 'ext_agy' })
+    // The ▶ on the Run row once that session has gone: the agent again, on the same Run
+    await exited(deps, AGT)
+    deps.startCoordinator.mockResolvedValueOnce({ sessionId: 'agt_00000000000b' })
+    expect((await as(deps, 'run-start', { run: run.id })).status).toBe(200)
+    expect(sent(deps, 1)).toMatchObject({ runId: run.id, agentId: 'ext_agy' })
+    expect(deps.getState().runs[0].coordinatorSessionId).toBe('agt_00000000000b')
+    // A worker account Job without one: the brief says to delegate only
+    const bare = setup()
+    const bareJob = await agentJob(bare, { workerAccount: undefined })
+    await as(bare, 'run-start', { run: bareJob })
+    expect(sent(bare).brief).toContain('- Account: none. Hand each Task to a registered agent with `astera tasks delegate`; accounts are refused.')
+  })
+
+  it('a scheduled fire of a coordinator-agent Job hands the Run to the agent', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps, { schedule: { kind: 'daily', time: '09:00' } })
+    // '실행' on a schedule only arms it
+    expect((await as(deps, 'run-start', { run: jobId })).status).toBe(200)
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    const r = await as(deps, 'run-spawn', { run: jobId, unlessRunning: true })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    const run = deps.getState().runs.find((x) => x.jobId === jobId)!
+    expect(sent(deps)).toMatchObject({ runId: run.id, agentId: 'ext_agy' })
+    expect(run.coordinatorSessionId).toBe(AGT)
+    expect(run.coordinatorStartingAt).toBeUndefined()
+    // Driven by the agent, not by the app's placing
+    expect(run.autoDispatch).toBeUndefined()
+  })
+
+  it('runs resume of a paused coordinator-agent Run starts the agent again', async () => {
+    const deps = Object.assign(setup(), { resumeStopWaitMs: 60 })
+    const jobId = await agentJob(deps)
+    await as(deps, 'run-start', { run: jobId })
+    const runId = deps.getState().runs[0].id
+    expect((await as(deps, 'runs-stop', { id: runId })).body).toMatchObject({ paused: true, coordinatorStopped: true })
+    expect(deps.stopped).toEqual([AGT])
+    // While the stopped agent is still in its slot, a resume waits for it, then refuses and changes nothing
+    const before = deps.getState().runs[0]
+    expect((await as(deps, 'runs-resume', { id: runId })).status).toBe(409)
+    expect(deps.getState().runs[0]).toEqual(before)
+    await exited(deps, AGT)
+    deps.startCoordinator.mockResolvedValueOnce({ sessionId: 'agt_00000000000b' })
+    const r = await as(deps, 'runs-resume', { id: runId })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(deps.startCoordinator).toHaveBeenCalledTimes(2)
+    expect(sent(deps, 1)).toMatchObject({ runId, agentId: 'ext_agy' })
+    expect(sent(deps, 1).brief).toContain('TAKE STOCK BEFORE YOU START ANYTHING')
+    const run = deps.getState().runs[0]
+    expect(run.paused).toBeUndefined()
+    expect(run.coordinatorSessionId).toBe('agt_00000000000b')
+  })
+
+  // Review Focus 2: the registration was deleted, hidden or made a non-terminal one after the Job was made. The Host's
+  // agent terminals refuse the start (NOT_FOUND, UNSUPPORTED_AGENT), and the start fails as an account's does.
+  it('a coordinator-agent Job whose registration is gone refuses the start, says why and removes the fresh Run worktree', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps)
+    deps.startCoordinator.mockRejectedValueOnce(Object.assign(new Error('no agent is registered as ext_agy'), { code: 'NOT_FOUND' }))
+    const r = await as(deps, 'run-start', { run: jobId })
+    expect(r.status).toBe(400)
+    expect((r.body as { error: string }).error).toBe('could not start the coordinator: Error: no agent is registered as ext_agy')
+    expect(deps.made).toHaveLength(1)
+    expect(deps.discarded).toEqual([`D:/wt/${deps.made[0]}`])
+    // Nothing else changed: no Run, and '실행' is still there to press
+    expect(deps.getState().runs).toEqual([])
+    expect(deps.getState().jobs[0].pendingStart).toBe(true)
+
+    // A fire: its Run stays, with no coordinator and no start mark, and the reply names it with the reason
+    const fired = setup()
+    const scheduled = await agentJob(fired, { schedule: { kind: 'daily', time: '09:00' } })
+    await as(fired, 'run-start', { run: scheduled })
+    const why = 'Antigravity does not open in a terminal: only Antigravity and OpenCode do'
+    fired.startCoordinator.mockRejectedValueOnce(Object.assign(new Error(why), { code: 'UNSUPPORTED_AGENT' }))
+    const f = await as(fired, 'run-spawn', { run: scheduled, unlessRunning: true })
+    expect(f.status).toBe(400)
+    const run = fired.getState().runs.find((x) => x.jobId === scheduled)!
+    expect(f.body).toMatchObject({ error: `could not start the coordinator: Error: ${why}`, jobId: scheduled, runId: run.id })
+    expect(fired.discarded).toEqual([`D:/wt/${fired.made[0]}`])
+    expect(run.coordinatorSessionId).toBeUndefined()
+    expect(run.coordinatorStartingAt).toBeUndefined()
+    expect(run.worktree).toBeUndefined()
+  })
+
+  // Global constraint: an agent coordinator is never started for a sandboxed Job (only a hand-edited file holds one)
+  it('a sandboxed Job never starts its agent coordinator', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps)
+    const s = deps.getState()
+    await deps.setState({ ...s, jobs: s.jobs.map((j) => ({ ...j, sandboxed: true as const })) })
+    const r = await as(deps, 'run-start', { run: jobId })
+    expect(r.status).toBe(409)
+    expect((r.body as { error: string }).error).toBe('a sandboxed Job cannot be coordinated by an Antigravity or OpenCode agent')
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    expect(deps.made).toEqual([])
+    expect(deps.getState().runs).toEqual([])
+  })
+})
+
 // Universal agents Task 10: `tasks delegate` (the plan's task-delegate) hands a Task to any eligible agent with acceptance
 // criteria and a durable key, and Astera places it (hostPlaced), whoever drives the Run.
 describe('tasks-delegate (task-delegate)', () => {

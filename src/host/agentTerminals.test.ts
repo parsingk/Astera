@@ -1017,6 +1017,25 @@ describe('agent terminals: stop and resume', () => {
     expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
   })
 
+  // Release step 2, Task 3: an agent coordinator's launch prompt is its start's first prompt, on the command line; a resume
+  // goes back into the conversation it left and is never handed the prompt again
+  it('a start carries its initial prompt on the command line, and a resume never does', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, asked } = managerOf(profileDir, [AGY])
+    const P = 'Read C:/x/orch/specs/coordinator-run_1.md and follow the instructions in it'
+    const row = await m.create({ agentId: AGY.id, cwd, startedBy: 'agent', initialPrompt: P }, { callerBoxed: false })
+    const settingsPath = path.join(terminalsDir(profileDir), row.id, 'agy-settings.json')
+    expect(asked[0]).toEqual({ command: 'agy', args: ['--settings', settingsPath, '-i', P] })
+    expect(ptys.opened[0].args).toEqual(['--settings', settingsPath, '-i', P])
+    // Nothing of it is kept for later: not in the record, not in the pty's note
+    expect(JSON.stringify(await readAgentTerminalRegistry(profileDir))).not.toContain(P)
+    expect(JSON.stringify(ptys.opened[0].meta)).not.toContain(P)
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    await m.resume(row.id, { callerBoxed: false })
+    expect(ptys.opened[1].args).toEqual(['--settings', settingsPath, '--conversation', 'conv-1'])
+    expect(asked[1]).toEqual({ command: 'agy', args: ['--settings', settingsPath, '--conversation', 'conv-1'] })
+  })
+
   it('resume relaunches opencode with --session <id> and writes its plugin again', async () => {
     const { profileDir, cwd } = folders()
     const { m, ptys } = managerOf(profileDir, [OPENCODE])

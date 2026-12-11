@@ -4,7 +4,7 @@
 // control plane design §5) — S2 made startWorker local (HOST_LOCAL), and this file changed while
 // `handleCommand` did not.
 import type { CheckWaits } from '../core/orchestration/checkWaits'
-import { keptBecause, keptPhrase, type OrchAccount, type OrchRunConfig, type OrchServerDeps } from '../core/orchestration/command'
+import { keptBecause, keptPhrase, type CoordinatorStart, type OrchAccount, type OrchRunConfig, type OrchServerDeps } from '../core/orchestration/command'
 import type { JobEvent, Provider } from '../core/types'
 import type { OrchState } from '../core/orchestration/state'
 import { AppUnreachable, leftNothingBehind, wasRefusedBeforeActing } from '../core/host/orchProtocol'
@@ -17,6 +17,8 @@ import type { HostRolling } from './rolling'
 import type { HostChats } from './hostChats'
 import type { HostWorkUnits } from './hostWorkUnits'
 import { chatPendingOf, type ChatPrompt, type ChatPromptList } from '../core/sessions/chatRead'
+import { isAgentTerminalId } from '../core/agentTerminals/ids'
+import { startAgentCoordinator } from './agentCoordinator'
 
 /** What the Host answers out of itself. `runningSessions` and `appVersion` look like app questions
  *  and are not: the Host knows its own version and its own session registry, and `status` and
@@ -786,8 +788,11 @@ export function hostOrchDeps(a: {
    *  answers 409, and an `acp_` id goes the way any session id goes. */
   acpSessions?: OrchServerDeps['acpSessions']
   /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts). Absent: `--agent --kind terminal` answers
-   *  409. */
+   *  409, and no Antigravity or OpenCode coordinator is started. */
   agentTerminals?: OrchServerDeps['agentTerminals']
+  /** The spec folder this Host writes into (`<profile>/orch/specs`), given with its spawner as `createHostOrch`'s is: an
+   *  agent coordinator's brief goes there (release step 2). Absent: no agent coordinator is started. */
+  specsDir?: string
   /** The Host's own session work units (HOST_TRACKS, E2 §5), asked whether it is their writer at every
    *  call. Null or absent (no spawner): `trackingEnabled` and `sessionTasks.*` only forward, as before. */
   workUnits?: (Pick<HostWorkUnits, 'isWriter' | 'trackingEnabled'> & {
@@ -986,6 +991,7 @@ export function hostOrchDeps(a: {
    * **The Host's agent terminal sessions, a start marked** (S5b Task 7; NOT_FORWARDED): once a session runs. A refusal
    * before any (Enforce, a sandboxed caller, a registration that opens no terminal) marks none, and neither does a start
    * that failed, which leaves no session behind (no pty, or one ended with no record), so a keyed retry starts again.
+   * A stop is not marked, as `stopCoordinator`, its one caller, is not: it ends a session a start already marked.
    */
   const agentTerminals: OrchServerDeps['agentTerminals'] = a.agentTerminals && {
     list: () => a.agentTerminals!.list(),
@@ -993,7 +999,8 @@ export function hostOrchDeps(a: {
       const row = await a.agentTerminals!.create(o, c)
       a.onEffect?.()
       return row
-    }
+    },
+    stop: (id) => a.agentTerminals!.stop(id)
   }
   /** An `acp_` id the Host's ACP sessions hold: answered by them before any chat name forwards it to an app. */
   const acpHolds = (id: string | undefined): boolean => id !== undefined && acpSessions !== undefined && acpSessions.has(id)
@@ -1220,6 +1227,17 @@ export function hostOrchDeps(a: {
    * already decided its answer (the slot it kept), and this only tidies up.
    */
   const stopCoordinator = async (sessionId: string, reason?: string): Promise<void> => {
+    // An Antigravity or OpenCode coordinator is an agent terminal session: its manager ends it (release step 2). Its end
+    // comes through the pty's exit, as any end does; a refusal (BUSY while it is being resumed, NOT_FOUND) is logged
+    if (isAgentTerminalId(sessionId) && a.agentTerminals) {
+      try {
+        const { via } = await a.agentTerminals.stop(sessionId)
+        a.log(`coordinator ${sessionId} ${via === 'killed' ? 'stopped' : 'had already ended'}${reason === undefined ? '' : `: ${reason}`}`)
+      } catch (err) {
+        a.log(`coordinator ${sessionId} could not be stopped: ${err instanceof Error ? err.message : String(err)}`)
+      }
+      return
+    }
     if (a.local?.stopSession?.(sessionId, reason)) return
     if (!a.hasApp()) {
       a.log(`coordinator ${sessionId} could not be stopped: this Host does not hold it and no app is attached`)
@@ -1422,6 +1440,22 @@ export function hostOrchDeps(a: {
       )
     ])
   )
+  /** HOST_LOCAL's `startCoordinator`, built above with the rest: an account coordinator's start, as before. */
+  const startAccountCoordinator = remote.startCoordinator as (s: CoordinatorStart) => Promise<{ sessionId: string }>
+  /**
+   * **A Run's coordinator** (release step 2): an account's goes the way it always did (HOST_LOCAL, the spawner, marked
+   * once by `hostLocal`), and a registered Antigravity or OpenCode agent's is opened by this Host's agent terminals, never
+   * asked of an app, which has none. Its start is marked once a session runs, by the `agentTerminals` wrapper above: one
+   * mark per start, as the account's. A Host with no agent terminals, or no specs folder (one started without the astera
+   * command, whose coordinator could run nothing), refuses it before anything is written.
+   */
+  const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string }> => {
+    if (s.agentId === undefined) return startAccountCoordinator(s)
+    if (!agentTerminals || a.specsDir === undefined)
+      throw new Error('this Astera Host cannot start an Antigravity or OpenCode coordinator: it was started without the astera command')
+    return startAgentCoordinator({ specsDir: a.specsDir, terminals: agentTerminals }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief })
+  }
+
   return {
     getState: a.getState,
     setState: a.setState,
@@ -1462,6 +1496,7 @@ export function hostOrchDeps(a: {
         }
       : {}),
     ...remote,
+    startCoordinator,
     ...nested
   } as unknown as OrchServerDeps
 }

@@ -7,6 +7,7 @@ import { HostRetiring } from '../core/host/hostRetiring'
 import { AppUnreachable } from '../core/host/orchProtocol'
 import os from 'node:os'
 import path from 'node:path'
+import { promises as fsp } from 'node:fs'
 import { PtyRegistry } from './registry'
 import { ProcRegistry } from './procRegistry'
 import { registrySessions } from './sessions'
@@ -1166,6 +1167,89 @@ describe('stopCoordinator', () => {
   })
 })
 
+// Release step 2, Task 3: an Antigravity or OpenCode coordinator is an agent terminal session the Host opens and stops; an
+// account coordinator goes the spawner's way, as before
+describe('an agent coordinator', () => {
+  const AGT = 'agt_0123456789ab'
+  const row = { id: AGT, kind: 'terminal' as const, title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown' as const }
+  const terminals = () => ({
+    create: vi.fn(async () => row),
+    list: vi.fn(() => [row]),
+    stop: vi.fn(async (): Promise<{ via: 'killed' | 'already-closed' }> => ({ via: 'killed' }))
+  })
+
+  it('stopCoordinator sends an agt_ id to the agent terminals', async () => {
+    const t = terminals()
+    const act = vi.fn()
+    const stopSession = vi.fn(() => true)
+    const logs: string[] = []
+    const deps = hostOrchDeps(base({ act, log: (m) => logs.push(m), local: fakeLocal({ stopSession }), agentTerminals: t }))
+    await deps.stopCoordinator!(AGT, 'the run was stopped')
+    expect(t.stop).toHaveBeenCalledWith(AGT)
+    expect(stopSession).not.toHaveBeenCalled()
+    expect(act).not.toHaveBeenCalled()
+    // A stop the manager refuses is logged, never thrown: the command has decided its answer already
+    t.stop.mockRejectedValueOnce(Object.assign(new Error(`no agent terminal session ${AGT} on this Host`), { code: 'NOT_FOUND' }))
+    await expect(deps.stopCoordinator!(AGT)).resolves.toBeUndefined()
+    expect(logs.join('\n')).toContain(`coordinator ${AGT} could not be stopped`)
+    expect(act).not.toHaveBeenCalled()
+  })
+
+  it('stopCoordinator sends any other id to the spawner', async () => {
+    const t = terminals()
+    const act = vi.fn()
+    const stopSession = vi.fn(() => true)
+    const deps = hostOrchDeps(base({ act, local: fakeLocal({ stopSession }), agentTerminals: t }))
+    await deps.stopCoordinator!('ses_c', 'the run was stopped')
+    expect(stopSession).toHaveBeenCalledWith('ses_c', 'the run was stopped')
+    expect(t.stop).not.toHaveBeenCalled()
+    // Not held by the Host either: the app, as before
+    await hostOrchDeps(base({ act, local: fakeLocal({ stopSession: () => false }), agentTerminals: t })).stopCoordinator!('ses_a')
+    expect(act).toHaveBeenCalledWith('stopCoordinator', ['ses_a'])
+    expect(t.stop).not.toHaveBeenCalled()
+  })
+
+  it('startCoordinator with agentId opens an agent terminal, with accountId the spawner', async () => {
+    const specsDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'astera-orchdeps-coord-'))
+    try {
+      const t = terminals()
+      const act = vi.fn()
+      const local = fakeLocal()
+      let effects = 0
+      const deps = hostOrchDeps(base({ act, local, specsDir, onEffect: () => void (effects += 1), agentTerminals: t }))
+      const agent = { runId: 'run_abcdefghijklmnop', cwd: 'D:/p', agentId: 'ext_0000a9a9', brief: 'B' }
+      expect(await deps.startCoordinator!(agent)).toEqual({ sessionId: AGT })
+      expect(t.create).toHaveBeenCalledWith(
+        expect.objectContaining({ agentId: 'ext_0000a9a9', cwd: 'D:/p', startedBy: 'agent', initialPrompt: expect.stringContaining('/coordinator-run_abcdefghijklmnop.md') }),
+        { callerBoxed: false }
+      )
+      expect(await fsp.readFile(path.join(specsDir, 'coordinator-run_abcdefghijklmnop.md'), 'utf8')).toBe('B')
+      expect(local.startCoordinator).not.toHaveBeenCalled()
+      // One mark for the start, as the account branch makes one
+      expect(effects).toBe(1)
+      const account = { runId: 'r', cwd: 'D:/p', accountId: 'a', brief: 'b' }
+      expect(await deps.startCoordinator!(account)).toEqual({ sessionId: 'ses_c' })
+      expect(local.startCoordinator).toHaveBeenCalledWith(account)
+      expect(t.create).toHaveBeenCalledTimes(1)
+      expect(effects).toBe(2)
+      // A start the agent terminals refuse leaves no session, and no mark
+      t.create.mockRejectedValueOnce(Object.assign(new Error('no agent is registered as ext_0000a9a9'), { code: 'NOT_FOUND' }))
+      await expect(deps.startCoordinator!(agent)).rejects.toThrow('no agent is registered as ext_0000a9a9')
+      expect(effects).toBe(2)
+      expect(act).not.toHaveBeenCalled()
+      // A Host with no agent terminals or no specs folder starts no agent coordinator, and asks no app for one
+      for (const over of [{ agentTerminals: undefined }, { specsDir: undefined }]) {
+        const without = hostOrchDeps(base({ act, local, specsDir, agentTerminals: t, ...over }))
+        await expect(without.startCoordinator!(agent)).rejects.toThrow('Antigravity or OpenCode coordinator')
+      }
+      expect(t.create).toHaveBeenCalledTimes(2)
+      expect(act).not.toHaveBeenCalled()
+    } finally {
+      await fsp.rm(specsDir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('hostOrchDeps — HOST_CHATS (chat takeover §3.5)', () => {
   const prompt = (sessionId: string): ChatPrompt => ({ sessionId, id: 'r1', kind: 'approval', tool: 'Bash', summary: 's' })
   const chats = (writerOf: string[]) => ({
@@ -1587,10 +1671,15 @@ describe('hostOrchDeps — acpSessions (S5 Task 9)', () => {
     const row = { id: 'agt_0123456789ab', kind: 'terminal' as const, title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown' as const }
     const create = vi.fn(async () => row)
     const list = vi.fn(() => [row])
+    const stop = vi.fn(async () => ({ via: 'killed' as const }))
     const act = vi.fn()
     let effects = 0
-    const deps = hostOrchDeps(base({ act, onEffect: () => void (effects += 1), agentTerminals: { create, list } }))
+    const deps = hostOrchDeps(base({ act, onEffect: () => void (effects += 1), agentTerminals: { create, list, stop } }))
     expect(deps.agentTerminals?.list()).toEqual([row])
+    expect(effects).toBe(0)
+    // A stop passes through, unmarked: it ends a session a start already marked (release step 2)
+    expect(await deps.agentTerminals?.stop(row.id)).toEqual({ via: 'killed' })
+    expect(stop).toHaveBeenCalledWith(row.id)
     expect(effects).toBe(0)
     expect(await deps.agentTerminals?.create({ agentId: 'ext_0000a9a9', cwd: 'D:/p' }, { callerBoxed: false })).toEqual(row)
     expect(create).toHaveBeenCalledWith({ agentId: 'ext_0000a9a9', cwd: 'D:/p' }, { callerBoxed: false })

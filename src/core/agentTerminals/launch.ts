@@ -167,6 +167,9 @@ type Options = {
    *  folder. Absent when the Host has no guide to give. OpenCode finds its copy in `opencodeConfigDir` and takes no argument. */
   guideDir?: string
   resume?: string
+  /** The session's first prompt, on its command line (release step 2: an agent coordinator's one-line launch prompt): agy
+   *  `-i`, OpenCode `--prompt`. Ignored on a resume, which goes back into the conversation it left. */
+  initialPrompt?: string
   hostEnv: Record<string, string | undefined>
 }
 
@@ -176,6 +179,7 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
   const preset = presetOf(agent)
   if (preset === null || !TERMINAL_PRESETS.has(preset)) return { error: 'This agent has no terminal session.' }
   const statusOut = path.join(o.sessionDir, 'status.json')
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
   if (preset === 'antigravity') {
     const settingsPath = path.join(o.sessionDir, 'agy-settings.json')
     const statusLine = agyStatusLineOf(o.platform, o.nodePath, o.captureScriptPath)
@@ -184,7 +188,13 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
     }
     if (o.ask) settings.agentMode = ''
     return {
-      args: ['--settings', settingsPath, ...(o.guideDir !== undefined ? ['--add-dir', o.guideDir] : []), ...(o.resume !== undefined ? ['--conversation', o.resume] : [])],
+      args: [
+        '--settings',
+        settingsPath,
+        ...(o.guideDir !== undefined ? ['--add-dir', o.guideDir] : []),
+        ...(o.resume !== undefined ? ['--conversation', o.resume] : []),
+        ...(prompt !== undefined ? ['-i', prompt] : [])
+      ],
       env: { AGY_CLI_OSC7501: 'on', ASTERA_AGENT_STATUS_OUT: statusOut, ...statusLine.env },
       files: [{ path: settingsPath, content: JSON.stringify(settings) }],
       status: 'osc7501'
@@ -195,7 +205,10 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
   const conversationId = o.resume ?? o.opencodeSessionId
   // 2.x: --standalone, since its default TUI shares one background service, which would give every session the first one's
   // environment and token. --session creates the conversation under the id Astera chose
-  const args = v2 ? ['--standalone', '--session', conversationId] : o.resume !== undefined ? ['--session', o.resume] : []
+  const args = [
+    ...(v2 ? ['--standalone', '--session', conversationId] : o.resume !== undefined ? ['--session', o.resume] : []),
+    ...(prompt !== undefined ? ['--prompt', prompt] : [])
+  ]
   const env: Record<string, string> = { ASTERA_AGENT_STATUS_OUT: statusOut }
   // 2.x does not read OPENCODE_PERMISSION; it reads the same map in inline config, which 1.x ignores. A version that could
   // not be read gets both, so it asks on either major
