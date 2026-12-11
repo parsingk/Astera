@@ -54,3 +54,16 @@ describe('the agent terminal sessions’ words', () => {
       for (const k of ['session.new.terminalAgents.reopen', 'session.new.terminalAgents.running']) expect(Object.keys(CATALOGS[lang].messages), `${lang} ${k}`).not.toContain(k)
   })
 })
+
+// Round 3, R10: History's 세션 이어하기 › 대화 for an agent that opens no past conversation in a chat
+describe('an agent conversation’s 대화 refusal', () => {
+  it('exists in en, ko, ja and es, names the agent, with no sentence dash and never the word CLI', () => {
+    for (const lang of LANGS) {
+      const text = (CATALOGS[lang].messages as Record<string, string | undefined>)['history.agent.chatCannotOpen'] ?? ''
+      expect(text.trim(), lang).not.toBe('')
+      expect(text, lang).toContain('{agent}')
+      expect(text, lang).not.toMatch(/\s[—–-]\s|[—–]/)
+      expect(text, lang).not.toMatch(/\bCLI\b/)
+    }
+  })
+})

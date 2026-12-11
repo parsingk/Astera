@@ -2267,6 +2267,7 @@ export const en: Record<keyof typeof ko, string> = {
   'history.agent.storeMismatchNoMajor': 'This conversation was made in OpenCode {store}. The registered OpenCode cannot continue it.',
   'history.agent.versionUnknown': 'OpenCode\'s version could not be read, so the conversation cannot be continued.',
   'history.agent.otherAgent': 'This conversation is not {agent}\'s, so it cannot be continued.',
+  'history.agent.chatCannotOpen': '{agent} cannot continue a past conversation as a chat.',
   'history.preview.truncated': '(recent turns only)',
   'history.preview.me': 'Me',
   'history.resume.folderMissingTitle': 'Project folder not found',

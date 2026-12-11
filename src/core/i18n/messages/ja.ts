@@ -2283,6 +2283,7 @@ export const ja: Catalog = {
   'history.agent.storeMismatchNoMajor': 'この会話は OpenCode {store} で作られました。登録済みの OpenCode のバージョンでは続きを開けません。',
   'history.agent.versionUnknown': 'OpenCode のバージョンを読み取れないため、続きを開けません。',
   'history.agent.otherAgent': 'この会話は {agent} のものではないため、続きを開けません。',
+  'history.agent.chatCannotOpen': '{agent} は過去の会話をチャットで続けられません。',
   'history.preview.truncated': '(最近の会話のみ)',
   'history.preview.me': '自分',
   'history.resume.folderMissingTitle': 'プロジェクトフォルダーなし',

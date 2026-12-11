@@ -6767,6 +6767,9 @@ export default function App(): React.JSX.Element {
                   onResume={resumeFromHistory}
                   // 이어서 열기 of an Antigravity or OpenCode conversation: its tab opens where a New Session's does, in the active group
                   onOpenAgentTerminal={(tab) => openAgentTerminal(tab, null)}
+                  // Its 대화 (round 3, R10), offered as New Session's agent chat is
+                  agentSessions={acpHostOn}
+                  onOpenAgentSession={(tab) => openAcpSession(tab, null)}
                 />
               </>
             )}

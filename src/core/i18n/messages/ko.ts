@@ -2408,6 +2408,7 @@ export const ko = {
   'history.agent.storeMismatchNoMajor': '이 대화는 OpenCode {store}에서 만들었습니다. 등록된 OpenCode 버전으로는 이어서 열 수 없습니다.',
   'history.agent.versionUnknown': 'OpenCode 버전을 읽지 못해 이어서 열 수 없습니다.',
   'history.agent.otherAgent': '이 대화는 {agent}의 대화가 아니라서 이어서 열 수 없습니다.',
+  'history.agent.chatCannotOpen': '{agent}은(는) 지난 대화를 대화 방식으로 이어서 열 수 없습니다.',
   'history.preview.truncated': '(최근 대화만)',
   'history.preview.me': '나',
   'history.resume.folderMissingTitle': '프로젝트 폴더 없음',

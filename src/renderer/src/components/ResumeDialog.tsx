@@ -15,8 +15,8 @@ import { Select, type SelectOption } from './Select'
 import { ScheduleFields } from './ScheduleFields'
 import { backdropProps } from '../lib/backdrop'
 import { useAgentProfilesNaming } from '../lib/agentProfiles'
-import { localAcpCall } from '../lib/acpSessions'
-import { agentChoices, agentPickAfterLoad, assistantLabel, continueConversation, continueDialogState, refusalIsFinal, resumeScheduleHintKey } from '../lib/agentHistory'
+import { localAcpCall, type AcpTabRef } from '../lib/acpSessions'
+import { agentChoices, agentPickAfterLoad, assistantLabel, continueChatConversation, continueConversation, continueDialogState, refusalIsFinal, resumeScheduleHintKey } from '../lib/agentHistory'
 import { registerAgentScheduleAfterStart } from '../lib/agentSchedule'
 import type { AgentTerminalTab } from '../lib/agentTerminals'
 import { callErrorText } from '../lib/remoteSessions'
@@ -82,10 +82,12 @@ export function AgentRegistrationSelect({
  *  at all to enable Slack. Now the saved values are only the checkbox initial values, and what goes to
  *  spawn is what the user settled on.
  *
- *  An Antigravity or OpenCode conversation (`entry.agent`) is resumed in the same window: it continues in a terminal, in its
- *  own folder, on a registration of its agent, so the window offers 터미널 alone, lists those registrations in the account
- *  row and hides what an agent has no use for (the original account, rolling, profiles). Its confirm starts the agent's
- *  terminal itself (`onOpenAgentTerminal` gets its tab) and says a refusal here. */
+ *  An Antigravity or OpenCode conversation (`entry.agent`) is resumed in the same window: it continues in its own folder, on
+ *  a registration of its agent, in a terminal or (round 3, R10) a chat, as a Claude entry's, so the window lists those
+ *  registrations in the account row for either kind and hides what an agent has no use for (the original account, rolling,
+ *  profiles). 대화 is offered as New Session offers its 대화 kind for an agent (`agentSessions`, a registration). Its confirm
+ *  starts the agent's terminal or chat session itself (`onOpenAgentTerminal` or `onOpenAgentSession` gets its tab) and says
+ *  a refusal here. */
 export function ResumeDialog({
   entry,
   cwd,
@@ -95,7 +97,9 @@ export function ResumeDialog({
   tabProfileId,
   onConfirm,
   onCancel,
-  onOpenAgentTerminal
+  onOpenAgentTerminal,
+  agentSessions = false,
+  onOpenAgentSession
 }: {
   entry: HistoryEntry
   cwd: string
@@ -123,6 +127,11 @@ export function ResumeDialog({
   onCancel: () => void
   /** An agent conversation's new terminal tab, once its start was taken. */
   onOpenAgentTerminal?: (tab: AgentTerminalTab) => void
+  /** Whether this computer's Host holds agent sessions, as New Session's `agentSessions`: an agent's 대화 is offered while it
+   *  does (round 3, R10). */
+  agentSessions?: boolean
+  /** An agent conversation's new chat tab, once its start was taken (round 3, R10). */
+  onOpenAgentSession?: (tab: AcpTabRef) => void
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [options, setOptions] = useState<Account[] | null>(null) // null = login status still being checked
@@ -130,8 +139,8 @@ export function ResumeDialog({
   // Session kind — terminal (pty) or chat (a Host-owned line process resumed by its protocol thread
   // id — since slice 4c the transcript is copied into the chosen account first, same as terminal, so
   // either kind can land on any candidate the picker offers). Same seeded-and-falls-back rule as
-  // NewSessionDialog.
-  const [kind, setKind] = useState<SessionKind>(entry.agent ? 'terminal' : defaultSessionKind)
+  // NewSessionDialog. An agent conversation's too (round 3, R10): its chat is a new chat session on it.
+  const [kind, setKind] = useState<SessionKind>(defaultSessionKind)
   // The saved settings — the source of the checkbox initial values and the input to the roll chain calculation
   const [savedRoll, setSavedRoll] = useState<RollConfig | null>(null)
   const [rollOn, setRollOn] = useState(false)
@@ -299,6 +308,15 @@ export function ResumeDialog({
     if (kind === 'chat' && !chatAllowed && !chatChecking && options !== null) setKind('terminal')
   }, [kind, chatAllowed, chatChecking, options])
 
+  // An agent conversation's 대화 (round 3, R10): as New Session offers its 대화 kind for an agent, while the Host holds agent
+  // sessions and the agent has a registration (the account row's list, the one New Session's 대화 lists for it). Without
+  // one it is disabled as a Claude entry's is when chat cannot start, and a 대화 seeded from the default falls back to 터미널
+  // once the registrations are read (`options` stays null for an agent: the Claude rule above never acts on it).
+  const agentChatAllowed = agentSessions && onOpenAgentSession !== undefined && agentRegs !== null && agentRegs.length > 0
+  useEffect(() => {
+    if (entry.agent && kind === 'chat' && !agentChatAllowed && agentRegs !== null) setKind('terminal')
+  }, [entry.agent, kind, agentChatAllowed, agentRegs])
+
   const agentName = assistantLabel(entry, undefined)
   const agentState = continueDialogState(
     { folderExists: folderOk, choices: agentRegs, chosenId: agentId, starting, refusal, loadError: agentLoadError },
@@ -310,13 +328,19 @@ export function ResumeDialog({
     setAgentId(id)
     setRefusal(null)
   }
+  // Another kind likewise (round 3, R10): what 대화 was refused for is not 터미널's. A Claude entry's has none to drop
+  const pickKind = (k: SessionKind): void => {
+    setKind(k)
+    setRefusal(null)
+  }
 
   // While an agent's start is in flight the window stays: its tab opens when the start lands
   const close = (): void => {
     if (!startingRef.current) onCancel()
   }
 
-  // The agent's terminal on the conversation, with 권한, Slack and the schedule as New Session's agent terminal start sends them
+  // The agent's terminal on the conversation, with 권한, Slack and the schedule as New Session's agent terminal start sends them;
+  // under 대화 its chat session, as New Session's agent chat start sends them (round 3, R10)
   const startAgent = async (): Promise<void> => {
     const chosen = agentRegs?.find((c) => c.id === agentId)
     if (!entry.agent || !chosen || startingRef.current) return
@@ -327,6 +351,18 @@ export function ResumeDialog({
       // The folder may have gone while the window was open
       if (!(await window.api.system.pathExists(entry.projectPath))) {
         if (mounted.current) setFolderOk(false)
+        return
+      }
+      if (kind === 'chat') {
+        const r = await continueChatConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) })
+        if (!mounted.current) return
+        if ('tab' in r) {
+          // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
+          await registerAgentScheduleAfterStart({ id: r.tab.id, kind: 'chat', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
+          onOpenAgentSession?.(r.tab)
+          return
+        }
+        setRefusal({ text: tm(r.refusal) ?? '', final: refusalIsFinal(r.refusal) })
         return
       }
       const r = await continueConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) })
@@ -368,28 +404,27 @@ export function ResumeDialog({
         <div className="field kind-field">
           <label>{t('session.new.kindLabel')}</label>
           <div className="kind-segmented">
+            {/* Held while an agent's start is in flight, as the rest of its window (an account's start closes the window) */}
             <button
               type="button"
               className={`segmented${kind === 'terminal' ? ' active' : ''}`}
+              disabled={starting}
               onClick={() => {
-                setKind('terminal')
+                pickKind('terminal')
               }}
             >
               {t('session.kind.terminal')}
             </button>
-            {/* An agent conversation continues in a terminal */}
-            {!entry.agent && (
-              <button
-                type="button"
-                className={`segmented${kind === 'chat' ? ' active' : ''}`}
-                disabled={!chatAllowed}
-                onClick={() => {
-                  setKind('chat')
-                }}
-              >
-                {t('session.kind.chat')}
-              </button>
-            )}
+            <button
+              type="button"
+              className={`segmented${kind === 'chat' ? ' active' : ''}`}
+              disabled={starting || !(entry.agent ? agentChatAllowed : chatAllowed)}
+              onClick={() => {
+                pickKind('chat')
+              }}
+            >
+              {t('session.kind.chat')}
+            </button>
           </div>
           {!entry.agent && !chatEnabled && !chatChecking && (
             <span className="kind-note">{t('session.new.kindHostOld')}</span>
@@ -478,7 +513,7 @@ export function ResumeDialog({
             intermediate state with an empty command sends null from onChange and is not recorded), so
             that limitation carries over here as well. */}
         {schedOn && loadedDefaults && (
-          <ScheduleFields initial={schedule ?? savedSchedule} onChange={setSchedule} chat={kind === 'chat'} hintKey={resumeScheduleHintKey(entry)} />
+          <ScheduleFields initial={schedule ?? savedSchedule} onChange={setSchedule} chat={kind === 'chat'} hintKey={resumeScheduleHintKey(entry, kind)} />
         )}
         <label className="row check-small">
           <input

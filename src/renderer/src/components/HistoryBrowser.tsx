@@ -5,6 +5,7 @@ import { AccountSelect } from './AccountSelect'
 import { AgentBadge, ProviderBadge } from './ProviderBadge'
 import { assistantLabel } from '../lib/agentHistory'
 import type { AgentTerminalTab } from '../lib/agentTerminals'
+import type { AcpTabRef } from '../lib/acpSessions'
 import { ResumeGlyph } from './ResumeGlyph'
 import { isGhostAccountId } from '../../../core/accounts/ghostId'
 import { confirmModal } from '../lib/confirm'
@@ -319,7 +320,9 @@ export function HistoryBrowser({
   defaultSessionKind,
   tabProfileOf,
   onResume,
-  onOpenAgentTerminal
+  onOpenAgentTerminal,
+  agentSessions,
+  onOpenAgentSession
 }: {
   accounts: Account[]
   /** Unregistered sources, for display only. Kept apart from `accounts` so nothing here can be picked as
@@ -344,6 +347,10 @@ export function HistoryBrowser({
   ) => void
   /** An Antigravity or OpenCode conversation resumed: the new terminal's tab, opened as New Session opens one. */
   onOpenAgentTerminal: (tab: AgentTerminalTab) => void
+  /** Whether this computer's Host holds agent sessions: an agent conversation's 대화 is offered while it does (round 3, R10). */
+  agentSessions: boolean
+  /** An Antigravity or OpenCode conversation resumed under 대화: the new chat session's tab, opened as New Session opens one. */
+  onOpenAgentSession: (tab: AcpTabRef) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [projects, setProjects] = useState<ProjectSummary[]>([])
@@ -649,6 +656,11 @@ export function HistoryBrowser({
           onOpenAgentTerminal={(tab) => {
             setPendingResume(null)
             onOpenAgentTerminal(tab)
+          }}
+          agentSessions={agentSessions}
+          onOpenAgentSession={(tab) => {
+            setPendingResume(null)
+            onOpenAgentSession(tab)
           }}
         />
       )}

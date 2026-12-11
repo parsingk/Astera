@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import type { HistoryEntry } from '../../../core/types'
-import { agentChoices, agentPickAfterLoad, assistantLabel, continueArgs, continueDialogState, refusalIsFinal, resumeScheduleHintKey } from './agentHistory'
+import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
+import { agentChoices, agentPickAfterLoad, assistantLabel, continueArgs, continueChatArgs, continueChatConversation, continueDialogState, refusalIsFinal, resumeScheduleHintKey } from './agentHistory'
+import { sessionPickGroups } from './sessionPick'
 
 const base: HistoryEntry = {
   id: 'agent:antigravity:abc',
@@ -41,6 +43,24 @@ describe('agentChoices', () => {
   it('keeps none for a row that is not an agent’s', () => {
     expect(agentChoices(claudeRow, regs)).toEqual([])
   })
+  // Round 3, R10: 터미널 and 대화 list the registrations New Session's 터미널 and 대화 kinds list for the agent, one list
+  it('is what New Session lists for the agent under 터미널 and under 대화 alike', () => {
+    const full: ExternalReviewer[] = [
+      { id: 'a', name: 'Agy', command: 'agy', args: ['acp'], preset: 'antigravity' },
+      { id: 'b', name: 'OC', command: 'opencode', args: ['acp'], preset: 'opencode' },
+      { id: 'c', name: 'Mine', command: 'mine', args: [] },
+      { id: 'd', name: 'Agy 2', command: 'agy', args: ['acp'], preset: 'antigravity' },
+      { id: 'e', name: 'Agy hidden', command: 'agy', args: ['acp'], preset: 'antigravity', hidden: true }
+    ]
+    const shown = full.filter((r) => r.hidden !== true).map((r) => ({ id: r.id, name: r.name, preset: r.preset }))
+    for (const entry of [base, opencode]) {
+      for (const sessionKind of ['terminal', 'chat'] as const) {
+        const groups = sessionPickGroups({ sessionKind, accounts: [], regs: full, commandExists: {}, usage: {}, now: 0, terminalAgents: true, chatAccounts: true, chatAgents: true })
+        const listed = groups.find((g) => g.kind === entry.agent!.kind)!.items.map((i) => ({ id: i.pick.id, name: i.name }))
+        expect(agentChoices(entry, shown).map(({ id, name }) => ({ id, name })), `${entry.agent!.kind} ${sessionKind}`).toEqual(listed)
+      }
+    }
+  })
 })
 
 describe('continueArgs', () => {
@@ -60,6 +80,56 @@ describe('continueArgs', () => {
     expect(continueArgs(base, { agentId: 'a', bypassPermissions: false, slack: true })).toMatchObject({ slack: true })
     expect(continueArgs(base, { agentId: 'a', bypassPermissions: false, slack: false })).not.toHaveProperty('slack')
     expect(continueArgs(base, { agentId: 'a', bypassPermissions: false })).not.toHaveProperty('slack')
+  })
+})
+
+// Round 3, R10: 대화 of 세션 이어하기 opens the conversation in a new chat session, as New Session's agent chat start
+describe('continueChatArgs', () => {
+  it('starts a chat in the conversation’s folder on its id and store, under the conversation’s title', () => {
+    expect(continueChatArgs(base, { agentId: 'a', bypassPermissions: false })).toEqual({
+      agent: 'a',
+      cwd: 'D:/work/app',
+      title: 't',
+      conversation: '11111111-2222-3333-4444-555555555555',
+      conversationStore: 'agy',
+      bypassPermissions: false
+    })
+    expect(continueChatArgs(opencode, { agentId: 'b', bypassPermissions: true })).toMatchObject({ conversationStore: 'opencode-v2', bypassPermissions: true })
+    expect(continueChatArgs(base, { agentId: 'a', bypassPermissions: false })).not.toHaveProperty('kind')
+  })
+  it('asks for Slack only when the box is ticked', () => {
+    expect(continueChatArgs(base, { agentId: 'a', bypassPermissions: false, slack: true })).toMatchObject({ slack: true })
+    expect(continueChatArgs(base, { agentId: 'a', bypassPermissions: false })).not.toHaveProperty('slack')
+  })
+})
+
+describe('continueChatConversation', () => {
+  const f = { agentId: 'a', agentName: 'Agy', bypassPermissions: false }
+  const answering = (status: number, body: unknown) => vi.fn(async () => ({ status, body }))
+  it('sends the start and gives the chat tab, its calls through the conversation’s folder', async () => {
+    const row = { id: 'acp_0123456789ab', kind: 'chat', title: 't', cwd: 'D:/work/app', alive: true, state: 'running', agent: { id: 'antigravity', instanceId: 'a', name: 'Agy', adapter: 'acp' }, lifecycle: 'ready' }
+    const call = answering(200, row)
+    expect(await continueChatConversation(call, base, f)).toEqual({
+      tab: { id: 'acp_0123456789ab', route: 'D:/work/app', cwd: 'D:/work/app', title: 't', agentName: 'Agy', alive: true, lifecycle: 'ready' }
+    })
+    expect(call).toHaveBeenCalledWith('sessions-create', continueChatArgs(base, f))
+  })
+  it('says the conversation’s refusals as the terminal’s start says them', async () => {
+    expect(await continueChatConversation(answering(409, { error: 'x', code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } }), base, f)).toEqual({ refusal: { key: 'agentTerminal.conversationOpen' } })
+    expect(await continueChatConversation(answering(409, { error: 'x', code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v1', agentMajor: 2 } }), opencode, f)).toEqual({
+      refusal: { key: 'history.agent.storeMismatch', params: { store: '1.x', major: '2' } }
+    })
+    expect(await continueChatConversation(answering(409, { error: 'x', code: 'CONVERSATION_VERSION_UNKNOWN' }), opencode, f)).toEqual({ refusal: { key: 'history.agent.versionUnknown' } })
+    expect(await continueChatConversation(answering(400, { error: 'x', code: 'CONVERSATION_AGENT_MISMATCH' }), base, f)).toEqual({ refusal: { key: 'history.agent.otherAgent', params: { agent: 'Agy' } } })
+  })
+  it('says an agent that cannot open a past conversation in a chat by its name, and any other failed start as New Session’s', async () => {
+    expect(await continueChatConversation(answering(424, { error: 'x', code: 'UNSUPPORTED_CAPABILITY', agent: 'Google Antigravity' }), base, f)).toEqual({
+      refusal: { key: 'history.agent.chatCannotOpen', params: { agent: 'Google Antigravity' } }
+    })
+    expect(await continueChatConversation(answering(424, { error: 'x', code: 'TIMEOUT', agent: 'Google Antigravity' }), base, f)).toEqual({
+      refusal: { key: 'session.spawn.agentFailed', params: { agent: 'Google Antigravity', code: 'TIMEOUT' } }
+    })
+    expect(await continueChatConversation(answering(409, { error: 'ENFORCE_UNAVAILABLE: acp-agent', code: 'ENFORCE_UNAVAILABLE' }), base, f)).toEqual({ refusal: { key: 'session.spawn.enforce.acpAgent' } })
   })
 })
 
@@ -114,6 +184,8 @@ describe('refusalIsFinal', () => {
     for (const key of ['history.agent.storeMismatch', 'history.agent.storeMismatchNoMajor', 'history.agent.versionUnknown', 'history.agent.otherAgent', 'agentTerminal.unsupportedAgent', 'session.spawn.enforce.agentTerminal', 'session.spawn.sandbox.agentTerminal', 'acp.session.notFound'] as const)
       expect(refusalIsFinal({ key }), key).toBe(true)
     expect(refusalIsFinal({ key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'UNSUPPORTED_VERSION' } })).toBe(true)
+    // Round 3, R10: 대화's own, an agent that opens no past conversation in a chat, and Enforce and a sandbox for a chat
+    for (const key of ['history.agent.chatCannotOpen', 'session.spawn.enforce.acpAgent', 'session.spawn.sandbox.acpAgent'] as const) expect(refusalIsFinal({ key }), key).toBe(true)
   })
   it('is false for what can change: a session holding the conversation, a busy or lost Host, a folder, a start that failed', () => {
     for (const key of ['agentTerminal.conversationOpen', 'agentTerminal.busy', 'acp.session.hostDown', 'acp.session.hostLost', 'session.spawn.cwdMissing', 'session.spawn.signIn'] as const)
@@ -140,8 +212,13 @@ describe('agentPickAfterLoad', () => {
 describe('resumeScheduleHintKey', () => {
   // Review M3: an agent's schedule waits while it works, which New Session's agent hint says and the Claude hint does not
   it('is New Session’s agent hint for an agent conversation and the window’s own for a Claude/Codex one', () => {
-    expect(resumeScheduleHintKey(base)).toBe('session.new.schedHintAgent')
-    expect(resumeScheduleHintKey(opencode)).toBe('session.new.schedHintAgent')
-    expect(resumeScheduleHintKey(claudeRow)).toBeUndefined()
+    expect(resumeScheduleHintKey(base, 'terminal')).toBe('session.new.schedHintAgent')
+    expect(resumeScheduleHintKey(opencode, 'terminal')).toBe('session.new.schedHintAgent')
+    expect(resumeScheduleHintKey(claudeRow, 'terminal')).toBeUndefined()
+  })
+  // Round 3, R10: 대화's is New Session's agent chat hint (a prompt sent as a new turn)
+  it('is New Session’s agent chat hint for an agent conversation’s 대화, and the window’s own for a Claude/Codex one', () => {
+    expect(resumeScheduleHintKey(base, 'chat')).toBe('session.new.schedHintAgentChat')
+    expect(resumeScheduleHintKey(claudeRow, 'chat')).toBeUndefined()
   })
 })

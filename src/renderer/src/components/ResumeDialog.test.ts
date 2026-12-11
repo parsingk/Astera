@@ -39,7 +39,9 @@ const render = (entry: HistoryEntry, kind: 'terminal' | 'chat' = 'terminal'): st
       tabProfileId: undefined,
       onConfirm: () => {},
       onCancel: () => {},
-      onOpenAgentTerminal: () => {}
+      onOpenAgentTerminal: () => {},
+      agentSessions: true,
+      onOpenAgentSession: () => {}
     })
   )
 
@@ -68,19 +70,33 @@ describe('ResumeDialog for a Claude/Codex entry', () => {
 })
 
 describe('ResumeDialog for an Antigravity or OpenCode entry', () => {
-  it('is the same window: 터미널 only, no original account, no rolling, the rest as for Claude/Codex', () => {
-    const agentAccount = '<div class="field"><label>session.field.account</label></div>'
-    const want = HEAD + '<button type="button" class="segmented active">session.kind.terminal</button></div></div>' + ROWS + agentAccount + TAIL
-    expect(render(agentEntry)).toBe(want)
-    // An agent conversation continues in a terminal whatever the Settings default kind is
-    expect(render(agentEntry, 'chat')).toBe(want)
-    expect(render({ ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2' } })).toBe(want)
+  const agentAccount = '<div class="field"><label>session.field.account</label></div>'
+
+  // Round 3, R10: 터미널 and 대화 as for a Claude entry, on the kind the Settings default opens a Claude entry's on, with the
+  // agent's registrations in the account row in place of the accounts (and no original account, no rolling)
+  it('is the Claude entry’s window with the agent’s items in place, for both kinds', () => {
+    for (const kind of ['terminal', 'chat'] as const) {
+      const claude = render(claudeEntry, kind)
+      expect(claude).toContain(ACCOUNT + ROLL)
+      const want = claude.replace(ACCOUNT + ROLL, agentAccount)
+      expect(render(agentEntry, kind), kind).toBe(want)
+      expect(render({ ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2' } }, kind), kind).toBe(want)
+    }
+    expect(render(agentEntry)).toBe(HEAD + KINDS + ROWS + agentAccount + TAIL)
+    // 대화 picked: its scheduler row is New Session's agent chat one
+    expect(render(agentEntry, 'chat')).toBe(
+      HEAD +
+        '<button type="button" class="segmented">session.kind.terminal</button><button type="button" class="segmented active" disabled="">session.kind.chat</button></div></div>' +
+        ROWS + agentAccount + TAIL.replace('session.new.schedLabel<', 'session.new.schedLabelChat<')
+    )
   })
 
   it('shows no explanatory text for what it hides, and never the word CLI', () => {
-    const html = render(agentEntry)
-    for (const gone of ['session.kind.chat', 'session.new.kindHostOld', 'session.resume.originAccount', 'session.new.rollLabel', 'agentProfiles', 'history.agent']) expect(html).not.toContain(gone)
-    expect(html).not.toMatch(/\bCLI\b/)
+    for (const kind of ['terminal', 'chat'] as const) {
+      const html = render(agentEntry, kind)
+      for (const gone of ['session.new.kindHostOld', 'session.resume.originAccount', 'session.new.rollLabel', 'agentProfiles', 'history.agent']) expect(html).not.toContain(gone)
+      expect(html).not.toMatch(/\bCLI\b/)
+    }
   })
 })
 
@@ -139,6 +155,14 @@ describe('ResumeDialog wiring for an agent entry', () => {
     expect(dialog).toContain('onChange={pickAgent}')
   })
 
+  // Round 3, R10: and when the other kind is picked, since what 대화 was refused for is not 터미널's
+  it('drops a refusal when the other kind is picked', () => {
+    expect(dialog).toContain('const pickKind = (k: SessionKind): void => {\n    setKind(k)\n    setRefusal(null)\n  }')
+    expect(dialog).toContain("pickKind('terminal')")
+    expect(dialog).toContain("pickKind('chat')")
+    expect(dialog).not.toContain("setKind('chat')")
+  })
+
   // Review M1: the registrations are read once the start-up search under way ended, as New Session reads them, with
   // whether each one's program is there; one whose program is not there is never preselected
   it('reads which registrations’ programs are there and never preselects one that is not', () => {
@@ -149,9 +173,43 @@ describe('ResumeDialog wiring for an agent entry', () => {
     expect(read).toContain('setAgentId((cur) => agentPickAfterLoad(cur, own))')
   })
 
-  // Review M3: the agent's schedule hint is New Session's agent one
+  // Review M3: the agent's schedule hint is New Session's agent one (round 3: its chat one under 대화)
   it('gives the schedule rows New Session’s agent hint for an agent conversation', () => {
-    expect(dialog).toContain('<ScheduleFields initial={schedule ?? savedSchedule} onChange={setSchedule} chat={kind === \'chat\'} hintKey={resumeScheduleHintKey(entry)} />')
+    expect(dialog).toContain('<ScheduleFields initial={schedule ?? savedSchedule} onChange={setSchedule} chat={kind === \'chat\'} hintKey={resumeScheduleHintKey(entry, kind)} />')
+  })
+
+  // Round 3, R10: 대화 opens the conversation in a chat session as New Session's agent chat start opens one, with the same
+  // lock, refusal lines and confirm rules as 터미널 (F1, F7, F8)
+  it('starts 대화 on the conversation as New Session’s agent chat start does, and its refusal as 터미널’s', () => {
+    const chat = start.slice(start.indexOf("if (kind === 'chat') {"), start.indexOf('const r = await continueConversation('))
+    expect(chat).toContain('continueChatConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) })')
+    expect(chat).toContain("registerAgentScheduleAfterStart({ id: r.tab.id, kind: 'chat', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })")
+    expect(chat).toContain('onOpenAgentSession?.(r.tab)')
+    expect(chat).toContain("setRefusal({ text: tm(r.refusal) ?? '', final: refusalIsFinal(r.refusal) })")
+    expect(chat).not.toContain('pickFolder')
+    // After the lock and the folder's check, which both kinds share
+    expect(start.indexOf('if (!entry.agent || !chosen || startingRef.current) return')).toBeLessThan(start.indexOf("if (kind === 'chat') {"))
+    expect(start.indexOf('window.api.system.pathExists(entry.projectPath)')).toBeLessThan(start.indexOf("if (kind === 'chat') {"))
+  })
+
+  // Round 3, R10: 대화 for an agent is offered as New Session offers its 대화 kind for one (the Host's agent sessions and the
+  // agent's registrations); without them it is disabled as a Claude entry's is when chat cannot start, and a 대화 seeded from
+  // the default falls back to 터미널 once that is known, with no words
+  it('offers 대화 for an agent while it can start, else disables it and falls back to 터미널', () => {
+    expect(dialog).toContain('const agentChatAllowed = agentSessions && onOpenAgentSession !== undefined && agentRegs !== null && agentRegs.length > 0')
+    expect(dialog).toContain('disabled={starting || !(entry.agent ? agentChatAllowed : chatAllowed)}')
+    expect(dialog).toContain("if (entry.agent && kind === 'chat' && !agentChatAllowed && agentRegs !== null) setKind('terminal')")
+    expect(dialog).toContain('{!entry.agent && !chatEnabled && !chatChecking && (')
+  })
+
+  it('opens an agent’s chat tab through HistoryBrowser as New Session opens one', () => {
+    const history = source('./HistoryBrowser.tsx')
+    expect(history).toContain('agentSessions={agentSessions}')
+    expect(history).toContain('onOpenAgentSession={(tab) => {\n            setPendingResume(null)\n            onOpenAgentSession(tab)\n          }}')
+    const app = source('../App.tsx')
+    const browser = app.slice(app.indexOf('<HistoryBrowser'), app.indexOf('/>', app.indexOf('<HistoryBrowser')))
+    expect(browser).toContain('agentSessions={acpHostOn}')
+    expect(browser).toContain('onOpenAgentSession={(tab) => openAcpSession(tab, null)}')
   })
 
   it('holds 취소, the confirm button and the backdrop while a start is in flight', () => {

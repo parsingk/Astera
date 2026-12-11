@@ -2299,6 +2299,7 @@ export const es: Catalog = {
   'history.agent.storeMismatchNoMajor': 'Esta conversación se creó en OpenCode {store}. La versión registrada de OpenCode no puede continuarla.',
   'history.agent.versionUnknown': 'No se pudo leer la versión de OpenCode, así que no se puede continuar la conversación.',
   'history.agent.otherAgent': 'Esta conversación no es de {agent}, así que no se puede continuar.',
+  'history.agent.chatCannotOpen': '{agent} no puede continuar una conversación anterior como chat.',
   'history.preview.truncated': '(solo lo reciente)',
   'history.preview.me': 'Yo',
   'history.resume.folderMissingTitle': 'No se encontró la carpeta del proyecto',

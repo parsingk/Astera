@@ -1,9 +1,11 @@
 // The history panel's side of an Antigravity or OpenCode conversation: whose it is, which registrations can continue it, and
-// the start that opens it again as a new terminal tab (from the resume window a Claude/Codex row opens too).
-import type { HistoryEntry, Provider } from '../../../core/types'
+// the start that opens it again as a new terminal tab or, since round 3 (R10), a new chat tab (from the resume window a
+// Claude/Codex row opens too).
+import type { HistoryEntry, Provider, SessionKind } from '../../../core/types'
 import type { Message, MessageKey } from '../../../core/i18n'
-import type { AcpCall } from './acpSessions'
+import { acpRefusalMessage, acpRowsOf, acpTabOf, createAgentSessionArgs, type AcpCall, type AcpTabRef } from './acpSessions'
 import { createAgentTerminalArgs, sendAgentTerminalCreate, type AgentTerminalTab } from './agentTerminals'
+import { agentTerminalCodeMessage } from './spawnErrors'
 
 const AGENT_LABEL = { antigravity: 'Antigravity', opencode: 'OpenCode' } as const
 
@@ -35,6 +37,37 @@ export function continueConversation(
   return sendAgentTerminalCreate(call, continueArgs(entry, f), { cwd: entry.projectPath, agentName: f.agentName })
 }
 
+/** `sessions-create` for 대화 of a history resume of an agent's conversation (round 3, R10): New Session's agent chat start
+ *  (createAgentSessionArgs) in the conversation's folder, under its title, on the conversation. */
+export function continueChatArgs(entry: HistoryEntry, f: { agentId: string; bypassPermissions: boolean; slack?: boolean }): Record<string, unknown> {
+  if (!entry.agent) throw new Error('not an agent conversation')
+  return {
+    ...createAgentSessionArgs({ agentId: f.agentId, cwd: entry.projectPath, title: entry.title, prompt: '', slack: f.slack, bypassPermissions: f.bypassPermissions }),
+    conversation: entry.sessionId,
+    conversationStore: entry.agent.store
+  }
+}
+
+/** 대화's resume through the folder's call: the new chat session's tab (its calls through the conversation's folder), or the
+ *  refusal in the app's words. The conversation's own refusals are said as 터미널's are (agentTerminalCodeMessage); an agent
+ *  that offers no way to open a past conversation (a 424 UNSUPPORTED_CAPABILITY) by its name; the rest as New Session's
+ *  agent chat start says them (acpRefusalMessage). */
+export async function continueChatConversation(
+  call: AcpCall,
+  entry: HistoryEntry,
+  f: { agentId: string; agentName: string; bypassPermissions: boolean; slack?: boolean }
+): Promise<{ tab: AcpTabRef } | { refusal: Message }> {
+  const r = await call('sessions-create', continueChatArgs(entry, f))
+  const [row] = r.status === 200 ? acpRowsOf([r.body]) : []
+  if (row) return { tab: acpTabOf(row, entry.projectPath) }
+  const b = (r.body ?? {}) as { code?: unknown; agent?: unknown }
+  const conversation = typeof b.code === 'string' && b.code.startsWith('CONVERSATION_') ? agentTerminalCodeMessage(r, f.agentName) : null
+  if (conversation !== null) return { refusal: conversation }
+  if (r.status === 424 && b.code === 'UNSUPPORTED_CAPABILITY')
+    return { refusal: { key: 'history.agent.chatCannotOpen', params: { agent: typeof b.agent === 'string' && b.agent !== '' ? b.agent : f.agentName } } }
+  return { refusal: acpRefusalMessage(r, { agent: f.agentName }) }
+}
+
 /** What the resume window says for an agent's conversation and whether its confirm button works. `notice`, above the
  *  buttons: a refusal first, then a folder that is gone. `accountNotice`, in the account row in place of its list (as the
  *  window says no logged-in account): registrations that could not be read (`loadError`; never "none registered", which
@@ -60,7 +93,8 @@ export function continueDialogState(
 
 /** Refusals of a start on a past conversation that the same registration gets again however often it is asked (review I1):
  *  its store or major against the conversation's, a version that could not be read (the Host has read it again afresh by
- *  then), another agent's conversation, a registration that opens no terminal or is gone, Enforce and a sandboxed caller.
+ *  then), another agent's conversation, a registration that opens no terminal or is gone, Enforce and a sandboxed caller;
+ *  for 대화 (round 3, R10) an agent that opens no past conversation in a chat, and Enforce and a sandbox for a chat.
  *  What can change stays retryable: a running session holding the conversation (CONVERSATION_OPEN), a busy or lost Host, a
  *  folder, a sign-in, a start that failed. */
 const FINAL_REFUSALS: ReadonlySet<MessageKey> = new Set<MessageKey>([
@@ -71,7 +105,10 @@ const FINAL_REFUSALS: ReadonlySet<MessageKey> = new Set<MessageKey>([
   'agentTerminal.unsupportedAgent',
   'session.spawn.enforce.agentTerminal',
   'session.spawn.sandbox.agentTerminal',
-  'acp.session.notFound'
+  'acp.session.notFound',
+  'history.agent.chatCannotOpen',
+  'session.spawn.enforce.acpAgent',
+  'session.spawn.sandbox.acpAgent'
 ])
 
 /** Whether a refusal of the resume window's start holds its confirm button: one a retry on the same registration cannot
@@ -89,7 +126,8 @@ export function agentPickAfterLoad(cur: string, choices: readonly { id: string; 
 }
 
 /** The schedule rows' hint in the resume window: New Session's agent hint for an agent's conversation (its schedule waits
- *  while the agent works), the window's own otherwise. */
-export function resumeScheduleHintKey(entry: HistoryEntry): 'session.new.schedHintAgent' | undefined {
-  return entry.agent ? 'session.new.schedHintAgent' : undefined
+ *  while the agent works), its agent chat one under 대화 (round 3, R10), the window's own otherwise. */
+export function resumeScheduleHintKey(entry: HistoryEntry, kind: SessionKind): 'session.new.schedHintAgent' | 'session.new.schedHintAgentChat' | undefined {
+  if (!entry.agent) return undefined
+  return kind === 'chat' ? 'session.new.schedHintAgentChat' : 'session.new.schedHintAgent'
 }
