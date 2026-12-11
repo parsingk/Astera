@@ -30,7 +30,8 @@ describe('agentRows', () => {
     expect(claude.roles.worker.status).toBe('supported')
     const agy = r.find((x) => x.agentId === 'google-antigravity')!
     expect(agy.roles.worker.status).toBe('supported')
-    expect(agy.roles.coordinator.status).toBe('unsupported')
+    // It runs `astera run create` from its own terminal session: unverified, contract tests only
+    expect(agy.roles.coordinator.status).toBe('unverified')
   })
 
   it('gives claude one account instance for one Claude account, and its roles from the resolver', () => {
@@ -56,7 +57,7 @@ describe('agentRows', () => {
     expect(agy.instances).toEqual([{ kind: 'external', id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }])
     expect(agy.roles.worker).toEqual({ role: 'worker', eligible: true, status: 'supported' })
     expect(agy.roles.reviewer).toEqual({ role: 'reviewer', eligible: true, status: 'unverified' })
-    expect(agy.roles.coordinator.eligible).toBe(false)
+    expect(agy.roles.coordinator).toMatchObject({ role: 'coordinator', eligible: true, status: 'unverified' })
     expect(r.filter((x) => x.agentId.startsWith('custom.'))).toEqual([])
   })
 

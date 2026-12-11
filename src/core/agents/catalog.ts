@@ -48,7 +48,9 @@ function acpCaps(id: string): AgentCapabilities {
   return {
     roles: {
       interactive: cap(id, 'role:interactive', true),
-      coordinator: cap<boolean>(id, 'role:coordinator', false, undefined, NO_COORDINATOR),
+      // A terminal agent runs `astera run create` and `astera check --run` from its own shell and so coordinates; a chat
+      // agent is handed no Astera tools (mcpServers: []) and stays out.
+      coordinator: TERMINAL_AGENTS.includes(id) ? cap<boolean>(id, 'role:coordinator', true) : cap<boolean>(id, 'role:coordinator', false, undefined, NO_COORDINATOR),
       worker: cap(id, 'role:worker', true),
       reviewer: cap(id, 'role:reviewer', true),
     },

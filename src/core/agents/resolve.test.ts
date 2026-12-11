@@ -41,11 +41,11 @@ describe('resolveAgent', () => {
     expect(r.roles.worker).toMatchObject({ eligible: true, status: 'unverified' })
     expect(r.roles.reviewer).toMatchObject({ eligible: true, status: 'unverified' })
   })
-  it('the coordinator role of an ACP entry is ineligible even with an MCP handshake', () => {
+  it('the coordinator role of OpenCode is unverified with or without an MCP handshake, since it runs from its own terminal shell', () => {
     const h = parseInitialize({ protocolVersion: 1, agentCapabilities: { loadSession: true } })
     for (const c of [ctx(), ctx({ handshake: h })]) {
       const r = resolveAgent(oc, ext('opencode'), c)
-      expect(r.roles.coordinator).toMatchObject({ eligible: false, status: 'unsupported' })
+      expect(r.roles.coordinator).toMatchObject({ eligible: true, status: 'unverified' })
       expect(r.roles.interactive).toMatchObject({ eligible: true, status: 'unverified' })
     }
   })

@@ -11862,7 +11862,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       const s = setup({ registrations: [AGY] })
       const r = await s.as(s.person, 'agents-eligible', { role: 'coordinator' })
       expect((r.body as Row[]).every((x) => x.role === 'coordinator')).toBe(true)
-      expect((r.body as Row[]).filter((x) => x.eligible).map((x) => x.agentId)).toEqual(['codex'])
+      expect((r.body as Row[]).filter((x) => x.eligible).map((x) => x.agentId)).toEqual(['codex', 'google-antigravity'])
       for (const role of ['interactive', 'nope']) expect((await s.as(s.person, 'agents-eligible', { role })).status, role).toBe(400)
     })
 
@@ -11922,16 +11922,18 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
         expect(m.pairs).toHaveLength(8 * 8)
         // makeDeps' one account is a Codex account: claude has none, and its pairs say so
         expect(pair(m, 'claude', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: AUTH_REQUIRED/) })
-        expect(pair(m, 'google-antigravity', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: /) })
+        // Antigravity coordinates from its terminal session (unverified): its pair follows the worker side, and no run was recorded
+        expect(pair(m, 'google-antigravity', 'codex')).toMatchObject({ status: 'eligible', verified: 'none' })
+        expect(pair(m, 'custom.ext_00c0ffee', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: /) })
         expect(pair(m, 'codex', 'custom.ext_00c0ffee')).toMatchObject({ status: 'eligible', verified: 'contract' })
         // codex coordinates codex, google-antigravity and the custom agent; the contract suite drove all three (the ACP
         // ones with the fake ACP agent, recorded as the class `acp`); the one real-account run (PoC-A) was coordinated by
-        // claude, which this setup has no account for
-        expect(m.counts).toEqual({ eligiblePairs: 3, contractPassed: 3, realPassed: 0, unverified: 0 })
-        expect(m.triples).toHaveLength(3 * 3)
+        // claude, which this setup has no account for. Antigravity coordinates the same three, none of them recorded
+        expect(m.counts).toEqual({ eligiblePairs: 6, contractPassed: 3, realPassed: 0, unverified: 3 })
+        expect(m.triples).toHaveLength(6 * 3)
         // Each role over the eligible agents, from their role evidence
         expect(m.roles).toEqual({
-          coordinator: { eligible: 1, realAccount: 1, contract: 0, unverified: 0 },
+          coordinator: { eligible: 2, realAccount: 1, contract: 1, unverified: 0 },
           worker: { eligible: 3, realAccount: 2, contract: 2, unverified: 0 },
           reviewer: { eligible: 3, realAccount: 1, contract: 2, unverified: 0 }
         })
@@ -11947,7 +11949,8 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       })
       const m = (await s.as(s.person, 'agents-matrix', { run: 'rE' })).body as Matrix
       expect(pair(m, 'codex', 'google-antigravity')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^worker: .*sandbox/) })
-      expect(m.counts.eligiblePairs).toBe(1)
+      // codex and Antigravity (a terminal coordinator) each coordinate codex
+      expect(m.counts.eligiblePairs).toBe(2)
       expect(pair((await s.as(s.person, 'agents-matrix')).body as Matrix, 'codex', 'google-antigravity')).toMatchObject({ status: 'eligible' })
       expect((await s.as(s.person, 'agents-matrix', { run: 'rNope' })).status).toBe(404)
       const refused = await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-matrix', { run: 'rOther' })

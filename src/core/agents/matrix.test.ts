@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { collaborationMatrix, matrixEntries, type CollaborationMatrix } from './matrix'
 import { eligibleAgents, type EligibleAgent } from './eligible'
-import { BUILTIN_CATALOG } from './catalog'
+import { BUILTIN_CATALOG, customEntry } from './catalog'
 import { ACP_CLASS, EVIDENCE, type CollaborationRecord } from './evidence'
 import { agentRows } from './view'
 import { emptyState, type OrchState } from '../orchestration/state'
@@ -101,12 +101,19 @@ describe('collaborationMatrix', () => {
     expect(new Set(m.pairs.map((p) => p.coordinator))).toEqual(new Set(['claude', 'codex', 'google-antigravity']))
   })
 
-  it('an ACP agent is a candidate coordinator, its pairs blocked with the reason its capability gives', () => {
+  it('a terminal agent may coordinate on its contract record, and any other ACP agent is a candidate coordinator whose pairs are blocked with the reason its capability gives', () => {
     const m = collaborationMatrix(entries([AGY, BEEF]), NONE)
-    const coordinated = m.pairs.filter((p) => p.coordinator === 'google-antigravity' || p.coordinator === 'custom.ext_0000beef')
+    // Antigravity runs `astera run create` from its own terminal session: unverified, so its pairs follow the worker side
+    const terminal = BUILTIN_CATALOG.find((e) => e.id === 'google-antigravity')!.capabilities.roles.coordinator
+    expect(terminal).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+    const byAgy = m.pairs.filter((p) => p.coordinator === 'google-antigravity')
     // Every worker, none dropped
-    expect(coordinated).toHaveLength(2 * 4)
-    const capability = BUILTIN_CATALOG.find((e) => e.id === 'google-antigravity')!.capabilities.roles.coordinator
+    expect(byAgy).toHaveLength(4)
+    for (const p of byAgy) expect(p).toMatchObject({ status: 'eligible' })
+    // A custom agent is kept out of coordinator Jobs
+    const coordinated = m.pairs.filter((p) => p.coordinator === 'custom.ext_0000beef')
+    expect(coordinated).toHaveLength(4)
+    const capability = customEntry('ext_0000beef', 'Beef').capabilities.roles.coordinator
     expect(capability.status).toBe('unsupported')
     for (const p of coordinated) {
       expect(p.status).toBe('blocked')
@@ -122,15 +129,17 @@ describe('collaborationMatrix', () => {
       jobs: [{ id: 'job_1', objective: 'o', cwd: 'D:/p', sandboxed: true } as OrchState['jobs'][number]],
       runs: [{ id: 'run_1', jobId: 'job_1' } as OrchState['runs'][number]]
     }
-    const m = collaborationMatrix(entries([AGY], boxed, 'run_1'), NONE)
+    const m = collaborationMatrix(entries([AGY, BEEF], boxed, 'run_1'), NONE)
     expect(m.pairs.find((p) => p.coordinator === 'claude' && p.worker === 'google-antigravity')).toMatchObject({
       status: 'blocked',
       reason: expect.stringMatching(/^worker: .*sandbox/)
     })
-    const both = m.pairs.find((p) => p.coordinator === 'google-antigravity' && p.worker === 'google-antigravity')!
+    // Antigravity may coordinate, so as its own worker it is blocked on the worker side only
+    expect(m.pairs.find((p) => p.coordinator === 'google-antigravity' && p.worker === 'google-antigravity')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^worker: .*sandbox/) })
+    const both = m.pairs.find((p) => p.coordinator === 'custom.ext_0000beef' && p.worker === 'custom.ext_0000beef')!
     expect(both.reason).toMatch(/^coordinator: .+; worker: .*sandbox/)
     // Each side's reason on its own, so nobody splits the joined one
-    expect(both.reasons.coordinator).toBe(BUILTIN_CATALOG.find((e) => e.id === 'google-antigravity')!.capabilities.roles.coordinator.reason)
+    expect(both.reasons.coordinator).toBe(customEntry('ext_0000beef', 'Beef').capabilities.roles.coordinator.reason)
     expect(both.reasons.worker).toMatch(/sandbox/)
     expect(both.reason).toBe(`coordinator: ${both.reasons.coordinator}; worker: ${both.reasons.worker}`)
     const workerOnly = m.pairs.find((p) => p.coordinator === 'claude' && p.worker === 'google-antigravity')!
@@ -180,14 +189,15 @@ describe('collaborationMatrix', () => {
         ran('contract', 'claude', 'codex'),
         ran('contract', 'claude', 'custom.ext_0000beef'),
         ran('real-account', 'codex', 'claude'),
-        // A pair that is blocked here counts in nothing
-        ran('contract', 'google-antigravity', 'claude')
+        ran('contract', 'google-antigravity', 'claude'),
+        // A pair that is blocked here counts in nothing: a custom agent may not coordinate
+        ran('contract', 'custom.ext_0000beef', 'claude')
       ])
     )
     const ok = m.pairs.filter((p) => p.status === 'eligible')
-    // 2 coordinators (claude, codex) x 4 workers
-    expect(ok).toHaveLength(8)
-    expect(m.counts).toEqual({ eligiblePairs: 8, contractPassed: 2, realPassed: 2, unverified: 5 })
+    // 3 coordinators (claude, codex, Antigravity) x 4 workers
+    expect(ok).toHaveLength(12)
+    expect(m.counts).toEqual({ eligiblePairs: 12, contractPassed: 3, realPassed: 2, unverified: 8 })
     expect(m.counts.contractPassed).toBe(ok.filter((p) => p.records.includes('contract')).length)
     expect(m.counts.realPassed).toBe(ok.filter((p) => p.records.includes('real-account')).length)
     expect(m.counts.unverified).toBe(ok.filter((p) => p.records.length === 0).length)
@@ -197,8 +207,8 @@ describe('collaborationMatrix', () => {
 
   it('counts each role over the eligible catalog agents from their role evidence, which still verifies no pair', () => {
     const m = collaborationMatrix(entries([AGY, BEEF]), NONE)
-    // Claude and Codex coordinate on real-account records; no ACP agent may coordinate
-    expect(m.roles.coordinator).toEqual({ eligible: 2, realAccount: 2, contract: 0, unverified: 0 })
+    // Claude and Codex coordinate on real-account records; Antigravity on its contract record; the custom agent may not
+    expect(m.roles.coordinator).toEqual({ eligible: 3, realAccount: 2, contract: 1, unverified: 0 })
     // Antigravity's worker on its PoC-A real-account record, its reviewer and the custom agent on contract records, as the catalog reads them
     expect(m.roles.worker).toEqual({ eligible: 4, realAccount: 3, contract: 2, unverified: 0 })
     expect(m.roles.reviewer).toEqual({ eligible: 4, realAccount: 2, contract: 2, unverified: 0 })
@@ -250,11 +260,12 @@ describe('collaborationMatrix', () => {
   it('the contract suite’s records verify the pairs it drove, as contract, and only PoC-A’s pair as real-account', () => {
     const m = collaborationMatrix(entries([AGY, BEEF]), EVIDENCE)
     const ok = m.pairs.filter((p) => p.status === 'eligible')
-    // Claude and Codex coordinate Claude, Codex, Antigravity and the custom agent: every one of those pairs was driven
+    // Claude and Codex coordinate Claude, Codex, Antigravity and the custom agent: every one of those pairs was driven.
+    // Antigravity may coordinate from its terminal session, but no collaboration record has it as coordinator: its pairs are unverified
     expect(ok.map((p) => [p.coordinator, p.worker, p.verified])).toEqual(
-      ok.map((p) => [p.coordinator, p.worker, p.coordinator === 'claude' && p.worker === 'google-antigravity' ? 'real-account' : 'contract'])
+      ok.map((p) => [p.coordinator, p.worker, p.coordinator === 'google-antigravity' ? 'none' : p.coordinator === 'claude' && p.worker === 'google-antigravity' ? 'real-account' : 'contract'])
     )
-    expect(m.counts).toEqual({ eligiblePairs: 8, contractPassed: 8, realPassed: 1, unverified: 0 })
+    expect(m.counts).toEqual({ eligiblePairs: 12, contractPassed: 8, realPassed: 1, unverified: 4 })
     for (const r of EVIDENCE.collaborations.filter((x) => x.kind === 'contract'))
       expect(r, JSON.stringify(r)).toMatchObject({ kind: 'contract', ref: 'src/core/orchestration/collabContract.test.ts', date: '2026-12-10', platform: 'win32' })
     // Each record says how it was driven: with the fake ACP agent wherever it names the class

@@ -250,6 +250,35 @@ describe('sessions list, read and send of an agent terminal session (S5b Task 7)
   })
 })
 
+describe('an agent terminal session coordinates a Run on its own (UA R1 Task 4)', () => {
+  it("an agent terminal session that runs run-create becomes the Run's external coordinator, and check --run keeps it", async () => {
+    const h = rig()
+    const row = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd })).body as HostSession
+    expect(row.id).toMatch(/^agt_/)
+    // The session's own CLI starts a Run with no coordinator account: the session itself coordinates it
+    const created = await h.call('run-create', { objective: 'the agent drives this', cwd: h.cwd }, row.id)
+    expect(created.status).toBe(200)
+    const runId = (created.body as { id: string }).id
+    const run = (): { externalCoordinatorSessionId?: string } | undefined =>
+      (JSON.parse(fs.readFileSync(path.join(h.profileDir, 'orchestration.json'), 'utf8')) as { runs: { id: string; externalCoordinatorSessionId?: string }[] }).runs.find((r) => r.id === runId)
+    await until(() => run()?.externalCoordinatorSessionId === row.id)
+    expect(run()?.externalCoordinatorSessionId).toBe(row.id)
+    // It keeps the Run from its own shell: check --run answers, and still names it
+    const checked = await h.call('check', { run: runId }, row.id)
+    expect(checked.status).toBe(200)
+    expect(run()?.externalCoordinatorSessionId).toBe(row.id)
+    // A Task of that Run is in its scope: the result read is not refused
+    fs.writeFileSync(path.join(h.profileDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'acct-1', label: 'acct-1', configDir: h.cwd, color: '#888', createdAt: NOW, provider: 'claude' }] }), 'utf8')
+    const task = await h.call('task-create', { run: runId, spec: 'one task', account: 'acct-1' }, row.id)
+    expect(task.status).toBe(200)
+    const taskId = (task.body as { id: string }).id
+    const result = await h.call('tasks-result', { task: taskId }, row.id)
+    // Nothing has run, so there is no attempt to show (404); what it is not is the scope refusal (403)
+    expect(result.status).not.toBe(403)
+    expect(error(result)).toContain(`task ${taskId} has no attempt`)
+  })
+})
+
 // The rig above never runs index.ts, so its wiring is guarded by its text (the rolling.integration.test.ts pattern)
 describe('index.ts hands the command layer its agent terminals', () => {
   it('passes the manager to the orch it builds', () => {

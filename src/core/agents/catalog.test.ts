@@ -29,7 +29,8 @@ describe('built-in agent catalog', () => {
       }
       // Only Antigravity's worker role has a real-account record (PoC-A 2026-12-10); every other ACP worker is unverified
       expect(roles.worker.status).toBe(e.id === 'google-antigravity' ? 'supported' : 'unverified')
-      expect(roles.coordinator.status).toBe('unsupported')
+      // A terminal agent coordinates from its own shell, on contract records only; a chat agent is handed no Astera tools
+      expect(roles.coordinator.status).toBe(['google-antigravity', 'opencode'].includes(e.id) ? 'unverified' : 'unsupported')
     }
   })
 
@@ -93,7 +94,8 @@ describe('catalog reasons and keys', () => {
       if (id === 'google-antigravity') expect(c.roles.worker.status).toBe('supported')
       else expect(c.roles.worker).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
-      expect(c.roles.coordinator.reason).toContain('mcpServers: []')
+      if (['google-antigravity', 'opencode'].includes(id)) expect(c.roles.coordinator).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+      else expect(c.roles.coordinator.reason).toContain('mcpServers: []')
       expect(c.filesystemIsolation).toMatchObject({ status: 'unverified', value: 'none', reason: 'not run' })
     }
   })
@@ -211,7 +213,7 @@ describe('customEntry', () => {
     expect(e.capabilities.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
     expect(e.capabilities.roles.coordinator.status).toBe('unsupported')
     expect(e.capabilities.roles.interactive.status).toBe('unverified')
-    expect(e.capabilities.roles.coordinator.reason).toBe(catalogEntry('opencode')!.capabilities.roles.coordinator.reason)
+    expect(e.capabilities.roles.coordinator.reason).toBe(catalogEntry('deepseek-harness')!.capabilities.roles.coordinator.reason)
     expect(customEntry('custom.ext_0123abcd', 'Mine').id).toBe('custom.ext_0123abcd')
   })
 })
