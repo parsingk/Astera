@@ -1682,6 +1682,65 @@ describe('a stale coordinator start mark is cleared by the pass (L2)', () => {
   })
 })
 
+// Release step 2, Task 3b: an Antigravity or OpenCode coordinator is an agent terminal session (`agt_`) the Host holds.
+// The app's loop can neither tell whether it is busy nor type into it nor stop it (its session list, its typing and its
+// stop reach account sessions only), so while the app drives it leaves one alone and says so once. The Host's own loop
+// gives no `coordinatorOutOfReach`, and nudges and stops it as before.
+describe('a coordinator out of this process’s reach is left alone', () => {
+  const AGT = 'agt_0123456789ab'
+  const withCoordinator = (h: ReturnType<typeof rig>, runId: string, sessionId: string, over: Record<string, unknown> = {}): void => {
+    const s = h.state()
+    h.setState({ ...s, runs: s.runs.map((r) => (r.id === runId ? { ...r, coordinatorSessionId: sessionId, ...over } : r)) })
+  }
+  const said = (h: ReturnType<typeof rig>, sessionId: string): string[] => h.logs.filter((l) => l.includes(sessionId) && l.includes('left to the Astera Host'))
+
+  it('is never nudged, and that is said once', async () => {
+    const h = rig({ coordinatorMail: true })
+    withCoordinator(h, 'run_1', AGT)
+    h.ctx.coordinatorOutOfReach = (id) => id === AGT
+    await h.loop.nudge()
+    h.clock += 10 * 60_000
+    await h.loop.nudge()
+    expect(h.typed).toEqual([])
+    expect(said(h, AGT)).toHaveLength(1)
+    // The same Run, once its coordinator is one this process can reach, is nudged as before
+    h.ctx.coordinatorOutOfReach = () => false
+    h.clock += 10 * 60_000
+    await h.loop.nudge()
+    expect(h.typed[0]).toMatch(/unread message/)
+  })
+
+  it('a finished Run’s is never stopped, nor a pending one sent again, and that is said once', async () => {
+    const h = rig({ reapableChild: true })
+    withCoordinator(h, 'run_rc', AGT)
+    h.ctx.coordinatorOutOfReach = (id) => id === AGT
+    await h.loop.run()
+    await h.settle()
+    h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+    await h.loop.run()
+    await h.loop.nudge()
+    await h.settle()
+    // A stop another process decided (its pending mark) is not sent from here either
+    withCoordinator(h, 'run_rc', AGT, { coordinatorStopPending: NOW, paused: true })
+    h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+    await h.loop.run()
+    await h.settle()
+    expect(h.handled()).not.toContain('run-coordinator-stop')
+    expect(h.stopCoordinator).not.toHaveBeenCalled()
+    expect(h.state().runs.find((r) => r.id === 'run_rc')?.coordinatorSessionId).toBe(AGT)
+    expect(said(h, AGT)).toHaveLength(1)
+  })
+
+  it('without it, the Host’s loop stops the same coordinator as before', async () => {
+    const h = rig({ reapableChild: true })
+    withCoordinator(h, 'run_rc', AGT)
+    await h.loop.run()
+    await h.settle()
+    expect(h.stopCoordinator.mock.calls).toEqual([[AGT, 'the run has nothing left for it to do']])
+    expect(said(h, AGT)).toEqual([])
+  })
+})
+
 describe('dispatchOne — one ready Task placed on request (tasks dispatch)', () => {
   /** The Run is placed by nobody: its Job has no autoDispatch and the Run no coordinator, as a Run is
    *  once its coordinator has gone. The loop's own pass leaves it alone. */

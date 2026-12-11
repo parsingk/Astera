@@ -2430,13 +2430,17 @@ export type PluginSource = { path: string } | { npm: string }
 /** What the Host answered a job-source command, as the plugins' answers are. */
 export type SourcesCallAnswer = PluginsCallAnswer
 
+/** Who coordinates a Job made from a source: a Claude or Codex account, or a registered Antigravity or OpenCode agent and
+ *  the worker account the work it hands to Claude or Codex starts on (release step 2). The Host's run-create checks it. */
+export type SourceJobCoordinator = { coordinatorAccount: string } | { coordinatorAgent: string; workerAccount?: string }
+
 /** The Jobs view's "+ From a source" (plugin Phase 4c): the Host's job-source commands, as the app, and no other. A
  *  project is named by its folder; main finds its id. */
 export interface SourcesApi {
   list(): Promise<SourcesCallAnswer>
   items(a: { source: string; projectPath: string; query?: string; cursor?: string }): Promise<SourcesCallAnswer>
   show(a: { source: string; item: string; projectPath: string }): Promise<SourcesCallAnswer>
-  create(a: { source: string; item: string; projectPath: string; coordinatorAccount: string; convergence?: boolean; githubLifecycle?: boolean }): Promise<SourcesCallAnswer>
+  create(a: { source: string; item: string; projectPath: string; convergence?: boolean; githubLifecycle?: boolean } & SourceJobCoordinator): Promise<SourcesCallAnswer>
 }
 
 /** Settings › Plugins (plugin runtime design slice 2d): the Host's `plugins-*` commands the tab uses, as the app, and

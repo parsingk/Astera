@@ -102,6 +102,8 @@ import { rerunArgs, type RerunPlan } from '../core/tests/rerun'
 import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
 import { needsHostAgents } from '../core/orchestration/hostAgents'
+import { AGENT_COORDINATOR_ROUTE_MS, needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordinator'
+import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions } from '../core/orchestration/hostAcpSessions'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
 import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
@@ -3572,6 +3574,10 @@ export function registerIpc(
           .some((x) => x.id === id && x.status === 'exited' && x.exitCode !== undefined && x.exitCode !== PTY_LOST_SIGHT_EXIT_CODE),
       sessionBusy: (id) => busyState.get(id) ?? null,
       typeInto: (id, text) => core.sessions.write(id, text),
+      // An Antigravity or OpenCode coordinator (release step 2) is an agent terminal session the Host holds: its pty is the
+      // terminal manager's here, never core.sessions', so busyState never reads it, the write above and the stop
+      // (killWorkerSession, which asks the Host for a `session` pty) never reach it. The loop leaves it to the Host.
+      coordinatorOutOfReach: (id) => isAgentTerminalId(id),
       lastOutputAt: (id) => core.sessions.lastOutput(id),
       lastPersonInputAt: (id) => personInputAt.get(id) ?? null,
       // 앱에서 "운전해도 되는가" 는 서버가 서 있고, dispatch 를 알리는 Host 가 몰지 않는가다(§4.2, N8).
@@ -5171,6 +5177,14 @@ export function registerIpc(
     call: (m) => orchCall(m),
     notRunning: 'The Astera Host is not running, and it knows the agents that may review. Start it and try again.'
   })
+  // A Job's Antigravity or OpenCode coordinator: made, started and stopped by the Host (release step 2,
+  // `needsHostAgentCoordinator`), whose agent terminals it is; this process's copy of the command layer has none and
+  // answered New Run with one 409. A start waits as long as the agent's version read and launch may take.
+  const hostAgentCoordinator = createHostRoute({
+    call: (m) => orchCall(m),
+    timeoutMs: AGENT_COORDINATOR_ROUTE_MS,
+    notRunning: 'The Astera Host is not running, and it starts Antigravity and OpenCode coordinators. Start it and try again.'
+  })
   // The ACP agent sessions (S5 Task 9, `needsHostAcpSessions`): the Host holds them, and this process's copy of the
   // command layer knows none. A start (`sessions-create --agent`) waits as long as an agent's start may take (its
   // initialize and session/new, 120 s and 60 s in core/acp/connection.ts), with room for the Host to answer; a resume
@@ -5219,6 +5233,7 @@ export function registerIpc(
       // After the ownership check, which holds for the Host's commands as for this process's own
       if (needsHostGitHub(orch.deps.getState(), cmd, args ?? {})) return hostGitHub(cmd, args ?? {})
       if (needsHostAgents(cmd, args ?? {})) return hostAgents(cmd, args ?? {})
+      if (needsHostAgentCoordinator(orch.deps.getState(), cmd, args ?? {})) return hostAgentCoordinator(cmd, args ?? {})
       if (needsHostAcpSessions(cmd, args ?? {})) return (cmd === 'sessions-create' ? hostAcpStart : cmd === 'sessions-resume' ? hostAcpResume : hostAcpSessions)(cmd, args ?? {})
       // A person's dismissals are the Host's records: written there, then pushed here (Phase 3 Part 1b)
       if (hostWritesFinding(cmd)) return hostFindings(cmd, args ?? {})

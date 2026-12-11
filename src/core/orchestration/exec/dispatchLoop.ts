@@ -158,6 +158,11 @@ export interface DispatchLoopContext {
    *  prompt a spawn or a roll types, or a terminal's own reports. In memory, so a restart forgets it.
    *  Optional: without it the grace counts from the Run's finish alone. */
   lastPersonInputAt?(sessionId: string): number | null
+  /** A Run's coordinator session this process can neither tell busy, type into nor stop (release step 2): for the app,
+   *  an Antigravity or OpenCode coordinator, an `agt_` agent terminal session only the Host holds. The loop leaves it
+   *  alone, no nudge and no stop, and says so once: a nudge into a state nobody read is worse than none, and a stop that
+   *  reaches nothing would mark the slot pending for nothing. Optional: the Host gives none, and every coordinator is its own. */
+  coordinatorOutOfReach?(sessionId: string): boolean
   /** Asked on entry and again before each slot (§4.3). */
   mayStart(): boolean
   log(m: string): void
@@ -265,6 +270,19 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
    *  its session is no longer alive. In memory: a restart or a new driver asks again. */
   const releaseRetry = new Map<string, Retry>()
 
+  /** The coordinators already said to be left alone (`coordinatorOutOfReach`), by session id: one line each, not one a
+   *  pass. In memory: a restart says it once more. */
+  const outOfReachSaid = new Set<string>()
+  /** Whether this process leaves the Run's coordinator alone; the first time, says so. */
+  const outOfReach = (runId: string, sessionId: string): boolean => {
+    const out = c.coordinatorOutOfReach?.(sessionId) === true
+    if (out && !outOfReachSaid.has(sessionId)) {
+      outOfReachSaid.add(sessionId)
+      log(`run=${runId}: its coordinator ${sessionId} is not one this process can read, type into or stop; it is left to the Astera Host, neither nudged nor stopped from here`)
+    }
+    return out
+  }
+
   /** Whether a finished Run's session may be ended now (FINISHED_RUN_GRACE_MS): at once for a scheduled
    *  Job's Run, otherwise once the grace has passed since the later of the Run's finish and the last time
    *  a person typed into that session. The finish is the latest `updatedAt` of the Run's Tasks: the
@@ -307,6 +325,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     for (const run of s.runs) if (run.coordinatorSessionId !== undefined) slots.add(run.coordinatorSessionId)
     // A session no slot names any more is gone (the exit release emptied it): its backoff goes with it.
     for (const id of [...stopRetry.keys()]) if (!slots.has(id)) stopRetry.delete(id)
+    for (const id of [...outOfReachSaid]) if (!slots.has(id)) outOfReachSaid.delete(id)
     for (const run of s.runs) {
       const sessionId = run.coordinatorSessionId
       if (sessionId === undefined) continue
@@ -315,6 +334,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         if (outcomeOf(s, run.id) === 'running') continue
         if (!graceOver(s, run, sessionId, c.nowMs())) continue
       }
+      // A stop due, a fresh one or a pending one, to a coordinator this process cannot reach: left to the Host (release step 2)
+      if (outOfReach(run.id, sessionId)) continue
       // **A session this process knows has ended is the stop confirmed** (L1): its exit was never heard
       // (no exit release came), so nothing else would ever empty the slot, and a stop sent to it goes
       // nowhere for good. The command empties the slot the way the exit release does.
@@ -1252,6 +1273,11 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       else nudgeMemo.delete(key)
     }
     for (const m of planned.due) {
+      // Its busy state is not this process's to read, so nothing is typed into it (release step 2)
+      if (outOfReach(m.runId, m.sessionId)) {
+        notTyped(m)
+        continue
+      }
       if (c.sessionBusy(m.sessionId) === true) {
         notTyped(m)
         continue
