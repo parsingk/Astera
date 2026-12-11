@@ -85,7 +85,7 @@ import {
 } from '../core/acpSessions/lifecycle'
 import { localRuntimeId, newAcpSessionId, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
 import { createAcpPermissionGate, type AcpPermissionGate } from './acpPermissions'
-import { checkConversationStore, conversationOpen } from './agentConversation'
+import { checkConversationAgent, checkConversationStore, conversationOpen } from './agentConversation'
 import { ACP_LOAD_OPEN_MS, BindingRefused, bindingMismatch, checkpointBriefing, handshakeMismatch, shownHandshake, UNSUPPORTED_RESUME, type BindingMismatch } from './acpResume'
 import type { AcpSessionCreate, AcpSessionsPort, ChatSendResult, ChatTurnState, HostSession, SessionSources } from '../core/orchestration/command'
 import type { ConvTurn } from '../core/history/convTypes'
@@ -916,10 +916,19 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   const claims = new Map<string, string>()
 
   /** The session of this manager that holds a conversation: one whose agent runs on it, one starting or resuming on it, or
-   *  a create's claim. */
-  function ownHolderOf(conversationId: string): string | undefined {
-    for (const s of sessions.values()) if (s.rec.binding.providerSessionId === conversationId && (s.opening !== null || aliveOf(s))) return s.id
+   *  a create's claim. `except` is the session asking, for its own resume. */
+  function ownHolderOf(conversationId: string, except?: string): string | undefined {
+    for (const s of sessions.values())
+      if (s.id !== except && s.rec.binding.providerSessionId === conversationId && (s.opening !== null || aliveOf(s))) return s.id
     return claims.get(conversationId)
+  }
+
+  /** A second agent process on a conversation another session holds is refused as CONVERSATION_OPEN, naming it: a chat
+   *  session of this manager or an agent terminal (`d.conversationHolder`). Synchronous, so the asker's claim (its opening,
+   *  a create's claim) is taken in the same turn and two at once never both pass. */
+  function refuseHeldConversation(conversationId: string, except?: string): void {
+    const holder = ownHolderOf(conversationId, except) ?? d.conversationHolder?.(conversationId)
+    if (holder !== undefined) throw conversationOpen(conversationId, holder)
   }
 
   /** A create on a past conversation (round 3, R10), in an agent terminal's order: Enforce and a sandboxed caller, the
@@ -929,8 +938,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     await refuseUnsandboxed(callerBoxed)
     const registration = await registrationOf(o.agentId)
     if (registration === undefined) throw coded(`no agent is registered as ${o.agentId}`, 'NOT_FOUND')
-    const holder = ownHolderOf(conversation.id) ?? d.conversationHolder?.(conversation.id)
-    if (holder !== undefined) throw conversationOpen(conversation.id, holder)
+    // An agent that keeps no such conversations, where the terminal refuses one it opens no terminal for (round 3 fix
+    // round, H6): before the holder, the folder and any read of its version
+    checkConversationAgent(registration, conversation.store)
+    refuseHeldConversation(conversation.id)
     let id = newAcpSessionId()
     while (sessions.has(id)) id = newAcpSessionId()
     claims.set(conversation.id, id)
@@ -1143,6 +1154,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       await openJournal(s).catch(() => null)
       transition(s, 'starting', 'spawn')
       let conn: AcpConnection
+      // Initialize answered: after it, the one request an agent can refuse with its own error is the open
+      let handshaken = false
       try {
         if (s.stopAsked) throw new Error('stopped')
         s.keepsReplay = past !== undefined
@@ -1150,15 +1163,23 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           open: past !== undefined ? { kind: 'past', providerSessionId: past.conversationId } : { kind: 'new' },
           // A replay of any length is one request, as a native resume's (carried from Task 3)
           ...(past !== undefined ? { openMs: d.timeouts?.openMs ?? ACP_LOAD_OPEN_MS } : {}),
-          onHandshake: (h) =>
+          onHandshake: (h) => {
+            handshaken = true
             put(s, {
               kind: 'session.started',
               payload: { agent: { id: rec.agent.id, instanceId: rec.agent.instanceId, name: rec.agent.name }, generation: s.rec.generation, handshake: shownHandshake(h) }
             })
+          }
         })
       } catch (e) {
         if (past !== undefined) {
-          const { code, message } = startFailureOf(s, e)
+          const failure = startFailureOf(s, e)
+          // The agent started and answered its session/load or session/resume with an error (round 3 fix round, H2): it
+          // refused the conversation, which no retry changes, so not a start that failed (UNKNOWN). A sign-in it asked for
+          // is AUTH_REQUIRED, as a start's is (the connection says it apart)
+          const refused = handshaken && failure.code !== 'CANCELED' && e instanceof AcpFailure && e.kind === 'agent-error'
+          const code = refused ? 'CONVERSATION_REFUSED' : failure.code
+          const message = failure.message
           await forget(s)
           log(`acp session ${id}: the past conversation ${past.conversationId} did not open (${code}); nothing is kept`)
           throw coded(message, code, reg.name)
@@ -1261,6 +1282,9 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         `session ${id} is ${l}: only a disconnected or unknown session is resumed${CHECKPOINT_FROM.includes(l) ? "; use sessions resume --checkpoint for a new session from this one's record" : ''}`,
         'BUSY'
       )
+    // A second agent process on its conversation while another session holds it (round 3 fix round, H1), as an agent
+    // terminal's resume refuses one: after BUSY, before Enforce, and held from here on by its opening
+    if (s.rec.binding.providerSessionId) refuseHeldConversation(s.rec.binding.providerSessionId, id)
     const shuttingDown = (): CodedError => coded('the Host is shutting down: the session is not resumed', 'CANCELED')
     const stopped = (): CodedError => coded(`session ${id} was stopped while it resumed`, 'CANCELED')
     let settle: () => void = () => {}

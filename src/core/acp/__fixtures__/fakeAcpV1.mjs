@@ -11,7 +11,8 @@
 // streams `history` as session/updates and answers; session/resume answers at once and replays nothing. Either takes the
 // session id it is given for every later message, and answers the scenario's newSession.configOptions when there are any,
 // else {}; with `loadError` both answer that error instead (an agent that does not hold the session asked for). Neither
-// checks the capabilities the scenario declares: the client is the one that must.
+// checks the capabilities the scenario declares: the client is the one that must. With `initializeError`, initialize
+// answers that error.
 import { appendFileSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -113,6 +114,7 @@ function onRequest(msg) {
   const fail = (e) => void send({ id: msg.id, error: e })
   switch (msg.method) {
     case 'initialize':
+      if (s.initializeError) return fail(s.initializeError)
       return reply({
         protocolVersion: s.protocolVersion ?? 1,
         agentCapabilities: capabilities(),

@@ -304,9 +304,10 @@ export interface AcpSessionsPort {
    *  command that cannot be run as registered (a relative path, cmd.exe syntax in an argument). After the spawn, a start
    *  failure leaves a `failed` session and rejects with an AgentErrorCode `code` and `agent`. With a `conversation` (round 3,
    *  R10) it is refused as AgentTerminalsPort.create refuses one (CONVERSATION_OPEN, CONVERSATION_AGENT_MISMATCH,
-   *  CONVERSATION_VERSION_UNKNOWN, CONVERSATION_STORE_MISMATCH), and an agent that offers neither session/load nor
-   *  session/resume rejects with `code: 'UNSUPPORTED_CAPABILITY'` and `agent`: such a start, and any other that does not
-   *  open, leaves no session at all. */
+   *  CONVERSATION_VERSION_UNKNOWN, CONVERSATION_STORE_MISMATCH), an agent that offers neither session/load nor
+   *  session/resume rejects with `code: 'UNSUPPORTED_CAPABILITY'` and `agent`, and one that answers its session/load or
+   *  session/resume with an error with `code: 'CONVERSATION_REFUSED'` and `agent`: such a start, and any other that does
+   *  not open, leaves no session at all. */
   create(o: AcpSessionCreate, c: { callerBoxed: boolean }): Promise<HostSession>
   /** Rejects `code: 'BUSY'`, naming the lifecycle, unless the session is ready; nothing is sent then. */
   send(id: string, text: string, by?: { person: true }): Promise<ChatSendResult>

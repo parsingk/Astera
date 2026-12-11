@@ -258,7 +258,13 @@ describe('sessions-resume through remoteSessions (S5 Task 10)', () => {
       [Object.assign(new Error('no agent is registered as ext_0000abcd'), { code: 'NOT_FOUND' }), 404, { error: 'no agent is registered as ext_0000abcd' }],
       [Object.assign(new Error('the agent did not offer session/resume'), { code: 'UNSUPPORTED_CAPABILITY', agent: 'Gemini' }), 409, { error: 'the agent did not offer session/resume', code: 'UNSUPPORTED_CAPABILITY' }],
       [Object.assign(new Error('Gemini 0.1 is too old'), { code: 'UNSUPPORTED_VERSION', agent: 'Gemini' }), 424, { error: 'Gemini 0.1 is too old', code: 'UNSUPPORTED_VERSION', agent: 'Gemini' }],
-      [Object.assign(new Error('the Host is shutting down'), { code: 'CANCELED' }), 409, { error: 'the Host is shutting down', code: 'CANCELED' }]
+      [Object.assign(new Error('the Host is shutting down'), { code: 'CANCELED' }), 409, { error: 'the Host is shutting down', code: 'CANCELED' }],
+      // Round 3 fix round, H1: another session holds its conversation, named as an agent terminal's resume names it
+      [
+        Object.assign(new Error('conversation p1 is open in session agt_0123456789ab on this Host: continue it there'), { code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } }),
+        409,
+        { error: 'conversation p1 is open in session agt_0123456789ab on this Host: continue it there', code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } }
+      ]
     ]
     for (const [e, status, body] of refusals) {
       h.acp.resume.mockRejectedValueOnce(e)

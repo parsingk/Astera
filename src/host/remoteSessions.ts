@@ -352,12 +352,15 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
           marked()
           return { status: 200, body: row }
         } catch (e) {
-          // A refusal keeps its code: the binding's field, a resume the agent cannot do, the lifecycle; the spawn path's
+          // A refusal keeps its code: the binding's field, a resume the agent cannot do, the lifecycle, a conversation held
+          // elsewhere; the spawn path's
           // own (Enforce, the sandbox, the registration, the folder, the agent's start) are a start's
           const code = codeOf(e)
           if (code === 'BINDING_MISMATCH') return { status: 409, body: { error: messageOf(e), code, field: (e as { field?: unknown }).field } }
           if (code === 'UNSUPPORTED_CAPABILITY') return { status: 409, body: { error: messageOf(e), code } }
           if (code === 'BUSY') return { status: 409, body: { error: messageOf(e) } }
+          // Another session holds its conversation (round 3 fix round, H1): named, as an agent terminal's resume names it
+          if (code === 'CONVERSATION_OPEN') return { status: 409, body: { error: messageOf(e), code, details: (e as { details?: unknown }).details } }
           return acpStartRefusal(e)
         }
       }

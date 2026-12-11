@@ -1608,6 +1608,44 @@ describe('resume and checkpoint restart', () => {
     await until(() => !pidAlive(spawns[1].proc.pid))
   })
 
+  // Round 3 fix round, H1 (review I1): a chat's own Resume is a second agent process on its conversation, as a terminal's
+  // start on it would be: refused as CONVERSATION_OPEN naming the session that holds it, an agent terminal or another chat,
+  // before anything is spawned, and the session left as it was
+  it('resume of a conversation an agent terminal holds is CONVERSATION_OPEN naming it, and nothing is spawned', async () => {
+    const { reg } = registered({ ...RESUMING, turns: [] })
+    const asked: string[] = []
+    let terminal: string | undefined
+    const { m, spawns } = managerOf([reg], { conversationHolder: (c) => (asked.push(c), c === 'p1' ? terminal : undefined) })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await lose(m, spawns, id)
+    terminal = 'agt_0123456789ab'
+    const e = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } })
+    expect(asked).toContain('p1')
+    expect(spawns).toHaveLength(1)
+    expect(m.record(id)).toMatchObject({ lifecycle: 'disconnected', generation: 1 })
+    expect(states(id)).not.toContain('disconnected>recovering')
+    // Once the terminal ended, it resumes
+    terminal = undefined
+    expect(await m.resume(id, { checkpoint: false }, { callerBoxed: false })).toMatchObject({ lifecycle: 'ready' })
+  })
+
+  it('resume of a conversation another chat session runs is CONVERSATION_OPEN naming that one', async () => {
+    const { reg } = registered({ ...RESUMING, turns: [] })
+    const { m, spawns } = managerOf([reg])
+    // Both on the agent's session p1: a chat started anew, and one opened on it again
+    const first = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await lose(m, spawns, first.id)
+    const second = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(m.record(second.id)!.binding.providerSessionId).toBe('p1')
+    const e = await refusal(m.resume(first.id, { checkpoint: false }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: second.id } })
+    expect(spawns).toHaveLength(2)
+    expect(m.record(first.id)).toMatchObject({ lifecycle: 'disconnected', generation: 1 })
+    // A chat being resumed holds its conversation for the agent terminals, as one running does
+    expect(m.conversationHolder('p1')).toBe(second.id)
+  })
+
   it('resume with another local runtime id is refused as runtime', async () => {
     // UA-23: before anything is spawned, the lifecycle and the generation as they were
     const { reg } = registered({ ...RESUMING, turns: [] })
@@ -2132,9 +2170,30 @@ describe('a new chat session on a past conversation', () => {
     const { m, spawns } = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION })
     const e = await errorOf(m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))
     expect(e.agent).toBe('Google Antigravity')
+    // Round 3 fix round, H2 (review I2): the agent started and refused the conversation, which is no start that failed
+    // (UNKNOWN) and no retry changes: its own code
+    expect(e).toMatchObject({ code: 'CONVERSATION_REFUSED', agent: 'Google Antigravity' })
     expect(methods(a.rec())).toEqual(['initialize', 'session/load'])
     await until(() => !pidAlive(spawns[0].proc.pid))
     await nothingLeft(m)
+  })
+
+  it('a resume the agent refuses is CONVERSATION_REFUSED too; a sign-in it asks for, or a start that failed, keeps its own code', async () => {
+    const resumed = agyRegistered({ sessionCapabilities: { resume: true }, loadError: { code: -32002, message: 'no such session' }, turns: [] })
+    const r = managerOf([resumed.reg], { spawn: resumed.spawn, checkVersion: AGY_VERSION })
+    expect(await errorOf(r.m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))).toMatchObject({ code: 'CONVERSATION_REFUSED', agent: 'Google Antigravity' })
+    expect(methods(resumed.rec())).toEqual(['initialize', 'session/resume'])
+    await nothingLeft(r.m)
+    // The agent's sign-in error answer to the open is a sign-in, as a start's is
+    const signIn = agyRegistered({ loadSession: true, loadError: { code: -32000, message: 'Authentication required' }, turns: [] })
+    const g = managerOf([signIn.reg], { spawn: signIn.spawn, checkVersion: AGY_VERSION })
+    expect(await errorOf(g.m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))).toMatchObject({ code: 'AUTH_REQUIRED' })
+    await nothingLeft(g.m)
+    // An initialize the agent refused is a start that failed, before any handshake
+    const broken = agyRegistered({ loadSession: true, initializeError: { code: -32603, message: 'internal' }, turns: [] })
+    const b = managerOf([broken.reg], { spawn: broken.spawn, checkVersion: AGY_VERSION })
+    expect(await errorOf(b.m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))).toMatchObject({ code: 'UNKNOWN', agent: 'Google Antigravity' })
+    await nothingLeft(b.m)
   })
 
   it("the store is checked against the agent and OpenCode's version, as an agent terminal's start checks it, before anything is spawned or written", async () => {
@@ -2179,6 +2238,25 @@ describe('a new chat session on a past conversation', () => {
     expect(held).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } })
     expect([...enforced.spawns, ...unknown.spawns]).toEqual([])
     await nothingLeft(unknown.m)
+  })
+
+  // Round 3 fix round, H6 (review Minor 4): a registration of an agent that keeps no such conversations (neither
+  // Antigravity's nor OpenCode's preset) is refused where the terminal refuses one that opens no terminal: after the
+  // registration, before a conversation held elsewhere, the folder and any read of its version
+  it('a registration of another preset is CONVERSATION_AGENT_MISMATCH before the holder, the folder and the version are looked at', async () => {
+    const plain = registered({ turns: [] })
+    const asked: string[] = []
+    const reads: string[] = []
+    const { m, spawns } = managerOf([plain.reg], {
+      checkVersion: async (r) => (reads.push(r.id), null),
+      conversationHolder: (c) => (asked.push(c), 'agt_0123456789ab')
+    })
+    const e = await errorOf(m.create({ agentId: AGENT_ID, cwd: path.join(root, 'gone'), conversation }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'CONVERSATION_AGENT_MISMATCH', agent: 'Fake Agent' })
+    expect(asked).toEqual([])
+    expect(reads).toEqual([])
+    expect(spawns).toEqual([])
+    await nothingLeft(m)
   })
 
   // CONVERSATION_OPEN both ways (review I4 of step 6): the Host's agent terminals ask this manager which chat session holds a

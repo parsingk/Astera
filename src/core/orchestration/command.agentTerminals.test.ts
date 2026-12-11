@@ -262,6 +262,8 @@ describe('sessions create --agent --kind terminal', () => {
       expect(await refused(open)).toEqual({ status: 409, body: { error: 'o', code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } } })
       // An agent that offers no way to open it is the agent's own failure, named
       expect(await refused(coded('u', 'UNSUPPORTED_CAPABILITY', 'Google Antigravity'))).toEqual({ status: 424, body: { error: 'u', code: 'UNSUPPORTED_CAPABILITY', agent: 'Google Antigravity' } })
+      // Round 3 fix round, H2: and one that refused the conversation itself (its error answer to session/load or resume)
+      expect(await refused(coded('r', 'CONVERSATION_REFUSED', 'Google Antigravity'))).toEqual({ status: 424, body: { error: 'r', code: 'CONVERSATION_REFUSED', agent: 'Google Antigravity' } })
     })
 
     it('refuses a store it does not know and an id that does not fit its store', async () => {
