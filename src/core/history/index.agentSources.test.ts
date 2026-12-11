@@ -190,6 +190,33 @@ describe('HistoryIndex with agent sources', () => {
       return { made, watch }
     }
 
+    it('does not cache a list that was read before a change the watch reported meanwhile', async () => {
+      let release: (() => void) | null = null
+      let first = true
+      const src = fakeSource(
+        async () => {
+          if (first) {
+            first = false
+            await new Promise<void>((r) => (release = r))
+            return [conv('old', '/w/old', '2099-01-01T00:00:00Z')]
+          }
+          return [conv('new', '/w/new', '2099-01-01T00:00:00Z')]
+        },
+        { watch: () => [{ dir: path.join(tmp, 'agy'), names: /./ }] }
+      )
+      const { made, watch } = fakeWatch()
+      index = new HistoryIndex(() => [], undefined, undefined, { watch }, [src])
+      await index.startBackground()
+      const racing = index.projectsPage()
+      await new Promise((r) => setTimeout(r, 20))
+      made[0].fire('conversation_summaries.db') // the store changed while the read was copying it
+      release!()
+      expect((await racing).projects.map((p) => p.projectPath)).toEqual(['/w/old'])
+      expect((await index.projectsPage()).projects.map((p) => p.projectPath)).toEqual(['/w/new'])
+      expect((await index.page({ projectPath: '/w/new' })).total).toBe(1)
+      expect(src.listCalls).toBe(2)
+    })
+
     it('re-lists and notifies on a watched name only, skips a missing folder, and closes with the others', async () => {
       vi.useFakeTimers()
       try {

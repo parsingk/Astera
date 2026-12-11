@@ -122,6 +122,14 @@ export class HistoryIndex {
   // Each agent source's list as last read (a failed read is cached as empty, so it is told once). Dropped
   // by invalidate() and by the source's own watch.
   private agentLists = new Map<string, AgentConversation[]>()
+  // Bumped by a source's watch, so a read that started before the change does not cache its pre-change list.
+  // Per source, so a busy agent store leaves a Claude/Codex build alone.
+  private agentVersions = new Map<string, number>()
+  private agentStamp(): number {
+    let n = 0
+    for (const v of this.agentVersions.values()) n += v
+    return n
+  }
 
   constructor(
     private getAccounts: () => Account[],
@@ -255,6 +263,7 @@ export class HistoryIndex {
   private async buildProjects(): Promise<ProjectSummary[]> {
     if (this.projectsCache) return this.projectsCache
     const gen = this.generation
+    const stamp = this.agentStamp()
     const projects: ProjectSummary[] = []
     for (const account of this.getAccounts()) {
       // Only an account whose rows are actually gone is read from disk again
@@ -272,7 +281,7 @@ export class HistoryIndex {
     // A build that started before an invalidate must not write its result back. At startup the first
     // projectsPage is still in flight when the ghost scan lands, and caching that ghost-less list here
     // made the history:updated re-query hand back exactly the list it was meant to replace.
-    if (gen === this.generation) this.projectsCache = projects
+    if (gen === this.generation && stamp === this.agentStamp()) this.projectsCache = projects
     return projects
   }
 
@@ -281,13 +290,14 @@ export class HistoryIndex {
     const cached = this.agentLists.get(source.id)
     if (cached) return cached
     const gen = this.generation
+    const version = this.agentVersions.get(source.id) ?? 0
     let list: AgentConversation[] = []
     try {
       list = (await source.list()) ?? []
     } catch (err) {
       ;(this.watchDeps.log ?? ((m: string) => console.warn(m)))(`history: ${source.id} could not be read: ${err instanceof Error ? err.message : String(err)}`)
     }
-    if (gen === this.generation) this.agentLists.set(source.id, list)
+    if (gen === this.generation && version === (this.agentVersions.get(source.id) ?? 0)) this.agentLists.set(source.id, list)
     return list
   }
 
@@ -561,6 +571,7 @@ export class HistoryIndex {
         const w = watch(dir, {}, (_type, filename) => {
           // A platform that cannot name the file might have changed any of them
           if (filename !== null && !names.test(String(filename))) return
+          this.agentVersions.set(source.id, (this.agentVersions.get(source.id) ?? 0) + 1)
           this.agentLists.delete(source.id)
           this.projectsCache = null
           this.emitUpdated()
