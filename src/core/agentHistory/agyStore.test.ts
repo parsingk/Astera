@@ -177,4 +177,24 @@ describe('agyLastAnswer', () => {
     expect(await agyLastAnswer(home, 'l2')).toBeNull()
     expect(await agyLastAnswer(home, 'missing')).toBeNull()
   })
+
+  // The quote is this turn's answer or nothing: an earlier turn's answer posted as "응답 완료" reads as this one's.
+  const ask = (q: string) => ({ source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>${q}</USER_REQUEST>` })
+  const answer = (a: string) => ({ source: 'MODEL', type: 'PLANNER_RESPONSE', content: a })
+  const toolCall = { source: 'MODEL', type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: {} }] }
+  const toolResult = { source: 'MODEL', type: 'GENERIC', content: 'output' }
+  it('is null for a stored question with no answer after it, not the answer before it', async () => {
+    writeTranscript('l3', [ask('one'), answer('answer one'), ask('two')])
+    expect(await agyLastAnswer(home, 'l3')).toBeNull()
+    writeTranscript('l3e', [ask('one'), answer('answer one'), ask('two'), { source: 'SYSTEM', type: 'ERROR_MESSAGE', error: 'quota' }])
+    expect(await agyLastAnswer(home, 'l3e')).toBeNull()
+  })
+  it('is null when turn 2 only ran tools after a turn-1 answer', async () => {
+    writeTranscript('l4', [ask('one'), answer('answer one'), ask('two'), toolCall, toolResult])
+    expect(await agyLastAnswer(home, 'l4')).toBeNull()
+  })
+  it("is turn 2's text once turn 2 is answered", async () => {
+    writeTranscript('l5', [ask('one'), answer('answer one'), ask('two'), toolCall, toolResult, answer('answer two')])
+    expect(await agyLastAnswer(home, 'l5')).toBe('answer two')
+  })
 })

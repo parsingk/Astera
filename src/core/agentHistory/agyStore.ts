@@ -174,10 +174,14 @@ export async function readAgyTranscript(home: string, id: string, maxMessages: n
   return { messages: all.slice(all.length - Math.max(0, maxMessages)), truncated: true }
 }
 
+/** The newest turn's answer, or null. The scan stops at the person's newest input: an answer before it belongs to an
+ *  earlier turn, and quoting it would present it as this turn's (a turn that errored, was interrupted, ran only tools
+ *  or is not stored yet has none). */
 export async function agyLastAnswer(home: string, id: string): Promise<string | null> {
   const lines = await readLines(home, id)
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const l = lines[i]
+    if (l.source === 'USER_EXPLICIT' && l.type === 'USER_INPUT') return null
     if (l.source === 'MODEL' && l.type === 'PLANNER_RESPONSE' && typeof l.content === 'string' && l.content.trim()) {
       return l.content.trim()
     }

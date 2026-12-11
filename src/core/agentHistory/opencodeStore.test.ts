@@ -171,6 +171,60 @@ describe('mixed and unknown stores', () => {
   })
 })
 
+// The quote is this turn's answer or nothing: an earlier turn's answer posted as "응답 완료" reads as this one's.
+describe('opencodeLastAnswer stops at the newest question', () => {
+  type Msg = { role: 'user' | 'assistant'; text?: string; tool?: boolean }
+  function turnsV2(msgs: Msg[]): void {
+    const db = new DatabaseSync(dbPath)
+    v2(db)
+    db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)').run('ses_t', null, 'C:/x', 'T', 1, null)
+    const m = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)')
+    const p = db.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?)')
+    msgs.forEach((x, i) => {
+      m.run(`msg_${i}`, 'ses_t', x.role, i + 1, 1000 + i, 0, J(x.role === 'user' ? { text: x.text } : {}))
+      if (x.tool) p.run(`msg_${i}`, 0, 'ses_t', 'tool', J({ name: 'shell' }))
+      if (x.role === 'assistant' && x.text) p.run(`msg_${i}`, 1, 'ses_t', 'text', J({ text: x.text }))
+    })
+    db.close()
+  }
+  function turnsV1(msgs: Msg[]): void {
+    const db = new DatabaseSync(dbPath)
+    v1(db)
+    db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)').run('ses_t', null, 'C:/x', 'T', 1, null)
+    const m = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)')
+    const p = db.prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)')
+    msgs.forEach((x, i) => {
+      m.run(`msg_${i}`, 'ses_t', 1000 + i, 0, J({ role: x.role }))
+      if (x.tool) p.run(`prt_${i}_t`, `msg_${i}`, 'ses_t', 1000 + i, 0, J({ type: 'tool' }))
+      if (x.text) p.run(`prt_${i}_x`, `msg_${i}`, 'ses_t', 1000 + i, 0, J({ type: 'text', text: x.text }))
+    })
+    db.close()
+  }
+
+  it('is null for a stored question with no answer after it, not the answer before it (2.x and 1.x)', async () => {
+    const msgs: Msg[] = [{ role: 'user', text: 'one' }, { role: 'assistant', text: 'answer one' }, { role: 'user', text: 'two' }]
+    turnsV2(msgs)
+    expect(await opencodeLastAnswer(dbPath, 'ses_t')).toBeNull()
+    await fs.promises.rm(dbPath, { force: true })
+    turnsV1(msgs)
+    expect(await opencodeLastAnswer(dbPath, 'ses_t')).toBeNull()
+  })
+  it('is null when turn 2 only ran tools after a turn-1 answer', async () => {
+    turnsV2([{ role: 'user', text: 'one' }, { role: 'assistant', text: 'answer one' }, { role: 'user', text: 'two' }, { role: 'assistant', tool: true }])
+    expect(await opencodeLastAnswer(dbPath, 'ses_t')).toBeNull()
+  })
+  it("is turn 2's text once turn 2 is answered", async () => {
+    turnsV2([
+      { role: 'user', text: 'one' },
+      { role: 'assistant', text: 'answer one' },
+      { role: 'user', text: 'two' },
+      { role: 'assistant', tool: true },
+      { role: 'assistant', text: 'answer two' }
+    ])
+    expect(await opencodeLastAnswer(dbPath, 'ses_t')).toBe('answer two')
+  })
+})
+
 describe('1.x store untitled conversations', () => {
   it('titles them by the first user message, else the id', async () => {
     const db = new DatabaseSync(dbPath)

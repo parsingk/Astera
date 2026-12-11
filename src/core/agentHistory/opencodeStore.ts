@@ -192,8 +192,13 @@ export async function readOpencodeSession(dbPath: string, id: string, maxMessage
   return { messages: all.slice(all.length - Math.max(0, maxMessages)), truncated: true }
 }
 
+/** The newest turn's answer, or null. A user message newer than every answer means this turn's answer is not stored
+ *  (yet), and the one before it belongs to an earlier turn. */
 export async function opencodeLastAnswer(dbPath: string, id: string): Promise<string | null> {
   const rows = (await withDbSnapshot(dbPath, (db) => readMessages(db, id, true))) ?? []
-  for (let i = rows.length - 1; i >= 0; i -= 1) if (rows[i].role === 'assistant') return rows[i].text || null
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    if (rows[i].role === 'user') return null
+    if (rows[i].role === 'assistant') return rows[i].text || null
+  }
   return null
 }
