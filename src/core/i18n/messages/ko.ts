@@ -2215,6 +2215,9 @@ export const ko = {
   'session.kind.agent': '에이전트',
   'session.pick.usage': '{bucket} {percent}% 남음 · {date} 리셋',
   'session.pick.usageReset': '{bucket} 리셋됨 · 아직 확인 안 함',
+  'session.pick.agentAccount': '{name} 계정',
+  'session.pick.group.custom': '직접 등록한 에이전트',
+  'session.pick.missing': '못 찾음',
   'session.new.kindLabel': '세션 방식',
   'session.new.kindHostOld': 'Host 가 새 버전으로 바뀐 뒤 사용할 수 있습니다',
   // S5 Task 11: the New Session dialog's Agent kind: a registered external agent to start, or an agent session to open again

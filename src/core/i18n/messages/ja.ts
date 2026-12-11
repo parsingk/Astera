@@ -2061,6 +2061,9 @@ export const ja: Catalog = {
   'session.kind.agent': 'エージェント',
   'session.pick.usage': '{bucket} 残り {percent}% · {date} にリセット',
   'session.pick.usageReset': '{bucket} リセット済み · まだ確認していません',
+  'session.pick.agentAccount': '{name} アカウント',
+  'session.pick.group.custom': '自分で登録したエージェント',
+  'session.pick.missing': '見つかりません',
   'session.new.kindLabel': 'セッションの種類',
   'session.new.kindHostOld': 'Host が新しいバージョンに置き換わると使えるようになります',
   // S5 Task 11: the New Session dialog's Agent kind: a registered external agent to start, or an agent session to open again

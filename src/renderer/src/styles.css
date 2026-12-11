@@ -671,6 +671,7 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 /* provider badge — shared by account rows, the detection list, and history entries */
 .provider-badge { flex: none; display: inline-flex; align-items: center; line-height: 1; opacity: 0.85; }
 .provider-badge.claude { color: var(--brand-claude); font-size: 11px; }
+.provider-badge.antigravity, .provider-badge.opencode, .provider-badge.custom { color: var(--text); }
 .provider-badge.codex { color: var(--brand-codex); } /* the OpenAI mark — its size is set by the svg attributes */
 /* 확인 창 안의 곁가지 선택들. 본문과 버튼 줄 사이에 서므로 위아래 여백을 스스로 갖는다 */
 .confirm-choices { display: flex; flex-direction: column; gap: 8px; margin: 2px 0; }
@@ -1709,7 +1710,11 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
   .sel-caret, .sel-trigger, button, .tab, .bottom-tab, .fx-row, .sel-option, .context-menu-item,
   .run-global-row, .account-row, .worktree-row, .session-row, .project-row, .lh-row { transition: none; }
 }
+.session-pick { display: flex; align-items: center; gap: 8px; }
+.session-pick .sel { flex: 1; min-width: 0; }
+.session-pick-kind { font-size: 11px; color: var(--text-dim); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
 .sel-group { padding: 7px 8px 3px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-faint); }
+.session-pick-select .sel-group { text-transform: none; letter-spacing: 0; }
 .sel-option { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--radius); cursor: pointer; transition: background var(--ease); }
 .sel-option.cursor { background: var(--surface-hover); }
 .sel-option[aria-disabled='true'] { opacity: .5; cursor: default; }

@@ -1,0 +1,59 @@
+import type { MessageKey, MessageParams } from '../../../core/i18n'
+import { PICK_KIND_LABEL, pickItemOf, pickOfValue, pickUsageSummary, pickValue, type PickGroup, type SessionPick } from '../lib/sessionPick'
+import { useI18n } from '../i18n/I18nProvider'
+import { AgentBadge, ProviderBadge } from './ProviderBadge'
+import { Select, type SelectOption } from './Select'
+
+type T = (key: MessageKey, params?: MessageParams) => string
+
+function groupLabel(kind: PickGroup['kind'], t: T): string {
+  return kind === 'custom' ? t('session.pick.group.custom') : PICK_KIND_LABEL[kind]
+}
+
+/** The grouped list of New Session's picker: accounts under Claude and Codex, agents under their kind. */
+export function sessionPickOptions(groups: readonly PickGroup[], t: T): SelectOption[] {
+  const out: SelectOption[] = []
+  for (const g of groups) {
+    for (const it of g.items) {
+      const value = pickValue(it.pick)
+      if (it.pick.kind === 'account') {
+        out.push({ value, label: it.name, icon: <ProviderBadge provider={it.kind === 'codex' ? 'codex' : 'claude'} />, group: PICK_KIND_LABEL[g.kind as 'claude' | 'codex'] })
+        continue
+      }
+      const usage = pickUsageSummary(it.usage)
+      out.push({
+        value,
+        label: t('session.pick.agentAccount', { name: it.name }),
+        icon: <AgentBadge kind={g.kind as 'antigravity' | 'opencode' | 'custom'} />,
+        group: groupLabel(g.kind, t),
+        meta: it.missing ? t('session.pick.missing') : usage ? t(usage.key, usage.params) : undefined,
+        disabled: it.disabled
+      })
+    }
+  }
+  return out
+}
+
+export function SessionAccountSelect({ groups, value, onChange, disabled }: {
+  groups: readonly PickGroup[]
+  value: SessionPick | null
+  onChange: (p: SessionPick) => void
+  disabled?: boolean
+}): React.JSX.Element {
+  const { t } = useI18n()
+  const picked = value ? pickItemOf(groups, value) : undefined
+  return (
+    <div className="session-pick">
+      <Select
+        className="session-pick-select"
+        items={sessionPickOptions(groups, t)}
+        value={value ? pickValue(value) : ''}
+        onChange={(v) => { const p = pickOfValue(v); if (p) onChange(p) }}
+        ariaLabel={t('session.field.account')}
+        disabled={disabled}
+        noCheck
+      />
+      {picked && <span className="session-pick-kind">{groupLabel(picked.kind, t)}</span>}
+    </div>
+  )
+}

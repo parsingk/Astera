@@ -2075,6 +2075,9 @@ export const es: Catalog = {
   'session.kind.agent': 'Agente',
   'session.pick.usage': '{bucket} {percent}% restante · se reinicia el {date}',
   'session.pick.usageReset': '{bucket} reiniciado · aún sin comprobar',
+  'session.pick.agentAccount': 'Cuenta de {name}',
+  'session.pick.group.custom': 'Agentes que registraste',
+  'session.pick.missing': 'No encontrado',
   'session.new.kindLabel': 'Tipo de sesión',
   'session.new.kindHostOld': 'Disponible cuando el Host se haya sustituido por la versión nueva',
   // S5 Task 11: the New Session dialog's Agent kind: a registered external agent to start, or an agent session to open again

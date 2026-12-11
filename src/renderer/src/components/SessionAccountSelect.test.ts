@@ -1,0 +1,49 @@
+import { describe, it, expect, vi } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import { t as translate } from '../../../core/i18n'
+import { sessionPickGroups } from '../lib/sessionPick'
+import { SessionAccountSelect, sessionPickOptions } from './SessionAccountSelect'
+
+vi.mock('../i18n/I18nProvider', () => ({
+  useI18n: () => ({ lang: 'ko', t: (k: never, p?: never) => translate('ko', k, p), tm: (m: unknown) => String(m) })
+}))
+
+const tko = (k: never, p?: never): string => translate('ko', k, p)
+const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8')
+
+const regs = [
+  { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const },
+  { id: 'ext_0000000b', name: 'Antigravity (work)', command: 'agy', args: ['acp'] },
+  { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const },
+  { id: 'ext_0000000d', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' as const }
+]
+const usage = { ext_0000000a: { buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T12:00:00Z' } }, checkedAt: '2026-12-11T03:00:00.000Z' } }
+const groups = sessionPickGroups({
+  sessionKind: 'chat',
+  accounts: [{ id: 'a1', label: 'Work', provider: 'claude' }, { id: 'a2', label: 'Codex main', provider: 'codex' }],
+  regs, commandExists: { ext_0000000c: false }, usage, now: Date.parse('2026-12-11T03:05:00Z'),
+  terminalAgents: true, chatAccounts: true, chatAgents: true
+})
+
+describe('SessionAccountSelect', () => {
+  it('labels agent items as accounts under their kind, with usage or the missing marker', () => {
+    expect(sessionPickOptions(groups, tko as never).map(({ value, label, group, meta, disabled }) => ({ value, label, group, meta, disabled }))).toEqual([
+      { value: 'account:a1', label: 'Work', group: 'Claude', meta: undefined, disabled: undefined },
+      { value: 'account:a2', label: 'Codex main', group: 'Codex', meta: undefined, disabled: undefined },
+      { value: 'agent:ext_0000000a', label: 'Antigravity 계정', group: 'Antigravity(Gemini)', meta: 'gemini-weekly 86% 남음 · 12/17 리셋', disabled: false },
+      { value: 'agent:ext_0000000b', label: 'Antigravity (work) 계정', group: 'Antigravity(Gemini)', meta: undefined, disabled: false },
+      { value: 'agent:ext_0000000c', label: 'OpenCode 계정', group: 'OpenCode', meta: '못 찾음', disabled: true },
+      { value: 'agent:ext_0000000d', label: 'Copilot 계정', group: '직접 등록한 에이전트', meta: undefined, disabled: false }])
+  })
+  it('shows the picked agent with its kind beside it, and no CLI anywhere', () => {
+    const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups, value: { kind: 'agent', id: 'ext_0000000a' }, onChange: () => {} }))
+    expect(html).toContain('Antigravity 계정')
+    expect(html).toContain('<span class="session-pick-kind">Antigravity(Gemini)</span>')
+    expect(html).not.toMatch(/\bCLI\b/)
+  })
+  it("the picker's group headings keep their case", () => {
+    expect(css).toMatch(/\.session-pick-select \.sel-group \{ text-transform: none;/)
+  })
+})

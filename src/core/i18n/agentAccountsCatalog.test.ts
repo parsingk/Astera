@@ -3,11 +3,12 @@
 import { describe, it, expect } from 'vitest'
 import { CATALOGS, LANGS } from './index'
 
-const KEYS = ['session.pick.usage', 'session.pick.usageReset']
+const KEYS = ['session.pick.usage', 'session.pick.usageReset', 'session.pick.agentAccount', 'session.pick.group.custom', 'session.pick.missing']
 
 const PLACEHOLDERS: Record<string, string[]> = {
   'session.pick.usage': ['{bucket}', '{percent}', '{date}'],
-  'session.pick.usageReset': ['{bucket}']
+  'session.pick.usageReset': ['{bucket}'],
+  'session.pick.agentAccount': ['{name}']
 }
 
 describe('the agent accounts’ words', () => {
