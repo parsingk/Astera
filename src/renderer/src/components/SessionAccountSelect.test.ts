@@ -40,8 +40,26 @@ describe('SessionAccountSelect', () => {
   it('shows the picked agent with its kind beside it, and no CLI anywhere', () => {
     const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups, value: { kind: 'agent', id: 'ext_0000000a' }, onChange: () => {} }))
     expect(html).toContain('Antigravity 계정')
-    expect(html).toContain('<span class="session-pick-kind">Antigravity(Gemini)</span>')
+    expect(html).toContain('<span class="sel-trigger-meta">이 PC의 Google 로그인</span>')
+    expect(html).not.toContain('session-pick-kind')
     expect(html).not.toMatch(/\bCLI\b/)
+  })
+  it('puts the sign-in text inside the box for Antigravity, OpenCode and a custom agent, and none for an account', () => {
+    const by = Object.fromEntries(sessionPickOptions(groups, tko as never).map((o) => [o.value, o.triggerMeta]))
+    expect(by['agent:ext_0000000a']).toBe('이 PC의 Google 로그인')
+    expect(by['agent:ext_0000000c']).toBe('이 PC의 OpenCode 로그인')
+    expect(by['agent:ext_0000000d']).toBe('직접 등록한 에이전트')
+    expect(by['account:a1']).toBeUndefined()
+    expect(by['account:a2']).toBeUndefined()
+  })
+  it('a picked Claude account shows no text inside the box and no chip outside it', () => {
+    const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups, value: { kind: 'account', id: 'a1' }, onChange: () => {} }))
+    expect(html).not.toContain('sel-trigger-meta')
+    expect(html).not.toContain('session-pick-kind')
+    expect(css).not.toContain('.session-pick-kind')
+  })
+  it('the sign-in text is dim, 12px, does not shrink and sits right before the caret', () => {
+    expect(css).toMatch(/\.sel-trigger-meta \{[^}]*flex: none;[^}]*white-space: nowrap;[^}]*font-size: 12px;[^}]*color: var\(--text-faint\)/)
   })
   it("the picker's group headings keep their case", () => {
     expect(css).toMatch(/\.session-pick-select \.sel-group \{ text-transform: none;/)

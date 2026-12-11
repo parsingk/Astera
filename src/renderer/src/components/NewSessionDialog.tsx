@@ -1105,7 +1105,10 @@ export function AgentChatStart({
     <>
       <div className="field">
         <label>{t('session.field.account')}</label>
-        {picker}
+        <div className="account-slot">
+          <span className="slot-label">{t('session.new.accountSlotPrimary')}</span>
+          {picker}
+        </div>
       </div>
       {worktree}
       <label className="row check-small"><input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />{t('session.new.saveDefaultAccount')}</label>
@@ -1357,7 +1360,10 @@ export function AgentTerminalStart({
     <>
       <div className="field">
         <label>{t('session.field.account')}</label>
-        {picker}
+        <div className="account-slot">
+          <span className="slot-label">{t('session.new.accountSlotPrimary')}</span>
+          {picker}
+        </div>
       </div>
       {worktree}
       <label className="row check-small"><input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />{t('session.new.saveDefaultAccount')}</label>

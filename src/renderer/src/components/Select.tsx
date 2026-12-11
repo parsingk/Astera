@@ -13,6 +13,9 @@ export interface SelectOption extends SelectItem {
    *  each family in itself, which is what lets the user see at a glance whether a font has Hangul —
    *  a font without it shows the sample as tofu. */
   font?: string
+  /** Text shown inside the CLOSED trigger, after the label and before the caret, only while this item is the
+   *  selected one — for a short note about where the choice comes from. The open list does not show it. */
+  triggerMeta?: string
 }
 
 const Chevron = (): React.JSX.Element => (
@@ -224,6 +227,7 @@ export function Select({
             <span className="sel-value" style={selected.font ? { fontFamily: selected.font } : undefined}>
               {selected.label}
             </span>
+            {selected.triggerMeta && <span className="sel-trigger-meta">{selected.triggerMeta}</span>}
           </>
         ) : (
           <span className="sel-value empty">{placeholder ?? t('account.select.none')}</span>

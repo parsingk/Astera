@@ -2062,6 +2062,8 @@ export const ja: Catalog = {
   'session.pick.usageReset': '{bucket} リセット済み · まだ確認していません',
   'session.pick.agentAccount': '{name} アカウント',
   'session.pick.group.custom': '自分で登録したエージェント',
+  'session.pick.signin.antigravity': 'この PC の Google ログイン',
+  'session.pick.signin.opencode': 'この PC の OpenCode ログイン',
   'session.pick.missing': '見つかりません',
   'session.pick.unverified': '未検証',
   'settings.agentAccounts.found': '自動で検出',

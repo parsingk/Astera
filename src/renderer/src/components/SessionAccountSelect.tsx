@@ -1,5 +1,5 @@
 import type { MessageKey, MessageParams } from '../../../core/i18n'
-import { PICK_KIND_LABEL, pickItemOf, pickOfValue, pickUsageSummary, pickValue, type PickGroup, type SessionPick } from '../lib/sessionPick'
+import { PICK_KIND_LABEL, pickOfValue, pickUsageSummary, pickValue, type PickGroup, type SessionPick } from '../lib/sessionPick'
 import { useI18n } from '../i18n/I18nProvider'
 import { AgentBadge, ProviderBadge } from './ProviderBadge'
 import { Select, type SelectOption } from './Select'
@@ -27,7 +27,8 @@ export function sessionPickOptions(groups: readonly PickGroup[], t: T): SelectOp
         icon: <AgentBadge kind={g.kind as 'antigravity' | 'opencode' | 'custom'} />,
         group: groupLabel(g.kind, t),
         meta: it.missing ? t('session.pick.missing') : it.unverified === true ? t('session.pick.unverified') : usage ? t(usage.key, usage.params) : undefined,
-        disabled: it.disabled
+        disabled: it.disabled,
+        triggerMeta: g.kind === 'antigravity' ? t('session.pick.signin.antigravity') : g.kind === 'opencode' ? t('session.pick.signin.opencode') : t('session.pick.group.custom')
       })
     }
   }
@@ -45,7 +46,6 @@ export function SessionAccountSelect({ groups, value, onChange, disabled, placeh
   ariaLabel?: string
 }): React.JSX.Element {
   const { t } = useI18n()
-  const picked = value ? pickItemOf(groups, value) : undefined
   return (
     <div className="session-pick">
       <Select
@@ -58,7 +58,6 @@ export function SessionAccountSelect({ groups, value, onChange, disabled, placeh
         placeholder={placeholder}
         noCheck
       />
-      {picked && <span className="session-pick-kind">{groupLabel(picked.kind, t)}</span>}
     </div>
   )
 }

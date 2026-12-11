@@ -2216,6 +2216,8 @@ export const ko = {
   'session.pick.usageReset': '{bucket} 리셋됨 · 아직 확인 안 함',
   'session.pick.agentAccount': '{name} 계정',
   'session.pick.group.custom': '직접 등록한 에이전트',
+  'session.pick.signin.antigravity': '이 PC의 Google 로그인',
+  'session.pick.signin.opencode': '이 PC의 OpenCode 로그인',
   'session.pick.missing': '못 찾음',
   'session.pick.unverified': '미검증',
   'settings.agentAccounts.found': '자동으로 찾음',

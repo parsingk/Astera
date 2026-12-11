@@ -2076,6 +2076,8 @@ export const es: Catalog = {
   'session.pick.usageReset': '{bucket} reiniciado · aún sin comprobar',
   'session.pick.agentAccount': 'Cuenta de {name}',
   'session.pick.group.custom': 'Agentes que registraste',
+  'session.pick.signin.antigravity': 'Inicio de sesión de Google en este PC',
+  'session.pick.signin.opencode': 'Inicio de sesión de OpenCode en este PC',
   'session.pick.missing': 'No encontrado',
   'session.pick.unverified': 'Sin verificar',
   'settings.agentAccounts.found': 'Encontrado automáticamente',

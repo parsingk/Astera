@@ -2103,6 +2103,8 @@ export const en: Record<keyof typeof ko, string> = {
   'session.pick.usageReset': '{bucket} reset · not checked yet',
   'session.pick.agentAccount': '{name} account',
   'session.pick.group.custom': 'Agents you registered',
+  'session.pick.signin.antigravity': 'Google sign-in on this PC',
+  'session.pick.signin.opencode': 'OpenCode sign-in on this PC',
   'session.pick.missing': 'Not found',
   'session.pick.unverified': 'Unverified',
   'settings.agentAccounts.found': 'Found automatically',
