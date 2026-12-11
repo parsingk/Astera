@@ -181,9 +181,38 @@ describe('HistoryIndex with agent sources', () => {
     await expect(index.hasAgentHistory('/w/a')).rejects.toThrow(/agent:antigravity/)
     // A readable source that lists the folder answers for it, whatever the other could not say
     expect(await index.hasAgentHistory('/w/o')).toBe(true)
-    // The panel's list is as it was: a failed source's rows are simply absent, and it is read once
+    // The panel's list is as it was: a failed source's rows are simply absent. The question read it, and once more before it
+    // said it could not tell (review M5); the list reads what the question last read
     expect((await index.projectsPage()).projects.map((p) => p.projectPath)).toEqual(['/w/o'])
-    expect(bad.listCalls).toBe(1)
+    expect(bad.listCalls).toBe(2)
+  })
+
+  // Review M5: one failed read (a store locked for a moment) is not remembered as "could not check" until the store changes
+  it('hasAgentHistory reads a source that failed once more before it says it could not tell', async () => {
+    let calls = 0
+    const src = fakeSource(async () => {
+      calls++
+      if (calls === 1) throw new Error('EBUSY')
+      return [conv('c1', '/w/a', '2099-01-01T00:00:00Z')]
+    })
+    index = new HistoryIndex(() => [], undefined, undefined, { log: () => {} }, [src])
+    // The panel read it first and failed: that failure is cached
+    expect((await index.projectsPage()).total).toBe(0)
+    expect(src.listCalls).toBe(1)
+    // The question reads it again rather than answer from the failure, and the list takes that read
+    expect(await index.hasAgentHistory('/w/a')).toBe(true)
+    expect(await index.hasAgentHistory('/w/b')).toBe(false)
+    expect(src.listCalls).toBe(2)
+    expect((await index.projectsPage()).total).toBe(1)
+  })
+
+  it('hasAgentHistory reads a failed source only once more, then says it could not tell', async () => {
+    const src = fakeSource(async () => {
+      throw new Error('EBUSY')
+    })
+    index = new HistoryIndex(() => [], undefined, undefined, { log: () => {} }, [src])
+    await expect(index.hasAgentHistory('/w/a')).rejects.toThrow(/agent:antigravity/)
+    expect(src.listCalls).toBe(2)
   })
 
   it('hasAgentHistory answers again once the source reads', async () => {

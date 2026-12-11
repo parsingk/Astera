@@ -389,18 +389,39 @@ export class HistoryIndex {
 
   /** Whether an agent source still lists a conversation in this folder. Deleting a hidden project's history asks it:
    *  agent rows are never deleted, so such a folder would come back to the list if it were un-hidden. Rejects when no
-   *  source that could be read lists it and one could not be read: that store may hold the folder's conversations, so
+   *  source that could be read lists it and one could not be read, twice: that store may hold the folder's conversations, so
    *  "none" would be false (final re-review N1). */
   async hasAgentHistory(projectPath: string): Promise<boolean> {
     const key = comparablePath(projectPath)
-    const unread: string[] = []
+    const lists = (read: AgentRead): boolean => read.list.some((c) => comparablePath(c.folder) === key)
+    const failed: [AgentHistorySource, AgentRead][] = []
     for (const source of this.agentSources) {
       const read = await this.agentReadOf(source)
-      if (read.list.some((c) => comparablePath(c.folder) === key)) return true
-      if (read.failed) unread.push(source.id)
+      if (lists(read)) return true
+      if (read.failed) failed.push([source, read])
+    }
+    // A source that could not be read is read once more before "could not tell" (review M5): a store locked for a moment
+    // would otherwise be remembered as unreadable until it changed
+    const unread: string[] = []
+    for (const [source, read] of failed) {
+      const again = await this.agentReadAgain(source, read)
+      if (lists(again)) return true
+      if (again.failed) unread.push(source.id)
     }
     if (unread.length > 0) throw new Error(`history: ${unread.join(', ')} could not be read`)
     return false
+  }
+
+  /** A source read afresh after `failed`: the failure is dropped from the cache (a read already under way is shared). One
+   *  that reads now replaces it in the list too, so the panel, built while it could not be read, is told to ask again. */
+  private async agentReadAgain(source: AgentHistorySource, failed: AgentRead): Promise<AgentRead> {
+    if (this.agentLists.get(source.id) === failed) this.agentLists.delete(source.id)
+    const read = await this.agentReadOf(source)
+    if (!read.failed && this.agentLists.get(source.id) === read) {
+      this.projectsCache = null
+      this.emitUpdated()
+    }
+    return read
   }
 
   /** On expanding a project — parses only that project's (or those projects') transcripts to build
