@@ -33,7 +33,9 @@ describe('startAgentCoordinator', () => {
         cwd: 'D:/p',
         title: 'Coordinator · run_abcdefgh',
         startedBy: 'agent',
-        initialPrompt: coordinatorLaunchPrompt(briefPath.replace(/\\/g, '/'))
+        initialPrompt: coordinatorLaunchPrompt(briefPath.replace(/\\/g, '/')),
+        // A coordinator's start: a hidden registration is refused as a deleted one is
+        coordinator: true
       },
       { callerBoxed: false }
     )

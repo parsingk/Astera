@@ -601,6 +601,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     await refuseUnsandboxed(c.callerBoxed)
     const reg = await registrationOf(o.agentId)
     if (reg === undefined) throw coded(`no agent is registered as ${o.agentId}`, 'NOT_FOUND')
+    // Hidden after its Job was made: a Run's coordinator is refused as a deleted one is (release step 2)
+    if (o.coordinator === true && reg.hidden === true) throw coded(`${reg.name} is hidden, so it cannot coordinate a Run`, 'NOT_FOUND')
     const preset = terminalPresetOf(reg)
     let id = newAgentTerminalId()
     while (sessions.has(id)) id = newAgentTerminalId()

@@ -15,8 +15,8 @@ import { writeCoordinatorBrief } from '../core/orchestration/exec/workerStart'
  * **Never sandboxed, never rolled.** The agent runs outside any sandbox (the command refuses a sandboxed Job before it
  * gets here), so the create is asked as an unboxed caller. No account roll applies: an agent has no account.
  *
- * A create that throws (the registration deleted, or no longer one that opens in a terminal; Enforce; a program that is
- * not there) propagates, and the command's start-failure path answers it as it answers an account's.
+ * A create that throws (the registration deleted, hidden, or no longer one that opens in a terminal; Enforce; a program
+ * that is not there) propagates, and the command's start-failure path answers it as it answers an account's.
  */
 export async function startAgentCoordinator(
   d: { specsDir: string; terminals: Pick<AgentTerminalsPort, 'create'> },
@@ -32,7 +32,9 @@ export async function startAgentCoordinator(
       // The tab title an account coordinator gets, so a person can tell what it is
       title: `Coordinator · ${a.runId.slice(0, 12)}`,
       startedBy: 'agent',
-      initialPrompt: coordinatorLaunchPrompt(briefPath)
+      initialPrompt: coordinatorLaunchPrompt(briefPath),
+      // A registration hidden after its Job was made is refused here, as a deleted one is
+      coordinator: true
     },
     { callerBoxed: false }
   )

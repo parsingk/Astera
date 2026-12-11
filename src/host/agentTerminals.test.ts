@@ -525,6 +525,22 @@ describe('agent terminals: refusals', () => {
     expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
   })
 
+  // Release step 2, Review Focus 2: a registration hidden after its Job was made coordinates nothing, as a deleted one
+  it('a coordinator start refuses a hidden registration before anything is written; any other start of it goes on', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, versions } = managerOf(profileDir, [{ ...AGY, hidden: true }])
+    const hidden = await errorOf(m.create({ agentId: AGY.id, cwd, startedBy: 'agent', initialPrompt: 'Read x', coordinator: true }, { callerBoxed: false }))
+    expect(hidden.code).toBe('NOT_FOUND')
+    expect(hidden.message).toBe('Google Antigravity is hidden, so it cannot coordinate a Run')
+    expect(versions).toEqual([])
+    expect(ptys.opened).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+    expect(m.list()).toEqual([])
+    // Hidden takes it out of the account list only: a session asked for by its id still starts
+    expect((await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })).alive).toBe(true)
+    expect(ptys.opened).toHaveLength(1)
+  })
+
   it('an agent older than its preset allows and a command that cannot be run are refused naming the agent, before anything is written', async () => {
     const { profileDir, cwd } = folders()
     const old = managerOf(profileDir, [OPENCODE], { checkVersion: async () => ({ version: '1.0.0', min: '1.19.6', refusal: 'OpenCode 1.0.0 is older than 1.19.6' }) })

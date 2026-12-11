@@ -304,14 +304,17 @@ export interface AgentTerminalCreate {
   /** The session's first prompt, on the agent's command line (release step 2: an agent coordinator's one-line launch
    *  prompt, coordinatorLaunchPrompt). Never given again on a resume. */
   initialPrompt?: string
+  /** A Run's coordinator (release step 2): a hidden registration is refused, as a deleted one is. Any other start of a
+   *  hidden one goes on, since hidden takes it out of the account list only. */
+  coordinator?: true
 }
 
 /** The Host's agent terminal sessions (host/agentTerminals.ts, S5b) as a structural port, so nothing in core imports the
  *  Host. */
 export interface AgentTerminalsPort {
   /** Rejects, before anything is written or started: `ENFORCE_UNAVAILABLE: agent-terminal` / `SANDBOX_UNAVAILABLE:
-   *  agent-terminal`; `code: 'NOT_FOUND'` for an unknown registration; `code: 'UNSUPPORTED_AGENT'` for one whose preset
-   *  does not open in a terminal; `CWD_MISSING: …` for a folder that is not there; the settings file's own error when it
+   *  agent-terminal`; `code: 'NOT_FOUND'` for an unknown registration, and for a hidden one a `coordinator` start names;
+   *  `code: 'UNSUPPORTED_AGENT'` for one whose preset does not open in a terminal; `CWD_MISSING: …` for a folder that is not there; the settings file's own error when it
    *  cannot be read; `code: 'UNSUPPORTED_VERSION'` (and `agent`) below the preset's minimum; `code: 'COMMAND_REFUSED'`
    *  (and `agent`) for a command that cannot be run as registered. A program that is not there, and a pty that cannot be
    *  opened, reject with `code: 'PROVIDER_CRASH'` (and `agent`), and no session is recorded: on Windows the pty's own open

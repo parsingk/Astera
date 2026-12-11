@@ -12358,6 +12358,44 @@ describe('an agent coordinator is started where an account coordinator is', () =
     expect(run.worktree).toBeUndefined()
   })
 
+  // Review Focus 2: hidden after the Job was made is refused as deleted is, by the Host's agent terminals (NOT_FOUND)
+  it('a coordinator-agent Job whose registration was hidden refuses a fire and a ▶ the same way, starting nothing', async () => {
+    const deps = setup()
+    const scheduled = await agentJob(deps, { schedule: { kind: 'daily', time: '09:00' } })
+    await as(deps, 'run-start', { run: scheduled })
+    const why = 'Antigravity is hidden, so it cannot coordinate a Run'
+    const hidden = () => Object.assign(new Error(why), { code: 'NOT_FOUND' })
+    deps.startCoordinator.mockRejectedValueOnce(hidden())
+    const f = await as(deps, 'run-spawn', { run: scheduled, unlessRunning: true })
+    expect(f.status).toBe(400)
+    const run = deps.getState().runs.find((x) => x.jobId === scheduled)!
+    expect(f.body).toMatchObject({ error: `could not start the coordinator: Error: ${why}`, jobId: scheduled, runId: run.id })
+    expect(deps.discarded).toEqual([`D:/wt/${deps.made[0]}`])
+    // The ▶ on that Run row asks again, and is refused the same way: its fresh worktree goes too
+    deps.startCoordinator.mockRejectedValueOnce(hidden())
+    const again = await as(deps, 'run-start', { run: run.id })
+    expect(again.status).toBe(400)
+    expect((again.body as { error: string }).error).toBe(`could not start the coordinator: Error: ${why}`)
+    expect(deps.made).toHaveLength(2)
+    expect(deps.discarded).toEqual(deps.made.map((n) => `D:/wt/${n}`))
+    const after = deps.getState().runs.find((x) => x.id === run.id)!
+    expect(after.coordinatorSessionId).toBeUndefined()
+    expect(after.coordinatorStartingAt).toBeUndefined()
+    expect(after.worktree).toBeUndefined()
+  })
+
+  // A hand-edited "" names no coordinator, as it did before an agent could coordinate (truthy checks at the start sites)
+  it('a hand-edited empty coordinator id starts no coordinator', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps)
+    const s = deps.getState()
+    await deps.setState({ ...s, jobs: s.jobs.map(({ workerAccountId: _w, ...j }) => ({ ...j, coordinatorAgentId: '', coordinatorAccountId: '' })) })
+    const r = await as(deps, 'run-start', { run: jobId })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    expect(deps.getState().runs.every((x) => x.coordinatorSessionId === undefined)).toBe(true)
+  })
+
   // Global constraint: an agent coordinator is never started for a sandboxed Job (only a hand-edited file holds one)
   it('a sandboxed Job never starts its agent coordinator', async () => {
     const deps = setup()
