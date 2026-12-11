@@ -21,6 +21,8 @@ export interface PickItem {
   disabled: boolean
   missing: boolean
   usage: AgentUsageView | null
+  /** The Host's catalog does not verify this agent in the role the list is for (the coordinator list marks it). */
+  unverified?: boolean
 }
 export interface PickGroup {
   kind: PickKind

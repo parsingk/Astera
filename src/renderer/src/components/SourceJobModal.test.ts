@@ -248,6 +248,24 @@ describe('the window, after its review', () => {
     })
   })
 
+  // Universal agents (app agent coordinator Task 6)
+  it('picking an agent shows the worker account field; with agents not offered the picker lists accounts only', () => {
+    const agent = render({ source: 'github', agentsOffered: true, agent: 'ext_0000000a' })
+    expect(agent).toContain('jobs.new.workerAccount')
+    expect(agent).toContain('jobs.new.coordinatorAgentsHint')
+    const account = render({ source: 'github', agentsOffered: true, account: 'acc_1' })
+    expect(account).not.toContain('jobs.new.workerAccount')
+    const plain = render({ source: 'github' })
+    expect(plain).toContain('jobs.new.coordinatorHint')
+    expect(plain).not.toContain('jobs.new.coordinatorAgentsHint')
+    expect(plain).not.toContain('jobs.new.workerAccount')
+  })
+  it('an agent pick can make the Job without an account', () => {
+    const item = { id: 'a', selectable: true } as never
+    expect(canMake({ item, account: '', agent: 'ext_0000000a', busy: false, locked: false })).toBe(true)
+    expect(canMake({ item, account: '', busy: false, locked: false })).toBe(false)
+  })
+
   // M16: what the new-Job window says about the coordinator, the repairs and git, said here too
   it('says what the new-Job window says about the coordinator, the repairs and git', () => {
     const html = render()

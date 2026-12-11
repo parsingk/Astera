@@ -26,7 +26,7 @@ export function sessionPickOptions(groups: readonly PickGroup[], t: T): SelectOp
         label: t('session.pick.agentAccount', { name: it.name }),
         icon: <AgentBadge kind={g.kind as 'antigravity' | 'opencode' | 'custom'} />,
         group: groupLabel(g.kind, t),
-        meta: it.missing ? t('session.pick.missing') : usage ? t(usage.key, usage.params) : undefined,
+        meta: it.missing ? t('session.pick.missing') : it.unverified === true ? t('session.pick.unverified') : usage ? t(usage.key, usage.params) : undefined,
         disabled: it.disabled
       })
     }
@@ -34,11 +34,13 @@ export function sessionPickOptions(groups: readonly PickGroup[], t: T): SelectOp
   return out
 }
 
-export function SessionAccountSelect({ groups, value, onChange, disabled }: {
+export function SessionAccountSelect({ groups, value, onChange, disabled, placeholder }: {
   groups: readonly PickGroup[]
   value: SessionPick | null
   onChange: (p: SessionPick) => void
   disabled?: boolean
+  /** What the closed list says while nothing is picked (default: the select's own). */
+  placeholder?: string
 }): React.JSX.Element {
   const { t } = useI18n()
   const picked = value ? pickItemOf(groups, value) : undefined
@@ -51,6 +53,7 @@ export function SessionAccountSelect({ groups, value, onChange, disabled }: {
         onChange={(v) => { const p = pickOfValue(v); if (p) onChange(p) }}
         ariaLabel={t('session.field.account')}
         disabled={disabled}
+        placeholder={placeholder}
         noCheck
       />
       {picked && <span className="session-pick-kind">{groupLabel(picked.kind, t)}</span>}

@@ -52,3 +52,11 @@ describe('SessionAccountSelect', () => {
     expect(css).toContain('.account-slot > .session-pick { flex: 1; min-width: 0; }')
   })
 })
+
+describe('an unverified agent row', () => {
+  it('an unverified agent row shows 미검증, and missing wins', () => {
+    const g = (over: object): never => [{ kind: 'opencode', items: [{ pick: { kind: 'agent', id: 'ext_1' }, kind: 'opencode', name: 'OpenCode', disabled: false, missing: false, usage: null, unverified: true, ...over }] }] as never
+    expect(sessionPickOptions(g({}), tko as never)[0].meta).toBe('미검증')
+    expect(sessionPickOptions(g({ missing: true, disabled: true }), tko as never)[0].meta).toBe('못 찾음')
+  })
+})

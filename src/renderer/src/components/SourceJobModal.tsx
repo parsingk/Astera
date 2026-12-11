@@ -4,12 +4,14 @@ import type { MessageKey, MessageParams } from '../../../core/i18n'
 import { DEFAULT_BLOCKING_SEVERITY } from '../../../core/orchestration/convergence'
 import { FAILURE_LIMIT, MAX_REVIEW_ROUNDS } from '../../../core/orchestration/types'
 import { useI18n } from '../i18n/I18nProvider'
-import { AccountSelect } from './AccountSelect'
+import { CoordinatorField } from './CoordinatorField'
+import { coordinatorArgsOf } from '../lib/coordinatorPick'
+import type { SessionPick } from '../lib/sessionPick'
 import { Select } from './Select'
 import { failureLine } from './pluginsText'
 import { backdropProps } from '../lib/backdrop'
 import { createPause } from '../lib/pausedSearch'
-import { localDoor } from '../lib/orchDoor'
+import { localDoor, type OrchDoor } from '../lib/orchDoor'
 import { LifecycleField, lifecycleBlocksCreate, useLifecyclePreflight, type PreflightView } from './LifecycleField'
 import type { GitHubLifecycleDefaults } from '../../../core/github/lifecycleDefaults'
 
@@ -133,8 +135,8 @@ export function paneOnDetail(pane: PaneState, id: string, answer: SourcesCallAns
 /** Whether "Make the Job" may be pressed: an item that can be picked, read whole; a coordinator account (§3.4); not
  *  while a make is out, and never again after one whose answer was lost (Review Focus 3). */
 /** `held`: the GitHub lifecycle is on and the folder is not known to carry it (G7a, `lifecycleBlocksCreate`). */
-export function canMake(a: { item: ItemRow | null; account: string; busy: boolean; locked: boolean; held?: boolean }): boolean {
-  return a.item !== null && a.item.selectable !== false && a.account !== '' && !a.busy && !a.locked && a.held !== true
+export function canMake(a: { item: ItemRow | null; account: string; /** An Antigravity or OpenCode coordinator picked instead of an account. */ agent?: string; busy: boolean; locked: boolean; held?: boolean }): boolean {
+  return a.item !== null && a.item.selectable !== false && (a.account !== '' || (a.agent ?? '') !== '') && !a.busy && !a.locked && a.held !== true
 }
 
 /** What a make's answer means: the Job made, or why not. A lost answer or a deadline may have made the Job, so the
@@ -161,6 +163,14 @@ export interface SourceJobViewProps {
   /** null while the accounts load. */
   accounts: Account[] | null
   account: string
+  /** The coordinator as picked, when the window offers agents (`agentsOffered`); absent, `account` is it. */
+  agent?: string
+  /** Where the coordinator list's question of the Host goes. */
+  door?: OrchDoor
+  workerAccount?: string | null
+  agentsOffered?: boolean
+  onCoordinator?(p: SessionPick | null): void
+  onWorkerAccount?(id: string): void
   convergence: boolean
   /** The GitHub lifecycle (G7a): off by default; on, convergence is on with it. */
   github: boolean
@@ -184,9 +194,12 @@ export interface SourceJobViewProps {
   onClose(): void
 }
 
+/** The view's door when none is given: it asks nothing (the coordinator list marks no agent). */
+const NO_DOOR = { projectKey: '', command: async () => ({ status: 409, body: null }) } as const
+
 export function SourceJobView(p: SourceJobViewProps): React.JSX.Element {
   const { t } = useI18n()
-  const makeable = canMake({ item: p.detail, account: p.account, busy: p.busy, locked: p.locked, held: lifecycleBlocksCreate(p.github, p.githubPreflight) })
+  const makeable = canMake({ item: p.detail, account: p.account, agent: p.agent, busy: p.busy, locked: p.locked, held: lifecycleBlocksCreate(p.github, p.githubPreflight) })
   return (
     <div className="modal-backdrop" {...backdropProps(() => !p.busy && p.onClose())}>
       <div className="modal source-job" onClick={(e) => e.stopPropagation()}>
@@ -322,12 +335,17 @@ export function SourceJobView(p: SourceJobViewProps): React.JSX.Element {
           </div>
         )}
         {p.accounts !== null && (
-          <div className="field">
-            <label>{t('jobs.new.coordinator')}</label>
-            <AccountSelect accounts={p.accounts} value={p.account} onChange={p.onAccount} allLabel={t('jobs.new.coordinatorPick')} />
-            <p className="modal-hint">{t('jobs.new.coordinatorHint')}</p>
+          <CoordinatorField
+            accounts={p.accounts}
+            agentsOffered={p.agentsOffered === true}
+            value={p.agent !== undefined && p.agent !== '' ? { kind: 'agent', id: p.agent } : p.account !== '' ? { kind: 'account', id: p.account } : null}
+            onChange={(c) => (p.onCoordinator !== undefined ? p.onCoordinator(c) : p.onAccount(c?.kind === 'account' ? c.id : ''))}
+            workerAccountId={p.workerAccount ?? null}
+            onWorkerAccount={(id) => p.onWorkerAccount?.(id)}
+            door={p.door ?? NO_DOOR}
+          >
             {p.accounts.length === 0 && <p className="warn-text">{t('jobs.task.accountEmpty')}</p>}
-          </div>
+          </CoordinatorField>
         )}
         {/* As the new-Job window has them (plan P4, 4c final review M16) */}
         <div className="field">
@@ -366,6 +384,7 @@ const failure = (e: unknown): SourcesCallAnswer => ({ ok: false, code: 'FAILED',
 export function SourceJobModal({
   projectPath,
   accounts,
+  agentCoordinators,
   onClose,
   onCreated,
   onOpenJob,
@@ -377,6 +396,8 @@ export function SourceJobModal({
    *  sources are read. */
   start?: { source: string; item: string }
   accounts: Account[] | null
+  /** Whether Antigravity and OpenCode are listed as coordinators (`agentCoordinatorsOffered`). */
+  agentCoordinators: boolean
   onClose: () => void
   /** The Job made: the caller opens it (plan P5). */
   onCreated: (jobId: string) => void
@@ -390,7 +411,9 @@ export function SourceJobModal({
   const [query, setQuery] = useState('')
   const [list, setList] = useState<ListState>(EMPTY_LIST)
   const [pane, setPane] = useState<PaneState>(EMPTY_PANE)
-  const [account, setAccount] = useState('')
+  const [coordinator, setCoordinator] = useState<SessionPick | null>(null)
+  const [workerAccount, setWorkerAccount] = useState<string | null>(null)
+  const coordinatorDoor = useMemo(() => localDoor(window.api, projectPath), [projectPath])
   const [convergence, setConvergence] = useState(false)
   const [github, setGithub] = useState(false)
   const [githubDefaults, setGithubDefaults] = useState<GitHubLifecycleDefaults | null>(null)
@@ -495,7 +518,7 @@ export function SourceJobModal({
 
   const make = async (): Promise<void> => {
     const item = pane.detail
-    if (making.current || !canMake({ item, account, busy, locked, held: lifecycleBlocksCreate(github, githubPreflight) }) || item === null) return
+    if (making.current || !canMake({ item, account: coordinator?.kind === 'account' ? coordinator.id : '', agent: coordinator?.kind === 'agent' ? coordinator.id : undefined, busy, locked, held: lifecycleBlocksCreate(github, githubPreflight) }) || item === null || coordinator === null) return
     making.current = true
     setBusy(true)
     setPane((p) => ({ ...p, error: undefined }))
@@ -505,7 +528,7 @@ export function SourceJobModal({
           source: sourceRef.current,
           item: item.id,
           projectPath,
-          coordinatorAccount: account,
+          ...coordinatorArgsOf(coordinator, workerAccount),
           ...(convergence || github ? { convergence: true } : {}),
           ...(github ? { githubLifecycle: true } : {})
         })
@@ -540,7 +563,13 @@ export function SourceJobModal({
       detailLoading={pane.detailLoading}
       detailError={pane.detailError}
       accounts={accounts}
-      account={account}
+      account={coordinator?.kind === 'account' ? coordinator.id : ''}
+      agent={coordinator?.kind === 'agent' ? coordinator.id : undefined}
+      workerAccount={workerAccount}
+      agentsOffered={agentCoordinators}
+      door={coordinatorDoor}
+      onCoordinator={setCoordinator}
+      onWorkerAccount={setWorkerAccount}
       convergence={convergence}
       busy={busy}
       locked={locked}
@@ -557,7 +586,7 @@ export function SourceJobModal({
       onPick={(id) => void pick(id)}
       onOpenJob={onOpenJob}
       onOpenLink={(url) => void window.api.system.openExternal(url)}
-      onAccount={setAccount}
+      onAccount={(id) => setCoordinator(id === '' ? null : { kind: 'account', id })}
       onConvergence={setConvergence}
       github={github}
       githubPreflight={githubPreflight}

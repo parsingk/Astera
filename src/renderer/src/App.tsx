@@ -177,6 +177,7 @@ import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTa
 import { isAcpSessionId } from '../../core/acpSessions/ids'
 import { isAgentTerminalId } from '../../core/agentTerminals/ids'
 import { HOST_FEATURE_ACP_SESSIONS } from '../../core/host/protocol'
+import { agentCoordinatorsOffered } from './lib/coordinatorPick'
 import { movedOrder, orderedViews, panelCommands, panelIconOf, panelsForFile, pluginRowsOf, pluginThemesOf, railViews, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
 import { readPluginRail, type PluginRail } from '../../core/settings/pluginRail'
 import { PluginPanelTab } from './components/PluginPanelTab'
@@ -3962,6 +3963,8 @@ export default function App(): React.JSX.Element {
   // card on a session with no tab (closed, never opened, started from a shell or by an agent) is seen; its click opens a
   // tab (notify:activate above). Listed through each tab's folder and the app's project, folders main allows.
   const acpHostOn = hostStatus?.connected === true && hostStatus.features.includes(HOST_FEATURE_ACP_SESSIONS)
+  // New Run and the source-Job window list Antigravity and OpenCode as coordinators only to a Host that announces it
+  const agentCoordinators = agentCoordinatorsOffered({ remote: false, agentSessions: acpHostOn, hostFeatures: hostStatus?.connected ? hostStatus.features : null })
   const acpWatchOn = acpHostOn || acpTabs.length > 0
   const acpTabsRef = useRef(acpTabs)
   acpTabsRef.current = acpTabs
@@ -8166,6 +8169,7 @@ export default function App(): React.JSX.Element {
           cwd={remoteNewJobFolder(remoteProjects, remoteProject)}
           projectFolderBusy={remoteSnapshot?.projectFolderBusy ?? false}
           accounts={remoteAccounts}
+          agentCoordinators={false}
           onClose={() => setRemoteNewRunOpen(false)}
           onCreated={(runId) => {
             setRemoteNewRunOpen(false)
@@ -8181,6 +8185,7 @@ export default function App(): React.JSX.Element {
           // 아직 안 왔으면 거짓 — 없는 것을 경고하는 것보다 낫다
           projectFolderBusy={orchSnapshot?.projectFolderBusy ?? false}
           accounts={accounts}
+          agentCoordinators={agentCoordinators}
           initialObjective={newRunDraft ?? undefined}
           onClose={() => {
             setNewRunOpen(false)
@@ -8256,6 +8261,7 @@ export default function App(): React.JSX.Element {
           key={sourceJobStart ? `${sourceJobOpen}|${sourceJobStart.source}|${sourceJobStart.item}` : 'jobs'}
           projectPath={sourceJobOpen}
           accounts={accounts}
+          agentCoordinators={agentCoordinators}
           {...(sourceJobStart ? { start: sourceJobStart } : {})}
           onClose={() => {
             setSourceJobOpen(null)
