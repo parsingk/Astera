@@ -22,7 +22,7 @@ vi.mock('../hooks/useAccountUsage', () => ({
 }))
 
 const { AgentAccountRow, AgentAccountRowList } = await import('./AgentAccountRows')
-const { AccountSettings } = await import('./AccountSettings')
+const { AccountSettings, RemoveAccountConfirm } = await import('./AccountSettings')
 const { AccountRow } = await import('./AccountRow')
 const { agentAccountRows } = await import('../lib/agentAccounts')
 
@@ -38,7 +38,7 @@ const NOW = Date.parse('2026-12-12T00:00:00.000Z')
 const AGY_USAGE = { [AGY.id]: { checkedAt: '2026-12-11T03:00:00.000Z', buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T01:34:40Z' } } } }
 const C1: Account = { id: 'c1', label: 'Work', configDir: 'D:/c1', color: '#4488ff', createdAt: '', provider: 'claude' }
 const X1: Account = { id: 'x1', label: 'Home', configDir: 'D:/x1', color: '#22aa66', createdAt: '', provider: 'codex' }
-const off = { expandedId: null, onToggle: () => {}, onHide: () => {} }
+const off = { expandedId: null, onToggle: () => {}, onRemove: () => {} }
 const list = (p: Partial<React.ComponentProps<typeof AgentAccountRowList>>): string =>
   renderToStaticMarkup(React.createElement(AgentAccountRowList, { settings: null, det: null, usage: {}, now: NOW, ...off, ...p }))
 
@@ -112,20 +112,20 @@ describe('a found Antigravity or OpenCode', () => {
     expect(html.replace(/title="[^"]*"/g, '')).not.toContain('agy.exe')
   })
 
-  it('a row with usage opens its detail on a click or Enter; its remove button takes it out of the list, without opening the row', () => {
+  it('a row with usage opens its detail on a click or Enter; its remove button asks to take it out of the list, without opening the row', () => {
     type Props = { className?: string; onClick?: (e?: unknown) => void; onKeyDown?: (e: unknown) => void; children?: unknown }
     const seen: string[] = []
     const row = agentAccountRows([AGY], FOUND)[0]
     const usage: AccountUsage = { session: null, weekly: { usedPercent: 14, resetsAt: null }, readAt: '2026-12-11T03:00:00.000Z', remembered: true }
     const make = (u: AccountUsage | undefined): React.ReactElement<Props> =>
-      AgentAccountRow({ row, usage: u, expanded: false, onToggle: () => seen.push('toggle'), onHide: () => seen.push('hide') }) as React.ReactElement<Props>
+      AgentAccountRow({ row, usage: u, expanded: false, onToggle: () => seen.push('toggle'), onRemove: () => seen.push('remove') }) as React.ReactElement<Props>
     const li = make(usage)
     li.props.onClick!()
     li.props.onKeyDown!({ key: 'Enter', preventDefault: () => {} })
     const actions = (li.props.children as React.ReactElement<Props>[]).find((c) => c?.props?.className === 'account-row-actions')!
     actions.props.onClick!({ stopPropagation: () => seen.push('stopped') })
     ;(actions.props.children as React.ReactElement<Props>).props.onClick!()
-    expect(seen).toEqual(['toggle', 'toggle', 'stopped', 'hide'])
+    expect(seen).toEqual(['toggle', 'toggle', 'stopped', 'remove'])
     // OpenCode, or Antigravity with no reading: nothing to open, so not a control
     expect(make(undefined).props.onClick).toBeUndefined()
   })
@@ -133,12 +133,13 @@ describe('a found Antigravity or OpenCode', () => {
 
 describe('the list that holds them', () => {
   it('one row is open at a time across the Claude/Codex rows and these', () => {
-    expect(settingsSrc).toContain('<AgentAccountRows expandedId={expandedId} onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))} />')
+    expect(settingsSrc).toContain('<AgentAccountRows expandedId={expandedId} onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))} onRemove={setAgentRemoveTarget} />')
     expect(settingsSrc.indexOf("t('account.panel.empty')")).toBeLessThan(settingsSrc.indexOf('<AgentAccountRows'))
   })
   it('removing hides the registration at once, puts it back with a toast when the write fails', () => {
     const from = src.indexOf('const hide = (id: string)')
     const body = src.slice(from, src.indexOf('\n  }\n', from))
+    expect(body).toContain('const settings = settingsRef.current')
     expect(body).toContain('writeAgentSettings(withAgentHidden(settings, id, true), settings,')
     expect(body).toContain("toast.error(t('settings.reviewer.saveFailed'))")
   })
@@ -152,3 +153,56 @@ describe('the list that holds them', () => {
     expect(body).toContain('putSettings(agentLoadOutcome(data, settingsRef.current).settings)')
   })
 })
+
+// Review I2 and the person's answer (2026-12-12, "확인 후 숨기기"): the × of an agent row asks first, in the window the × of
+// a Claude/Codex row opens (등록 해제), with the agent's name where the account's label goes. 등록 해제 hides it, as before;
+// 취소 does nothing. An agent has no sign-in here, so the window has no log-out box, and nothing new is said.
+describe('the × of a found Antigravity or OpenCode', () => {
+  // c102087c's window, rendered from `git show c102087c:…/AccountSettings.tsx` with its target set (fix-f2-c102087c-modal.txt)
+  const C102087C_REMOVE =
+    '<div class="modal-backdrop"><div class="modal"><h2>계정 등록 해제</h2><p class="confirm-text">‘Work’ 계정 등록을 해제하시겠습니까?</p><label class="toggle-row"><input type="checkbox"/><span>로그아웃까지 진행 (인증 제거)</span></label><div class="row right"><button type="button">취소</button><button class="primary" type="button">등록 해제</button></div></div></div>'
+  const C102087C_REMOVE_LOGOUT =
+    '<div class="modal-backdrop"><div class="modal"><h2>계정 등록 해제</h2><p class="confirm-text">‘Work’ 계정 등록을 해제하시겠습니까?</p><label class="toggle-row"><input type="checkbox" checked=""/><span>로그아웃까지 진행 (인증 제거)</span></label><p class="warn-text">로그아웃하면 이 계정의 인증이 제거되어 다시 로그인해야 합니다. 홈 디렉토리(~/.claude, ~/.codex)를 쓰는 계정이면 이 앱 밖에서 쓰던 로그인도 함께 해제됩니다.</p><div class="row right"><button type="button">취소</button><button class="primary" type="button">해제 + 로그아웃</button></div></div></div>'
+  const confirm = (p: Partial<React.ComponentProps<typeof RemoveAccountConfirm>>): string =>
+    renderToStaticMarkup(React.createElement(RemoveAccountConfirm, { label: 'Work', removing: false, onCancel: () => {}, onConfirm: () => {}, ...p }))
+
+  it('a Claude/Codex account’s window is c102087c’s, with and without the log-out box ticked', () => {
+    expect(confirm({ logout: { checked: false, onChange: () => {} } })).toBe(C102087C_REMOVE)
+    expect(confirm({ logout: { checked: true, onChange: () => {} } })).toBe(C102087C_REMOVE_LOGOUT)
+  })
+
+  it('an agent’s is the same window with its name, and no log-out box, which it has no use for', () => {
+    const logoutRow = '<label class="toggle-row"><input type="checkbox"/><span>로그아웃까지 진행 (인증 제거)</span></label>'
+    expect(confirm({ label: 'Antigravity' })).toBe(C102087C_REMOVE.replace('‘Work’', '‘Antigravity’').replace(logoutRow, ''))
+  })
+
+  it('opens from the row’s ×, and only its 등록 해제 hides the registration; 취소 and the backdrop close it', () => {
+    // The list hands the target up: the row's name and the hide it confirms
+    const from = src.indexOf('export function AgentAccountRows(')
+    const rows = src.slice(from)
+    expect(rows).toContain('onRemove={(id) => {')
+    expect(rows).toContain('onRemove({ label: reg.name, hide: () => hide(id) })')
+    expect(rows).not.toContain('onHide={hide}')
+    // AccountSettings draws it where the account's window is, after the list
+    const agentWindow = settingsSrc.slice(settingsSrc.indexOf('{agentRemoveTarget && ('))
+    expect(settingsSrc.indexOf('{removeTarget && (')).toBeGreaterThan(settingsSrc.indexOf('</ul>'))
+    expect(settingsSrc.indexOf('{agentRemoveTarget && (')).toBeGreaterThan(settingsSrc.indexOf('{removeTarget && ('))
+    expect(agentWindow).toContain('<RemoveAccountConfirm\n          label={agentRemoveTarget.label}\n          removing={false}\n          onCancel={() => setAgentRemoveTarget(null)}\n          onConfirm={() => {\n            agentRemoveTarget.hide()\n            setAgentRemoveTarget(null)\n          }}\n        />')
+    expect(agentWindow.slice(0, agentWindow.indexOf('/>'))).not.toContain('logout')
+  })
+
+  it('cancels and confirms through its two buttons, and the backdrop cancels unless a removal is under way', () => {
+    type P = { className?: string; onClick?: () => void; children?: unknown; disabled?: boolean }
+    const seen: string[] = []
+    const el = RemoveAccountConfirm({ label: 'Antigravity', removing: false, onCancel: () => seen.push('cancel'), onConfirm: () => seen.push('confirm') }) as React.ReactElement<P>
+    const modal = el.props.children as React.ReactElement<P>
+    const kids = (modal.props.children as unknown[]).flat().filter(Boolean) as React.ReactElement<P>[]
+    const buttons = kids.find((c) => c.props.className === 'row right')!.props.children as React.ReactElement<P>[]
+    buttons[0].props.onClick!()
+    buttons[1].props.onClick!()
+    expect(seen).toEqual(['cancel', 'confirm'])
+    const src2 = settingsSrc.slice(settingsSrc.indexOf('export function RemoveAccountConfirm('))
+    expect(src2).toContain('{...backdropProps(() => !removing && onCancel())}')
+  })
+})
+

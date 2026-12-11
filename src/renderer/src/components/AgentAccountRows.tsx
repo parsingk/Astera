@@ -15,14 +15,14 @@ interface RowProps {
   usage: AccountUsage | undefined
   expanded: boolean
   onToggle: () => void
-  onHide: () => void
+  onRemove: () => void
 }
 
 /** A found Antigravity or OpenCode in Settings > Accounts, drawn as AccountRow draws a Claude/Codex account, with only what
  *  applies to it (R9): no colour of its own and no sign-in, so those two dots keep their place with nothing drawn; its
  *  path is the row's tooltip, as an account's folder is; Antigravity's usage is the row's meter and its detail; and the
- *  remove button takes it out of the list. */
-export function AgentAccountRow({ row, usage, expanded, onToggle, onHide }: RowProps): React.JSX.Element {
+ *  remove button asks, as an account's does, before it takes it out of the list. */
+export function AgentAccountRow({ row, usage, expanded, onToggle, onRemove }: RowProps): React.JSX.Element {
   const { t } = useI18n()
   const name = row.reg?.name ?? ''
   const openable = hasUsage(usage)
@@ -50,7 +50,7 @@ export function AgentAccountRow({ row, usage, expanded, onToggle, onHide }: RowP
       <AccountUsageMeter usage={usage} />
       <span className="login-dot" style={{ visibility: 'hidden' }} />
       <span className="account-row-actions" onClick={(e) => e.stopPropagation()}>
-        <button className="ghost danger" aria-label={t('settings.agentAccounts.hide')} title={t('settings.agentAccounts.hide')} onClick={onHide}>
+        <button className="ghost danger" aria-label={t('settings.agentAccounts.hide')} title={t('settings.agentAccounts.hide')} onClick={onRemove}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
             <line x1="4" y1="4" x2="12" y2="12" />
             <line x1="12" y1="4" x2="4" y2="12" />
@@ -70,12 +70,12 @@ interface ListProps {
   /** The row of the account list whose usage detail is open: one at a time, across the Claude/Codex rows and these */
   expandedId: string | null
   onToggle: (id: string) => void
-  onHide: (id: string) => void
+  onRemove: (id: string) => void
 }
 
 /** The rows of the registrations found on this PC; nothing at all when none is, so the list is as it was before the
  *  agents came. */
-export function AgentAccountRowList({ settings, det, usage, now, expandedId, onToggle, onHide }: ListProps): React.JSX.Element {
+export function AgentAccountRowList({ settings, det, usage, now, expandedId, onToggle, onRemove }: ListProps): React.JSX.Element {
   return (
     <>
       {foundAgentRows(settings?.reviewers ?? [], det).map((row) => (
@@ -85,15 +85,30 @@ export function AgentAccountRowList({ settings, det, usage, now, expandedId, onT
           usage={row.preset === 'antigravity' ? agentAccountUsage(usage[row.reg.id], now) : undefined}
           expanded={expandedId === row.reg.id}
           onToggle={() => onToggle(row.reg.id)}
-          onHide={() => onHide(row.reg.id)}
+          onRemove={() => onRemove(row.reg.id)}
         />
       ))}
     </>
   )
 }
 
-/** The agent rows of Settings > Accounts: loads the registrations, the detection and the usage, and saves a removal. */
-export function AgentAccountRows({ expandedId, onToggle }: { expandedId: string | null; onToggle: (id: string) => void }): React.JSX.Element {
+/** A row whose × was pressed: its name, for the 등록 해제 window, and the hide its confirm runs. */
+export interface AgentRemoveTarget {
+  label: string
+  hide: () => void
+}
+
+/** The agent rows of Settings > Accounts: loads the registrations, the detection and the usage, and saves a removal once
+ *  the 등록 해제 window AccountSettings draws for `onRemove` is confirmed. */
+export function AgentAccountRows({
+  expandedId,
+  onToggle,
+  onRemove
+}: {
+  expandedId: string | null
+  onToggle: (id: string) => void
+  onRemove: (target: AgentRemoveTarget) => void
+}): React.JSX.Element {
   const { t } = useI18n()
   const [settings, setSettings] = useState<ReviewerSettings | null>(null)
   const [det, setDet] = useState<AgentDetection | null>(null)
@@ -131,13 +146,27 @@ export function AgentAccountRows({ expandedId, onToggle }: { expandedId: string 
   }, [load])
 
   /** Optimistic: the row goes at once, and comes back with a toast when the write fails. The registration is kept,
-   *  hidden, so the next search does not add it again. */
+   *  hidden, so the next search does not add it again. The list as it is when the window is confirmed. */
   const hide = (id: string): void => {
+    const settings = settingsRef.current
     if (!settings) return
     void writeAgentSettings(withAgentHidden(settings, id, true), settings, (v) => window.api.settings.setReviewerSettings(v), (s) => alive.current && putSettings(s)).then((ok) => {
       if (!ok && alive.current) toast.error(t('settings.reviewer.saveFailed'))
     })
   }
 
-  return <AgentAccountRowList settings={settings} det={det} usage={usage} now={Date.now()} expandedId={expandedId} onToggle={onToggle} onHide={hide} />
+  return (
+    <AgentAccountRowList
+      settings={settings}
+      det={det}
+      usage={usage}
+      now={Date.now()}
+      expandedId={expandedId}
+      onToggle={onToggle}
+      onRemove={(id) => {
+        const reg = settingsRef.current?.reviewers.find((r) => r.id === id)
+        if (reg) onRemove({ label: reg.name, hide: () => hide(id) })
+      }}
+    />
+  )
 }

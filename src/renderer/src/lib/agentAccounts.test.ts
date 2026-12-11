@@ -1,7 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
 import { agentAccountRows, agentAccountUsage, foundAgentRows, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
-import { loadAgentPickData } from './sessionPick'
+import { loadAgentPickData, sessionPickGroups } from './sessionPick'
+import { agentChoices } from './agentHistory'
+import { withReviewerAdded } from './reviewerSettingsView'
+import { REVIEWER_PRESETS } from '../../../core/settings/externalReviewers'
+import { commandExistsOf } from '../../../core/agents/detect'
+import type { HistoryEntry } from '../../../core/types'
 
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
 const AGY2 = { id: 'ext_0000000b', name: 'Antigravity (work)', command: 'agy', args: ['acp'] }
@@ -100,3 +105,31 @@ describe('a failed settings load', () => {
     expect(agentLoadOutcome({ settings: next }, null)).toEqual({ failed: false, settings: next })
   })
 })
+
+// F2 (2026-12-12): an agent taken out of Settings > 계정 comes back when it is added again in Settings > 검토자, from its
+// preset as the add form does. The added registration is a new one, shown everywhere; the hidden one stays hidden (and
+// 검토자 lists it, with 삭제).
+describe('adding an agent again after it was taken out of the list', () => {
+  it('lists the new registration in Settings > 계정, New Session and the resume window', () => {
+    const hidden = { ...AGY, hidden: true }
+    const p = REVIEWER_PRESETS.find((x) => x.key === 'antigravity')!
+    const added = withReviewerAdded({ reviewers: [hidden], reviewBy: null }, { name: p.name, command: p.command, args: [...p.args], preset: 'antigravity' })
+    if ('error' in added) throw new Error(added.error)
+    same(added)
+    const fresh = added.reviewers[1]
+    expect(fresh.hidden).toBeUndefined()
+    // main's snapshot computes each registration's presence at each read: the bare `agy` by the search that found it
+    const presets = { antigravity: { found: true, path: AGY.command }, opencode: { found: false, path: null } }
+    const det = { presets, commandExists: Object.fromEntries(added.reviewers.map((r) => [r.id, commandExistsOf(r, presets, (f) => f === AGY.command, 'win32')])), searchedAt: '2026-12-12T00:00:00.000Z' }
+    // Settings > 계정
+    expect(foundAgentRows(added.reviewers, det).map((r) => r.reg.id)).toEqual([fresh.id])
+    // New Session
+    const groups = sessionPickGroups({ sessionKind: 'terminal', accounts: [], regs: added.reviewers, commandExists: det.commandExists, usage: {}, now: 0, terminalAgents: true, chatAccounts: false, chatAgents: false })
+    expect(groups.flatMap((g) => g.items).map((i) => [i.pick.id, i.disabled])).toEqual([[fresh.id, false]])
+    // The resume window (ResumeDialog's read: hidden left out, then the conversation's agent)
+    const entry = { id: 'agent:antigravity:c', accountId: 'agent:antigravity', sessionId: 'c', projectPath: 'D:/w', title: 't', updatedAt: '', filePath: '', awaitingReply: false, rootUuid: null, agent: { kind: 'antigravity', store: 'agy' } } as HistoryEntry
+    const regs = added.reviewers.filter((r) => r.hidden !== true).map((r) => ({ id: r.id, name: r.name, preset: r.preset }))
+    expect(agentChoices(entry, regs).map((r) => r.id)).toEqual([fresh.id])
+  })
+})
+
