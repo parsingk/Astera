@@ -122,13 +122,15 @@ interface TranscriptLine {
   created_at?: unknown
 }
 
-async function readLines(home: string, id: string): Promise<TranscriptLine[]> {
+async function readLines(home: string, id: string, log?: (m: string) => void): Promise<TranscriptLine[]> {
   // An id becomes a folder name; anything that is not one is not a conversation.
   if (!/^[A-Za-z0-9_-]+$/.test(id)) return []
   let raw: string
   try {
     raw = await fs.promises.readFile(path.join(home, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl'), 'utf8')
-  } catch {
+  } catch (err) {
+    // A conversation with no transcript (yet) has nothing to show; any other failure is told
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log?.(`agent history: could not read the transcript of ${id}: ${err instanceof Error ? err.message : String(err)}`)
     return []
   }
   const lines: TranscriptLine[] = []
@@ -164,9 +166,9 @@ function messageOf(l: TranscriptLine): TranscriptMessage | null {
   return null
 }
 
-export async function readAgyTranscript(home: string, id: string, maxMessages: number): Promise<AgentTranscript> {
+export async function readAgyTranscript(home: string, id: string, maxMessages: number, o: { log?: (m: string) => void } = {}): Promise<AgentTranscript> {
   const all: TranscriptMessage[] = []
-  for (const l of await readLines(home, id)) {
+  for (const l of await readLines(home, id, o.log)) {
     const m = messageOf(l)
     if (m) all.push(m)
   }
@@ -177,8 +179,8 @@ export async function readAgyTranscript(home: string, id: string, maxMessages: n
 /** The newest turn's answer, or null. The scan stops at the person's newest input: an answer before it belongs to an
  *  earlier turn, and quoting it would present it as this turn's (a turn that errored, was interrupted, ran only tools
  *  or is not stored yet has none). */
-export async function agyLastAnswer(home: string, id: string): Promise<string | null> {
-  const lines = await readLines(home, id)
+export async function agyLastAnswer(home: string, id: string, o: { log?: (m: string) => void } = {}): Promise<string | null> {
+  const lines = await readLines(home, id, o.log)
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const l = lines[i]
     if (l.source === 'USER_EXPLICIT' && l.type === 'USER_INPUT') return null

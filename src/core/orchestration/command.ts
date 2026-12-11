@@ -356,7 +356,8 @@ export interface AgentTerminalsPort {
   record(id: string): { createdBy?: string; preset?: string; conversationId?: string } | undefined
   /** The session's last answer, trimmed, read from its agent's own history (agy's files, OpenCode's database) by its
    *  conversation; null for a session this Host does not hold, one with no conversation yet (nothing is read), an empty
-   *  answer, and a conversation the store does not hold. Rejects when the store cannot be read. */
+   *  answer, a conversation the store does not hold, and a store that cannot be read (told in the Host's log): it never
+   *  rejects. */
   lastAnswer(id: string): Promise<string | null>
   /** Remembers the Slack thread the session owns (null: none), in its record, so a Host restart finds it. An unknown id is ignored. */
   setSlackThread(id: string, t: NotedThread | null): void

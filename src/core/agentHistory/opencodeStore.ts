@@ -185,8 +185,8 @@ function readMessages(db: DatabaseSync, id: string, keepEmpty = false): MsgRow[]
   return out
 }
 
-export async function readOpencodeSession(dbPath: string, id: string, maxMessages: number): Promise<AgentTranscript> {
-  const rows = (await withDbSnapshot(dbPath, (db) => readMessages(db, id))) ?? []
+export async function readOpencodeSession(dbPath: string, id: string, maxMessages: number, o: { log?: (m: string) => void } = {}): Promise<AgentTranscript> {
+  const rows = (await withDbSnapshot(dbPath, (db) => readMessages(db, id), { log: o.log })) ?? []
   const all: TranscriptMessage[] = rows.map((r) => ({ role: r.role, text: r.text, timestamp: r.at }))
   if (all.length <= maxMessages) return { messages: all, truncated: false }
   return { messages: all.slice(all.length - Math.max(0, maxMessages)), truncated: true }
@@ -194,8 +194,8 @@ export async function readOpencodeSession(dbPath: string, id: string, maxMessage
 
 /** The newest turn's answer, or null. A user message newer than every answer means this turn's answer is not stored
  *  (yet), and the one before it belongs to an earlier turn. */
-export async function opencodeLastAnswer(dbPath: string, id: string): Promise<string | null> {
-  const rows = (await withDbSnapshot(dbPath, (db) => readMessages(db, id, true))) ?? []
+export async function opencodeLastAnswer(dbPath: string, id: string, o: { log?: (m: string) => void } = {}): Promise<string | null> {
+  const rows = (await withDbSnapshot(dbPath, (db) => readMessages(db, id, true), { log: o.log })) ?? []
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     if (rows[i].role === 'user') return null
     if (rows[i].role === 'assistant') return rows[i].text || null

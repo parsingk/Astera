@@ -36,14 +36,14 @@ export function agentHistorySources(o: {
       id: AGENT_SOURCE_IDS.antigravity,
       kind: 'antigravity',
       list: () => listAgyConversations(home, { platform: o.platform, log: o.log }),
-      preview: (id) => readAgyTranscript(home, id, PREVIEW_MESSAGES),
+      preview: (id) => readAgyTranscript(home, id, PREVIEW_MESSAGES, { log: o.log }),
       watch: () => [{ dir: home, names: /^conversation_summaries\.db(-wal)?$/ }]
     },
     {
       id: AGENT_SOURCE_IDS.opencode,
       kind: 'opencode',
       list: () => listOpencodeSessions(dbPath, { log: o.log }),
-      preview: (id) => readOpencodeSession(dbPath, id, PREVIEW_MESSAGES),
+      preview: (id) => readOpencodeSession(dbPath, id, PREVIEW_MESSAGES, { log: o.log }),
       // The database file and its write-ahead log: a session written to OpenCode shows in the -wal first.
       watch: () => [{ dir: path.dirname(dbPath), names: new RegExp(`^${escapeRegExp(path.basename(dbPath))}(-wal)?$`) }]
     }

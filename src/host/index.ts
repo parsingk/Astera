@@ -74,6 +74,7 @@ import { createConhostReaper, reapWindowsConsoleHosts } from './conhostReaper'
 import { createRemoteSessions, type RemoteSessions } from './remoteSessions'
 import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
+import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
 import { createAgentInput } from './agentInput'
 import { attachAgentTerminalPush } from './agentTerminalPush'
 import { attachAcpSessionPush } from './acpSessionPush'
@@ -839,6 +840,9 @@ async function main(): Promise<void> {
     orchEnv: () => spawner?.orchEnvNow(),
     log: (m) => log.write(m)
   })
+  // Their last answers are read from a copy of the agent's store in the temp folder; copies an earlier Host left there (it
+  // ended between a copy and its removal) are swept once, in the background. It never rejects; what fails is logged
+  void sweepSnapshotCopies({ log: (m) => log.write(m) })
   // S5b Task 8: and their state, to the apps that hold them (those whose hello yields `agent-terminals`): each change, and
   // where each stands right after such an app's hello (`onAppGreeted` below). Their ptys reach only those apps too
   // (ptyHost.ts). `server` is assigned below; nothing is told before a session exists, which takes a command.

@@ -7879,9 +7879,14 @@ export function registerIpc(
           const last = Array.isArray(turns) ? (turns.at(-1) as { role?: unknown; text?: unknown } | undefined) : undefined
           return r.status === 200 && last?.role === 'assistant' && typeof last.text === 'string' && last.text.trim() !== '' ? last.text.trim() : null
         },
-        // main's own environment: the one an agent terminal of this app's own Host inherits
-        terminalAnswer: (_id, c) =>
-          c.agentKind === 'antigravity' ? agyLastAnswer(agyHome(os.homedir()), c.conversationId) : opencodeLastAnswer(opencodeDbPath(process.env, os.homedir()), c.conversationId),
+        // main's own environment: the one an agent terminal of this app's own Host inherits. A store that cannot be read
+        // answers null and is told in the same log as the feed
+        terminalAnswer: (_id, c) => {
+          const o = { log: (m: string) => hostWiring?.log(`host: ${m}`) }
+          return c.agentKind === 'antigravity'
+            ? agyLastAnswer(agyHome(os.homedir()), c.conversationId, o)
+            : opencodeLastAnswer(opencodeDbPath(process.env, os.homedir()), c.conversationId, o)
+        },
         log: (m) => hostWiring?.log(`host: ${m}`)
       })
       client.onMessage((m) => {

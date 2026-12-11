@@ -198,3 +198,19 @@ describe('agyLastAnswer', () => {
     expect(await agyLastAnswer(home, 'l5')).toBe('answer two')
   })
 })
+
+describe('the transcript readers and their log', () => {
+  it('tell a transcript that is there but cannot be read, and stay silent for one that is not there', async () => {
+    // A folder where the file should be: it exists, and reading it fails
+    fs.mkdirSync(path.join(home, 'brain', 'bad', '.system_generated', 'logs', 'transcript.jsonl'), { recursive: true })
+    const logs: string[] = []
+    const log = (m: string): void => void logs.push(m)
+    expect(await readAgyTranscript(home, 'bad', 5, { log })).toEqual({ messages: [], truncated: false })
+    expect(await agyLastAnswer(home, 'bad', { log })).toBeNull()
+    expect(logs).toHaveLength(2)
+    expect(logs[0]).toMatch(/agent history: could not read/)
+    expect(await readAgyTranscript(home, 'missing', 5, { log })).toEqual({ messages: [], truncated: false })
+    expect(await agyLastAnswer(home, 'missing', { log })).toBeNull()
+    expect(logs).toHaveLength(2)
+  })
+})

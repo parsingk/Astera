@@ -904,12 +904,13 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       const conversation = s?.rec.conversationId
       if (s === undefined || !conversation) return null
       const home = d.homedir?.() ?? osHomedir()
-      // OpenCode reads the environment its session was started with (its XDG_DATA_HOME / OPENCODE_DB), not the Host's bare one
+      // OpenCode reads the environment its session was started with (its XDG_DATA_HOME / OPENCODE_DB), not the Host's bare one.
+      // A store that cannot be read is told in the Host's log and answers null
       const text =
         s.rec.preset === 'antigravity'
-          ? await agyLastAnswer(agyHome(home), conversation)
+          ? await agyLastAnswer(agyHome(home), conversation, { log })
           : s.rec.preset === 'opencode'
-            ? await opencodeLastAnswer(opencodeDbPath(d.env(s.rec.cwd), home), conversation)
+            ? await opencodeLastAnswer(opencodeDbPath(d.env(s.rec.cwd), home), conversation, { log })
             : null
       return text?.trim() || null
     },

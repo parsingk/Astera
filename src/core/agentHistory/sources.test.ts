@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import { AGENT_SOURCE_IDS, agentEntryOf, agentHistorySources, agentProjectsOf } from './sources'
 import { agyHome } from './agyStore'
@@ -37,6 +39,24 @@ describe('agentHistorySources', () => {
     expect(w.names.test('my.db+x-wal')).toBe(true)
     expect(w.names.test('myxdb+x')).toBe(false)
     expect(w.names.test('opencode.db')).toBe(false)
+  })
+})
+
+describe("the sources' log", () => {
+  it('reaches the preview readers: a store that cannot be read is told, not only for the list', async () => {
+    const home = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'astera-src-'))
+    try {
+      const db = path.join(home, 'oc.db')
+      fs.writeFileSync(db, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+      fs.mkdirSync(path.join(agyHome(home), 'brain', 'c1', '.system_generated', 'logs', 'transcript.jsonl'), { recursive: true })
+      const logs: string[] = []
+      const [agy, oc] = agentHistorySources({ env: { OPENCODE_DB: db }, homedir: home, platform: process.platform, log: (m) => logs.push(m) })
+      expect((await agy.preview('c1')).messages).toEqual([])
+      expect((await oc.preview('ses_x')).messages).toEqual([])
+      expect(logs).toHaveLength(2)
+    } finally {
+      await fs.promises.rm(home, { recursive: true, force: true })
+    }
   })
 })
 

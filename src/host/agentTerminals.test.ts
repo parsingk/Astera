@@ -2061,6 +2061,17 @@ describe('agent terminals: the last answer of a terminal (release step 6, Task 5
     expect(await m.lastAnswer(b.id)).toBeNull()
   })
 
+  it("is null for a store that cannot be read, and that is told in the Host's log", async () => {
+    const { profileDir, cwd, root } = folders()
+    const db = path.join(root, 'broken.db')
+    fs.writeFileSync(db, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    const logs: string[] = []
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', OPENCODE_DB: db }), log: (l) => logs.push(l) })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.lastAnswer(row.id)).toBeNull()
+    expect(logs.filter((l) => l.includes('agent history: could not read broken.db'))).toHaveLength(1)
+  })
+
   it("reads an agy session's answer from the home it is given, null when that home holds no such conversation", async () => {
     const { profileDir, cwd, root } = folders()
     const { m } = managerOf(profileDir, [AGY], { homedir: () => path.join(root, 'nowhere') })

@@ -169,6 +169,16 @@ describe('mixed and unknown stores', () => {
   it('answers [] for a missing db', async () => {
     expect(await listOpencodeSessions(path.join(dir, 'none.db'))).toEqual([])
   })
+
+  it('the session readers tell a db they cannot read through the log they are given, once a read', async () => {
+    fs.writeFileSync(dbPath, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    const logs: string[] = []
+    const log = (m: string): void => void logs.push(m)
+    expect(await readOpencodeSession(dbPath, 'ses_a', 5, { log })).toEqual({ messages: [], truncated: false })
+    expect(await opencodeLastAnswer(dbPath, 'ses_a', { log })).toBeNull()
+    expect(logs).toHaveLength(2)
+    expect(logs.every((m) => m.includes('opencode.db'))).toBe(true)
+  })
 })
 
 // The quote is this turn's answer or nothing: an earlier turn's answer posted as "응답 완료" reads as this one's.

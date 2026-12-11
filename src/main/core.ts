@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, promises as fsp } from 'node:fs'
 import { lineLog } from '../core/log/logWriter'
 import { agentHistorySources } from '../core/agentHistory/sources'
+import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
 import { app, net } from 'electron'
 import { AccountRegistry } from '../core/accounts/registry'
 import { PROVIDERS, providerOf } from '../core/providers/meta'
@@ -477,6 +478,9 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   // opening every rollout file — off that startup path from the second run on
   // Its own line log by the same convention: an agent store that cannot be read is told here, not on a console.
   const historyLog = lineLog(path.join(userDataDir, 'history.log'))
+  // Store copies an earlier run left in the temp folder (it ended between a copy and its removal) hold an agent's whole
+  // store, its credential tables included: swept once here, in the background. It never rejects; what fails is logged
+  void sweepSnapshotCopies({ log: historyLog })
   const sessionCwd = new SessionCwdCache(path.join(userDataDir, 'session-cwd.json'))
   await sessionCwd.load()
   const history = new HistoryIndex(
