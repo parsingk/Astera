@@ -17,6 +17,11 @@ describe('agent accounts wiring', () => {
   it('preload exposes state, refresh and usage', () => {
     expect(preload).toMatch(/agentAccounts: \{\s*state: invoke\('agentAccounts\.state'\),\s*refresh: invoke\('agentAccounts\.refresh'\),\s*usage: invoke\('agentAccounts\.usage'\)/)
   })
+  // Final review M10: the S5c handlers had gone in between the S5b comment and the handler it describes
+  it('each comment sits above its own handlers', () => {
+    expect(ipc).toMatch(/\/\/ S5c: where agy and opencode are\.[^\n]*\n\s*ipcMain\.handle\('agentAccounts\.state'/)
+    expect(ipc).toMatch(/\/\/ mounts after their `agentTerminal:created` went out\.[^\n]*\n\s*ipcMain\.handle\('agentTerminal\.list'/)
+  })
   it('ipc reads the usage file from the profile', () => {
     expect(ipc).toContain("ipcMain.handle('agentAccounts.usage', () => readAgentUsage(app.getPath('userData')))")
   })

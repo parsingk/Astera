@@ -28,7 +28,8 @@ const MAX_NAME = 64
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** The buckets of an object shaped `{ name: { remaining_fraction, reset_time } }` (`camel` false) or already ours. */
+/** The buckets of an object shaped `{ name: { <fractionKey>, <resetKey> } }`: agy's `quota` (`remaining_fraction`,
+ *  `reset_time`) or a stored record's (`remainingFraction`, `resetTime`). */
 function bucketsOf(src: unknown, fractionKey: string, resetKey: string): AgentUsageBuckets | null {
   if (!isObject(src)) return null
   const out: AgentUsageBuckets = {}
