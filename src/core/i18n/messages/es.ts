@@ -2087,8 +2087,6 @@ export const es: Catalog = {
   'settings.agentAccounts.hide': 'Quitar de la lista',
   'session.new.kindLabel': 'Tipo de sesión',
   'session.new.kindHostOld': 'Disponible cuando el Host se haya sustituido por la versión nueva',
-  // S5 Task 11: the New Session dialog's agent sessions to open again
-  // S5b Task 9: New Session › Terminal's agent terminal sessions (Antigravity, OpenCode) to open again in a session tab
   'session.new.folderNotSelected': '(Sin seleccionar)',
   'session.new.pickFolder': 'Seleccionar…',
   'session.new.useWorktree': 'Iniciar en un worktree aparte',

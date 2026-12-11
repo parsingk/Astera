@@ -2,7 +2,12 @@
 // lifecycles, the pane's buttons and notices, and the words a refusal is given from its code (the Host's sentences are the
 // CLI's, never shown).
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { CATALOGS, LANGS } from './index'
+
+const dir = path.dirname(fileURLToPath(import.meta.url))
 
 const LIFECYCLES = ['created', 'starting', 'ready', 'running', 'awaitingApproval', 'canceling', 'disconnected', 'recovering', 'unknown', 'closing', 'closed', 'failed']
 
@@ -92,5 +97,9 @@ describe('the ACP agent sessions’ words', () => {
   // F5 (the person's answer "빼기"): New Session's list of agent sessions to open again is gone
   it('has no words left for New Session’s list of agent sessions to open again', () => {
     for (const lang of LANGS) expect(Object.keys(CATALOGS[lang].messages), lang).not.toContain('session.new.agent.reopen')
+  })
+  // G4 (fix round 2): nor the comments that headed those words
+  it('has no comment left that headed New Session’s lists of sessions to open again', () => {
+    for (const lang of LANGS) expect(readFileSync(path.join(dir, 'messages', `${lang}.ts`), 'utf8'), lang).not.toMatch(/^\s*\/\/.*to open again/m)
   })
 })

@@ -2073,8 +2073,6 @@ export const ja: Catalog = {
   'settings.agentAccounts.hide': '一覧から外す',
   'session.new.kindLabel': 'セッションの種類',
   'session.new.kindHostOld': 'Host が新しいバージョンに置き換わると使えるようになります',
-  // S5 Task 11: the New Session dialog's agent sessions to open again
-  // S5b Task 9: New Session › Terminal's agent terminal sessions (Antigravity, OpenCode) to open again in a session tab
   'session.new.folderNotSelected': '(未選択)',
   'session.new.pickFolder': '選択…',
   'session.new.useWorktree': 'worktree に分離して開始',

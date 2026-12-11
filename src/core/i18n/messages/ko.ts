@@ -2227,8 +2227,6 @@ export const ko = {
   'settings.agentAccounts.hide': '목록에서 빼기',
   'session.new.kindLabel': '세션 방식',
   'session.new.kindHostOld': 'Host 가 새 버전으로 바뀐 뒤 사용할 수 있습니다',
-  // S5 Task 11: the New Session dialog's agent sessions to open again
-  // S5b Task 9: New Session › Terminal's agent terminal sessions (Antigravity, OpenCode) to open again in a session tab
   'session.new.folderNotSelected': '(선택 안 됨)',
   'session.new.pickFolder': '선택…',
   'session.new.useWorktree': 'worktree로 분리해서 시작',
