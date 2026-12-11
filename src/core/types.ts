@@ -19,6 +19,7 @@ import type { K8sObject } from './kube/objects'
 import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, KindDef, LiveOp, LivePreview, LogMessage, LogSpec, ManifestMatch, ObjectRef, Read, SecretValue, ShellMessage, ShellSpec, WatchMessage, WatchSpec } from './kube/cluster/types'
 import type { PresetKey, ReviewerSettings } from './settings/externalReviewers'
 import type { AgentDetection } from './agents/detect'
+import type { AgentUsageStore } from './agentTerminals/usage'
 import type { TextSearchAnswer } from './files/textMatch'
 import type { Diagnostic } from './problems/diagnostic'
 import type { PanelRefusalCode } from './plugins/pluginRows'
@@ -2127,6 +2128,8 @@ export interface CoreApi {
   agentAccounts: {
     state(): Promise<AgentDetection>
     refresh(): Promise<AgentDetection>
+    /** Antigravity's last quota per registration, as the Host kept it in the profile; empty when it kept none. */
+    usage(): Promise<AgentUsageStore>
   }
 }
 

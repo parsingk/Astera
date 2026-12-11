@@ -457,7 +457,8 @@ const api = {
   },
   agentAccounts: {
     state: invoke('agentAccounts.state'),
-    refresh: invoke('agentAccounts.refresh')
+    refresh: invoke('agentAccounts.refresh'),
+    usage: invoke('agentAccounts.usage')
   },
   system: {
     pickFolder: invoke('system.pickFolder'),

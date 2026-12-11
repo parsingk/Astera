@@ -13,6 +13,7 @@ import { AGENT_TERMINAL_ID } from '../core/agentTerminals/ids'
 import { AGY_CAPTURE_SCRIPT } from '../core/agentTerminals/launch'
 import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
 import { readAgentTerminalRegistry } from '../core/agentTerminals/registry'
+import { agentUsageFile, readAgentUsage } from '../core/agentTerminals/usageFile'
 import { captureCommand } from '../core/sessions/statusline'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import type { PtyMeta, PtyOpenOptions } from '../core/host/protocol'
@@ -1222,6 +1223,60 @@ describe('agent terminals: a real pty', () => {
     registry.write(ptyId, 'exit 0\r')
     await exited
     expect(m.list()[0]).toMatchObject({ id: row.id, alive: false, state: 'unknown' })
+  })
+})
+
+// S5c Task 3: agy's last quota is kept in the profile for the app to read (R1); nothing else writes it.
+describe('agent terminals: usage', () => {
+  const BUCKETS = {
+    'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T01:34:40Z' },
+    'gemini-daily': { remainingFraction: 1, resetTime: '2026-12-12T00:00:00Z' }
+  }
+  const QUOTA = {
+    'gemini-weekly': { remaining_fraction: 0.86, reset_time: '2026-12-17T01:34:40Z' },
+    'gemini-daily': { remaining_fraction: 1, reset_time: '2026-12-12T00:00:00Z' }
+  }
+  const at = { now: () => new Date('2026-12-11T03:00:00.000Z') }
+
+  it('agy usage is kept per registration with every bucket and when it was read', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY], at)
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, agent_state: 'idle', quota: QUOTA })
+    let rec: unknown
+    await untilAsync(async () => ((rec = (await readAgentUsage(profileDir))[AGY.id]), rec !== undefined))
+    expect(rec).toEqual({ buckets: BUCKETS, checkedAt: '2026-12-11T03:00:00.000Z' })
+  })
+
+  it('a status with no quota writes no usage', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY], at)
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, agent_state: 'idle', model: { id: 'gemini-3-pro' } })
+    await until(() => m.modelOf(row.id) === 'gemini-3-pro')
+    expect(fs.existsSync(agentUsageFile(profileDir))).toBe(false)
+  })
+
+  it('an OpenCode status never writes usage', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [OPENCODE], at)
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, state: 'working', prompt: null, sessionId: 'ses_one', quota: QUOTA })
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    await sleep(100)
+    expect(fs.existsSync(agentUsageFile(profileDir))).toBe(false)
+  })
+
+  it('a usage file that cannot be written is logged and the status still reads', async () => {
+    const { profileDir, cwd } = folders()
+    const lines: string[] = []
+    const { m } = managerOf(profileDir, [AGY], { ...at, log: (l) => lines.push(l) })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    // A directory where the file goes: the rename over it fails
+    fs.mkdirSync(agentUsageFile(profileDir), { recursive: true })
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, agent_state: 'idle', model: { id: 'gemini-3-pro' }, quota: QUOTA })
+    await until(() => lines.some((l) => l.includes('its usage could not be kept')))
+    expect(m.modelOf(row.id)).toBe('gemini-3-pro')
   })
 })
 

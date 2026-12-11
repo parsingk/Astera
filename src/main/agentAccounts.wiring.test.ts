@@ -14,8 +14,11 @@ describe('agent accounts wiring', () => {
     expect(ipc).toContain("ipcMain.handle('agentAccounts.state', () => core.agentAccounts.state())")
     expect(ipc).toContain("ipcMain.handle('agentAccounts.refresh', () => core.agentAccounts.refresh())")
   })
-  it('preload exposes both', () => {
-    expect(preload).toMatch(/agentAccounts: \{\s*state: invoke\('agentAccounts\.state'\),\s*refresh: invoke\('agentAccounts\.refresh'\)/)
+  it('preload exposes state, refresh and usage', () => {
+    expect(preload).toMatch(/agentAccounts: \{\s*state: invoke\('agentAccounts\.state'\),\s*refresh: invoke\('agentAccounts\.refresh'\),\s*usage: invoke\('agentAccounts\.usage'\)/)
+  })
+  it('ipc reads the usage file from the profile', () => {
+    expect(ipc).toContain("ipcMain.handle('agentAccounts.usage', () => readAgentUsage(app.getPath('userData')))")
   })
   it('core searches with locateProgram and fires the first search at start', () => {
     expect(core).toContain('locate: locateProgram')

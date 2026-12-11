@@ -2,6 +2,7 @@ import { dialog, app, shell, session, webContents, clipboard, type BrowserWindow
 // Every handler here answers only the app's own window (ipcGuard.ts)
 import { ipcMain, trustPluginGuest, untrustPluginGuest } from './ipcGuard'
 import { randomBytes } from 'node:crypto'
+import { readAgentUsage } from '../core/agentTerminals/usageFile'
 import { createPanelGuests, type PanelGuests } from './plugins/panelGuests'
 import { panelFontsDir } from './plugins/panelFonts'
 import { pageKeys } from './pageKeys'
@@ -6198,6 +6199,7 @@ export function registerIpc(
   // S5c: where agy and opencode are. `state` answers main's memory of the last search and starts none; `refresh` searches again.
   ipcMain.handle('agentAccounts.state', () => core.agentAccounts.state())
   ipcMain.handle('agentAccounts.refresh', () => core.agentAccounts.refresh())
+  ipcMain.handle('agentAccounts.usage', () => readAgentUsage(app.getPath('userData')))
   ipcMain.handle('agentTerminal.list', () => {
     terminalBatcher.flush()
     return core.terminal.agentList().map((a) => ({ ...a, state: agentTerminalStates.stateOf(a.id) }))

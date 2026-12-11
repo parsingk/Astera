@@ -43,6 +43,8 @@ import { AGY_CAPTURE_SCRIPT, terminalLaunchOf, type TerminalLaunch } from '../co
 import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
 import { readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentTerminalRecord } from '../core/agentTerminals/registry'
 import { readAgentStatus } from '../core/agentTerminals/status'
+import { agyQuotaOf, usageWriteDue, type AgentUsageRecord } from '../core/agentTerminals/usage'
+import { recordAgentUsage } from '../core/agentTerminals/usageFile'
 import { writeThroughTmp } from '../core/accounts/fileQueue'
 import { enforceUnavailable } from '../core/audit/enforce'
 import type { AuditMode } from '../core/audit/types'
@@ -218,6 +220,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       return w
     })
   const listeners = new Set<(id: string, s: AgentTerminalSignal) => void>()
+  /** The last usage record written per registration, so a status line that changed nothing writes nothing (R1). */
+  const lastUsage = new Map<string, AgentUsageRecord>()
 
   /** Tells every subscriber, each apart: one that throws stops neither the others nor the session. */
   function tell(s: Live, signal: AgentTerminalSignal): void {
@@ -270,6 +274,18 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     )
   }
 
+  /** agy's quota buckets, written to the profile when they changed or a minute has passed. A status with no quota writes
+   *  nothing. A write that fails is logged and the status read goes on. */
+  function keepUsage(s: Live, json: unknown): void {
+    const buckets = agyQuotaOf(json)
+    if (buckets === null) return
+    const at = now()
+    if (!usageWriteDue(lastUsage.get(s.rec.agentId), buckets, at.getTime())) return
+    const rec: AgentUsageRecord = { buckets, checkedAt: at.toISOString() }
+    lastUsage.set(s.rec.agentId, rec)
+    recordAgentUsage(d.profileDir, s.rec.agentId, rec).catch((e: unknown) => log(`agent terminal ${s.rec.id}: its usage could not be kept (${codeOf(e)})`))
+  }
+
   /** The status file, read whole. Never rejects: it runs off a watch and a timer, with no one to catch it. */
   async function readStatus(s: Live): Promise<void> {
     if (s.reading) {
@@ -296,6 +312,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       if (state !== undefined && (s.scanner === null || !s.osc)) report(s, state, prompt, false, { at: st.at, changesOnly: s.rec.preset === 'opencode' })
       if (st.usage !== undefined) s.usage = st.usage
       if (st.model !== undefined) s.model = st.model
+      if (s.rec.preset === 'antigravity') keepUsage(s, json)
       if (st.conversationId !== undefined && st.conversationId !== s.rec.conversationId) keepConversation(s, st.conversationId)
     } catch (e) {
       log(`agent terminal ${s.rec.id}: its status could not be read (${codeOf(e)})`)
