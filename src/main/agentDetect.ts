@@ -34,7 +34,11 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
 
   const snapshot = (): AgentDetection => {
     const commandExists: Record<string, boolean> = {}
-    for (const r of d.settings.get().reviewers) commandExists[r.id] = commandExistsOf(r, presets, d.exists)
+    try {
+      for (const r of d.settings.get().reviewers) commandExists[r.id] = commandExistsOf(r, presets, d.exists)
+    } catch (e) {
+      d.log(`agent search: the registrations could not be read (${(e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? String(e)})`)
+    }
     return { presets: { antigravity: { ...presets.antigravity }, opencode: { ...presets.opencode } }, commandExists, searchedAt }
   }
 
@@ -53,11 +57,15 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
     }
     presets = next
     searchedAt = now().toISOString()
-    const before = d.settings.get()
-    const after = withDetectedRegistrations(before, found, newId)
-    if (after !== before) await d.settings.set(after)
-    else if (before.reviewers.length >= MAX_EXTERNAL_REVIEWERS && Object.keys(found).length > 0) {
-      d.log(`agent search: found a program but there are already ${MAX_EXTERNAL_REVIEWERS} registrations, none added`)
+    try {
+      const before = d.settings.get()
+      const after = withDetectedRegistrations(before, found, newId)
+      if (after !== before) await d.settings.set(after)
+      else if (before.reviewers.length >= MAX_EXTERNAL_REVIEWERS && Object.keys(found).length > 0) {
+        d.log(`agent search: found a program but there are already ${MAX_EXTERNAL_REVIEWERS} registrations, none added`)
+      }
+    } catch (e) {
+      d.log(`agent search: the registrations could not be saved (${(e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? String(e)})`)
     }
     return snapshot()
   }

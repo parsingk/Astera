@@ -10,7 +10,7 @@ const seq = (): (() => string) => {
 }
 const detectedAgy: ExternalReviewer = { id: 'ext_00000001', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' }
 
-function harness(o: { reviewers?: ExternalReviewer[]; located?: Partial<Record<'agy' | 'opencode', string | null>>; files?: string[] } = {}) {
+function harness(o: { reviewers?: ExternalReviewer[]; located?: Partial<Record<'agy' | 'opencode', string | null>>; files?: string[]; failSave?: boolean } = {}) {
   let settings: ReviewerSettings = { reviewers: o.reviewers ?? [], reviewBy: null }
   const located = { agy: AGY, opencode: OC, ...o.located }
   const calls: string[] = []
@@ -23,7 +23,7 @@ function harness(o: { reviewers?: ExternalReviewer[]; located?: Partial<Record<'
     exists: (f) => files.has(f),
     settings: {
       get: () => settings,
-      set: async (n) => { settings = reviewerSettingsOf({ externalReviewers: n.reviewers, reviewBy: n.reviewBy }); return settings }
+      set: async (n) => { if (o.failSave) throw Object.assign(new Error('disk'), { code: 'EIO' }); settings = reviewerSettingsOf({ externalReviewers: n.reviewers, reviewBy: n.reviewBy }); return settings }
     },
     newId: seq(),
     now: () => new Date('2026-12-11T00:00:00Z'),
@@ -84,5 +84,13 @@ describe('createAgentDetection', () => {
     await h.port.refresh()
     expect(h.settings.reviewers).toHaveLength(10)
     expect(h.log.some((l) => l.includes('10'))).toBe(true)
+  })
+  it('a settings save that fails is logged and refresh still answers what it found', async () => {
+    const h = harness({ failSave: true })
+    const st = await h.port.refresh()
+    expect(st.presets.antigravity).toEqual({ found: true, path: AGY })
+    expect(st.searchedAt).not.toBeNull()
+    expect(h.log.some((l) => l.includes('could not be saved') && l.includes('EIO'))).toBe(true)
+    await expect(h.port.state()).resolves.toBeTruthy()
   })
 })
