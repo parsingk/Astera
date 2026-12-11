@@ -209,6 +209,17 @@ describe('the Host Slack feed of agent sessions (release step 5, Task 5)', () =>
     expect(h.notifier.calls.map((c) => [c[0], (c[1] as { id: string }).id])).toEqual([['register', 'agt_1'], ['register', 'acp_1']])
   })
 
+  // The chat's process can outlive its lifecycle's end: `live()` still lists it, and the net must not follow it anew,
+  // which would drop the pending "session ended" post (the notifier's end delay still holds the session).
+  it('reconcile does not follow again an agent chat told ended that live() still lists', () => {
+    const h = rig({ records: [acpRec('acp_1')], live: ['acp_1'] })
+    h.acp.tell('acp_1', { type: 'ended' })
+    h.feed.reconcile()
+    expect(h.notifier.calls.map((c) => c[0])).toEqual(['register', 'ended'])
+    h.acp.tell('acp_1', { type: 'status', status: 'idle' })
+    expect(h.notifier.calls.map((c) => c[0])).toEqual(['register', 'ended', 'register'])
+  })
+
   // The notifier's `remember`: a followed session's thread goes into its own record, by the manager that holds it.
   it('notes a thread into the record of the manager that holds the session, and answers false for one it does not follow', () => {
     const h = rig({ rows: [termRow('agt_1')], records: [acpRec('acp_1')], live: ['acp_1'] })

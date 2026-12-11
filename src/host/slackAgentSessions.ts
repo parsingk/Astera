@@ -148,7 +148,9 @@ export function createHostSlackAgentSessions(d: {
   const reconcile = (): void => {
     if (disposed) return
     for (const r of terminals?.list() ?? []) if (!followed(r.id)) safe(`following ${r.id}`, () => followTerminal(r))
-    for (const { id } of acp?.live() ?? []) safe(`following ${id}`, () => chatFollowed(id))
+    // A chat told ended may still be listed (its process outlives the lifecycle's end): following it anew here would
+    // drop the pending end post. A real start again comes through its status signal, which clears `ending`.
+    for (const { id } of acp?.live() ?? []) if (!ending.has(id)) safe(`following ${id}`, () => chatFollowed(id))
   }
   safe('the start', () => reconcile())
 
