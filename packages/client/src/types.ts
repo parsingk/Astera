@@ -187,6 +187,10 @@ export interface Job {
   readonly createdAt: string
   readonly concurrency?: number
   readonly coordinatorAccountId?: string
+  /** A registered Antigravity or OpenCode agent (its `ext_` id) that coordinates the Job's Runs instead of an account. */
+  readonly coordinatorAgentId?: string
+  /** The Claude or Codex account the agent coordinator's workers run on. Only with `coordinatorAgentId`. */
+  readonly workerAccountId?: string
   readonly autoDispatch?: boolean
   readonly schedule?: ScheduleRule
   readonly fireCount?: number

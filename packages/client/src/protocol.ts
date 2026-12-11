@@ -56,6 +56,10 @@ export const HOST_FEATURE_EXTERNAL_AGENTS = 'external-agents'
  *  before it ignores the argument and makes the Task without one, so @astera-app/client checks for this first. */
 export const HOST_FEATURE_TASK_REVIEWER = 'task-reviewer'
 
+/** An agent coordinator (release step 2): the Host's `jobs-create` takes `coordinatorAgent` and `workerAccount`. A Host
+ *  from before it ignores both and makes a Job with no coordinator, so @astera-app/client checks for this first. */
+export const HOST_FEATURE_AGENT_COORDINATOR = 'agent-coordinator'
+
 /** `app` is a version string: the app (`main/host/client.ts`) sends its version, the CLI (through
  *  connect.ts) its own, and @astera-app/client `sdk-<version>`. The first two can be the identical
  *  string, so it cannot say *what* is connecting. `role` does.

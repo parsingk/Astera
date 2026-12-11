@@ -177,6 +177,44 @@ describe('the MCP server', () => {
     expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorAccount: 'acc_1' })
   })
 
+  // Release step 2: a registered Antigravity or OpenCode agent coordinates instead of an account, its work on one account
+  it('create_job with coordinatorAgentId sends coordinatorAgent and workerAccount and no provider', async () => {
+    const { link, calls } = answering({
+      'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
+    })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentId: 'ext_0a1b2c3d', workerAccountId: 'acc_w' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(calls.at(-1)).toMatchObject({ cmd: 'jobs-create' })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorAgent: 'ext_0a1b2c3d', workerAccount: 'acc_w' })
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentId: 'ext_0a1b2c3d' } })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorAgent: 'ext_0a1b2c3d' })
+    // An account or a provider beside it goes too, for the Host to refuse: dropping either would hide the conflict
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentId: 'ext_0a1b2c3d', coordinatorAccountId: 'acc_1', coordinatorProvider: 'codex' } })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorAgent: 'ext_0a1b2c3d', coordinatorAccount: 'acc_1', coordinatorProvider: 'codex' })
+    // The tools that make a Job from an issue or a source item take the same two fields
+    const { tools } = await client.listTools()
+    for (const name of ['create_job', 'create_job_from_issue', 'create_job_from_source']) {
+      const props = Object.keys((tools.find((t) => t.name === name)?.inputSchema as { properties: Record<string, unknown> }).properties)
+      expect(props, name).toEqual(expect.arrayContaining(['coordinatorAgentId', 'workerAccountId']))
+    }
+    await client.callTool({ name: 'create_job_from_source', arguments: { source: 'github', itemId: '12', projectId: 'p1', coordinatorAgentId: 'ext_0a1b2c3d', workerAccountId: 'acc_w' } })
+    expect(calls.at(-1)).toMatchObject({ cmd: 'jobs-create-from-source' })
+    expect(calls.at(-1)?.args).toEqual({ source: 'github', item: '12', project: 'p1', coordinatorAgent: 'ext_0a1b2c3d', workerAccount: 'acc_w' })
+  })
+
+  it('create_job with neither still defaults coordinatorProvider to claude', async () => {
+    const { link, calls } = answering({
+      'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
+    })
+    const client = await connected(link)
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o' } })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorProvider: 'claude' })
+    // A worker account alone is sent as it is, for the Host to refuse: it goes with an agent coordinator only
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', workerAccountId: 'acc_w' } })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorProvider: 'claude', workerAccount: 'acc_w' })
+  })
+
   it('create_job with convergence sends it and its knobs to jobs-create as the CLI parser would', async () => {
     const { link, calls } = answering({
       'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
@@ -962,6 +1000,24 @@ describe('the MCP server', () => {
       ['jobs-get', { id: 'run_1' }],
       ['tasks-add', { run: 'run_1', spec: 's', account: 'coord_1' }]
     ])
+  })
+
+  it("create_task defaults to the Job's worker account when it has no coordinator account", async () => {
+    const { link, calls } = answering({
+      'jobs-get': { status: 200, body: { id: 'job_1', coordinatorAgentId: 'ext_0a1b2c3d', workerAccountId: 'acc_w' } }
+    })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 's' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(calls.map((c) => [c.cmd, c.args])).toEqual([
+      ['jobs-get', { id: 'run_1' }],
+      ['tasks-add', { run: 'run_1', spec: 's', account: 'acc_w' }]
+    ])
+    // An agent coordinator with no worker account leaves nothing to default to: today's error
+    const bare = answering({ 'jobs-get': { status: 200, body: { id: 'job_1', coordinatorAgentId: 'ext_0a1b2c3d' } } })
+    const refused = await (await connected(bare.link)).callTool({ name: 'create_task', arguments: { jobId: 'job_1', spec: 's' } })
+    expect(errorOf(refused)).toMatchObject({ code: 'INVALID_ARGUMENTS', message: 'accountId is required: this Job has no coordinator account to default to' })
+    expect(bare.calls.map((c) => c.cmd)).toEqual(['jobs-get'])
   })
 
   it('create_task without an accountId on a Job with no coordinator account is INVALID_ARGUMENTS', async () => {

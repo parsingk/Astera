@@ -162,13 +162,23 @@ export function githubTargetRefusal(input: Record<string, unknown>, second: 'bra
 }
 
 /** create_job's and create_job_from_issue's coordinator and convergence arguments, as the Host's
- *  jobs-create reads them. Exactly one coordinator reaches the Host: the account when given, otherwise
- *  the provider. The knobs go only with convergence: true; without it server.ts refuses them. */
+ *  jobs-create reads them. Exactly one coordinator reaches the Host: the agent when given (release step 2), else the
+ *  account when given, otherwise the provider. With an agent no provider is defaulted, and an account or a provider given
+ *  beside it is sent too, for the Host to refuse: dropping one would make another Job than the one asked for. The worker
+ *  account is sent as given, and the Host refuses it without an agent. The knobs go only with convergence: true; without
+ *  it server.ts refuses them. */
 function coordinatorArgs(i: Record<string, unknown>): Record<string, unknown> {
   return {
-    ...(i.coordinatorAccountId !== undefined
-      ? { coordinatorAccount: i.coordinatorAccountId }
-      : { coordinatorProvider: i.coordinatorProvider ?? 'claude' }),
+    ...(i.coordinatorAgentId !== undefined
+      ? {
+          coordinatorAgent: i.coordinatorAgentId,
+          ...(i.coordinatorAccountId !== undefined ? { coordinatorAccount: i.coordinatorAccountId } : {}),
+          ...(i.coordinatorProvider !== undefined ? { coordinatorProvider: i.coordinatorProvider } : {})
+        }
+      : i.coordinatorAccountId !== undefined
+        ? { coordinatorAccount: i.coordinatorAccountId }
+        : { coordinatorProvider: i.coordinatorProvider ?? 'claude' }),
+    ...(i.workerAccountId !== undefined ? { workerAccount: i.workerAccountId } : {}),
     ...(i.convergence === true
       ? {
           convergence: true,
@@ -182,6 +192,16 @@ const coordinatorProvider = z
   .enum(['claude', 'codex'])
   .optional()
   .describe("Without coordinatorAccountId, that provider's default account coordinates (default claude).")
+/** An agent coordinator (release step 2): named like coordinatorAccountId, sent as the CLI's `--coordinator-agent` and
+ *  `--worker-account`. */
+const coordinatorAgentId = id
+  .optional()
+  .describe(
+    'A registered Antigravity or OpenCode agent (its ext_ id, from list_agents) that coordinates instead of an account. Not with coordinatorAccountId, coordinatorProvider or agentProfileId.'
+  )
+const workerAccountId = id
+  .optional()
+  .describe("The Claude or Codex account, from list_accounts, the agent coordinator's workers run on. Only with coordinatorAgentId.")
 const convergence = z
   .boolean()
   .optional()
@@ -325,12 +345,14 @@ const LISTED_TOOLS: ToolDef[] = [
     readOnly: false,
     cmd: 'jobs-create',
     description:
-      "Create a durable Astera Job for a project. This does not start execution. Use run_job after reviewing the returned Job id. The coordinator account runs a coordinator that plans and places the work; without coordinatorAccountId it is coordinatorProvider's default account (claude unless given). With agentProfileId, the Job's Tasks run as that agent profile unless a Task names its own; the profile does not pick the coordinator. With convergence: true, a Task whose checks or review fail gets bounded repair and recheck loops instead of failing at once; maxFixAttempts, maxReviewRounds, blockingSeverity and maxTotalMinutes set those bounds.",
+      "Create a durable Astera Job for a project. This does not start execution. Use run_job after reviewing the returned Job id. The coordinator account runs a coordinator that plans and places the work; without coordinatorAccountId it is coordinatorProvider's default account (claude unless given). With coordinatorAgentId a registered Antigravity or OpenCode agent coordinates instead, and workerAccountId is the Claude or Codex account its workers run on. With agentProfileId, the Job's Tasks run as that agent profile unless a Task names its own; the profile does not pick the coordinator. With convergence: true, a Task whose checks or review fail gets bounded repair and recheck loops instead of failing at once; maxFixAttempts, maxReviewRounds, blockingSeverity and maxTotalMinutes set those bounds.",
     inputSchema: {
       projectId: id,
       objective: z.string().min(1).max(MCP_LIMITS.objective),
       coordinatorAccountId: id.optional(),
       coordinatorProvider,
+      coordinatorAgentId,
+      workerAccountId,
       convergence,
       ...CONVERGENCE_KNOBS,
       ...GITHUB_LIFECYCLE_FIELDS,
@@ -481,14 +503,14 @@ const LISTED_TOOLS: ToolDef[] = [
     readOnly: false,
     cmd: 'tasks-add',
     description:
-      "Add a Task to a Job's plan (jobId: every Run started from then on copies it) or to one Run (runId). Give exactly one. Use this to lay out the work yourself; a Job run with no Tasks is planned by its coordinator instead. deps are the Task ids it waits for; validate names run configurations from list_run_configs, or plugin:<pluginId> completion checks a person installed, that must pass on the result; review asks for a review before it counts as done, and reviewer names who reviews it: one account id or one external agent id that list_eligible_agents lists as an eligible reviewer for the Run (or the Job, before its first Run), kept as the Task's own reviewer for every review of it; one that may not review there is refused with its reason, and without it Astera's settings decide. Without accountId the Task runs on the accounts of its agent profile (agentProfileId, else its Job's), or else on the Job's coordinator account. With both, it runs on accountId and the profile still decides its MCP servers and permission prompts.",
+      "Add a Task to a Job's plan (jobId: every Run started from then on copies it) or to one Run (runId). Give exactly one. Use this to lay out the work yourself; a Job run with no Tasks is planned by its coordinator instead. deps are the Task ids it waits for; validate names run configurations from list_run_configs, or plugin:<pluginId> completion checks a person installed, that must pass on the result; review asks for a review before it counts as done, and reviewer names who reviews it: one account id or one external agent id that list_eligible_agents lists as an eligible reviewer for the Run (or the Job, before its first Run), kept as the Task's own reviewer for every review of it; one that may not review there is refused with its reason, and without it Astera's settings decide. Without accountId the Task runs on the accounts of its agent profile (agentProfileId, else its Job's), or else on the Job's coordinator account, or the worker account of the agent that coordinates it. With both, it runs on accountId and the profile still decides its MCP servers and permission prompts.",
     inputSchema: {
       jobId: id.optional(),
       runId: id.optional(),
       spec: z.string().min(1).max(MCP_LIMITS.spec).describe('The work, in full: the worker reads only this.'),
       title: z.string().min(1).max(MCP_LIMITS.title).optional().describe("A short name (default: the spec's first line)."),
       deps: z.array(id).optional().describe('The ids of the Tasks this one waits for.'),
-      accountId: id.optional().describe("The account its worker runs on, from list_accounts (default: the Job's coordinator account)."),
+      accountId: id.optional().describe("The account its worker runs on, from list_accounts (default: the Job's coordinator account, or its worker account)."),
       validate: z
         .array(id)
         .min(1)
@@ -850,6 +872,8 @@ const LISTED_TOOLS: ToolDef[] = [
       number: z.number().int().min(1).describe("The issue's number."),
       coordinatorAccountId: id.optional(),
       coordinatorProvider,
+      coordinatorAgentId,
+      workerAccountId,
       convergence,
       ...CONVERGENCE_KNOBS,
       ...GITHUB_LIFECYCLE_FIELDS,
@@ -909,6 +933,8 @@ const LISTED_TOOLS: ToolDef[] = [
       projectId: id.describe('The project the Job works in (from list_projects).'),
       coordinatorAccountId: id.optional(),
       coordinatorProvider,
+      coordinatorAgentId,
+      workerAccountId,
       convergence,
       ...CONVERGENCE_KNOBS,
       ...GITHUB_LIFECYCLE_FIELDS,

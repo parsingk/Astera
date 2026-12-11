@@ -82,9 +82,8 @@ const RUN_HIDDEN = [
 
 /** A Job's mark that a sandboxed session made it (final fix pass, C3): the Host's own rule for what its work starts in,
  *  not part of the SDK's contract. So are the remote controller that made it and a revoke's pause (remote governance
- *  design §8.1, §8.2): the Host's own rule for who may resume it. A coordinator agent and its worker account (agent
- *  coordinator, release step 2) are kept back until the SDK's Job type names them. */
-const JOB_HIDDEN = ['sandboxed', 'createdBy', 'pausedBy', 'coordinatorAgentId', 'workerAccountId'] as const
+ *  design §8.1, §8.2): the Host's own rule for who may resume it. */
+const JOB_HIDDEN = ['sandboxed', 'createdBy', 'pausedBy'] as const
 
 /**
  * A Task's fields kept back on purpose: all of them **the ledger the app keeps to drive convergence**. The guide

@@ -6,7 +6,7 @@ import path from 'node:path'
 import type { CallOptions, CallResult } from './client.js'
 import { DEFAULT_WAIT_TIMEOUT_MS, FOLLOW_WINDOW_MS, TIMEOUT_HEADROOM_MS } from './deadlines.js'
 import { AsteraError } from './errors.js'
-import { HOST_FEATURE_EXTERNAL_AGENTS, HOST_FEATURE_TASK_REVIEWER } from './protocol.js'
+import { HOST_FEATURE_AGENT_COORDINATOR, HOST_FEATURE_EXTERNAL_AGENTS, HOST_FEATURE_TASK_REVIEWER } from './protocol.js'
 import { createEventsApi, stoppable, type EventsApi } from './events.js'
 import { eventKey } from './follow.js'
 import { publicEvent } from './shape.js'
@@ -61,10 +61,13 @@ export interface WaitOptions {
 /** A Job's state as `jobs.list` filters it (the CLI's `jobs list --status`). */
 export type JobState = 'pending' | 'paused' | 'scheduled' | 'waiting' | 'running' | 'completed' | 'failed'
 
-/** Who coordinates a Job's Runs: one account, or a provider's default account. */
+/** Who coordinates a Job's Runs: one account, a provider's default account, or a registered Antigravity or OpenCode agent
+ *  (its `ext_` id, from `agents.list`) with the Claude or Codex account its workers run on. An agent needs a Host that
+ *  announces `agent-coordinator`. */
 export type Coordinator =
-  | { readonly accountId: string; readonly provider?: never }
-  | { readonly provider: Provider; readonly accountId?: never }
+  | { readonly accountId: string; readonly provider?: never; readonly agentId?: never; readonly workerAccountId?: never }
+  | { readonly provider: Provider; readonly accountId?: never; readonly agentId?: never; readonly workerAccountId?: never }
+  | { readonly agentId: string; readonly workerAccountId?: string; readonly accountId?: never; readonly provider?: never }
 
 interface CreateJobFields {
   readonly objective: string
@@ -103,7 +106,7 @@ interface CreateTaskFields {
   readonly deps?: readonly string[]
   readonly parentId?: string
   /** The accounts to run it on, in failover order. Default: its agent profile's accounts (its own `agentProfileId`, or
-   *  its Job's), else the Job's coordinator account. */
+   *  its Job's), else the Job's coordinator account, else the worker account of the agent that coordinates it. */
   readonly accountIds?: readonly string[]
   /** Run configurations to check the work with, in order. */
   readonly validate?: readonly string[]
@@ -331,16 +334,26 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
       if (input.cwd !== undefined && !path.isAbsolute(need('cwd', input.cwd)))
         throw invalid(`cwd must be an absolute folder: the Host would resolve '${input.cwd}' against its own folder`)
       const given = input.coordinator as unknown
-      if (given !== undefined && !isRecord(given)) throw invalid('coordinator is { accountId } or { provider }')
-      const coordinator = given as { accountId?: unknown; provider?: unknown } | undefined
+      if (given !== undefined && !isRecord(given)) throw invalid('coordinator is { accountId }, { provider } or { agentId }')
+      const coordinator = given as { accountId?: unknown; provider?: unknown; agentId?: unknown; workerAccountId?: unknown } | undefined
       const policy = input.convergence as unknown
       if (policy !== undefined && policy !== true && !isRecord(policy)) throw invalid('convergence is true or a policy object')
       if (coordinator !== undefined) {
         const hasAccount = coordinator.accountId !== undefined
         const hasProvider = coordinator.provider !== undefined
-        if (hasAccount === hasProvider) throw invalid('coordinator is { accountId } or { provider }, not both or neither')
+        const hasAgent = coordinator.agentId !== undefined
+        if (Number(hasAccount) + Number(hasProvider) + Number(hasAgent) !== 1)
+          throw invalid('coordinator is { accountId }, { provider } or { agentId }, exactly one of them')
         if (hasAccount) need('coordinator.accountId', coordinator.accountId)
         if (hasProvider && !PROVIDERS.includes(String(coordinator.provider))) throw invalid(`coordinator.provider is one of ${PROVIDERS.join(', ')}`)
+        if (hasAgent) need('coordinator.agentId', coordinator.agentId)
+        if (coordinator.workerAccountId !== undefined) {
+          if (!hasAgent) throw invalid('coordinator.workerAccountId goes with coordinator.agentId')
+          need('coordinator.workerAccountId', coordinator.workerAccountId)
+        }
+        // An older Host ignores both arguments and makes a Job with no coordinator: refused before anything is sent
+        if (hasAgent && !features().includes(HOST_FEATURE_AGENT_COORDINATOR))
+          throw new AsteraError('VERSION_MISMATCH', `this Host cannot start an agent coordinator (no '${HOST_FEATURE_AGENT_COORDINATOR}' feature); update the Astera app`)
       }
       const profile = input.agentProfileId !== undefined ? need('agentProfileId', input.agentProfileId) : undefined
       const cwd = input.cwd !== undefined ? input.cwd : await folderOf(need('projectId', input.projectId), callOptions(o))
@@ -349,6 +362,8 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
         cwd,
         ...(coordinator?.accountId !== undefined ? { coordinatorAccount: coordinator.accountId } : {}),
         ...(coordinator?.provider !== undefined ? { coordinatorProvider: coordinator.provider } : {}),
+        ...(coordinator?.agentId !== undefined ? { coordinatorAgent: coordinator.agentId } : {}),
+        ...(coordinator?.workerAccountId !== undefined ? { workerAccount: coordinator.workerAccountId } : {}),
         ...(input.concurrency !== undefined ? { concurrency: input.concurrency } : {}),
         ...(policy !== undefined ? { convergence: true } : {}),
         ...(isRecord(policy) ? Object.fromEntries(CONVERGENCE_KNOBS.filter((k) => policy[k] !== undefined).map((k) => [k, policy[k]])) : {}),
@@ -447,12 +462,12 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
       // A profile named here gives the Task its accounts, so the Host needs no account; an external agent needs none
       if (account === undefined && profile === undefined && external === undefined) {
         // MCP's default (create_task): the Job's profile, which the Host reads itself, else the Job's coordinator
-        // account. The Host takes a Run id for jobs-get too.
+        // account, else the worker account of the agent that coordinates it. The Host takes a Run id for jobs-get too.
         const job = await body<JobWithRun>('jobs-get', { id: input.jobId ?? input.runId }, readOptions(o))
         if (typeof job.agentProfileId !== 'string' || job.agentProfileId === '') {
-          if (typeof job.coordinatorAccountId !== 'string' || job.coordinatorAccountId === '')
-            throw invalid('accountIds is required: this Job has no coordinator account to default to')
-          account = job.coordinatorAccountId
+          const fallback = [job.coordinatorAccountId, job.workerAccountId].find((x): x is string => typeof x === 'string' && x !== '')
+          if (fallback === undefined) throw invalid('accountIds is required: this Job has no coordinator account to default to')
+          account = fallback
         }
       }
       const args: Record<string, unknown> = {

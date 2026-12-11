@@ -106,6 +106,26 @@ describe('astera.jobs', () => {
     ])
   })
 
+  // Release step 2: a registered Antigravity or OpenCode agent coordinates instead of an account, as MCP's create_job sends it
+  it('creates a Job an agent coordinates, with its worker account, on a Host that announces agent-coordinator', async () => {
+    const { host, astera } = await setup(answers, ['orch', 'requests', 'agent-coordinator'])
+    expect(await astera.jobs.create({ objective: 'o', cwd: ABS, coordinator: { agentId: 'ext_0a1b2c3d', workerAccountId: 'acc_w' } })).toEqual(job)
+    await astera.jobs.create({ objective: 'o', projectId: 'proj_1', coordinator: { agentId: 'ext_0a1b2c3d' } })
+    expect(sent(host)).toEqual([
+      ['jobs-create', { objective: 'o', cwd: ABS, coordinatorAgent: 'ext_0a1b2c3d', workerAccount: 'acc_w' }, undefined],
+      ['projects-get', { id: 'proj_1' }, undefined],
+      ['jobs-create', { objective: 'o', cwd: 'D:\\work\\app', coordinatorAgent: 'ext_0a1b2c3d' }, undefined]
+    ])
+  })
+
+  // An older Host would ignore the unknown argument and make a Job with no coordinator, as M10 says of an external agent
+  it('refuses an agent coordinator with VERSION_MISMATCH on a Host without the feature, sending nothing', async () => {
+    const { host, astera } = await setup(answers)
+    const e = await rejection(astera.jobs.create({ objective: 'o', projectId: 'proj_1', coordinator: { agentId: 'ext_0a1b2c3d', workerAccountId: 'acc_w' } }))
+    expect([e.code, e.message]).toEqual(['VERSION_MISMATCH', "this Host cannot start an agent coordinator (no 'agent-coordinator' feature); update the Astera app"])
+    expect(sent(host)).toEqual([])
+  })
+
   it('creates nothing when the project is unknown', async () => {
     const { host, astera } = await setup(answers)
     const e = await rejection(astera.jobs.create({ objective: 'o', projectId: 'proj_nope' }))
@@ -120,7 +140,14 @@ describe('astera.jobs', () => {
       { objective: 'o' },
       { objective: '', cwd: ABS },
       { objective: 'o', cwd: ABS, coordinator: { accountId: 'a', provider: 'claude' } },
-      { objective: 'o', cwd: ABS, coordinator: { provider: 'gpt' } }
+      { objective: 'o', cwd: ABS, coordinator: { provider: 'gpt' } },
+      { objective: 'o', cwd: ABS, coordinator: { agentId: 'ext_0a1b2c3d', accountId: 'a' } },
+      { objective: 'o', cwd: ABS, coordinator: { agentId: 'ext_0a1b2c3d', provider: 'claude' } },
+      { objective: 'o', cwd: ABS, coordinator: { agentId: '' } },
+      { objective: 'o', cwd: ABS, coordinator: { agentId: 'ext_0a1b2c3d', workerAccountId: '' } },
+      { objective: 'o', cwd: ABS, coordinator: { provider: 'claude', workerAccountId: 'acc_w' } },
+      { objective: 'o', cwd: ABS, coordinator: { workerAccountId: 'acc_w' } },
+      { objective: 'o', cwd: ABS, coordinator: {} }
     ])
       expect((await rejection(astera.jobs.create(input as never))).code, JSON.stringify(input)).toBe('INVALID_ARGUMENTS')
     expect((await rejection(astera.jobs.get(''))).code).toBe('INVALID_ARGUMENTS')
@@ -255,6 +282,23 @@ describe('astera.tasks', () => {
       ['tasks-add', { run: 'run_1', spec: 'do it', title: 'T', deps: ['tsk_0'], parent: 'tsk_p', account: 'a,b', validate: 'c1,c2', review: true }, 'r-4'],
       ['jobs-get', { id: 'job_coord' }, undefined],
       ['tasks-add', { job: 'job_coord', spec: 'x', account: 'acc_c' }, undefined]
+    ])
+  })
+
+  // Release step 2: an agent coordinates the Job, and its Claude or Codex work runs on the Job's worker account
+  it("defaults a Task's account to the Job's worker account when it has no coordinator account", async () => {
+    const { host, astera } = await setup({
+      ...answers,
+      'jobs-get': (a: Record<string, unknown>) =>
+        ok({ ...JOB, coordinatorAgentId: 'ext_0a1b2c3d', ...(a.id === 'job_agent' ? { workerAccountId: 'acc_w' } : {}) })
+    })
+    await astera.tasks.create({ jobId: 'job_agent', spec: 'x' })
+    const e = await rejection(astera.tasks.create({ jobId: 'job_bare', spec: 'x' }))
+    expect([e.code, e.message]).toEqual(['INVALID_ARGUMENTS', 'accountIds is required: this Job has no coordinator account to default to'])
+    expect(sent(host)).toEqual([
+      ['jobs-get', { id: 'job_agent' }, undefined],
+      ['tasks-add', { job: 'job_agent', spec: 'x', account: 'acc_w' }, undefined],
+      ['jobs-get', { id: 'job_bare' }, undefined]
     ])
   })
 
@@ -595,11 +639,16 @@ describe('the namespaces: the review fixes', () => {
   it('takes either-or inputs as exclusive types', () => {
     // @ts-expect-error a coordinator is an account or a provider, not both
     const both: CreateJobInput = { objective: 'o', cwd: ABS, coordinator: { accountId: 'a', provider: 'claude' } }
+    // @ts-expect-error a coordinator is an account or an agent, not both
+    const agentAndAccount: CreateJobInput = { objective: 'o', cwd: ABS, coordinator: { agentId: 'ext_0a1b2c3d', accountId: 'a' } }
+    // @ts-expect-error a worker account goes with an agent coordinator only
+    const workerOfProvider: CreateJobInput = { objective: 'o', cwd: ABS, coordinator: { provider: 'claude', workerAccountId: 'acc_w' } }
+    const agent: CreateJobInput = { objective: 'o', cwd: ABS, coordinator: { agentId: 'ext_0a1b2c3d', workerAccountId: 'acc_w' } }
     // @ts-expect-error a Job is made in a project or a folder, not both
     const place: CreateJobInput = { objective: 'o', cwd: ABS, projectId: 'proj_1' }
     // @ts-expect-error a Task belongs to a Job or a Run, not both
     const owner: CreateTaskInput = { jobId: 'job_1', runId: 'run_1', spec: 's' }
-    expect([both, place, owner]).toHaveLength(3)
+    expect([both, agentAndAccount, workerOfProvider, agent, place, owner]).toHaveLength(6)
   })
 })
 

@@ -35,7 +35,11 @@ export const JOB_FIELDS = Object.freeze([
   'source',
   'github',
   // The agent profile the Job's Tasks run as by default, by its id (Agent Profiles design §6)
-  'agentProfileId'
+  'agentProfileId',
+  // A registered agent that coordinates instead of an account, and the account its workers run on (release step 2):
+  // public like coordinatorAccountId, since MCP's create_task and tasks.create default to the worker account
+  'coordinatorAgentId',
+  'workerAccountId'
 ] as const)
 
 export const RUN_FIELDS = Object.freeze([

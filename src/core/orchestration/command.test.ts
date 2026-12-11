@@ -12020,6 +12020,151 @@ describe('handleCommand — caller scope on collaboration reads', () => {
   })
 })
 
+// Release step 2, Task 2: a Job coordinated by a registered Antigravity or OpenCode agent instead of an account, its Claude
+// or Codex work on one worker account. Nothing is started here: the start is the Host's, once the Job runs.
+describe('run-create --coordinator-agent and --worker-account', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const AGY: ExternalReviewer = { id: 'ext_agy', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+  const ACP: ExternalReviewer = { id: 'ext_acp', name: 'My agent', command: '/opt/x', args: ['--acp'] }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  const base = { objective: 'o', cwd: 'D:/p' }
+  const setup = (o: { agents?: false; terminals?: false; sandboxed?: string } = {}) => {
+    const create = vi.fn(async () => {
+      throw new Error('nothing may be started')
+    })
+    const deps = Object.assign(makeDeps(), {
+      listAccounts: () => [
+        { id: 'acc_c', label: 'c', provider: 'claude' as const },
+        { id: 'acc_x', label: 'x', provider: 'codex' as const }
+      ],
+      ...(o.agents === false
+        ? {}
+        : {
+            agents: createHostAgents({
+              registrations: async () => [AGY, ACP],
+              platform: 'win32',
+              env: () => ({}),
+              spawn: () => {
+                throw new Error('nothing may be started')
+              },
+              clientVersion: 'test'
+            })
+          }),
+      ...(o.terminals === false ? {} : { agentTerminals: { create, list: () => [] } }),
+      ...(o.sandboxed !== undefined ? { sessionSandboxed: (id: string) => id === o.sandboxed } : {})
+    })
+    const as = (caller: Caller, args: Record<string, unknown>, cmd = 'run-create') => handleCommand(deps, caller, cmd, args)
+    return { deps, as, create }
+  }
+  const said = (r: { status: number; body: unknown }) => [r.status, (r.body as { error?: string }).error]
+
+  it('run-create with --coordinator-agent makes a Job with that agent and worker account', async () => {
+    const { deps, as, create } = setup()
+    const r = await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    const job = deps.getState().jobs[0]
+    expect(job).toMatchObject({ coordinatorAgentId: 'ext_agy', workerAccountId: 'acc_c' })
+    expect(job.coordinatorAccountId).toBeUndefined()
+    // A Codex worker account, and none at all (the agent then hands work only to registered agents)
+    expect((await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_x' })).status).toBe(200)
+    expect((await as(person, { ...base, coordinatorAgent: 'ext_agy' })).status).toBe(200)
+    expect(deps.getState().jobs.slice(1).map((j) => [j.coordinatorAgentId, j.workerAccountId])).toEqual([
+      ['ext_agy', 'acc_x'],
+      ['ext_agy', undefined]
+    ])
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  // R2-a: the two fields are public, so `jobs create` answers them and a script reads them through jobs-get
+  it('jobs create takes the two flags and answers them in the public Job', async () => {
+    const { as } = setup()
+    const r = await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' }, 'jobs-create')
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(publicFor('jobs-create', r.body)).toMatchObject({ coordinatorAgentId: 'ext_agy', workerAccountId: 'acc_c', pendingStart: true })
+    expect(publicFor('jobs-get', r.body)).toMatchObject({ coordinatorAgentId: 'ext_agy', workerAccountId: 'acc_c' })
+  })
+
+  it('refuses --worker-account without --coordinator-agent (1)', async () => {
+    const { deps, as } = setup()
+    expect(said(await as(person, { ...base, workerAccount: 'acc_c' }))).toEqual([400, '--worker-account goes with --coordinator-agent'])
+    expect(said(await as(person, { ...base, coordinatorAccount: 'acc_c', workerAccount: 'acc_c' }))).toEqual([400, '--worker-account goes with --coordinator-agent'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses --coordinator-agent beside --coordinator-account or --coordinator-provider (2)', async () => {
+    const { deps, as } = setup()
+    const message = '--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider'
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', coordinatorAccount: 'acc_c' }))).toEqual([400, message])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', coordinatorProvider: 'claude' }))).toEqual([400, message])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses --coordinator-agent beside --agent-profile (3)', async () => {
+    const { deps, as } = setup()
+    const message = 'an Antigravity or OpenCode coordinator takes --worker-account, not --agent-profile'
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', agentProfileId: 'Reviewer' }))).toEqual([400, message])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', agentProfile: 'Reviewer' }, 'jobs-create'))).toEqual([400, message])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses --coordinator-agent where no Host starts agent terminals (4)', async () => {
+    const { deps, as } = setup({ terminals: false })
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'an Antigravity or OpenCode coordinator is started by the Astera Host'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses an id that is no registered agent able to coordinate, and one that cannot coordinate (5)', async () => {
+    const { deps, as } = setup()
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_nope' }))).toEqual([400, 'ext_nope is not a registered agent that can coordinate'])
+    // An account coordinates as --coordinator-account, not as an agent
+    expect(said(await as(person, { ...base, coordinatorAgent: 'acc_c' }))).toEqual([400, 'acc_c is not a registered agent that can coordinate'])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_acp' }))).toEqual([
+      409,
+      'ext_acp cannot coordinate: external agents are kept out of coordinator Jobs; no Astera tools handed to an ACP agent (mcpServers: [])'
+    ])
+    expect(deps.getState().jobs).toEqual([])
+    // Without the Host's agents, nothing can be checked
+    const bare = setup({ agents: false })
+    expect(said(await bare.as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'the agents are answered by the Astera Host'])
+  })
+
+  it('refuses a worker account that is not a Claude or Codex account (6)', async () => {
+    const { deps, as } = setup()
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_nope' }))).toEqual([400, 'acc_nope is not a Claude or Codex account'])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c,acc_x' }))).toEqual([400, 'acc_c,acc_x is not a Claude or Codex account'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses either flag given with no value, rather than making a Job without it', async () => {
+    const { deps, as } = setup()
+    expect(said(await as(person, { ...base, coordinatorAgent: true }))).toEqual([400, "--coordinator-agent needs a value: a registered agent's ext_ id (from `agents list`)"])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: '' }))).toEqual([400, '--worker-account needs a value: an account id (from `accounts list`)'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('run-create with --coordinator-agent from an agent session records no external coordinator', async () => {
+    const { deps, as } = setup()
+    const agent: Caller = { sessionId: 'sess_agent', role: 'cli' }
+    const r = await as(agent, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    const run = deps.getState().runs[0]
+    expect(run).toBeDefined()
+    expect(run.externalCoordinatorSessionId).toBeUndefined()
+    // Without one, the calling session drives its Run, as before
+    await as(agent, base)
+    expect(deps.getState().runs[1].externalCoordinatorSessionId).toBe('sess_agent')
+  })
+
+  it('run-create from a sandboxed caller refuses --coordinator-agent', async () => {
+    const { deps, as } = setup({ sandboxed: 'boxed' })
+    const r = await as({ sessionId: 'boxed', role: 'cli' }, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' })
+    expect(said(r)).toEqual([409, 'a sandboxed session cannot start an Antigravity or OpenCode coordinator'])
+    expect(deps.getState().jobs).toEqual([])
+    // A session outside the sandbox is not refused
+    expect((await as({ sessionId: 'free', role: 'cli' }, { ...base, coordinatorAgent: 'ext_agy' })).status).toBe(200)
+  })
+})
+
 // Universal agents Task 10: `tasks delegate` (the plan's task-delegate) hands a Task to any eligible agent with acceptance
 // criteria and a durable key, and Astera places it (hostPlaced), whoever drives the Run.
 describe('tasks-delegate (task-delegate)', () => {

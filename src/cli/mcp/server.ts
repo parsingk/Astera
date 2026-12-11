@@ -300,14 +300,20 @@ async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown
   // create_task without an accountId runs on the Job's coordinator account, the default the
   // coordinator's own planning brief uses. jobs-get takes a Job id or a Run id. An agent profile, the Task's own or
   // its Job's, gives the accounts instead, and the Host copies them (Agent Profiles design §6). An external agent (Phase 5
-  // A1) works the Task instead of accounts, so none is defaulted.
+  // A1) works the Task instead of accounts, so none is defaulted. A Job an agent coordinates (release step 2) has no
+  // coordinator account: its worker account is the default.
   if (t.name === 'create_task' && input.accountId === undefined && input.agentProfileId === undefined && input.externalAgentId === undefined) {
     const job = await link.call('jobs-get', { id: input.jobId ?? input.runId })
     if ('code' in job) return errorResult(job.code, job.message, 'jobs-get')
     if (job.status !== 200)
       return errorResult(codeForStatus(job.status), refusalMessage(job.status, job.body), 'jobs-get', job.body)
-    const { coordinatorAccountId: account, agentProfileId: profile } = job.body as { coordinatorAccountId?: unknown; agentProfileId?: unknown }
+    const { coordinatorAccountId, workerAccountId, agentProfileId: profile } = job.body as {
+      coordinatorAccountId?: unknown
+      workerAccountId?: unknown
+      agentProfileId?: unknown
+    }
     if (typeof profile !== 'string') {
+      const account = typeof coordinatorAccountId === 'string' ? coordinatorAccountId : workerAccountId
       if (typeof account !== 'string')
         return errorResult('INVALID_ARGUMENTS', 'accountId is required: this Job has no coordinator account to default to')
       args = { ...input, accountId: account }

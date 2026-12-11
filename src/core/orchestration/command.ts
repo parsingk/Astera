@@ -2278,6 +2278,45 @@ async function agentRows(deps: OrchServerDeps): Promise<AgentRow[] | Reply> {
   return listed.status === 200 ? (listed.body as AgentRow[]) : listed
 }
 
+/** A Job-making command's agent coordinator (release step 2): `coordinatorAgent`, a registered Antigravity or OpenCode
+ *  agent that coordinates the Job instead of an account, and `workerAccount`, the one Claude or Codex account the work it
+ *  hands to Claude or Codex starts on. Both absent is `{}`. Nothing is started here: the Host starts the agent once the Job
+ *  runs. An account coordinates through `--coordinator-account`, so only a registered agent's entry is looked at. */
+async function coordinatorAgentArgs(
+  deps: OrchServerDeps,
+  s: OrchState,
+  caller: RuleCaller,
+  args: Record<string, unknown>
+): Promise<{ coordinatorAgentId?: string; workerAccountId?: string } | Reply> {
+  // Given with no value is refused, not read as absent: a Job made without the coordinator asked for runs another way
+  if (args.coordinatorAgent !== undefined && str(args.coordinatorAgent) === null)
+    return bad("--coordinator-agent needs a value: a registered agent's ext_ id (from `agents list`)")
+  if (args.workerAccount !== undefined && str(args.workerAccount) === null)
+    return bad('--worker-account needs a value: an account id (from `accounts list`)')
+  const agentId = str(args.coordinatorAgent)
+  const workerAccountId = str(args.workerAccount)
+  if (agentId === null) return workerAccountId === null ? {} : bad('--worker-account goes with --coordinator-agent')
+  if (args.coordinatorAccount !== undefined || args.coordinatorProvider !== undefined)
+    return bad('--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider')
+  // A profile brings its own accounts, which the worker-account rule would refuse (plan ruling)
+  if (args.agentProfileId !== undefined) return bad('an Antigravity or OpenCode coordinator takes --worker-account, not --agent-profile')
+  if (!deps.agentTerminals) return conflict('an Antigravity or OpenCode coordinator is started by the Astera Host')
+  // eligibleAgents keeps a sandboxed caller out of the worker role only, and the agent runs outside any sandbox (Ruling P1)
+  const callerSandboxed = await sandboxedCaller(deps, caller)
+  if (callerSandboxed) return conflict('a sandboxed session cannot start an Antigravity or OpenCode coordinator')
+  const rows = await agentRows(deps)
+  if (!Array.isArray(rows)) return rows
+  const entry = eligibleAgents(s, { role: 'coordinator', rows, callerSandboxed }).find((e) => e.ref === agentId && e.instance.kind === 'external')
+  if (entry === undefined) return bad(`${agentId} is not a registered agent that can coordinate`)
+  if (!entry.eligible) return conflict(`${agentId} cannot coordinate: ${entry.reason ?? 'not eligible'}`)
+  if (workerAccountId !== null) {
+    const account = (await deps.listAccounts()).find((a) => a.id === workerAccountId)
+    if (account === undefined || (account.provider !== 'claude' && account.provider !== 'codex'))
+      return bad(`${workerAccountId} is not a Claude or Codex account`)
+  }
+  return { coordinatorAgentId: agentId, ...(workerAccountId !== null ? { workerAccountId } : {}) }
+}
+
 /** The person's decision on the third and fourth follow-ups: work an agent sets going is asked about every profile it
  *  runs as, wherever it starts, not only where a Job or Task is made. Each of `profileIds` that resolves is asked as
  *  task-create asks an inherited one (`profileBypassRefusal`): a profile gone since, or one that checks or follows the
@@ -3029,6 +3068,11 @@ export async function handleCommand(
         // Its repair budget written in as numbers, a snapshot like the rest of its policy (acceptance fixes Task 6)
         convergence = resolvedConvergence(convergence ?? {})
       }
+      // An Antigravity or OpenCode agent coordinates instead of an account (release step 2), its work on one worker
+      // account. Read before the account below: given, it refuses an account or a provider beside it, so none is read.
+      const agentCoordinator = await coordinatorAgentArgs(deps, s, caller, args)
+      if ('status' in agentCoordinator) return agentCoordinator
+      const { coordinatorAgentId, workerAccountId } = agentCoordinator
       // 이 Run 을 관리할 코디네이터 세션의 계정. **하나다** — 목록이 아닌 이유는 Run.coordinatorAccountId
       // 의 주석에 있다(갈아타는 대신 같은 세션에서 기다린다). 없으면 코디네이터를 띄우지 않는다:
       // `--auto` 면 앱이 돌리고, 아니면 이 명령을 부른 세션이 몬다(아래 끝의 externalCoordinatorSessionId).
@@ -3153,6 +3197,8 @@ export async function handleCommand(
             ...(project ? { projectId: project.id } : {}),
             ...(concurrency !== null ? { concurrency } : {}),
             ...(coordinatorAccountId ? { coordinatorAccountId } : {}),
+            ...(coordinatorAgentId ? { coordinatorAgentId } : {}),
+            ...(workerAccountId ? { workerAccountId } : {}),
             ...(agentProfileId ? { agentProfileId } : {}),
             // Made by a sandboxed session: its coordinator and workers start in the sandbox (final fix pass, C3)
             ...(callerBoxed ? { sandboxed: true } : {}),
@@ -3195,10 +3241,11 @@ export async function handleCommand(
       // 여기서 하나 만들면 예약 시각이 되기도 전에 1회차가 도는 일이 된다.
       if (args.auto === true || schedule !== undefined) return commit(jobResForCaller(caller, created))
       const started = startJobRun(created.state, created.value.id, now)
-      if (!started.ok || !fromAgentSession || coordinatorAccountId !== undefined) return commit(started)
+      if (!started.ok || !fromAgentSession || coordinatorAccountId !== undefined || coordinatorAgentId !== undefined) return commit(started)
       // **부른 세션이 이 회차를 몬다**(spec E3) — 스킬의 `run-create` → `check --wait` 고리다. 적지 않으면
       // 받은편지함 그물이 이 회차를 답할 사람 없는 회차로 읽고, 그 세션보다 먼저 워커에게 답한다.
-      // 코디네이터 계정이 있으면 적지 않는다(최종 리뷰 M3): 그 회차는 Astera 가 띄울 코디네이터가 몬다.
+      // 코디네이터 계정이 있으면 적지 않는다(최종 리뷰 M3): 그 회차는 Astera 가 띄울 코디네이터가 몬다. An agent
+      // coordinator the same: Astera starts it (release step 2).
       const driven = recordExternalCoordinator(started.state, { runId: started.value.id, sessionId: caller.sessionId })
       if (!driven.ok || driven.value === null) return commit(started)
       return commit(driven)

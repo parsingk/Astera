@@ -106,6 +106,16 @@ const JOB_MAKING_FLAGS: readonly UsageFlag[] = [
     about: "without --coordinator-account, that provider's default account coordinates"
   },
   {
+    name: 'coordinator-agent',
+    value: '<agentId>',
+    about: 'a registered Antigravity or OpenCode agent that coordinates instead of an account (its ext_ id, from `agents list`)'
+  },
+  {
+    name: 'worker-account',
+    value: '<accountId>',
+    about: "the Claude or Codex account the agent coordinator's workers run on (from `accounts list`); needs --coordinator-agent"
+  },
+  {
     name: 'convergence',
     about: 'repair failing tasks instead of failing them'
   },
@@ -654,7 +664,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'jobs-create': {
     summary: 'create a Job with no run yet',
     detail:
-      'Returns the Job. Nothing runs until `jobs run`: add its tasks first with `tasks add --job`. Without --cwd the Job belongs to the directory this command was run from. With --coordinator-account a coordinator session starts on that account when the Job runs; without it the workers are placed for you. A Host that announces dispatch places them whether Astera is open or closed, and otherwise Astera does. From inside an agent session, a bypass agent profile is refused with 5 unless the setting "Run agents without permission checks" is on.',
+      'Returns the Job. Nothing runs until `jobs run`: add its tasks first with `tasks add --job`. Without --cwd the Job belongs to the directory this command was run from. With --coordinator-account a coordinator session starts on that account when the Job runs, and with --coordinator-agent one of that registered agent does; without either the workers are placed for you. A Host that announces dispatch places them whether Astera is open or closed, and otherwise Astera does. From inside an agent session, a bypass agent profile is refused with 5 unless the setting "Run agents without permission checks" is on.',
     flags: [
       { name: 'objective', value: '<text>', required: true, about: 'what this Job is for' },
       { name: 'cwd', value: '<path>', about: 'the repository root this Job belongs to (default: here)' },

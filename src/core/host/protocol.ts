@@ -183,6 +183,11 @@ export const HOST_FEATURE_TASK_REVIEWER = 'task-reviewer'
  *  (`--checkpoint` too, S5 Task 10), and the sessions and chats commands of an `acp_` id. Announced by every Host, like `task-reviewer`: its own process factory starts them. A
  *  client checks for it first: an older Host ignores `--agent` and answers `--account is required`. */
 export const HOST_FEATURE_ACP_SESSIONS = 'acp-sessions'
+/** An agent coordinator (release step 2): this Host's `run-create`, `jobs create` and the Job-making commands beside them
+ *  take `coordinatorAgent` (a registered Antigravity or OpenCode agent coordinates the Job instead of an account) and
+ *  `workerAccount` (the one Claude or Codex account its work starts on). Announced by every Host, like `acp-sessions`. A
+ *  client checks for it first: an older Host ignores both and makes a Job with no coordinator. */
+export const HOST_FEATURE_AGENT_COORDINATOR = 'agent-coordinator'
 /** Host-owned recovery (remote runtime design §2.6, DC-3): this Host decides and carries out the recovery of lost
  *  workers itself, while it drives, writes the Job Journal and no attached app keeps HOST_YIELD_RECOVERY. An app in
  *  front of a Host that announces it runs no reconciler of its own. Announced with `spawn`: recovery starts workers. */
