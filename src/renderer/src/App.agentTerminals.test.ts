@@ -108,8 +108,7 @@ describe('New Session › Terminal › an agent', () => {
 
   it('never ends an agent through terminal.close: a tab’s close stops it through sessions-stop, as a Claude tab’s close ends its session', () => {
     const close = app.slice(app.indexOf('if (isAgentTerminalId(ref.id)) {'), app.indexOf('closeSession(ref.id)\n  }'))
-    expect(close).toContain('if (agent?.alive) void endAgentTab(agent, true)')
-    expect(close).toContain('else dropAgentTab(ref.id, tabId)')
+    expect(close).toContain('void closeAgentTerminal(localAcpCall(agent.route), agent)')
     const end = app.slice(app.indexOf('const endAgentTab = async'), app.indexOf('/** A file tab closes through its existing path'))
     expect(end).toContain('await endAgentTerminal(localAcpCall(agent.route), agent, (m) => tm(m) ?? \'\')')
     for (const text of [close, end]) {
@@ -119,10 +118,10 @@ describe('New Session › Terminal › an agent', () => {
     expect(pane).not.toContain('terminal.close')
   })
 
-  // Final review, Important 1: the tab went before the stop was answered, so a refused stop (main not knowing the folder
-  // the tab's calls go through, a failed call) left the agent running with no tab, and nothing in the app to end it.
-  // The tab now goes only once the Host says the session ended; a refusal stays in its head row, with End beside it.
-  it('a close whose stop is refused keeps the tab, says why in its head row, and End there tries again', async () => {
+  // Final review, Important 1: End session's refused stop (main not knowing the folder the tab's calls go through, a failed
+  // call) keeps the tab, with the refusal in its head row and End beside it. A tab's close no longer waits for the stop
+  // (round 3, G5: as a Claude/Codex terminal tab's close), so this is End's alone.
+  it('an End whose stop is refused keeps the tab, says why in its head row, and End there tries again', async () => {
     const live = agentTerminalTabOf(ROW, AGT, 'D:/project')
     let tabs = openAgentTab([], live)
     let tree = placeTab(null, sessionTab(AGT)).root
@@ -162,15 +161,17 @@ describe('New Session › Terminal › an agent', () => {
     expect(ended).toContain('>agentTerminal.resume</button>')
   })
 
-  it('is wired: one end for the close, the tab menu and the head row, kept apart per session, the tab dropped only once it ended', () => {
+  it('is wired: one end for the tab menu and the head row, kept apart per session, the tab kept', () => {
     const end = app.slice(app.indexOf('const endAgentTab = async'), app.indexOf('/** A file tab closes through its existing path'))
+    expect(end).toContain('const endAgentTab = async (agent: AgentTerminalTab): Promise<void> => {')
     expect(end).toContain('if (agentEnding.current.has(id)) return')
     expect(end).toContain('setAgentEndErrors((prev) => ({ ...prev, [id]: said }))')
-    expect(end).toContain('} else if (close) dropAgentTab(id)')
-    expect(app).toContain('onSelect: () => void endAgentTab(agentTerm, false)')
+    // Round 3, G5: the close is no longer one of its callers, so it never drops the tab
+    expect(end).not.toContain('dropAgentTab')
+    expect(app).toContain('onSelect: () => void endAgentTab(agentTerm)')
     expect(app).toContain('useEffect(() => setAgentEndErrors((prev) => agentEndErrorsOf(prev, agentTabs)), [agentTabs])')
     expect(app).toContain('agentEndErrors={agentEndErrors}')
-    expect(app).toContain('onAgentEnd={(a) => void endAgentTab(a, false)}')
+    expect(app).toContain('onAgentEnd={(a) => void endAgentTab(a)}')
     expect(grid).toContain('endError={agentEndErrors[a.sessionId] ?? null}')
     expect(grid).toContain('onEnd={onAgentEnd ? () => onAgentEnd(a) : undefined}')
     // F5: New Session lists none to open again, so it is told none of the open tabs
@@ -180,15 +181,28 @@ describe('New Session › Terminal › an agent', () => {
   // F5 (the person's answer "둘 다 빼기"): with New Session's two lists gone, no agent terminal session is lost, as no Claude
   // session is. A running one always has a tab: main takes the pty of every session the Host starts or keeps (a start, a
   // resume, a reconnect's sweep) and a session with no tab gets one; a restart's sync does the same. A tab's close ends the
-  // session first, as a Claude/Codex terminal tab's close kills its session, and the tab goes only once it ended. An ended
-  // session is continued from its conversation's history row (세션 이어하기).
-  it('leaves no running agent terminal session without a tab, and a tab’s close ends its session before the tab goes', () => {
+  // session in the background, as a Claude/Codex terminal tab's close kills its session (round 3, G5): one whose end failed
+  // comes back as a background tab at the next start. An ended session is continued from its conversation's history row
+  // (세션 이어하기).
+  it('leaves no running agent terminal session without a tab, and one whose close did not end it comes back in the background', () => {
     expect(app).toMatch(/window\.api\.on\('agentTerminal:created', \(info\) => \{[\s\S]*?\} else void openHeldAgentTerminalRef\.current\(info\.id, true\)/)
     expect(app).toContain('} else await openHeldAgentTerminal(h.id, true, h)')
+  })
+
+  // Round 3, G5 (as G1 for a chat tab, App.acpSessions.test.ts): an agent terminal tab's close is a Claude terminal tab's
+  // close at c102087c (closeSession): the tab goes at once and the session ends in the background. A refusal, or a Host
+  // that cannot be reached, is logged and costs the tab nothing, and nothing new is said on screen. One ending already
+  // (its End session pressed) is not stopped again; an ended one's tab is only dropped.
+  it('drops the tab at once and ends the session in the background, logging what failed', () => {
     const close = app.slice(app.indexOf('if (isAgentTerminalId(ref.id)) {'), app.indexOf('closeSession(ref.id)', app.indexOf('if (isAgentTerminalId(ref.id)) {')))
-    expect(close).toContain('if (agent?.alive) void endAgentTab(agent, true)')
-    expect(close).toContain('else dropAgentTab(ref.id, tabId)')
-    expect(app).toContain('} else if (close) dropAgentTab(id)')
+    const drop = close.indexOf('dropAgentTab(ref.id, tabId)')
+    const stop = close.indexOf('if (agent?.alive && !agentEnding.current.has(ref.id))')
+    expect(drop).toBeGreaterThan(0)
+    expect(stop).toBeGreaterThan(drop)
+    expect(close).toContain("void closeAgentTerminal(localAcpCall(agent.route), agent).then((failed) => failed !== null && console.warn('agent terminal close: the session was not ended', failed))")
+    expect(close).not.toContain('endAgentTab')
+    expect(close).not.toContain('toast')
+    expect(close).not.toContain('setAgentEndErrors')
   })
 
   it('records each open agent tab with the layout and brings back the ones the Host still lists', () => {

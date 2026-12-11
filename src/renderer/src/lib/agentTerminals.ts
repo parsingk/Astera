@@ -9,7 +9,7 @@ import { presetOf, type ExternalReviewer } from '../../../core/settings/external
 import { sessionTab } from '../../../core/panes/tabId'
 import type { Message } from '../../../core/i18n'
 import type { AgentTerminalInfo, AgentTerminalState } from '../../../core/types'
-import { acpRefusalMessage, type AcpCall } from './acpSessions'
+import { acpRefusalMessage, closeAcpSession, type AcpCall } from './acpSessions'
 import { callErrorText } from './remoteSessions'
 import { agentTerminalCodeMessage } from './spawnErrors'
 import type { AgentHistoryStore } from '../../../core/agentHistory/types'
@@ -289,6 +289,12 @@ export async function endAgentTerminal(call: AcpCall, tab: AgentTerminalTab, wor
     return callErrorText(err)
   }
 }
+
+/** A tab's close, after its tab went (round 3, G5): the session ends through the Host's stop in the background, as a
+ *  Claude/Codex terminal tab's close kills its session at c102087c (closeSession) and as a chat tab's close ends its own
+ *  (closeAcpSession, the same stop read the same way). Null once it stopped or had already ended; else what refused it, or
+ *  the call that failed, for the log. Never throws. */
+export const closeAgentTerminal = (call: AcpCall, tab: AgentTerminalTab): Promise<string | null> => closeAcpSession(call, tab.sessionId)
 
 /** What an end was refused for, kept only for a tab that is open and whose session runs: one that ended, or whose tab
  *  went, has nothing left to end. The same object when nothing goes, so nothing draws again. */

@@ -14,6 +14,7 @@ import {
   agentTerminalRowsOf,
   agentTerminalTabOf,
   agentTerminalTabOfHeld,
+  closeAgentTerminal,
   createAgentTerminalArgs,
   endAgentTerminal,
   openAgentTab,
@@ -239,10 +240,10 @@ describe('the Host’s commands of an agent terminal', () => {
     expect(await stopAgentTerminal(localAcpCall('D:/work'), tabOf())).toEqual({ key: 'agentTerminal.busy' })
   })
 
-  // Final review, Important 1: a tab's close and its End session end the session through endAgentTerminal. Its tab may go
-  // only once that says nothing: the session stopped, or had already ended. Anything else is what its head row says,
-  // and the agent still runs: a refusal in the app's words (main refusing the folder the tab's calls go through
-  // included), or a call that failed before any Host answered, in its own.
+  // Final review, Important 1: End session ends the session through endAgentTerminal (a tab's close since round 3, G5,
+  // through closeAgentTerminal). Its tab stays unless that says nothing: the session stopped, or had already ended.
+  // Anything else is what its head row says, and the agent still runs: a refusal in the app's words (main refusing the
+  // folder the tab's calls go through included), or a call that failed before any Host answered, in its own.
   it('ends a session, saying nothing once it stopped or had ended, and what refused it otherwise', async () => {
     const words = (m: Message): string => translate('en', m.key, m.params)
     stubHost(() => ({ status: 200, body: { stopped: true, via: 'killed' } }))
@@ -256,6 +257,21 @@ describe('the Host’s commands of an agent terminal', () => {
     expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBe(translate('en', 'acp.session.folderUnknown'))
     throwing(new Error("Error invoking remote method 'orch.command': Error: the pipe broke"))
     expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBe('the pipe broke')
+  })
+
+  // Round 3, G5: a tab's close ends the session in the background once its tab went, as a Claude/Codex terminal tab's close
+  // kills its session at c102087c and as a chat tab's close (closeAcpSession, G1): nothing to log once it stopped or had
+  // ended, else what refused it or the call that failed, for the log alone. It never throws.
+  it('a tab’s close stops the session through sessions-stop and says only for the log what refused it', async () => {
+    const command = stubHost(() => ({ status: 200, body: { stopped: true, via: 'killed' } }))
+    expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf())).toBeNull()
+    expect(command.mock.calls).toEqual([['D:/work', 'sessions-stop', { id: AGT }]])
+    stubHost(() => ({ status: 409, body: { error: `session ${AGT} has ended` } }))
+    expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf())).toBeNull()
+    stubHost(() => ({ status: 409, body: { error: 'session is being resumed', code: 'BUSY' } }))
+    expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf())).toBe(`${AGT}: 409 BUSY session is being resumed`)
+    vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => Promise.reject(new Error('the pipe broke'))) } } })
+    expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf())).toContain('the pipe broke')
   })
 
   it('keeps what an end was refused for only while its tab is open and its session runs', () => {
