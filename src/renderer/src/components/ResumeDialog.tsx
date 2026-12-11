@@ -311,11 +311,13 @@ export function ResumeDialog({
   // An agent conversation's 대화 (round 3, R10): as New Session offers its 대화 kind for an agent, while the Host holds agent
   // sessions and the agent has a registration (the account row's list, the one New Session's 대화 lists for it). Without
   // one it is disabled as a Claude entry's is when chat cannot start, and a 대화 seeded from the default falls back to 터미널
-  // once the registrations are read (`options` stays null for an agent: the Claude rule above never acts on it).
+  // once the registrations are read and the Host has answered (`options` stays null for an agent: the Claude rule above
+  // never acts on it). While the Host is still checking (chatChecking), as the Claude rule waits on it (round 3 fix round,
+  // H4), nothing falls back: a 대화 the Host offers a moment later is kept.
   const agentChatAllowed = agentSessions && onOpenAgentSession !== undefined && agentRegs !== null && agentRegs.length > 0
   useEffect(() => {
-    if (entry.agent && kind === 'chat' && !agentChatAllowed && agentRegs !== null) setKind('terminal')
-  }, [entry.agent, kind, agentChatAllowed, agentRegs])
+    if (entry.agent && kind === 'chat' && !agentChatAllowed && !chatChecking && agentRegs !== null) setKind('terminal')
+  }, [entry.agent, kind, agentChatAllowed, chatChecking, agentRegs])
 
   const agentName = assistantLabel(entry, undefined)
   const agentState = continueDialogState(
@@ -328,8 +330,10 @@ export function ResumeDialog({
     setAgentId(id)
     setRefusal(null)
   }
-  // Another kind likewise (round 3, R10): what 대화 was refused for is not 터미널's. A Claude entry's has none to drop
+  // Another kind likewise (round 3, R10): what 대화 was refused for is not 터미널's. A Claude entry's has none to drop. The
+  // kind already picked, pressed again, is no other kind: a refusal that holds the confirm stays (round 3 fix round, H3)
   const pickKind = (k: SessionKind): void => {
+    if (k === kind) return
     setKind(k)
     setRefusal(null)
   }
@@ -426,7 +430,9 @@ export function ResumeDialog({
               {t('session.kind.chat')}
             </button>
           </div>
-          {!entry.agent && !chatEnabled && !chatChecking && (
+          {/* A Host that runs no 대화 for this entry: no chat for a Claude entry, no agent sessions for an agent's (round 3 fix
+              round, H5: the same window in the same state). An agent with no registration says nothing here */}
+          {(entry.agent ? !agentSessions : !chatEnabled) && !chatChecking && (
             <span className="kind-note">{t('session.new.kindHostOld')}</span>
           )}
         </div>

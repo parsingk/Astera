@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
@@ -10,6 +10,14 @@ import { AgentBadge } from './ProviderBadge'
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key), tm: (m: unknown) => String(m) })
 }))
+
+// The Host poll's answer, as the window reads it (useChatAvailability): by default its first frame's, not answered yet. A
+// test sets what the Host said.
+const availability = vi.hoisted(() => ({ current: { hostOk: false, reason: null as 'host' | null, enabled: false, checking: true } }))
+vi.mock('../hooks/useChatAvailability', () => ({ useChatAvailability: () => availability.current }))
+afterEach(() => {
+  availability.current = { hostOk: false, reason: null, enabled: false, checking: true }
+})
 
 const source = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -28,7 +36,7 @@ const agentEntry: HistoryEntry = { ...claudeEntry, id: 'agent:antigravity:c1', a
 const accounts: Account[] = [{ id: 'a1', label: 'Work', configDir: 'C:/c', color: '#fff', createdAt: '2026-01-01T00:00:00Z' }]
 
 /** The dialog's first frame (effects do not run in a render to a string): the login check and the agent reads not back yet. */
-const render = (entry: HistoryEntry, kind: 'terminal' | 'chat' = 'terminal'): string =>
+const render = (entry: HistoryEntry, kind: 'terminal' | 'chat' = 'terminal', agentSessions = true): string =>
   renderToStaticMarkup(
     React.createElement(ResumeDialog, {
       entry,
@@ -40,7 +48,7 @@ const render = (entry: HistoryEntry, kind: 'terminal' | 'chat' = 'terminal'): st
       onConfirm: () => {},
       onCancel: () => {},
       onOpenAgentTerminal: () => {},
-      agentSessions: true,
+      agentSessions,
       onOpenAgentSession: () => {}
     })
   )
@@ -89,6 +97,28 @@ describe('ResumeDialog for an Antigravity or OpenCode entry', () => {
         '<button type="button" class="segmented">session.kind.terminal</button><button type="button" class="segmented active" disabled="">session.kind.chat</button></div></div>' +
         ROWS + agentAccount + TAIL.replace('session.new.schedLabel<', 'session.new.schedLabelChat<')
     )
+  })
+
+  // Round 3 fix round, H5 (the controller's ruling on review Minor 3): a Host that holds no agent sessions is the state a
+  // Claude entry's window says with session.new.kindHostOld (c102087c), so the agent's says it too; a Host that holds them
+  // says nothing, whatever Claude's chat can do
+  it('says a Host that holds no agent sessions as a Claude entry’s window says a Host that runs no chat', () => {
+    const NOTE = '<span class="kind-note">session.new.kindHostOld</span>'
+    availability.current = { hostOk: false, reason: 'host', enabled: false, checking: false }
+    const claude = render(claudeEntry)
+    expect(claude).toContain(NOTE)
+    for (const kind of ['terminal', 'chat'] as const) {
+      expect(render(agentEntry, kind, false), kind).toBe(render(claudeEntry, kind).replace(ACCOUNT + ROLL, '<div class="field"><label>session.field.account</label></div>'))
+    }
+    expect(render(agentEntry, 'terminal', true)).not.toContain(NOTE)
+    // Claude's chat runs, the agent sessions do not: each says its own
+    availability.current = { hostOk: true, reason: null, enabled: true, checking: false }
+    expect(render(claudeEntry)).not.toContain(NOTE)
+    expect(render(agentEntry, 'terminal', false)).toContain(NOTE)
+    expect(render(agentEntry, 'terminal', true)).not.toContain(NOTE)
+    // Nothing is said while the Host has not answered
+    availability.current = { hostOk: false, reason: null, enabled: false, checking: true }
+    expect(render(agentEntry, 'terminal', false)).not.toContain(NOTE)
   })
 
   it('shows no explanatory text for what it hides, and never the word CLI', () => {
@@ -156,8 +186,10 @@ describe('ResumeDialog wiring for an agent entry', () => {
   })
 
   // Round 3, R10: and when the other kind is picked, since what 대화 was refused for is not 터미널's
-  it('drops a refusal when the other kind is picked', () => {
-    expect(dialog).toContain('const pickKind = (k: SessionKind): void => {\n    setKind(k)\n    setRefusal(null)\n  }')
+  // Round 3 fix round, H3 (review Minor 1): only when the kind changes; the active segment pressed again keeps a refusal
+  // that holds the confirm (F7)
+  it('drops a refusal when the other kind is picked, and only then', () => {
+    expect(dialog).toContain('const pickKind = (k: SessionKind): void => {\n    if (k === kind) return\n    setKind(k)\n    setRefusal(null)\n  }')
     expect(dialog).toContain("pickKind('terminal')")
     expect(dialog).toContain("pickKind('chat')")
     expect(dialog).not.toContain("setKind('chat')")
@@ -198,8 +230,11 @@ describe('ResumeDialog wiring for an agent entry', () => {
   it('offers 대화 for an agent while it can start, else disables it and falls back to 터미널', () => {
     expect(dialog).toContain('const agentChatAllowed = agentSessions && onOpenAgentSession !== undefined && agentRegs !== null && agentRegs.length > 0')
     expect(dialog).toContain('disabled={starting || !(entry.agent ? agentChatAllowed : chatAllowed)}')
-    expect(dialog).toContain("if (entry.agent && kind === 'chat' && !agentChatAllowed && agentRegs !== null) setKind('terminal')")
-    expect(dialog).toContain('{!entry.agent && !chatEnabled && !chatChecking && (')
+    // Round 3 fix round, H4 (review Minor 2): not while the Host has not answered, as Claude's rule waits (:300)
+    expect(dialog).toContain("if (entry.agent && kind === 'chat' && !agentChatAllowed && !chatChecking && agentRegs !== null) setKind('terminal')")
+    expect(dialog).toContain("if (kind === 'chat' && !chatAllowed && !chatChecking && options !== null) setKind('terminal')")
+    // H5: the note for a Host without them, as Claude's for a Host without chat
+    expect(dialog).toContain('{(entry.agent ? !agentSessions : !chatEnabled) && !chatChecking && (')
   })
 
   it('opens an agent’s chat tab through HistoryBrowser as New Session opens one', () => {
