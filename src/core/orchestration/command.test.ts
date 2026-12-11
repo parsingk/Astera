@@ -12084,6 +12084,25 @@ describe('run-create --coordinator-agent and --worker-account', () => {
     expect(publicFor('jobs-get', r.body)).toMatchObject({ coordinatorAgentId: 'ext_agy', workerAccountId: 'acc_c' })
   })
 
+  // Fix round 1: jobs create reaches the same checks as run-create (it is run-create with --auto), so it refuses alike
+  it('jobs create with an agent coordinator refuses as run-create does, and makes no Job', async () => {
+    const { deps, as } = setup()
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', coordinatorAccount: 'acc_c' }, 'jobs-create'))).toEqual([
+      400,
+      '--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider'
+    ])
+    expect(said(await as(person, { ...base, workerAccount: 'acc_c' }, 'jobs-create'))).toEqual([400, '--worker-account goes with --coordinator-agent'])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_acp' }, 'jobs-create'))).toEqual([
+      409,
+      'ext_acp cannot coordinate: external agents are kept out of coordinator Jobs; no Astera tools handed to an ACP agent (mcpServers: [])'
+    ])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_nope' }, 'jobs-create'))).toEqual([
+      400,
+      'acc_nope is not a Claude or Codex account'
+    ])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
   it('refuses --worker-account without --coordinator-agent (1)', async () => {
     const { deps, as } = setup()
     expect(said(await as(person, { ...base, workerAccount: 'acc_c' }))).toEqual([400, '--worker-account goes with --coordinator-agent'])
