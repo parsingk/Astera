@@ -2086,6 +2086,30 @@ function drivesRun(s: OrchState, caller: { sessionId: string }, runId: string): 
   return run !== undefined && run.coordinatorSessionId === caller.sessionId && outcomeOf(s, run.id) === 'running'
 }
 
+/** Release step 2: the session that drives a Run whose Job has an Antigravity or OpenCode coordinator (`appCoordinatorOf`
+ *  says agent) starts Claude or Codex work only on the Job's worker account; a registered agent's work goes through
+ *  `tasks delegate --agent ext_…`, which names no account. `ownAccountIds` are accounts the person already set on a Task
+ *  (worker-start). A person (no session) and any session that does not drive the Run are not asked. Null when it passes. */
+function agentCoordinatorAccountRefusal(
+  s: OrchState,
+  caller: { sessionId: string },
+  runId: string,
+  accountIds: readonly string[],
+  ownAccountIds: readonly string[] = []
+): Reply | null {
+  if (!drivesRun(s, caller, runId)) return null
+  const run = s.runs.find((r) => r.id === runId)
+  const job = run && s.jobs.find((j) => j.id === run.jobId)
+  if (appCoordinatorOf(job)?.kind !== 'agent') return null
+  const worker = job?.workerAccountId || undefined
+  if (accountIds.every((id) => id === worker || ownAccountIds.includes(id))) return null
+  return conflict(
+    worker !== undefined
+      ? `this Run's coordinator may start Claude or Codex work only on its worker account ${worker}; hand other work to a registered agent with tasks delegate`
+      : `this Run's coordinator has no worker account: hand the Task to a registered agent with tasks delegate`
+  )
+}
+
 /** The agent profile store, or the reply that refuses: a caller with no reader, or a store that cannot be read, which
  *  names the file. */
 async function profileStore(deps: OrchServerDeps): Promise<{ ok: true; store: AgentProfileStore } | { ok: false; reply: Reply }> {
@@ -2171,7 +2195,8 @@ async function newTaskTarget(
   }
 ): Promise<{ ok: true; accountIds?: string[]; externalAgentId?: string; agentProfileId?: string } | { ok: false; reply: Reply }> {
   const no = (reply: Reply) => ({ ok: false as const, reply })
-  const { runId, account: accountArg, agentProfile: profileArg, callerBoxed } = a
+  const { runId, agentProfile: profileArg, callerBoxed } = a
+  let accountArg = a.account
   // Phase 5 A1: an external agent (an ACP agent registered in Settings, Agents) works the Task instead of accounts.
   // Its id is checked here by shape; whether it is still registered is the run's to find out when it starts.
   const externalAgentArg = a.externalAgent
@@ -2201,6 +2226,21 @@ async function newTaskTarget(
     if (coordinated)
       return no(conflict('a coordinator places this Job’s tasks, and only Astera itself starts an external agent: put the Task in a Job without a coordinator'))
   }
+  // An Antigravity or OpenCode coordinator starts Claude/Codex work only on its worker account (release step 2): with no
+  // account, agent or profile it is that account; a profile brings accounts of its own, so it is refused
+  if (externalAgentArg === null && profileArg !== null) {
+    const refused = agentCoordinatorAccountRefusal(s, caller, runId, [''])
+    if (refused) return no(refused)
+  }
+  if (externalAgentArg === null && accountArg === null && profileArg === null) {
+    const run = s.runs.find((r) => r.id === runId)
+    const worker = run && drivesRun(s, caller, runId) && appCoordinatorOf(s.jobs.find((j) => j.id === run.jobId))?.kind === 'agent' ? s.jobs.find((j) => j.id === run.jobId)?.workerAccountId : undefined
+    if (worker) accountArg = worker
+    else {
+      const refused = agentCoordinatorAccountRefusal(s, caller, runId, [''])
+      if (refused) return no(refused)
+    }
+  }
   // Nor does a sandboxed Job's work go to one (final review C2)
   if (externalAgentArg !== null && ownerJob?.sandboxed === true)
     return no(conflict('this Job runs its work in a sandbox, and an external agent cannot be sandboxed: give the Task an account'))
@@ -2226,6 +2266,8 @@ async function newTaskTarget(
     const parsedAccounts = parseAccountList(accountArg, known, a.flags.account)
     if (!parsedAccounts.ok) return no(parsedAccounts.missing ? notFound(parsedAccounts.reason) : bad(parsedAccounts.reason))
     accountIds = parsedAccounts.ids
+    const refusedAccounts = agentCoordinatorAccountRefusal(s, caller, runId, accountIds)
+    if (refusedAccounts) return no(refusedAccounts)
   } else {
     accountIds = liveAccounts(profile!, known)
     if (accountIds.length === 0)
@@ -5043,6 +5085,11 @@ export async function handleCommand(
 
       const run = s.runs.find((r) => r.id === task.runId)
       const runJob = run && jobOf(s, run)
+      // An Antigravity or OpenCode coordinator starts work only on its worker account, or on one the person set on the Task
+      if (task.runId !== undefined) {
+        const refusedAccount = agentCoordinatorAccountRefusal(s, caller, task.runId, [account], task.accountIds ?? [])
+        if (refusedAccount) return refusedAccount
+      }
       // **400, not 404.** The id this command was given is the Task's, and the Task is there; what is
       // missing is the Run it points at (a definition Task has none). `send` answers the same fact 400
       // (applyWorkerDone's refusal carries no `missing`), and one fact must not exit 4 from one
