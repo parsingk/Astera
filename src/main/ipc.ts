@@ -279,7 +279,7 @@ import { createHostLspView, createInterpreterLookup, venvInterpreterFor } from '
 import { interpreterPathProblem, languageServerPathProblem, type LanguageServerSettings } from '../core/settings/languageServers'
 import type { LspOpenFile } from '../core/lsp/model'
 import { filterFilePaths } from '../core/files/fileMatch'
-import { pathInUseVerdict, acpSessionsForInUse } from './pathInUse'
+import { pathInUseVerdict, acpSessionsForInUse, reapBeforeRemove } from './pathInUse'
 import { sortEntries, isPathWithin, isSamePath, renamePlan, resolveProjectRootFrom } from '../core/files/tree'
 import { OUTSIDE_ROOT, writeWithinRoot } from '../core/files/atomicWrite'
 import { warmWindowsExecutable, windowsSpawn } from '../core/sessions/windowsExecutable'
@@ -3536,6 +3536,11 @@ export function registerIpc(
       },
       dispatches: () => orch?.deps.getState().dispatches ?? [],
       isPathInUse: (p) => isPathInUse(p),
+      // An agent session is held by the Host alone; ask it before the folder goes (hostAcpSessions is declared further down)
+      beforeRemove: reapBeforeRemove(
+        () => hostAcpSessions('sessions-list', { acp: true }),
+        () => ({ sessions: allSessions(), runs: core.run.listActive(), agentTerminals: core.terminal.agentList() })
+      ),
       log: orchLog
     }
     const reapWorktree = (p: string): Promise<boolean> => reapWorktreeIn(p, reapCtx)

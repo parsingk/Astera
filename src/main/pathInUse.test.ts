@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { pathInUseVerdict, acpSessionsForInUse, type PathUsers } from './pathInUse'
+import { pathInUseVerdict, acpSessionsForInUse, reapBeforeRemove, type PathUsers } from './pathInUse'
 
 const none: PathUsers = { sessions: [], runs: [], agentTerminals: [], acpSessions: [] }
 const P = process.platform === 'win32' ? 'D:\\w\\a' : '/w/a'
@@ -42,5 +42,24 @@ describe('acpSessionsForInUse', () => {
     expect(await acpSessionsForInUse(async () => ({ status: 504, body: { code: 'TIMEOUT' } }))).toBe('unknown')
     expect(await acpSessionsForInUse(async () => ({ status: 502, body: { code: 'HOST_LOST' } }))).toBe('unknown')
     expect(await acpSessionsForInUse(async () => { throw new Error('x') })).toBe('unknown')
+  })
+})
+
+describe('a row without a title', () => {
+  it('is tagged with its id, or agent', async () => {
+    const r = await acpSessionsForInUse(async () => ({ status: 200, body: [{ id: 'acp_9', cwd: 'D:/p', alive: true }, { cwd: 'D:/q', alive: true }] }))
+    expect(r).toEqual([{ cwd: 'D:/p', title: 'acp_9', alive: true }, { cwd: 'D:/q', title: 'agent', alive: true }])
+  })
+})
+
+describe('reapBeforeRemove', () => {
+  const main = () => ({ sessions: [], runs: [], agentTerminals: [] })
+  it('keeps a folder under a live ACP session', async () => {
+    const f = reapBeforeRemove(async () => ({ status: 200, body: [{ id: 'acp_1', title: 'g', cwd: IN, alive: true }] }), main)
+    expect(await f(P)).toBe('SESSION:g')
+  })
+  it('keeps the folder when the Host did not answer, frees it when none runs', async () => {
+    expect(await reapBeforeRemove(async () => ({ status: 504, body: {} }), main)(P)).toBe('UNKNOWN')
+    expect(await reapBeforeRemove(async () => ({ status: 409, body: { code: 'HOST_NOT_RUNNING' } }), main)(P)).toBeNull()
   })
 })

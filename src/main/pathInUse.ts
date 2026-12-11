@@ -37,10 +37,19 @@ export async function acpSessionsForInUse(
     const rows: Array<{ cwd: string; title: string; alive: boolean }> = []
     for (const x of r.body as Array<Record<string, unknown>>) {
       if (!x || typeof x.cwd !== 'string') continue
-      rows.push({ cwd: x.cwd, title: typeof x.title === 'string' ? x.title : String(x.id ?? ''), alive: x.alive === true })
+      rows.push({ cwd: x.cwd, title: typeof x.title === 'string' && x.title !== '' ? x.title : typeof x.id === 'string' && x.id !== '' ? x.id : 'agent', alive: x.alive === true })
     }
     return rows
   } catch {
     return 'unknown'
   }
+}
+
+/** The main-side reap's `beforeRemove`: asks the Host for its agent sessions (the reap kills only what main holds) and
+ *  answers the verdict, null when the folder is free. A Host that did not answer keeps the folder (UNKNOWN). */
+export function reapBeforeRemove(
+  list: () => Promise<{ status: number; body: unknown }>,
+  mainUsers: () => Omit<PathUsers, 'acpSessions'>
+): (p: string) => Promise<string | null> {
+  return async (p) => pathInUseVerdict(p, { ...mainUsers(), acpSessions: await acpSessionsForInUse(list) })
 }
