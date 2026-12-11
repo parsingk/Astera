@@ -24,6 +24,7 @@ import type { ChatRequest, ChatAnswer } from '../chat/types'
 import { botErrorReason } from './transport'
 import { t, type Lang } from '../i18n'
 import { untilEnter } from '../sessions/sessionDriver'
+import type { AgentInputResult } from '../sessions/agentInput'
 
 // Gap between individual choice keys. Same value and same reasoning as the text -> Enter gap (ENTER_DELAY_MS,
 // core/sessions/sessionDriver.ts). Written glued together in one go, the TUI receives them as a clump and they
@@ -111,6 +112,12 @@ export interface SlackInboxDeps {
   deliverChat?(sessionId: string, text: string): Promise<void>
   /** The card's answer (core.chat.answer). */
   answerChat?(sessionId: string, requestId: string, answer: ChatAnswer): Promise<void>
+  /** Whether this id is an Antigravity or OpenCode session, an agent terminal (`agt_`) or an agent chat (`acp_`)
+   *  (SlackNotifier.isAgent, release step 5). Its reply then goes to `deliverAgent` and nowhere else: never `write`, a
+   *  choice key or a card's answer, since an Enter or a "1" at an agent's prompt would approve it (spec §2). */
+  isAgent?(sessionId: string): boolean
+  /** Types the reply into the agent session only while the agent is free (the Host's agentInput, by `slack`). */
+  deliverAgent?(sessionId: string, text: string): Promise<AgentInputResult>
   log(message: string): void
 }
 
@@ -323,6 +330,12 @@ export class SlackInbox {
       await this.deps.postNote(decision.threadTs, t(this.deps.lang(), 'slack.inbox.sessionEnded'))
       return
     }
+    // Ahead of every other route: an agent session's reply is typed only through its own input path, whatever a chat
+    // card or a choice screen would make of it.
+    if (this.deps.isAgent?.(sessionId)) {
+      await this.handleAgentReply(sessionId, decision.text, decision.threadTs)
+      return
+    }
     if (this.deps.isChat?.(sessionId)) {
       await this.handleChatReply(sessionId, decision.text, decision.threadTs)
       return
@@ -471,6 +484,41 @@ export class SlackInbox {
       this.deps.log(`slack chat send refused session=${sessionId}: ${reason}`)
       await this.deps.postNote(threadTs, t(lang, 'slack.chat.sendRefused', { reason }))
     }
+  }
+
+  /** A reply for an Antigravity or OpenCode session (release step 5). Typed only through `deliverAgent`, which types it
+   *  only while the agent is free and with no prompt open; nothing is posted when it was, and each refusal is said in the
+   *  thread: not typed (the agent is working or asking), typed but not sent (its Enter was withheld, so the text sits in
+   *  the agent's input), or ended. With no route nothing is typed some other way. The text is never logged. */
+  private async handleAgentReply(sessionId: string, text: string, threadTs: string): Promise<void> {
+    const lang = this.deps.lang()
+    if (!this.deps.deliverAgent) {
+      this.deps.log(`slack agent reply: no input path for agent sessions session=${sessionId}`)
+      await this.deps.postNote(threadTs, t(lang, 'slack.inbox.injectFailed'))
+      return
+    }
+    let r: AgentInputResult
+    try {
+      r = await this.deps.deliverAgent(sessionId, sanitizeChatText(text))
+    } catch (err) {
+      this.deps.log(`slack agent reply failed(${err instanceof Error ? err.name : 'unknown'}) session=${sessionId}`)
+      await this.deps.postNote(threadTs, t(lang, 'slack.inbox.injectFailed'))
+      return
+    }
+    if (r.ok) {
+      this.deps.log(`slack inbound -> agent session=${sessionId} chars=${text.length}`)
+      return
+    }
+    const typed = (r.code === 'BUSY' || r.code === 'ENDED') && r.typed === true
+    this.deps.log(`slack agent reply not sent session=${sessionId}: ${r.code}${r.code === 'BUSY' ? ` (${r.reason})` : ''}${typed ? ', typed with its Enter withheld' : ''}`)
+    const key = typed
+      ? 'slack.agentTypedNotSent'
+      : r.code === 'BUSY'
+        ? 'slack.agentNotTyped'
+        : r.code === 'ENDED' || r.code === 'NOT_FOUND'
+          ? 'slack.inbox.sessionEnded'
+          : 'slack.inbox.injectFailed'
+    await this.deps.postNote(threadTs, t(lang, key))
   }
 
   private async answerOrNote(sessionId: string, requestId: string, answer: ChatAnswer, threadTs: string): Promise<void> {

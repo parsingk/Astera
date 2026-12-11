@@ -2596,6 +2596,10 @@ export const ja: Catalog = {
   'slack.inbox.tooLong': '⚠️ 返信が長すぎるため転送しませんでした ({max} 文字以下のみ)',
   'slack.inbox.sessionEnded': '⚠️ このセッションは終了しているため入力を転送できませんでした',
   'slack.inbox.injectFailed': '⚠️ 入力を転送できませんでした',
+  // Release step 5: an Antigravity or OpenCode session's thread (core/slack/notifier.ts, core/slack/inbox.ts).
+  'slack.agentSessionEnded': '⏹ セッション終了',
+  'slack.agentNotTyped': '入力しませんでした：セッションが作業中か確認待ちです。確認はアプリで行ってください。',
+  'slack.agentTypedNotSent': '入力欄に入れましたが送信していません：その間に確認が出たかセッションが作業中になりました。アプリで確認してください。',
   'slack.approval.hint': '💡 허용 (許可) または 거절 (拒否) で返信',
   'slack.approval.hintAlways': '💡 허용 (許可)、항상 허용 (常に許可)、または 거절 (拒否) で返信',
   'slack.approval.unknownReply': '⚠️ 허용 (許可) または 거절 (拒否) で返信してください',

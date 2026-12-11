@@ -2617,6 +2617,10 @@ export const es: Catalog = {
     '⚠️ La respuesta era demasiado larga y no se entregó (máximo {max} caracteres)',
   'slack.inbox.sessionEnded': '⚠️ Esta sesión finalizó, así que no se pudo entregar la entrada',
   'slack.inbox.injectFailed': '⚠️ No se pudo entregar la entrada',
+  // Release step 5: an Antigravity or OpenCode session's thread (core/slack/notifier.ts, core/slack/inbox.ts).
+  'slack.agentSessionEnded': '⏹ Sesión terminada',
+  'slack.agentNotTyped': 'No se escribió: la sesión está trabajando o esperando una confirmación. Responde a las confirmaciones en la app.',
+  'slack.agentTypedNotSent': 'Escrito pero no enviado: se abrió una confirmación o la sesión se ocupó. Revísalo en la app.',
   'slack.approval.hint': '💡 Responde 허용 (permitir) o 거절 (rechazar)',
   'slack.approval.hintAlways': '💡 Responde 허용 (permitir), 항상 허용 (permitir siempre) o 거절 (rechazar)',
   'slack.approval.unknownReply': '⚠️ Responde 허용 (permitir) o 거절 (rechazar)',

@@ -2368,3 +2368,129 @@ describe('SlackNotifier postToChannel', () => {
     await expect(h.notifier.postToChannel('report')).rejects.toBeInstanceOf(SlackPostError)
   })
 })
+
+// Release step 5: an Antigravity or OpenCode session (an `agt_` terminal, an `acp_` chat) in its own thread. Its events
+// come from the Host's agent managers, not from hooks, and it is on no account, so no line names one.
+describe('SlackNotifier agent sessions (release step 5)', () => {
+  function agentSetup(): {
+    notifier: SlackNotifier
+    posts: { text: string; threadTs?: string }[]
+    remembered: Array<[string, unknown]>
+  } {
+    const posts: { text: string; threadTs?: string }[] = []
+    const remembered: Array<[string, unknown]> = []
+    let seq = 0
+    const notifier = new SlackNotifier({
+      // Asked, this would put an account on every line: an agent session must never ask it
+      getAccount: () => account,
+      readStatusPayload: async () => null,
+      lang: () => 'en',
+      log: () => {},
+      now: () => 1_000_000,
+      remember: (sid, patch) => {
+        remembered.push([sid, patch])
+      }
+    })
+    notifier.setTransport({ supportsThreads: true, post: async (text, threadTs) => (posts.push({ text, threadTs }), `ts-${++seq}`) }, 'C1')
+    return { notifier, posts, remembered }
+  }
+
+  it('posts a root with its title and folder, prefixes each line with the title alone, and notes the thread', async () => {
+    const h = agentSetup()
+    h.notifier.registerAgent({ id: 'agt_1', title: 'OpenCode', cwd: 'D:\\p' })
+    await flush()
+    h.notifier.onAgentNeedsYou('agt_1')
+    await flush()
+    expect(h.posts).toEqual([
+      { text: '🖥 OpenCode\nD:\\p', threadTs: undefined },
+      { text: '[OpenCode] 🙋 Input needed', threadTs: 'ts-1' }
+    ])
+    expect(h.remembered).toEqual([['agt_1', { slackThreadTs: 'ts-1', slackChannel: 'C1' }]])
+    expect(h.notifier.isAgent('agt_1')).toBe(true)
+    expect(h.notifier.resolveSessionByThread('ts-1')).toBe('agt_1')
+  })
+
+  it('a thread its record names in this channel is resumed: no second root', async () => {
+    const h = agentSetup()
+    h.notifier.registerAgent({ id: 'acp_1', title: 'Fix login', cwd: 'D:/p' }, { thread: { ts: 'old.1', channel: 'C1' } })
+    h.notifier.onAgentTurnDone('acp_1', 'line one\nline two')
+    await flush()
+    expect(h.posts).toEqual([{ text: '[Fix login] ✅ Response complete\n> line one\n> line two', threadTs: 'old.1' }])
+    expect(h.notifier.resolveSessionByThread('old.1')).toBe('acp_1')
+    expect(h.remembered).toEqual([])
+  })
+
+  // Review Focus 4: an `agt_` turn end has no summary yet (step 6), so two of them are the same text.
+  it('turn ends are never deduplicated', async () => {
+    const h = agentSetup()
+    h.notifier.registerAgent({ id: 'agt_1', title: 'OpenCode', cwd: 'D:/p' })
+    await flush()
+    h.notifier.onAgentTurnDone('agt_1', null)
+    await flush()
+    h.notifier.onAgentTurnDone('agt_1', null)
+    await flush()
+    expect(h.posts.slice(1)).toEqual([
+      { text: '[OpenCode] ✅ Response complete', threadTs: 'ts-1' },
+      { text: '[OpenCode] ✅ Response complete', threadTs: 'ts-1' }
+    ])
+  })
+
+  it('an end posts once after the exit delay, and its thread then reaches nobody', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = agentSetup()
+      h.notifier.registerAgent({ id: 'agt_1', title: 'OpenCode', cwd: 'D:/p' })
+      await vi.advanceTimersByTimeAsync(0)
+      h.notifier.onAgentEnded('agt_1')
+      h.notifier.onAgentEnded('agt_1')
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(h.posts).toHaveLength(1)
+      expect(h.notifier.isAgent('agt_1')).toBe(true)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(h.posts.slice(1)).toEqual([{ text: '[OpenCode] ⏹ Session ended', threadTs: 'ts-1' }])
+      expect(h.notifier.isAgent('agt_1')).toBe(false)
+      expect(h.notifier.resolveSessionByThread('ts-1')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a session started again inside its exit delay keeps its thread and is not ended', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = agentSetup()
+      h.notifier.registerAgent({ id: 'agt_1', title: 'OpenCode', cwd: 'D:/p' })
+      await vi.advanceTimersByTimeAsync(0)
+      h.notifier.onAgentEnded('agt_1')
+      h.notifier.registerAgent({ id: 'agt_1', title: 'OpenCode', cwd: 'D:/p' })
+      await vi.advanceTimersByTimeAsync(5_000)
+      h.notifier.onAgentNeedsYou('agt_1')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.posts).toEqual([
+        { text: '🖥 OpenCode\nD:/p', threadTs: undefined },
+        { text: '[OpenCode] 🙋 Input needed', threadTs: 'ts-1' }
+      ])
+      expect(h.notifier.resolveSessionByThread('ts-1')).toBe('agt_1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a Claude or Codex session is no agent: agent events for it are ignored', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = agentSetup()
+      h.notifier.register(info())
+      await vi.advanceTimersByTimeAsync(0)
+      h.notifier.onAgentTurnDone('s-1', 'x')
+      h.notifier.onAgentNeedsYou('s-1')
+      h.notifier.onAgentEnded('s-1')
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(h.notifier.isAgent('s-1')).toBe(false)
+      expect(h.posts).toHaveLength(1)
+      expect(h.notifier.has('s-1')).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

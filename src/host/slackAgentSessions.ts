@@ -1,0 +1,169 @@
+// The Antigravity and OpenCode sessions the Host's Slack follows (release step 5, spec §4.5): an agent terminal (`agt_`,
+// host/agentTerminals.ts) and an agent chat (`acp_`, host/acpSessions.ts) whose record says `slack: true`, each in one
+// thread, told from its manager's own signals (r5-facts §4):
+//
+// - an agent terminal: `notify` with a prompt is a needs-you, `notify` with none a turn end (no excerpt: nothing reads
+//   agy's or OpenCode's conversation before step 6), `alive: false` its end;
+// - an agent chat: `waiting` with a permission card is a needs-you, working→idle a turn end quoting its last answer from
+//   its journal (`chatTurns`, read once: a turn reads idle only once its lines are written), `ended` its end.
+//
+// **Only a session that runs is followed.** At the start, the agent terminals listed alive and the agent chats `live()`
+// lists; after it, a session on its first signal (its first state after a start, or a resume's), and the rolling tick's
+// net (`reconcile`) for an agent terminal that has said nothing since. A checkpoint restart's old, closed record keeps
+// `slack` and the very thread the new one carries on, and a closed session sends no status signal, so it never gets a
+// feed (the Task 4 carry).
+//
+// The thread the notifier opens goes into the session's own record (`setSlackThread`, through `noteThread`), so a Host
+// restart resumes it. A reply in it is typed only through agentInput (slackRoutes.ts), never here.
+//
+// Imports only core and this folder: this bundles into the Host.
+import type { AgentTerminalsPort, HostSession } from '../core/orchestration/command'
+import type { AcpSessionRecord } from '../core/acpSessions/registry'
+import type { SlackNotifier } from '../core/slack/notifier'
+import type { NotedThread } from '../core/slack/threadNote'
+import type { AcpSessionManager } from './acpSessions'
+
+export type SlackAgentTerminals = Pick<AgentTerminalsPort, 'subscribe' | 'list' | 'setSlackThread'>
+export type SlackAcpSessions = Pick<AcpSessionManager, 'subscribe' | 'live' | 'chatTurns' | 'setSlackThread'> & {
+  recordOf(id: string): AcpSessionRecord | null
+}
+
+export interface HostSlackAgentSessions {
+  /** Every live agent session with Slack that is not followed yet is followed now: the rolling tick's net. */
+  reconcile(): void
+  /** The notifier's `remember` for a session followed here: its thread (null: none) into its record, by the manager that
+   *  holds it. False for an id this does not follow. */
+  noteThread(id: string, t: NotedThread | null): boolean
+  dispose(): void
+}
+
+export function createHostSlackAgentSessions(d: {
+  notifier: Pick<SlackNotifier, 'registerAgent' | 'onAgentNeedsYou' | 'onAgentTurnDone' | 'onAgentEnded' | 'isAgent'>
+  /** Read once, here: built after the Slack composition, so each is a getter, and one that is not there yet is logged. */
+  agentTerminals: () => SlackAgentTerminals | null
+  acp: () => SlackAcpSessions | null
+  log(m: string): void
+}): HostSlackAgentSessions {
+  const log = (m: string): void => {
+    try {
+      d.log(m)
+    } catch {
+      /* nowhere to say it */
+    }
+  }
+  /** A listener here runs inside a manager's signal: it never throws into it. */
+  const safe = (what: string, fn: () => void): void => {
+    try {
+      fn()
+    } catch (err) {
+      log(`slack agent sessions: ${what} failed: ${String(err)}`)
+    }
+  }
+  const read = <T>(what: string, get: () => T | null): T | null => {
+    try {
+      return get()
+    } catch (err) {
+      log(`slack agent sessions: the ${what} could not be read: ${String(err)}`)
+      return null
+    }
+  }
+  const terminals = read('agent terminals', d.agentTerminals)
+  const acp = read('agent chats', d.acp)
+  let disposed = false
+  /** Which manager holds each session followed here, for its thread's record. */
+  const kinds = new Map<string, 'terminal' | 'chat'>()
+  /** Told ended while the notifier still holds them for the end's delay: a start again inside it is followed anew. */
+  const ending = new Set<string>()
+  /** Each followed agent chat's last status, for its working→idle edge. */
+  const chatStatus = new Map<string, 'idle' | 'working' | 'waiting'>()
+
+  const followed = (id: string): boolean => d.notifier.isAgent(id) && !ending.has(id)
+  const follow = (id: string, kind: 'terminal' | 'chat', title: string, cwd: string, thread: NotedThread | null): void => {
+    kinds.set(id, kind)
+    ending.delete(id)
+    d.notifier.registerAgent({ id, title, cwd }, { thread })
+  }
+  const followTerminal = (r: HostSession): boolean => {
+    if (!r.alive || r.slack !== true) return false
+    follow(r.id, 'terminal', r.title || r.agent?.name || r.id, r.cwd ?? '', r.slackThread ?? null)
+    return true
+  }
+  /** Followed already, or now when its manager lists it running with Slack. */
+  const terminalFollowed = (id: string): boolean => {
+    if (followed(id)) return true
+    const row = terminals?.list().find((r) => r.id === id)
+    return row !== undefined && followTerminal(row)
+  }
+  /** Followed already, or now when its record says Slack. Asked on a status signal, which a closed session never sends. */
+  const chatFollowed = (id: string): boolean => {
+    if (followed(id)) return true
+    const r = acp?.recordOf(id) ?? null
+    if (r === null || r.slack !== true) return false
+    follow(id, 'chat', r.title || r.agent.name || id, r.cwd, r.slackThread ?? null)
+    return true
+  }
+  const ended = (id: string): void => {
+    if (!followed(id)) return
+    ending.add(id)
+    d.notifier.onAgentEnded(id)
+  }
+  /** Its last answer, read once from the journal; a read that fails still posts the turn's end, with no excerpt. */
+  const chatTurnDone = async (a: SlackAcpSessions, id: string): Promise<void> => {
+    let excerpt: string | null = null
+    try {
+      const last = (await a.chatTurns(id, 1)).at(-1)
+      if (last?.role === 'assistant' && last.text.trim() !== '') excerpt = last.text.trim()
+    } catch (err) {
+      log(`slack agent sessions: the last answer of ${id} could not be read: ${String(err)}`)
+    }
+    if (!disposed) safe('a turn end', () => d.notifier.onAgentTurnDone(id, excerpt))
+  }
+
+  const offTerminals =
+    terminals?.subscribe((id, s) => {
+      if (disposed) return
+      safe(`a signal of ${id}`, () => {
+        if (!s.alive) return ended(id)
+        if (!terminalFollowed(id) || !s.notify) return
+        if (s.prompt !== null) d.notifier.onAgentNeedsYou(id)
+        else d.notifier.onAgentTurnDone(id, null)
+      })
+    }) ?? null
+  const offAcp =
+    acp?.subscribe((id, s) => {
+      if (disposed) return
+      safe(`a signal of ${id}`, () => {
+        if (s.type === 'ended') {
+          chatStatus.delete(id)
+          return ended(id)
+        }
+        if (!chatFollowed(id)) return
+        const before = chatStatus.get(id)
+        chatStatus.set(id, s.status)
+        if (s.status === 'waiting' && s.prompt === 'permission') d.notifier.onAgentNeedsYou(id)
+        else if (before === 'working' && s.status === 'idle') void chatTurnDone(acp, id)
+      })
+    }) ?? null
+
+  const reconcile = (): void => {
+    if (disposed) return
+    for (const r of terminals?.list() ?? []) if (!followed(r.id)) safe(`following ${r.id}`, () => followTerminal(r))
+    for (const { id } of acp?.live() ?? []) safe(`following ${id}`, () => chatFollowed(id))
+  }
+  safe('the start', () => reconcile())
+
+  return {
+    reconcile: () => safe('reconcile', reconcile),
+    noteThread: (id, t) => {
+      const kind = kinds.get(id)
+      if (kind === undefined) return false
+      safe(`noting the thread of ${id}`, () => (kind === 'terminal' ? terminals?.setSlackThread(id, t) : acp?.setSlackThread(id, t)))
+      return true
+    },
+    dispose: () => {
+      disposed = true
+      offTerminals?.()
+      offAcp?.()
+    }
+  }
+}

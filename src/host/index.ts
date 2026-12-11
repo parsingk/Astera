@@ -788,7 +788,12 @@ async function main(): Promise<void> {
           chats: rollingWiring.chats,
           rolling: rollingWiring.rolling,
           server: () => server,
-          lang: () => wiring.checks.langNow()
+          lang: () => wiring.checks.langNow(),
+          // Release step 5: the Antigravity and OpenCode sessions with Slack, and the one input path a reply goes through.
+          // All three are built below; read at `start()` and at a reply, long after.
+          agentTerminals: () => agentTerminals,
+          acp: () => acpView,
+          agentInput: () => agentInput
         })
       : null
 
@@ -883,17 +888,21 @@ async function main(): Promise<void> {
     log: (m) => log.write(m)
   })
   const acp = acpSessions
+  /** Release step 5: the agent chat sessions as the app's push and the Host's Slack read them. */
+  const acpView = {
+    subscribe: (cb: Parameters<typeof acp.subscribe>[0]) => acp.subscribe(cb),
+    live: () => acp.live(),
+    stateOf: (id: string) => {
+      const t = acp.turnOf(id)
+      return t === undefined ? null : { status: t.status, prompt: t.prompt === null ? null : ('permission' as const) }
+    },
+    recordOf: (id: string) => acp.record(id) ?? null,
+    chatTurns: (id: string, last: number) => acp.chatTurns(id, last),
+    setSlackThread: (id: string, t: Parameters<typeof acp.setSlackThread>[1]) => acp.setSlackThread(id, t)
+  }
   // Release step 5: the app's scheduler hears where each agent chat session stands (each change, and right after a hello).
   const acpSessionPush = attachAcpSessionPush({
-    acp: {
-      subscribe: (cb) => acp.subscribe(cb),
-      live: () => acp.live(),
-      stateOf: (id) => {
-        const t = acp.turnOf(id)
-        return t === undefined ? null : { status: t.status, prompt: t.prompt === null ? null : 'permission' }
-      },
-      recordOf: (id) => acp.record(id) ?? null
-    },
+    acp: acpView,
     broadcast: (m, to) => server.broadcast(m, to),
     log: (m) => log.write(m)
   })

@@ -2753,6 +2753,10 @@ export const ko = {
   'slack.inbox.tooLong': '⚠️ 답장이 너무 길어 전달하지 않았습니다 ({max}자 이하만 가능)',
   'slack.inbox.sessionEnded': '⚠️ 이 세션은 종료되어 입력을 전달하지 못했습니다',
   'slack.inbox.injectFailed': '⚠️ 입력을 전달하지 못했습니다',
+  // Release step 5: an Antigravity or OpenCode session's thread (core/slack/notifier.ts, core/slack/inbox.ts).
+  'slack.agentSessionEnded': '⏹ 세션 종료',
+  'slack.agentNotTyped': '입력하지 않았습니다: 세션이 일하는 중이거나 확인을 기다리고 있습니다. 확인은 앱에서 해 주세요.',
+  'slack.agentTypedNotSent': '입력칸에 넣었지만 보내지 않았습니다: 그사이 확인 창이 떴거나 세션이 바빠졌습니다. 앱에서 확인해 주세요.',
   // core/slack/chatRequest.ts — a chat session's open card as Slack text, and a thread reply's result.
   'slack.approval.hint': '💡 허용 또는 거절로 답장',
   'slack.approval.hintAlways': '💡 허용, 항상 허용 또는 거절로 답장',

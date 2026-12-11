@@ -149,6 +149,9 @@ interface SlackRecord {
    *  status for the working→idle edge that means "turn over", the open card, and the previous turn's
    *  excerpt so a re-read can tell "the file has not caught up" from "the model said the same thing". */
   chat: { status: ChatStatus; request: ChatRequest | null; lastExcerpt: string | null; limitTurn?: boolean } | null
+  /** An Antigravity or OpenCode session (an `agt_` terminal or an `acp_` chat, release step 5; registerAgent): on no
+   *  account, so its root and its lines name none, and its events come from the Host's agent managers. */
+  agent?: true
 }
 
 /** Reads only the last maxBytes of a file — safe for a large transcript (the same rule as the tail read in history/parser.ts) */
@@ -422,6 +425,72 @@ export class SlackNotifier {
       // holds.
       chat: sessionKindOf(info) === 'chat' ? (replaced?.chat ?? { status: 'idle', request: null, lastExcerpt: null }) : null
     }
+    this.install(record)
+  }
+
+  /** Starts tracking an Antigravity or OpenCode session (release step 5): an agent terminal (`agt_`) or an agent chat
+   *  (`acp_`) whose record says `slack: true`, told by the Host's feed (host/slackAgentSessions.ts). `title` is the
+   *  session's title or else its agent's name; it is on no account, so no line names one. `thread` is the one its record
+   *  keeps, resumed in the channel posted to as a session's note is. Registering over a live id (a session started again
+   *  inside its exit delay) carries the record's thread and dedup history and cancels its end, as `register` does. */
+  registerAgent(a: { id: string; title: string; cwd: string }, opts?: { thread?: NotedThread | null }): void {
+    const replaced = this.records.get(a.id)
+    if (replaced?.exitTimer) clearTimeout(replaced.exitTimer)
+    this.install({
+      info: { id: a.id, accountId: '', cwd: a.cwd, status: 'running', title: a.title, slackNotify: true },
+      agent: true,
+      // Neither is used: nothing feeds an agent session's output or asks for its statusLine
+      provider: 'claude',
+      scanner: makeLimitScanner('claude'),
+      lastSent: replaced?.lastSent ?? new Map(),
+      exitTimer: null,
+      thread: replaced?.thread ?? null,
+      noted: replaced?.noted ?? opts?.thread ?? null,
+      pendingTool: null,
+      chat: null
+    })
+  }
+
+  /** Whether this notifier follows the id as an agent session (registerAgent), until its end's delay is over. A Slack
+   *  reply to one goes only through the agent input path (SlackInbox), never typed into its pty. */
+  isAgent(sessionId: string): boolean {
+    return this.records.get(sessionId)?.agent === true
+  }
+
+  /** An agent session waits on a person: a permission or question prompt in its terminal, a permission card in its chat. */
+  onAgentNeedsYou(sessionId: string): void {
+    const record = this.records.get(sessionId)
+    if (record?.agent !== true) return
+    void this.send(record, t(this.deps.lang(), 'slack.inputNeeded'))
+  }
+
+  /** An agent session's turn is over; `excerpt` is its last answer when one could be read (an `acp_` chat's journal), else
+   *  null. **Never deduplicated**: without an excerpt every turn end is the same text, and two of them inside the ten
+   *  minutes (a schedule every five, say) are two turns a person is to hear of. */
+  onAgentTurnDone(sessionId: string, excerpt: string | null): void {
+    const record = this.records.get(sessionId)
+    if (record?.agent !== true) return
+    let quoted = excerpt
+    if (quoted && quoted.length > EXCERPT_MAX) quoted = quoted.slice(0, EXCERPT_MAX) + '…'
+    const done = t(this.deps.lang(), 'slack.turnDone')
+    void this.send(record, quoted ? `${done}\n> ${quoted.replace(/\n/g, '\n> ')}` : done, { dedup: false })
+  }
+
+  /** An agent session ended: the same delayed end as `handleExit` (a start again inside the delay cancels it), with no
+   *  exit code, since an agent reports none. */
+  onAgentEnded(sessionId: string): void {
+    const record = this.records.get(sessionId)
+    if (record?.agent !== true || record.exitTimer) return
+    record.exitTimer = setTimeout(() => {
+      this.records.delete(sessionId)
+      this.dropFromThreadIndex(sessionId)
+      void this.send(record, t(this.deps.lang(), 'slack.agentSessionEnded'))
+    }, EXIT_DELAY_MS)
+  }
+
+  /** A record in place, and its thread: an inherited one re-indexed, a noted one resumed, else a root opened. */
+  private install(record: SlackRecord): void {
+    const info = record.info
     this.records.set(info.id, record)
     if (record.thread) {
       // The root post has a 10-second timeout and two retries, so an inherited thread can still be
@@ -449,7 +518,7 @@ export class SlackNotifier {
   private openThread(record: SlackRecord): Promise<string | null> | null {
     const transport = this.transport
     if (!transport?.supportsThreads) return null
-    const label = this.deps.getAccount(record.info.accountId)?.label
+    const label = this.labelOf(record)
     const header = `🖥 ${record.info.title}${label ? ` · ${label}` : ''}\n${record.info.cwd}`
     return transport
       .post(header)
@@ -480,6 +549,11 @@ export class SlackNotifier {
         this.deps.log(`slack thread creation failed ${reason} session=${record.info.id}`)
         return null
       })
+  }
+
+  /** The account label a session's root and lines carry; none for an agent session, which is on no account. */
+  private labelOf(record: SlackRecord): string | undefined {
+    return record.agent ? undefined : this.deps.getAccount(record.info.accountId)?.label
   }
 
   /** Which session a thread reply belongs to. An exited session drops out of the index and yields null, and
@@ -1143,21 +1217,25 @@ export class SlackNotifier {
   /** The common send path: prefix, plus 10-minute dedup, plus transport.post (webhook or bot).
    *  Failures are only logged. */
   /** 'sent', 'dup' (the same text went out within DEDUP_MS), 'failed' (the post threw; logged) or
-   *  'none' (no transport). Every caller but announceOffline ignores it. */
-  private async send(record: SlackRecord, text: string): Promise<'sent' | 'dup' | 'failed' | 'none'> {
+   *  'none' (no transport). Every caller but announceOffline ignores it. `dedup: false` (an agent's turn end) neither
+   *  checks the window nor enters it. */
+  private async send(record: SlackRecord, text: string, o: { dedup?: boolean } = {}): Promise<'sent' | 'dup' | 'failed' | 'none'> {
     const transport = this.transport
     if (!transport) return 'none'
-    const label = this.deps.getAccount(record.info.accountId)?.label
+    const label = this.labelOf(record)
     const raw = `[${record.info.title}${label ? ` · ${label}` : ''}] ${text}`
     // The final truncation. With the display caps opened all the way to Slack's limit, a combination can
     // exceed it, and Slack then rejects the call with msg_too_long — the notification would vanish
     // silently. Cut once here, with the prefix included in the length.
     const full = raw.length > SLACK_TEXT_MAX ? `${raw.slice(0, SLACK_TEXT_MAX - 1)}…` : raw
-    const now = this.now()
-    const last = record.lastSent.get(full)
-    if (last !== undefined && now - last < DEDUP_MS) return 'dup'
-    for (const [k, t] of record.lastSent) if (now - t >= DEDUP_MS) record.lastSent.delete(k) // expiry cleanup
-    record.lastSent.set(full, now) // suppresses concurrent duplicate calls (check→set runs synchronously before the await — no race)
+    const dedup = o.dedup !== false
+    if (dedup) {
+      const now = this.now()
+      const last = record.lastSent.get(full)
+      if (last !== undefined && now - last < DEDUP_MS) return 'dup'
+      for (const [k, t] of record.lastSent) if (now - t >= DEDUP_MS) record.lastSent.delete(k) // expiry cleanup
+      record.lastSent.set(full, now) // suppresses concurrent duplicate calls (check→set runs synchronously before the await — no race)
+    }
     // A null thread means "reset, or never there in the first place" — a reopen is attempted against the
     // current transport. With a transport that does not support threads, openThread returns null immediately
     // (no network call), so calling it on every send costs nothing.
@@ -1171,7 +1249,7 @@ export class SlackNotifier {
       if (ts) this.rememberOwnPost(ts) // second line of loop defence
       return 'sent'
     } catch (err) {
-      record.lastSent.delete(full) // failure lifts the suppression: a recurrence may be sent again (this is not a retry)
+      if (dedup) record.lastSent.delete(full) // failure lifts the suppression: a recurrence may be sent again (this is not a retry)
       const reason = err instanceof SlackPostError ? err.reason : 'unknown'
       this.deps.log(`slack send failed ${reason} session=${record.info.id}`)
       return 'failed'
