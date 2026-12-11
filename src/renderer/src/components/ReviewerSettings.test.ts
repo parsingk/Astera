@@ -16,4 +16,13 @@ describe('ReviewerSettings', () => {
     expect(body).toContain('setResults((r) => withoutKey(r, id))')
     expect(body.indexOf('withoutKey')).toBeGreaterThan(body.indexOf("'error' in next"))
   })
+
+  it('terminal-preset registrations point to Settings › Accounts and cannot be edited or removed here', () => {
+    expect(source).toContain('isTerminalPresetRegistration(r)')
+    expect(source).toContain("t('settings.reviewer.managedInAccounts')")
+    const from = source.indexOf('isTerminalPresetRegistration(r)')
+    const slice = source.slice(from, source.indexOf(') : (', from))
+    expect(slice).not.toContain('settings.reviewer.edit')
+    expect(slice).not.toContain('withReviewerRemoved')
+  })
 })

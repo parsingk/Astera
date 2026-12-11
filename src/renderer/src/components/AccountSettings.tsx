@@ -4,6 +4,7 @@ import { providerOf } from '../../../core/providers/meta'
 import { useAccountStatus } from '../hooks/useAccountStatus'
 import { useAccountUsage } from '../hooks/useAccountUsage'
 import { AccountRow } from './AccountRow'
+import { AgentAccountRows } from './AgentAccountRows'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { backdropProps } from '../lib/backdrop'
@@ -114,6 +115,7 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
           </AccountRow>
           )
         })}
+        <AgentAccountRows />
         {accounts.length === 0 && <li className="empty">{t('account.panel.empty')}</li>}
       </ul>
       {removeTarget && (

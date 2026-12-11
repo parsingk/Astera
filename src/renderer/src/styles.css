@@ -4583,3 +4583,9 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-commit-amend { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-size: 12px; cursor: pointer; }
 .git-commit-hint { color: var(--text-faint); font-size: 11px; }
 .git-hint { flex: none; padding: 6px 12px; border-top: 1px solid var(--line-soft); font-size: 11px; color: var(--text-faint); }
+
+.agent-acct-row { display: flex; flex-direction: column; gap: 6px; }
+.agent-acct-row.is-hidden { opacity: 0.5; }
+.agent-acct-path { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.agent-acct-row, .agent-acct-head { padding: 5px 12px; }
+.agent-acct-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

@@ -3,12 +3,16 @@
 import { describe, it, expect } from 'vitest'
 import { CATALOGS, LANGS } from './index'
 
-const KEYS = ['session.pick.usage', 'session.pick.usageReset', 'session.pick.agentAccount', 'session.pick.group.custom', 'session.pick.missing']
+const KEYS = ['session.pick.usage', 'session.pick.usageReset', 'session.pick.agentAccount', 'session.pick.group.custom', 'session.pick.missing',
+  'settings.agentAccounts.found', 'settings.agentAccounts.manual', 'settings.agentAccounts.missing', 'settings.agentAccounts.changePath',
+  'settings.agentAccounts.setPath', 'settings.agentAccounts.pathLabel', 'settings.agentAccounts.invalidPath', 'settings.agentAccounts.hide',
+  'settings.agentAccounts.show', 'settings.agentAccounts.refresh', 'settings.agentAccounts.checkedAt', 'settings.reviewer.managedInAccounts']
 
 const PLACEHOLDERS: Record<string, string[]> = {
   'session.pick.usage': ['{bucket}', '{percent}', '{date}'],
   'session.pick.usageReset': ['{bucket}'],
-  'session.pick.agentAccount': ['{name}']
+  'session.pick.agentAccount': ['{name}'],
+  'settings.agentAccounts.checkedAt': ['{time}']
 }
 
 describe('the agent accounts’ words', () => {
@@ -21,5 +25,12 @@ describe('the agent accounts’ words', () => {
       for (const [k, ps] of Object.entries(PLACEHOLDERS)) for (const p of ps) expect(m[k], `${lang} ${k}`).toContain(p)
     }
     expect([...LANGS].sort()).toEqual(['en', 'es', 'ja', 'ko'])
+  })
+  it('managedInAccounts names Settings and Accounts as the screen does, in every language', () => {
+    for (const lang of LANGS) {
+      const m = CATALOGS[lang].messages as Record<string, string | undefined>
+      expect(m['settings.reviewer.managedInAccounts'], lang).toContain(m['settings.title'])
+      expect(m['settings.reviewer.managedInAccounts'], lang).toContain(m['settings.tab.accounts'])
+    }
   })
 })

@@ -1,0 +1,46 @@
+import { describe, it, expect, vi } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { t as translate } from '../../../core/i18n'
+import { agentAccountRows } from '../lib/agentAccounts'
+import { AgentAccountRow } from './AgentAccountRows'
+
+vi.mock('../i18n/I18nProvider', () => ({
+  useI18n: () => ({ lang: 'ko', t: (key: string, params?: Record<string, string | number>) => translate('ko', key as never, params), tm: (m: unknown) => String(m) })
+}))
+
+const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
+const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
+const HIDDEN = { ...OC, id: 'ext_0000000e', hidden: true }
+const DET = {
+  presets: { antigravity: { found: true, path: 'C:\\agy\\agy.exe' }, opencode: { found: false, path: null } },
+  commandExists: { ext_0000000c: false },
+  searchedAt: '2026-12-11T03:00:00.000Z'
+}
+const none = { onSavePath: () => null, onHide: () => {}, onShow: () => {} }
+const render = (p: React.ComponentProps<typeof AgentAccountRow>): string => renderToStaticMarkup(React.createElement(AgentAccountRow, p))
+
+describe('AgentAccountRow', () => {
+  it('a found Antigravity row shows its kind, its path, change path and remove from list', () => {
+    const html = render({ row: agentAccountRows([AGY], DET)[0], usage: null, ...none })
+    for (const s of ['Antigravity 계정', 'Antigravity(Gemini) · 자동으로 찾음', 'C:\\agy\\agy.exe', '경로 바꾸기', '목록에서 빼기']) expect(html).toContain(s)
+  })
+  it('a preset with no registration shows not found and set path, and nothing to remove', () => {
+    const html = render({ row: agentAccountRows([], DET)[1], usage: null, ...none })
+    for (const s of ['OpenCode 계정', 'OpenCode · 못 찾음', '경로 지정…']) expect(html).toContain(s)
+    expect(html).not.toContain('목록에서 빼기')
+  })
+  it('a hidden row is greyed with show again only', () => {
+    const html = render({ row: agentAccountRows([HIDDEN], DET).find((r) => r.hidden)!, usage: null, ...none })
+    expect(html).toContain('agent-acct-row is-hidden')
+    expect(html).toContain('다시 표시')
+    expect(html).not.toContain('목록에서 빼기')
+  })
+  it('usage shows each bucket with its percentage, a reset one without, and when it was read; no CLI anywhere', () => {
+    const html = render({ row: agentAccountRows([AGY], DET)[0], usage: { checkedAt: '2026-12-11T03:00:00.000Z', buckets: [{ name: 'gemini-weekly', reset: false, remainingPercent: 86, resetTime: '2026-12-17T01:34:40Z' }, { name: 'gemini-daily', reset: true }] }, ...none })
+    expect(html).toContain('gemini-weekly 86% 남음')
+    expect(html).toContain('gemini-daily 리셋됨 · 아직 확인 안 함')
+    expect(html).toContain('마지막 확인')
+    expect(html).not.toMatch(/\bCLI\b/)
+  })
+})
