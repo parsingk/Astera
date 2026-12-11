@@ -33,7 +33,7 @@ describe('built-in agent catalog', () => {
     }
   })
 
-  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A) and in a conversation session (S5 real run), and OpenCode cancel', () => {
+  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A) and in a conversation session (S5 real run) and a terminal session (S5b real run), and OpenCode cancel', () => {
     const supported: string[] = []
     for (const e of BUILTIN_CATALOG.filter(x => x.kind !== 'native')) {
       const { roles, ...rest } = e.capabilities
@@ -42,7 +42,8 @@ describe('built-in agent catalog', () => {
     }
     expect(supported.sort()).toEqual([
       'google-antigravity configOptions', 'google-antigravity interactive', 'google-antigravity permission', 'google-antigravity resume',
-      'google-antigravity streaming', 'google-antigravity structuredChat', 'google-antigravity toolCalls', 'google-antigravity worker',
+      'google-antigravity streaming', 'google-antigravity structuredChat', 'google-antigravity terminalSession', 'google-antigravity toolCalls',
+      'google-antigravity worker',
       'opencode cancel',
     ])
   })
@@ -145,13 +146,17 @@ describe('catalog reasons and keys', () => {
     expect(catalogEntry('claude')!.capabilities.usage).toMatchObject({ status: 'supported', value: 'reported' })
     expect(catalogEntry('codex')!.capabilities.usage).toMatchObject({ status: 'unsupported', value: 'unavailable' })
   })
-  it('terminalSession is unverified with reason contract tests only for antigravity and opencode', () => {
-    for (const id of ['google-antigravity', 'opencode']) {
-      const t = catalogEntry(id)!.capabilities.terminalSession
-      expect(t).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
-      expect(t.evidence!.every(e => e.kind === 'contract')).toBe(true)
-      expect(t.evidence!.map(e => e.ref)).toContain('src/host/agentTerminals.test.ts')
-    }
+  it('terminalSession is supported for antigravity: the contract records and the 2026-12-11 real-account record', () => {
+    const t = catalogEntry('google-antigravity')!.capabilities.terminalSession
+    expect(t.status).toBe('supported')
+    expect(t.evidence!.map(e => e.ref)).toContain('src/host/agentTerminals.test.ts')
+    expect(t.evidence!.filter(e => e.kind === 'real-account')).toEqual([expect.objectContaining({ version: '1.5.28', date: '2026-12-11', platform: 'win32' })])
+  })
+  it('terminalSession stays unverified with reason contract tests only for opencode: its permission path was never run for real', () => {
+    const t = catalogEntry('opencode')!.capabilities.terminalSession
+    expect(t).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+    expect(t.evidence!.every(e => e.kind === 'contract')).toBe(true)
+    expect(t.evidence!.map(e => e.ref)).toContain('src/host/agentTerminals.test.ts')
   })
   // Final review, Task 10 minor: principle 1. Claude and Codex terminals are the native ones; the capability is only the
   // agents Astera opens in a terminal of their own, and must never leak onto the two providers
