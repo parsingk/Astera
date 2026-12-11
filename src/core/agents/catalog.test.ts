@@ -87,6 +87,16 @@ describe('built-in agent catalog', () => {
 })
 
 describe('catalog reasons and keys', () => {
+  it('an implemented capability carries an explicit reason unless a real-account record makes it supported', () => {
+    // coordinator of the two terminal agents has a contract record only
+    for (const id of ['google-antigravity', 'opencode']) expect(catalogEntry(id)!.capabilities.roles.coordinator.reason).toBe('terminal sessions only; contract tests only')
+    // Claude's coordinator is real-account: supported, no reason
+    expect(catalogEntry('claude')!.capabilities.roles.coordinator).not.toHaveProperty('reason')
+    // the defaults still apply where no reason is given
+    expect(catalogEntry('opencode')!.capabilities.roles.worker.reason).toBe('contract tests only')
+    expect(catalogEntry('opencode')!.capabilities.filesystemIsolation.reason).toBe('not run')
+  })
+
   const ACP = ['google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli']
   it('ACP worker and reviewer are unverified because only contract tests ran', () => {
     for (const id of ACP) {
@@ -94,7 +104,7 @@ describe('catalog reasons and keys', () => {
       if (id === 'google-antigravity') expect(c.roles.worker.status).toBe('supported')
       else expect(c.roles.worker).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
-      if (['google-antigravity', 'opencode'].includes(id)) expect(c.roles.coordinator).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+      if (['google-antigravity', 'opencode'].includes(id)) expect(c.roles.coordinator).toMatchObject({ status: 'unverified', reason: 'terminal sessions only; contract tests only' })
       else expect(c.roles.coordinator.reason).toContain('mcpServers: []')
       expect(c.filesystemIsolation).toMatchObject({ status: 'unverified', value: 'none', reason: 'not run' })
     }

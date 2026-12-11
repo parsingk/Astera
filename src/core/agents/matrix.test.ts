@@ -105,7 +105,7 @@ describe('collaborationMatrix', () => {
     const m = collaborationMatrix(entries([AGY, BEEF]), NONE)
     // Antigravity runs `astera run create` from its own terminal session: unverified, so its pairs follow the worker side
     const terminal = BUILTIN_CATALOG.find((e) => e.id === 'google-antigravity')!.capabilities.roles.coordinator
-    expect(terminal).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+    expect(terminal).toMatchObject({ status: 'unverified', reason: 'terminal sessions only; contract tests only' })
     const byAgy = m.pairs.filter((p) => p.coordinator === 'google-antigravity')
     // Every worker, none dropped
     expect(byAgy).toHaveLength(4)

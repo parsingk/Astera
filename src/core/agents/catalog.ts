@@ -11,11 +11,16 @@ function cap<T = boolean>(agentId: string, key: Key, implemented: boolean, value
   // A registered custom agent has no records of its own; the generic ACP contract tests cover it like any ACP agent.
   const c = statusFrom(implemented, recordsOf(EVIDENCE, agentId, key)) as Capability<T>
   if (value !== undefined) c.value = value
-  if (!implemented && reason) c.reason = reason
+  // An unsupported capability says why; an implemented one may say what its status is short of, and never once a real-account
+  // record makes it supported
+  if (reason && (!implemented || c.status !== 'supported')) c.reason = reason
   return c
 }
 
 const NO_COORDINATOR = 'external agents are kept out of coordinator Jobs; no Astera tools handed to an ACP agent (mcpServers: [])'
+
+/** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. */
+const TERMINAL_COORDINATOR = 'terminal sessions only; contract tests only'
 
 const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'opencode']
 
@@ -50,7 +55,7 @@ function acpCaps(id: string): AgentCapabilities {
       interactive: cap(id, 'role:interactive', true),
       // A terminal agent runs `astera run create` and `astera check --run` from its own shell and so coordinates; a chat
       // agent is handed no Astera tools (mcpServers: []) and stays out.
-      coordinator: TERMINAL_AGENTS.includes(id) ? cap<boolean>(id, 'role:coordinator', true) : cap<boolean>(id, 'role:coordinator', false, undefined, NO_COORDINATOR),
+      coordinator: TERMINAL_AGENTS.includes(id) ? cap<boolean>(id, 'role:coordinator', true, undefined, TERMINAL_COORDINATOR) : cap<boolean>(id, 'role:coordinator', false, undefined, NO_COORDINATOR),
       worker: cap(id, 'role:worker', true),
       reviewer: cap(id, 'role:reviewer', true),
     },
