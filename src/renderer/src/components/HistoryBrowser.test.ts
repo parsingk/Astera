@@ -84,18 +84,19 @@ const renderRow = (entry: HistoryEntry): string =>
   renderToStaticMarkup(React.createElement(SessionRow, { entry, account: undefined, unread: false, onOpenPreview: () => {}, onResume: () => {} }))
 
 describe('SessionRow', () => {
-  it('draws an agent row with its own logo alone, its name in the title and its step count before the time', () => {
+  it('draws an agent row with its own logo alone, its name in the title and its step count after the time', () => {
     const html = renderRow(agentEntry)
     expect(html).toContain('provider-badge antigravity')
     expect(html).not.toContain('provider-badge claude')
     expect(html).not.toContain('color-dot')
     expect(html).toContain('Antigravity ·')
-    expect(html).toContain('history.agent.steps {&quot;n&quot;:14} · ')
+    expect(html).toContain(' · history.agent.steps {&quot;n&quot;:14}</span>')
   })
 
-  it('reads "<Agent> · <steps> · <time>" in the row\'s meta, and "<Agent> · <time>" with no steps', () => {
+  // The approved mockup's row: "Antigravity · 10분 전 · 14단계"
+  it('reads "<Agent> · <time> · <steps>" in the row\'s meta, and "<Agent> · <time>" with no steps', () => {
     const sub = (h: string): string => /<span class="entry-sub">([^<]*)<\/span>/.exec(h)?.[1] ?? ''
-    expect(sub(renderRow(agentEntry))).toMatch(/^Antigravity · history\.agent\.steps \{&quot;n&quot;:14\} · \S/)
+    expect(sub(renderRow(agentEntry))).toMatch(/^Antigravity · [^·]+ · history\.agent\.steps \{&quot;n&quot;:14\}$/)
     const oc = sub(renderRow({ ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2' } }))
     expect(oc).toMatch(/^OpenCode · [^·]+$/)
     expect(sub(renderRow(claudeEntry))).not.toContain('·')

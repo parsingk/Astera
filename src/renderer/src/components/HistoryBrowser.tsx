@@ -93,7 +93,8 @@ export function SessionRow({
       {unread && <span className="unread-dot" />}
       <span className="entry-title">{e.title}</span>
       <span className="entry-sub">
-        {e.agent ? [assistantLabel(e, undefined), ...(e.agent.steps !== undefined ? [t('history.agent.steps', { n: e.agent.steps })] : []), time].join(' · ') : time}
+        {/* The approved mockup's order: "<Agent> · <time> · <N>단계", the steps last and only when the store keeps them */}
+        {e.agent ? [assistantLabel(e, undefined), time, ...(e.agent.steps !== undefined ? [t('history.agent.steps', { n: e.agent.steps })] : [])].join(' · ') : time}
       </span>
       {/* Same ghost button as the worktree row actions — .icon-btn (28×28) is for panel header
           toolbars and is far too big inside a row */}

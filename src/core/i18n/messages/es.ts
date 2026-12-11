@@ -2320,6 +2320,7 @@ export const es: Catalog = {
   'history.agent.open': 'Abrir',
   'history.agent.steps': '{n} pasos',
   'history.agent.none': 'No hay ningún {agent} registrado para continuar esta conversación.',
+  'history.agent.loadFailed': 'No se pudieron leer los agentes registrados: {error}',
   'history.agent.folderMissing': 'La carpeta de la conversación ya no existe: {folder}',
   'history.agent.storeMismatch': 'Esta conversación se creó en OpenCode {store}. El OpenCode registrado es {major}.x, así que no puede continuarla.',
   'history.agent.storeMismatchNoMajor': 'Esta conversación se creó en OpenCode {store}. La versión registrada de OpenCode no puede continuarla.',

@@ -2429,6 +2429,7 @@ export const ko = {
   'history.agent.open': '열기',
   'history.agent.steps': '{n}단계',
   'history.agent.none': '이 대화를 이어 갈 {agent} 등록이 없습니다.',
+  'history.agent.loadFailed': '등록된 에이전트를 읽지 못했습니다: {error}',
   'history.agent.folderMissing': '대화의 폴더가 없습니다: {folder}',
   'history.agent.storeMismatch': '이 대화는 OpenCode {store}에서 만들었습니다. 등록된 OpenCode는 {major}.x라 이어서 열 수 없습니다.',
   'history.agent.storeMismatchNoMajor': '이 대화는 OpenCode {store}에서 만들었습니다. 등록된 OpenCode 버전으로는 이어서 열 수 없습니다.',

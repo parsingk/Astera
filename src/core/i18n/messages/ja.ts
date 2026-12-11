@@ -2304,6 +2304,7 @@ export const ja: Catalog = {
   'history.agent.open': '開く',
   'history.agent.steps': '{n} ステップ',
   'history.agent.none': 'この会話を続けられる {agent} の登録がありません。',
+  'history.agent.loadFailed': '登録済みのエージェントを読み取れませんでした: {error}',
   'history.agent.folderMissing': '会話のフォルダーがありません: {folder}',
   'history.agent.storeMismatch': 'この会話は OpenCode {store} で作られました。登録済みの OpenCode は {major}.x のため、続きを開けません。',
   'history.agent.storeMismatchNoMajor': 'この会話は OpenCode {store} で作られました。登録済みの OpenCode のバージョンでは続きを開けません。',

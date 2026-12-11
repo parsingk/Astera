@@ -7,7 +7,6 @@ import { localAcpCall } from '../lib/acpSessions'
 import { agentChoices, assistantLabel, continueConversation, continueDialogState } from '../lib/agentHistory'
 import type { AgentTerminalTab } from '../lib/agentTerminals'
 import { callErrorText } from '../lib/remoteSessions'
-import { loadAgentPickData } from '../lib/sessionPick'
 import { Select } from './Select'
 
 /** "이어서 열기" for an Antigravity or OpenCode conversation (release step 6): which registration of that agent opens it and
@@ -31,6 +30,8 @@ export function AgentResumeDialog({
   const [folderOk, setFolderOk] = useState<boolean | null>(null)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The registrations could not be read: said as that, never as "none registered"
+  const [loadError, setLoadError] = useState<string | null>(null)
   const mounted = useRef(true)
   // State is stale for a second click in the same tick, so the guard is a ref as well
   const startingRef = useRef(false)
@@ -46,15 +47,22 @@ export function AgentResumeDialog({
       (ok) => !cancelled && setFolderOk(ok),
       () => !cancelled && setFolderOk(false)
     )
-    void loadAgentPickData(window.api)
-      .then((d) => {
+    // The settings read itself, not loadAgentPickData, which answers a failed read as an empty list
+    void window.api.settings
+      .getReviewerSettings()
+      .then((s) => {
         if (cancelled) return
-        const regs = d.regs.filter((r) => r.hidden !== true).map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined }))
+        const regs = s.reviewers.filter((r) => r.hidden !== true).map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined }))
         const own = agentChoices(entry, regs)
+        setLoadError(null)
         setChoices(own)
         setAgentId((cur) => cur || own[0]?.id || '')
       })
-      .catch(() => !cancelled && setChoices([]))
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setLoadError(callErrorText(err))
+        setChoices([])
+      })
     return () => {
       cancelled = true
     }
@@ -63,8 +71,8 @@ export function AgentResumeDialog({
   const agent = assistantLabel(entry, undefined)
   const chosen = choices?.find((c) => c.id === agentId)
   const { notice, canOpen } = continueDialogState(
-    { folderExists: folderOk, choices, chosenId: agentId, starting, refusal: error },
-    (key) => t(key, { folder: entry.projectPath, agent })
+    { folderExists: folderOk, choices, chosenId: agentId, starting, refusal: error, loadError },
+    (key) => t(key, { folder: entry.projectPath, agent, error: loadError ?? '' })
   )
 
   const open = async (): Promise<void> => {

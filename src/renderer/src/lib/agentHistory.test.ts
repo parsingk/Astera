@@ -59,7 +59,7 @@ describe('continueArgs', () => {
 
 describe('continueDialogState', () => {
   const choices = [{ id: 'r1' }]
-  const ok = { folderExists: true as boolean | null, choices: choices as { id: string }[] | null, chosenId: 'r1', starting: false, refusal: null as string | null }
+  const ok = { folderExists: true as boolean | null, choices: choices as { id: string }[] | null, chosenId: 'r1', starting: false, refusal: null as string | null, loadError: null as string | null }
   const msg = (k: string): string => k
   it('opens when the folder exists, a registration is chosen and nothing is starting', () => {
     expect(continueDialogState(ok, msg)).toEqual({ notice: null, canOpen: true })
@@ -69,6 +69,11 @@ describe('continueDialogState', () => {
   })
   it('says no registration when the list came back empty', () => {
     expect(continueDialogState({ ...ok, choices: [], chosenId: '' }, msg)).toEqual({ notice: 'history.agent.none', canOpen: false })
+  })
+  // A registration list that could not be read is not an empty one: "none registered" would be false
+  it('says the registrations could not be read, not that none is registered, and cannot open', () => {
+    expect(continueDialogState({ ...ok, choices: [], chosenId: '', loadError: 'EACCES' }, msg)).toEqual({ notice: 'history.agent.loadFailed', canOpen: false })
+    expect(continueDialogState({ ...ok, choices: null, chosenId: '', loadError: 'EACCES' }, msg)).toEqual({ notice: 'history.agent.loadFailed', canOpen: false })
   })
   it('shows a refusal before every other notice', () => {
     expect(continueDialogState({ ...ok, folderExists: false, refusal: 'refused' }, msg).notice).toBe('refused')
