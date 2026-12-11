@@ -142,11 +142,6 @@ export function acpRowsOf(body: unknown): AcpSessionRow[] {
   return body.filter((r): r is AcpSessionRow => isRecord(r) && isAcpSessionId(r.id) && typeof r.alive === 'boolean')
 }
 
-/** The sessions the dialog offers to open again: every one not closed (a closed one is restarted from its tab). */
-export function reopenableOf(rows: readonly AcpSessionRow[]): AcpSessionRow[] {
-  return rows.filter((r) => r.lifecycle !== 'closed')
-}
-
 /** A local ACP session's tab as the app holds it: its tab is `sessionTab(id)`. */
 export interface AcpTabRef {
   id: string
@@ -312,6 +307,25 @@ export function acpTabToOpen(id: string, open: ReadonlySet<string>, known: AcpKn
   if (!isAcpSessionId(id) || open.has(id)) return null
   const k = known.get(id)
   return k ? acpTabOf(k.row, k.route) : null
+}
+
+/** The Host's answer to a stop of a session that had already ended (host/remoteSessions.ts `ended`): a 409 with no code. */
+const STOP_ENDED = /^session \S+ has ended$/
+
+/** A tab's close (F5, the person's answer "빼기": New Session lists no ACP session to open again): the session ends through
+ *  the Host's stop, as a Claude/Codex chat tab's close ends its session (c102087c: closeSession, sessions.kill). Null once
+ *  it stopped or had already ended, and only then may the tab go; else what refused it in the app's words (`words`), or a
+ *  call that failed before any Host answered in its own, and the tab stays with End session there to press again. */
+export async function closeAcpSession(call: AcpCall, tab: AcpTabRef, words: (m: Message) => string): Promise<string | null> {
+  try {
+    const r = await call('sessions-stop', { id: tab.id })
+    if (r.status === 200) return null
+    const b = (isRecord(r.body) ? r.body : {}) as { error?: unknown; code?: unknown }
+    if (r.status === 409 && b.code === undefined && typeof b.error === 'string' && STOP_ENDED.test(b.error)) return null
+    return words(acpRefusalMessage(r, { agent: tab.agentName }))
+  } catch (err) {
+    return callErrorText(err)
+  }
 }
 
 /** Whether a session can be ended from its tab's menu: unless it is ending or ended (fix round 1, minor 5), a

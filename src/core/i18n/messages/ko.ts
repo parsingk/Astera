@@ -2228,10 +2228,7 @@ export const ko = {
   'session.new.kindLabel': '세션 방식',
   'session.new.kindHostOld': 'Host 가 새 버전으로 바뀐 뒤 사용할 수 있습니다',
   // S5 Task 11: the New Session dialog's agent sessions to open again
-  'session.new.agent.reopen': '다시 열 수 있는 에이전트 세션',
   // S5b Task 9: New Session › Terminal's agent terminal sessions (Antigravity, OpenCode) to open again in a session tab
-  'session.new.terminalAgents.reopen': '이어서 할 수 있는 끝난 에이전트 세션',
-  'session.new.terminalAgents.running': '탭이 열려 있지 않은 실행 중인 에이전트 세션',
   'session.new.folderNotSelected': '(선택 안 됨)',
   'session.new.pickFolder': '선택…',
   'session.new.useWorktree': 'worktree로 분리해서 시작',

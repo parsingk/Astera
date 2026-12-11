@@ -192,6 +192,7 @@ import {
   acpTabTitle,
   acpTabToOpen,
   canEndAcp,
+  closeAcpSession,
   localAcpCall,
   remoteAcpCall,
   watchAcpSessions,
@@ -705,8 +706,6 @@ export default function App(): React.JSX.Element {
   const [agentEndErrors, setAgentEndErrors] = useState<Record<string, string>>({})
   const agentEnding = useRef(new Set<string>())
   useEffect(() => setAgentEndErrors((prev) => agentEndErrorsOf(prev, agentTabs)), [agentTabs])
-  // The sessions with a tab open: New Session offers a running one without (final review, Important 1)
-  const openAgentIds = useMemo(() => new Set(agentTabs.map((a) => a.sessionId)), [agentTabs])
   // The last state main pushed for each agent terminal session, a tab open for it or not: a push can come before its tab
   const agentStatesRef = useRef(new Map<string, AgentTerminalState>())
   /** Each open tab through `f`: the same list when it changes none of them, so nothing draws again. */
@@ -2735,6 +2734,28 @@ export default function App(): React.JSX.Element {
   // ref뿐이라 최신 상태에 대해 동작한다(toggleExplorer와 같은 관례)
   selectWorkbenchTabRef.current = selectWorkbenchTab
 
+  /** An ACP agent session's tab, gone; its session ended or is ending. */
+  const dropAcpTab = (id: string, tabId: string): void => {
+    setAcpTabs((prev) => prev.filter((a) => a.id !== id))
+    setAcpStatus(({ [id]: _s, ...rest }) => rest)
+    dropTabFromTree(tabId)
+  }
+  // The ACP sessions whose tab's close is ending them, so a second close waits for the first one's answer
+  const acpEnding = useRef(new Set<string>())
+  /** An ACP agent session's tab's close (F5): its session ends through the Host's stop, as a Claude or Codex chat tab's close
+   *  ends its session, now that New Session lists none to open again. The tab goes only once the Host says it stopped or
+   *  had already ended; a refusal, or a call that failed, is said in a toast and the tab stays, with End session there. */
+  const endAcpTab = async (acp: AcpTabRef, tabId: string): Promise<void> => {
+    if (acpEnding.current.has(acp.id)) return
+    acpEnding.current.add(acp.id)
+    try {
+      const said = await closeAcpSession(localAcpCall(acp.route), acp, (m) => tm(m) ?? '')
+      if (said !== null) toast.error(said)
+      else dropAcpTab(acp.id, tabId)
+    } finally {
+      acpEnding.current.delete(acp.id)
+    }
+  }
   /** An agent terminal session's tab, gone with its terminal. */
   const dropAgentTab = (id: string, tabId: string = sessionTab(id)): void => {
     updateAgentTabs((prev) => prev.filter((a) => a.sessionId !== id))
@@ -2849,11 +2870,12 @@ export default function App(): React.JSX.Element {
       return
     }
     if (isAcpSessionId(ref.id)) {
-      // Nor an ACP agent session's (S5 Task 11): the Host keeps it, and New Session › Agent opens it again. Its end is
-      // the tab menu's or its header's End session.
-      setAcpTabs((prev) => prev.filter((a) => a.id !== ref.id))
-      setAcpStatus(({ [ref.id]: _s, ...rest }) => rest)
-      dropTabFromTree(tabId)
+      // An ACP agent session's tab closes as a Claude or Codex chat tab's does (F5: New Session no longer lists one to open
+      // again, so one left running would have no tab and no way back): the session ends with it, and the tab goes once the
+      // Host says it ended (endAcpTab). One ending or ended already is only dropped.
+      const acp = acpTabs.find((a) => a.id === ref.id)
+      if (acp && canEndAcp(acp.lifecycle)) void endAcpTab(acp, tabId)
+      else dropAcpTab(ref.id, tabId)
       return
     }
     if (isAgentTerminalId(ref.id)) {
@@ -7251,7 +7273,6 @@ export default function App(): React.JSX.Element {
           }}
           // S5 Task 11: the Agent kind, offered while this computer's Host holds ACP agent sessions
           agentSessions={hostStatus?.connected === true && hostStatus.features.includes(HOST_FEATURE_ACP_SESSIONS)}
-          listPath={currentProject}
           onAgentSession={(tab) => {
             // Where a spawn would have gone: the split Ctrl+\ reserved, else the active group
             const pending = pendingSplitRef.current
@@ -7268,7 +7289,6 @@ export default function App(): React.JSX.Element {
             setNewSessionCwd(null)
             openAgentTerminal(tab, pending)
           }}
-          openAgentIds={openAgentIds}
           onCancel={() => {
             // Cancels the split Ctrl+\ reserved — closing the dialog leaves no empty pane
             pendingSplitRef.current = null

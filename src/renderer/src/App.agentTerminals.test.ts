@@ -26,7 +26,7 @@ vi.mock('./components/TerminalBody', () => ({
 }))
 
 const { localAcpCall } = await import('./lib/acpSessions')
-const { agentEndErrorsOf, agentTabDraw, agentTerminalRowsOf, agentTerminalTabOf, agentTerminalTabOfHeld, endAgentTerminal, openAgentTab, reopenableAgentRows, resumeAgentTerminal, startAgentTerminal } =
+const { agentEndErrorsOf, agentTabDraw, agentTerminalRowsOf, agentTerminalTabOf, agentTerminalTabOfHeld, endAgentTerminal, openAgentTab, resumeAgentTerminal, startAgentTerminal } =
   await import('./lib/agentTerminals')
 const { WorkbenchTabs } = await import('./components/WorkbenchTabs')
 const { AgentTerminalHead, AgentTerminalPane } = await import('./components/AgentTerminalPane')
@@ -84,10 +84,8 @@ describe('New Session › Terminal › an agent', () => {
     expect(dialog.match(/bypass=\{bypassPermissions\} onBypass=\{setBypassPermissions\}/g)).toHaveLength(2)
     // A picked agent takes the place of every field an account's session has (account, profile, roll, schedule)
     expect(dialog).toMatch(/\) : agentChosen && kind === 'terminal' && onAgentTerminal \? \(\s*<AgentTerminalStart/)
-    // The ended and running ones listed to open again, in the Terminal kind once a terminal agent is registered
-    expect(dialog).toContain("const terminalAgentsOffered = terminalAgentsOn && kind === 'terminal' && (agentData?.regs.some(isTerminalPresetRegistration) ?? false)")
-    expect(dialog).toContain('setRows(r.status === 200 ? agentTerminalRowsOf(r.body) : [])')
-    expect(dialog).toContain('const offered = reopenableAgentRows(rows, openAgentIds)')
+    // F5: no agent terminal session is listed to open again (see the test below for why none is lost)
+    expect(dialog).not.toContain('reopenableAgentRows')
     // Chat is held while an agent starts, and offered when the Host has proc or agent sessions (R14)
     expect(dialog).toContain('disabled={!chatOffered || agentStarting}')
     expect(app).toMatch(/onAgentTerminal=\{\(tab\) => \{[\s\S]*?openAgentTerminal\(tab, pending\)/)
@@ -175,16 +173,22 @@ describe('New Session › Terminal › an agent', () => {
     expect(app).toContain('onAgentEnd={(a) => void endAgentTab(a, false)}')
     expect(grid).toContain('endError={agentEndErrors[a.sessionId] ?? null}')
     expect(grid).toContain('onEnd={onAgentEnd ? () => onAgentEnd(a) : undefined}')
-    // New Session lists a running session whose tab is not open, so one whose tab went can be brought back
-    expect(app).toContain('openAgentIds={openAgentIds}')
+    // F5: New Session lists none to open again, so it is told none of the open tabs
+    expect(app).not.toContain('openAgentIds')
   })
 
-  it('New Session offers a running session that has no tab, under its own label, and an ended one under the other', () => {
-    const rows = agentTerminalRowsOf([ROW, { ...ROW, id: 'agt_00000000000b', alive: false }])
-    expect(reopenableAgentRows(rows, new Set()).map((r) => r.id)).toEqual([AGT, 'agt_00000000000b'])
-    expect(reopenableAgentRows(rows, new Set([AGT])).map((r) => r.id)).toEqual(['agt_00000000000b'])
-    expect(dialog).toContain("t('session.new.terminalAgents.running')")
-    expect(dialog).toContain("t('session.new.terminalAgents.reopen')")
+  // F5 (the person's answer "둘 다 빼기"): with New Session's two lists gone, no agent terminal session is lost, as no Claude
+  // session is. A running one always has a tab: main takes the pty of every session the Host starts or keeps (a start, a
+  // resume, a reconnect's sweep) and a session with no tab gets one; a restart's sync does the same. A tab's close ends the
+  // session first, as a Claude/Codex terminal tab's close kills its session, and the tab goes only once it ended. An ended
+  // session is continued from its conversation's history row (세션 이어하기).
+  it('leaves no running agent terminal session without a tab, and a tab’s close ends its session before the tab goes', () => {
+    expect(app).toMatch(/window\.api\.on\('agentTerminal:created', \(info\) => \{[\s\S]*?\} else void openHeldAgentTerminalRef\.current\(info\.id, true\)/)
+    expect(app).toContain('} else await openHeldAgentTerminal(h.id, true, h)')
+    const close = app.slice(app.indexOf('if (isAgentTerminalId(ref.id)) {'), app.indexOf('closeSession(ref.id)', app.indexOf('if (isAgentTerminalId(ref.id)) {')))
+    expect(close).toContain('if (agent?.alive) void endAgentTab(agent, true)')
+    expect(close).toContain('else dropAgentTab(ref.id, tabId)')
+    expect(app).toContain('} else if (close) dropAgentTab(id)')
   })
 
   it('records each open agent tab with the layout and brings back the ones the Host still lists', () => {

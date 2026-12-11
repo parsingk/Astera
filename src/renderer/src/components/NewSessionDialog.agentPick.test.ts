@@ -1,5 +1,5 @@
 // S5c Task 7a: New Session has two kinds, Terminal and Chat, and one account list in which Antigravity and OpenCode sit
-// beside the Claude and Codex accounts. A picked agent shows the picker, Cancel, Start and its reopen list, as a Claude
+// beside the Claude and Codex accounts. A picked agent shows the picker, Cancel and Start, as a Claude
 // account does, and none of an account's options; the account start hands onSpawn what it did before S5c. The agent forms
 // draw with renderToStaticMarkup, and the dialog's wiring is pinned by its text, as the App.*.test.ts files pin theirs.
 import { describe, it, expect, vi } from 'vitest'
@@ -14,7 +14,8 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string) => key, tm: (m: { key: string }) => translate('en', m.key as never, (m as { params?: never }).params) })
 }))
 
-const { AcpReopenList, AcpReopenRows, AgentChatStart, AgentTerminalStart } = await import('./NewSessionDialog')
+const dialogModule = await import('./NewSessionDialog')
+const { AgentChatStart, AgentTerminalStart } = dialogModule
 
 const dialog = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'NewSessionDialog.tsx'), 'utf8')
 
@@ -33,8 +34,8 @@ describe('New Session › a picked agent', () => {
   // The approved mockup (AgyStart, OpencodeStart): the agent forms use the Claude form's account-slot row, 계정 1 then the picker
   it('both agent forms put the 계정 1 slot label before the picker in an account-slot row', () => {
     const row = '<div class="account-slot single"><span class="slot-label">session.new.accountSlotPrimary</span><span id="picker"></span></div>'
-    const term = renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, openAgentIds: new Set<string>(), remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }))
-    const chat = renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }))
+    const term = renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }))
+    const chat = renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }))
     expect(term).toContain(row)
     expect(chat).toContain(row)
     // the Claude/Codex form's row is not a single one: it keeps main's 130px label column for the rolling slots
@@ -43,7 +44,7 @@ describe('New Session › a picked agent', () => {
   })
 
   it('a picked terminal agent shows the picker and Start, with no title, none of an account’s options and no hint', () => {
-    const html = renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, openAgentIds: new Set<string>(), remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }))
+    const html = renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }))
     expect(html).toContain('<span id="picker"></span>')
     expect(html).not.toContain('remote.sessions.sessionTitle')
     for (const k of NOT_FOR_AGENTS) expect(html).not.toContain(k)
@@ -51,7 +52,7 @@ describe('New Session › a picked agent', () => {
   })
 
   it('a picked chat agent shows the picker and Start, with no title or first message, none of an account’s options and no hint', () => {
-    const html = renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }))
+    const html = renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }))
     expect(html).toContain('<span id="picker"></span>')
     expect(html).not.toContain('remote.sessions.sessionTitle')
     expect(html).not.toContain('remote.sessions.prompt')
@@ -81,46 +82,38 @@ describe('New Session › the account start', () => {
   })
 })
 
-// Task 7a fix round 1: the Host's ACP sessions not closed stay reachable from New Session › Chat whatever the account
-// list shows. A tab closed does not end one, and with every chat agent hidden, missing or removed no agent's form is
-// there to list them (R9: the reopen lists ignore hidden).
-describe('New Session › the agent sessions to open again', () => {
-  const row = {
-    id: 'acp_0123456789ab',
-    kind: 'chat' as const,
-    title: 'Fix the login',
-    cwd: 'D:/work/app',
-    alive: true,
-    state: 'waiting',
-    lifecycle: 'ready' as const,
-    agent: { id: 'github-copilot', instanceId: 'ext_0000000b', name: 'Copilot', adapter: 'acp' as const }
-  }
-
-  it('draws nothing, not even its heading, when no session can be opened again', () => {
-    expect(renderToStaticMarkup(React.createElement(AcpReopenRows, { rows: [], route: 'D:/work/app', disabled: false, onOpen: () => {} }))).toBe('')
-    // Before the Host answered, and with its words not to be said, the list draws nothing either
-    expect(renderToStaticMarkup(React.createElement(AcpReopenList, { route: 'D:/work/app', disabled: false, onOpen: () => {}, showError: false }))).toBe('')
+// F5 (the person's answers, 2026-12-12: "둘 다 빼기", then "빼기" for the chat one): New Session lists no agent session to
+// open again, under the Claude/Codex forms or an agent's, Terminal or Chat, so its Terminal and Chat kinds end as they did
+// at c102087c. A running agent terminal has its tab (main's take of its pty opens one), a tab's close ends its session as a
+// Claude/Codex tab's does, and an ended one is continued from its history row.
+describe('New Session › no agent session to open again', () => {
+  it('has neither terminal list nor the chat list, nor what only they read', () => {
+    for (const gone of ['AgentTerminalReopenList', 'AcpReopenList', 'AcpReopenRows', 'reopenableAgentRows', 'reopenableOf', 'openAgentIds', 'listPath', 'terminalAgentsOffered',
+      'session.new.terminalAgents.running', 'session.new.terminalAgents.reopen', 'session.new.agent.reopen', 'remote-session-list'])
+      expect(dialog, gone).not.toContain(gone)
+    expect(Object.keys(dialogModule)).not.toContain('AcpReopenList')
+    expect(Object.keys(dialogModule)).not.toContain('AcpReopenRows')
   })
 
-  it('lists a session not closed under its heading, by its title and its agent', () => {
-    const html = renderToStaticMarkup(React.createElement(AcpReopenRows, { rows: [row], route: 'D:/work/app', disabled: false, onOpen: () => {} }))
-    expect(html).toContain('<label>session.new.agent.reopen</label>')
-    expect(html).toContain('Fix the login · Copilot')
+  it('ends the Claude/Codex form where c102087c ended it: the folder check’s line last', () => {
+    const at = dialog.indexOf("{t('session.new.checkingCli')}")
+    expect(dialog.slice(at, dialog.indexOf('\n}\n', at))).toBe("{t('session.new.checkingCli')}\n              </p>\n            )}\n          </>\n        )}\n      </div>\n    </div>\n  )")
   })
 
-  it('is wired: under the Chat account form while the Host holds agent sessions, with no error words; a picked chat agent keeps its own', () => {
-    expect(dialog).toMatch(/\{kind === 'chat' && agentSessions && onAgentSession && \(\s*<AcpReopenList route=\{cwd \?\? listPath\} disabled=\{starting\} onOpen=\{onAgentSession\} showError=\{false\} \/>/)
-    expect(dialog).toContain('<AcpReopenList route={cwd ?? listPath} disabled={starting} onOpen={onOpen} showError />')
-    expect(dialog).toContain('setRows(reopenableOf(acpRowsOf(r.body)))')
-    expect(dialog).toContain('{showError && listError !== null && <p className="modal-hint">{listError}</p>}')
+  it('ends each agent form at its Start row and its blocked line', () => {
+    for (const form of ['export function AgentChatStart(', 'export function AgentTerminalStart(']) {
+      const body = dialog.slice(dialog.indexOf(form))
+      const tail = body.slice(body.indexOf('{blocked !== null && <p className="modal-hint start-blocked">{blocked}</p>}'))
+      expect(tail.slice(0, tail.indexOf('\n}\n')), form).toBe('{blocked !== null && <p className="modal-hint start-blocked">{blocked}</p>}\n    </>\n  )')
+    }
   })
 })
 
 describe('New Session › the kind switch and the folder default', () => {
-  const noRemember = { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }
+  const noRemember = { picker, agent, cwd: 'D:/work/app', onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }
   it('a picked agent keeps "remember this account for this project", unticked by default', () => {
     for (const html of [
-      renderToStaticMarkup(React.createElement(AgentTerminalStart, { ...noRemember, openAgentIds: new Set<string>() })),
+      renderToStaticMarkup(React.createElement(AgentTerminalStart, noRemember)),
       renderToStaticMarkup(React.createElement(AgentChatStart, noRemember))
     ]) {
       expect(html).toContain('session.new.saveDefaultAccount')
@@ -184,8 +177,8 @@ describe('New Session › the kind switch and the folder default', () => {
 
 describe('New Session › an agent starts in a new worktree', () => {
   const forms = (over: object = {}) => [
-    renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, openAgentIds: new Set<string>(), remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm, ...over })),
-    renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm, ...over }))
+    renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm, ...over })),
+    renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm, ...over }))
   ]
   it('the worktree fields sit after the account field and before the remember box', () => {
     for (const html of forms()) {
@@ -243,8 +236,8 @@ describe('New Session › an agent starts in a new worktree', () => {
 
 // Release step 5 Task 7: the scheduler and Slack rows of the Antigravity and OpenCode start forms (mockup AgyStart, step 5)
 describe('New Session › a picked agent › the scheduler and Slack rows', () => {
-  const base = { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }
-  const term = (extra: object = {}): string => renderToStaticMarkup(React.createElement(AgentTerminalStart, { ...base, openAgentIds: new Set<string>(), ...extra }))
+  const base = { picker, agent, cwd: 'D:/work/app', onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }
+  const term = (extra: object = {}): string => renderToStaticMarkup(React.createElement(AgentTerminalStart, { ...base, ...extra }))
   const chat = (extra: object = {}): string => renderToStaticMarkup(React.createElement(AgentChatStart, { ...base, ...extra }))
 
   it('draws the scheduler box and the Slack box between the worktree block and the remember row, the label by kind', () => {
@@ -295,8 +288,8 @@ describe('New Session › a picked agent › the scheduler and Slack rows', () =
 // Release step 5 Task 7a (the person, 2026-12-12: "그래"): the Claude form's "권한 확인 없이 실행" on the Antigravity and OpenCode
 // start forms, kept with the session. Mockup AgyStart: the box right after the remember row
 describe('New Session › a picked agent › "권한 확인 없이 실행"', () => {
-  const base = { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps }
-  const term = (bypass: boolean): string => renderToStaticMarkup(React.createElement(AgentTerminalStart, { ...base, openAgentIds: new Set<string>(), bypass, onBypass: () => {} }))
+  const base = { picker, agent, cwd: 'D:/work/app', onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps }
+  const term = (bypass: boolean): string => renderToStaticMarkup(React.createElement(AgentTerminalStart, { ...base, bypass, onBypass: () => {} }))
   const chat = (bypass: boolean): string => renderToStaticMarkup(React.createElement(AgentChatStart, { ...base, bypass, onBypass: () => {} }))
 
   it('both agent forms draw the box right after the remember row and before Start, ticked as the dialog says', () => {

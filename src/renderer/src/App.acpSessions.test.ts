@@ -61,6 +61,27 @@ describe('App.tsx and the Host’s ACP agent sessions', () => {
 
 // The app check (task 11): an ACP tab struck through while it starts (D3), and a head row that spilled out of a narrow
 // pane over the next one (D2)
+// F5: New Session lists no ACP session to open again, so a tab's close ends its session as a Claude/Codex chat tab's
+// close does, and the tab goes only once the Host says it ended; a closed one's tab is only dropped
+describe('closing an ACP session’s tab', () => {
+  it('ends the session first, as a Claude/Codex tab’s close does, and drops the tab only once it ended', () => {
+    const close = src.slice(src.indexOf('if (isAcpSessionId(ref.id)) {'), src.indexOf('if (isAgentTerminalId(ref.id)) {'))
+    // One ending or ended already (canEndAcp false) has nothing left to end: its tab is only dropped
+    expect(close).toContain('if (acp && canEndAcp(acp.lifecycle)) void endAcpTab(acp, tabId)')
+    expect(close).toContain('else dropAcpTab(ref.id, tabId)')
+    expect(close).not.toContain('setAcpTabs(')
+    const end = src.slice(src.indexOf('const endAcpTab = async'), src.indexOf('\n  }\n', src.indexOf('const endAcpTab = async')))
+    expect(end).toContain('if (acpEnding.current.has(acp.id)) return')
+    expect(end).toContain('const said = await closeAcpSession(localAcpCall(acp.route), acp, (m) => tm(m) ?? \'\')')
+    expect(end).toContain('if (said !== null) toast.error(said)')
+    expect(end).toContain('else dropAcpTab(acp.id, tabId)')
+    const drop = src.slice(src.indexOf('const dropAcpTab = '), src.indexOf('\n  }\n', src.indexOf('const dropAcpTab = ')))
+    expect(drop).toContain('setAcpTabs((prev) => prev.filter((a) => a.id !== id))')
+    expect(drop).toContain('setAcpStatus(({ [id]: _s, ...rest }) => rest)')
+    expect(drop).toContain('dropTabFromTree(tabId)')
+  })
+})
+
 describe('an ACP session’s tab and head row', () => {
   it('strikes a tab through only once its session ended, a Runtime’s ACP tab too', () => {
     expect(grid).toContain('exited: acpTabEnded(a.lifecycle, a.alive)')

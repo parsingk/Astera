@@ -14,13 +14,13 @@ import {
   acpTabToOpen,
   actionsOf,
   canEndAcp,
+  closeAcpSession,
   createAcpAnswer,
   createAgentSessionArgs,
   headerActionsOf,
   lifecycleLabelKey,
   localAcpCall,
   remoteAcpCall,
-  reopenableOf,
   watchAcpSessions,
   type AcpCall,
   type AcpTabRef
@@ -203,9 +203,9 @@ describe('the rows and tabs of ACP sessions', () => {
     expect(acpRowsOf({ error: 'x' })).toEqual([])
   })
 
-  it('offers to reopen every session that is not closed', () => {
-    const rows = acpRowsOf([row(), row({ id: 'acp_00000000000c', lifecycle: 'closed' }), row({ id: 'acp_00000000000d', lifecycle: 'failed' })])
-    expect(reopenableOf(rows).map((r) => r.id)).toEqual(['acp_0123456789ab', 'acp_00000000000d'])
+  // F5: New Session lists no ACP session to open again, so nothing here picks the ones to list
+  it('has no list of sessions to open again', async () => {
+    expect(Object.keys(await import('./acpSessions'))).not.toContain('reopenableOf')
   })
 
   // A person's shell create has no startedBy (Task 9): nothing here reads it. The tab's calls go through the folder its
@@ -482,3 +482,31 @@ describe('canEndAcp', () => {
     expect(canEndAcp(undefined)).toBe(true)
   })
 })
+
+// F5 (the person's answer "빼기"): with New Session's list gone, a tab's close ends its ACP session as a Claude/Codex chat
+// tab's close ends its session (c102087c: closeSession → sessions.kill), so none runs on with no tab and no way back. Its
+// tab may go only once that says nothing: the session stopped, or had already ended (the Host's 409 with no code). Anything
+// else is said and the tab stays, with End session there; a call that failed before any Host answered is said in its words.
+describe('closeAcpSession', () => {
+  const tab: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/work', cwd: 'D:/work', title: null, agentName: 'Copilot', alive: true, lifecycle: 'ready' }
+  const words = (m: { key: string; params?: Record<string, unknown> }): string => t('en', m.key as never, m.params as never)
+  it('stops the session through the folder its tab’s calls go through, and says nothing once it stopped or had ended', async () => {
+    const calls: Array<[string, Record<string, unknown>]> = []
+    const answer = (status: number, body: unknown): AcpCall => async (cmd, args) => {
+      calls.push([cmd, args])
+      return { status, body }
+    }
+    expect(await closeAcpSession(answer(200, { stopped: true, via: 'kill' }), tab, words)).toBeNull()
+    expect(calls).toEqual([['sessions-stop', { id: 'acp_0123456789ab' }]])
+    expect(await closeAcpSession(answer(409, { error: 'session acp_0123456789ab has ended' }), tab, words)).toBeNull()
+  })
+  it('says what refused it otherwise, and a call that failed in its own words', async () => {
+    const refused: AcpCall = async () => ({ status: 409, body: { error: 'session is being restarted', code: 'BUSY' } })
+    expect(await closeAcpSession(refused, tab, words)).toBe(words(acpRefusalMessage({ status: 409, body: { error: 'session is being restarted', code: 'BUSY' } }, { agent: 'Copilot' })))
+    const down: AcpCall = async () => ({ status: 503, body: { code: 'HOST_NOT_RUNNING' } })
+    expect(await closeAcpSession(down, tab, words)).toBe(t('en', 'acp.session.hostDown'))
+    const broken: AcpCall = async () => Promise.reject(new Error("Error invoking remote method 'orch.command': Error: the pipe broke"))
+    expect(await closeAcpSession(broken, tab, words)).toBe('the pipe broke')
+  })
+})
+

@@ -84,13 +84,6 @@ export function agentTerminalRowsOf(body: unknown): AgentTerminalRow[] {
   })
 }
 
-/** The sessions the dialog offers to open in a tab: the ended ones, where Resume starts them on their own conversation,
- *  and a running one no tab is open for (`open`, the sessions with a tab), so a session whose tab went while it ran can
- *  always be brought back (final review, Important 1). */
-export function reopenableAgentRows(rows: readonly AgentTerminalRow[], open: ReadonlySet<string>): AgentTerminalRow[] {
-  return rows.filter((r) => !r.alive || !open.has(r.id))
-}
-
 /** The tab for a row reached through `route` (by default the folder it was started in). Its prompt is not in a row:
  *  main's pushes say it. */
 export function agentTerminalTabOf(row: AgentTerminalRow, termId: string, route: string = row.cwd ?? ''): AgentTerminalTab {

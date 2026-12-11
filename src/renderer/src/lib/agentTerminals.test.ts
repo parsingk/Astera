@@ -17,7 +17,6 @@ import {
   createAgentTerminalArgs,
   endAgentTerminal,
   openAgentTab,
-  reopenableAgentRows,
   resumeAgentTerminal,
   startAgentTerminal,
   stopAgentTerminal,
@@ -96,17 +95,9 @@ describe('the rows of an agent terminal session', () => {
     expect(acpRowsOf(body).map((r) => r.id)).toEqual(['acp_0123456789ab'])
   })
 
-  it('offers to open again the ones that are not alive', () => {
-    expect(reopenableAgentRows(agentTerminalRowsOf(body), new Set([AGT])).map((r) => r.id)).toEqual(['agt_00000000000b'])
-  })
-
-  // Final review, Important 1: a session still running with no tab open (its close was refused, or its tab dropped some
-  // other way) can always be brought back from New Session; one whose tab is open is not offered twice
-  it('offers a running session too while no tab of it is open', () => {
-    const rows = agentTerminalRowsOf(body)
-    expect(reopenableAgentRows(rows, new Set()).map((r) => r.id)).toEqual([AGT, 'agt_00000000000b'])
-    expect(reopenableAgentRows(rows, new Set(['agt_00000000000b'])).map((r) => r.id)).toEqual([AGT, 'agt_00000000000b'])
-    expect(reopenableAgentRows(rows, new Set([AGT, 'agt_00000000000b'])).map((r) => r.id)).toEqual(['agt_00000000000b'])
+  // F5: New Session lists no agent terminal session to open again, so nothing here picks the ones to list
+  it('has no list of sessions to open again', async () => {
+    expect(Object.keys(await import('./agentTerminals'))).not.toContain('reopenableAgentRows')
   })
 })
 

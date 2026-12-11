@@ -2115,10 +2115,7 @@ export const en: Record<keyof typeof ko, string> = {
   'session.new.kindLabel': 'Session type',
   'session.new.kindHostOld': 'Available once the Host has been replaced by the new version',
   // S5 Task 11: the New Session dialog's agent sessions to open again
-  'session.new.agent.reopen': 'Agent sessions you can open again',
   // S5b Task 9: New Session › Terminal's agent terminal sessions (Antigravity, OpenCode) to open again in a session tab
-  'session.new.terminalAgents.reopen': 'Ended agent sessions you can resume',
-  'session.new.terminalAgents.running': 'Running agent sessions with no tab open',
   'session.new.folderNotSelected': '(Not selected)',
   'session.new.pickFolder': 'Select…',
   'session.new.useWorktree': 'Start in a separate worktree',

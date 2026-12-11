@@ -1,6 +1,6 @@
-// The app's ACP agent sessions (S5 Task 11) speak in every language the app does: the New Session dialog's reopen list,
-// a start's refusals, the twelve lifecycles, the pane's buttons and notices, and the words a refusal is given from its
-// code (the Host's sentences are the CLI's, never shown).
+// The app's ACP agent sessions (S5 Task 11) speak in every language the app does: a start's refusals, the twelve
+// lifecycles, the pane's buttons and notices, and the words a refusal is given from its code (the Host's sentences are the
+// CLI's, never shown).
 import { describe, it, expect } from 'vitest'
 import { CATALOGS, LANGS } from './index'
 
@@ -8,7 +8,6 @@ const LIFECYCLES = ['created', 'starting', 'ready', 'running', 'awaitingApproval
 
 // The brief's keys, then the ones the app needs to word every refusal itself (the report lists them)
 const KEYS = [
-  'session.new.agent.reopen',
   'session.spawn.enforce.acpAgent',
   'session.spawn.signIn',
   ...LIFECYCLES.map((l) => `acp.lifecycle.${l}`),
@@ -89,5 +88,9 @@ describe('the ACP agent sessions’ words', () => {
       const m = CATALOGS[lang].messages as Record<string, string | undefined>
       expect(KEYS.filter((k) => /MCP/.test(m[k] ?? '')), lang).toEqual([])
     }
+  })
+  // F5 (the person's answer "빼기"): New Session's list of agent sessions to open again is gone
+  it('has no words left for New Session’s list of agent sessions to open again', () => {
+    for (const lang of LANGS) expect(Object.keys(CATALOGS[lang].messages), lang).not.toContain('session.new.agent.reopen')
   })
 })

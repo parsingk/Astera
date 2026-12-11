@@ -1,12 +1,9 @@
-// The app's agent terminal sessions (S5b Task 9) speak in every language the app does: New Session › Terminal's reopen
-// lists, the tab's marks, its Resume, and the words a refusal is given from its code (the Host's sentences are the
-// CLI's English, never shown).
+// The app's agent terminal sessions (S5b Task 9) speak in every language the app does: the tab's marks, its Resume, and
+// the words a refusal is given from its code (the Host's sentences are the CLI's English, never shown).
 import { describe, it, expect } from 'vitest'
 import { CATALOGS, LANGS } from './index'
 
 const KEYS = [
-  'session.new.terminalAgents.reopen',
-  'session.new.terminalAgents.running',
   'session.spawn.enforce.agentTerminal',
   'session.spawn.sandbox.agentTerminal',
   'agentTerminal.needs.permission',
@@ -50,5 +47,10 @@ describe('the agent terminal sessions’ words', () => {
     const en = CATALOGS.en.messages as Record<string, string>
     expect(en['agentTerminal.resume']).toBe('Resume')
     expect(en['agentTerminal.noConversation']).toBe('{agent} reported no conversation for this session, so there is none to resume. Start a new session.')
+  })
+  // F5 (the person's answer "둘 다 빼기"): New Session's two lists of agent terminal sessions to open again are gone
+  it('has no words left for New Session’s lists of agent terminal sessions to open again', () => {
+    for (const lang of LANGS)
+      for (const k of ['session.new.terminalAgents.reopen', 'session.new.terminalAgents.running']) expect(Object.keys(CATALOGS[lang].messages), `${lang} ${k}`).not.toContain(k)
   })
 })

@@ -45,30 +45,11 @@ import { backdropProps } from '../lib/backdrop'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
 import type { AgentDetection } from '../../../core/agents/detect'
 import type { AgentUsageStore } from '../../../core/agentTerminals/usage'
-import { isTerminalPresetRegistration } from '../../../core/agentTerminals/ids'
 import { defaultAgentPick, hasAccountGroup, loadAgentPickData, pickAfterKindSwitch, pickItemOf, pickValue, sessionPickGroups, type SessionPick } from '../lib/sessionPick'
 import { SessionAccountSelect } from './SessionAccountSelect'
-import {
-  acpRefusalMessage,
-  acpRowsOf,
-  acpTabOf,
-  acpTabTitle,
-  createAgentSessionArgs,
-  lifecycleLabelKey,
-  localAcpCall,
-  reopenableOf,
-  type AcpSessionRow,
-  type AcpTabRef
-} from '../lib/acpSessions'
+import { acpRefusalMessage, acpRowsOf, acpTabOf, createAgentSessionArgs, localAcpCall, type AcpTabRef } from '../lib/acpSessions'
 import { callErrorText } from '../lib/remoteSessions'
-import {
-  agentTerminalRowsOf,
-  agentTerminalTabOf,
-  reopenableAgentRows,
-  startAgentTerminal,
-  type AgentTerminalRow,
-  type AgentTerminalTab
-} from '../lib/agentTerminals'
+import { startAgentTerminal, type AgentTerminalTab } from '../lib/agentTerminals'
 
 const SOFT_LIMIT = 12
 const MAX_ROLL_ACCOUNTS = 3
@@ -87,10 +68,8 @@ export function NewSessionDialog({
   runtimes = [],
   onRemote,
   agentSessions = false,
-  listPath = null,
   onAgentSession,
-  onAgentTerminal,
-  openAgentIds = NO_IDS
+  onAgentTerminal
 }: {
   accounts: Account[]
   runningCount: number
@@ -129,16 +108,11 @@ export function NewSessionDialog({
   /** S5 Task 11: whether this computer's Host holds ACP agent sessions (it announced `acp-sessions`). Only then are the
    *  registered agents listed beside the accounts (S5c), and only then are they read. */
   agentSessions?: boolean
-  /** The folder the Host's agent sessions are listed through while none is picked here (the app's current project). */
-  listPath?: string | null
-  /** An agent session started or picked to open again, for its tab. */
+  /** An agent session started here, for its tab. */
   onAgentSession?: (tab: AcpTabRef) => void
-  /** S5b Task 9: an agent terminal session (Antigravity, OpenCode) started from an agent picked in the Terminal kind, an ended one
-   *  picked to resume from its tab, or a running one with no tab open picked to open. Offered while `agentSessions` is
-   *  (the same Host feature holds them). */
+  /** S5b Task 9: an agent terminal session (Antigravity, OpenCode) started from an agent picked in the Terminal kind, for its
+   *  tab. Offered while `agentSessions` is (the same Host feature holds them). */
   onAgentTerminal?: (tab: AgentTerminalTab) => void
-  /** The agent terminal sessions with a tab open: a running one without is offered to open (final review, Important 1). */
-  openAgentIds?: ReadonlySet<string>
 }): React.JSX.Element {
   const { t } = useI18n()
   const [cwd, setCwd] = useState<string | null>(initialCwd)
@@ -488,9 +462,6 @@ export function NewSessionDialog({
   }
   const agentItem = agentPick === null ? undefined : pickItemOf(groups, { kind: 'agent', id: agentPick })
   const agentChosen = agentItem !== undefined && !agentItem.disabled ? agentItem : undefined
-  // The agent terminal sessions to open again are listed under an account's Terminal form once a terminal agent is
-  // registered, hidden ones included: hiding is the account list's alone (R9)
-  const terminalAgentsOffered = terminalAgentsOn && kind === 'terminal' && (agentData?.regs.some(isTerminalPresetRegistration) ?? false)
   const onPick = (p: SessionPick): void => {
     if (p.kind === 'agent') {
       // The person's choice now: a folder's default must not replace it
@@ -774,7 +745,6 @@ export function NewSessionDialog({
             picker={picker}
             agent={{ id: agentChosen.pick.id, name: agentChosen.name }}
             cwd={cwd}
-            listPath={listPath}
             onOpen={onAgentSession}
             onCancel={onCancel}
             onStarting={onAgentStarting}
@@ -790,14 +760,12 @@ export function NewSessionDialog({
             picker={picker}
             agent={{ id: agentChosen.pick.id, name: agentChosen.name }}
             cwd={cwd}
-            listPath={listPath}
             onOpen={onAgentTerminal}
             onCancel={onCancel}
             onStarting={onAgentStarting}
             worktree={worktreeFields}
             prepareFolder={prepareAgentFolderHere}
             checking={resolvingRepo}
-            openAgentIds={openAgentIds}
             slackReady={slackReady}
             remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}
             bypass={bypassPermissions} onBypass={setBypassPermissions}
@@ -1011,14 +979,6 @@ export function NewSessionDialog({
                 {t('session.new.checkingCli')}
               </p>
             )}
-            {terminalAgentsOffered && onAgentTerminal && (
-              <AgentTerminalReopenList route={cwd ?? listPath} disabled={starting} onOpen={onAgentTerminal} openAgentIds={openAgentIds} />
-            )}
-            {/* The Chat side's counterpart: the Host's agent sessions to open again are reachable whatever the account
-                list shows (R9), and a refusal of their read says nothing in an account's form */}
-            {kind === 'chat' && agentSessions && onAgentSession && (
-              <AcpReopenList route={cwd ?? listPath} disabled={starting} onOpen={onAgentSession} showError={false} />
-            )}
           </>
         )}
       </div>
@@ -1076,8 +1036,7 @@ function AgentSchedSlackRows({
 }
 
 /** The Chat kind with an agent picked in the account list (S5 Task 11, S5c): the agent started on this computer's Host in
- *  the dialog's folder (`sessions-create --agent`), or one of the Host's agent sessions not closed, opened again in a tab.
- *  Only the picker, Cancel and Start are offered, as for a Claude account (R13): no title or first message, and nothing
+ *  the dialog's folder (`sessions-create --agent`). Only the picker, Cancel and Start are offered, as for a Claude account (R13): no title or first message, and nothing
  *  an account's session takes (a profile, a roll) beyond its scheduler and Slack rows and its "권한 확인 없이 실행" box
  *  (release step 5). The session takes its default name and its first request is typed in it. A refusal is the app's own
  *  words, from its code. */
@@ -1085,7 +1044,6 @@ export function AgentChatStart({
   picker,
   agent,
   cwd,
-  listPath,
   onOpen,
   onCancel,
   onStarting,
@@ -1102,7 +1060,6 @@ export function AgentChatStart({
   picker: React.ReactNode
   agent: { id: string; name: string }
   cwd: string | null
-  listPath: string | null
   onOpen: (tab: AcpTabRef) => void
   onCancel: () => void
   onStarting: (s: boolean) => void
@@ -1204,158 +1161,6 @@ export function AgentChatStart({
         </button>
       </div>
       {blocked !== null && <p className="modal-hint start-blocked">{blocked}</p>}
-      <AcpReopenList route={cwd ?? listPath} disabled={starting} onOpen={onOpen} showError />
-    </>
-  )
-}
-
-/** The Host's ACP agent sessions not closed, to open again in a tab: a tab closed does not end one. Read through the
- *  folder main checks a call against (the one picked, else the project), and asked again when it changes. Under a
- *  picked chat agent a refusal of the read is said (`showError`); under an account's Chat form nothing is, since that
- *  form does not need the list. Listed whatever the account list shows, hidden registrations included (R9). */
-export function AcpReopenList({
-  route,
-  disabled,
-  onOpen,
-  showError
-}: {
-  route: string | null
-  disabled: boolean
-  onOpen: (tab: AcpTabRef) => void
-  showError: boolean
-}): React.JSX.Element {
-  const { tm } = useI18n()
-  const [rows, setRows] = useState<AcpSessionRow[] | null>(null)
-  const [listError, setListError] = useState<string | null>(null)
-  // The words of a refusal are this render's (through a ref, so a new `tm` does not ask again)
-  const tmRef = useRef(tm)
-  tmRef.current = tm
-  useEffect(() => {
-    if (!route) return
-    let cancelled = false
-    void localAcpCall(route)('sessions-list', { acp: true }).then(
-      (r) => {
-        if (cancelled) return
-        if (r.status === 200) {
-          setRows(reopenableOf(acpRowsOf(r.body)))
-          setListError(null)
-        } else {
-          setRows(null)
-          setListError(tmRef.current(acpRefusalMessage(r)))
-        }
-      },
-      (err: unknown) => {
-        if (cancelled) return
-        setRows(null)
-        setListError(callErrorText(err))
-      }
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [route])
-  return (
-    <>
-      <AcpReopenRows rows={rows ?? []} route={route} disabled={disabled} onOpen={onOpen} />
-      {showError && listError !== null && <p className="modal-hint">{listError}</p>}
-    </>
-  )
-}
-
-/** The rows of AcpReopenList under their heading; nothing at all when there are none. */
-export function AcpReopenRows({
-  rows,
-  route,
-  disabled,
-  onOpen
-}: {
-  rows: readonly AcpSessionRow[]
-  route: string | null
-  disabled: boolean
-  onOpen: (tab: AcpTabRef) => void
-}): React.JSX.Element | null {
-  const { t } = useI18n()
-  if (rows.length === 0) return null
-  return (
-    <div className="field">
-      <label>{t('session.new.agent.reopen')}</label>
-      <ul className="remote-session-list">
-        {rows.map((r) => (
-          <li key={r.id}>
-            {/* Through the folder the list was read through, one main allows, whatever the session's own folder */}
-            <button type="button" disabled={disabled} onClick={() => onOpen(acpTabOf(r, route ?? ''))}>
-              <span className="remote-session-head">
-                <span className="remote-session-name">{acpTabTitle({ id: r.id, title: r.title, agentName: r.agent?.name ?? null })}</span>
-              </span>
-              <span className="remote-session-meta">
-                {[r.lifecycle ? t(lifecycleLabelKey(r.lifecycle)) : null, r.cwd, r.id].filter(Boolean).join(' · ')}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
-
-/** No agent terminal tab open: the default of the dialog's `openAgentIds`. */
-const NO_IDS: ReadonlySet<string> = new Set()
-
-/** The agent terminal sessions the Host still lists that can be opened in a tab: a running one with no tab open (one
- *  whose tab went while it ran, final review Important 1), and the ended ones, where Resume starts one again on its own
- *  conversation. Read through the folder main checks a call against (the one picked, else the project). Said nothing of
- *  when the Host does not answer: this sits under an account's session's form, which does not need it. */
-function AgentTerminalReopenList({
-  route,
-  disabled,
-  onOpen,
-  openAgentIds
-}: {
-  route: string | null
-  disabled: boolean
-  onOpen: (tab: AgentTerminalTab) => void
-  openAgentIds: ReadonlySet<string>
-}): React.JSX.Element | null {
-  const { t } = useI18n()
-  const [rows, setRows] = useState<AgentTerminalRow[]>([])
-  useEffect(() => {
-    setRows([])
-    if (!route) return
-    let cancelled = false
-    void localAcpCall(route)('sessions-list', { acp: true }).then(
-      (r) => !cancelled && setRows(r.status === 200 ? agentTerminalRowsOf(r.body) : []),
-      () => !cancelled && setRows([])
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [route])
-  // Read at each draw, so a session whose tab opens meanwhile is no longer offered as one without
-  const offered = reopenableAgentRows(rows, openAgentIds)
-  if (!route || offered.length === 0) return null
-  const group = (label: string, list: AgentTerminalRow[]): React.JSX.Element | null =>
-    list.length === 0 ? null : (
-      <div className="field">
-        <label>{label}</label>
-        <ul className="remote-session-list">
-          {list.map((r) => (
-            <li key={r.id}>
-              {/* Through the folder the list was read through, one main allows, whatever the session's own folder */}
-              <button type="button" disabled={disabled} onClick={() => onOpen(agentTerminalTabOf(r, r.id, route))}>
-                <span className="remote-session-head">
-                  <span className="remote-session-name">{r.agent.name}</span>
-                </span>
-                <span className="remote-session-meta">{[r.title, r.cwd, r.id].filter(Boolean).join(' · ')}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-    )
-  return (
-    <>
-      {group(t('session.new.terminalAgents.running'), offered.filter((r) => r.alive))}
-      {group(t('session.new.terminalAgents.reopen'), offered.filter((r) => !r.alive))}
     </>
   )
 }
@@ -1369,14 +1174,12 @@ export function AgentTerminalStart({
   picker,
   agent,
   cwd,
-  listPath,
   onOpen,
   onCancel,
   onStarting,
   worktree,
   prepareFolder,
   checking,
-  openAgentIds,
   remember,
   onRemember,
   slackReady = false,
@@ -1387,14 +1190,12 @@ export function AgentTerminalStart({
   picker: React.ReactNode
   agent: { id: string; name: string }
   cwd: string | null
-  listPath: string | null
   onOpen: (tab: AgentTerminalTab) => void
   onCancel: () => void
   onStarting: (s: boolean) => void
   worktree: React.ReactNode
   prepareFolder: () => Promise<AgentFolder>
   checking: boolean
-  openAgentIds: ReadonlySet<string>
   remember: boolean
   onRemember: (v: boolean) => void
   /** Whether a webhook is set: the Slack box is off and says so until it is. */
@@ -1487,7 +1288,6 @@ export function AgentTerminalStart({
         </button>
       </div>
       {blocked !== null && <p className="modal-hint start-blocked">{blocked}</p>}
-      <AgentTerminalReopenList route={cwd ?? listPath} disabled={starting} onOpen={onOpen} openAgentIds={openAgentIds} />
     </>
   )
 }
