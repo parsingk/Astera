@@ -16,6 +16,10 @@ describe('Select triggerMeta', () => {
     expect(t.indexOf('sel-value')).toBeLessThan(t.indexOf('sel-trigger-meta'))
     expect(t.indexOf('sel-trigger-meta')).toBeLessThan(t.indexOf('sel-caret'))
   })
+  it('marks the trigger has-meta only while the selected item has a triggerMeta', () => {
+    expect(trigger(renderToString(createElement(Select, { items, value: 'a', onChange: () => {} })))).toMatch(/class="sel-trigger has-meta"/)
+    expect(trigger(renderToString(createElement(Select, { items, value: 'c', onChange: () => {} })))).toMatch(/class="sel-trigger"/)
+  })
   it('does not draw an unselected item’s text', () => {
     const html = renderToString(createElement(Select, { items, value: 'a', onChange: () => {} }))
     expect(html).not.toContain('where B signs in')

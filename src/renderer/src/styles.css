@@ -1610,6 +1610,9 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
   font-size: 11px;
   opacity: 0.75;
 }
+.account-slot.single .slot-label {
+  flex: 0 0 56px;
+}
 .account-slot .sel-trigger {
   flex: 1;
 }
@@ -1663,7 +1666,8 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
 .sel-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sel-value.empty { color: var(--text-faint); }
 /* The selected item's triggerMeta: right-aligned inside the closed box, before the caret; the label shrinks first. */
-.sel-trigger-meta { flex: none; margin-left: auto; white-space: nowrap; font-size: 12px; color: var(--text-faint); }
+.sel-trigger.has-meta .sel-value { flex: 0 1 auto; }
+.sel-trigger-meta { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: auto; white-space: nowrap; font-size: 12px; color: var(--text-faint); }
 /* Fixed width so labels line up even when a row has no icon (the 'All accounts' row) */
 .sel-icon { flex: none; display: grid; place-items: center; width: 14px; height: 14px; color: var(--text-dim); }
 .sel-caret { flex: none; color: var(--text-dim); display: grid; place-items: center; transition: transform var(--ease); }

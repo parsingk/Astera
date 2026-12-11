@@ -1105,7 +1105,7 @@ export function AgentChatStart({
     <>
       <div className="field">
         <label>{t('session.field.account')}</label>
-        <div className="account-slot">
+        <div className="account-slot single">
           <span className="slot-label">{t('session.new.accountSlotPrimary')}</span>
           {picker}
         </div>
@@ -1360,7 +1360,7 @@ export function AgentTerminalStart({
     <>
       <div className="field">
         <label>{t('session.field.account')}</label>
-        <div className="account-slot">
+        <div className="account-slot single">
           <span className="slot-label">{t('session.new.accountSlotPrimary')}</span>
           {picker}
         </div>

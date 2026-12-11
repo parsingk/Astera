@@ -212,7 +212,7 @@ export function Select({
       <button
         ref={triggerRef}
         type="button"
-        className="sel-trigger"
+        className={selected?.triggerMeta ? 'sel-trigger has-meta' : 'sel-trigger'}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel}

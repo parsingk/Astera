@@ -27,11 +27,14 @@ const NOT_FOR_AGENTS = ['session.new.rollLabel', 'session.new.schedLabel', 'sess
 describe('New Session › a picked agent', () => {
   // The approved mockup (AgyStart, OpencodeStart): the agent forms use the Claude form's account-slot row, 계정 1 then the picker
   it('both agent forms put the 계정 1 slot label before the picker in an account-slot row', () => {
-    const row = '<div class="account-slot"><span class="slot-label">session.new.accountSlotPrimary</span><span id="picker"></span></div>'
+    const row = '<div class="account-slot single"><span class="slot-label">session.new.accountSlotPrimary</span><span id="picker"></span></div>'
     const term = renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, openAgentIds: new Set<string>(), remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps }))
     const chat = renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps }))
     expect(term).toContain(row)
     expect(chat).toContain(row)
+    // the Claude/Codex form's row is not a single one: it keeps main's 130px label column for the rolling slots
+    expect(dialog).toContain('<div className="account-slot" key={slot}>')
+    expect(dialog.match(/account-slot single/g)).toHaveLength(2)
   })
 
   it('a picked terminal agent shows the picker and Start, with no title, none of an account’s options and no hint', () => {
