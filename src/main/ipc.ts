@@ -79,8 +79,7 @@ import { applyAdoptRolling } from './host/adoptRolling'
 import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdopt'
 import { reattachSessions, type ReattachResult } from './host/reattach'
 import { adoptAgentTerminal, agentTerminalNameOf, agentTerminalStateOf, createAgentTerminalStates } from './agentTerminals'
-import { agentScheduleTap } from './agentSend'
-import { scheduleConfigOf, type ScheduleRule } from '../core/scheduler/rule'
+import { agentScheduleTap, registerAgentSchedule } from './agentSend'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
 import { createPluginsRoute, hostSender } from './host/pluginsRoute'
 import { createPanelAsker } from './plugins/panelAsk'
@@ -107,7 +106,6 @@ import { needsHostAgents } from '../core/orchestration/hostAgents'
 import { needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordinator'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
-import { isAcpSessionId } from '../core/acpSessions/ids'
 import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions } from '../core/orchestration/hostAcpSessions'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
 import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
@@ -4537,18 +4535,15 @@ export function registerIpc(
     agentProfileId: await core.profileConversations.profileOf(sessionId)
   }))
 
-  // Turning a schedule off — the banner button
   // An Antigravity or OpenCode session's schedule, keyed by the session's own id. False for a config that is not valid or an
-  // id that is not that kind's (`agt_` for a terminal, `acp_` for a chat). The scheduler holds it busy until the Host says free.
-  ipcMain.handle('scheduler.registerAgent', (_e, id: unknown, schedule: unknown, kind: unknown): boolean => {
-    if (!scheduler || typeof id !== 'string' || (kind !== 'terminal' && kind !== 'chat')) return false
-    if (!(kind === 'terminal' ? isAgentTerminalId(id) : isAcpSessionId(id))) return false
-    const s = schedule as { rule?: ScheduleRule | null; command?: unknown } | null
-    const config = scheduleConfigOf(s?.rule ?? null, typeof s?.command === 'string' ? s.command : '')
-    if (config === null) return false
-    scheduler.registerAgent(id, config, kind)
-    return true
-  })
+  // id that is not that kind's (`agt_` for a terminal, `acp_` for a chat). The entry starts from the state main last heard of
+  // the agent (registerAgentSchedule); with none known the scheduler holds it busy until the Host says free.
+  ipcMain.handle('scheduler.registerAgent', (_e, id: unknown, schedule: unknown, kind: unknown): boolean =>
+    scheduler
+      ? registerAgentSchedule({ scheduler, lastState: (sid, k) => (k === 'terminal' ? agentTerminalStates.stateOf(sid) : null) }, id, schedule, kind)
+      : false
+  )
+  // Turning a schedule off — the banner button
   ipcMain.handle('scheduler.disable', (_e, sessionId: string) => scheduler?.disable(sessionId))
   // The banner's snapshot, read once per session as the renderer adopts it: session:schedState is
   // pushed on changes only, so a renderer that mounted after the schedule was registered (a reload)

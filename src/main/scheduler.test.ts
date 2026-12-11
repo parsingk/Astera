@@ -450,13 +450,13 @@ describe('chat sessions', () => {
 describe('agent sessions', () => {
   const codeError = (code: string): Error => Object.assign(new Error(`refused: ${code}`), { code })
 
-  const agentHarness = (rejectWith: { codes: string[] } = { codes: [] }) => {
+  const agentHarness = (rejectWith: { codes: string[]; typed?: true } = { codes: [] }) => {
     const logs: string[] = []
     const h = harness({
       log: (m) => logs.push(m),
       deliver: async (id, text) => {
         const code = rejectWith.codes.shift()
-        if (code) throw codeError(code)
+        if (code) throw Object.assign(codeError(code), rejectWith.typed ? { typed: true } : {})
         h.delivered.push({ id, text })
       }
     })
@@ -500,5 +500,26 @@ describe('agent sessions', () => {
     expect(h.coord.stateOf('agt_1')).not.toBeNull()
     await vi.advanceTimersByTimeAsync(15_000) // the next tick sends it again
     expect(h.delivered).toEqual([{ id: 'agt_1', text: 'go' }])
+  })
+
+  it('a Claude entry whose deliver says NOT_FOUND is not dropped, and a rekey keeps it', async () => {
+    const h = agentHarness({ codes: ['NOT_FOUND'] })
+    h.coord.register(info('s1', everyMin('go')))
+    await vi.advanceTimersByTimeAsync(60_000 + 15_000)
+    expect(h.coord.stateOf('s1')).not.toBeNull()
+    h.coord.rekey('s1', 's2')
+    expect(h.coord.stateOf('s2')).not.toBeNull()
+    expect(h.logs.some((l) => l.includes('schedule dropped'))).toBe(false)
+  })
+
+  it('a rejection that says the text was typed ends the round without a retry', async () => {
+    const h = agentHarness({ codes: ['AGENT_BUSY'], typed: true })
+    h.coord.registerAgent('agt_1', everyMin('go'), 'terminal')
+    h.coord.handleBusy('agt_1', false)
+    await vi.advanceTimersByTimeAsync(60_000 + 15_000)
+    expect(h.logs.some((l) => l.includes('schedule round dropped session=agt_1: typed, Enter withheld'))).toBe(true)
+    await vi.advanceTimersByTimeAsync(30_000) // the next ticks must not send it again
+    expect(h.delivered).toEqual([])
+    expect(h.coord.stateOf('agt_1')).not.toBeNull() // the schedule itself stays
   })
 })

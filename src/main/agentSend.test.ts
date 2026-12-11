@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { AgentSendError, agentScheduleTap, hostAgentDriver, isAgentSessionId, ptyWriteOrThrow } from './agentSend'
+import { AgentSendError, agentScheduleTap, registerAgentSchedule, hostAgentDriver, isAgentSessionId, ptyWriteOrThrow } from './agentSend'
 import type { ScheduleConfig } from '../core/types'
 
 const AGT = 'agt_0123456789ab'
@@ -51,6 +51,16 @@ describe('hostAgentDriver', () => {
     expect(err).toBeInstanceOf(AgentSendError)
     expect((err as AgentSendError).code).toBe('AGENT_BUSY')
     expect((err as AgentSendError).message).toContain('prompt')
+  })
+
+  it('details.typed marks the error: the text is already in the agent\'s input', async () => {
+    const busy = driverAnswering({ status: 409, body: { code: 'AGENT_BUSY', error: 'x', details: { reason: 'prompt', typed: true } } })
+    const err = (await busy.driver.deliver(AGT, 'x').catch((e: unknown) => e)) as AgentSendError
+    expect(err.typed).toBe(true)
+    const ended = driverAnswering({ status: 409, body: { code: 'SESSION_ENDED', error: 'x', details: { typed: true } } })
+    expect(((await ended.driver.deliver(AGT, 'x').catch((e: unknown) => e)) as AgentSendError).typed).toBe(true)
+    const plain = driverAnswering({ status: 409, body: { code: 'AGENT_BUSY', error: 'x', details: { reason: 'working' } } })
+    expect(((await plain.driver.deliver(AGT, 'x').catch((e: unknown) => e)) as AgentSendError).typed).toBeUndefined()
   })
 
   it('400 EMPTY_TEXT keeps its code', async () => {
@@ -157,5 +167,45 @@ describe('agentScheduleTap', () => {
     const r = rig(null)
     r.tap(push('waiting'), 'terminal')
     expect(r.calls.some((c) => c.startsWith('register'))).toBe(false)
+  })
+})
+
+describe('registerAgentSchedule', () => {
+  const cmd = { rule: { kind: 'interval', minutes: 5 }, command: 'go' }
+  const rig = (last: { state: string; prompt: string | null; alive: boolean } | null) => {
+    const calls: string[] = []
+    const scheduler = {
+      registerAgent: (id: string, _c: ScheduleConfig, kind: string) => void calls.push(`register ${id} ${kind}`),
+      handleBusy: (id: string, busy: boolean) => void calls.push(`busy ${id} ${busy}`)
+    }
+    const run = (id: string, schedule: unknown, kind: unknown) => registerAgentSchedule({ scheduler, lastState: () => last }, id, schedule, kind)
+    return { calls, run }
+  }
+
+  it('a known waiting state with no prompt starts the entry free', () => {
+    const r = rig({ state: 'waiting', prompt: null, alive: true })
+    expect(r.run(AGT, cmd, 'terminal')).toBe(true)
+    expect(r.calls).toEqual([`register ${AGT} terminal`, `busy ${AGT} false`])
+  })
+
+  it('no known state leaves it busy (registerAgent starts busy)', () => {
+    const r = rig(null)
+    expect(r.run(AGT, cmd, 'terminal')).toBe(true)
+    expect(r.calls).toEqual([`register ${AGT} terminal`])
+  })
+
+  it('a prompt or working state reads busy', () => {
+    const r = rig({ state: 'waiting', prompt: 'permission', alive: true })
+    r.run(AGT, cmd, 'terminal')
+    expect(r.calls).toEqual([`register ${AGT} terminal`, `busy ${AGT} true`])
+  })
+
+  it('answers false for an invalid config, a bad kind, or an id of the other kind, and registers nothing', () => {
+    const r = rig(null)
+    expect(r.run(AGT, { rule: { kind: 'interval', minutes: 5 }, command: '  ' }, 'terminal')).toBe(false)
+    expect(r.run(AGT, cmd, 'other')).toBe(false)
+    expect(r.run(ACP, cmd, 'terminal')).toBe(false)
+    expect(r.run(AGT, cmd, 'chat')).toBe(false)
+    expect(r.calls).toEqual([])
   })
 })

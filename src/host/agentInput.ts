@@ -71,8 +71,8 @@ export function createAgentInput(d: {
     // The agent may have opened a prompt, started working, or gone unreadable while the text was being drawn: Enter needs the
     // same known-free verdict as the paste did, since an Enter at a prompt approves it.
     const after = d.agentTurn(id)
-    if (after === null || !after.alive) return { ok: false, code: 'ENDED' }
-    if (agentTerminalBusy(after)) return { ok: false, code: 'BUSY', reason: busyReason(after) }
+    if (after === null || !after.alive) return { ok: false, code: 'ENDED', typed: true }
+    if (agentTerminalBusy(after)) return { ok: false, code: 'BUSY', reason: busyReason(after), typed: true }
     d.write(pty, '\r', person)
     return { ok: true }
   }

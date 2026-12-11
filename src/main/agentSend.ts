@@ -3,20 +3,23 @@
 // itself. Also the one rule that a write to a session main does not hold is an error, and the tap that turns the Host's
 // `agent-terminal-state` pushes into the scheduler's busy, exit and re-arm.
 import { isAcpSessionId } from '../core/acpSessions/ids'
+import { scheduleConfigOf } from '../core/scheduler/rule'
 import { agentTerminalBusy } from '../core/agentTerminals/busy'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import type { SessionState } from '../core/hooks/sessionState'
 import type { SessionDriver, ForPerson } from '../core/sessions/sessionDriver'
-import type { ScheduleConfig } from '../core/types'
+import type { ScheduleConfig, ScheduleRule } from '../core/types'
 import type { SchedulerCoordinator } from './scheduler'
 
 export type AgentSendCode = 'NOT_FOUND' | 'SESSION_ENDED' | 'AGENT_BUSY' | 'EMPTY_TEXT' | 'HOST'
 
 /** A send that did not happen. The scheduler reads `code`: a gone session ends the entry, anything else is a refusal. */
 export class AgentSendError extends Error {
+  /** `typed`: the text is already in the agent's input, only the Enter was withheld; sending it again would type it twice. */
   constructor(
     readonly code: AgentSendCode,
-    message: string
+    message: string,
+    readonly typed?: true
   ) {
     super(message)
     this.name = 'AgentSendError'
@@ -44,9 +47,9 @@ export function hostAgentDriver(call: AgentSendCall): SessionDriver {
       if (answer.status === 200 && body.ok === true) return
       const message = typeof body.error === 'string' ? body.error : `the Host answered ${answer.status}`
       const code = typeof body.code === 'string' && CODES.has(body.code) ? (body.code as AgentSendCode) : 'HOST'
-      const details = typeof body.details === 'object' && body.details !== null ? (body.details as { reason?: unknown }) : null
+      const details = typeof body.details === 'object' && body.details !== null ? (body.details as { reason?: unknown; typed?: unknown }) : null
       const reason = code === 'AGENT_BUSY' && typeof details?.reason === 'string' ? ` (${details.reason})` : ''
-      throw new AgentSendError(code, `${message}${reason}`)
+      throw new AgentSendError(code, `${message}${reason}`, details?.typed === true ? true : undefined)
     }
   }
 }
@@ -84,4 +87,30 @@ export function agentScheduleTap(d: {
     const busy = agentTerminalBusy({ alive: true, state: m.state as SessionState, prompt: m.prompt as 'permission' | 'question' | null })
     d.scheduler.handleBusy(m.id, busy ?? true)
   }
+}
+
+/** The `scheduler.registerAgent` IPC's body. False for a config that is not valid, a kind that is not terminal or chat, or an id
+ *  of the other kind. A new entry starts busy, and `lastState` (what main last heard of the session) seeds it: agents push only
+ *  on a change, so without this a schedule made after the last push would wait for a push that never comes. `lastState` is the
+ *  seam for `acp_`: pass that kind's own state store. No known state leaves the entry busy. */
+export function registerAgentSchedule(
+  d: {
+    scheduler: Pick<SchedulerCoordinator, 'registerAgent' | 'handleBusy'>
+    lastState(id: string, kind: 'terminal' | 'chat'): { state: string; prompt: string | null; alive: boolean } | null
+  },
+  id: unknown,
+  schedule: unknown,
+  kind: unknown
+): boolean {
+  if (typeof id !== 'string' || (kind !== 'terminal' && kind !== 'chat')) return false
+  if (!(kind === 'terminal' ? isAgentTerminalId(id) : isAcpSessionId(id))) return false
+  const s = schedule as { rule?: ScheduleRule | null; command?: unknown } | null
+  const config = scheduleConfigOf(s?.rule ?? null, typeof s?.command === 'string' ? s.command : '')
+  if (config === null) return false
+  d.scheduler.registerAgent(id, config, kind)
+  const last = d.lastState(id, kind)
+  if (last?.alive) {
+    d.scheduler.handleBusy(id, agentTerminalBusy({ alive: true, state: last.state as SessionState, prompt: last.prompt as 'permission' | 'question' | null }) ?? true)
+  }
+  return true
 }

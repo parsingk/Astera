@@ -37,7 +37,9 @@ describe('agent-send', () => {
     [{ ok: false, code: 'ENDED' }, 409, 'SESSION_ENDED', undefined],
     [{ ok: false, code: 'EMPTY' }, 400, 'EMPTY_TEXT', undefined],
     [{ ok: false, code: 'BUSY', reason: 'prompt' }, 409, 'AGENT_BUSY', { reason: 'prompt' }],
-    [{ ok: false, code: 'BUSY', reason: 'not-ready' }, 409, 'AGENT_BUSY', { reason: 'not-ready' }]
+    [{ ok: false, code: 'BUSY', reason: 'not-ready' }, 409, 'AGENT_BUSY', { reason: 'not-ready' }],
+    [{ ok: false, code: 'BUSY', reason: 'prompt', typed: true }, 409, 'AGENT_BUSY', { reason: 'prompt', typed: true }],
+    [{ ok: false, code: 'ENDED', typed: true }, 409, 'SESSION_ENDED', { typed: true }]
   ])('%j answers %i %s', async (result, status, code, details) => {
     const { deps } = depsWith(result)
     const r = await handleCommand(deps, shell, 'agent-send', { id: AGT, text: 'go', by: 'slack' })

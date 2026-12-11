@@ -2680,9 +2680,10 @@ export async function handleCommand(
       return conflict(`could not send to ${id}: ${e instanceof Error ? e.message : String(e)}`)
     }
     if (r.ok) return okBody({ ok: true })
-    if (r.code === 'BUSY') return coded(409, `session ${id} is not free (${r.reason})`, 'AGENT_BUSY', { reason: r.reason })
+    if (r.code === 'BUSY')
+      return coded(409, `session ${id} is not free (${r.reason})`, 'AGENT_BUSY', { reason: r.reason, ...(r.typed ? { typed: true } : {}) })
     if (r.code === 'NOT_FOUND') return coded(404, `unknown session: ${id}`, 'NOT_FOUND')
-    if (r.code === 'ENDED') return coded(409, `session ${id} has ended`, 'SESSION_ENDED')
+    if (r.code === 'ENDED') return coded(409, `session ${id} has ended`, 'SESSION_ENDED', r.typed ? { typed: true } : undefined)
     return coded(400, 'there is no text to type', 'EMPTY_TEXT')
   }
   if (cmd === 'handoff') {
