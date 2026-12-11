@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { ProjectSummary } from '../../../core/types'
-import { ProjectRow, ScanStatus } from './HistoryBrowser'
+import type { HistoryEntry, ProjectSummary } from '../../../core/types'
+import { ProjectRow, ScanStatus, SessionRow } from './HistoryBrowser'
 
 // UnderstandingView.test.ts 와 같은 이유 — I18nProvider 의 효과는 renderToStaticMarkup 에서 돌지
 // 않고 실제 window.api 도 없다. 훅을 갈아 끼우면 jsdom 없이 진짜 렌더를 볼 수 있다.
@@ -64,5 +64,40 @@ describe('ScanStatus — Codex 기록을 처음 훑는 동안', () => {
   it('끝났거나 소식이 없으면 아무것도 그리지 않는다', () => {
     expect(renderToStaticMarkup(React.createElement(ScanStatus, { scan: { active: false, done: 340, total: 340 } }))).toBe('')
     expect(renderToStaticMarkup(React.createElement(ScanStatus, { scan: null }))).toBe('')
+  })
+})
+
+const claudeEntry: HistoryEntry = {
+  id: 'a1:s1',
+  accountId: 'a1',
+  sessionId: 's1',
+  projectPath: 'D:/work/astera',
+  title: '쿠폰 오류',
+  updatedAt: '2026-12-12T01:00:00.000Z',
+  filePath: 'D:/x.jsonl',
+  awaitingReply: false,
+  rootUuid: null
+}
+const agentEntry: HistoryEntry = { ...claudeEntry, id: 'agent:antigravity:c1', accountId: 'agent:antigravity', filePath: '', agent: { kind: 'antigravity', store: 'agy', steps: 14 } }
+const renderRow = (entry: HistoryEntry): string =>
+  renderToStaticMarkup(React.createElement(SessionRow, { entry, account: undefined, unread: false, onOpenPreview: () => {}, onResume: () => {} }))
+
+describe('SessionRow', () => {
+  it('draws an agent row with its own logo alone, its name in the title and its step count before the time', () => {
+    const html = renderRow(agentEntry)
+    expect(html).toContain('provider-badge antigravity')
+    expect(html).not.toContain('provider-badge claude')
+    expect(html).not.toContain('color-dot')
+    expect(html).toContain('Antigravity ·')
+    expect(html).toContain('history.agent.steps {&quot;n&quot;:14} · ')
+  })
+
+  it('leaves a Claude row as it was, and a row with no step count without one', () => {
+    const html = renderRow(claudeEntry)
+    expect(html).toContain('color-dot')
+    expect(html).toContain('provider-badge claude')
+    expect(html).not.toContain('history.agent.steps')
+    expect(renderRow({ ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2' } })).not.toContain('history.agent.steps')
+    expect(renderRow({ ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2' } })).toContain('provider-badge opencode')
   })
 })

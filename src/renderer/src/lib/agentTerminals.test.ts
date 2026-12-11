@@ -206,6 +206,9 @@ describe('the Host’s commands of an agent terminal', () => {
     expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', bypassPermissions: true })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', bypassPermissions: true })
     expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', bypassPermissions: false })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', bypassPermissions: false })
     expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '' })).not.toHaveProperty('bypassPermissions')
+    // A start on a past conversation carries its id and store, both or neither
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', conversation: 'ses_x', conversationStore: 'opencode-v2' })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', conversation: 'ses_x', conversationStore: 'opencode-v2' })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', conversation: 'ses_x' })).not.toHaveProperty('conversation')
     const command = stubHost(() => ({ status: 200, body: row({ state: 'unknown' }) }))
     const r = await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'Antigravity (work)' })
     expect(command.mock.calls).toEqual([['D:/w', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w' }]])
@@ -338,6 +341,11 @@ describe('agentTerminalRefusalMessage', () => {
     expect(agentTerminalRefusalMessage(r(400, { code: 'UNSUPPORTED_AGENT' }), { agent: 'Copilot' })).toEqual({ key: 'agentTerminal.unsupportedAgent', params: { agent: 'Copilot' } })
     // A resume refused UNSUPPORTED_AGENT (its registration changed) answers 409 with the same code
     expect(agentTerminalRefusalMessage(r(409, { code: 'UNSUPPORTED_AGENT' }), { agent: 'X' })).toEqual({ key: 'agentTerminal.unsupportedAgent', params: { agent: 'X' } })
+    // History's 이어서 열기 (release step 6): a conversation the registered agent cannot open
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v1', agentMajor: 2 } }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.storeMismatch', params: { store: '1.x', major: '2' } })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v2', agentMajor: 1 } }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.storeMismatch', params: { store: '2.x', major: '1' } })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_VERSION_UNKNOWN' }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.versionUnknown' })
+    expect(agentTerminalRefusalMessage(r(400, { code: 'CONVERSATION_AGENT_MISMATCH' }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.otherAgent', params: { agent: 'OpenCode' } })
     expect(agentTerminalRefusalMessage(r(409, { error: 'SANDBOX_UNAVAILABLE: agent-terminal', code: 'SANDBOX_UNAVAILABLE' }), {})).toEqual({ key: 'session.spawn.sandbox.agentTerminal' })
     expect(agentTerminalRefusalMessage(r(424, { code: 'COMMAND_REFUSED', agent: 'OpenCode' }), {})).toEqual({ key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'COMMAND_REFUSED' } })
     expect(agentTerminalRefusalMessage(r(424, { code: 'PROVIDER_CRASH', agent: 'OpenCode' }), {})).toEqual({ key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'PROVIDER_CRASH' } })

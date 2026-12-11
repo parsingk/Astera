@@ -121,6 +121,15 @@ export function agentTerminalCodeMessage(r: { status: number; body: unknown }, a
       return { key: 'agentTerminal.noConversation', params: { agent: name } }
     case 'BUSY':
       return { key: 'agentTerminal.busy' }
+    // History's 이어서 열기 (release step 6): a conversation the registered agent cannot open
+    case 'CONVERSATION_STORE_MISMATCH': {
+      const d = ((r.body ?? {}) as { details?: { store?: unknown; agentMajor?: unknown } }).details
+      return { key: 'history.agent.storeMismatch', params: { store: d?.store === 'opencode-v1' ? '1.x' : '2.x', major: String(d?.agentMajor ?? '') } }
+    }
+    case 'CONVERSATION_VERSION_UNKNOWN':
+      return { key: 'history.agent.versionUnknown' }
+    case 'CONVERSATION_AGENT_MISMATCH':
+      return { key: 'history.agent.otherAgent', params: { agent: name } }
     default:
       return null
   }

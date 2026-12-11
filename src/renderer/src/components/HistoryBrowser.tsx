@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { Account, HistoryEntry, ProjectSummary, ScheduleConfig, SessionKind, TranscriptPreview } from '../../../core/types'
 import { ResumeDialog } from './ResumeDialog'
 import { AccountSelect } from './AccountSelect'
-import { ProviderBadge } from './ProviderBadge'
+import { AgentBadge, ProviderBadge } from './ProviderBadge'
+import { AgentResumeDialog } from './AgentResumeDialog'
+import { assistantLabel } from '../lib/agentHistory'
+import type { AgentTerminalTab } from '../lib/agentTerminals'
 import { ResumeGlyph } from './ResumeGlyph'
 import { isGhostAccountId } from '../../../core/accounts/ghostId'
 import { confirmModal } from '../lib/confirm'
@@ -50,6 +53,59 @@ export function ScanStatus({ scan }: { scan: ScanState | null }): React.JSX.Elem
   return (
     <li className="history-sentinel" role="status">
       {t('history.scan.codex', { done: scan.done, total: scan.total })}
+    </li>
+  )
+}
+
+/** One session row. An Antigravity or OpenCode conversation draws its agent's logo alone in the place of the account's colour dot
+ *  and badge (it has no account), and its step count before the time. Exported for HistoryBrowser.test.ts. */
+export function SessionRow({
+  entry: e,
+  account,
+  unread,
+  onOpenPreview,
+  onResume
+}: {
+  entry: HistoryEntry
+  account: Account | undefined
+  unread: boolean
+  onOpenPreview: () => void
+  onResume: () => void
+}): React.JSX.Element {
+  const { t } = useI18n()
+  const time = new Date(e.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return (
+    <li
+      className="session-row"
+      title={`${e.title} · ${e.agent ? `${assistantLabel(e, undefined)} · ` : ''}${new Date(e.updatedAt).toLocaleString()}`}
+      onClick={onOpenPreview}
+    >
+      {e.agent ? (
+        <AgentBadge kind={e.agent.kind} />
+      ) : (
+        <>
+          {/* A ghost gets a hollow dot: its colour is a single grey, so colour alone would not separate
+              it from a registered account that happens to be grey */}
+          <span className={isGhostAccountId(e.accountId) ? 'color-dot ghost' : 'color-dot'} style={{ background: account?.color ?? '#888' }} />
+          <ProviderBadge provider={account?.provider} />
+        </>
+      )}
+      {unread && <span className="unread-dot" />}
+      <span className="entry-title">{e.title}</span>
+      <span className="entry-sub">{e.agent?.steps !== undefined ? `${t('history.agent.steps', { n: e.agent.steps })} · ${time}` : time}</span>
+      {/* Same ghost button as the worktree row actions — .icon-btn (28×28) is for panel header
+          toolbars and is far too big inside a row */}
+      <button
+        className="ghost"
+        title={t('history.entry.resume')}
+        aria-label={t('history.entry.resume')}
+        onClick={(ev) => {
+          ev.stopPropagation() // the button is resume — stops propagation to the row click (preview)
+          onResume()
+        }}
+      >
+        <ResumeGlyph />
+      </button>
     </li>
   )
 }
@@ -188,41 +244,17 @@ export function ProjectRow({
           style={{ borderLeftColor: accountOf(sessions[0]?.accountId ?? '')?.color }}
         >
           {sessions.map((e) => (
-            <li
+            <SessionRow
               key={e.id}
-              className="session-row"
-              title={`${e.title} · ${new Date(e.updatedAt).toLocaleString()}`}
-              onClick={() => {
+              entry={e}
+              account={accountOf(e.accountId)}
+              unread={e.awaitingReply && !isSeen(e)}
+              onOpenPreview={() => {
                 markSeen(e)
                 onOpenPreview(e)
               }} // clicking the row opens the preview — resuming is the button beside it
-            >
-              {/* A ghost gets a hollow dot: its colour is a single grey, so colour alone would not separate
-                  it from a registered account that happens to be grey */}
-              <span
-                className={isGhostAccountId(e.accountId) ? 'color-dot ghost' : 'color-dot'}
-                style={{ background: accountOf(e.accountId)?.color ?? '#888' }}
-              />
-              <ProviderBadge provider={accountOf(e.accountId)?.provider} />
-              {e.awaitingReply && !isSeen(e) && <span className="unread-dot" />}
-              <span className="entry-title">{e.title}</span>
-              <span className="entry-sub">
-                {new Date(e.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-              </span>
-              {/* Same ghost button as the worktree row actions — .icon-btn (28×28) is for panel header
-                  toolbars and is far too big inside a row */}
-              <button
-                className="ghost"
-                title={t('history.entry.resume')}
-                aria-label={t('history.entry.resume')}
-                onClick={(ev) => {
-                  ev.stopPropagation() // the button is resume — stops propagation to the row click (preview)
-                  onResume(e) // markSeen happens inside resume
-                }}
-              >
-                <ResumeGlyph />
-              </button>
-            </li>
+              onResume={() => onResume(e)} // markSeen happens inside resume
+            />
           ))}
           {!loaded && (
             <li className="history-loading" role="status" aria-label={t('history.loading')}>
@@ -248,7 +280,8 @@ export function HistoryBrowser({
   ghostAccounts,
   defaultSessionKind,
   tabProfileOf,
-  onResume
+  onResume,
+  onOpenAgentTerminal
 }: {
   accounts: Account[]
   /** Unregistered sources, for display only. Kept apart from `accounts` so nothing here can be picked as
@@ -271,6 +304,8 @@ export function HistoryBrowser({
       agentProfileId?: string
     }
   ) => void
+  /** An Antigravity or OpenCode conversation continued (이어서 열기): the new terminal's tab, opened as New Session opens one. */
+  onOpenAgentTerminal: (tab: AgentTerminalTab) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [projects, setProjects] = useState<ProjectSummary[]>([])
@@ -285,6 +320,10 @@ export function HistoryBrowser({
   const [accountFilter, setAccountFilter] = useState<string>('')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [preview, setPreview] = useState<TranscriptPreview | null>(null)
+  // The entry the preview shows: whose words it is, and for an agent's conversation where it can be continued
+  const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null)
+  // An agent conversation being continued: it has no account to pick, so it never reaches ResumeDialog
+  const [agentResume, setAgentResume] = useState<HistoryEntry | null>(null)
   const [resumingId, setResumingId] = useState<string | null>(null)
   // Account picker modal for resuming — opens after a row click has resolved the cwd
   const [pendingResume, setPendingResume] = useState<{ entry: HistoryEntry; cwd: string } | null>(null)
@@ -435,16 +474,25 @@ export function HistoryBrowser({
   const closePreview = (): void => {
     previewReq.current = null
     setPreview(null)
+    setPreviewEntry(null)
   }
 
   const openPreview = (e: HistoryEntry): void => {
     previewReq.current = e.id
     void window.api.history.preview(e.id).then((p) => {
-      if (previewReq.current === e.id) setPreview(p)
+      if (previewReq.current === e.id) {
+        setPreview(p)
+        setPreviewEntry(e)
+      }
     })
   }
 
   const resume = async (entry: HistoryEntry): Promise<void> => {
+    if (entry.agent) {
+      markSeen(entry)
+      setAgentResume(entry)
+      return
+    }
     if (resumingId) return
     setResumingId(entry.id)
     markSeen(entry)
@@ -546,18 +594,44 @@ export function HistoryBrowser({
             <h2>
               {t('history.entry.preview')} {preview.truncated && t('history.preview.truncated')}
             </h2>
+            {previewEntry?.agent && (
+              <p className="modal-hint">
+                {assistantLabel(previewEntry, undefined)} · {previewEntry.projectPath}
+              </p>
+            )}
             <div className="preview-scroll">
               {preview.messages.map((m, i) => (
                 <p key={i} className={`msg ${m.role}`}>
-                  <b>{m.role === 'user' ? t('history.preview.me') : 'Claude'}</b> {m.text}
+                  <b>{m.role === 'user' ? t('history.preview.me') : previewEntry ? assistantLabel(previewEntry, accountOf(previewEntry.accountId)?.provider) : 'Claude'}</b> {m.text}
                 </p>
               ))}
             </div>
             <div className="row right">
+              {previewEntry?.agent && (
+                <button
+                  className="primary"
+                  onClick={() => {
+                    setAgentResume(previewEntry)
+                    closePreview()
+                  }}
+                >
+                  {t('history.agent.continue')}
+                </button>
+              )}
               <button onClick={closePreview}>{t('common.close')}</button>
             </div>
           </div>
         </div>
+      )}
+      {agentResume && (
+        <AgentResumeDialog
+          entry={agentResume}
+          onOpen={(tab) => {
+            setAgentResume(null)
+            onOpenAgentTerminal(tab)
+          }}
+          onCancel={() => setAgentResume(null)}
+        />
       )}
       {pendingResume && (
         <ResumeDialog

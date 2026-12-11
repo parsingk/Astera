@@ -12,6 +12,7 @@ import type { AgentTerminalInfo, AgentTerminalState } from '../../../core/types'
 import { acpRefusalMessage, type AcpCall } from './acpSessions'
 import { callErrorText } from './remoteSessions'
 import { agentTerminalCodeMessage } from './spawnErrors'
+import type { AgentHistoryStore } from '../../../core/agentHistory/types'
 
 /** The presets that open as a terminal session (core/agentTerminals/ids.ts TERMINAL_PRESETS). */
 export type AgentTerminalPreset = 'antigravity' | 'opencode'
@@ -210,7 +211,16 @@ export function agentTabDraw(tab: AgentTerminalTab): { title: string; hint: stri
  *  prompt: a terminal agent starts without one (Task 7), and the person types the first in its screen. The form's "권한
  *  확인 없이 실행" (release step 5, Task 7a) goes either way it is given: unticked, the session asks even under the
  *  app-wide bypass. */
-export function createAgentTerminalArgs(f: { agentId: string; cwd: string; title: string; slack?: boolean; bypassPermissions?: boolean }): Record<string, unknown> {
+export function createAgentTerminalArgs(f: {
+  agentId: string
+  cwd: string
+  title: string
+  slack?: boolean
+  bypassPermissions?: boolean
+  /** A past conversation of the agent to start on (History's 이어서 열기): its id and the store it lives in, together. */
+  conversation?: string
+  conversationStore?: AgentHistoryStore
+}): Record<string, unknown> {
   const title = f.title.trim()
   return {
     agent: f.agentId,
@@ -218,7 +228,8 @@ export function createAgentTerminalArgs(f: { agentId: string; cwd: string; title
     cwd: f.cwd,
     ...(title ? { title } : {}),
     ...(f.slack === true ? { slack: true } : {}),
-    ...(typeof f.bypassPermissions === 'boolean' ? { bypassPermissions: f.bypassPermissions } : {})
+    ...(typeof f.bypassPermissions === 'boolean' ? { bypassPermissions: f.bypassPermissions } : {}),
+    ...(f.conversation !== undefined && f.conversationStore !== undefined ? { conversation: f.conversation, conversationStore: f.conversationStore } : {})
   }
 }
 
@@ -235,7 +246,16 @@ export async function startAgentTerminal(
   call: AcpCall,
   f: { agentId: string; cwd: string; title: string; agentName: string; slack?: boolean; bypassPermissions?: boolean }
 ): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
-  const r = await call('sessions-create', createAgentTerminalArgs(f))
+  return sendAgentTerminalCreate(call, createAgentTerminalArgs(f), f)
+}
+
+/** `sessions-create` with its args already built (a start on a past conversation builds its own): the tab or the refusal. */
+export async function sendAgentTerminalCreate(
+  call: AcpCall,
+  args: Record<string, unknown>,
+  f: { cwd: string; agentName: string }
+): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
+  const r = await call('sessions-create', args)
   const [row] = r.status === 200 ? agentTerminalRowsOf([r.body]) : []
   // Its calls go through the folder it was started in
   if (row) return { tab: agentTerminalTabOf(row, row.id, f.cwd) }

@@ -6745,6 +6745,8 @@ export default function App(): React.JSX.Element {
                   defaultSessionKind={defaultSessionKind}
                   tabProfileOf={(id) => profileOfConversation(sessionsRef.current, id)}
                   onResume={resumeFromHistory}
+                  // 이어서 열기 of an Antigravity or OpenCode conversation: its tab opens where a New Session's does, in the active group
+                  onOpenAgentTerminal={(tab) => openAgentTerminal(tab, null)}
                 />
               </>
             )}
