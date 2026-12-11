@@ -140,7 +140,7 @@ function managerOf(profileDir: string, agents: ExternalReviewer[], over: Partial
     mintGateway: () => ({ ASTERA_GATEWAY_TOKEN: 'workload-token', ASTERA_GATEWAY_GRANT: '' }),
     checkVersion: async (a) => {
       versions.push(a.id)
-      return { version: '9.9.9', min: null, refusal: null }
+      return { version: '1.19.6', min: null, refusal: null }
     },
     resolveCommand: async (r) => {
       asked.push(r)
@@ -1358,6 +1358,89 @@ describe('agent terminals: usage', () => {
     await writeStatus(statusFileOf(profileDir, row.id), { at: 1, agent_state: 'idle', model: { id: 'gemini-3-pro' }, quota: QUOTA })
     await until(() => lines.some((l) => l.includes('its usage could not be kept')))
     expect(m.modelOf(row.id)).toBe('gemini-3-pro')
+  })
+})
+
+// Release step 1, Task 2: OpenCode 2.x opens on a private server under a conversation id Astera names, and says its state
+// in OSC 7501 itself.
+describe('agent terminals: OpenCode 2.x', () => {
+  const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+  const sessionArgOf = (args: string[] | string): string => (args as string[])[(args as string[]).indexOf('--session') + 1]
+
+  it("records an OpenCode 2.x session's conversation before its pty opens", async () => {
+    const { profileDir, cwd } = folders()
+    const ptys = fakePtys()
+    const seen: Array<Array<{ id: string; conversationId?: string }>> = []
+    const open = ptys.open
+    ptys.open = (a) => {
+      const file = path.join(terminalsDir(profileDir), 'registry.json')
+      seen.push(fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as { sessions: Array<{ id: string; conversationId?: string }> }).sessions : [])
+      return open(a)
+    }
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, ptys })
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const arg = sessionArgOf(ptys.opened[0].args)
+    expect(ptys.opened[0].args).toEqual(['--standalone', '--session', arg])
+    expect(arg).toMatch(/^ses_/)
+    expect(seen[0]).toEqual([expect.objectContaining({ id: row.id, conversationId: arg })])
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([expect.objectContaining({ conversationId: arg, status: 'osc7501' })])
+    expect(row.sources).toEqual({ status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' })
+  })
+
+  it('gives two OpenCode 2.x sessions in one folder different conversations', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const [a, b] = await Promise.all([m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false }), m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })])
+    const ids = ptys.opened.map((o) => sessionArgOf(o.args))
+    expect(ids[0]).not.toBe(ids[1])
+    const recs = await readAgentTerminalRegistry(profileDir)
+    expect(recs.map((r) => r.conversationId).sort()).toEqual([...ids].sort())
+    expect(recs.map((r) => r.id).sort()).toEqual([a.id, b.id].sort())
+  })
+
+  it('resumes an OpenCode 2.x session on its minted conversation after a Host restart', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [OPENCODE], V2)
+    const row = await before.m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const minted = sessionArgOf(before.ptys.opened[0].args)
+    before.ptys.exit(row.ptyId!)
+    const after = managerOf(profileDir, [OPENCODE], V2)
+    await after.m.boot()
+    await after.m.resume(row.id, { callerBoxed: false })
+    expect(after.ptys.opened[0].args).toEqual(['--standalone', '--session', minted])
+  })
+
+  it("reads an OpenCode 2.x session's state from OSC 7501", async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const pty = ptys.opened[0].id
+    ptys.data(pty, osc('state=working:app=opencode'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'working', prompt: null })
+    ptys.data(pty, osc('state=blocked:kind=permission:app=opencode'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    ptys.data(pty, osc('state=blocked:kind=auth:app=opencode'))
+    // The sign-in reading is agy's: here it is a question like any other
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    ptys.data(pty, osc('state=idle:app=opencode'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null })
+  })
+
+  it('writes no status plugin for an OpenCode 2.x session', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [OPENCODE], V2)
+    await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(fs.existsSync(path.join(terminalsDir(profileDir), 'opencode', 'plugins', 'astera-status.js'))).toBe(false)
+  })
+
+  it('keeps the minted conversation whatever a status file says', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const minted = sessionArgOf(ptys.opened[0].args)
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 5, state: 'working', sessionId: 'ses_other' })
+    await sleep(300)
+    expect((await readAgentTerminalRegistry(profileDir))[0].conversationId).toBe(minted)
   })
 })
 

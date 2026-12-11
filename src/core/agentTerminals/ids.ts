@@ -9,6 +9,20 @@ export function newAgentTerminalId(): string {
   return 'agt_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+
+/** An OpenCode 2.x session id Astera chooses: `ses_` and 26 characters of 0-9A-Za-z, each drawn uniformly (a byte past the
+ *  last multiple of 62 is thrown away, so no character is likelier). Node-free, as this file is. */
+export function newOpencodeSessionId(): string {
+  let out = ''
+  while (out.length < 26) {
+    const bytes = new Uint8Array(32)
+    crypto.getRandomValues(bytes)
+    for (const b of bytes) if (b < 248 && out.length < 26) out += BASE62[b % 62]
+  }
+  return 'ses_' + out
+}
+
 export const isAgentTerminalId = (id: string): boolean => AGENT_TERMINAL_ID.test(id)
 
 /** The presets that open as a terminal session. */

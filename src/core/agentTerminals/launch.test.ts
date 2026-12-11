@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { REVIEWER_PRESETS, type ExternalReviewer } from '../settings/externalReviewers'
 import { captureCommand } from '../sessions/statusline'
-import { AGY_CAPTURE_SCRIPT, AGY_STATUS_FIELDS, terminalLaunchOf, type TerminalLaunch } from './launch'
+import { AGY_CAPTURE_SCRIPT, AGY_STATUS_FIELDS, opencodeMajor, terminalLaunchOf, type TerminalLaunch } from './launch'
 import { OPENCODE_STATUS_PLUGIN } from './opencodePlugin'
 
 const reviewer = (key: string): ExternalReviewer => {
@@ -19,6 +19,8 @@ const base = {
   captureScriptPath: path.join(dir, 'cap.cjs'),
   opencodeConfigDir: path.join(os.tmpdir(), 'shared-oc'),
   ask: false,
+  opencodeVersion: null as string | null,
+  opencodeSessionId: 'ses_base',
   hostEnv: {},
   platform: 'linux' as NodeJS.Platform
 }
@@ -141,6 +143,52 @@ describe('terminalLaunchOf', () => {
     expect(l.statusReason).toContain('OPENCODE_CONFIG_DIR')
     expect(l.files).toEqual([])
     expect(l.env.OPENCODE_CONFIG_DIR).toBeUndefined()
+  })
+
+  describe('OpenCode 2.x', () => {
+    const v2 = { ...base, opencodeVersion: '2.5.1', opencodeSessionId: 'ses_A' }
+
+    it('opens OpenCode 2.x on a private server under a session id Astera names', () => {
+      const l = ok(terminalLaunchOf(reviewer('opencode'), v2))
+      expect(l.args).toEqual(['--standalone', '--session', 'ses_A'])
+      expect(l.status).toBe('osc7501')
+      expect(l.conversationId).toBe('ses_A')
+      expect(l.env.OPENCODE_CONFIG_DIR).toBe(base.opencodeConfigDir)
+      expect(l.env.ASTERA_AGENT_STATUS_OUT).toBe(path.join(dir, 'status.json'))
+      expect(l.env).not.toHaveProperty('AGY_CLI_OSC7501')
+      expect(l.files).toEqual([])
+      expect(ok(terminalLaunchOf(reviewer('opencode'), { ...v2, ask: true })).env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+    })
+
+    it('resumes OpenCode 2.x on the conversation it was started on', () => {
+      const l = ok(terminalLaunchOf(reviewer('opencode'), { ...v2, resume: 'ses_A', opencodeSessionId: 'ses_other' }))
+      expect(l.args).toEqual(['--standalone', '--session', 'ses_A'])
+      expect(l.conversationId).toBe('ses_A')
+    })
+
+    it("keeps a person's own OPENCODE_CONFIG_DIR on 2.x and still reads its state", () => {
+      const l = ok(terminalLaunchOf(reviewer('opencode'), { ...v2, hostEnv: { OPENCODE_CONFIG_DIR: 'X' } }))
+      expect(l.status).toBe('osc7501')
+      expect(l.env.OPENCODE_CONFIG_DIR).toBeUndefined()
+      expect(l.args).toContain('--standalone')
+    })
+
+    it("takes today's launch for OpenCode 1.x and for a version it cannot read", () => {
+      for (const opencodeVersion of ['1.19.6', null]) {
+        const l = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion, opencodeSessionId: 'ses_A' }))
+        expect(l.args).toEqual([])
+        expect(l.status).toBe('plugin')
+        expect(l).not.toHaveProperty('conversationId')
+        expect(ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion, resume: 's-9' })).args).toEqual(['--session', 's-9'])
+      }
+    })
+
+    it('reads the major version', () => {
+      expect(opencodeMajor('2.5.1')).toBe(2)
+      expect(opencodeMajor('1.19.6')).toBe(1)
+      expect(opencodeMajor(null)).toBeNull()
+      expect(opencodeMajor('v')).toBeNull()
+    })
   })
 
   it('a copilot or custom registration is refused', () => {

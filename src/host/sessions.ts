@@ -105,7 +105,11 @@ export function sourcesOf(
     const wired = agent.status !== 'none'
     if (agent.preset === 'antigravity')
       return { status: wired ? 'osc7501' : 'none', prompt: wired ? 'osc7501' : 'none', usage: 'agent-statusline', conversation: 'none' }
-    if (agent.preset === 'opencode') return { status: wired ? 'plugin' : 'none', prompt: wired ? 'plugin' : 'none', usage: 'none', conversation: 'none' }
+    if (agent.preset === 'opencode') {
+      // 2.x says its state in OSC 7501 itself; 1.x through Astera's plugin
+      const source = agent.status === 'osc7501' ? 'osc7501' : 'plugin'
+      return { status: wired ? source : 'none', prompt: wired ? source : 'none', usage: 'none', conversation: 'none' }
+    }
     return { ...NO_SOURCES }
   }
   if (provider === undefined) return { ...NO_SOURCES }

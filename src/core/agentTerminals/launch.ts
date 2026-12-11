@@ -9,6 +9,14 @@ export interface TerminalLaunch {
   files: { path: string; content: string }[]
   status: 'osc7501' | 'plugin' | 'none'
   statusReason?: string
+  /** The conversation the agent is started on, when the launch names it (OpenCode 2.x, `--session`). */
+  conversationId?: string
+}
+
+/** The leading integer of an `x.y.z` version; null when there is none or no version. */
+export function opencodeMajor(version: string | null): number | null {
+  const m = version === null ? null : /^\s*v?(\d+)(?:\.|$)/.exec(version)
+  return m === null ? null : Number(m[1])
 }
 
 /** The agy status fields Astera keeps. `quota.<bucket>.…` stands for every bucket under `quota`. Nothing else
@@ -135,6 +143,11 @@ type Options = {
    *  ASTERA_AGENT_STATUS_OUT from its process environment. */
   opencodeConfigDir: string
   ask: boolean
+  /** The OpenCode version the Host read for its gate; null when it could not. From 2.0 the session opens on a private
+   *  server and reports its state in OSC 7501 itself. */
+  opencodeVersion: string | null
+  /** The conversation id a new OpenCode 2.x session is started under (`--session`); a resume names its own. */
+  opencodeSessionId: string
   /** The folder holding agy's copy of the orchestration guide (`.agents/skills/...`), added to the session as a workspace
    *  folder. Absent when the Host has no guide to give. OpenCode finds its copy in `opencodeConfigDir` and takes no argument. */
   guideDir?: string
@@ -162,10 +175,20 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
       status: 'osc7501'
     }
   }
-  const args = o.resume !== undefined ? ['--session', o.resume] : []
+  const major = opencodeMajor(o.opencodeVersion)
+  const v2 = major !== null && major >= 2
+  const conversationId = o.resume ?? o.opencodeSessionId
+  // 2.x: --standalone, since its default TUI shares one background service, which would give every session the first one's
+  // environment and token. --session creates the conversation under the id Astera chose
+  const args = v2 ? ['--standalone', '--session', conversationId] : o.resume !== undefined ? ['--session', o.resume] : []
   const env: Record<string, string> = { ASTERA_AGENT_STATUS_OUT: statusOut }
   if (o.ask) env.OPENCODE_PERMISSION = '{"edit":"ask","bash":"ask","webfetch":"ask"}'
   const userDir = o.hostEnv.OPENCODE_CONFIG_DIR
+  if (v2) {
+    // No plugin to load: 2.x says its state itself, so a person's own folder costs it nothing
+    if (userDir === undefined || userDir === '') env.OPENCODE_CONFIG_DIR = o.opencodeConfigDir
+    return { args, env, files: [], status: 'osc7501', conversationId }
+  }
   if (userDir !== undefined && userDir !== '') {
     return { args, env, files: [], status: 'none', statusReason: 'OPENCODE_CONFIG_DIR is set in your environment, so it is kept and the status plugin is not loaded.' }
   }

@@ -38,7 +38,7 @@ import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion, findOnPosixPath, isExecutableFile, type VersionCheck } from '../core/acp/version'
 import { catalogIdOf } from '../core/agents/catalog'
 import { agentErrorOf } from '../core/agents/errors'
-import { isAgentTerminalId, newAgentTerminalId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
+import { isAgentTerminalId, newAgentTerminalId, newOpencodeSessionId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
 import { GUIDE_STUB_FILE, guidePathsOf } from '../core/agentTerminals/guide'
 import { AGY_CAPTURE_SCRIPT, terminalLaunchOf, type TerminalLaunch } from '../core/agentTerminals/launch'
 import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
@@ -296,6 +296,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       s.again = true
       return
     }
+    // OpenCode 2.x says its state in OSC 7501 and writes no status file; one found there is not its own, and must not
+    // change the conversation Astera named for it
+    if (s.rec.preset === 'opencode' && s.rec.status === 'osc7501') return
     s.reading = true
     const run = s.run
     try {
@@ -376,7 +379,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
         const next = agentStateOf(r)
         if (next === null) continue // a child's record
         s.osc = true
-        report(s, next.state, next.prompt, r.state === 'blocked' && r.kind === 'auth', { title: r.title })
+        report(s, next.state, next.prompt, s.rec.preset === 'antigravity' && r.state === 'blocked' && r.kind === 'auth', { title: r.title })
       }
     } catch (e) {
       log(`agent terminal ${s.rec.id}: its output could not be read for its state (${messageOf(e)})`)
@@ -461,8 +464,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     }
   }
 
-  /** agy's OSC 7501 records, for a run whose launch turned them on; null for every other session. */
-  const scannerOf = (r: AgentTerminalRecord): Live['scanner'] => (r.preset === 'antigravity' && r.status === 'osc7501' ? createProgramStatusScanner() : null)
+  /** OSC 7501 records (agy's, and OpenCode 2.x's), for a run whose launch turned them on; null for every other session. */
+  const scannerOf = (r: AgentTerminalRecord): Live['scanner'] => (r.status === 'osc7501' ? createProgramStatusScanner() : null)
 
   /** A session as this manager holds it, nothing read of its status yet: running in `ptyId`, or, with null, one an
    *  earlier Host left, whose pty went with it. */
@@ -536,7 +539,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     const sessionDir = path.join(root, id)
     const guide = await readGuide()
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}) })
+    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}) })
     if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
     const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
     if (!resolved.ok) {
@@ -588,14 +591,6 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     while (sessions.has(id)) id = newAgentTerminalId()
     const p = await prepare(reg, id, o.cwd)
 
-    let ptyId: string
-    try {
-      await writeFiles(preset, p)
-      ptyId = openPty(reg, id, o.cwd, p, { agentId: reg.id, cwd: o.cwd, title: o.title ?? null })
-    } catch (e) {
-      await discard(p.sessionDir)
-      throw e
-    }
     const rec: AgentTerminalRecord = {
       id,
       agentId: reg.id,
@@ -609,14 +604,31 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       ...(o.startedBy !== undefined ? { startedBy: o.startedBy } : {}),
       ask: p.ask,
       status: p.launch.status,
-      ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {})
+      ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {}),
+      ...(p.launch.conversationId !== undefined ? { conversationId: p.launch.conversationId } : {})
+    }
+    const record = async (): Promise<void> => {
+      await updateAgentTerminalRegistry(d.profileDir, (records) => [...records.filter((r) => r.id !== id), rec])
+    }
+    // A conversation the launch names is in the registry before its pty opens: a Host that ends meanwhile still finds the
+    // session it can resume. Its record is written first, and taken back if the pty cannot be opened
+    const early = p.launch.conversationId !== undefined
+    let ptyId: string
+    try {
+      await writeFiles(preset, p)
+      if (early) await record()
+      ptyId = openPty(reg, id, o.cwd, p, { agentId: reg.id, cwd: o.cwd, title: o.title ?? null, ...(p.launch.conversationId !== undefined ? { conversationId: p.launch.conversationId } : {}) })
+    } catch (e) {
+      await discard(p.sessionDir)
+      if (early) await updateAgentTerminalRegistry(d.profileDir, (records) => records.filter((r) => r.id !== id)).catch(() => {})
+      throw e
     }
     // Held before the record is written: the pty's end, and agy's first records, may come while it is
     const s = liveOf(rec, ptyId)
     sessions.set(id, s)
     byPty.set(ptyId, s)
     try {
-      await updateAgentTerminalRegistry(d.profileDir, (records) => [...records.filter((r) => r.id !== id), rec])
+      if (!early) await record()
     } catch (e) {
       // A session with no record could not be found again after a Host restart: it is ended, not left behind
       log(`agent terminal ${id}: its record could not be written (${messageOf(e)}), so its pty ${ptyId} is ended`)

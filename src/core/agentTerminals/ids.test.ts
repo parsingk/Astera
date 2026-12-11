@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isTerminalPresetRegistration, registrationsForPreset } from './ids'
+import { isTerminalPresetRegistration, newOpencodeSessionId, registrationsForPreset } from './ids'
 
 describe('terminal preset registrations', () => {
   it('isTerminalPresetRegistration reads the preset as presetOf does', () => {
@@ -15,5 +15,11 @@ describe('terminal preset registrations', () => {
     const b = { ...a, id: 'ext_0000000b', hidden: true }
     const c = { id: 'ext_0000000c', name: 'C', command: 'opencode', args: ['acp'] }
     expect(registrationsForPreset([a, c, b], 'antigravity').map((r) => r.id)).toEqual(['ext_0000000a', 'ext_0000000b'])
+  })
+
+  it('mints OpenCode session ids in its own format, each new', () => {
+    const ids = Array.from({ length: 1000 }, () => newOpencodeSessionId())
+    for (const id of ids) expect(id).toMatch(/^ses_[0-9A-Za-z]{26}$/)
+    expect(new Set(ids).size).toBe(1000)
   })
 })
