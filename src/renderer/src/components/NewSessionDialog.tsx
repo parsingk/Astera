@@ -157,6 +157,9 @@ export function NewSessionDialog({
   const [agentData, setAgentData] = useState<{ regs: ExternalReviewer[]; detection: AgentDetection | null; usage: AgentUsageStore } | null>(null)
   const [agentPick, setAgentPick] = useState<string | null>(null)
   const [folderAgent, setFolderAgent] = useState<DefaultAgent | null>(null)
+  // The folder's remembered agent is the first pick for that folder only (design §8.6, when the window opens): true once it
+  // was applied or the person changed the kind, until the folder changes
+  const folderAgentSettled = useRef(false)
   // Read once, and only while the Host holds agent sessions: a Host without them gets no agent read at all
   useEffect(() => {
     if (!agentSessions) return
@@ -379,6 +382,13 @@ export function NewSessionDialog({
       touched.current = false // a new folder means a new preselect context
       setUseWorktree(false) // a new folder may be a different repo, so the previous folder's worktree option and name no longer apply
       setWtName('')
+      // The old folder's agent pick and remembered agent are not the new folder's; its own is read with its repo probe. The
+      // same folder picked again is not read again, so it keeps what it has.
+      if (dir !== cwd) {
+        setAgentPick(null)
+        setFolderAgent(null)
+        folderAgentSettled.current = false
+      }
       setCwd(dir)
     }
   }
@@ -440,8 +450,10 @@ export function NewSessionDialog({
   // agent the list no longer offers, or whose program is missing, leaves the dialog on the account form.
   const groups = sessionPickGroups({ sessionKind: kind, accounts: options(0), regs: agentData?.regs ?? [], commandExists: agentData?.detection?.commandExists ?? {}, usage: agentData?.usage ?? {}, now: Date.now(), terminalAgents: terminalAgentsOn, chatAccounts: chatEnabled, chatAgents: chatAgentsOn })
   const groupsKey = groups.map((g) => g.kind + ':' + g.items.map((i) => pickValue(i.pick) + (i.disabled ? '!' : '')).join(',')).join('|')
-  // The kind switch (R15): only an agent pick the new list lacks moves, or an account pick when no account is offered
+  // The kind switch (R15): only an agent pick the new list lacks moves, or an account pick when no account is offered.
+  // Not while Chat is still being checked: an unanswered Host lists no account there yet, which is not "none offered".
   useEffect(() => {
+    if (kind === 'chat' && chatChecking) return
     if (agentPick === null && hasAccountGroup(groups)) return
     const current: SessionPick = agentPick !== null ? { kind: 'agent', id: agentPick } : { kind: 'account', id: accountIds[0] ?? '' }
     const next = pickAfterKindSwitch(current, groups)
@@ -449,14 +461,22 @@ export function NewSessionDialog({
     if (next.kind === 'agent') setAgentPick(next.id)
     else { setAgentPick(null); setAccountIds([next.id]) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, groupsKey])
-  // The folder's remembered agent, unless the person has picked something themselves
+  }, [kind, groupsKey, chatChecking])
+  // The folder's remembered agent, the first time the list has it for the kind, unless the person has picked something
+  // themselves or changed the kind; at most once per folder
   useEffect(() => {
-    if (folderAgent === null || touched.current) return
+    if (folderAgent === null || touched.current || folderAgentSettled.current) return
     const p = defaultAgentPick(folderAgent, kind, groups)
-    if (p !== null) setAgentPick(p.id)
+    if (p === null) return
+    folderAgentSettled.current = true
+    setAgentPick(p.id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folderAgent, groupsKey])
+  }, [folderAgent, groupsKey, kind])
+  // The person's kind: the folder's remembered agent is not applied after it
+  const chooseKind = (k: SessionKind): void => {
+    if (k !== kind) folderAgentSettled.current = true
+    setKind(k)
+  }
   const agentItem = agentPick === null ? undefined : pickItemOf(groups, { kind: 'agent', id: agentPick })
   const agentChosen = agentItem !== undefined && !agentItem.disabled ? agentItem : undefined
   // The agent terminal sessions to open again are listed under an account's Terminal form once a terminal agent is
@@ -576,8 +596,9 @@ export function NewSessionDialog({
     wtTrack.current.cancel()
   }
 
-  // Chat offered through the Host's agent sessions alone lists no account, so an account start there has none (R14)
-  const blocked = kind === 'chat' && !chatEnabled ? 'no-account' : startBlockedBy({
+  // Chat offered through the Host's agent sessions alone lists no account, so an account start there has none (R14). Not
+  // said while the Host's answer is awaited: that is not yet "no proc".
+  const blocked = kind === 'chat' && !chatEnabled && !chatChecking ? 'no-account' : startBlockedBy({
     cwd: cwd ?? '',
     starting,
     resolvingRepo,
@@ -659,7 +680,7 @@ export function NewSessionDialog({
               type="button"
               className={`segmented${kind === 'terminal' ? ' active' : ''}`}
               disabled={agentStarting}
-              onClick={() => setKind('terminal')}
+              onClick={() => chooseKind('terminal')}
             >
               {t('session.kind.terminal')}
             </button>
@@ -667,7 +688,7 @@ export function NewSessionDialog({
               type="button"
               className={`segmented${kind === 'chat' ? ' active' : ''}`}
               disabled={!chatOffered || agentStarting}
-              onClick={() => setKind('chat')}
+              onClick={() => chooseKind('chat')}
             >
               {t('session.kind.chat')}
             </button>
@@ -1021,6 +1042,8 @@ export function AgentChatStart({
       mounted.current = false
     }
   }, [])
+  // What another agent's start was refused for is not this one's
+  useEffect(() => setError(null), [agent.id])
 
   const start = async (): Promise<void> => {
     if (!cwd || starting) return
@@ -1033,7 +1056,8 @@ export function AgentChatStart({
       const [row] = r.status === 200 ? acpRowsOf([r.body]) : []
       // Its calls go through the folder it was started in, which main has just allowed
       if (row) {
-        if (remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'chat' })
+        // The tab opens either way; a remember that fails needs no words
+        if (remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'chat' }).catch(() => {})
         return onOpen(acpTabOf(row, cwd))
       }
       setError(tm(acpRefusalMessage(r, { agent: agent.name })))
@@ -1272,7 +1296,8 @@ export function AgentTerminalStart({
       // Through the folder picked, which main allows; its tab's calls go through it too
       const r = await startAgentTerminal(localAcpCall(cwd), { agentId: agent.id, cwd, title: '', agentName: agent.name })
       if (!mounted.current) return
-      if ('tab' in r && remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'terminal' })
+      // The tab opens either way; a remember that fails needs no words
+      if ('tab' in r && remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'terminal' }).catch(() => {})
       if ('tab' in r) return onOpen(r.tab)
       setError(tm(r.refusal))
     } catch (err) {

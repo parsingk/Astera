@@ -58,7 +58,7 @@ describe('New Session › the account start', () => {
     expect(dialog).toContain('const chatOffered = chatEnabled || chatAgentsOn')
     expect(dialog).toContain("if (kind === 'chat' && !chatOffered && !chatChecking) setKind('terminal')")
     expect(dialog).toContain("localAcpCall(cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd, title: '', prompt: '' }))")
-    expect(dialog).toContain("const blocked = kind === 'chat' && !chatEnabled ? 'no-account' : startBlockedBy({")
+    expect(dialog).toContain("const blocked = kind === 'chat' && !chatEnabled && !chatChecking ? 'no-account' : startBlockedBy({")
   })
 })
 
@@ -111,20 +111,54 @@ describe('New Session › the kind switch and the folder default', () => {
     expect(on).toMatch(/type="checkbox" checked=""/)
   })
   it('remembers the agent for the folder after a start, by kind, and reads it when the folder is known', () => {
-    expect(dialog).toContain("void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'terminal' })")
-    expect(dialog).toContain("void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'chat' })")
+    // A failed remember needs no words (the tab has opened) and leaves no unhandled rejection (final review I3)
+    expect(dialog).toContain("void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'terminal' }).catch(() => {})")
+    expect(dialog).toContain("void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'chat' }).catch(() => {})")
     const read = dialog.indexOf('void window.api.projects.getDefaultAgent(root ?? cwd)')
     expect(read).toBeGreaterThan(-1)
     expect(read).toBeLessThan(dialog.indexOf('const id = await window.api.projects.getDefaultAccount(root ?? cwd)'))
     expect(dialog).toContain('const p = defaultAgentPick(folderAgent, kind, groups)')
-    expect(dialog).toMatch(/if \(folderAgent === null \|\| touched\.current\) return/)
+    expect(dialog).toMatch(/if \(folderAgent === null \|\| touched\.current \|\| folderAgentSettled\.current\) return/)
     expect(dialog).toContain('remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}')
+  })
+  // Final review I2: folder B with no agent default kept folder A's agent picked
+  it("a new folder drops the old folder's agent pick and its remembered agent before the new one is read", () => {
+    const from = dialog.indexOf('const pick = async (): Promise<void> => {')
+    const body = dialog.slice(from, dialog.indexOf('\n  }\n', from))
+    expect(body).toContain('setAgentPick(null)')
+    expect(body).toContain('setFolderAgent(null)')
+    expect(body).toContain('folderAgentSettled.current = false')
+  })
+  // Final review M2: the remembered agent is the first pick for its folder (design §8.6, when the window opens), not a pick
+  // made again on every list change
+  it("the folder's remembered agent is applied once per folder, and not after the person changed the kind or the pick", () => {
+    const from = dialog.indexOf('const p = defaultAgentPick(folderAgent, kind, groups)')
+    const effect = dialog.slice(from, dialog.indexOf('}, [folderAgent, groupsKey, kind])', from))
+    expect(effect.indexOf('folderAgentSettled.current = true')).toBeGreaterThan(-1)
+    expect(effect.indexOf('folderAgentSettled.current = true')).toBeLessThan(effect.indexOf('setAgentPick(p.id)'))
+    expect(dialog).toMatch(/const chooseKind = \(k: SessionKind\): void => \{\s*if \(k !== kind\) folderAgentSettled\.current = true\s*setKind\(k\)/)
+    expect(dialog).toContain("onClick={() => chooseKind('terminal')}")
+    expect(dialog).toContain("onClick={() => chooseKind('chat')}")
   })
   it('the kind switch moves only an agent pick, or an account pick no account group offers', () => {
     expect(dialog).toContain('if (agentPick === null && hasAccountGroup(groups)) return')
     expect(dialog).toContain('const next = pickAfterKindSwitch(current, groups)')
     // Chat offered only through agent sessions: no account group, so the account pick moves to the first enabled agent
-    expect(dialog).toContain('[kind, groupsKey]')
+    expect(dialog).toContain('[kind, groupsKey, chatChecking]')
     expect(dialog).toContain("else { setAgentPick(null); setAccountIds([next.id]) }")
+  })
+  // Final review M1: an unanswered Host status reads as no proc, so Chat listed no account and the first agent was picked
+  it('while Chat is still being checked no agent is picked for it and no account start is blocked', () => {
+    const from = dialog.indexOf('// The kind switch (R15)')
+    const effect = dialog.slice(from, dialog.indexOf('}, [kind, groupsKey, chatChecking])', from))
+    expect(effect).toContain("if (kind === 'chat' && chatChecking) return")
+    expect(effect.indexOf("if (kind === 'chat' && chatChecking) return")).toBeLessThan(effect.indexOf('pickAfterKindSwitch'))
+    expect(dialog).toContain("const blocked = kind === 'chat' && !chatEnabled && !chatChecking ? 'no-account' : startBlockedBy({")
+  })
+  // Final review M7: the terminal form cleared an earlier agent's refusal; the chat form kept it
+  it("a chat agent's form drops what another agent's start was refused for", () => {
+    const from = dialog.indexOf('export function AgentChatStart(')
+    const body = dialog.slice(from, dialog.indexOf('const start = async', from))
+    expect(body).toContain('useEffect(() => setError(null), [agent.id])')
   })
 })
