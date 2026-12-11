@@ -72,7 +72,8 @@ function finished(p: TextB | ToolB | FailureB): ConvPart {
 /** The conversation a journal holds, oldest turn first. Replayed events (a `session/load` history, journaled once already
  *  as it happened) and any eventId seen before are skipped (UA-12, UA-21). `message.delta`s join the text part of their
  *  `messageId`, wherever it is; one with no id joins the text right before it of the same role. A turn is the run of
- *  parts of one role; tool parts and failures are the agent's. A tool's call and updates, in any order, are one part: an
+ *  parts of one role, except that each user message with an id is a turn of its own; tool parts and failures are the
+ *  agent's. A tool's call and updates, in any order, are one part: an
  *  update's fields win, the call fills what no update set, and the outcome is the `tool.result`'s status. Tool `args` and
  *  `result` are never read (they may be cut JSON). `message.completed`, and every kind with no part, are skipped. */
 export function conversationOf(events: readonly ProviderEventEnvelope[]): ConvTurn[] {
@@ -81,9 +82,10 @@ export function conversationOf(events: readonly ProviderEventEnvelope[]): ConvTu
   const messages = new Map<string, TextB>()
   const tools = new Map<string, ToolB>()
 
-  const turnFor = (e: ProviderEventEnvelope, role: 'user' | 'assistant'): TurnB => {
+  /** The last turn when it is `role`'s, else a new one; `own` asks for a new one anyway. */
+  const turnFor = (e: ProviderEventEnvelope, role: 'user' | 'assistant', own = false): TurnB => {
     const last = turns.at(-1)
-    if (last !== undefined && last.role === role) return last
+    if (!own && last !== undefined && last.role === role) return last
     const t: TurnB = { id: e.eventId, role, timestamp: e.occurredAt, parts: [] }
     turns.push(t)
     return t
@@ -99,7 +101,11 @@ export function conversationOf(events: readonly ProviderEventEnvelope[]): ConvTu
       known.chunks.push(p.text)
       return
     }
-    const turn = turnFor(e, role)
+    // Each message the person sent is a turn of its own (round 3 fix round, H9), as a Claude or Codex conversation draws
+    // two in a row at c102087c (history/conversation.ts, history/codexConversation.ts: one user turn per record): a user
+    // message with an id not seen yet starts one. The agent's messages in a row stay one turn, as an assistant run does
+    // there; an unnamed chunk joins the text before it, as it always did, since nothing says where its message began
+    const turn = turnFor(e, role, role === 'user' && key !== undefined)
     const last = turn.parts.at(-1)
     if (key === undefined && last?.kind === 'text') {
       last.chunks.push(p.text)

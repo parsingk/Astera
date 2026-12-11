@@ -57,6 +57,42 @@ describe('conversationOf', () => {
     expect(turns[0]).toEqual({ id: first.eventId, role: 'user', timestamp: first.occurredAt, parts: [{ kind: 'text', text: 'Fix the bug' }] })
   })
 
+  // Round 3 fix round, H9: a Claude or Codex conversation at c102087c draws each message the person sent as its own turn,
+  // two in a row included (history/conversation.ts reduceTranscript, history/codexConversation.ts reduceCodexRollout), and
+  // a turn is one bubble (toThreadMessages). An agent's conversation, replayed or live, does the same: only a chunk of the
+  // same message joins one, by its messageId, or with none the unnamed text right before it
+  it('draws two messages the person sent in a row as two turns, as a Claude or Codex conversation does', () => {
+    const turns = conversationOf([
+      said('user', '숫자 7만 답해.', 'u1'),
+      said('user', '숫자 7만 답해.', 'u2'),
+      said('assistant', '7', 'a1'),
+      // A replayed message with no id, then the person's next prompt (the Host names it by its turn)
+      said('user', 'old question'),
+      said('user', 'new question', 't9'),
+      said('assistant', 'answer', 'a2'),
+      // Chunks of one message: by its id, or unnamed
+      said('user', 'Fix ', 'u3'),
+      said('user', 'the bug', 'u3'),
+      said('assistant', 'ok', 'a3'),
+      said('assistant', 'and more', 'a4'),
+      said('user', 'next'),
+      said('user', ' please')
+    ])
+    expect(texts(turns)).toEqual([
+      ['user', ['숫자 7만 답해.']],
+      ['user', ['숫자 7만 답해.']],
+      ['assistant', ['7']],
+      ['user', ['old question']],
+      ['user', ['new question']],
+      ['assistant', ['answer']],
+      ['user', ['Fix the bug']],
+      // The agent's messages in a row stay one turn, as an assistant run does in a Claude conversation
+      ['assistant', ['ok', 'and more']],
+      ['user', ['next please']]
+    ])
+    expect(new Set(turns.map((t) => t.id)).size).toBe(turns.length)
+  })
+
   it('a tool_call_update that arrived before its tool_call still makes one tool part', () => {
     const turns = conversationOf([
       said('assistant', 'Editing', 'a1'),

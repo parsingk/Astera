@@ -2142,6 +2142,25 @@ describe('a new chat session on a past conversation', () => {
     ])
   })
 
+  // Round 3 fix round, H9: two messages the person sent in a row, replayed, are two turns (two bubbles), as a Claude or Codex
+  // conversation draws them; so is a replayed last question and the prompt sent after the load
+  it('draws two messages the person sent in a row in the replay as two turns, and the next prompt as its own', async () => {
+    const ask = (messageId: string): Record<string, unknown> => ({ sessionUpdate: 'user_message_chunk', messageId, content: { type: 'text', text: '숫자 7만 답해.' } })
+    const a = agyRegistered({ loadSession: true, history: [ask('m1'), ask('m2'), { ...text('7'), messageId: 'm3' }, ask('m4')], turns: [[{ update: text('7') }, { stop: 'end_turn' }]] })
+    const { m } = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION })
+    const row = await m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false })
+    await m.send(row.id, '숫자 7만 답해.')
+    await until(() => m.record(row.id)!.lifecycle === 'ready' && ofKind(row.id, 'turn.finished').length === 1)
+    expect(await turnsOf(m, row.id)).toEqual([
+      ['user', '숫자 7만 답해.'],
+      ['user', '숫자 7만 답해.'],
+      ['assistant', '7'],
+      ['user', '숫자 7만 답해.'],
+      ['user', '숫자 7만 답해.'],
+      ['assistant', '7']
+    ])
+  })
+
   it('opens it by session/resume when the agent offers that and not session/load', async () => {
     const a = agyRegistered({ sessionCapabilities: { resume: true }, history: HISTORY, turns: [] })
     const { m } = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION })
