@@ -135,6 +135,9 @@ type Options = {
    *  ASTERA_AGENT_STATUS_OUT from its process environment. */
   opencodeConfigDir: string
   ask: boolean
+  /** The folder holding agy's copy of the orchestration guide (`.agents/skills/...`), added to the session as a workspace
+   *  folder. Absent when the Host has no guide to give. OpenCode finds its copy in `opencodeConfigDir` and takes no argument. */
+  guideDir?: string
   resume?: string
   hostEnv: Record<string, string | undefined>
 }
@@ -153,7 +156,7 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
     }
     if (o.ask) settings.agentMode = ''
     return {
-      args: ['--settings', settingsPath, ...(o.resume !== undefined ? ['--conversation', o.resume] : [])],
+      args: ['--settings', settingsPath, ...(o.guideDir !== undefined ? ['--add-dir', o.guideDir] : []), ...(o.resume !== undefined ? ['--conversation', o.resume] : [])],
       env: { AGY_CLI_OSC7501: 'on', ASTERA_AGENT_STATUS_OUT: statusOut, ...statusLine.env },
       files: [{ path: settingsPath, content: JSON.stringify(settings) }],
       status: 'osc7501'

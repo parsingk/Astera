@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import * as pty from 'node-pty'
 import { removeFixture, waitPidsGone } from '../core/testFixtures'
 import { AGENT_TERMINAL_ID } from '../core/agentTerminals/ids'
+import { guidePathsOf } from '../core/agentTerminals/guide'
 import { AGY_CAPTURE_SCRIPT } from '../core/agentTerminals/launch'
 import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
 import { readAgentTerminalRegistry } from '../core/agentTerminals/registry'
@@ -300,6 +301,86 @@ describe('agent terminals: create', () => {
         expect(env).not.toHaveProperty('ASTERA_AGY_NODE_DIR')
       }
     }
+  })
+
+  describe('the orchestration guide', () => {
+    const STUB = '---\nname: astera-orchestration\n---\nUse `astera` to drive a Run.\n'
+    /** A skills folder holding the stub (or, with `text` null, an empty one) and the Host's env over it. */
+    function withSkills(root: string, text: string | null) {
+      const skillsPath = path.join(root, 'skills')
+      fs.mkdirSync(skillsPath, { recursive: true })
+      if (text !== null) fs.writeFileSync(path.join(skillsPath, 'orchestration-stub.md'), text)
+      return { orchEnv: () => ({ cliPath: path.join(root, 'orch', 'astera'), skillsPath }) }
+    }
+    const addDirOf = (args: string[] | string): string | undefined => (Array.isArray(args) ? args[args.indexOf('--add-dir') + 1] : undefined)
+
+    it('writes the orchestration guide for agy and OpenCode from the stub, unchanged', async () => {
+      const { root, profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], withSkills(root, STUB))
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      const g = guidePathsOf(terminalsDir(profileDir))
+      expect(fs.readFileSync(g.agySkill, 'utf8')).toBe(STUB)
+      expect(fs.readFileSync(g.opencodeSkill, 'utf8')).toBe(STUB)
+      expect(ptys.opened[0].args).toContain('--add-dir')
+      expect(addDirOf(ptys.opened[0].args)).toBe(g.agyDir)
+      // OpenCode takes no argument for it: its config folder carries the skill
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened[1].args).not.toContain('--add-dir')
+    })
+
+    it('does not rewrite an unchanged guide', async () => {
+      const { root, profileDir, cwd } = folders()
+      const { m } = managerOf(profileDir, [AGY], withSkills(root, STUB))
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      const g = guidePathsOf(terminalsDir(profileDir))
+      const old = new Date('2026-01-01T00:00:00Z')
+      for (const f of [g.agySkill, g.opencodeSkill]) fs.utimesSync(f, old, old)
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      for (const f of [g.agySkill, g.opencodeSkill]) expect(fs.statSync(f).mtime.getTime()).toBe(old.getTime())
+    })
+
+    it('rewrites a guide whose text differs from the stub', async () => {
+      const { root, profileDir, cwd } = folders()
+      const { m } = managerOf(profileDir, [AGY], withSkills(root, STUB))
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      const g = guidePathsOf(terminalsDir(profileDir))
+      fs.writeFileSync(g.agySkill, 'stale')
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      expect(fs.readFileSync(g.agySkill, 'utf8')).toBe(STUB)
+    })
+
+    it('starts agy without --add-dir when the Host has no orchestration env', async () => {
+      const { profileDir, cwd } = folders()
+      const logs: string[] = []
+      const { m, ptys } = managerOf(profileDir, [AGY], { orchEnv: () => undefined, log: (l) => logs.push(l) })
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened).toHaveLength(2)
+      for (const o of ptys.opened) expect(o.args).not.toContain('--add-dir')
+      expect(logs.filter((l) => l.includes('orchestration guide'))).toHaveLength(1)
+      expect(fs.existsSync(guidePathsOf(terminalsDir(profileDir)).agyDir)).toBe(false)
+    })
+
+    it('starts agy without --add-dir when the stub cannot be read', async () => {
+      const { root, profileDir, cwd } = folders()
+      const logs: string[] = []
+      const { m, ptys } = managerOf(profileDir, [AGY], { ...withSkills(root, null), log: (l) => logs.push(l) })
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened).toHaveLength(1)
+      expect(ptys.opened[0].args).not.toContain('--add-dir')
+      expect(logs.filter((l) => l.includes('orchestration guide'))).toHaveLength(1)
+      expect(fs.existsSync(guidePathsOf(terminalsDir(profileDir)).agyDir)).toBe(false)
+    })
+
+    it("writes no guide into a person's own OPENCODE_CONFIG_DIR", async () => {
+      const { root, profileDir, cwd } = folders()
+      const mine = path.join(root, 'mine')
+      fs.mkdirSync(mine)
+      const { m } = managerOf(profileDir, [OPENCODE], { ...withSkills(root, STUB), env: () => ({ PATH: '/usr/bin', OPENCODE_CONFIG_DIR: mine }) })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(fs.existsSync(path.join(mine, 'skills'))).toBe(false)
+      expect(fs.readdirSync(mine)).toEqual([])
+    })
   })
 
   it("asks before acting when Astera's permission mode is not bypass: agy's agentMode and OpenCode's permission", async () => {

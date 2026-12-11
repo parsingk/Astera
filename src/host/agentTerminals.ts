@@ -39,6 +39,7 @@ import { checkAgentVersion, findOnPosixPath, isExecutableFile, type VersionCheck
 import { catalogIdOf } from '../core/agents/catalog'
 import { agentErrorOf } from '../core/agents/errors'
 import { isAgentTerminalId, newAgentTerminalId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
+import { GUIDE_STUB_FILE, guidePathsOf } from '../core/agentTerminals/guide'
 import { AGY_CAPTURE_SCRIPT, terminalLaunchOf, type TerminalLaunch } from '../core/agentTerminals/launch'
 import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
 import { readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentTerminalRecord } from '../core/agentTerminals/registry'
@@ -199,6 +200,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
   const capturePath = path.join(root, CAPTURE_SCRIPT)
   const opencodeConfigDir = path.join(root, 'opencode')
   const opencodePluginPath = path.join(opencodeConfigDir, 'plugins', 'astera-status.js')
+  const guidePaths = guidePathsOf(root)
+  /** Told once per manager: a Host with no guide to give starts every agent without it. */
+  let guideMissingTold = false
   const now = (): Date => (d.now ? d.now() : new Date())
   const log = (m: string): void => {
     try {
@@ -414,6 +418,30 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     await writeThroughTmp(opencodePluginPath, OPENCODE_STATUS_PLUGIN)
   }
 
+  /** The orchestration guide's text: the stub in the Host's skills folder, which Claude and Codex are given too. Only read
+   *  here, so a start that is refused is refused before anything is written. Undefined, told once, when the Host has no
+   *  orchestration env or the stub cannot be read: the agent then starts without the guide. */
+  async function readGuide(): Promise<string | undefined> {
+    const orch = d.orchEnv()
+    const text = orch === undefined ? undefined : await fs.readFile(path.join(orch.skillsPath, GUIDE_STUB_FILE), 'utf8').catch(() => undefined)
+    if (text === undefined && !guideMissingTold) {
+      guideMissingTold = true
+      log(`agent terminals: the orchestration guide is not given to agents (${orch === undefined ? 'this Host has no orchestration env' : `${GUIDE_STUB_FILE} cannot be read in ${orch.skillsPath}`}); they start without it`)
+    }
+    return text
+  }
+
+  /** The guide's two skill files, each written whole through a temp file of its own, and only when missing or different.
+   *  OpenCode's lies in Astera's own config folder, never in a person's OPENCODE_CONFIG_DIR, so it is harmless to write for
+   *  a session that does not load it. */
+  async function ensureGuide(text: string): Promise<void> {
+    for (const file of [guidePaths.agySkill, guidePaths.opencodeSkill]) {
+      if ((await fs.readFile(file, 'utf8').catch(() => null)) === text) continue
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      await writeThroughTmp(file, text)
+    }
+  }
+
   /** A session folder whose start failed, removed as far as it can be. */
   const discard = (dir: string): Promise<void> => fs.rm(dir, { recursive: true, force: true }).catch(() => {})
 
@@ -491,6 +519,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     file: string
     args: string[]
     env: Record<string, string | undefined>
+    /** The orchestration guide's text, when the agent is started with it. */
+    guide?: string
   }
 
   /** The rest of what can refuse a start, a create's and a resume's alike, before anything is written: the folder, the
@@ -504,8 +534,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     const version = await checkVersion(reg, base)
     if (version?.refusal) throw coded(version.refusal, agentErrorOf({ kind: 'too-old' }).code, reg.name)
     const sessionDir = path.join(root, id)
+    const guide = await readGuide()
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, hostEnv: base, ...(resume !== undefined ? { resume } : {}) })
+    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}) })
     if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
     const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
     if (!resolved.ok) {
@@ -524,7 +555,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       prependToPath(env, path.dirname(orch.cliPath))
     }
     Object.assign(env, mintGateway(), launch.env)
-    return { ask, sessionDir, launch, file: resolved.file, args: resolved.args, env }
+    return { ask, sessionDir, launch, file: resolved.file, args: resolved.args, env, ...(guide !== undefined ? { guide } : {}) }
   }
 
   /** The session's files, each written whole through a temp file of its own, and agy's capture script or OpenCode's shared plugin beside them. */
@@ -532,6 +563,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     if (preset === 'antigravity') await ensureCaptureScript()
     // Not when a person's own OPENCODE_CONFIG_DIR is kept: that launch loads no plugin
     if (preset === 'opencode' && p.launch.status === 'plugin') await ensureOpencodePlugin()
+    if (p.guide !== undefined) await ensureGuide(p.guide)
     await fs.mkdir(p.sessionDir, { recursive: true })
     for (const f of p.launch.files) {
       await fs.mkdir(path.dirname(f.path), { recursive: true })

@@ -106,6 +106,24 @@ describe('terminalLaunchOf', () => {
     expect(l.args).toEqual(['--settings', path.join(dir, 'agy-settings.json'), '--conversation', 'c-1'])
   })
 
+  it('adds the guide folder to an agy session as a workspace folder', () => {
+    const l = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, guideDir: 'G' }))
+    expect(l.args).toEqual(['--settings', path.join(dir, 'agy-settings.json'), '--add-dir', 'G'])
+    const r = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, guideDir: 'G', resume: 'c1' }))
+    expect(r.args).toEqual(['--settings', path.join(dir, 'agy-settings.json'), '--add-dir', 'G', '--conversation', 'c1'])
+  })
+
+  it('starts agy with no --add-dir when there is no guide folder', () => {
+    expect(ok(terminalLaunchOf(reviewer('antigravity'), base)).args).not.toContain('--add-dir')
+  })
+
+  it('gives OpenCode no guide argument', () => {
+    const plain = ok(terminalLaunchOf(reviewer('opencode'), base))
+    const guided = ok(terminalLaunchOf(reviewer('opencode'), { ...base, guideDir: 'G' }))
+    expect(guided.args).toEqual(plain.args)
+    expect(guided.env).toEqual(plain.env)
+  })
+
   it('opencode launch sets OPENCODE_CONFIG_DIR to the shared folder and lists no plugin file; OPENCODE_PERMISSION only when ask; --session <id> to resume', () => {
     const l = ok(terminalLaunchOf(reviewer('opencode'), base))
     expect(l.args).toEqual([])
