@@ -87,10 +87,12 @@ export async function agentVersion(
     platform: NodeJS.Platform
     env?: NodeJS.ProcessEnv
     fresh?: boolean
+    /** How long the run may take; absent, VERSION_TIMEOUT_MS. */
+    timeoutMs?: number
     cache?: VersionCache
     now?: () => number
     resolve?: typeof resolveAgentCommand
-    exec?: (cmd: { file: string; args: string[] }, env: Record<string, string | undefined>) => Promise<string | null>
+    exec?: (cmd: { file: string; args: string[] }, env: Record<string, string | undefined>, timeoutMs: number) => Promise<string | null>
     identity?: (file: string) => Promise<string>
     which?: (name: string) => Promise<string | null>
   }
@@ -112,7 +114,8 @@ export async function agentVersion(
   const known = cache.get(file)
   if (!o.fresh && known !== undefined && known.key === key && now() - known.at < VERSION_KEPT_MS) return known.version
   const env = agentChildEnv(o.env ?? process.env, o.platform)
-  const out = await (o.exec ?? ((cmd, e) => runVersionCommand(cmd, e, VERSION_TIMEOUT_MS)))({ file: resolved.file, args: resolved.args }, env)
+  const timeoutMs = o.timeoutMs ?? VERSION_TIMEOUT_MS
+  const out = await (o.exec ?? ((cmd, e, t) => runVersionCommand(cmd, e, t)))({ file: resolved.file, args: resolved.args }, env, timeoutMs)
   if (out === null) {
     cache.delete(file)
     return null
@@ -136,10 +139,10 @@ export interface VersionCheck {
 }
 
 /** The gate for `agent`: null when its preset knows no version (nothing is asked), else what was found. Never throws.
- *  `env` and `fresh` go to agentVersion. */
+ *  `env`, `fresh` and `timeoutMs` go to agentVersion. */
 export async function checkAgentVersion(
   agent: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>,
-  o: { platform: NodeJS.Platform; env?: NodeJS.ProcessEnv; fresh?: boolean; ask?: (command: string, args: string[]) => Promise<string | null> }
+  o: { platform: NodeJS.Platform; env?: NodeJS.ProcessEnv; fresh?: boolean; timeoutMs?: number; ask?: (command: string, args: string[]) => Promise<string | null> }
 ): Promise<VersionCheck | null> {
   const key = presetOf(agent)
   const preset = REVIEWER_PRESETS.find((p) => p.key === key)
@@ -147,7 +150,7 @@ export async function checkAgentVersion(
   const min = preset.version.min ?? null
   let version: string | null = null
   try {
-    version = await (o.ask ?? ((c, a) => agentVersion(c, a, { platform: o.platform, env: o.env, fresh: o.fresh })))(agent.command, preset.version.args)
+    version = await (o.ask ?? ((c, a) => agentVersion(c, a, { platform: o.platform, env: o.env, fresh: o.fresh, timeoutMs: o.timeoutMs })))(agent.command, preset.version.args)
   } catch {
     version = null
   }

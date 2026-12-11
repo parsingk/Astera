@@ -186,11 +186,25 @@ describe('terminalLaunchOf', () => {
     })
 
     it('leaves OpenCode 1.x asking through OPENCODE_PERMISSION', () => {
-      for (const opencodeVersion of ['1.19.6', null]) {
-        const l = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion, ask: true, hostEnv: { OPENCODE_CONFIG_CONTENT: '{"model":"x/y"}' } }))
-        expect(l.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
-        expect(l.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
-      }
+      const l = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: '1.19.6', ask: true, hostEnv: { OPENCODE_CONFIG_CONTENT: '{"model":"x/y"}' } }))
+      expect(l.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+      expect(l.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    })
+
+    it('asks on either major when the version cannot be read: both variables, the 1.x args and status', () => {
+      const l = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: null, ask: true }))
+      expect(l.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+      expect(configOf(l)).toEqual({ permission: ASK })
+      expect(l.args).toEqual([])
+      expect(l.status).toBe('plugin')
+      const own = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: null, ask: true, hostEnv: { OPENCODE_CONFIG_CONTENT: '{"model":"x/y"}' } }))
+      expect(configOf(own)).toEqual({ model: 'x/y', permission: ASK })
+    })
+
+    it('sets neither permission variable under bypass when the version cannot be read', () => {
+      const l = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: null, ask: false }))
+      expect(l.env).not.toHaveProperty('OPENCODE_PERMISSION')
+      expect(l.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
     })
 
     it('resumes OpenCode 2.x on the conversation it was started on', () => {

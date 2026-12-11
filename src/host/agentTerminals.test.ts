@@ -1433,6 +1433,76 @@ describe('agent terminals: OpenCode 2.x', () => {
     expect(fs.existsSync(path.join(terminalsDir(profileDir), 'opencode', 'plugins', 'astera-status.js'))).toBe(false)
   })
 
+  describe('a version that cannot be read (release step 1 final review F1)', () => {
+    const answering = (versions: Array<string | null>, seen: Array<{ fresh?: boolean; timeoutMs?: number } | undefined> = []) => ({
+      checkVersion: async (_a: unknown, _e: unknown, o?: { fresh?: boolean; timeoutMs?: number }) => {
+        seen.push(o)
+        const v = versions.length > 1 ? versions.shift()! : versions[0]
+        return { version: v, min: null, refusal: null }
+      }
+    })
+
+    it('reads it once more, afresh and with 15 s, and takes the 2.x launch when the second read answers', async () => {
+      const { profileDir, cwd } = folders()
+      const seen: Array<{ fresh?: boolean; timeoutMs?: number } | undefined> = []
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], answering([null, '2.5.1'], seen))
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(seen).toEqual([undefined, { fresh: true, timeoutMs: 15_000 }])
+      expect(ptys.opened[0].args).toContain('--standalone')
+    })
+
+    it('reads a version it could read once, with no second read', async () => {
+      const { profileDir, cwd } = folders()
+      const seen: Array<{ fresh?: boolean; timeoutMs?: number } | undefined> = []
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], answering(['2.5.1'], seen))
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(seen).toHaveLength(1)
+      expect(ptys.opened[0].args).toContain('--standalone')
+    })
+
+    it("does not read Antigravity's version a second time", async () => {
+      const { profileDir, cwd } = folders()
+      const seen: Array<{ fresh?: boolean; timeoutMs?: number } | undefined> = []
+      const { m } = managerOf(profileDir, [AGY], answering([null], seen))
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      expect(seen).toHaveLength(1)
+    })
+
+    it("starts a plain OpenCode with nothing a shared service could carry when the second read fails too", async () => {
+      const { root, profileDir, cwd } = folders()
+      const lines: string[] = []
+      const skillsPath = path.join(root, 'skills')
+      fs.mkdirSync(skillsPath, { recursive: true })
+      fs.writeFileSync(path.join(skillsPath, 'orchestration-stub.md'), '---\nname: astera-orchestration\n---\nUse `astera`.\n')
+      const orchEnv = () => ({ cliPath: path.join(root, 'orch', 'astera'), skillsPath })
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...answering([null]), orchEnv, bypass: async () => false, log: (l) => void lines.push(l) })
+      const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      const o = ptys.opened[0]
+      for (const k of ['ASTERA_CLI', 'ASTERA_PROFILE_DIR', 'ASTERA_SKILLS', 'ASTERA_SESSION', 'ASTERA_GATEWAY_TOKEN', 'ASTERA_GATEWAY_GRANT']) expect(o.opts.env, k).not.toHaveProperty(k)
+      expect(String(o.opts.env.PATH ?? '')).not.toContain(path.join(root, 'orch'))
+      expect(o.args).toEqual([])
+      expect(o.args).not.toContain('--add-dir')
+      expect(fs.existsSync(path.join(terminalsDir(profileDir), 'opencode', 'skills'))).toBe(false)
+      // Asks on either major
+      expect(o.opts.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+      expect(JSON.parse(o.opts.env.OPENCODE_CONFIG_CONTENT!)).toEqual({ permission: { edit: 'ask', bash: 'ask', webfetch: 'ask' } })
+      expect(m.list().map((r) => r.id)).toEqual([row.id])
+      expect(ptys.killed).toEqual([])
+      expect(lines.filter((l) => l.includes("opencode version unreadable: opencode; started without Astera's commands, asking through both permission variables"))).toHaveLength(1)
+    })
+
+    it('logs the launch kind of every OpenCode start', async () => {
+      const { profileDir, cwd } = folders()
+      const lines: string[] = []
+      const v1 = managerOf(profileDir, [OPENCODE], { ...answering(['1.19.6']), log: (l) => void lines.push(l) })
+      await v1.m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      const v2 = managerOf(profileDir, [OPENCODE], { ...answering(['2.5.1']), log: (l) => void lines.push(l) })
+      await v2.m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(lines.some((l) => l.includes('opencode 1.19.6 → 1.x launch'))).toBe(true)
+      expect(lines.some((l) => l.includes('opencode 2.5.1 → 2.x launch'))).toBe(true)
+    })
+  })
+
   it('keeps the minted conversation whatever a status file says', async () => {
     const { profileDir, cwd } = folders()
     const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)

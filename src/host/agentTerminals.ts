@@ -40,7 +40,7 @@ import { catalogIdOf } from '../core/agents/catalog'
 import { agentErrorOf } from '../core/agents/errors'
 import { isAgentTerminalId, newAgentTerminalId, newOpencodeSessionId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
 import { GUIDE_STUB_FILE, guidePathsOf } from '../core/agentTerminals/guide'
-import { AGY_CAPTURE_SCRIPT, terminalLaunchOf, type TerminalLaunch } from '../core/agentTerminals/launch'
+import { AGY_CAPTURE_SCRIPT, opencodeMajor, terminalLaunchOf, type TerminalLaunch } from '../core/agentTerminals/launch'
 import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
 import { readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentTerminalRecord } from '../core/agentTerminals/registry'
 import { readAgentStatus } from '../core/agentTerminals/status'
@@ -83,7 +83,7 @@ export interface AgentTerminalDeps {
   /** The workload token and grant one start adds; absent, a fresh token with no shared server (gatewayTokenEnv). */
   mintGateway?(): Record<string, string>
   /** The version gate; absent, checkAgentVersion. Tests stub it: no test runs a real agent. */
-  checkVersion?(agent: ExternalReviewer, env: NodeJS.ProcessEnv): Promise<VersionCheck | null>
+  checkVersion?(agent: ExternalReviewer, env: NodeJS.ProcessEnv, o?: { fresh?: boolean; timeoutMs?: number }): Promise<VersionCheck | null>
   /** What to hand the pty for the agent's command and arguments, `env` being the environment the agent gets before
    *  agentChildEnv; absent, resolveTerminalCommand. */
   resolveCommand?(r: { command: string; args: string[] }, platform: NodeJS.Platform, env?: NodeJS.ProcessEnv): Promise<TerminalCommand>
@@ -211,7 +211,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       // a log that throws is no reason for a session to fail
     }
   }
-  const checkVersion = d.checkVersion ?? ((agent: ExternalReviewer, env: NodeJS.ProcessEnv) => checkAgentVersion(agent, { platform: d.platform, env }))
+  const checkVersion = d.checkVersion ?? ((agent: ExternalReviewer, env: NodeJS.ProcessEnv, o?: { fresh?: boolean; timeoutMs?: number }) => checkAgentVersion(agent, { platform: d.platform, env, ...o }))
   const resolveCommand = d.resolveCommand ?? resolveTerminalCommand
   const mintGateway = d.mintGateway ?? (() => gatewayTokenEnv({ gatewayGrant: [] }))
   const pollMs = d.statusPollMs ?? STATUS_POLL_MS
@@ -534,10 +534,24 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     const ask = !(await d.bypass())
     const base = d.env(cwd)
     // Every start, so an agent downgraded since it was added is caught before it runs
-    const version = await checkVersion(reg, base)
+    let version = await checkVersion(reg, base)
+    // An OpenCode whose version could not be read (its 5 s read can time out the first time after an update, while a scanner
+    // holds the new file) is read once more, afresh and with more time: a 2.x guessed to be 1.x would share its service
+    const isOpencode = presetOf(reg) === 'opencode'
+    if (isOpencode && version !== null && version.version === null) {
+      const again = await checkVersion(reg, base, { fresh: true, timeoutMs: 15_000 })
+      if (again?.version != null) version = again
+    }
     if (version?.refusal) throw coded(version.refusal, agentErrorOf({ kind: 'too-old' }).code, reg.name)
     const sessionDir = path.join(root, id)
-    const guide = await readGuide()
+    // Still unreadable: it may be a 2.x, whose shared background service would carry this session's id and token to later
+    // sessions, so it starts as a plain terminal that is given no way to run `astera`
+    const unreadable = isOpencode && (version?.version ?? null) === null
+    if (isOpencode) {
+      if (unreadable) log(`agent terminal ${id}: opencode version unreadable: ${reg.command}; started without Astera's commands, asking through both permission variables`)
+      else log(`agent terminal ${id}: opencode ${version?.version ?? ''} → ${(opencodeMajor(version?.version ?? null) ?? 0) >= 2 ? '2.x' : '1.x'} launch`)
+    }
+    const guide = unreadable ? undefined : await readGuide()
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
     const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}) })
     if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
@@ -549,7 +563,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     }
 
     const env = agentChildEnv(base, d.platform)
-    const orch = d.orchEnv()
+    const orch = unreadable ? undefined : d.orchEnv()
     if (orch !== undefined) {
       env.ASTERA_CLI = orch.cliPath
       env.ASTERA_PROFILE_DIR = d.profileDir
@@ -557,7 +571,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       env.ASTERA_SESSION = id
       prependToPath(env, path.dirname(orch.cliPath))
     }
-    Object.assign(env, mintGateway(), launch.env)
+    Object.assign(env, unreadable ? {} : mintGateway(), launch.env)
     return { ask, sessionDir, launch, file: resolved.file, args: resolved.args, env, ...(guide !== undefined ? { guide } : {}) }
   }
 

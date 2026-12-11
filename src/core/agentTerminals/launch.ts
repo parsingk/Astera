@@ -197,10 +197,11 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
   // environment and token. --session creates the conversation under the id Astera chose
   const args = v2 ? ['--standalone', '--session', conversationId] : o.resume !== undefined ? ['--session', o.resume] : []
   const env: Record<string, string> = { ASTERA_AGENT_STATUS_OUT: statusOut }
-  // 2.x does not read OPENCODE_PERMISSION; it reads the same map in inline config
+  // 2.x does not read OPENCODE_PERMISSION; it reads the same map in inline config, which 1.x ignores. A version that could
+  // not be read gets both, so it asks on either major
   if (o.ask) {
-    if (v2) env.OPENCODE_CONFIG_CONTENT = opencodeAskConfig(o.hostEnv.OPENCODE_CONFIG_CONTENT)
-    else env.OPENCODE_PERMISSION = JSON.stringify(OPENCODE_ASK)
+    if (v2 || major === null) env.OPENCODE_CONFIG_CONTENT = opencodeAskConfig(o.hostEnv.OPENCODE_CONFIG_CONTENT)
+    if (!v2) env.OPENCODE_PERMISSION = JSON.stringify(OPENCODE_ASK)
   }
   const userDir = o.hostEnv.OPENCODE_CONFIG_DIR
   if (v2) {
