@@ -634,7 +634,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       ptyId = openPty(reg, id, o.cwd, p, { agentId: reg.id, cwd: o.cwd, title: o.title ?? null, ...(p.launch.conversationId !== undefined ? { conversationId: p.launch.conversationId } : {}) })
     } catch (e) {
       await discard(p.sessionDir)
-      if (early) await updateAgentTerminalRegistry(d.profileDir, (records) => records.filter((r) => r.id !== id)).catch(() => {})
+      // The take-back may fail too (the registry that refused the write); that is told, and the first error is the one thrown
+      if (early) await updateAgentTerminalRegistry(d.profileDir, (records) => records.filter((r) => r.id !== id)).catch((e2: unknown) => log(`agent terminal ${id}: its early record could not be taken back (${messageOf(e2)})`))
       throw e
     }
     // Held before the record is written: the pty's end, and agy's first records, may come while it is

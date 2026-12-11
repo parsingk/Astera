@@ -1503,6 +1503,70 @@ describe('agent terminals: OpenCode 2.x', () => {
     })
   })
 
+  describe('the pre-written record of a 2.x create is taken back (final review F5, F6)', () => {
+    const noTraceOf = async (profileDir: string, m: ReturnType<typeof managerOf>['m']): Promise<void> => {
+      expect(await readAgentTerminalRegistry(profileDir)).toEqual([])
+      expect(m.list()).toEqual([])
+      expect(fs.readdirSync(terminalsDir(profileDir)).filter((n) => AGENT_TERMINAL_ID.test(n))).toEqual([])
+    }
+
+    it('a pty open that throws leaves no record, no listing and no folder, and the original error is what create rejects with', async () => {
+      const { profileDir, cwd } = folders()
+      const ptys = fakePtys()
+      const seen: string[] = []
+      ptys.open = () => {
+        // the record was written before the open, which is what has to be taken back
+        seen.push(fs.readFileSync(path.join(terminalsDir(profileDir), 'registry.json'), 'utf8'))
+        throw new Error('pty spawn blew up')
+      }
+      const { m } = managerOf(profileDir, [OPENCODE], { ...V2, ptys })
+      const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false }))
+      expect(e.message).toBe('pty spawn blew up')
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toContain('conversationId')
+      await noTraceOf(profileDir, m)
+    })
+
+    it('a record that cannot be written is rethrown as it is, its pty never opened, and the failed take-back is logged', async () => {
+      const { profileDir, cwd } = folders()
+      // A folder where the registry file should be: it can be neither read nor written
+      fs.mkdirSync(path.join(terminalsDir(profileDir), 'registry.json'), { recursive: true })
+      const lines: string[] = []
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, log: (l) => void lines.push(l) })
+      const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false }))
+      expect(e.message).not.toContain('take')
+      expect(ptys.opened).toEqual([])
+      expect(m.list()).toEqual([])
+      expect(fs.readdirSync(terminalsDir(profileDir)).filter((n) => AGENT_TERMINAL_ID.test(n))).toEqual([])
+      const logged = lines.filter((l) => /agt_[0-9a-f]{12}: its early record could not be taken back/.test(l))
+      expect(logged).toHaveLength(1)
+    })
+
+    it('a take-back that fails is logged with the session and the error, and the pty error stays the one thrown', async () => {
+      const { profileDir, cwd } = folders()
+      const lines: string[] = []
+      const ptys = fakePtys()
+      ptys.open = () => {
+        // the registry file becomes a folder: the record written before is there, and cannot be rewritten
+        const file = path.join(terminalsDir(profileDir), 'registry.json')
+        fs.rmSync(file, { force: true })
+        fs.mkdirSync(file)
+        throw new Error('pty spawn blew up')
+      }
+      const { m } = managerOf(profileDir, [OPENCODE], { ...V2, ptys, log: (l) => void lines.push(l) })
+      const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false }))
+      expect(e.message).toBe('pty spawn blew up')
+      expect(lines.filter((l) => /agt_[0-9a-f]{12}: its early record could not be taken back \(.+\)/.test(l))).toHaveLength(1)
+    })
+
+    it("a 2.x ask launch's inline config reaches the pty over an inherited one, keeping the person's own keys", async () => {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, bypass: async () => false, env: () => ({ PATH: '/usr/bin', OPENCODE_CONFIG_CONTENT: '{"model":"x/y","permission":{"bash":"allow"}}' }) })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(JSON.parse(ptys.opened[0].opts.env.OPENCODE_CONFIG_CONTENT!)).toEqual({ model: 'x/y', permission: { edit: 'ask', bash: 'ask', webfetch: 'ask' } })
+    })
+  })
+
   it('keeps the minted conversation whatever a status file says', async () => {
     const { profileDir, cwd } = folders()
     const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
