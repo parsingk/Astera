@@ -20,7 +20,7 @@ const DET = {
   commandExists: { ext_0000000c: false },
   searchedAt: '2026-12-11T03:00:00.000Z'
 }
-const none = { onSavePath: () => null, onHide: () => {}, onShow: () => {} }
+const none = { onSavePath: () => Promise.resolve(null), onHide: () => {}, onShow: () => {} }
 const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'AgentAccountRows.tsx'), 'utf8')
 const render = (p: React.ComponentProps<typeof AgentAccountRow>): string => renderToStaticMarkup(React.createElement(AgentAccountRow, p))
 
@@ -47,6 +47,34 @@ describe('AgentAccountRow', () => {
     expect(html).toContain('마지막 확인')
     expect(html).not.toMatch(/\bCLI\b/)
   })
+  it('a hidden Antigravity row shows no usage line', () => {
+    const hiddenAgy = { ...AGY, hidden: true }
+    const usage = { checkedAt: '2026-12-11T03:00:00.000Z', buckets: [{ name: 'gemini-weekly', reset: false, remainingPercent: 86, resetTime: '2026-12-17T01:34:40Z' }] }
+    const html = render({ row: agentAccountRows([hiddenAgy], DET)[0], usage, ...none })
+    expect(html).not.toContain('gemini-weekly')
+    expect(html).not.toContain('마지막 확인')
+  })
+  it('the path input saves on Enter and cancels on Escape, and the editor stays open until the save resolves', () => {
+    expect(src).toContain('onKeyDown')
+    expect(src).toMatch(/e\.key === 'Enter'/)
+    expect(src).toMatch(/e\.key === 'Escape'/)
+    expect(src).toContain('onSavePath: (command: string) => Promise<string | null>')
+    expect(src).toContain('await onSavePath(text)')
+    expect(src).toContain('settings.reviewer.saveFailed')
+  })
+  it('a failed load and a failed search say so', () => {
+    expect(src).toContain('settings.agentAccounts.loadFailed')
+    expect(src).toContain("toast.error(t('settings.agentAccounts.refreshFailed'))")
+    expect(src).toContain('settings.agentAccounts.otherProgram')
+  })
+  it('search again has its hint beside the button', () => {
+    expect(src).toContain('settings.agentAccounts.refreshHint')
+  })
+  it('the empty-accounts line comes before the agent rows', () => {
+    const as = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'AccountSettings.tsx'), 'utf8')
+    expect(as.indexOf("t('account.panel.empty')")).toBeGreaterThan(-1)
+    expect(as.indexOf("t('account.panel.empty')")).toBeLessThan(as.indexOf('<AgentAccountRows />'))
+  })
   it('a successful save reads the rows again so their status is recomputed, and starts no new search', () => {
     const from = src.indexOf('.setReviewerSettings(next)')
     const body = src.slice(from, src.indexOf('.catch', from))
@@ -62,7 +90,7 @@ describe('AgentAccountRow', () => {
     expect(button).toBeGreaterThan(html.lastIndexOf('OpenCode 계정'))
     expect(button).toBeGreaterThan(html.indexOf('</ul><div class="agent-acct-foot">'))
   })
-  it('search again waits with the small spinner while the search runs, and a failed one says nothing', () => {
+  it('search again waits with the small spinner while the search runs', () => {
     expect(src).toContain('disabled={settings === null || searching}')
     expect(src).toContain('{searching && <span className="loading-spinner small" aria-hidden="true" />}')
     const from = src.indexOf('const refresh = (): void => {')
@@ -70,7 +98,6 @@ describe('AgentAccountRow', () => {
     expect(body.indexOf('setSearching(true)')).toBeLessThan(body.indexOf('.refresh()'))
     expect(body).toContain('.then(() => load())')
     expect(body).toMatch(/\.finally\(\(\) => \{\s*if \(alive\.current\) setSearching\(false\)/)
-    expect(body).not.toContain('toast')
   })
   // Final review I1: settings read beside the search's state could be the list from before the start-up search, and a save
   // here writes the whole list back, dropping the registration that search made

@@ -3,7 +3,7 @@ import type { AgentUsageStore, AgentUsageView } from '../../../core/agentTermina
 import { DETECTED_NAME, type AgentDetection } from '../../../core/agents/detect'
 import { MAX_EXTERNAL_REVIEWERS, type ReviewerSettings } from '../../../core/settings/externalReviewers'
 import { useI18n } from '../i18n/I18nProvider'
-import { agentAccountRows, withAgentAdded, withAgentHidden, withAgentPath, type AgentAccountRowView } from '../lib/agentAccounts'
+import { AGENT_PROGRAM, agentAccountRows, withAgentAdded, withAgentHidden, withAgentPath, type AgentAccountRowView } from '../lib/agentAccounts'
 import { agentUsageView } from '../../../core/agentTerminals/usage'
 import { PICK_KIND_LABEL, loadAgentPickData } from '../lib/sessionPick'
 import { toast } from '../lib/toast'
@@ -12,7 +12,7 @@ import { AgentBadge } from './ProviderBadge'
 interface RowProps {
   row: AgentAccountRowView
   usage: AgentUsageView | null
-  onSavePath: (command: string) => string | null
+  onSavePath: (command: string) => Promise<string | null>
   onHide: () => void
   onShow: () => void
 }
@@ -23,6 +23,14 @@ export function AgentAccountRow({ row, usage, onSavePath, onHide, onShow }: RowP
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const name = row.reg?.name ?? DETECTED_NAME[row.preset]
   const state = row.status === 'missing' ? t('settings.agentAccounts.missing') : t(row.source === 'detected' ? 'settings.agentAccounts.found' : 'settings.agentAccounts.manual')
   const open = (): void => {
@@ -30,8 +38,13 @@ export function AgentAccountRow({ row, usage, onSavePath, onHide, onShow }: RowP
     setError(null)
     setEditing(true)
   }
-  const save = (): void => {
-    const err = onSavePath(text)
+  // The editor stays open with the typed text until the save has resolved
+  const save = async (): Promise<void> => {
+    if (saving) return
+    setSaving(true)
+    const err = await onSavePath(text)
+    if (!alive.current) return
+    setSaving(false)
     setError(err)
     if (err === null) setEditing(false)
   }
@@ -62,15 +75,23 @@ export function AgentAccountRow({ row, usage, onSavePath, onHide, onShow }: RowP
             aria-label={t('settings.agentAccounts.pathLabel')}
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                void save()
+              } else if (e.key === 'Escape') {
+                setEditing(false)
+              }
+            }}
           />
           <span className="settings-reviewer-actions">
-            <button onClick={save}>{t('settings.reviewer.save')}</button>
+            <button disabled={saving} onClick={() => void save()}>{t('settings.reviewer.save')}</button>
             <button onClick={() => setEditing(false)}>{t('settings.reviewer.cancel')}</button>
           </span>
         </div>
       )}
       {editing && error !== null && <span className="settings-hint is-warning">{error}</span>}
-      {row.preset === 'antigravity' && usage !== null && usage.buckets.length > 0 && (
+      {!row.hidden && row.preset === 'antigravity' && usage !== null && usage.buckets.length > 0 && (
         <>
           {usage.buckets.map((b) => (
             <span key={b.name} className="settings-hint">
@@ -93,13 +114,21 @@ export function AgentAccountRows(): React.JSX.Element {
   const [det, setDet] = useState<AgentDetection | null>(null)
   const [usage, setUsage] = useState<AgentUsageStore>({})
   const [searching, setSearching] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const alive = useRef(true)
 
   // The settings a save writes back are read after the search under way, as loadAgentPickData reads them: read beside it,
   // they could be the list from before the start-up search, and a save would drop the registration it made
   const load = useCallback(async (): Promise<void> => {
-    const data = await loadAgentPickData(window.api)
+    let data: Awaited<ReturnType<typeof loadAgentPickData>>
+    try {
+      data = await loadAgentPickData(window.api)
+    } catch {
+      if (alive.current) setLoadFailed(true)
+      return
+    }
     if (!alive.current) return
+    setLoadFailed(false)
     setDet(data.detection)
     setUsage(data.usage)
     setSettings(data.settings)
@@ -113,35 +142,40 @@ export function AgentAccountRows(): React.JSX.Element {
     }
   }, [load])
 
-  // The button waits with the small spinner while the search runs. A failed one says nothing: the search logs its own
-  // failures and never rejects, so only the call to main can fail, and the app has no generic failure words for it
+  // The button waits with the small spinner while the search runs. The search logs its own failures and never rejects,
+  // so only the call to main can fail: that says so with a toast
   const refresh = (): void => {
     setSearching(true)
     window.api.agentAccounts
       .refresh()
       .then(() => load())
-      .catch(() => {})
+      .catch(() => {
+        if (alive.current) toast.error(t('settings.agentAccounts.refreshFailed'))
+      })
       .finally(() => {
         if (alive.current) setSearching(false)
       })
   }
 
-  /** Optimistic: shown at once, put back with a toast when the save fails */
-  const save = (next: ReviewerSettings): void => {
+  /** Optimistic: shown at once, put back when the save fails. Resolves true when it saved; a failure toasts unless the
+   *  caller (a path save) shows it beside its input */
+  const save = (next: ReviewerSettings, quiet = false): Promise<boolean> => {
     const prev = settings
     setSettings(next)
-    window.api.settings
+    return window.api.settings
       .setReviewerSettings(next)
       .then((saved) => {
-        if (!alive.current) return
+        if (!alive.current) return true
         setSettings(saved)
         // The saved command is checked again so each row's status describes it, not the one before the edit
         void load()
+        return true
       })
       .catch(() => {
-        if (!alive.current) return
+        if (!alive.current) return false
         setSettings(prev)
-        toast.error(t('settings.reviewer.saveFailed'))
+        if (!quiet) toast.error(t('settings.reviewer.saveFailed'))
+        return false
       })
   }
 
@@ -156,23 +190,28 @@ export function AgentAccountRows(): React.JSX.Element {
             key={row.key}
             row={row}
             usage={row.reg === null ? null : agentUsageView(usage[row.reg.id], now)}
-            onSavePath={(command) => {
-              if (!settings) return t('settings.agentAccounts.invalidPath')
+            onSavePath={async (command) => {
+              if (!settings) return t('settings.agentAccounts.loadFailed')
               const next = row.reg === null ? withAgentAdded(settings, row.preset, command) : withAgentPath(settings, row.reg.id, command)
-              if ('error' in next) return next.error === 'limit' ? t('settings.reviewer.limit', { max: MAX_EXTERNAL_REVIEWERS }) : t('settings.agentAccounts.invalidPath')
-              save(next)
-              return null
+              if ('error' in next) {
+                if (next.error === 'limit') return t('settings.reviewer.limit', { max: MAX_EXTERNAL_REVIEWERS })
+                if (next.error === 'program') return t('settings.agentAccounts.otherProgram', { name: DETECTED_NAME[row.preset], program: AGENT_PROGRAM[row.preset] })
+                return t('settings.agentAccounts.invalidPath')
+              }
+              return (await save(next, true)) ? null : t('settings.reviewer.saveFailed')
             }}
-            onHide={() => settings && row.reg && save(withAgentHidden(settings, row.reg.id, true))}
-            onShow={() => settings && row.reg && save(withAgentHidden(settings, row.reg.id, false))}
+            onHide={() => settings && row.reg && void save(withAgentHidden(settings, row.reg.id, true))}
+            onShow={() => settings && row.reg && void save(withAgentHidden(settings, row.reg.id, false))}
           />
         ))}
       </ul>
+      {loadFailed && <span className="settings-hint is-warning">{t('settings.agentAccounts.loadFailed')}</span>}
       <div className="agent-acct-foot">
         <button disabled={settings === null || searching} onClick={refresh}>
           {searching && <span className="loading-spinner small" aria-hidden="true" />}
           {t('settings.agentAccounts.refresh')}
         </button>
+        <span className="settings-hint">{t('settings.agentAccounts.refreshHint')}</span>
       </div>
     </li>
   )

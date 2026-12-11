@@ -115,8 +115,8 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
           </AccountRow>
           )
         })}
-        <AgentAccountRows />
         {accounts.length === 0 && <li className="empty">{t('account.panel.empty')}</li>}
+        <AgentAccountRows />
       </ul>
       {removeTarget && (
         <div className="modal-backdrop" {...backdropProps(() => !removing && setRemoveTarget(null))}>

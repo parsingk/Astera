@@ -36,6 +36,19 @@ describe('agentAccounts', () => {
     expect(r).toEqual({ reviewers: [{ ...AGY, command: 'D:\\tools\\agy.exe', source: 'manual' }, OC], reviewBy: null })
     same(r)
   })
+  it('a bare program name that is the preset’s own shows the found program’s full path; an absolute command shows itself', () => {
+    const full = 'C:\\Users\\x\\AppData\\Local\\agy\\bin\\agy.exe'
+    const found = { ...DET, presets: { ...DET.presets, antigravity: { found: true, path: full } } }
+    const bare = { id: 'ext_0000000f', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' as const }
+    expect(agentAccountRows([bare], found)[0].path).toBe(full)
+    expect(agentAccountRows([bare], { ...found, presets: { ...found.presets, antigravity: { found: false, path: null } } })[0].path).toBe('agy')
+    expect(agentAccountRows([AGY], found)[0].path).toBe('C:\\agy\\agy.exe')
+  })
+  it('a relative path is a command error, another program is a program error', () => {
+    const s = { reviewers: [AGY], reviewBy: null }
+    expect(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\gemini.exe')).toEqual({ error: 'program' })
+    expect(withAgentPath(s, 'ext_0000000a', 'agy.exe')).toEqual({ error: 'command' })
+  })
   it('a path set for a preset with no registration adds one, refused at the limit', () => {
     const r = withAgentAdded({ reviewers: [], reviewBy: null }, 'opencode', 'C:\\oc\\opencode.exe', () => 'ext_00000009')
     expect(r).toEqual({ reviewers: [{ id: 'ext_00000009', name: 'OpenCode', command: 'C:\\oc\\opencode.exe', args: ['acp'], preset: 'opencode', source: 'manual' }], reviewBy: null })
@@ -49,11 +62,11 @@ describe('agentAccounts', () => {
   it('a typed path must name the row’s own program, in any form presetOf reads', () => {
     const s = { reviewers: [AGY, AGY2, OC], reviewBy: null }
     const empty = { reviewers: [], reviewBy: null }
-    expect(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\gemini.exe')).toEqual({ error: 'command' })
-    expect(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\agy-wrapper.cmd')).toEqual({ error: 'command' })
-    expect(withAgentPath(s, 'ext_0000000b', 'D:\\tools\\opencode.exe')).toEqual({ error: 'command' })
-    expect(withAgentAdded(empty, 'opencode', 'C:\\oc\\oc.exe', () => 'ext_00000009')).toEqual({ error: 'command' })
-    expect(withAgentAdded(empty, 'antigravity', 'C:\\oc\\opencode.exe', () => 'ext_00000009')).toEqual({ error: 'command' })
+    expect(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\gemini.exe')).toEqual({ error: 'program' })
+    expect(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\agy-wrapper.cmd')).toEqual({ error: 'program' })
+    expect(withAgentPath(s, 'ext_0000000b', 'D:\\tools\\opencode.exe')).toEqual({ error: 'program' })
+    expect(withAgentAdded(empty, 'opencode', 'C:\\oc\\oc.exe', () => 'ext_00000009')).toEqual({ error: 'program' })
+    expect(withAgentAdded(empty, 'antigravity', 'C:\\oc\\opencode.exe', () => 'ext_00000009')).toEqual({ error: 'program' })
     // A launcher's extension, none, or upper case: still the program
     same(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\AGY.CMD'))
     same(withAgentPath(s, 'ext_0000000b', 'D:\\tools\\agy'))

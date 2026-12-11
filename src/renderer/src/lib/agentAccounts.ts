@@ -17,6 +17,9 @@ export interface AgentAccountRowView {
   hidden: boolean
 }
 
+/** The program each row's preset is read by (see presetOf) */
+export const AGENT_PROGRAM: Record<TerminalPresetKey, string> = { antigravity: 'agy', opencode: 'opencode' }
+
 export function agentAccountRows(regs: readonly ExternalReviewer[], det: AgentDetection | null): AgentAccountRowView[] {
   const rows: AgentAccountRowView[] = []
   for (const preset of TERMINAL_PRESET_ORDER) {
@@ -26,11 +29,14 @@ export function agentAccountRows(regs: readonly ExternalReviewer[], det: AgentDe
       continue
     }
     for (const reg of own) {
+      // A bare `agy` is shown as the program the search found, with its folder
+      const found = det?.presets[preset]
+      const shown = reg.command.toLowerCase() === AGENT_PROGRAM[preset] && found?.found === true && found.path ? found.path : reg.command
       rows.push({
         key: reg.id, preset, reg,
         status: det?.commandExists[reg.id] === false ? 'missing' : 'found',
         source: reg.source === 'detected' ? 'detected' : 'manual',
-        path: reg.command, hidden: reg.hidden === true
+        path: shown, hidden: reg.hidden === true
       })
     }
   }
@@ -47,17 +53,17 @@ export function isAbsoluteProgramPath(command: string): boolean {
  *  extension): presetOf reads a registration by its program's name and does not take its stored preset over another one,
  *  so a path to another file would take the registration out of its row and out of Terminal, and the next search would
  *  add another. */
-export function withAgentPath(s: ReviewerSettings, id: string, command: string): ReviewerSettings | { error: 'command' } {
+export function withAgentPath(s: ReviewerSettings, id: string, command: string): ReviewerSettings | { error: 'command' | 'program' } {
   const c = command.trim()
   if (!isAbsoluteProgramPath(c)) return { error: 'command' }
   const r = s.reviewers.find((x) => x.id === id)
-  if (r !== undefined && presetOf({ ...r, command: c }) !== presetOf(r)) return { error: 'command' }
+  if (r !== undefined && presetOf({ ...r, command: c }) !== presetOf(r)) return { error: 'program' }
   return { ...s, reviewers: s.reviewers.map((r) => (r.id === id ? { ...r, command: c, source: 'manual' as const } : r)) }
 }
 
 export function withAgentAdded(
   s: ReviewerSettings, preset: TerminalPresetKey, command: string, newId: () => string = newExternalReviewerId
-): ReviewerSettings | { error: 'limit' | 'command' } {
+): ReviewerSettings | { error: 'limit' | 'command' | 'program' } {
   if (s.reviewers.length >= MAX_EXTERNAL_REVIEWERS) return { error: 'limit' }
   const c = command.trim()
   if (!isAbsoluteProgramPath(c)) return { error: 'command' }
@@ -66,7 +72,7 @@ export function withAgentAdded(
   const args = REVIEWER_PRESETS.find((p) => p.key === preset)?.args ?? ['acp']
   const added: ExternalReviewer = { id, name: DETECTED_NAME[preset], command: c, args: [...args], preset, source: 'manual' }
   // Its program's name, as withAgentPath asks: another file would not be read as this preset
-  if (presetOf(added) !== preset) return { error: 'command' }
+  if (presetOf(added) !== preset) return { error: 'program' }
   return { ...s, reviewers: [...s.reviewers, added] }
 }
 
