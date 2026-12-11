@@ -82,7 +82,8 @@ async function until(check: () => boolean | Promise<boolean>, ms = 5_000): Promi
 
 /** The Host as index.ts builds it for these commands: the registry, the manager over it, the sessions joining its rows,
  *  and whether a caller's session is held and sandboxed, read off the same registry. */
-function rig() {
+/** `version`: the version every agent's check reads; absent, none can be read. */
+function rig(version?: string) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-agt-commands-'))
   roots.push(root)
   const profileDir = path.join(root, 'profile')
@@ -113,7 +114,7 @@ function rig() {
     nodePath: () => 'node',
     orchEnv: () => undefined,
     mintGateway: () => ({}),
-    checkVersion: async () => null,
+    checkVersion: async () => (version === undefined ? null : { version, min: null, refusal: null }),
     resolveCommand: async (r) => ({ ok: true, file: r.command, args: r.args }),
     // agy's state here is its OSC 7501 output; nothing reads a status file
     statusPollMs: 60_000,
@@ -170,7 +171,7 @@ describe('sessions create --agent --kind terminal (S5b Task 7)', () => {
 
   // Release step 5, Task 7a: the start form's "권한 확인 없이 실행" through the Host's own entry, to the agent's launch
   it("bypassPermissions reaches the agent's launch and its record: agy's own flag when ticked, its asking settings when not", async () => {
-    const h = rig()
+    const h = rig('2.5.1')
     const ticked = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: true })).body as HostSession
     const unticked = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: false })).body as HostSession
     const oc = (await h.call('sessions-create', { agent: OPENCODE.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: true })).body as HostSession
