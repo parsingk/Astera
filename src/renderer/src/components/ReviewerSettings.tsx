@@ -12,6 +12,7 @@ import {
   withReviewerAdded,
   withReviewerEdited,
   withReviewerRemoved,
+  withSearchJoined,
   withoutKey
 } from '../lib/reviewerSettingsView'
 import { toast } from '../lib/toast'
@@ -37,32 +38,47 @@ export function ReviewerSettings(): React.JSX.Element {
   const [results, setResults] = useState<Record<string, { ok: boolean; text: string }>>({})
   // An answer that arrives after the screen is gone sets nothing
   const alive = useRef(true)
+  // The start-up agent search under way (S5c): the list read at once (`before`) and the one read once it ended (`after`,
+  // null when that read failed), and whether that list has joined the screen's
+  const search = useRef<Promise<{ before: Settings | null; after: Settings | null }> | null>(null)
+  const joined = useRef(false)
   useEffect(() => {
     alive.current = true
-    // Read after the agent search under way (S5c): read during the start-up search, the list could be the one from before
-    // it, and a save here writes the whole list back, dropping the registration it made. Its failure does not matter here.
-    window.api.agentAccounts
+    // At once, as before the agents came: the list as it is now
+    const first = window.api.settings.getReviewerSettings().then(
+      (s): Settings | null => s,
+      () => null
+    )
+    void first.then((s) => {
+      // Unreadable settings: show the group as it would be with none registered, so it can still be used
+      if (alive.current) setSettings((cur) => cur ?? s ?? { reviewers: [], reviewBy: null })
+    })
+    // Again once the start-up agent search under way ended (its failure does not matter here): the registration it made
+    // joins the list. A save here writes the whole list back, so a list read before the search must not drop it.
+    search.current = window.api.agentAccounts
       .state()
       .catch(() => undefined)
-      .then(() => window.api.settings.getReviewerSettings())
-      .then((s) => {
-        if (alive.current) setSettings(s)
-      })
-      .catch(() => {
-        // Unreadable settings: show the group as it would be with none registered, so it can still be used
-        if (alive.current) setSettings({ reviewers: [], reviewBy: null })
-      })
+      .then(async () => ({ before: await first, after: await window.api.settings.getReviewerSettings().catch((): Settings | null => null) }))
+    void search.current.then(({ before, after }) => {
+      joined.current = true
+      if (alive.current && after !== null) setSettings((cur) => withSearchJoined(cur ?? after, before, after))
+    })
     return () => {
       alive.current = false
     }
   }, [])
 
-  /** Optimistic: shown at once, put back with a toast when the save fails */
+  /** Optimistic: shown at once, put back with a toast when the save fails. One made before the agent search ended waits
+   *  for it, so the list it writes back keeps what the search registered. */
   const save = (next: Settings): void => {
     const prev = settings
     setSettings(next)
-    window.api.settings
-      .setReviewerSettings(next)
+    const ready =
+      joined.current || search.current === null
+        ? Promise.resolve(next)
+        : search.current.then(({ before, after }) => (after === null ? next : withSearchJoined(next, before, after)))
+    ready
+      .then((v) => window.api.settings.setReviewerSettings(v))
       .then((saved) => {
         if (alive.current) setSettings(saved)
       })

@@ -1,6 +1,8 @@
 import type { MessageKey, MessageParams } from '../../../core/i18n'
+import type { Account } from '../../../core/types'
 import { PICK_KIND_LABEL, pickOfValue, pickUsageSummary, pickValue, type PickGroup, type SessionPick } from '../lib/sessionPick'
 import { useI18n } from '../i18n/I18nProvider'
+import { AccountSelect } from './AccountSelect'
 import { AgentBadge, ProviderBadge } from './ProviderBadge'
 import { Select, type SelectOption } from './Select'
 
@@ -35,7 +37,13 @@ export function sessionPickOptions(groups: readonly PickGroup[], t: T): SelectOp
   return out
 }
 
-export function SessionAccountSelect({ groups, value, onChange, disabled, placeholder, ariaLabel }: {
+/** Whether the list holds Claude and Codex accounts alone: no agent registered, or none this list offers. */
+export const accountsOnly = (groups: readonly PickGroup[]): boolean => groups.every((g) => g.kind === 'claude' || g.kind === 'codex')
+
+/** New Session's account picker: accounts under Claude and Codex and agents under their kind. Given `plainAccounts` (the
+ *  accounts in the order the dialog lists them), a list with no agent group in it is the AccountSelect it was before the
+ *  agents came, those accounts as they were: no group headings, no wrapper. */
+export function SessionAccountSelect({ groups, value, onChange, disabled, placeholder, ariaLabel, plainAccounts }: {
   groups: readonly PickGroup[]
   value: SessionPick | null
   onChange: (p: SessionPick) => void
@@ -44,8 +52,13 @@ export function SessionAccountSelect({ groups, value, onChange, disabled, placeh
   placeholder?: string
   /** The closed list's accessible name (default: the account label of New Session). */
   ariaLabel?: string
+  /** The accounts the plain list shows while no agent is in the list. */
+  plainAccounts?: Account[]
 }): React.JSX.Element {
   const { t } = useI18n()
+  if (plainAccounts !== undefined && accountsOnly(groups)) {
+    return <AccountSelect accounts={plainAccounts} value={value?.kind === 'account' ? value.id : ''} onChange={(id) => onChange({ kind: 'account', id })} />
+  }
   return (
     <div className="session-pick">
       <Select

@@ -11,6 +11,7 @@ import {
   withReviewerAdded,
   withReviewerEdited,
   withReviewerRemoved,
+  withSearchJoined,
   withoutKey
 } from './reviewerSettingsView'
 import { MAX_EXTERNAL_REVIEWERS, reviewerSettingsOf, type ExternalReviewer, type ReviewerSettings } from '../../../core/settings/externalReviewers'
@@ -252,5 +253,29 @@ describe('the command line', () => {
     for (const r of [rv(1), rv(2, { command: WIN, args: ['a b', 'c'] })]) {
       expect(fieldsOfLine(r.name, lineOfReviewer(r))).toEqual({ name: r.name, command: r.command, args: r.args })
     }
+  })
+})
+
+// Settings > 검토자 shows the list at once and the start-up agent search's registrations join it when the search ends: a save
+// writes the whole list back, so what the search registered must not be dropped by a list read before it
+describe('withSearchJoined', () => {
+  const agy = rv(9, { name: 'Antigravity', preset: 'antigravity', source: 'detected' })
+  const before: ReviewerSettings = { reviewers: [rv(1), rv(2)], reviewBy: rv(1).id }
+  const after: ReviewerSettings = { reviewers: [rv(1), rv(2), agy], reviewBy: rv(1).id }
+  it('adds the registrations the search made to the list on screen, after its rows', () => {
+    expect(withSearchJoined(before, before, after)).toEqual(after)
+  })
+  it('keeps the edits made on screen meanwhile: a removal stays removed, a rename stays, the choice stays', () => {
+    const edited: ReviewerSettings = { reviewers: [{ ...rv(2), name: 'Mine' }], reviewBy: null }
+    expect(withSearchJoined(edited, before, after)).toEqual({ reviewers: [{ ...rv(2), name: 'Mine' }, agy], reviewBy: null })
+  })
+  it('adds nothing twice, and gives the same list back when nothing joins', () => {
+    expect(withSearchJoined(after, before, after)).toBe(after)
+    expect(withSearchJoined(before, before, before)).toBe(before)
+  })
+  it('takes the whole list after a first read that failed, keeping a choice made on screen', () => {
+    const empty: ReviewerSettings = { reviewers: [], reviewBy: null }
+    expect(withSearchJoined(empty, null, after)).toEqual(after)
+    expect(withSearchJoined({ reviewers: [rv(3)], reviewBy: rv(3).id }, null, after)).toEqual({ reviewers: [rv(3), rv(1), rv(2), agy], reviewBy: rv(3).id })
   })
 })

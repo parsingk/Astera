@@ -3111,7 +3111,7 @@ export const es: Catalog = {
   'jobs.new.title': 'Crear un trabajo',
   'jobs.new.gitRequired': 'Solo se ejecuta en una carpeta que sea un repositorio de git',
   'jobs.new.objective': 'Objetivo',
-  'jobs.new.coordinator': 'Coordinador',
+  'jobs.new.coordinator': 'Cuenta del coordinador',
   'jobs.new.coordinatorPick': 'Elige una cuenta',
   'jobs.new.coordinatorPickAny': 'Elige un coordinador',
   'jobs.new.coordinatorHint': 'La cuenta de la sesión de agente que gestiona este trabajo.',

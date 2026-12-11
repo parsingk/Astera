@@ -510,8 +510,9 @@ export function NewSessionDialog({
         : prev.map((x, i) => (i === 0 ? v : x))
     )
   }
-  // One element, drawn in slot 0 of the account form and at the head of a picked agent's form (R12)
-  const picker = <SessionAccountSelect groups={groups} value={agentChosen ? agentChosen.pick : { kind: 'account', id: accountIds[0] }} onChange={onPick} disabled={starting || agentStarting} />
+  // One element, drawn in slot 0 of the account form and at the head of a picked agent's form (R12). With no agent in the
+  // list it is slot 0's AccountSelect as it was before the agents came
+  const picker = <SessionAccountSelect groups={groups} plainAccounts={options(0)} value={agentChosen ? agentChosen.pick : { kind: 'account', id: accountIds[0] }} onChange={onPick} disabled={starting || agentStarting} />
   const canAdd =
     accountIds.length < MAX_ROLL_ACCOUNTS &&
     accounts.some(

@@ -62,6 +62,19 @@ export function withReviewerRemoved(s: ReviewerSettings, id: string): ReviewerSe
   return { reviewers: s.reviewers.filter((r) => r.id !== id), reviewBy: s.reviewBy === id ? null : s.reviewBy }
 }
 
+/** The list as read once the start-up agent search under way ended (`after`) joined into the one on screen (`current`, which
+ *  the person may have changed since the first read, `before`): the registrations the search made, those `after` has and
+ *  `before` had not, are added after its rows unless already there. Nothing else of `after` is taken, so the screen's edits
+ *  stand. A first read that failed (`before` null) knew nothing: every row of `after` not on screen is added, and its
+ *  choice when the screen made none. `current` itself when nothing joins. */
+export function withSearchJoined(current: ReviewerSettings, before: ReviewerSettings | null, after: ReviewerSettings): ReviewerSettings {
+  const known = new Set([...(before?.reviewers ?? []), ...current.reviewers].map((r) => r.id))
+  const joined = after.reviewers.filter((r) => !known.has(r.id))
+  const reviewBy = before === null && current.reviewBy === null ? after.reviewBy : current.reviewBy
+  if (joined.length === 0 && reviewBy === current.reviewBy) return current
+  return { reviewers: [...current.reviewers, ...joined], reviewBy }
+}
+
 /** An edit of the name and the line keeps the preset the agent was added from: presetOf drops it once the command is
  *  another program. */
 export function withReviewerEdited(s: ReviewerSettings, r: ExternalReviewer): ReviewerSettings | FieldError {

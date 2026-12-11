@@ -17,12 +17,23 @@ describe('ReviewerSettings', () => {
     expect(body.indexOf('withoutKey')).toBeGreaterThan(body.indexOf("'error' in next"))
   })
 
-  // S5c final review I1: read during the start-up agent search, the list could be the one from before it, and a save here
-  // writes the whole list back, dropping the registration the search made. A failed state read still lets the settings load.
-  it('reads the settings only after the agent search under way ended, whatever that read answers', () => {
+  // The person's rule (2026-12-12): the list loads at once, as before the agents came; the registrations the start-up agent
+  // search makes join it when the search ends (S5c final review I1: a save writes the whole list back, so one read before
+  // the search must not drop them). A failed state read still lets them join.
+  it('reads the settings at once, and again once the agent search under way ended, joining what it registered', () => {
     const from = source.indexOf('alive.current = true')
     const effect = source.slice(from, source.indexOf('return () => {', from))
-    expect(effect).toMatch(/window\.api\.agentAccounts\s*\.state\(\)\s*\.catch\(\(\) => undefined\)\s*\.then\(\(\) => window\.api\.settings\.getReviewerSettings\(\)\)/)
+    expect(effect).toMatch(/const first = window\.api\.settings\.getReviewerSettings\(\)/)
+    expect(effect.indexOf('const first = ')).toBeLessThan(effect.indexOf('agentAccounts'))
+    expect(effect).toMatch(/window\.api\.agentAccounts\s*\.state\(\)\s*\.catch\(\(\) => undefined\)\s*\.then\(async \(\) => \(\{ before: await first, after: await window\.api\.settings\.getReviewerSettings\(\)/)
+    expect(effect).toContain('withSearchJoined(cur ?? after, before, after)')
+  })
+
+  it('a save before the search ended waits for it and keeps what it registered', () => {
+    const start = source.indexOf('const save = ')
+    const body = source.slice(start, source.indexOf('\n  }\n', start))
+    expect(body).toContain('withSearchJoined(next, before, after)')
+    expect(body.indexOf('withSearchJoined')).toBeLessThan(body.indexOf('setReviewerSettings'))
   })
 
   it('terminal-preset registrations point to Settings › Accounts and cannot be edited or removed here', () => {

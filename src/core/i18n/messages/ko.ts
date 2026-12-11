@@ -3224,7 +3224,7 @@ export const ko = {
   'jobs.new.title': '새 작업 만들기',
   'jobs.new.gitRequired': 'git 저장소로 등록된 폴더에서만 실행됩니다',
   'jobs.new.objective': '목표',
-  'jobs.new.coordinator': '코디네이터',
+  'jobs.new.coordinator': '코디네이터 계정',
   'jobs.new.coordinatorPick': '계정을 고르세요',
   'jobs.new.coordinatorPickAny': '코디네이터를 고르세요',
   'jobs.new.coordinatorHint': '이 작업을 관리할 에이전트 세션의 계정입니다.',

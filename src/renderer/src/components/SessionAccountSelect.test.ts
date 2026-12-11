@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
 import { t as translate } from '../../../core/i18n'
 import { sessionPickGroups } from '../lib/sessionPick'
-import { SessionAccountSelect, sessionPickOptions } from './SessionAccountSelect'
+import { SessionAccountSelect, accountsOnly, sessionPickOptions } from './SessionAccountSelect'
+import { AccountSelect } from './AccountSelect'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (k: never, p?: never) => translate('ko', k, p), tm: (m: unknown) => String(m) })
@@ -68,6 +69,41 @@ describe('SessionAccountSelect', () => {
   // slots' AccountSelect does, and the primary account control keeps its width
   it('fills slot 0 of the account row as the roll slots do', () => {
     expect(css).toContain('.account-slot > .session-pick { flex: 1; min-width: 0; }')
+  })
+})
+
+// The person's rule (2026-12-12): with only Claude/Codex accounts New Session's picker is the one that was there before the
+// agents came, the dialog's accounts in their order
+describe('SessionAccountSelect with no agent in the list', () => {
+  const accounts = [
+    { id: 'a1', label: 'Work', provider: 'claude' as const, configDir: '', color: '', createdAt: '' },
+    { id: 'a2', label: 'Codex main', provider: 'codex' as const, configDir: '', color: '', createdAt: '' },
+    { id: 'a3', label: 'Old', configDir: '', color: '', createdAt: '' }
+  ]
+  const accountsOnlyGroups = sessionPickGroups({
+    sessionKind: 'terminal', accounts, regs: [], commandExists: {}, usage: {}, now: 0, terminalAgents: true, chatAccounts: true, chatAgents: true
+  })
+  const asBefore = (value: string): string => renderToStaticMarkup(React.createElement(AccountSelect, { accounts, value, onChange: () => {} }))
+  it('renders as the AccountSelect of c102087c: no group headers and no wrapper', () => {
+    expect(accountsOnlyGroups.map((g) => g.kind)).toEqual(['claude', 'codex'])
+    expect(accountsOnly(accountsOnlyGroups)).toBe(true)
+    for (const [pick, id] of [[{ kind: 'account', id: 'a1' }, 'a1'], [{ kind: 'account', id: 'a2' }, 'a2'], [null, '']] as const) {
+      const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups: accountsOnlyGroups, value: pick, onChange: () => {}, plainAccounts: accounts }))
+      expect(html).toBe(asBefore(id))
+      expect(html).not.toContain('session-pick')
+    }
+    // A chat list the Host has not answered for yet lists no account: the plain list still shows the dialog's accounts
+    const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups: [], value: { kind: 'account', id: 'a1' }, onChange: () => {}, plainAccounts: accounts }))
+    expect(html).toBe(asBefore('a1'))
+  })
+  it('keeps the grouped list once an agent is in it', () => {
+    expect(accountsOnly(groups)).toBe(false)
+    const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups, value: { kind: 'account', id: 'a1' }, onChange: () => {}, plainAccounts: accounts }))
+    expect(html).toContain('<div class="session-pick">')
+  })
+  it('New Session hands its slot 0 accounts to the plain list', () => {
+    const dialog = readFileSync(new URL('./NewSessionDialog.tsx', import.meta.url), 'utf8')
+    expect(dialog).toContain('<SessionAccountSelect groups={groups} plainAccounts={options(0)} ')
   })
 })
 

@@ -7,11 +7,18 @@ import { staleAgentPick, unverifiedCoordinators } from '../lib/coordinatorPick'
 import type { OrchDoor } from '../lib/orchDoor'
 import { PICK_KIND_LABEL, loadAgentPickData, pickItemOf, sessionPickGroups, type PickGroup, type SessionPick } from '../lib/sessionPick'
 import { AccountSelect } from './AccountSelect'
-import { SessionAccountSelect } from './SessionAccountSelect'
+import { SessionAccountSelect, accountsOnly } from './SessionAccountSelect'
+
+/** Whether the field lists agents: the Host offers them and one is in the list, or picked. Otherwise it is the plain
+ *  account list it always was, its "pick an account" row and its hint those of before the agents came. */
+export function coordinatorListsAgents(agentsOffered: boolean, groups: readonly PickGroup[], value: SessionPick | null): boolean {
+  return agentsOffered && (!accountsOnly(groups) || value?.kind === 'agent')
+}
 
 /** The coordinator of a new Job, as New Session picks its account: Claude and Codex accounts, and, where the Host offers
  *  them, the terminal-capable Antigravity and OpenCode agents with the catalog's "unverified" beside them. An agent is
- *  given the Claude/Codex account it may hand work to. Without agents the field is the plain account list it always was. */
+ *  given the Claude/Codex account it may hand work to. With no agent to list the field is the plain account list it always
+ *  was (coordinatorListsAgents). */
 export function CoordinatorField({
   accounts, agentsOffered, value, onChange, workerAccountId, onWorkerAccount, door, children
 }: {
@@ -71,13 +78,14 @@ export function CoordinatorField({
     if (agent === null || accounts.length === 0) return
     if (workerAccountId === null || !accounts.some((a) => a.id === workerAccountId)) onWorkerAccount(accounts[0].id)
   }, [agent, accounts, workerAccountId, onWorkerAccount])
+  const listsAgents = coordinatorListsAgents(agentsOffered, groups, value)
   const agentName = item !== undefined && item.kind !== 'custom' ? PICK_KIND_LABEL[item.kind].replace('(Gemini)', '') : (item?.name ?? '')
 
   return (
     <>
       <div className="field">
         <label>{t('jobs.new.coordinator')}</label>
-        {agentsOffered ? (
+        {listsAgents ? (
           <SessionAccountSelect groups={groups} value={value} onChange={onChange} ariaLabel={t('jobs.new.coordinator')} placeholder={t('jobs.new.coordinatorPickAny')} />
         ) : (
           <AccountSelect
@@ -87,7 +95,7 @@ export function CoordinatorField({
             allLabel={t('jobs.new.coordinatorPick')}
           />
         )}
-        <p className="modal-hint">{t(agentsOffered ? 'jobs.new.coordinatorAgentsHint' : 'jobs.new.coordinatorHint')}</p>
+        <p className="modal-hint">{t(listsAgents ? 'jobs.new.coordinatorAgentsHint' : 'jobs.new.coordinatorHint')}</p>
         {children}
       </div>
       {agent !== null && accounts.length > 0 && (

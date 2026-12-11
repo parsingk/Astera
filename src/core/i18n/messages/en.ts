@@ -2993,7 +2993,7 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.new.title': 'Create a job',
   'jobs.new.gitRequired': 'Runs only in a folder that is a git repository',
   'jobs.new.objective': 'Objective',
-  'jobs.new.coordinator': 'Coordinator',
+  'jobs.new.coordinator': 'Coordinator account',
   'jobs.new.coordinatorPick': 'Pick an account',
   'jobs.new.coordinatorPickAny': 'Pick a coordinator',
   'jobs.new.coordinatorHint': 'The account for the agent session that manages this job.',

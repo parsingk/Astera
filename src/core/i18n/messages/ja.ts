@@ -3087,7 +3087,7 @@ export const ja: Catalog = {
   'jobs.new.title': '新しい作業を作る',
   'jobs.new.gitRequired': 'git リポジトリとして登録されたフォルダーでのみ実行されます',
   'jobs.new.objective': '目標',
-  'jobs.new.coordinator': 'コーディネーター',
+  'jobs.new.coordinator': 'コーディネーターのアカウント',
   'jobs.new.coordinatorPick': 'アカウントを選んでください',
   'jobs.new.coordinatorPickAny': 'コーディネーターを選んでください',
   'jobs.new.coordinatorHint': 'このジョブを管理するエージェントセッションのアカウントです。',
