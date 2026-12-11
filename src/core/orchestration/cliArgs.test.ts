@@ -534,3 +534,72 @@ describe('parseArgs — credentials', () => {
     expect(parseArgs(['credentials', 'register'])).toHaveProperty('error')
   })
 })
+
+describe('--flag=value', () => {
+  it('reads --objective="Fix sum test" as the flag and its value', () => {
+    expect(parseArgs(['run-create', '--objective=Fix sum test', '--cwd', '.'])).toMatchObject({ args: { objective: 'Fix sum test', cwd: '.' } })
+  })
+
+  it('splits at the first =', () => {
+    expect(parseArgs(['run-create', '--objective=a=b'])).toMatchObject({ args: { objective: 'a=b' } })
+  })
+
+  it('reads a two-word command with inline values like the spaced form', () => {
+    const inline = parseArgs(['tasks', 'review', '--run=run_1', '--reviewer=acct', '--revision=2'])
+    const spaced = parseArgs(['tasks', 'review', '--run', 'run_1', '--reviewer', 'acct', '--revision', '2'])
+    expect(inline).toMatchObject({ cmd: 'tasks-review', args: { run: 'run_1', reviewer: 'acct' } })
+    expect(inline).toEqual(spaced)
+  })
+
+  it('reads a number inline, with the same error', () => {
+    expect(parseArgs(['ask', '--timeout-ms=600000'])).toMatchObject({ args: { timeoutMs: 600000 } })
+    expect(parseArgs(['ask', '--timeout-ms=soon'])).toEqual({ error: '--timeout-ms must be a number' })
+  })
+
+  it('sends - to stdin', () => {
+    const r = parseArgs(['sessions', 'send', '--id=s1', '--text=-'])
+    expect(r).toMatchObject({ wantsStdin: ['text'] })
+    expect((r as { args: Record<string, unknown> }).args).not.toHaveProperty('text')
+  })
+
+  it('takes an empty inline value as given', () => {
+    expect(parseArgs(['sessions', 'send', '--id', 's1', '--text='])).toMatchObject({ args: { text: '' } })
+  })
+
+  it('takes an inline value that starts with -- as given', () => {
+    expect(parseArgs(['sessions', 'send', '--id', 's1', '--text=--x'])).toMatchObject({ args: { text: '--x' } })
+  })
+
+  it('does not eat the next token', () => {
+    expect(parseArgs(['check', '--run=run_1', '--wait'])).toMatchObject({ args: { run: 'run_1', wait: true } })
+  })
+
+  it('appends a repeatable flag given twice inline', () => {
+    expect(parseArgs(['check', '--check=a', '--check=b'])).toMatchObject({ args: { check: ['a', 'b'] } })
+  })
+
+  it('reads an inline JSON array, with the same error', () => {
+    expect(parseArgs(['task-create', '--deps=["a"]'])).toMatchObject({ args: { deps: ['a'] } })
+    expect(parseArgs(['task-create', '--deps=x'])).toEqual({ error: '--deps must be a JSON array' })
+  })
+
+  it('refuses a value on a mode flag', () => {
+    expect(parseArgs(['jobs', 'list', '--json=true'])).toEqual({ error: '--json takes no value' })
+    expect(parseArgs(['--json=1', 'jobs', 'list'])).toEqual({ error: '--json takes no value' })
+  })
+
+  it('refuses --=x', () => {
+    expect(parseArgs(['jobs', 'list', '--=x'])).toEqual({ error: 'unexpected argument: --=x' })
+  })
+
+  it('reads the leading --project= and --runtime=', () => {
+    expect(parseArgs(['--project=/work/p', 'jobs', 'list'])).toMatchObject({ project: '/work/p', cmd: 'jobs-list' })
+    expect(parseArgs(['--project=', 'jobs', 'list'])).toEqual({ error: '--project needs a path' })
+    expect(parseArgs(['--runtime=rt1', 'jobs', 'list'])).toMatchObject({ runtime: 'rt1', cmd: 'jobs-list' })
+    expect(parseArgs(['--runtime=', 'jobs', 'list'])).toEqual({ error: '--runtime needs a runtime id or name' })
+  })
+
+  it('gives equal results for the spaced and the inline form', () => {
+    expect(parseArgs(['run-create', '--objective=X', '--cwd=F:\\p'])).toEqual(parseArgs(['run-create', '--objective', 'X', '--cwd', 'F:\\p']))
+  })
+})

@@ -51,22 +51,27 @@ export function leadingGlobals(
   let runtime: string | undefined
   let i = 0
   while (i < argv.length && argv[i].startsWith('-')) {
-    const key = camel(argv[i].replace(/^--?/, ''))
-    if (argv[i] === '--runtime') {
-      const value = argv[i + 1]
-      if (value === undefined || value.startsWith('--') || value === '') return { error: '--runtime needs a runtime id or name' }
+    // `--name=value` is the flag `--name` with its value inline (the first `=` splits it).
+    const eq = argv[i].startsWith('--') ? argv[i].indexOf('=') : -1
+    const name = eq > 2 ? argv[i].slice(0, eq) : argv[i]
+    const inline = eq > 2 ? argv[i].slice(eq + 1) : undefined
+    const key = camel(name.replace(/^--?/, ''))
+    if (name === '--runtime') {
+      const value = inline ?? argv[i + 1]
+      if (value === undefined || (inline === undefined && value.startsWith('--')) || value === '') return { error: '--runtime needs a runtime id or name' }
       runtime = value
-      i += 2
+      i += inline === undefined ? 2 : 1
       continue
     }
-    if (argv[i] === '--project') {
-      const value = argv[i + 1]
-      if (value === undefined || value.startsWith('--') || value === '') return { error: '--project needs a path' }
+    if (name === '--project') {
+      const value = inline ?? argv[i + 1]
+      if (value === undefined || (inline === undefined && value.startsWith('--')) || value === '') return { error: '--project needs a path' }
       project = value
-      i += 2
+      i += inline === undefined ? 2 : 1
       continue
     }
-    if (!argv[i].startsWith('--') || !LEADING_MODES.has(key)) return { error: `expected a command, got flag: ${argv[i]}` }
+    if (!name.startsWith('--') || !LEADING_MODES.has(key)) return { error: `expected a command, got flag: ${argv[i]}` }
+    if (inline !== undefined) return { error: `${name} takes no value` }
     modes.add(key)
     i++
   }
@@ -358,9 +363,15 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
       word = tok
       continue
     }
-    const key = camel(tok.slice(2))
-    const next = argv[i + 1]
-    const hasValue = next !== undefined && !next.startsWith('--')
+    // `--name=value`: split at the first `=`; the value is taken as given and the next token is left alone.
+    const eq = tok.indexOf('=')
+    if (eq === 2) return { error: `unexpected argument: ${tok}` }
+    const flag = eq === -1 ? tok.slice(2) : tok.slice(2, eq)
+    const inline = eq === -1 ? undefined : tok.slice(eq + 1)
+    const key = camel(flag)
+    const next = inline ?? argv[i + 1]
+    const hasValue = next !== undefined && (inline !== undefined || !next.startsWith('--'))
+    if (inline !== undefined && LEADING_MODES.has(key)) return { error: `--${flag} takes no value` }
     if (key === 'json') {
       json = true
       continue
@@ -387,7 +398,7 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
       args[key] = true
       continue
     }
-    i++
+    if (inline === undefined) i++
     if (next === '-') {
       wantsStdin.push(key)
       continue
@@ -395,7 +406,7 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
     if (NUMERIC.has(key) || NUMERIC_OF[cmd]?.has(key)) {
       // ECMAScript ToNumber turns an empty or whitespace string into 0, so check for that explicitly
       if (next.trim() === '' || !Number.isFinite(Number(next)))
-        return { error: `--${tok.slice(2)} must be a number` }
+        return { error: `--${flag} must be a number` }
       args[key] = Number(next)
       continue
     }
@@ -406,7 +417,7 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
         if (!Array.isArray(parsed)) throw new Error('not an array')
         args[key] = parsed
       } catch {
-        return { error: `--${tok.slice(2)} must be a JSON array` }
+        return { error: `--${flag} must be a JSON array` }
       }
       continue
     }
