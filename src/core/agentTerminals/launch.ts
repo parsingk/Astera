@@ -1,7 +1,6 @@
 import path from 'node:path'
 import { captureCommand } from '../sessions/statusline'
 import { TERMINAL_PRESETS } from './ids'
-import { OPENCODE_STATUS_PLUGIN } from './opencodePlugin'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 
 export interface TerminalLaunch {
@@ -93,6 +92,11 @@ type Options = {
   sessionDir: string
   nodePath: string
   captureScriptPath: string
+  /** The one config folder every OpenCode terminal session of the profile loads (`<profile>/agent-terminals/opencode`).
+   *  OpenCode installs its plugin package into each config folder it loads, so one shared folder costs one install per
+   *  profile and OpenCode version. The Host writes the status plugin into it; the plugin reads its session's own
+   *  ASTERA_AGENT_STATUS_OUT from its process environment. */
+  opencodeConfigDir: string
   ask: boolean
   resume?: string
   hostEnv: Record<string, string | undefined>
@@ -124,7 +128,6 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
   if (userDir !== undefined && userDir !== '') {
     return { args, env, files: [], status: 'none', statusReason: 'OPENCODE_CONFIG_DIR is set in your environment, so it is kept and the status plugin is not loaded.' }
   }
-  const configDir = path.join(o.sessionDir, 'opencode')
-  env.OPENCODE_CONFIG_DIR = configDir
-  return { args, env, files: [{ path: path.join(configDir, 'plugins', 'astera-status.js'), content: OPENCODE_STATUS_PLUGIN }], status: 'plugin' }
+  env.OPENCODE_CONFIG_DIR = o.opencodeConfigDir
+  return { args, env, files: [], status: 'plugin' }
 }

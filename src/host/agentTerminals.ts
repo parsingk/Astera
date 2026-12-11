@@ -40,6 +40,7 @@ import { catalogIdOf } from '../core/agents/catalog'
 import { agentErrorOf } from '../core/agents/errors'
 import { isAgentTerminalId, newAgentTerminalId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
 import { AGY_CAPTURE_SCRIPT, terminalLaunchOf, type TerminalLaunch } from '../core/agentTerminals/launch'
+import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
 import { readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentTerminalRecord } from '../core/agentTerminals/registry'
 import { readAgentStatus } from '../core/agentTerminals/status'
 import { writeThroughTmp } from '../core/accounts/fileQueue'
@@ -194,6 +195,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
   const byPty = new Map<string, Live>()
   const root = profilePaths(d.profileDir).agentTerminals
   const capturePath = path.join(root, CAPTURE_SCRIPT)
+  const opencodeConfigDir = path.join(root, 'opencode')
+  const opencodePluginPath = path.join(opencodeConfigDir, 'plugins', 'astera-status.js')
   const now = (): Date => (d.now ? d.now() : new Date())
   const log = (m: string): void => {
     try {
@@ -386,6 +389,14 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     await writeThroughTmp(capturePath, AGY_CAPTURE_SCRIPT)
   }
 
+  /** OpenCode's shared status plugin, written as the capture script is: only when it differs, through a temp file of its
+   *  own. Sessions starting together write the same text, so a rename racing another leaves the same file. */
+  async function ensureOpencodePlugin(): Promise<void> {
+    if ((await fs.readFile(opencodePluginPath, 'utf8').catch(() => null)) === OPENCODE_STATUS_PLUGIN) return
+    await fs.mkdir(path.dirname(opencodePluginPath), { recursive: true })
+    await writeThroughTmp(opencodePluginPath, OPENCODE_STATUS_PLUGIN)
+  }
+
   /** A session folder whose start failed, removed as far as it can be. */
   const discard = (dir: string): Promise<void> => fs.rm(dir, { recursive: true, force: true }).catch(() => {})
 
@@ -477,7 +488,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     if (version?.refusal) throw coded(version.refusal, agentErrorOf({ kind: 'too-old' }).code, reg.name)
     const sessionDir = path.join(root, id)
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, ask, hostEnv: base, ...(resume !== undefined ? { resume } : {}) })
+    const launch = terminalLaunchOf(reg, { sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, hostEnv: base, ...(resume !== undefined ? { resume } : {}) })
     if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
     const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
     if (!resolved.ok) {
@@ -499,9 +510,11 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     return { ask, sessionDir, launch, file: resolved.file, args: resolved.args, env }
   }
 
-  /** The session's files, each written whole through a temp file of its own, and agy's capture script beside them. */
+  /** The session's files, each written whole through a temp file of its own, and agy's capture script or OpenCode's shared plugin beside them. */
   async function writeFiles(preset: PresetKey, p: Prepared): Promise<void> {
     if (preset === 'antigravity') await ensureCaptureScript()
+    // Not when a person's own OPENCODE_CONFIG_DIR is kept: that launch loads no plugin
+    if (preset === 'opencode' && p.launch.status === 'plugin') await ensureOpencodePlugin()
     await fs.mkdir(p.sessionDir, { recursive: true })
     for (const f of p.launch.files) {
       await fs.mkdir(path.dirname(f.path), { recursive: true })

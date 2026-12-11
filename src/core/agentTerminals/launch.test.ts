@@ -13,7 +13,7 @@ const reviewer = (key: string): ExternalReviewer => {
   return { id: 'ext_00000001', name: p.name, command: p.command, args: p.args, preset: p.key }
 }
 const dir = path.join(os.tmpdir(), 'sess')
-const base = { sessionDir: dir, nodePath: 'node', captureScriptPath: path.join(dir, 'cap.cjs'), ask: false, hostEnv: {} }
+const base = { sessionDir: dir, nodePath: 'node', captureScriptPath: path.join(dir, 'cap.cjs'), opencodeConfigDir: path.join(os.tmpdir(), 'shared-oc'), ask: false, hostEnv: {} }
 const ok = (r: TerminalLaunch | { error: string }): TerminalLaunch => {
   if ('error' in r) throw new Error(r.error)
   return r
@@ -38,12 +38,12 @@ describe('terminalLaunchOf', () => {
     expect(l.args).toEqual(['--settings', path.join(dir, 'agy-settings.json'), '--conversation', 'c-1'])
   })
 
-  it('opencode launch writes plugins/astera-status.js under <dir>/opencode and sets OPENCODE_CONFIG_DIR; OPENCODE_PERMISSION only when ask; --session <id> to resume', () => {
+  it('opencode launch sets OPENCODE_CONFIG_DIR to the shared folder and lists no plugin file; OPENCODE_PERMISSION only when ask; --session <id> to resume', () => {
     const l = ok(terminalLaunchOf(reviewer('opencode'), base))
     expect(l.args).toEqual([])
     expect(l.status).toBe('plugin')
-    expect(l.env).toEqual({ OPENCODE_CONFIG_DIR: path.join(dir, 'opencode'), ASTERA_AGENT_STATUS_OUT: path.join(dir, 'status.json') })
-    expect(l.files).toEqual([{ path: path.join(dir, 'opencode', 'plugins', 'astera-status.js'), content: OPENCODE_STATUS_PLUGIN }])
+    expect(l.env).toEqual({ OPENCODE_CONFIG_DIR: base.opencodeConfigDir, ASTERA_AGENT_STATUS_OUT: path.join(dir, 'status.json') })
+    expect(l.files).toEqual([])
     const r = ok(terminalLaunchOf(reviewer('opencode'), { ...base, ask: true, resume: 's-9' }))
     expect(r.args).toEqual(['--session', 's-9'])
     expect(r.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')

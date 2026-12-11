@@ -1,5 +1,7 @@
 /**
- * The OpenCode plugin source written to <OPENCODE_CONFIG_DIR>/plugins/astera-status.js.
+ * The OpenCode plugin source written to <profile>/agent-terminals/opencode/plugins/astera-status.js, the one config
+ * folder all of a profile's OpenCode terminal sessions share. Nothing in it is per file: each OpenCode process reads
+ * its own ASTERA_AGENT_STATUS_OUT from its environment and writes only there.
  * Plain ES module JavaScript: OpenCode loads it as-is. It reports the root session's state as
  * { at, state, prompt, sessionId } to the path in ASTERA_AGENT_STATUS_OUT, atomically and only on a change.
  * Event names and payload shapes are those of OpenCode 1.19.6.
