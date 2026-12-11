@@ -2086,7 +2086,17 @@ function drivesRun(s: OrchState, caller: { sessionId: string }, runId: string): 
   return run !== undefined && run.coordinatorSessionId === caller.sessionId && outcomeOf(s, run.id) === 'running'
 }
 
-/** Release step 2: the session that drives a Run whose Job has an Antigravity or OpenCode coordinator (`appCoordinatorOf`
+/** Release step 2: the caller holds the coordinator slot of a Run whose Job has an Antigravity or OpenCode coordinator,
+ *  whatever the Run's outcome (a finished Run's coordinator is still that agent: it may not use another account to bring
+ *  the Run back). Not `drivesRun`, which asks the Run is running. */
+function holdsAgentCoordinatorSlot(s: OrchState, caller: { sessionId: string }, runId: string): boolean {
+  if (!caller.sessionId) return false
+  const run = s.runs.find((r) => r.id === runId)
+  if (!run || run.coordinatorSessionId !== caller.sessionId) return false
+  return appCoordinatorOf(s.jobs.find((j) => j.id === run.jobId))?.kind === 'agent'
+}
+
+/** Release step 2: the session that holds the slot of a Run whose Job has an Antigravity or OpenCode coordinator (`appCoordinatorOf`
  *  says agent) starts Claude or Codex work only on the Job's worker account; a registered agent's work goes through
  *  `tasks delegate --agent ext_…`, which names no account. `ownAccountIds` are accounts the person already set on a Task
  *  (worker-start). A person (no session) and any session that does not drive the Run are not asked. Null when it passes. */
@@ -2097,19 +2107,16 @@ function agentCoordinatorAccountRefusal(
   accountIds: readonly string[],
   ownAccountIds: readonly string[] = []
 ): Reply | null {
-  if (!drivesRun(s, caller, runId)) return null
+  if (!holdsAgentCoordinatorSlot(s, caller, runId)) return null
   const run = s.runs.find((r) => r.id === runId)
   return workerAccountRefusal(run && s.jobs.find((j) => j.id === run.jobId), accountIds, ownAccountIds)
 }
 
-/** The Job whose agent coordinator this caller is: it drives a running Run (`drivesRun`) of a Job that has an Antigravity
+/** The Job whose agent coordinator this caller is: it holds the slot of a Run (`holdsAgentCoordinatorSlot`, any outcome) of a Job that has an Antigravity
  *  or OpenCode coordinator. For the commands that name no Run (sessions-create, run-create, a reviewer's accounts). */
 function agentCoordinatorJobOfCaller(s: OrchState, caller: { sessionId: string }): Job | undefined {
-  if (!caller.sessionId) return undefined
   for (const run of s.runs) {
-    if (!drivesRun(s, caller, run.id)) continue
-    const job = s.jobs.find((j) => j.id === run.jobId)
-    if (appCoordinatorOf(job)?.kind === 'agent') return job
+    if (holdsAgentCoordinatorSlot(s, caller, run.id)) return s.jobs.find((j) => j.id === run.jobId)
   }
   return undefined
 }
@@ -2254,7 +2261,7 @@ async function newTaskTarget(
     if (refused) return no(refused)
   }
   if (externalAgentArg === null && accountArg === null && profileArg === null) {
-    const driven = drivesRun(s, caller, runId) ? agentCoordinatorJobOfCaller(s, caller) : undefined
+    const driven = holdsAgentCoordinatorSlot(s, caller, runId) ? s.jobs.find((j) => j.id === s.runs.find((r) => r.id === runId)?.jobId) : undefined
     const worker = driven?.workerAccountId || undefined
     if (worker) accountArg = worker
     else {

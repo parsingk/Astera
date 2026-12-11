@@ -5,6 +5,7 @@ import { handleCommand, type OrchServerDeps } from './command'
 import { emptyState, type OrchState } from './state'
 import { createHostAgents } from '../../host/agents'
 import type { Job } from './types'
+import { outcomeOf } from './running'
 
 const NOW = '2026-12-11T00:00:00.000Z'
 const COORD = 'agt_c0'
@@ -178,5 +179,72 @@ describe('the same rule on the other commands an agent coordinator has', () => {
     expect((await as(agent, 'jobs-create', { ...base })).status).toBe(200)
     expect((await as(person, 'run-create', { ...base, coordinatorAccount: 'acc_x' })).status).toBe(200)
     expect(said(await setup({ coordinatorAgentId: 'ext_agy' }).as(agent, 'run-create', { ...base, coordinatorAccount: 'acc_c' }))).toEqual([409, NO_WORKER])
+  })
+})
+
+describe('the guard holds after the Run completed (step 2 app check F1)', () => {
+  const completed = () => {
+    const made = setup()
+    const s = made.deps.getState()
+    ;(made.deps as unknown as { getState: () => OrchState }).getState = () => ({
+      ...s,
+      tasks: [
+        {
+          id: 't_done',
+          runId: 'rD',
+          title: 'done',
+          spec: 's',
+          deps: [],
+          status: 'completed',
+          accountIds: ['acc_c'],
+          createdAt: NOW,
+          updatedAt: NOW
+        }
+      ] as unknown as OrchState['tasks']
+    })
+    const box = { state: made.deps.getState() }
+    ;(made.deps as unknown as { getState: () => OrchState }).getState = () => box.state
+    ;(made.deps as unknown as { setState: (n: OrchState) => Promise<void> }).setState = async (n) => {
+      box.state = n
+    }
+    return { ...made, box }
+  }
+  const newTasks = (box: { state: OrchState }) => box.state.tasks.filter((t) => t.id !== 't_done')
+
+  it('task-create on another account is refused and the Run stays completed', async () => {
+    const { as, box } = completed()
+    expect(said(await as(agent, 'task-create', { run: 'rD', spec: 's', account: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    expect(newTasks(box)).toHaveLength(0)
+    expect(outcomeOf(box.state, 'rD')).toBe('completed')
+  })
+
+  it('task-create on the worker account is allowed', async () => {
+    const { as, box } = completed()
+    const r = await as(agent, 'task-create', { run: 'rD', spec: 's', account: 'acc_c' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(newTasks(box)[0].accountIds).toEqual(['acc_c'])
+  })
+
+  it('tasks-delegate with another account and sessions-create with another account are refused', async () => {
+    const { as, box } = completed()
+    expect(said(await as(agent, 'tasks-delegate', { run: 'rD', objective: 'o', agent: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    expect(said(await as(agent, 'sessions-create', { cwd: 'D:/p', account: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    expect(newTasks(box)).toHaveLength(0)
+  })
+
+  it('a person on the completed Run is not refused', async () => {
+    const { as, box } = completed()
+    const r = await as(person, 'task-create', { run: 'rD', spec: 's', account: 'acc_x' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(newTasks(box)).toHaveLength(1)
+  })
+
+  it('a Run whose slot was emptied: the old caller is answered as any other session is, by no worker-account rule', async () => {
+    const { as, box } = completed()
+    box.state = { ...box.state, runs: box.state.runs.map((r) => ({ ...r, coordinatorSessionId: undefined })) }
+    const old = await as(agent, 'task-create', { run: 'rD', spec: 's', account: 'acc_x' })
+    expect(said(old)[1]).not.toBe(WORKER_ONLY)
+    const other = await as({ sessionId: 'agt_other', role: 'cli' }, 'task-create', { run: 'rD', spec: 's2', account: 'acc_x' })
+    expect(said(old)).toEqual(said(other))
   })
 })

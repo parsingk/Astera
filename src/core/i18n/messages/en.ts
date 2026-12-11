@@ -2970,6 +2970,7 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.new.objective': 'Objective',
   'jobs.new.coordinator': 'Coordinator',
   'jobs.new.coordinatorPick': 'Pick an account',
+  'jobs.new.coordinatorPickAny': 'Pick a coordinator',
   'jobs.new.coordinatorHint': 'The account for the agent session that manages this job.',
   'jobs.new.coordinatorAgentsHint': 'The agent session that manages this job. An Antigravity or OpenCode coordinator opens as a terminal session, and you can follow its progress in its tab.',
   'jobs.new.workerAccount': 'Claude/Codex worker account',

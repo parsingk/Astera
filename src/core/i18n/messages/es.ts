@@ -3088,6 +3088,7 @@ export const es: Catalog = {
   'jobs.new.objective': 'Objetivo',
   'jobs.new.coordinator': 'Coordinador',
   'jobs.new.coordinatorPick': 'Elige una cuenta',
+  'jobs.new.coordinatorPickAny': 'Elige un coordinador',
   'jobs.new.coordinatorHint': 'La cuenta de la sesión de agente que gestiona este trabajo.',
   'jobs.new.coordinatorAgentsHint': 'La sesión de agente que gestiona este trabajo. Un coordinador Antigravity u OpenCode se abre como sesión de terminal y su avance se ve en su pestaña.',
   'jobs.new.workerAccount': 'Cuenta de trabajo de Claude/Codex',

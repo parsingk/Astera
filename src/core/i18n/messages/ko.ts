@@ -3201,6 +3201,7 @@ export const ko = {
   'jobs.new.objective': '목표',
   'jobs.new.coordinator': '코디네이터',
   'jobs.new.coordinatorPick': '계정을 고르세요',
+  'jobs.new.coordinatorPickAny': '코디네이터를 고르세요',
   'jobs.new.coordinatorHint': '이 작업을 관리할 에이전트 세션의 계정입니다.',
   'jobs.new.coordinatorAgentsHint': '이 작업을 관리할 에이전트 세션입니다. Antigravity·OpenCode 코디네이터는 터미널 세션으로 열리고, 탭에서 진행을 볼 수 있습니다.',
   'jobs.new.workerAccount': 'Claude·Codex 작업자 계정',

@@ -70,27 +70,29 @@ export function CoordinatorField({
   const agentName = item !== undefined && item.kind !== 'custom' ? PICK_KIND_LABEL[item.kind].replace('(Gemini)', '') : (item?.name ?? '')
 
   return (
-    <div className="field">
-      <label>{t('jobs.new.coordinator')}</label>
-      {agentsOffered ? (
-        <SessionAccountSelect groups={groups} value={value} onChange={onChange} placeholder={t('jobs.new.coordinatorPick')} />
-      ) : (
-        <AccountSelect
-          accounts={accounts}
-          value={value?.kind === 'account' ? value.id : ''}
-          onChange={(id) => onChange(id === '' ? null : { kind: 'account', id })}
-          allLabel={t('jobs.new.coordinatorPick')}
-        />
-      )}
-      <p className="modal-hint">{t(agentsOffered ? 'jobs.new.coordinatorAgentsHint' : 'jobs.new.coordinatorHint')}</p>
-      {children}
+    <>
+      <div className="field">
+        <label>{t('jobs.new.coordinator')}</label>
+        {agentsOffered ? (
+          <SessionAccountSelect groups={groups} value={value} onChange={onChange} placeholder={t('jobs.new.coordinatorPickAny')} />
+        ) : (
+          <AccountSelect
+            accounts={accounts}
+            value={value?.kind === 'account' ? value.id : ''}
+            onChange={(id) => onChange(id === '' ? null : { kind: 'account', id })}
+            allLabel={t('jobs.new.coordinatorPick')}
+          />
+        )}
+        <p className="modal-hint">{t(agentsOffered ? 'jobs.new.coordinatorAgentsHint' : 'jobs.new.coordinatorHint')}</p>
+        {children}
+      </div>
       {agent !== null && accounts.length > 0 && (
-        <>
+        <div className="field">
           <label>{t('jobs.new.workerAccount')}</label>
           <AccountSelect accounts={accounts} value={workerAccountId ?? accounts[0].id} onChange={onWorkerAccount} />
           <p className="modal-hint">{t('jobs.new.workerAccountHint', { agent: agentName })}</p>
-        </>
+        </div>
       )}
-    </div>
+    </>
   )
 }

@@ -3064,6 +3064,7 @@ export const ja: Catalog = {
   'jobs.new.objective': '目標',
   'jobs.new.coordinator': 'コーディネーター',
   'jobs.new.coordinatorPick': 'アカウントを選んでください',
+  'jobs.new.coordinatorPickAny': 'コーディネーターを選んでください',
   'jobs.new.coordinatorHint': 'このジョブを管理するエージェントセッションのアカウントです。',
   'jobs.new.coordinatorAgentsHint': 'このジョブを管理するエージェントセッションです。Antigravity・OpenCode のコーディネーターはターミナルセッションとして開き、タブで進行を確認できます。',
   'jobs.new.workerAccount': 'Claude・Codex のワーカーアカウント',
