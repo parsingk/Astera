@@ -102,7 +102,8 @@ import { rerunArgs, type RerunPlan } from '../core/tests/rerun'
 import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
 import { needsHostAgents } from '../core/orchestration/hostAgents'
-import { AGENT_COORDINATOR_ROUTE_MS, needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordinator'
+import { needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordinator'
+import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions } from '../core/orchestration/hostAcpSessions'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
@@ -1366,6 +1367,11 @@ export function registerIpc(
         reject(new Error(NO_HOST_CONNECTION))
       }
     })
+  // A Job's Antigravity or OpenCode coordinator: made, started and stopped by the Host (release step 2,
+  // `needsHostAgentCoordinator`), whose agent terminals it is; this process's copy of the command layer has none and
+  // answered New Run with one 409. The window's commands (orchLocalCommand) and the dispatch loop's fire (bootOrch) both
+  // take it, so it is built here, before either.
+  const hostAgentCoordinator = createAgentCoordinatorRoute({ call: (m) => orchCall(m) })
   /** The app's copy of the orchestration state — the Host owns the file, this holds the last thing it
    *  said was in it (design §5, §6). One per app: `bootOrch` reads and writes it through the
    *  store-shaped facade it builds over this, and `startHostClient` fills it from every `orch-state`
@@ -3552,7 +3558,14 @@ export function registerIpc(
     // 생긴다. `deps` 는 아래에서 정의되지만 이 화살표들은 부를 때 읽으므로 순서 문제는 없다
     // (startReview 의 `(w) => deps.startWorker(w)` 와 같은 모양).
     const loop = createDispatchLoop({
-      handle: (cmd, args) => orchHandleCommand(deps, { sessionId: UI_CALLER }, cmd, args),
+      // A scheduled fire of a Job with an Antigravity or OpenCode coordinator goes to the Host, as the window's ▶ does
+      // (release step 2, loopHandle): this process cannot start one. A Host that is not running answers 409, the fire's
+      // failure log records it, and the arming has moved on. Every other command, a Claude or Codex Job's fire too, stays here.
+      handle: loopHandle({
+        state: () => deps.getState(),
+        host: hostAgentCoordinator,
+        local: (cmd, args) => orchHandleCommand(deps, { sessionId: UI_CALLER }, cmd, args)
+      }),
       getState: () => deps.getState(),
       accounts: () => core.accounts.list(),
       loginStatus: (accountId) => core.accounts.loginStatus(accountId),
@@ -5176,14 +5189,6 @@ export function registerIpc(
   const hostAgents = createHostRoute({
     call: (m) => orchCall(m),
     notRunning: 'The Astera Host is not running, and it knows the agents that may review. Start it and try again.'
-  })
-  // A Job's Antigravity or OpenCode coordinator: made, started and stopped by the Host (release step 2,
-  // `needsHostAgentCoordinator`), whose agent terminals it is; this process's copy of the command layer has none and
-  // answered New Run with one 409. A start waits as long as the agent's version read and launch may take.
-  const hostAgentCoordinator = createHostRoute({
-    call: (m) => orchCall(m),
-    timeoutMs: AGENT_COORDINATOR_ROUTE_MS,
-    notRunning: 'The Astera Host is not running, and it starts Antigravity and OpenCode coordinators. Start it and try again.'
   })
   // The ACP agent sessions (S5 Task 9, `needsHostAcpSessions`): the Host holds them, and this process's copy of the
   // command layer knows none. A start (`sessions-create --agent`) waits as long as an agent's start may take (its
