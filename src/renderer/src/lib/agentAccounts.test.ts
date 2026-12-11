@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
-import { agentAccountRows, isAbsoluteProgramPath, withAgentPath, withAgentAdded, withAgentHidden, writeAgentSettings, agentLoadOutcome, agentSearchDisabled } from './agentAccounts'
+import { agentAccountRows, agentAccountUsage, foundAgentRows, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
 import { loadAgentPickData } from './sessionPick'
 
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
@@ -29,14 +29,6 @@ describe('agentAccounts', () => {
     expect(rows.map((r) => r.status)).toEqual(['missing', 'found'])
     expect(rows.map((r) => r.hidden)).toEqual([false, true])
   })
-  it('a typed path must be absolute; changing it marks the registration manual', () => {
-    const s = { reviewers: [AGY, OC], reviewBy: null }
-    expect(withAgentPath(s, 'ext_0000000a', 'agy')).toEqual({ error: 'command' })
-    expect(isAbsoluteProgramPath('a\nb')).toBe(false)
-    const r = withAgentPath(s, 'ext_0000000a', ' D:\\tools\\agy.exe ')
-    expect(r).toEqual({ reviewers: [{ ...AGY, command: 'D:\\tools\\agy.exe', source: 'manual' }, OC], reviewBy: null })
-    same(r)
-  })
   it('a bare program name that is the preset’s own shows the found program’s full path; an absolute command shows itself', () => {
     const full = 'C:\\Users\\x\\AppData\\Local\\agy\\bin\\agy.exe'
     const found = { ...DET, presets: { ...DET.presets, antigravity: { found: true, path: full } } }
@@ -45,34 +37,25 @@ describe('agentAccounts', () => {
     expect(agentAccountRows([bare], { ...found, presets: { ...found.presets, antigravity: { found: false, path: null } } })[0].path).toBe('agy')
     expect(agentAccountRows([AGY], found)[0].path).toBe('C:\\agy\\agy.exe')
   })
-  it('a relative path is a command error, another program is a program error', () => {
-    const s = { reviewers: [AGY], reviewBy: null }
-    expect(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\gemini.exe')).toEqual({ error: 'program' })
-    expect(withAgentPath(s, 'ext_0000000a', 'agy.exe')).toEqual({ error: 'command' })
+  // R9 (2026-12-12): Settings > 계정 lists an Antigravity or OpenCode as a row only once it is found on this PC; with none
+  // found the list is as it was before the agents came
+  it('the account list has a row per registration found on this PC and not taken out of the list, and none else', () => {
+    expect(foundAgentRows([], DET)).toEqual([])
+    expect(foundAgentRows([], null)).toEqual([])
+    expect(foundAgentRows([OC, HIDDEN, COPILOT], DET)).toEqual([])
+    expect(foundAgentRows([AGY, OC, AGY2], DET).map((r) => r.key)).toEqual(['ext_0000000a', 'ext_0000000b'])
+    const ocFound = { ...DET, commandExists: {} }
+    expect(foundAgentRows([OC, AGY], ocFound).map((r) => [r.key, r.preset])).toEqual([['ext_0000000a', 'antigravity'], ['ext_0000000c', 'opencode']])
   })
-  it('a path set for a preset with no registration adds one, refused at the limit', () => {
-    const r = withAgentAdded({ reviewers: [], reviewBy: null }, 'opencode', 'C:\\oc\\opencode.exe', () => 'ext_00000009')
-    expect(r).toEqual({ reviewers: [{ id: 'ext_00000009', name: 'OpenCode', command: 'C:\\oc\\opencode.exe', args: ['acp'], preset: 'opencode', source: 'manual' }], reviewBy: null })
-    same(r)
-    const full = { reviewers: Array.from({ length: 10 }, (_, i) => ({ ...COPILOT, id: `ext_0000001${i}` })), reviewBy: null }
-    expect(withAgentAdded(full, 'opencode', 'C:\\oc\\opencode.exe')).toEqual({ error: 'limit' })
-    expect(withAgentAdded({ reviewers: [], reviewBy: null }, 'opencode', 'oc')).toEqual({ error: 'command' })
-  })
-  // Final review M5: presetOf reads a registration by its program's name and does not take its stored preset over another
-  // program, so a path to a file not named agy or opencode left its row and Terminal, and the next search added another
-  it('a typed path must name the row’s own program, in any form presetOf reads', () => {
-    const s = { reviewers: [AGY, AGY2, OC], reviewBy: null }
-    const empty = { reviewers: [], reviewBy: null }
-    expect(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\gemini.exe')).toEqual({ error: 'program' })
-    expect(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\agy-wrapper.cmd')).toEqual({ error: 'program' })
-    expect(withAgentPath(s, 'ext_0000000b', 'D:\\tools\\opencode.exe')).toEqual({ error: 'program' })
-    expect(withAgentAdded(empty, 'opencode', 'C:\\oc\\oc.exe', () => 'ext_00000009')).toEqual({ error: 'program' })
-    expect(withAgentAdded(empty, 'antigravity', 'C:\\oc\\opencode.exe', () => 'ext_00000009')).toEqual({ error: 'program' })
-    // A launcher's extension, none, or upper case: still the program
-    same(withAgentPath(s, 'ext_0000000a', 'D:\\tools\\AGY.CMD'))
-    same(withAgentPath(s, 'ext_0000000b', 'D:\\tools\\agy'))
-    same(withAgentPath(s, 'ext_0000000c', '/usr/local/bin/opencode'))
-    same(withAgentAdded(empty, 'antigravity', 'C:\\agy\\bin\\agy.exe', () => 'ext_00000009'))
+  // Its usage goes in the Claude/Codex row's usage slot: the weekly window, as an Antigravity terminal's status reads it
+  // (core/agentTerminals/status.ts), a remembered reading with the time it was taken
+  it('Antigravity’s usage is the weekly window of its last reading, nothing once that window reset or with none', () => {
+    const NOW = Date.parse('2026-12-12T00:00:00.000Z')
+    const rec = { checkedAt: '2026-12-11T03:00:00.000Z', buckets: { 'gemini-daily': { remainingFraction: 0.5, resetTime: '2026-12-13T00:00:00Z' }, 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T01:34:40Z' } } }
+    expect(agentAccountUsage(rec, NOW)).toEqual({ session: null, weekly: { usedPercent: 14, resetsAt: '2026-12-17T01:34:40Z' }, readAt: '2026-12-11T03:00:00.000Z', remembered: true })
+    expect(agentAccountUsage({ ...rec, buckets: { weekly: { remainingFraction: 0.86, resetTime: '2026-12-11T00:00:00Z' } } }, NOW)).toBeUndefined()
+    expect(agentAccountUsage({ ...rec, buckets: { 'gemini-daily': rec.buckets['gemini-daily'] } }, NOW)).toBeUndefined()
+    expect(agentAccountUsage(undefined, NOW)).toBeUndefined()
   })
   it('remove from list hides and show again brings it back, the registration kept', () => {
     const s = { reviewers: [AGY, OC], reviewBy: null }
@@ -85,29 +68,17 @@ describe('agentAccounts', () => {
   })
 })
 
-// Review fix: a path save for a preset with no registration changes the row's key, so the editor must not see the new
-// list before the write resolved; a failed write must leave the list as it was
 describe('writeAgentSettings', () => {
   const prev = { reviewers: [], reviewBy: null }
   const next = { reviewers: [OC], reviewBy: null }
-  it('a path save (not optimistic) sets nothing before the write resolves, and nothing when it fails', async () => {
-    const seen: string[] = []
-    let fail!: (e: Error) => void
-    const write = (): Promise<ReviewerSettings> => new Promise((_, rej) => { fail = rej })
-    const p = writeAgentSettings(next, prev, write, (s) => seen.push(String(s.reviewers.length)), false)
-    expect(seen).toEqual([])
-    fail(new Error('x'))
-    expect(await p).toBe(false)
-    expect(seen).toEqual([])
-  })
-  it('a path save sets the saved list once the write resolves', async () => {
+  it('shows the new list at once, then the saved one', async () => {
     const seen: number[] = []
-    expect(await writeAgentSettings(next, prev, async (s) => s, (s) => seen.push(s.reviewers.length), false)).toBe(true)
-    expect(seen).toEqual([1])
+    expect(await writeAgentSettings(next, prev, async (s) => s, (s) => seen.push(s.reviewers.length))).toBe(true)
+    expect(seen).toEqual([1, 1])
   })
-  it('an optimistic save shows at once and puts the old list back on failure', async () => {
+  it('puts the old list back when the write fails', async () => {
     const seen: number[] = []
-    const ok = await writeAgentSettings(next, prev, () => Promise.reject(new Error('x')), (s) => seen.push(s.reviewers.length), true)
+    const ok = await writeAgentSettings(next, prev, () => Promise.reject(new Error('x')), (s) => seen.push(s.reviewers.length))
     expect(ok).toBe(false)
     expect(seen).toEqual([1, 0])
   })
@@ -127,11 +98,5 @@ describe('a failed settings load', () => {
   it('a successful load clears it and takes the new settings', () => {
     const next = reviewerSettingsOf({ reviewers: [AGY, OC] })
     expect(agentLoadOutcome({ settings: next }, null)).toEqual({ failed: false, settings: next })
-  })
-  it('leaves search again enabled, the retry; it is disabled only while searching or before the first answer', () => {
-    expect(agentSearchDisabled(null, true, false)).toBe(false)
-    expect(agentSearchDisabled(null, false, false)).toBe(true)
-    expect(agentSearchDisabled(before, false, false)).toBe(false)
-    expect(agentSearchDisabled(null, true, true)).toBe(true)
   })
 })

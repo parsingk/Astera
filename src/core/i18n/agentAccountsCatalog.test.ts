@@ -3,16 +3,15 @@
 import { describe, it, expect } from 'vitest'
 import { CATALOGS, LANGS } from './index'
 
+// Settings > 계정's found/missing notes, path editor and search again went with R9 (2026-12-12): a found agent is a row of
+// the Claude/Codex form, whose remove button is settings.agentAccounts.hide
 const KEYS = ['session.pick.usage', 'session.pick.usageReset', 'session.pick.agentAccount', 'session.pick.group.custom', 'session.pick.missing',
-  'settings.agentAccounts.found', 'settings.agentAccounts.manual', 'settings.agentAccounts.missing', 'settings.agentAccounts.changePath',
-  'settings.agentAccounts.setPath', 'settings.agentAccounts.pathLabel', 'settings.agentAccounts.invalidPath', 'settings.agentAccounts.hide',
-  'settings.agentAccounts.show', 'settings.agentAccounts.refresh', 'settings.agentAccounts.checkedAt', 'settings.reviewer.managedInAccounts']
+  'settings.agentAccounts.hide', 'settings.reviewer.managedInAccounts']
 
 const PLACEHOLDERS: Record<string, string[]> = {
   'session.pick.usage': ['{bucket}', '{percent}', '{date}'],
   'session.pick.usageReset': ['{bucket}'],
-  'session.pick.agentAccount': ['{name}'],
-  'settings.agentAccounts.checkedAt': ['{time}']
+  'session.pick.agentAccount': ['{name}']
 }
 
 describe('the agent accounts’ words', () => {

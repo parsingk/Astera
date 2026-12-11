@@ -4591,11 +4591,3 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-commit-hint { color: var(--text-faint); font-size: 11px; }
 .git-hint { flex: none; padding: 6px 12px; border-top: 1px solid var(--line-soft); font-size: 11px; color: var(--text-faint); }
 
-.agent-acct-row { display: flex; flex-direction: column; gap: 6px; }
-.agent-acct-row.is-hidden { opacity: 0.5; }
-.agent-acct-path { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
-.agent-acct-row, .agent-acct-foot { padding: 5px 12px; }
-/* [다시 찾기] closes the agent rows' block, at its right, so it reads as theirs and not as one more account row */
-.agent-acct-foot { display: flex; justify-content: flex-end; }
-.agent-acct-foot button { display: inline-flex; align-items: center; gap: 6px; }
-.agent-acct-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

@@ -1,3 +1,7 @@
+// Settings > 계정's Antigravity and OpenCode (R9, the person's rule 2026-12-12: "설정 > 계정도 1번"). With none found on this
+// PC the list is as it was before the agents came; a found one is a row in the Claude/Codex row's form, carrying only what
+// applies to it: its logo, its name, Antigravity's weekly usage in the usage slot, its path as the row's tooltip, and the
+// remove button, which takes it out of the list.
 import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -5,105 +9,138 @@ import { fileURLToPath } from 'node:url'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { t as translate } from '../../../core/i18n'
-import { agentAccountRows } from '../lib/agentAccounts'
-import { AgentAccountRow, AgentAccountRows } from './AgentAccountRows'
+import type { Account, AccountUsage } from '../../../core/types'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (key: string, params?: Record<string, string | number>) => translate('ko', key as never, params), tm: (m: unknown) => String(m) })
 }))
+vi.mock('../hooks/useAccountStatus', () => ({
+  useAccountStatus: () => ({ loginMap: { c1: true, x1: false }, emailMap: { c1: 'me@example.com' }, defaultIdByProvider: { claude: 'c1', codex: null } })
+}))
+vi.mock('../hooks/useAccountUsage', () => ({
+  useAccountUsage: () => ({ 'D:/c1': { session: { usedPercent: 12, resetsAt: null }, weekly: { usedPercent: 41, resetsAt: null }, readAt: '2026-12-12T00:00:00.000Z', remembered: false } })
+}))
+
+const { AgentAccountRow, AgentAccountRowList } = await import('./AgentAccountRows')
+const { AccountSettings } = await import('./AccountSettings')
+const { AccountRow } = await import('./AccountRow')
+const { agentAccountRows } = await import('../lib/agentAccounts')
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const src = readFileSync(path.join(here, 'AgentAccountRows.tsx'), 'utf8')
+const settingsSrc = readFileSync(path.join(here, 'AccountSettings.tsx'), 'utf8')
 
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
-const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
-const HIDDEN = { ...OC, id: 'ext_0000000e', hidden: true }
-const DET = {
-  presets: { antigravity: { found: true, path: 'C:\\agy\\agy.exe' }, opencode: { found: false, path: null } },
-  commandExists: { ext_0000000c: false },
-  searchedAt: '2026-12-11T03:00:00.000Z'
-}
-const none = { onSavePath: () => Promise.resolve(null), onHide: () => {}, onShow: () => {} }
-const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'AgentAccountRows.tsx'), 'utf8')
-const render = (p: React.ComponentProps<typeof AgentAccountRow>): string => renderToStaticMarkup(React.createElement(AgentAccountRow, p))
+const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'C:\\npm\\opencode.cmd', args: ['acp'], preset: 'opencode' as const, source: 'detected' as const }
+const FOUND = { presets: { antigravity: { found: true, path: AGY.command }, opencode: { found: true, path: OC.command } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
+const NONE = { presets: { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
+const NOW = Date.parse('2026-12-12T00:00:00.000Z')
+const AGY_USAGE = { [AGY.id]: { checkedAt: '2026-12-11T03:00:00.000Z', buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T01:34:40Z' } } } }
+const C1: Account = { id: 'c1', label: 'Work', configDir: 'D:/c1', color: '#4488ff', createdAt: '', provider: 'claude' }
+const X1: Account = { id: 'x1', label: 'Home', configDir: 'D:/x1', color: '#22aa66', createdAt: '', provider: 'codex' }
+const off = { expandedId: null, onToggle: () => {}, onHide: () => {} }
+const list = (p: Partial<React.ComponentProps<typeof AgentAccountRowList>>): string =>
+  renderToStaticMarkup(React.createElement(AgentAccountRowList, { settings: null, det: null, usage: {}, now: NOW, ...off, ...p }))
 
-describe('AgentAccountRow', () => {
-  it('a found Antigravity row shows its kind, its path, change path and remove from list', () => {
-    const html = render({ row: agentAccountRows([AGY], DET)[0], usage: null, ...none })
-    for (const s of ['Antigravity 계정', 'Antigravity(Gemini) · 자동으로 찾음', 'C:\\agy\\agy.exe', '경로 바꾸기', '목록에서 빼기']) expect(html).toContain(s)
+// Settings > 계정 as c102087c drew it, with no account and with a Claude and a Codex account
+const C102087C_NONE = "<div class=\"settings-accounts\"><span class=\"settings-hint\">⤓ 는 같은 CLI의 기본 계정에서 설정을 가져옵니다. 기본 계정은 로그인된 계정 중 가장 먼저 등록된 것으로, CLI마다 하나씩 있습니다.</span><ul><li class=\"empty\">계정을 추가하세요</li></ul></div>"
+const C102087C_TWO = "<div class=\"settings-accounts\"><span class=\"settings-hint\">⤓ 는 같은 CLI의 기본 계정에서 설정을 가져옵니다. 기본 계정은 로그인된 계정 중 가장 먼저 등록된 것으로, CLI마다 하나씩 있습니다.</span><ul><li class=\"account-row\" title=\"Work · me@example.com\" tabindex=\"0\" aria-expanded=\"false\"><span class=\"color-dot\" style=\"background:#4488ff\"></span><span class=\"provider-badge claude\" title=\"Claude\">✳</span><span class=\"account-label\">Work</span><span class=\"badge\">default</span><span class=\"acct-meter\" aria-hidden=\"true\"><span><i class=\"ok\" style=\"width:12%\"></i></span><span><i class=\"ok\" style=\"width:41%\"></i></span></span><span class=\"login-dot on\" title=\"로그인됨\"></span><span class=\"account-row-actions\"><button class=\"ghost danger\" aria-label=\"등록 해제\" title=\"등록 해제\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"><line x1=\"4\" y1=\"4\" x2=\"12\" y2=\"12\"></line><line x1=\"12\" y1=\"4\" x2=\"4\" y2=\"12\"></line></svg></button></span></li><li class=\"account-row\" title=\"D:/x1\"><span class=\"color-dot\" style=\"background:#22aa66\"></span><span class=\"provider-badge codex\" title=\"Codex\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z\"></path></svg></span><span class=\"account-label\">Home</span><span class=\"login-dot\" title=\"미로그인\"></span><span class=\"account-row-actions\"><button class=\"ghost danger\" aria-label=\"등록 해제\" title=\"등록 해제\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"><line x1=\"4\" y1=\"4\" x2=\"12\" y2=\"12\"></line><line x1=\"12\" y1=\"4\" x2=\"4\" y2=\"12\"></line></svg></button></span></li></ul></div>"
+
+const X_BUTTON = (label: string): string =>
+  `<button class="ghost danger" aria-label="${label}" title="${label}"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="4" y1="4" x2="12" y2="12"></line><line x1="12" y1="4" x2="4" y2="12"></line></svg></button>`
+
+describe('Settings > 계정 with no Antigravity or OpenCode found', () => {
+  it('is the list c102087c drew, with no account and with a Claude and a Codex account', () => {
+    expect(renderToStaticMarkup(React.createElement(AccountSettings, { accounts: [] }))).toBe(C102087C_NONE)
+    expect(renderToStaticMarkup(React.createElement(AccountSettings, { accounts: [C1, X1] }))).toBe(C102087C_TWO)
   })
-  it('a preset with no registration shows not found and set path, and nothing to remove', () => {
-    const html = render({ row: agentAccountRows([], DET)[1], usage: null, ...none })
-    for (const s of ['OpenCode 계정', 'OpenCode · 못 찾음', '경로 지정…']) expect(html).toContain(s)
-    expect(html).not.toContain('목록에서 빼기')
+  it('adds nothing once read: nothing registered, a registration whose program is gone, one taken out of the list, or no read', () => {
+    expect(list({ settings: { reviewers: [], reviewBy: null }, det: NONE })).toBe('')
+    expect(list({ settings: { reviewers: [AGY, OC], reviewBy: null }, det: { ...NONE, commandExists: { [AGY.id]: false, [OC.id]: false } } })).toBe('')
+    expect(list({ settings: { reviewers: [{ ...AGY, hidden: true }], reviewBy: null }, det: FOUND })).toBe('')
+    expect(list({ settings: null, det: FOUND })).toBe('')
   })
-  it('a hidden row is greyed with show again only', () => {
-    const html = render({ row: agentAccountRows([HIDDEN], DET).find((r) => r.hidden)!, usage: null, ...none })
-    expect(html).toContain('agent-acct-row is-hidden')
-    expect(html).toContain('다시 표시')
-    expect(html).not.toContain('목록에서 빼기')
+  it('has no not-found row, no search-again footer and no block of its own in its code', () => {
+    for (const gone of ['settings.agentAccounts.missing', 'settings.agentAccounts.refresh', 'agent-acct-block', 'agent-acct-foot', 'settings.agentAccounts.setPath', 'settings.agentAccounts.changePath', 'settings.agentAccounts.show'])
+      expect(src).not.toContain(gone)
   })
-  it('usage shows each bucket with its percentage, a reset one without, and when it was read; no CLI anywhere', () => {
-    const html = render({ row: agentAccountRows([AGY], DET)[0], usage: { checkedAt: '2026-12-11T03:00:00.000Z', buckets: [{ name: 'gemini-weekly', reset: false, remainingPercent: 86, resetTime: '2026-12-17T01:34:40Z' }, { name: 'gemini-daily', reset: true }] }, ...none })
-    expect(html).toContain('gemini-weekly 86% 남음')
-    expect(html).toContain('gemini-daily 리셋됨 · 아직 확인 안 함')
-    expect(html).toContain('마지막 확인')
+})
+
+describe('a found Antigravity or OpenCode', () => {
+  const agyRow = (): string => list({ settings: { reviewers: [AGY, OC], reviewBy: null }, det: FOUND, usage: AGY_USAGE })
+
+  it('is a row of the Claude/Codex row form: dot, logo, name, usage meter, login dot and the remove button, in that order', () => {
+    const html = agyRow()
+    const agy = html.slice(0, html.indexOf('</li>') + 5)
+    const oc = html.slice(agy.length)
+    expect(agy).toBe(
+      `<li class="account-row" title="C:\\agy\\agy.exe" tabindex="0" aria-expanded="false"><span class="color-dot" style="visibility:hidden"></span>` +
+        `<span class="provider-badge antigravity" title="Antigravity(Gemini)">${agy.slice(agy.indexOf('<svg'), agy.indexOf('</svg>') + 6)}</span>` +
+        `<span class="account-label">Antigravity 계정</span><span class="acct-meter stale" aria-hidden="true"><span></span><span><i class="ok" style="width:14%"></i></span></span>` +
+        `<span class="login-dot" style="visibility:hidden"></span><span class="account-row-actions">${X_BUTTON('목록에서 빼기')}</span></li>`
+    )
+    expect(oc).toBe(
+      `<li class="account-row" title="C:\\npm\\opencode.cmd"><span class="color-dot" style="visibility:hidden"></span>` +
+        `<span class="provider-badge opencode" title="OpenCode">${oc.slice(oc.indexOf('<svg'), oc.indexOf('</svg>') + 6)}</span>` +
+        `<span class="account-label">OpenCode 계정</span><span class="login-dot" style="visibility:hidden"></span><span class="account-row-actions">${X_BUTTON('목록에서 빼기')}</span></li>`
+    )
+  })
+
+  // Whatever its logo, and whatever its sign-in: the login dot keeps its place on an agent's row, with nothing drawn
+  it('has the elements and classes of an AccountRow, in its order', () => {
+    const shape = (html: string): string[] =>
+      [...html.matchAll(/<([a-z]+)(?: class="([^"]*)")?/g)].map((m) => `${m[1]}.${(m[2] ?? '').replace(/^provider-badge .*/, 'provider-badge').replace(/^login-dot on$/, 'login-dot')}`)
+    const usage: AccountUsage = { session: null, weekly: { usedPercent: 14, resetsAt: null }, readAt: '2026-12-11T03:00:00.000Z', remembered: true }
+    const claude = renderToStaticMarkup(
+      React.createElement(AccountRow, { account: { ...C1, provider: 'codex' }, loggedIn: true, email: null, usage, onToggle: () => {} }, React.createElement('button', { className: 'ghost danger' }, React.createElement('svg', null, React.createElement('line'), React.createElement('line'))))
+    )
+    const agy = agyRow()
+    expect(shape(agy.slice(0, agy.indexOf('</li>') + 5))).toEqual(shape(claude))
+  })
+
+  it('opens the usage detail of a Claude/Codex row when it is the open one, with when it was read', () => {
+    const html = list({ settings: { reviewers: [AGY], reviewBy: null }, det: FOUND, usage: AGY_USAGE, expandedId: AGY.id })
+    expect(html).toContain('<li class="account-row expanded"')
+    expect(html).toContain('<span class="acct-detail"><span class="dline"><span class="k">주간</span><span class="v">14%</span>')
+    expect(html).toContain('<span class="acct-detail-stale">')
+  })
+
+  it('says no CLI, no path line, no found/manual note and no hint', () => {
+    const html = agyRow()
     expect(html).not.toMatch(/\bCLI\b/)
+    for (const s of ['자동으로 찾음', '직접 지정함', '못 찾음', '다시 찾기', 'settings-hint', 'agent-acct']) expect(html).not.toContain(s)
+    expect(html.replace(/title="[^"]*"/g, '')).not.toContain('agy.exe')
   })
-  it('a hidden Antigravity row shows no usage line', () => {
-    const hiddenAgy = { ...AGY, hidden: true }
-    const usage = { checkedAt: '2026-12-11T03:00:00.000Z', buckets: [{ name: 'gemini-weekly', reset: false, remainingPercent: 86, resetTime: '2026-12-17T01:34:40Z' }] }
-    const html = render({ row: agentAccountRows([hiddenAgy], DET)[0], usage, ...none })
-    expect(html).not.toContain('gemini-weekly')
-    expect(html).not.toContain('마지막 확인')
+
+  it('a row with usage opens its detail on a click or Enter; its remove button takes it out of the list, without opening the row', () => {
+    type Props = { className?: string; onClick?: (e?: unknown) => void; onKeyDown?: (e: unknown) => void; children?: unknown }
+    const seen: string[] = []
+    const row = agentAccountRows([AGY], FOUND)[0]
+    const usage: AccountUsage = { session: null, weekly: { usedPercent: 14, resetsAt: null }, readAt: '2026-12-11T03:00:00.000Z', remembered: true }
+    const make = (u: AccountUsage | undefined): React.ReactElement<Props> =>
+      AgentAccountRow({ row, usage: u, expanded: false, onToggle: () => seen.push('toggle'), onHide: () => seen.push('hide') }) as React.ReactElement<Props>
+    const li = make(usage)
+    li.props.onClick!()
+    li.props.onKeyDown!({ key: 'Enter', preventDefault: () => {} })
+    const actions = (li.props.children as React.ReactElement<Props>[]).find((c) => c?.props?.className === 'account-row-actions')!
+    actions.props.onClick!({ stopPropagation: () => seen.push('stopped') })
+    ;(actions.props.children as React.ReactElement<Props>).props.onClick!()
+    expect(seen).toEqual(['toggle', 'toggle', 'stopped', 'hide'])
+    // OpenCode, or Antigravity with no reading: nothing to open, so not a control
+    expect(make(undefined).props.onClick).toBeUndefined()
   })
-  it('the path input saves on Enter and cancels on Escape, and the editor stays open until the save resolves', () => {
-    expect(src).toContain('onKeyDown')
-    expect(src).toContain('!e.nativeEvent.isComposing')
-    expect(src).toMatch(/if \(saving\) return\s+setEditing\(false\)/)
-    expect(src).toContain('writeAgentSettings(')
-    expect(src).toMatch(/e\.key === 'Enter'/)
-    expect(src).toMatch(/e\.key === 'Escape'/)
-    expect(src).toContain('onSavePath: (command: string) => Promise<string | null>')
-    expect(src).toContain('await onSavePath(text)')
-    expect(src).toContain('settings.reviewer.saveFailed')
+})
+
+describe('the list that holds them', () => {
+  it('one row is open at a time across the Claude/Codex rows and these', () => {
+    expect(settingsSrc).toContain('<AgentAccountRows expandedId={expandedId} onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))} />')
+    expect(settingsSrc.indexOf("t('account.panel.empty')")).toBeLessThan(settingsSrc.indexOf('<AgentAccountRows'))
   })
-  it('a failed load and a failed search say so', () => {
-    expect(src).toContain('settings.agentAccounts.loadFailed')
-    expect(src).toContain('agentLoadOutcome(data, settingsRef.current)')
-    expect(src).toContain('{loadFailed && <span className="settings-hint is-warning">')
-    expect(src).toContain('agentSearchDisabled(settings, loadFailed, searching)')
-    expect(src).toContain("toast.error(t('settings.agentAccounts.refreshFailed'))")
-    expect(src).toContain('settings.agentAccounts.otherProgram')
-  })
-  it('search again has its hint beside the button', () => {
-    expect(src).toContain('settings.agentAccounts.refreshHint')
-  })
-  it('the empty-accounts line comes before the agent rows', () => {
-    const as = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'AccountSettings.tsx'), 'utf8')
-    expect(as.indexOf("t('account.panel.empty')")).toBeGreaterThan(-1)
-    expect(as.indexOf("t('account.panel.empty')")).toBeLessThan(as.indexOf('<AgentAccountRows />'))
-  })
-  it('a successful save reads the rows again so their status is recomputed, and starts no new search', () => {
-    const from = src.indexOf('const save = async (next')
+  it('removing hides the registration at once, puts it back with a toast when the write fails', () => {
+    const from = src.indexOf('const hide = (id: string)')
     const body = src.slice(from, src.indexOf('\n  }\n', from))
-    expect(body).toContain('void load()')
-    expect(body).not.toContain('refresh')
-  })
-  // Final review M8: [다시 찾기] sat alone between the Claude rows and the agent rows, with no sign of a search under way
-  it('search again is drawn with the agent rows, after them, in their own block', () => {
-    const html = renderToStaticMarkup(React.createElement(AgentAccountRows))
-    expect(html.startsWith('<li class="agent-acct-block"><ul>')).toBe(true)
-    expect(html).not.toContain('agent-acct-head')
-    const button = html.indexOf('다시 찾기')
-    expect(button).toBeGreaterThan(html.lastIndexOf('OpenCode 계정'))
-    expect(button).toBeGreaterThan(html.indexOf('</ul><div class="agent-acct-foot">'))
-  })
-  it('search again waits with the small spinner while the search runs', () => {
-    expect(src).toContain('disabled={agentSearchDisabled(settings, loadFailed, searching)}')
-    expect(src).toContain('{searching && <span className="loading-spinner small" aria-hidden="true" />}')
-    const from = src.indexOf('const refresh = (): void => {')
-    const body = src.slice(from, src.indexOf('\n  }\n', from))
-    expect(body.indexOf('setSearching(true)')).toBeLessThan(body.indexOf('.refresh()'))
-    expect(body).toContain('.then(() => load())')
-    expect(body).toMatch(/\.finally\(\(\) => \{\s*if \(alive\.current\) setSearching\(false\)/)
+    expect(body).toContain('writeAgentSettings(withAgentHidden(settings, id, true), settings,')
+    expect(body).toContain("toast.error(t('settings.reviewer.saveFailed'))")
   })
   // Final review I1: settings read beside the search's state could be the list from before the start-up search, and a save
   // here writes the whole list back, dropping the registration that search made
@@ -112,6 +149,6 @@ describe('AgentAccountRow', () => {
     const body = src.slice(from, src.indexOf('}, [putSettings])', from))
     expect(body).toContain('await loadAgentPickData(window.api)')
     expect(body).not.toContain('getReviewerSettings')
-    expect(body).toContain('putSettings(out.settings)')
+    expect(body).toContain('putSettings(agentLoadOutcome(data, settingsRef.current).settings)')
   })
 })

@@ -1,11 +1,11 @@
-// What Settings › Accounts decides about the registered Antigravity and OpenCode (S5c Task 8): one row per registration,
-// one row for a preset with none, and the edits a row makes. Node-free. Every result survives reviewerSettingsOf.
+// What Settings › Accounts decides about the registered Antigravity and OpenCode (S5c Task 8, R9): the registrations
+// found on this PC, each a row of the Claude/Codex form, Antigravity's usage for that row's usage slot, and the edit a row
+// makes. Node-free. Every result survives reviewerSettingsOf.
 import { registrationsForPreset } from '../../../core/agentTerminals/ids'
-import { DETECTED_NAME, TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
-import {
-  MAX_EXTERNAL_REVIEWERS, REVIEWER_PRESETS, isRelativeCommandPath, newExternalReviewerId, presetOf,
-  type ExternalReviewer, type ReviewerSettings
-} from '../../../core/settings/externalReviewers'
+import type { AgentUsageRecord } from '../../../core/agentTerminals/usage'
+import { TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
+import type { ExternalReviewer, ReviewerSettings } from '../../../core/settings/externalReviewers'
+import type { AccountUsage } from '../../../core/types'
 
 export interface AgentAccountRowView {
   key: string
@@ -18,7 +18,7 @@ export interface AgentAccountRowView {
 }
 
 /** The program each row's preset is read by (see presetOf) */
-export const AGENT_PROGRAM: Record<TerminalPresetKey, string> = { antigravity: 'agy', opencode: 'opencode' }
+const AGENT_PROGRAM: Record<TerminalPresetKey, string> = { antigravity: 'agy', opencode: 'opencode' }
 
 export function agentAccountRows(regs: readonly ExternalReviewer[], det: AgentDetection | null): AgentAccountRowView[] {
   const rows: AgentAccountRowView[] = []
@@ -43,37 +43,21 @@ export function agentAccountRows(regs: readonly ExternalReviewer[], det: AgentDe
   return rows
 }
 
-/** A typed path: one line, with a separator, and not relative. */
-export function isAbsoluteProgramPath(command: string): boolean {
-  const c = command.trim()
-  return c !== '' && !/[\r\n]/.test(c) && /[\\/]/.test(c) && !isRelativeCommandPath(c)
+/** The rows Settings › Accounts shows (R9): a registration found on this PC and not taken out of the list. None is the
+ *  list as it was before the agents came, with nothing added. */
+export function foundAgentRows(regs: readonly ExternalReviewer[], det: AgentDetection | null): (AgentAccountRowView & { reg: ExternalReviewer })[] {
+  return agentAccountRows(regs, det).filter((r): r is AgentAccountRowView & { reg: ExternalReviewer } => r.reg !== null && r.status === 'found' && !r.hidden)
 }
 
-/** A typed path is refused unless it names the row's own program (`agy`, `opencode`, with or without a launcher's
- *  extension): presetOf reads a registration by its program's name and does not take its stored preset over another one,
- *  so a path to another file would take the registration out of its row and out of Terminal, and the next search would
- *  add another. */
-export function withAgentPath(s: ReviewerSettings, id: string, command: string): ReviewerSettings | { error: 'command' | 'program' } {
-  const c = command.trim()
-  if (!isAbsoluteProgramPath(c)) return { error: 'command' }
-  const r = s.reviewers.find((x) => x.id === id)
-  if (r !== undefined && presetOf({ ...r, command: c }) !== presetOf(r)) return { error: 'program' }
-  return { ...s, reviewers: s.reviewers.map((r) => (r.id === id ? { ...r, command: c, source: 'manual' as const } : r)) }
-}
-
-export function withAgentAdded(
-  s: ReviewerSettings, preset: TerminalPresetKey, command: string, newId: () => string = newExternalReviewerId
-): ReviewerSettings | { error: 'limit' | 'command' | 'program' } {
-  if (s.reviewers.length >= MAX_EXTERNAL_REVIEWERS) return { error: 'limit' }
-  const c = command.trim()
-  if (!isAbsoluteProgramPath(c)) return { error: 'command' }
-  let id = newId()
-  while (s.reviewers.some((r) => r.id === id)) id = newId()
-  const args = REVIEWER_PRESETS.find((p) => p.key === preset)?.args ?? ['acp']
-  const added: ExternalReviewer = { id, name: DETECTED_NAME[preset], command: c, args: [...args], preset, source: 'manual' }
-  // Its program's name, as withAgentPath asks: another file would not be read as this preset
-  if (presetOf(added) !== preset) return { error: 'program' }
-  return { ...s, reviewers: [...s.reviewers, added] }
+/** Antigravity's last reading as a Claude/Codex row's usage (R9): the weekly window, read as an Antigravity terminal's
+ *  status reads it (core/agentTerminals/status.ts: the bucket whose name ends in `weekly`), and no 5-hour one. A
+ *  remembered reading, taken while an Antigravity terminal ran, with the time it was taken. Nothing once that window
+ *  reset, as a Claude/Codex reading past its reset is nothing. */
+export function agentAccountUsage(rec: AgentUsageRecord | undefined, nowMs: number): AccountUsage | undefined {
+  if (rec === undefined) return undefined
+  const weekly = Object.entries(rec.buckets).find(([name]) => name.endsWith('weekly'))?.[1]
+  if (weekly === undefined || !(Date.parse(weekly.resetTime) > nowMs)) return undefined
+  return { session: null, weekly: { usedPercent: Math.round((1 - weekly.remainingFraction) * 100), resetsAt: weekly.resetTime }, readAt: rec.checkedAt, remembered: true }
 }
 
 export function withAgentHidden(s: ReviewerSettings, id: string, hidden: boolean): ReviewerSettings {
@@ -88,19 +72,18 @@ export function withAgentHidden(s: ReviewerSettings, id: string, hidden: boolean
   }
 }
 
-/** Writes the settings. Optimistic: `show` gets the new list at once and the old one back when the write fails. A path
- *  save is not: a new registration changes its row's key, which would close the editor before the write resolved, so
- *  `show` gets the saved list only once it has. Resolves whether the write succeeded. */
+/** Writes the settings, optimistically: `show` gets the new list at once, the saved one once the write resolves, and the
+ *  old one back when it fails. Resolves whether the write succeeded. */
 export async function writeAgentSettings(
   next: ReviewerSettings, prev: ReviewerSettings | null, write: (s: ReviewerSettings) => Promise<ReviewerSettings>,
-  show: (s: ReviewerSettings) => void, optimistic: boolean
+  show: (s: ReviewerSettings) => void
 ): Promise<boolean> {
-  if (optimistic) show(next)
+  show(next)
   try {
     show(await write(next))
     return true
   } catch {
-    if (optimistic && prev !== null) show(prev)
+    if (prev !== null) show(prev)
     return false
   }
 }
@@ -111,9 +94,4 @@ export function agentLoadOutcome(
   data: { settings: ReviewerSettings | null }, prev: ReviewerSettings | null
 ): { failed: boolean; settings: ReviewerSettings | null } {
   return data.settings === null ? { failed: true, settings: prev } : { failed: false, settings: data.settings }
-}
-
-/** "Search again" waits while it runs, and before the first answer; after a failed load it is the way to try again. */
-export function agentSearchDisabled(settings: ReviewerSettings | null, loadFailed: boolean, searching: boolean): boolean {
-  return searching || (settings === null && !loadFailed)
 }

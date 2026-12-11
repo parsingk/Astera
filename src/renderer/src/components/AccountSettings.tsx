@@ -116,7 +116,7 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
           )
         })}
         {accounts.length === 0 && <li className="empty">{t('account.panel.empty')}</li>}
-        <AgentAccountRows />
+        <AgentAccountRows expandedId={expandedId} onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))} />
       </ul>
       {removeTarget && (
         <div className="modal-backdrop" {...backdropProps(() => !removing && setRemoveTarget(null))}>
