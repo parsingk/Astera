@@ -33,7 +33,7 @@ describe('built-in agent catalog', () => {
     }
   })
 
-  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A) and in a conversation session (S5 real run) and a terminal session (S5b real run), and OpenCode cancel and a terminal session (S5b real run)', () => {
+  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A) and in a conversation session (S5 real run) and a terminal session (S5b real run), and OpenCode cancel, a terminal session (S5b real run) and a conversation (S5c real run)', () => {
     const supported: string[] = []
     for (const e of BUILTIN_CATALOG.filter(x => x.kind !== 'native')) {
       const { roles, ...rest } = e.capabilities
@@ -44,7 +44,7 @@ describe('built-in agent catalog', () => {
       'google-antigravity configOptions', 'google-antigravity interactive', 'google-antigravity permission', 'google-antigravity resume',
       'google-antigravity streaming', 'google-antigravity structuredChat', 'google-antigravity terminalSession', 'google-antigravity toolCalls',
       'google-antigravity worker',
-      'opencode cancel', 'opencode terminalSession',
+      'opencode cancel', 'opencode interactive', 'opencode terminalSession',
     ])
   })
 
@@ -99,15 +99,23 @@ describe('catalog reasons and keys', () => {
   })
   const S5_REF = 'S5 real run 2026-12-10, acp_d3fdebad10f8'
   const NOT_ANTIGRAVITY = ACP.filter(id => id !== 'google-antigravity')
-  it("an ACP agent's interactive role is unverified with contract tests only, except Antigravity's", () => {
-    for (const id of ['opencode']) {
+  it("an ACP agent's interactive role is unverified with contract tests only, except Antigravity's and OpenCode's", () => {
+    for (const id of ['deepseek-harness', 'gemini-cli', 'github-copilot-cli']) {
       expect(catalogEntry(id)!.capabilities.roles.interactive).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
     }
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.roles.interactive).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
   })
+  it("OpenCode's interactive role is supported on the S5c real run's conversation, and nothing else of its conversation is", () => {
+    const c = catalogEntry('opencode')!.capabilities
+    expect(c.roles.interactive.status).toBe('supported')
+    expect(c.roles.interactive.evidence!.filter(e => e.kind === 'real-account')).toEqual([expect.objectContaining({
+      ref: 'S5c real run 2026-12-11, opened from the account list, acp_8acb6887cb92', date: '2026-12-11', version: '1.19.6', platform: 'win32',
+    })])
+  })
   it('structuredChat, configOptions and resume are unverified with contract tests only for ACP agents but Antigravity', () => {
-    for (const c of [...NOT_ANTIGRAVITY.map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
-      expect(c.roles.interactive.status).toBe('unverified')
+    for (const [id, c] of [...NOT_ANTIGRAVITY.map(id => [id, catalogEntry(id)!.capabilities] as const), ['custom', customEntry('ext_0123abcd', 'Mine').capabilities] as const]) {
+      // OpenCode's interactive role rests on the S5c real run (the test above); the rest of its conversation is unverified
+      if (id !== 'opencode') expect(c.roles.interactive.status).toBe('unverified')
       expect(c.structuredChat).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.configOptions).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.resume).toMatchObject({ status: 'unverified', reason: 'contract tests only', value: 'native' })
@@ -146,17 +154,23 @@ describe('catalog reasons and keys', () => {
     expect(catalogEntry('claude')!.capabilities.usage).toMatchObject({ status: 'supported', value: 'reported' })
     expect(catalogEntry('codex')!.capabilities.usage).toMatchObject({ status: 'unsupported', value: 'unavailable' })
   })
-  it('terminalSession is supported for antigravity: the contract records and the 2026-12-11 real-account record', () => {
+  it('terminalSession is supported for antigravity: the contract records and the 2026-12-11 real-account records (S5b, and S5c from the account list)', () => {
     const t = catalogEntry('google-antigravity')!.capabilities.terminalSession
     expect(t.status).toBe('supported')
     expect(t.evidence!.map(e => e.ref)).toContain('src/host/agentTerminals.test.ts')
-    expect(t.evidence!.filter(e => e.kind === 'real-account')).toEqual([expect.objectContaining({ version: '1.5.28', date: '2026-12-11', platform: 'win32' })])
+    expect(t.evidence!.filter(e => e.kind === 'real-account')).toEqual([
+      expect.objectContaining({ ref: 'S5b real run 2026-12-11, agt_beb2ddbce382, agt_3643a3510b2e', version: '1.5.28', date: '2026-12-11', platform: 'win32' }),
+      expect.objectContaining({ ref: 'S5c real run 2026-12-11, opened from the account list, agt_3819206b0376', version: '1.5.28', date: '2026-12-11', platform: 'win32' }),
+    ])
   })
-  it('terminalSession is supported for opencode: the contract records and the 2026-12-11 real-account record', () => {
+  it('terminalSession is supported for opencode: the contract records and the 2026-12-11 real-account records (S5b, and S5c from the account list)', () => {
     const t = catalogEntry('opencode')!.capabilities.terminalSession
     expect(t.status).toBe('supported')
     expect(t.evidence!.map(e => e.ref)).toContain('src/host/agentTerminals.test.ts')
-    expect(t.evidence!.filter(e => e.kind === 'real-account')).toEqual([expect.objectContaining({ version: '1.19.6', date: '2026-12-11', platform: 'win32' })])
+    expect(t.evidence!.filter(e => e.kind === 'real-account')).toEqual([
+      expect.objectContaining({ ref: 'S5b real run 2026-12-11, agt_4c7fea8f3af5, agt_87f47cdef06e', version: '1.19.6', date: '2026-12-11', platform: 'win32' }),
+      expect.objectContaining({ ref: 'S5c real run 2026-12-11, opened from the account list, agt_1bc13b71c4e4', version: '1.19.6', date: '2026-12-11', platform: 'win32' }),
+    ])
   })
   // Final review, Task 10 minor: principle 1. Claude and Codex terminals are the native ones; the capability is only the
   // agents Astera opens in a terminal of their own, and must never leak onto the two providers

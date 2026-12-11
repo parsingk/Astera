@@ -46,7 +46,8 @@ describe('resolveAgent', () => {
     for (const c of [ctx(), ctx({ handshake: h })]) {
       const r = resolveAgent(oc, ext('opencode'), c)
       expect(r.roles.coordinator).toMatchObject({ eligible: false, status: 'unsupported' })
-      expect(r.roles.interactive).toMatchObject({ eligible: true, status: 'unverified' })
+      // OpenCode's interactive role rests on the S5c real run (catalog.test.ts); the resolver keeps the catalog's status
+      expect(r.roles.interactive).toMatchObject({ eligible: true, status: oc.capabilities.roles.interactive.status })
     }
   })
   it("a handshake without loadSession and without resume makes resume 'checkpoint-restart', still unverified", () => {
@@ -69,7 +70,7 @@ describe('resolveAgent', () => {
     const before = JSON.stringify(oc)
     const r = resolveAgent(oc, ext('opencode'), ctx({ handshake: parseInitialize({}) }))
     expect(JSON.stringify(oc)).toBe(before)
-    expect(Object.values(r.roles).some(x => x.status === 'supported')).toBe(false)
+    for (const [k, x] of Object.entries(r.roles)) expect(x.status, k).toBe(oc.capabilities.roles[k as keyof typeof oc.capabilities.roles].status)
   })
   it('resolves a custom registration like any ACP agent', () => {
     const id = catalogIdOf({ id: 'ext_0123abcd', command: 'my-agent', args: [] })
