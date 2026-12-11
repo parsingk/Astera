@@ -279,6 +279,7 @@ import { createHostLspView, createInterpreterLookup, venvInterpreterFor } from '
 import { interpreterPathProblem, languageServerPathProblem, type LanguageServerSettings } from '../core/settings/languageServers'
 import type { LspOpenFile } from '../core/lsp/model'
 import { filterFilePaths } from '../core/files/fileMatch'
+import { pathInUseVerdict, acpSessionsForInUse } from './pathInUse'
 import { sortEntries, isPathWithin, isSamePath, renamePlan, resolveProjectRootFrom } from '../core/files/tree'
 import { OUTSIDE_ROOT, writeWithinRoot } from '../core/files/atomicWrite'
 import { warmWindowsExecutable, windowsSpawn } from '../core/sessions/windowsExecutable'
@@ -4582,7 +4583,7 @@ export function registerIpc(
   // isPathInUse 는 아래 worktrees 절에서 선언되지만, 이 콜백이 도는 것은 앱이 뜬 뒤라 초기화가 끝나 있다.
   ipcMain.handle('history.deleteProjects', async (_e, projectPaths: string[]) => {
     const result = await deleteProjectHistory(projectPaths ?? [], {
-      inUse: isPathInUse,
+      inUse: await inUseCheck(),
       targetsOf: (p) => core.history.deletionTargets(p),
       trash: (p) => shell.trashItem(p),
       isEmptyDir: async (p) => (await fs.readdir(p)).length === 0
@@ -4602,14 +4603,20 @@ export function registerIpc(
   // Used for worktrees and, in the history tab, for the project whose transcripts are being removed.
   // The reason travels as a tag plus values rather than a sentence — the renderer translates it into
   // the current language.
-  const isPathInUse = (p: string): string | null => {
-    const s = allSessions().find((x) => x.status === 'running' && isPathWithin(p, x.cwd))
-    if (s) return `SESSION:${s.title}`
-    // listActive already excludes finished runs. A stopping run still holds the path — its process tree
-    // is being torn down — so it is not filtered out here.
-    const r = core.run.listActive().find((x) => isPathWithin(p, x.projectPath))
-    if (r) return `RUN:${r.configName}`
-    return null
+  // The Host's agent sessions are asked for first: only it holds them, and a Host that did not answer makes the verdict
+  // UNKNOWN (kept), not "free". Agent terminals are mirrored in main.
+  // The reap in main (sync) has no way to ask the Host; it sees what main holds. The Host's own reap sees its sessions.
+  const isPathInUse = (p: string): string | null =>
+    pathInUseVerdict(p, { sessions: allSessions(), runs: core.run.listActive(), agentTerminals: core.terminal.agentList(), acpSessions: [] })
+  const inUseCheck = async (): Promise<(p: string) => string | null> => {
+    const acpSessions = await acpSessionsForInUse(() => hostAcpSessions('sessions-list', { acp: true }))
+    return (p) =>
+      pathInUseVerdict(p, {
+        sessions: allSessions(),
+        runs: core.run.listActive(),
+        agentTerminals: core.terminal.agentList(),
+        acpSessions
+      })
   }
   ipcMain.handle('worktrees.list', () => listWithStatus(core.worktrees, (p) => worktreePresence.refresh(p)))
   // Creation the new-session dialog watches: with an opId, the stage and copy progress go to the
@@ -4642,8 +4649,8 @@ export function registerIpc(
     branches: await listBranches(repoPath),
     detected: await detectBaseRef(repoPath)
   }))
-  ipcMain.handle('worktrees.remove', (_e, id: string, opts?: { force?: boolean }) =>
-    removeWorktree({ id, force: opts?.force === true, registry: core.worktrees, isPathInUse })
+  ipcMain.handle('worktrees.remove', async (_e, id: string, opts?: { force?: boolean }) =>
+    removeWorktree({ id, force: opts?.force === true, registry: core.worktrees, isPathInUse: await inUseCheck() })
   )
   // Short deadline, and `unknown` rather than "not a repo" when git does not answer in time (a UNC or
   // \\wsl$ folder): the dialog keeps Start open then and only holds back the worktree option.
