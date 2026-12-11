@@ -24,6 +24,11 @@
 //   session that has not changed is answered without the disk; the journal itself is read once, at the first read after a
 //   Host start (Review Focus 1).
 // - **Host restart**: records are mapped through restartMapping and journaled; nothing is spawned or re-prompted (§3.5).
+// - **A past conversation** (round 3, R10: History's 세션 이어하기 › 대화 for an Antigravity or OpenCode conversation): a
+//   create that names one is checked as an agent terminal's start on it is (agentConversation.ts: the store, the version,
+//   a session of either manager that holds it), then opened as the handshake allows, session/load (its replay is journaled
+//   as the conversation the chat shows) else session/resume. One that does not open leaves nothing: no row, no record, no
+//   journal, no process.
 // - **Permissions** (Task 8, acpPermissions.ts): a request asked within a turn goes to the approval gate with the
 //   session's own choice when its start gave one (release step 5, Task 7a: a tick answers allow_once alone, an untick
 //   asks), else the agentPermissionMode (yolo/manual) read then, and the record's unattended policy; while a card is open
@@ -43,13 +48,15 @@ import {
   type AcpOpen,
   type AcpPermissionAsk,
   type AcpPermissionOutcome,
-  type AcpUpdate
+  type AcpUpdate,
+  pastOpenOf
 } from '../core/acp/connection'
 import type { HandshakeFacts } from '../core/acp/handshake'
 import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
 import { AcpFailure, redactAgentText, watchExit } from '../core/acp/shared'
 import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion } from '../core/acp/version'
+import { rm } from 'node:fs/promises'
 import { catalogIdOf } from '../core/agents/catalog'
 import { agentErrorOf, type AgentErrorCode } from '../core/agents/errors'
 import { enforceUnavailable } from '../core/audit/enforce'
@@ -57,10 +64,12 @@ import type { AuditMode } from '../core/audit/types'
 import { sandboxUnavailable } from '../core/sandbox/unavailable'
 import { GROUP_KILL_GRACE_MS } from '../core/sessions/nodeProcFactory'
 import { checkCwd } from '../core/sessions/pathProbe'
-import { EXTERNAL_AGENT_ID, type ExternalReviewer } from '../core/settings/externalReviewers'
+import { EXTERNAL_AGENT_ID, presetOf, type ExternalReviewer } from '../core/settings/externalReviewers'
 import { profilePaths } from '../core/profile/paths'
 import { normalizeUpdate, TOOL_TEXT_MAX, type EnvelopeDraft, type MessageDelta, type ProviderEventEnvelope } from '../core/acpSessions/envelope'
 import { readGitSummary } from '../core/orchestration/exec/gitSummary'
+import type { AgentHistoryStore } from '../core/agentHistory/types'
+import type { VersionCheck } from '../core/acp/version'
 import { JOURNAL_SEGMENT_MAX_BYTES, openSessionJournal, readJournal, type SessionJournal } from '../core/acpSessions/journal'
 import { chatTurnsOf, conversationOf } from '../core/acpSessions/conversation'
 import {
@@ -76,6 +85,7 @@ import {
 } from '../core/acpSessions/lifecycle'
 import { localRuntimeId, newAcpSessionId, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
 import { createAcpPermissionGate, type AcpPermissionGate } from './acpPermissions'
+import { checkConversationStore, conversationOpen } from './agentConversation'
 import { ACP_LOAD_OPEN_MS, BindingRefused, bindingMismatch, checkpointBriefing, handshakeMismatch, shownHandshake, UNSUPPORTED_RESUME, type BindingMismatch } from './acpResume'
 import type { AcpSessionCreate, AcpSessionsPort, ChatSendResult, ChatTurnState, HostSession, SessionSources } from '../core/orchestration/command'
 import type { ConvTurn } from '../core/history/convTypes'
@@ -116,6 +126,11 @@ export interface AcpSessionDeps {
   log(m: string): void
   /** The connection's timeouts (tests shorten the cancel wait); absent, the connection's own. */
   timeouts?: AcpConnectionOptions['timeouts']
+  /** The version gate; absent, checkAgentVersion. Tests stub it, as the agent terminals' (no test runs a real agent). */
+  checkVersion?(agent: ExternalReviewer, env: NodeJS.ProcessEnv, o?: { fresh?: boolean; timeoutMs?: number }): Promise<VersionCheck | null>
+  /** The Host's agent terminal session that holds a conversation, running, being resumed or starting on it (round 3,
+   *  R10): a create on it is refused as CONVERSATION_OPEN naming that session. Absent, none. */
+  conversationHolder?(conversationId: string): string | undefined
 }
 
 export interface AcpSessionManager {
@@ -143,6 +158,10 @@ export interface AcpSessionManager {
    *  new session restartOf this one, briefed from its journal, from CHECKPOINT_FROM; this one is closed first. Both go
    *  through the spawn path's refusals. Answers the row of the session that runs: this one, or the new one. */
   resume(id: string, o: { checkpoint: boolean }, c: { callerBoxed: boolean }): Promise<HostSession>
+  /** The session of this manager on a past conversation that holds it now (round 3, R10): one whose agent runs, or one
+   *  starting or resuming on it; undefined for none. Its own sessions alone, for the Host's agent terminals: it never asks
+   *  them back. */
+  conversationHolder(conversationId: string): string | undefined
   /** The sessions' open permission cards (Task 8): what the app shows and `chats pending`/`chats answer` reach. */
   readonly gate: Pick<AcpPermissionGate, 'open' | 'prompts' | 'answer'>
   /** Disposes connections, flushes journals; records stay as they are. */
@@ -225,8 +244,14 @@ interface Live {
   restarting: boolean
   /** A stop of this session that is not the restart's own close came during the restart: it cancels the restart. */
   restartStopped: boolean
-  /** The updates a session/load replayed in this generation: counted on the reconnect line, journaled nowhere. */
+  /** The updates a session/load replayed in this generation: counted on the reconnect line, journaled nowhere, except while
+   *  `keepsReplay`. */
   replayed: number
+  /** A start on a past conversation is opening it (round 3, R10): what the agent replays is that conversation, journaled
+   *  as it comes, since no journal holds it yet. */
+  keepsReplay: boolean
+  /** A start on a past conversation that did not open, taken back (forget): nothing of it is written any more. */
+  forgotten: boolean
   stopAsked: boolean
   /** The last turn's end, until it is written and the session is ready again (a turn's lines are flushed first). */
   settling: Promise<void> | null
@@ -346,6 +371,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       restarting: false,
       restartStopped: false,
       replayed: 0,
+      keepsReplay: false,
+      forgotten: false,
       stopAsked: false,
       settling: null,
       ending: null,
@@ -360,6 +387,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
   /** Writes the record as it is when the write begins; never rejects (a failure is logged). */
   function persist(s: Live): Promise<void> {
+    if (s.forgotten) return Promise.resolve()
     if (s.queuedWrite) return s.queuedWrite
     const p = writes.then(async () => {
       s.queuedWrite = null
@@ -430,7 +458,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   /** One event for the session's journal, in order with every other. A message of the running turn is remembered for
    *  its `message.completed`. Nothing is journaled once the manager is disposed. */
   function put(s: Live, draft: EnvelopeDraft): void {
-    if (disposed) return
+    if (disposed || s.forgotten) return
     if (draft.kind === 'message.delta' && draft.replayed !== true && draft.turnId !== undefined && s.turn?.id === draft.turnId) {
       const p = draft.payload as MessageDelta
       s.turn.messages.set(`${p.role}\n${p.messageId ?? ''}`, { ...(p.messageId !== undefined ? { messageId: p.messageId } : {}), role: p.role })
@@ -645,14 +673,15 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     log(`acp session ${s.id}: the agent ${e.kind === 'exited' ? 'exited' : 'broke the protocol'} while ${l}`)
   }
 
-  function onUpdate(s: Live, u: AcpUpdate): void {
+  function onUpdate(s: Live, upd: AcpUpdate): void {
     // A session/load's replay is the agent's history again, which the journal holds as it happened: it is counted for the
     // reconnect line and kept nowhere (fix round 1 ruling). Journaled line by line, each load added the whole history
-    // again and pushed the real turns out of the journal's two segments; nothing reads replayed lines but to skip them
-    if (u.replaying) {
-      s.replayed += 1
-      return
-    }
+    // again and pushed the real turns out of the journal's two segments; nothing reads replayed lines but to skip them.
+    // A start on a past conversation is the exception (round 3, R10): no journal holds it yet, so its replay is journaled
+    // as the conversation itself, once
+    if (upd.replaying) s.replayed += 1
+    if (upd.replaying && !s.keepsReplay) return
+    const u = upd.replaying ? { ...upd, replaying: false } : upd
     const turnId = s.turn?.id
     for (const draft of normalizeUpdate(u, turnId)) {
       if (draft.kind === 'notice') {
@@ -732,13 +761,25 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     return startable(registration, cwd)
   }
 
-  /** The folder, the version gate and the command of `registration`: the rest of the spawn path. */
-  async function startable(registration: ExternalReviewer, cwd: string): Promise<Prepared> {
+  const checkVersion =
+    d.checkVersion ?? ((agent: ExternalReviewer, env: NodeJS.ProcessEnv, o?: { fresh?: boolean; timeoutMs?: number }) => checkAgentVersion(agent, { platform: d.platform, env, ...o }))
+
+  /** The folder, the version gate and the command of `registration`: the rest of the spawn path. `store`: the store of the
+   *  past conversation a create opens (round 3, R10), checked against the agent and its settled version as an agent
+   *  terminal's start checks it (agentConversation.ts), after the version gate and before the command. */
+  async function startable(registration: ExternalReviewer, cwd: string, store?: AgentHistoryStore): Promise<Prepared> {
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
     const baseEnv = d.env(cwd)
     // Every start, so an agent downgraded since its Test is caught before it runs
-    const versionGate = await checkAgentVersion(registration, { platform: d.platform, env: baseEnv })
+    let versionGate = await checkVersion(registration, baseEnv)
+    // OpenCode's major says which store it opens: one not read (its first read after an update can time out) is read once
+    // more, afresh and with more time, as an agent terminal's start reads it
+    if (store !== undefined && presetOf(registration) === 'opencode' && versionGate !== null && versionGate.version === null) {
+      const again = await checkVersion(registration, baseEnv, { fresh: true, timeoutMs: 15_000 })
+      if (again?.version != null) versionGate = again
+    }
     if (versionGate?.refusal) throw coded(versionGate.refusal, agentErrorOf({ kind: 'too-old' }).code, registration.name)
+    if (store !== undefined) checkConversationStore(registration, store, versionGate?.version ?? null)
     const resolved = await resolveAgentCommand(registration, d.platform)
     if (!resolved.ok) throw coded(`${registration.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', registration.name)
     return { registration, file: resolved.file, args: resolved.args, env: agentChildEnv(baseEnv, d.platform) }
@@ -815,6 +856,16 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   /** A start that failed: the error journaled and written, then the session `failed`, and the error the command layer
    *  answers. */
   async function failStart(s: Live, e: unknown, agent: string): Promise<CodedError> {
+    const { code, message } = startFailureOf(s, e)
+    put(s, { kind: 'error', payload: { code, message, agent } })
+    s.lastError = message
+    await flushed(s)
+    transition(s, 'failed', code === 'AUTH_REQUIRED' ? 'sign-in' : 'open-failed')
+    return coded(message, code, agent)
+  }
+
+  /** What a start that failed failed of: its code and its words, redacted and cut. */
+  function startFailureOf(s: Live, e: unknown): { code: AgentErrorCode; message: string } {
     let code: AgentErrorCode
     let message: string
     if (disposed) {
@@ -833,12 +884,62 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     }
     // The connection redacted the agent's words; redacted again and cut in the middle, since an exit's message ends with
     // the stderr tail that says why
-    message = bothEnds(message, TOOL_TEXT_MAX)
-    put(s, { kind: 'error', payload: { code, message, agent } })
-    s.lastError = message
-    await flushed(s)
-    transition(s, 'failed', code === 'AUTH_REQUIRED' ? 'sign-in' : 'open-failed')
-    return coded(message, code, agent)
+    return { code, message: bothEnds(message, TOOL_TEXT_MAX) }
+  }
+
+  /** A start on a past conversation that did not open (round 3, R10), taken back whole: nothing is left of it, no row, no
+   *  record, no journal folder, and whoever heard it start hears it end. Never a new session in its place. The connection
+   *  ended the agent when the open failed. */
+  async function forget(s: Live): Promise<void> {
+    s.forgotten = true
+    // A late callback of its connection is no one's now
+    s.gen = 0
+    sessions.delete(s.id)
+    gate.closeAll(s.id, 'cancel')
+    s.rec.lifecycle = 'failed'
+    signal(s)
+    s.drafts.length = 0
+    const journal = s.journal ?? (s.journalOpening ? await s.journalOpening.catch(() => null) : null)
+    s.journal = null
+    await journal?.close().catch(() => {})
+    // After every write of its record queued so far
+    const removal = writes.then(async () => {
+      await updateAcpRegistry(d.profileDir, (records) => records.filter((r) => r.id !== s.id))
+    })
+    writes = removal.catch((e: unknown) => log(`acp session ${s.id}: its record could not be taken back: ${messageOf(e)}`))
+    await writes
+    await rm(dirOf(s.id), { recursive: true, force: true, maxRetries: 3 }).catch((e: unknown) => log(`acp session ${s.id}: its folder could not be removed: ${messageOf(e)}`))
+  }
+
+  /** Claims of a past conversation by a create under way (round 3, R10), by the id its session will have, until the session
+   *  is held or its start failed: two creates at once would each pass the other's check. */
+  const claims = new Map<string, string>()
+
+  /** The session of this manager that holds a conversation: one whose agent runs on it, one starting or resuming on it, or
+   *  a create's claim. */
+  function ownHolderOf(conversationId: string): string | undefined {
+    for (const s of sessions.values()) if (s.rec.binding.providerSessionId === conversationId && (s.opening !== null || aliveOf(s))) return s.id
+    return claims.get(conversationId)
+  }
+
+  /** A create on a past conversation (round 3, R10), in an agent terminal's order: Enforce and a sandboxed caller, the
+   *  registration, a session of either manager that holds the conversation (claimed from then on), then the spawn path's
+   *  own refusals with the store's checks, and the start, which opens the conversation (`past`). */
+  async function createOnConversation(o: AcpSessionCreate, conversation: { id: string; store: AgentHistoryStore }, callerBoxed: boolean): Promise<HostSession> {
+    await refuseUnsandboxed(callerBoxed)
+    const registration = await registrationOf(o.agentId)
+    if (registration === undefined) throw coded(`no agent is registered as ${o.agentId}`, 'NOT_FOUND')
+    const holder = ownHolderOf(conversation.id) ?? d.conversationHolder?.(conversation.id)
+    if (holder !== undefined) throw conversationOpen(conversation.id, holder)
+    let id = newAcpSessionId()
+    while (sessions.has(id)) id = newAcpSessionId()
+    claims.set(conversation.id, id)
+    try {
+      const p = await startable(registration, o.cwd, conversation.store)
+      return await startNew(o, p, undefined, { id, conversationId: conversation.id })
+    } finally {
+      if (claims.get(conversation.id) === id) claims.delete(conversation.id)
+    }
   }
 
   /** A native resume that failed once the session was recovering: the error journaled (a binding mismatch with its
@@ -995,15 +1096,16 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   }
 
   /** A new session of `p`'s agent: create's, and a checkpoint restart's (`restart`: the session it is made from, and how
-   *  many of that one's turns its briefing carries). */
-  async function startNew(o: AcpSessionCreate, p: Prepared, restart?: { from: string; turns: number }): Promise<HostSession> {
+   *  many of that one's turns its briefing carries). `past` (round 3, R10): the past conversation it opens instead of a new
+   *  one, and the id its create claimed it under; a start of it that fails is forgotten, not left failed. */
+  async function startNew(o: AcpSessionCreate, p: Prepared, restart?: { from: string; turns: number }, past?: { id: string; conversationId: string }): Promise<HostSession> {
     const shuttingDown = (): CodedError => coded('the Host is shutting down: no ACP session is started', 'CANCELED')
     // Each wait may outlast the Host: a create it disposed under writes and spawns nothing more
     if (disposed) throw shuttingDown()
     const reg = p.registration
     const runtimeId = await localRuntimeId(d.profileDir)
     if (disposed) throw shuttingDown()
-    let id = newAcpSessionId()
+    let id = past?.id ?? newAcpSessionId()
     while (sessions.has(id)) id = newAcpSessionId()
     const at = now().toISOString()
     const rec: AcpSessionRecord = {
@@ -1013,7 +1115,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       cwd: o.cwd,
       agent: { id: catalogIdOf(reg), instanceId: reg.id, name: reg.name, adapter: 'acp' },
       // The registration's own command and args, never the resolved spawn (a Windows shim would read as changed)
-      binding: { instanceId: reg.id, command: reg.command, args: [...reg.args], agentName: null, agentVersion: null, runtimeId, cwd: o.cwd, providerSessionId: null },
+      // A past conversation is the agent's session from the start: its holder is found by it while it opens
+      binding: { instanceId: reg.id, command: reg.command, args: [...reg.args], agentName: null, agentVersion: null, runtimeId, cwd: o.cwd, providerSessionId: past?.conversationId ?? null },
       lifecycle: 'created',
       generation: 1,
       capabilities: null,
@@ -1042,8 +1145,11 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       let conn: AcpConnection
       try {
         if (s.stopAsked) throw new Error('stopped')
+        s.keepsReplay = past !== undefined
         conn = await launch(s, p, {
-          open: { kind: 'new' },
+          open: past !== undefined ? { kind: 'past', providerSessionId: past.conversationId } : { kind: 'new' },
+          // A replay of any length is one request, as a native resume's (carried from Task 3)
+          ...(past !== undefined ? { openMs: d.timeouts?.openMs ?? ACP_LOAD_OPEN_MS } : {}),
           onHandshake: (h) =>
             put(s, {
               kind: 'session.started',
@@ -1051,11 +1157,20 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
             })
         })
       } catch (e) {
+        if (past !== undefined) {
+          const { code, message } = startFailureOf(s, e)
+          await forget(s)
+          log(`acp session ${id}: the past conversation ${past.conversationId} did not open (${code}); nothing is kept`)
+          throw coded(message, code, reg.name)
+        }
         const failure = await failStart(s, e, reg.name)
         // Answered once the failed record is on the disk too, for whoever reads it next
         await writes
         throw failure
+      } finally {
+        s.keepsReplay = false
       }
+      if (past !== undefined) log(`acp session ${id}: opened the past conversation ${past.conversationId} by session/${pastOpenOf(conn.handshake, past.conversationId).kind}, ${s.replayed} update(s) replayed`)
       // Persisted as journaled, redacted and capped; Task 10's binding check compares shownHandshake of the next one
       const shown = shownHandshake(conn.handshake)
       s.rec.binding = { ...s.rec.binding, agentName: shown.agent.name ?? null, agentVersion: shown.agent.version ?? null, providerSessionId: conn.providerSessionId }
@@ -1334,8 +1449,11 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
     async create(o, c) {
       if (disposed) throw new Error('the ACP session manager has been disposed')
+      if (o.conversation !== undefined) return createOnConversation(o, o.conversation, c.callerBoxed)
       return startNew(o, await prepare(o.agentId, o.cwd, c.callerBoxed))
     },
+
+    conversationHolder: (conversationId) => ownHolderOf(conversationId),
 
     rows: () => [...sessions.values()].map(rowOf),
     live: () => [...sessions.values()].filter(aliveOf).map((s) => ({ id: s.rec.id, cwd: s.rec.cwd, title: s.rec.title || s.rec.agent.name || s.rec.id })),

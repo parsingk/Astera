@@ -2049,3 +2049,199 @@ describe('resume and checkpoint restart', () => {
     expect((await onDisk(id))?.lifecycle).toBe('disconnected')
   })
 })
+
+// Round 3, R10: History's 세션 이어하기 › 대화 for an Antigravity or OpenCode conversation. A new chat session opens the
+// conversation the history row names, as the agent's handshake allows (session/load, whose replay is what the chat
+// shows, else session/resume), after the checks an agent terminal's start on it makes, with the same codes and in the
+// same order. A start that does not open leaves nothing behind: no row, no record, no journal, no process.
+describe('a new chat session on a past conversation', () => {
+  const CONV = '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10'
+  const SES = 'ses_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3'
+  const AGY_VERSION = async () => ({ version: '1.5.27', min: null, refusal: null })
+  const conversation = { id: CONV, store: 'agy' as const }
+
+  /** The fake as a registration of Antigravity's preset: its program is `agy.exe` in the fakes folder, which the spawn
+   *  turns into the fake (no agent is ever run), and its version is read through the seam. */
+  function agyRegistered(s: FakeScenario) {
+    const f = fakeAgent(s, fakes)
+    const program = path.join(fakes, 'agy.exe')
+    fs.writeFileSync(program, '')
+    const reg: ExternalReviewer = { id: AGENT_ID, name: 'Google Antigravity', command: program, args: ['acp'], preset: 'antigravity' }
+    const spawn: ProcFactory = (file, args, opts) => (file.endsWith('agy.exe') ? nodeProcFactory(f.command, f.args, opts) : nodeProcFactory(file, args, opts))
+    return { f, reg, spawn, rec: () => recorded(f.record) }
+  }
+  /** Nothing of a start is left: no row, no record, no journal folder. */
+  async function nothingLeft(m: AcpSessionManager): Promise<void> {
+    expect(m.rows()).toEqual([])
+    expect(await readAcpRegistry(profileDir)).toEqual([])
+    const dir = profilePaths(profileDir).acpSessions
+    expect(fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.startsWith('acp_')) : []).toEqual([])
+  }
+  const turnsOf = async (m: AcpSessionManager, id: string): Promise<Array<[string, string]>> =>
+    (await m.conversation(id))!.turns.map((t) => [t.role, t.parts.map((p) => (p.kind === 'text' ? p.text : `[${p.kind}]`)).join('')])
+  const HISTORY = [{ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'fix the coupon' } }, text('done')]
+
+  it('opens it by session/load when the agent offers it, and the replay is the conversation the chat shows', async () => {
+    const a = agyRegistered({ loadSession: true, sessionCapabilities: { resume: true }, history: HISTORY, turns: [[{ update: text('more') }, { stop: 'end_turn' }]] })
+    const { m } = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION })
+    const row = await m.create({ agentId: AGENT_ID, cwd, title: '쿠폰 오류', conversation }, { callerBoxed: false })
+    expect(row).toMatchObject({ kind: 'chat', title: '쿠폰 오류', alive: true, lifecycle: 'ready' })
+    expect(methods(a.rec())).toEqual(['initialize', 'session/load'])
+    expect(ins(a.rec())[1].params).toEqual({ sessionId: CONV, cwd, mcpServers: [] })
+    expect(await turnsOf(m, row.id)).toEqual([
+      ['user', 'fix the coupon'],
+      ['assistant', 'done']
+    ])
+    // Its later reopen (reopenOf) finds the conversation and what the agent offers
+    expect(m.record(row.id)).toMatchObject({ title: '쿠폰 오류', binding: { providerSessionId: CONV }, capabilities: { loadSession: true } })
+    expect(await onDisk(row.id)).toMatchObject({ binding: { providerSessionId: CONV } })
+    // It goes on as any chat session
+    await m.send(row.id, 'and the tests')
+    await until(() => m.record(row.id)!.lifecycle === 'ready' && ofKind(row.id, 'turn.finished').length === 1)
+    expect((await turnsOf(m, row.id)).slice(-2)).toEqual([
+      ['user', 'and the tests'],
+      ['assistant', 'more']
+    ])
+  })
+
+  it('opens it by session/resume when the agent offers that and not session/load', async () => {
+    const a = agyRegistered({ sessionCapabilities: { resume: true }, history: HISTORY, turns: [] })
+    const { m } = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION })
+    const row = await m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false })
+    expect(row).toMatchObject({ lifecycle: 'ready', alive: true })
+    expect(methods(a.rec())).toEqual(['initialize', 'session/resume'])
+    expect(m.record(row.id)!.binding.providerSessionId).toBe(CONV)
+  })
+
+  it('an agent that offers neither is UNSUPPORTED_CAPABILITY, its process ended, and nothing is left', async () => {
+    const a = agyRegistered({ history: HISTORY, turns: [] })
+    const { m, spawns } = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION })
+    const told: string[] = []
+    m.subscribe((id, s) => told.push(`${id.slice(0, 4)}:${s.type}`))
+    const e = await errorOf(m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', agent: 'Google Antigravity' })
+    expect(methods(a.rec())).toEqual(['initialize'])
+    await until(() => !pidAlive(spawns[0].proc.pid))
+    await nothingLeft(m)
+    // Whoever heard it start hears it end
+    expect(told.at(-1)).toBe('acp_:ended')
+  })
+
+  it('a load the agent refuses is a refusal, with no fallback to a new session and nothing left', async () => {
+    const a = agyRegistered({ loadSession: true, loadError: { code: -32002, message: 'no such session' }, turns: [] })
+    const { m, spawns } = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION })
+    const e = await errorOf(m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))
+    expect(e.agent).toBe('Google Antigravity')
+    expect(methods(a.rec())).toEqual(['initialize', 'session/load'])
+    await until(() => !pidAlive(spawns[0].proc.pid))
+    await nothingLeft(m)
+  })
+
+  it("the store is checked against the agent and OpenCode's version, as an agent terminal's start checks it, before anything is spawned or written", async () => {
+    const opencode: ExternalReviewer = { id: 'ext_0000beef', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
+    const plain = registered({ turns: [] })
+    const cases: Array<[ExternalReviewer, { id: string; store: 'agy' | 'opencode-v1' | 'opencode-v2' }, string | null, string, Record<string, unknown> | undefined]> = [
+      // Another agent's conversation, and an agent of neither preset
+      [opencode, { id: CONV, store: 'agy' }, '1.2.3', 'CONVERSATION_AGENT_MISMATCH', undefined],
+      [plain.reg, { id: CONV, store: 'agy' }, null, 'CONVERSATION_AGENT_MISMATCH', undefined],
+      // OpenCode's version could not be read, even afresh
+      [opencode, { id: SES, store: 'opencode-v2' }, null, 'CONVERSATION_VERSION_UNKNOWN', undefined],
+      // Its major against the store's
+      [opencode, { id: SES, store: 'opencode-v2' }, '1.2.3', 'CONVERSATION_STORE_MISMATCH', { store: 'opencode-v2', agentMajor: 1 }],
+      [opencode, { id: SES, store: 'opencode-v1' }, '2.0.1', 'CONVERSATION_STORE_MISMATCH', { store: 'opencode-v1', agentMajor: 2 }]
+    ]
+    for (const [reg, conv, version, code, details] of cases) {
+      const reads: Array<{ fresh?: boolean }> = []
+      const { m, spawns } = managerOf([reg], {
+        checkVersion: async (_a, _e, o) => {
+          reads.push(o ?? {})
+          return reg.preset === 'opencode' ? { version, min: null, refusal: null } : null
+        }
+      })
+      const e = (await errorOf(m.create({ agentId: reg.id, cwd, conversation: conv }, { callerBoxed: false }))) as Error & { code?: string; details?: unknown }
+      expect(e.code, code).toBe(code)
+      if (details !== undefined) expect(e.details).toEqual(details)
+      expect(spawns).toEqual([])
+      await nothingLeft(m)
+      // An unreadable OpenCode version is read once more, afresh, as the terminal's start reads it
+      if (code === 'CONVERSATION_VERSION_UNKNOWN') expect(reads).toEqual([{}, { fresh: true, timeoutMs: 15_000 }])
+    }
+  })
+
+  it("is refused in the terminal start's order: Enforce, the registration, then a conversation held elsewhere", async () => {
+    const a = agyRegistered({ loadSession: true, turns: [] })
+    const enforced = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION, policyMode: async () => 'enforce', conversationHolder: () => 'agt_0123456789ab' })
+    expect((await errorOf(enforced.m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))).message).toContain('ENFORCE_UNAVAILABLE: acp-agent')
+    const unknown = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION, conversationHolder: () => 'agt_0123456789ab' })
+    expect(await errorOf(unknown.m.create({ agentId: 'ext_0000ffff', cwd, conversation }, { callerBoxed: false }))).toMatchObject({ code: 'NOT_FOUND' })
+    // A conversation held is refused before the folder is looked at
+    const held = await errorOf(unknown.m.create({ agentId: AGENT_ID, cwd: path.join(root, 'gone'), conversation }, { callerBoxed: false }))
+    expect(held).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } })
+    expect([...enforced.spawns, ...unknown.spawns]).toEqual([])
+    await nothingLeft(unknown.m)
+  })
+
+  // CONVERSATION_OPEN both ways (review I4 of step 6): the Host's agent terminals ask this manager which chat session holds a
+  // conversation, and this manager asks them
+  it('a conversation an agent terminal session holds is CONVERSATION_OPEN naming it, and nothing is spawned or written', async () => {
+    const a = agyRegistered({ loadSession: true, turns: [] })
+    const asked: string[] = []
+    const { m, spawns } = managerOf([a.reg], {
+      spawn: a.spawn,
+      checkVersion: AGY_VERSION,
+      conversationHolder: (c) => (asked.push(c), c === CONV ? 'agt_0123456789ab' : undefined)
+    })
+    const e = await errorOf(m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } })
+    expect(asked).toEqual([CONV])
+    expect(spawns).toEqual([])
+    await nothingLeft(m)
+  })
+
+  it('names the live chat session that holds a conversation, for the agent terminals and for its own next start, and none once it ended', async () => {
+    const a = agyRegistered({ loadSession: true, sessionCapabilities: { close: true }, turns: [] })
+    const { m, spawns } = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION })
+    expect(m.conversationHolder(CONV)).toBeUndefined()
+    const row = await m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false })
+    expect(m.conversationHolder(CONV)).toBe(row.id)
+    const e = await errorOf(m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: row.id } })
+    expect(spawns).toHaveLength(1)
+    await m.stop(row.id)
+    expect(m.conversationHolder(CONV)).toBeUndefined()
+    const again = await m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false })
+    expect(again.id).not.toBe(row.id)
+    expect(spawns).toHaveLength(2)
+  })
+
+  it('two starts on one conversation at once open it once, and the second names the first while it starts', async () => {
+    const a = agyRegistered({ loadSession: true, turns: [] })
+    const { m, spawns } = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION })
+    const o = { agentId: AGENT_ID, cwd, conversation }
+    const first = m.create(o, { callerBoxed: false })
+    // Held from its check on, while it starts
+    const claimed = await until(() => m.conversationHolder(CONV))
+    expect(claimed).toMatch(/^acp_[0-9a-f]{12}$/)
+    const e = await errorOf(m.create(o, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: claimed } })
+    expect((await first).id).toBe(claimed)
+    expect(spawns).toHaveLength(1)
+    // Asked in the same instant, one wins
+    const next = agyRegistered({ loadSession: true, turns: [] })
+    const other = managerOf([next.reg], { spawn: next.spawn, checkVersion: AGY_VERSION })
+    const both = await Promise.allSettled([other.m.create(o, { callerBoxed: false }), other.m.create(o, { callerBoxed: false })])
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(both.find((r): r is PromiseRejectedResult => r.status === 'rejected')!.reason).toMatchObject({ code: 'CONVERSATION_OPEN' })
+    expect(other.spawns).toHaveLength(1)
+  })
+
+  it('a plain chat start asks nothing of the agent terminals and opens a new session as before', async () => {
+    const { reg, rec } = registered({ loadSession: true, turns: [] })
+    const asked: string[] = []
+    const { m } = managerOf([reg], { conversationHolder: (c) => (asked.push(c), 'agt_0123456789ab') })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(row.lifecycle).toBe('ready')
+    expect(methods(rec())).toEqual(['initialize', 'session/new'])
+    expect(asked).toEqual([])
+  })
+})

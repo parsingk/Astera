@@ -221,20 +221,47 @@ describe('sessions create --agent --kind terminal', () => {
       expect(terminals.create).toHaveBeenCalledWith(expect.objectContaining({ conversation: { id: UUID, store: 'agy' }, startedBy: 'agent' }), { callerBoxed: false })
     })
 
-    it('takes both flags or neither, and only for a terminal', async () => {
+    it('takes both flags or neither', async () => {
       for (const only of [{ conversation: UUID }, { conversationStore: 'agy' }]) {
         const { r, terminals } = await start(only)
         expect(r.status).toBe(400)
         expect(error(r)).toContain('--conversation')
         expect(terminals.create).not.toHaveBeenCalled()
       }
+      const deps = makeDeps(stubTerminals())
+      const r = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, cwd: 'D:/p', conversation: UUID })
+      expect(r.status).toBe(400)
+      expect(deps.acp.create).not.toHaveBeenCalled()
+    })
+
+    // Round 3, R10: History's 세션 이어하기 › 대화 opens the conversation in a new chat session
+    it('a chat start takes the conversation too and passes it to the ACP manager, checked as a terminal’s', async () => {
       for (const kind of ['chat', undefined]) {
         const deps = makeDeps(stubTerminals())
-        const r = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, ...(kind ? { kind } : {}), cwd: 'D:/p', conversation: UUID, conversationStore: 'agy' })
-        expect(r.status).toBe(400)
-        expect(error(r)).toContain('--kind terminal')
-        expect(deps.acp.create).not.toHaveBeenCalled()
+        const r = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, ...(kind ? { kind } : {}), cwd: 'D:/p', title: '쿠폰 오류', conversation: UUID.toUpperCase(), conversationStore: 'agy' })
+        expect(r.status).toBe(200)
+        expect(deps.acp.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', title: '쿠폰 오류', conversation: { id: UUID, store: 'agy' } }, { callerBoxed: false })
       }
+      const deps = makeDeps(stubTerminals())
+      const r = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'chat', cwd: 'D:/p', conversation: UUID, conversationStore: 'opencode-v2' })
+      expect(r.status).toBe(400)
+      expect(deps.acp.create).not.toHaveBeenCalled()
+    })
+
+    it("a chat start's conversation refusals answer as a terminal's", async () => {
+      const refused = async (e: Error) => {
+        const deps = makeDeps(stubTerminals())
+        deps.acp.create.mockImplementation(async () => Promise.reject(e))
+        return handleCommand(deps, shell, 'sessions-create', { agent: AGY, cwd: 'D:/p', conversation: UUID, conversationStore: 'agy' })
+      }
+      expect(await refused(coded('x', 'CONVERSATION_AGENT_MISMATCH'))).toEqual({ status: 400, body: { error: 'x', code: 'CONVERSATION_AGENT_MISMATCH' } })
+      expect(await refused(coded('y', 'CONVERSATION_VERSION_UNKNOWN'))).toEqual({ status: 409, body: { error: 'y', code: 'CONVERSATION_VERSION_UNKNOWN' } })
+      const mismatch = Object.assign(coded('z', 'CONVERSATION_STORE_MISMATCH'), { details: { store: 'opencode-v1', agentMajor: 2 } })
+      expect(await refused(mismatch)).toEqual({ status: 409, body: { error: 'z', code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v1', agentMajor: 2 } } })
+      const open = Object.assign(coded('o', 'CONVERSATION_OPEN'), { details: { sessionId: 'agt_0123456789ab' } })
+      expect(await refused(open)).toEqual({ status: 409, body: { error: 'o', code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } } })
+      // An agent that offers no way to open it is the agent's own failure, named
+      expect(await refused(coded('u', 'UNSUPPORTED_CAPABILITY', 'Google Antigravity'))).toEqual({ status: 424, body: { error: 'u', code: 'UNSUPPORTED_CAPABILITY', agent: 'Google Antigravity' } })
     })
 
     it('refuses a store it does not know and an id that does not fit its store', async () => {

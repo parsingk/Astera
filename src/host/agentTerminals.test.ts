@@ -1968,6 +1968,42 @@ describe('agent terminals: a new terminal on a past conversation (release step 6
     await m.resume(first.id, { callerBoxed: false })
     expect(ptys.opened).toHaveLength(3)
   })
+
+  // Round 3, R10 (review I4 of step 6): CONVERSATION_OPEN both ways. A chat session of the Host's ACP manager that holds the
+  // conversation (live, or starting on it) refuses a terminal's start and resume on it, as one of this manager's does
+  it('a conversation a chat session holds is CONVERSATION_OPEN naming it, for a start and a resume, and nothing is minted, written or started', async () => {
+    const { profileDir, cwd } = folders()
+    let chat: string | undefined
+    const asked: string[] = []
+    const { m, ptys } = managerOf(profileDir, [AGY], { conversationHolder: (c) => (asked.push(c), c === UUID ? chat : undefined) })
+    const conversation = { id: UUID, store: 'agy' } as const
+    const first = await m.create({ agentId: AGY.id, cwd, conversation }, { callerBoxed: false })
+    ptys.exit(first.ptyId!)
+    chat = 'acp_0123456789ab'
+    const before = await traceOf(profileDir, m, ptys)
+    expect(await errorOf(m.create({ agentId: AGY.id, cwd, conversation }, { callerBoxed: false }))).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: chat } })
+    expect(await errorOf(m.resume(first.id, { callerBoxed: false }))).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: chat } })
+    expect(await traceOf(profileDir, m, ptys)).toEqual(before)
+    expect(asked).toContain(UUID)
+    // Once the chat session ended
+    chat = undefined
+    await m.resume(first.id, { callerBoxed: false })
+    expect(ptys.opened).toHaveLength(2)
+  })
+
+  it('names the live terminal session that holds a conversation, and the one starting on it, for the chat sessions; none once it ended', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const conversation = { id: SES, store: 'opencode-v2' } as const
+    expect(m.conversationHolder(SES)).toBeUndefined()
+    const starting = m.create({ agentId: OPENCODE.id, cwd, conversation }, { callerBoxed: false })
+    const claimed = await until(() => m.conversationHolder(SES))
+    const row = await starting
+    expect(claimed).toBe(row.id)
+    expect(m.conversationHolder(SES)).toBe(row.id)
+    ptys.exit(row.ptyId!)
+    expect(m.conversationHolder(SES)).toBeUndefined()
+  })
 })
 
 /** `until` for a check that reads asynchronously. */

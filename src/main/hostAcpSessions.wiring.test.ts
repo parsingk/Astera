@@ -26,8 +26,9 @@ describe('the ACP agent sessions in main', () => {
     const rest = ipc.indexOf('const hostAcpSessions = createHostRoute({')
     expect(rest).toBeGreaterThan(0)
     expect(ipc.slice(rest, ipc.indexOf('})', rest))).not.toMatch(/timeoutMs/)
+    // Round 3, R10: a start on a past conversation as long as a resume, since it may open it by session/load
     expect(ipc).toMatch(
-      /return \(cmd === 'sessions-create' \? hostAcpStart : cmd === 'sessions-resume' \? hostAcpResume : hostAcpSessions\)\(cmd, args \?\? \{\}\)/
+      /return \(cmd === 'sessions-resume' \|\| opensPastConversation\(cmd, args \?\? \{\}\) \? hostAcpResume : cmd === 'sessions-create' \? hostAcpStart : hostAcpSessions\)\(cmd, args \?\? \{\}\)/
     )
   })
 })

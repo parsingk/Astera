@@ -10,7 +10,8 @@
 // session/load (Task 3) asks one permission first when `loadPermission` (id 'load-perm') and waits for its answer, then
 // streams `history` as session/updates and answers; session/resume answers at once and replays nothing. Either takes the
 // session id it is given for every later message, and answers the scenario's newSession.configOptions when there are any,
-// else {}. Neither checks the capabilities the scenario declares: the client is the one that must.
+// else {}; with `loadError` both answer that error instead (an agent that does not hold the session asked for). Neither
+// checks the capabilities the scenario declares: the client is the one that must.
 import { appendFileSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -122,9 +123,11 @@ function onRequest(msg) {
       if (s.newSession?.error) return fail(s.newSession.error)
       return reply({ sessionId, ...(configOptions ? { configOptions } : {}) })
     case 'session/load':
+      if (s.loadError) return fail(s.loadError)
       sessionId = msg.params?.sessionId ?? sessionId
       return void load(msg.id)
     case 'session/resume':
+      if (s.loadError) return fail(s.loadError)
       sessionId = msg.params?.sessionId ?? sessionId
       return reply(reopened())
     case 'session/prompt':

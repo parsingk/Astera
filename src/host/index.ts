@@ -838,6 +838,8 @@ async function main(): Promise<void> {
     },
     nodePath: agentCaptureNodeOf,
     orchEnv: () => spawner?.orchEnvNow(),
+    // A past conversation an agent chat session holds is continued there (round 3, R10); `acpSessions` is made below
+    conversationHolder: (c) => acpSessions?.conversationHolder(c),
     log: (m) => log.write(m)
   })
   // Their last answers are read from a copy of the agent's store in the temp folder; copies an earlier Host left there (it
@@ -889,6 +891,8 @@ async function main(): Promise<void> {
         offHolds()
       }
     },
+    // A past conversation an agent terminal session holds is continued there (round 3, R10)
+    conversationHolder: (c) => agentTerminals.conversationHolder(c),
     log: (m) => log.write(m)
   })
   const acp = acpSessions

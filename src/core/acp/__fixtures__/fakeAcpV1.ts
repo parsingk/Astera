@@ -14,6 +14,7 @@ export interface FakeScenario {
   newSession?: { sessionId?: string; configOptions?: unknown[]; error?: { code: number; message: string } }
   history?: Record<string, unknown>[] // updates replayed by session/load (Task 3)
   loadPermission?: boolean // asks one permission during session/load (Task 3)
+  loadError?: { code: number; message: string } // session/load and session/resume answer this error instead (round 3, R10)
   closeError?: { code: number; message: string }
   turns: FakeStep[][] // prompt i runs turns[min(i, turns.length - 1)]
 }

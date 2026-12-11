@@ -67,6 +67,7 @@ import { sandboxUnavailable } from '../core/sandbox/unavailable'
 import { prependToPath } from '../core/sessions/manager'
 import { checkCwd } from '../core/sessions/pathProbe'
 import { EXTERNAL_AGENT_ID, presetOf, REVIEWER_PRESETS, type ExternalReviewer, type PresetKey } from '../core/settings/externalReviewers'
+import { checkConversationStore, conversationOpen } from './agentConversation'
 import type { PtyRegistry } from './registry'
 import { sourcesOf } from './sessions'
 
@@ -92,6 +93,9 @@ export interface AgentTerminalDeps {
   mintGateway?(): Record<string, string>
   /** The version gate; absent, checkAgentVersion. Tests stub it: no test runs a real agent. */
   checkVersion?(agent: ExternalReviewer, env: NodeJS.ProcessEnv, o?: { fresh?: boolean; timeoutMs?: number }): Promise<VersionCheck | null>
+  /** The Host's agent chat session that holds a conversation, live or starting on it (round 3, R10): a start or a resume on
+   *  it is refused as CONVERSATION_OPEN naming that session. Absent, none. */
+  conversationHolder?(conversationId: string): string | undefined
   /** What to hand the pty for the agent's command and arguments, `env` being the environment the agent gets before
    *  agentChildEnv; absent, resolveTerminalCommand. */
   resolveCommand?(r: { command: string; args: string[] }, platform: NodeJS.Platform, env?: NodeJS.ProcessEnv): Promise<TerminalCommand>
@@ -203,7 +207,15 @@ interface Live {
   lastText: string | null
 }
 
-export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
+/** The manager as the Host holds it: the command layer's port, and which of its sessions holds a conversation, for the
+ *  Host's agent chat sessions (round 3, R10). */
+export interface AgentTerminalManager extends AgentTerminalsPort {
+  /** The session of this manager that holds the conversation: running, being resumed, or starting on it; undefined for
+   *  none. Its own sessions alone: it never asks the chat sessions back. */
+  conversationHolder(conversationId: string): string | undefined
+}
+
+export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager {
   const sessions = new Map<string, Live>()
   const byPty = new Map<string, Live>()
   /** A past conversation a create is starting on, by the session id it will be held under, until that session is held. */
@@ -543,20 +555,6 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     guide?: string
   }
 
-  /** A past conversation's store against the agent and its version (release step 6): Antigravity opens only 'agy', and
-   *  OpenCode 1.x only 'opencode-v1' and 2.x only 'opencode-v2', since each keeps its sessions where its own version
-   *  reads them. An unreadable OpenCode version cannot say which, so nothing is guessed. */
-  function checkConversationStore(reg: ExternalReviewer, store: AgentHistoryStore, version: string | null, isOpencode: boolean): void {
-    if (isOpencode ? store === 'agy' : store !== 'agy')
-      throw coded(`${reg.name} cannot open a conversation from the ${store} store: it belongs to another agent`, 'CONVERSATION_AGENT_MISMATCH', reg.name)
-    if (!isOpencode) return
-    const major = opencodeMajor(version)
-    if (major === null)
-      throw coded(`${reg.name}'s version could not be read, so it cannot be told whether it opens a conversation from the ${store} store`, 'CONVERSATION_VERSION_UNKNOWN', reg.name)
-    if ((store === 'opencode-v2') !== (major >= 2))
-      throw coded(`${reg.name} ${version ?? ''} cannot open a conversation from the ${store} store`, 'CONVERSATION_STORE_MISMATCH', reg.name, { store, agentMajor: major })
-  }
-
   /** The rest of what can refuse a start, a create's and a resume's alike, before anything is written: the folder, the
    *  permission setting, the version gate, the launch and its command. Then the environment. `resume` is the
    *  conversation the agent is started on. `initialPrompt` is a create's first prompt (release step 2: an agent
@@ -593,7 +591,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     // A coordinator with no way to run `astera` would hold its Run's slot and coordinate nothing (release step 2)
     if (unreadable && o.coordinator === true)
       throw coded(`${reg.name}'s version could not be read, so it cannot coordinate a Run: it would start without Astera's commands`, 'UNSUPPORTED_VERSION', reg.name)
-    if (o.conversationStore !== undefined) checkConversationStore(reg, o.conversationStore, version?.version ?? null, isOpencode)
+    // The store against the agent and its settled version (agentConversation.ts, as an agent chat's start on it checks it)
+    if (o.conversationStore !== undefined) checkConversationStore(reg, o.conversationStore, version?.version ?? null)
     // An unreadable OpenCode is never forced into a flag it may not have: a ticked box gives it no --auto there
     const skip = ticked && !unreadable
     if (isOpencode) {
@@ -645,9 +644,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     return ptyId
   }
 
-  /** The session of this Host that holds a conversation, other than `except`: one running, one being resumed, or one whose
-   *  start on it is under way. */
-  function holderOf(conversationId: string, except: string): string | undefined {
+  /** The session of this manager that holds a conversation, other than `except`: one running, one being resumed, or one
+   *  whose start on it is under way. */
+  function ownHolderOf(conversationId: string, except: string): string | undefined {
     for (const s of sessions.values()) {
       if (s.rec.id !== except && (s.alive || s.resuming) && s.rec.conversationId === conversationId) return s.rec.id
     }
@@ -655,13 +654,12 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     return starting !== undefined && starting !== except ? starting : undefined
   }
 
-  /** A conversation is continued where it is open (release step 6): a second agent process on it would be a second writer
-   *  in the agent's own store, which neither agy nor OpenCode was ever seen to handle. Refused before anything is read,
-   *  minted, written or started. */
+  /** A conversation is continued where it is open (release step 6, agentConversation.ts): in a session of this manager, or
+   *  in an agent chat session of the Host that holds it (round 3, R10). Refused before anything is read, minted, written or
+   *  started. */
   function refuseHeldConversation(conversationId: string, except: string): void {
-    const holder = holderOf(conversationId, except)
-    if (holder !== undefined)
-      throw coded(`conversation ${conversationId} is open in session ${holder} on this Host: continue it there`, 'CONVERSATION_OPEN', undefined, { sessionId: holder })
+    const holder = ownHolderOf(conversationId, except) ?? d.conversationHolder?.(conversationId)
+    if (holder !== undefined) throw conversationOpen(conversationId, holder)
   }
 
   async function create(o: AgentTerminalCreate, c: { callerBoxed: boolean }): Promise<HostSession> {
@@ -885,6 +883,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     stop,
     resume,
     boot,
+    conversationHolder: (conversationId) => ownHolderOf(conversationId, ''),
     list: () => [...sessions.values()].map(rowOf),
     has: (id) => sessions.has(id),
     record: (id) => {

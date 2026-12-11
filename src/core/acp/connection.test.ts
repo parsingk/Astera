@@ -8,7 +8,7 @@ import { agentErrorOf } from '../agents/errors'
 import { JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { AcpFailure } from './shared'
 import type { HandshakeFacts } from './handshake'
-import { openAcpConnection, type AcpConnection, type AcpConnectionOptions, type AcpOpen, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
+import { openAcpConnection, pastOpenOf, type AcpConnection, type AcpConnectionOptions, type AcpOpen, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
 import { fakeAgent, recorded, type FakeScenario } from './__fixtures__/fakeAcpV1.js'
 
 // 20 s: a real child process on a loaded machine.
@@ -406,6 +406,34 @@ describe('openAcpConnection by session/load and session/resume', () => {
     // UA-06/22: the same code the API answers
     expect(agentErrorOf(f).code).toBe('UNSUPPORTED_CAPABILITY')
     for (const l of [load, resume]) expect(methods(l.rec())).toEqual(['initialize'])
+  })
+
+  // Round 3, R10: a new chat session on a past conversation of the agent's (History's 세션 이어하기 › 대화) is opened as the
+  // agent's handshake allows: session/load when offered, whose replay is the conversation the chat shows, else
+  // session/resume, else neither and the process ends
+  it('a past conversation opens by session/load when the agent offers it, else by session/resume, else not at all', async () => {
+    const PAST: AcpOpen = { kind: 'past', providerSessionId: 'p-old' }
+    const both = await start({ loadSession: true, sessionCapabilities: { resume: true }, history: [text('h1')], turns: [] }, { open: PAST })
+    expect(methods(both.rec())).toEqual(['initialize', 'session/load'])
+    expect(sentOf(both.rec(), 'session/load')).toEqual([{ sessionId: 'p-old', cwd: dir, mcpServers: [] }])
+    expect(replayOf(both.updates)).toEqual([['h1', true]])
+    expect(both.c.providerSessionId).toBe('p-old')
+    const resumeOnly = await start({ sessionCapabilities: { resume: true }, history: [text('h1')], turns: [] }, { open: PAST })
+    expect(methods(resumeOnly.rec())).toEqual(['initialize', 'session/resume'])
+    expect(resumeOnly.updates).toEqual([])
+    expect(resumeOnly.c.providerSessionId).toBe('p-old')
+    const neither = launch({ turns: [] }, { open: PAST })
+    const f = await failureOf(neither.opening)
+    expect(f.kind).toBe('unsupported-capability')
+    expect(agentErrorOf(f).code).toBe('UNSUPPORTED_CAPABILITY')
+    expect(methods(neither.rec())).toEqual(['initialize'])
+    await until(() => (alive(neither.proc.pid) ? undefined : true))
+  })
+
+  it('pastOpenOf says which open a past conversation takes from what the handshake offers', () => {
+    expect(pastOpenOf({ loadSession: true, sessionCapabilities: { resume: true, close: false, list: false, fork: false } }, 'x')).toEqual({ kind: 'load', providerSessionId: 'x' })
+    expect(pastOpenOf({ loadSession: false, sessionCapabilities: { resume: true, close: false, list: false, fork: false } }, 'x')).toEqual({ kind: 'resume', providerSessionId: 'x' })
+    expect(() => pastOpenOf({ loadSession: false, sessionCapabilities: { resume: false, close: false, list: false, fork: false } }, 'x')).toThrow(AcpFailure)
   })
 
   it('a checkHandshake throw refuses after initialize and sends no session request', async () => {

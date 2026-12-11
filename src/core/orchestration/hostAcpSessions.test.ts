@@ -2,7 +2,7 @@
 // holds none of them, so the app sends each command that names one, or starts one, to the Host. `chats-*` name their
 // session by `session`, never by `id` (a prompt's id there, preflight finding 10).
 import { describe, it, expect } from 'vitest'
-import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions } from './hostAcpSessions'
+import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation } from './hostAcpSessions'
 
 const ACP = 'acp_0123456789ab'
 const AGT = 'agt_0123456789ab'
@@ -74,5 +74,16 @@ describe('ACP_RESUME_ROUTE_MS', () => {
   it('outlasts an initialize and a session/load, and a start', () => {
     expect(ACP_RESUME_ROUTE_MS).toBeGreaterThan(120_000 + 180_000)
     expect(ACP_RESUME_ROUTE_MS).toBeGreaterThanOrEqual(ACP_START_ROUTE_MS)
+  })
+})
+
+// Round 3, R10: a start on a past conversation may open it by session/load, whose replay takes as long as a resume's, so
+// it waits as long as a resume (main/ipc.ts routes it, pinned in main/hostAcpSessions.wiring.test.ts)
+describe('opensPastConversation', () => {
+  it('is a sessions-create that names a conversation, and nothing else', () => {
+    expect(opensPastConversation('sessions-create', { agent: 'ext_0000a9a9', conversation: 'c', conversationStore: 'agy' })).toBe(true)
+    expect(opensPastConversation('sessions-create', { agent: 'ext_0000a9a9', kind: 'terminal', conversation: 'c', conversationStore: 'agy' })).toBe(true)
+    expect(opensPastConversation('sessions-create', { agent: 'ext_0000a9a9' })).toBe(false)
+    expect(opensPastConversation('sessions-resume', { id: 'acp_0123456789ab', conversation: 'c' })).toBe(false)
   })
 })

@@ -35,8 +35,18 @@ export interface AcpPermissionAsk {
 }
 export type AcpPermissionOutcome = { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' }
 /** How the session is opened: a new one, or the agent's own session `providerSessionId` again, by session/load (the agent
- *  replays its history first) or session/resume (it does not). */
-export type AcpOpen = { kind: 'new' } | { kind: 'load' | 'resume'; providerSessionId: string }
+ *  replays its history first) or session/resume (it does not). `past`: a past conversation of the agent's, opened the way
+ *  its handshake allows (pastOpenOf). */
+export type AcpOpen = { kind: 'new' } | { kind: 'load' | 'resume'; providerSessionId: string } | { kind: 'past'; providerSessionId: string }
+
+/** How a past conversation of the agent's is opened, once its handshake says what it offers (round 3, R10: History's
+ *  세션 이어하기 › 대화): session/load when it offers that, whose replay is the conversation, else session/resume, else
+ *  neither, an unsupported-capability failure (the connection then ends the process). */
+export function pastOpenOf(h: Pick<HandshakeFacts, 'loadSession' | 'sessionCapabilities'>, providerSessionId: string): Extract<AcpOpen, { kind: 'load' | 'resume' }> {
+  if (h.loadSession) return { kind: 'load', providerSessionId }
+  if (h.sessionCapabilities.resume) return { kind: 'resume', providerSessionId }
+  throw new AcpFailure('unsupported-capability', 'the agent offers neither session/load nor session/resume, so it cannot open a past conversation')
+}
 export interface AcpConnectionOptions {
   proc: ProcLike
   cwd: string
@@ -406,7 +416,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         throw e
       }
     }
-    const how = a.open
+    const how = a.open.kind === 'past' ? pastOpenOf(handshake, a.open.providerSessionId) : a.open
     if (how.kind === 'load' && !handshake.loadSession) throw new AcpFailure('unsupported-capability', 'the agent did not offer session/load')
     if (how.kind === 'resume' && !handshake.sessionCapabilities.resume) throw new AcpFailure('unsupported-capability', 'the agent did not offer session/resume')
 

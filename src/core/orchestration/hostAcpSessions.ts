@@ -46,6 +46,12 @@ export function needsHostAcpSessions(cmd: string, args: Record<string, unknown>)
  *  default deadline. */
 export const ACP_START_ROUTE_MS = 4 * 60_000
 
+/** A start on a past conversation (round 3, R10: History's 세션 이어하기): it may open the conversation by session/load,
+ *  whose replay takes as long as a native resume's, so the app waits for it as long as for a resume. */
+export function opensPastConversation(cmd: string, args: Record<string, unknown>): boolean {
+  return cmd === 'sessions-create' && args.conversation !== undefined
+}
+
 /** How long the app waits for the Host to answer `sessions-resume` (S5 Task 11, carried from Task 10): natively, an
  *  agent's initialize (120 s) and its session/load (180 s, host/acpResume.ts ACP_LOAD_OPEN_MS); with `--checkpoint`, the
  *  old session's close and a new start. A minute more for the Host. */

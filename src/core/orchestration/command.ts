@@ -287,6 +287,9 @@ export interface AcpSessionCreate {
    *  requests within a turn are answered allow_once at once (true) or put to a card (false), whatever the app-wide mode
    *  says. Absent, the app-wide mode is read at each request, as before. A checkpoint restart carries the old session's. */
   bypassPermissions?: boolean
+  /** A past conversation of the agent's the session opens instead of a new one (round 3, R10: History's 세션 이어하기 ›
+   *  대화): its id and the history store it was read from, checked as an agent terminal's start on it is checked. */
+  conversation?: { id: string; store: AgentHistoryStore }
 }
 
 /** The members of the Host's ACP session manager (host/acpSessions.ts) the command layer and orchDeps call, as a
@@ -299,7 +302,11 @@ export interface AcpSessionsPort {
    *  acp-agent`; `code: 'NOT_FOUND'` for an unknown registration; `CWD_MISSING: …` for a folder that is not there;
    *  `code: 'UNSUPPORTED_VERSION'` (and `agent`) below the preset's minimum; `code: 'COMMAND_REFUSED'` (and `agent`) for a
    *  command that cannot be run as registered (a relative path, cmd.exe syntax in an argument). After the spawn, a start
-   *  failure leaves a `failed` session and rejects with an AgentErrorCode `code` and `agent`. */
+   *  failure leaves a `failed` session and rejects with an AgentErrorCode `code` and `agent`. With a `conversation` (round 3,
+   *  R10) it is refused as AgentTerminalsPort.create refuses one (CONVERSATION_OPEN, CONVERSATION_AGENT_MISMATCH,
+   *  CONVERSATION_VERSION_UNKNOWN, CONVERSATION_STORE_MISMATCH), and an agent that offers neither session/load nor
+   *  session/resume rejects with `code: 'UNSUPPORTED_CAPABILITY'` and `agent`: such a start, and any other that does not
+   *  open, leaves no session at all. */
   create(o: AcpSessionCreate, c: { callerBoxed: boolean }): Promise<HostSession>
   /** Rejects `code: 'BUSY'`, naming the lifecycle, unless the session is ready; nothing is sent then. */
   send(id: string, text: string, by?: { person: true }): Promise<ChatSendResult>
@@ -1703,16 +1710,25 @@ function conversationOf(args: Record<string, unknown>): { id: string; store: Age
 function agentTerminalStartRefusal(e: unknown): Reply {
   const code = (e as { code?: unknown } | null)?.code
   const message = e instanceof Error ? e.message : String(e)
+  if (code === 'UNSUPPORTED_AGENT') return { status: 400, body: { error: message, code } }
+  return conversationStartRefusal(e) ?? acpStartRefusal(e)
+}
+
+/** What a start on a past conversation answers for the conversation's own refusals, a terminal's (release step 6) and a
+ *  chat's (round 3, R10) alike; null for any other. */
+function conversationStartRefusal(e: unknown): Reply | null {
+  const code = (e as { code?: unknown } | null)?.code
+  const message = e instanceof Error ? e.message : String(e)
   // A conversation of another agent is a wrong request; one the agent's version cannot open (or whose version is unknown) is
   // a state the person can change
-  if (code === 'UNSUPPORTED_AGENT' || code === 'CONVERSATION_AGENT_MISMATCH') return { status: 400, body: { error: message, code } }
+  if (code === 'CONVERSATION_AGENT_MISMATCH') return { status: 400, body: { error: message, code } }
   if (code === 'CONVERSATION_VERSION_UNKNOWN') return coded(409, message, code)
   // CONVERSATION_OPEN: a running session of the Host continues it, named in `details.sessionId`
   if (code === 'CONVERSATION_STORE_MISMATCH' || code === 'CONVERSATION_OPEN') {
     const details = (e as { details?: unknown }).details
     return coded(409, message, code, details !== null && typeof details === 'object' ? (details as Record<string, unknown>) : undefined)
   }
-  return acpStartRefusal(e)
+  return null
 }
 
 /** Whether a `sessions send` comes from an agent rather than a person: an agent session's shell, an MCP client (it calls
@@ -6824,11 +6840,11 @@ export async function handleCommand(
           return bad('--unattended is for a chat session: a terminal agent session asks in its own screen, where a person answers it')
         // The S5 ruling: MCP reaches no ACP session, so it starts none either; held here, not only by the tool's schema
         if (caller.role === 'mcp') return denied('MCP clients do not start agent sessions (--agent): start one with the astera CLI or in Astera')
-        // A past conversation (release step 6, Task 3): both flags or neither, a terminal's only, in the shape of its store
+        // A past conversation (release step 6, Task 3; a chat's too since round 3, R10): both flags or neither, in the shape
+        // of its store. The app's arguments: the CLI has no such flags
         if (args.conversation !== undefined || args.conversationStore !== undefined) {
           if (args.conversation === undefined || args.conversationStore === undefined)
             return bad('--conversation and --conversation-store go together: the conversation to open and the store it was read from')
-          if (!inTerminal) return bad('--conversation is for a terminal agent session: start it with --kind terminal')
         }
         const conversation = conversationOf(args)
         if (conversation !== null && 'error' in conversation) return bad(conversation.error)
@@ -6882,7 +6898,7 @@ export async function handleCommand(
             )
           )
         } catch (e) {
-          return acpStartRefusal(e)
+          return conversationStartRefusal(e) ?? acpStartRefusal(e)
         }
       }
       if (!deps.createSession) return conflict('sessions are started by the Astera Host, and this caller is not one')
