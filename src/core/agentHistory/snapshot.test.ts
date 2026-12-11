@@ -13,8 +13,6 @@ afterEach(async () => {
   await fs.promises.rm(dir, { recursive: true, force: true })
 })
 
-const leftovers = (): string[] => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('astera-agent-history-'))
-
 describe('withDbSnapshot', () => {
   it('sees rows that only exist in the -wal', async () => {
     const file = path.join(dir, 'a.db')
@@ -49,10 +47,20 @@ describe('withDbSnapshot', () => {
   it('answers null and logs once for a file that is not a database, and removes its copy', async () => {
     const file = path.join(dir, 'c.db')
     fs.writeFileSync(file, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    // A private temp folder: other test files create and delete copies in the shared one at the same time.
+    const priv = await fs.promises.mkdtemp(path.join(dir, 'tmp-'))
+    const saved = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR }
+    process.env.TEMP = process.env.TMP = process.env.TMPDIR = priv
     const logs: string[] = []
-    const before = leftovers().length
-    expect(await withDbSnapshot(file, (db) => db.prepare('SELECT 1 FROM sqlite_master').all(), { log: (m) => logs.push(m) })).toBeNull()
+    try {
+      expect(await withDbSnapshot(file, (db) => db.prepare('SELECT 1 FROM sqlite_master').all(), { log: (m) => logs.push(m) })).toBeNull()
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
     expect(logs).toHaveLength(1)
-    expect(leftovers().length).toBe(before)
+    expect(fs.readdirSync(priv)).toEqual([])
   })
 })

@@ -22,6 +22,7 @@ interface Row {
   uris?: string[]
   app?: string
   parent?: string
+  depth?: number
 }
 
 function makeSummaries(rows: Row[]): void {
@@ -31,12 +32,12 @@ function makeSummaries(rows: Row[]): void {
     workspace_uris TEXT, status TEXT, source TEXT, project_id TEXT, agent_name TEXT, parent_conversation_id TEXT,
     nesting_depth INTEGER, app_data_dir TEXT, raw_summary BLOB)`)
   const ins = db.prepare(
-    `INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, parent_conversation_id, app_data_dir, raw_summary)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, app_data_dir, raw_summary)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
   for (const r of rows) {
     ins.run(r.id, r.title ?? '', r.preview ?? '', r.steps ?? 3, r.time ?? '2026-12-11 16:00:12.1234567+00:00',
-      JSON.stringify(r.uris ?? ['file:///d:/work/a']), r.parent ?? '', r.app ?? 'antigravity-cli', Buffer.from([0x0a, 1]))
+      JSON.stringify(r.uris ?? ['file:///d:/work/a']), r.parent ?? '', r.depth ?? 0, r.app ?? 'antigravity-cli', Buffer.from([0x0a, 1]))
   }
   db.close()
 }
@@ -72,7 +73,8 @@ describe('listAgyConversations', () => {
       { id: 'a1', title: 'T1' },
       { id: 'ide', app: 'antigravity' },
       { id: 'empty', steps: 0, time: '0001-01-01 00:00:00+00:00' },
-      { id: 'child', parent: 'a1' }
+      { id: 'child', parent: 'a1' },
+      { id: 'nested', depth: 1 }
     ])
     const list = await listAgyConversations(home, { platform: 'win32' })
     expect(list.map((c) => c.id)).toEqual(['a1'])

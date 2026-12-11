@@ -91,7 +91,8 @@ export async function listAgyConversations(
           `SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris
              FROM conversation_summaries
             WHERE app_data_dir = ? AND step_count > 0
-              AND (parent_conversation_id IS NULL OR parent_conversation_id = '')`
+              AND (parent_conversation_id IS NULL OR parent_conversation_id = '')
+              AND (nesting_depth IS NULL OR nesting_depth = 0)`
         )
         .all(APP_DATA_DIR) as unknown as SummaryRow[],
     { log: o.log }
