@@ -157,13 +157,17 @@ describe('mixed and unknown stores', () => {
     expect(list.map((c) => c.id)).not.toContain('ses_legacy')
   })
 
-  it('answers [] and logs once for a db with neither', async () => {
+  // Final re-review N1: a store this reader cannot read says nothing about the conversations it holds, so it is not "none"
+  it('rejects for a db with neither, naming it', async () => {
     const db = new DatabaseSync(dbPath)
     db.exec('CREATE TABLE other (x INTEGER)')
     db.close()
-    const logs: string[] = []
-    expect(await listOpencodeSessions(dbPath, { log: (m) => logs.push(m) })).toEqual([])
-    expect(logs).toHaveLength(1)
+    await expect(listOpencodeSessions(dbPath)).rejects.toThrow(/opencode\.db has no session tables this reader knows/)
+  })
+
+  it('rejects for a db that cannot be read', async () => {
+    fs.writeFileSync(dbPath, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    await expect(listOpencodeSessions(dbPath)).rejects.toThrow(/could not read opencode\.db/)
   })
 
   it('answers [] for a missing db', async () => {

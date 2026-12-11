@@ -18,11 +18,13 @@ const RM_OPTIONS = { recursive: true, force: true, maxRetries: 3, retryDelay: 10
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 /** Reads a copy of the store; null for a store that is not there, and for one that cannot be read, which is logged.
- *  A failed read takes the whole snapshot once more: a copy made while the agent was writing can come out torn. */
+ *  A failed read takes the whole snapshot once more: a copy made while the agent was writing can come out torn.
+ *  `strict`: a store that is there and cannot be read rejects, with what failed, instead of answering null, and the caller
+ *  tells it. A list reader asks so: a store it could not read is not one with no conversations (final re-review N1). */
 export async function withDbSnapshot<T>(
   dbPath: string,
   read: (db: DatabaseSync) => T,
-  o: { log?: (m: string) => void } = {}
+  o: { log?: (m: string) => void; strict?: boolean } = {}
 ): Promise<T | null> {
   let failure: unknown
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -32,7 +34,9 @@ export async function withDbSnapshot<T>(
       failure = err
     }
   }
-  o.log?.(`agent history: could not read ${path.basename(dbPath)}: ${messageOf(failure)}`)
+  const told = `could not read ${path.basename(dbPath)}: ${messageOf(failure)}`
+  if (o.strict === true) throw new Error(told)
+  o.log?.(`agent history: ${told}`)
   return null
 }
 

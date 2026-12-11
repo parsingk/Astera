@@ -116,6 +116,19 @@ describe('withDbSnapshot', () => {
     expect(fs.readdirSync(priv)).toEqual([])
   })
 
+  // Final re-review N1: a list reader has to tell a store it could not read from one with no conversations
+  it('rejects with what failed, and logs nothing itself, when the caller asks to tell the failure; a missing database is still null', async () => {
+    const file = path.join(dir, 'e.db')
+    fs.writeFileSync(file, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    const priv = await privateTmp()
+    const logs: string[] = []
+    await expect(withDbSnapshot(file, (db) => db.prepare('SELECT 1 FROM sqlite_master').all(), { log: (m) => logs.push(m), strict: true })).rejects.toThrow(/could not read e\.db/)
+    expect(logs).toEqual([])
+    expect(fs.readdirSync(priv)).toEqual([])
+    expect(await withDbSnapshot(path.join(dir, 'none.db'), () => 1, { log: (m) => logs.push(m), strict: true })).toBeNull()
+    expect(logs).toEqual([])
+  })
+
   // The copy is the agent's whole store, its account and credential tables included: a removal that fails is retried
   // and then told, never dropped in silence
   it('removes its copy with retries, and logs once when the removal still fails', async () => {

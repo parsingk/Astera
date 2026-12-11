@@ -15,6 +15,7 @@ const PREVIEW_MESSAGES = 200
 export interface AgentHistorySource {
   id: (typeof AGENT_SOURCE_IDS)[AgentHistoryKind]
   kind: AgentHistoryKind
+  /** Rejects when the store is there but cannot be read: never answered as no conversations. */
   list(): Promise<AgentConversation[]>
   preview(conversationId: string): Promise<AgentTranscript>
   /** Folders to watch (not recursive) and the file names in them whose change means a new list. */

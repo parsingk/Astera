@@ -119,6 +119,12 @@ describe('listAgyConversations', () => {
   it('answers [] for a missing store', async () => {
     expect(await listAgyConversations(path.join(home, 'nope'))).toEqual([])
   })
+
+  // Final re-review N1: a store that could not be read is not one with no conversations
+  it('rejects for a store that is there but cannot be read', async () => {
+    fs.writeFileSync(path.join(home, 'conversation_summaries.db'), 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    await expect(listAgyConversations(home)).rejects.toThrow(/conversation_summaries\.db/)
+  })
 })
 
 describe('readAgyTranscript', () => {

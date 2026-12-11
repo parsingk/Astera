@@ -170,6 +170,35 @@ describe('HistoryIndex with agent sources', () => {
     expect(logs.filter((m) => m.includes('locked'))).toHaveLength(1)
   })
 
+  // Final re-review N1: an agent store that could not be read is not "no conversations". 숨긴 프로젝트 기록 삭제 asks this
+  // before it un-hides a folder, and a folder whose agent rows could not be checked must stay hidden.
+  it('hasAgentHistory rejects when a source could not be read and no readable source lists the folder, and the list leaves its rows out', async () => {
+    const bad = fakeSource(async () => {
+      throw new Error('ENOSPC')
+    })
+    const good = fakeSource(async () => [{ ...conv('o1', '/w/o', '2999-01-01T00:00:00Z'), kind: 'opencode', store: 'opencode-v2' }], { id: AGENT_SOURCE_IDS.opencode, kind: 'opencode' })
+    index = new HistoryIndex(() => [], undefined, undefined, { log: () => {} }, [bad, good])
+    await expect(index.hasAgentHistory('/w/a')).rejects.toThrow(/agent:antigravity/)
+    // A readable source that lists the folder answers for it, whatever the other could not say
+    expect(await index.hasAgentHistory('/w/o')).toBe(true)
+    // The panel's list is as it was: a failed source's rows are simply absent, and it is read once
+    expect((await index.projectsPage()).projects.map((p) => p.projectPath)).toEqual(['/w/o'])
+    expect(bad.listCalls).toBe(1)
+  })
+
+  it('hasAgentHistory answers again once the source reads', async () => {
+    let fail = true
+    const src = fakeSource(async () => {
+      if (fail) throw new Error('ENOSPC')
+      return []
+    })
+    index = new HistoryIndex(() => [], undefined, undefined, { log: () => {} }, [src])
+    await expect(index.hasAgentHistory('/w/a')).rejects.toThrow()
+    fail = false
+    await index.refresh()
+    expect(await index.hasAgentHistory('/w/a')).toBe(false)
+  })
+
   it('a refresh lists the sources again', async () => {
     let list = [conv('c1', '/w/a', '2099-01-01T00:00:00Z')]
     const src = fakeSource(async () => list)

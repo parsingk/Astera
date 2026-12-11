@@ -1518,6 +1518,7 @@ export const ko = {
   'history.delete.inUseUnknown': '이 프로젝트 폴더를 쓰는 세션이 없는지 확인하지 못해 지우지 않았습니다. 잠시 뒤 다시 해 보세요.',
   'settings.history.deleteFailed': '{count}개는 지우지 못했습니다.',
   'settings.history.deleteAgentKept': 'Antigravity·OpenCode 대화는 지우지 않아 {count}개는 숨긴 채로 둡니다.',
+  'settings.history.deleteAgentUnchecked': 'Antigravity·OpenCode 대화가 있는지 확인하지 못해 {count}개는 숨긴 채로 둡니다.',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': '테마',
   'settings.theme.hint': '색과 모서리, 서체가 함께 바뀝니다. 터미널 폰트는 아래에서 따로 고릅니다.',

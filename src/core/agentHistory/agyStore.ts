@@ -77,6 +77,7 @@ interface SummaryRow {
   workspace_uris: string | null
 }
 
+/** The conversations of the store, [] when there is no store; rejects when the store is there but cannot be read. */
 export async function listAgyConversations(
   home: string,
   o: { platform?: NodeJS.Platform; log?: (m: string) => void } = {}
@@ -95,7 +96,8 @@ export async function listAgyConversations(
               AND (nesting_depth IS NULL OR nesting_depth = 0)`
         )
         .all(APP_DATA_DIR) as unknown as SummaryRow[],
-    { log: o.log }
+    // A store that is there and cannot be read rejects: it is not one with no conversations
+    { log: o.log, strict: true }
   )
   const out: AgentConversation[] = []
   for (const r of rows ?? []) {

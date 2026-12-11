@@ -39,6 +39,12 @@ const UPDATE_MAX_WAIT_MS = 1000
  *  the final state still lands; until then the list read last keeps being served. */
 const AGENT_SOURCE_REREAD_MS = 5000
 
+/** An agent source's read: its conversations, and whether the read failed (then there are none to show, and none known). */
+interface AgentRead {
+  list: AgentConversation[]
+  failed: boolean
+}
+
 /** Either watcher kind behind the one thing this file does with them. */
 interface WatchHandle {
   close(): void | Promise<void>
@@ -123,16 +129,16 @@ export class HistoryIndex {
   // a changed file misses on its own. Absent a persisted one (tests, a caller without userData), it
   // lives in memory for the life of this object.
   private readonly store: CwdStore
-  // Each agent source's list as last read (a failed read is cached as empty, so it is told once). Dropped
-  // by invalidate() and by the source's own watch.
-  private agentLists = new Map<string, AgentConversation[]>()
+  // Each agent source's list as last read, and whether that read failed (a failed read is cached with no rows, so it is
+  // told once). Dropped by invalidate() and by the source's own watch.
+  private agentLists = new Map<string, AgentRead>()
   // Bumped by a source's watch, so a read that started before the change does not cache its pre-change list.
   // Per source, so a busy agent store leaves a Claude/Codex build alone.
   private agentVersions = new Map<string, number>()
   // The read of each source in progress, shared by every caller that asks meanwhile: after an update the project list
   // and each expanded project's sessions are asked for at once. Dropped with the list, so a caller after a change
   // never waits on a read that began before it.
-  private agentReads = new Map<string, Promise<AgentConversation[]>>()
+  private agentReads = new Map<string, Promise<AgentRead>>()
   // Per source: when its watch last dropped the list, and the trailing drop a burst of changes is waiting on.
   private agentThrottles = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> | null }>()
   private agentStamp(): number {
@@ -300,9 +306,13 @@ export class HistoryIndex {
     return projects
   }
 
-  /** A source's conversations. One that cannot be read has none, so it never stops the others. Callers that ask while
-   *  a read is in progress share it. */
-  private agentListOf(source: AgentHistorySource): Promise<AgentConversation[]> {
+  /** A source's conversations. One that cannot be read shows none, so it never stops the others. */
+  private async agentListOf(source: AgentHistorySource): Promise<AgentConversation[]> {
+    return (await this.agentReadOf(source)).list
+  }
+
+  /** A source's last read: its conversations, and whether it failed. Callers that ask while a read is in progress share it. */
+  private agentReadOf(source: AgentHistorySource): Promise<AgentRead> {
     const cached = this.agentLists.get(source.id)
     if (cached) return Promise.resolve(cached)
     const reading = this.agentReads.get(source.id)
@@ -316,17 +326,18 @@ export class HistoryIndex {
     return read
   }
 
-  private async readAgentList(source: AgentHistorySource): Promise<AgentConversation[]> {
+  private async readAgentList(source: AgentHistorySource): Promise<AgentRead> {
     const gen = this.generation
     const version = this.agentVersions.get(source.id) ?? 0
-    let list: AgentConversation[] = []
+    let read: AgentRead = { list: [], failed: false }
     try {
-      list = (await source.list()) ?? []
+      read = { list: (await source.list()) ?? [], failed: false }
     } catch (err) {
+      read = { list: [], failed: true }
       ;(this.watchDeps.log ?? ((m: string) => console.warn(m)))(`history: ${source.id} could not be read: ${err instanceof Error ? err.message : String(err)}`)
     }
-    if (gen === this.generation && version === (this.agentVersions.get(source.id) ?? 0)) this.agentLists.set(source.id, list)
-    return list
+    if (gen === this.generation && version === (this.agentVersions.get(source.id) ?? 0)) this.agentLists.set(source.id, read)
+    return read
   }
 
   /** Merge projects whose normalized path is the same (one folder used from several accounts) into
@@ -377,12 +388,18 @@ export class HistoryIndex {
   }
 
   /** Whether an agent source still lists a conversation in this folder. Deleting a hidden project's history asks it:
-   *  agent rows are never deleted, so such a folder would come back to the list if it were un-hidden. */
+   *  agent rows are never deleted, so such a folder would come back to the list if it were un-hidden. Rejects when no
+   *  source that could be read lists it and one could not be read: that store may hold the folder's conversations, so
+   *  "none" would be false (final re-review N1). */
   async hasAgentHistory(projectPath: string): Promise<boolean> {
     const key = comparablePath(projectPath)
+    const unread: string[] = []
     for (const source of this.agentSources) {
-      if ((await this.agentListOf(source)).some((c) => comparablePath(c.folder) === key)) return true
+      const read = await this.agentReadOf(source)
+      if (read.list.some((c) => comparablePath(c.folder) === key)) return true
+      if (read.failed) unread.push(source.id)
     }
+    if (unread.length > 0) throw new Error(`history: ${unread.join(', ')} could not be read`)
     return false
   }
 

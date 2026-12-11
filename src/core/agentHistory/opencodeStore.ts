@@ -90,6 +90,8 @@ function firstUserText(db: DatabaseSync, store: AgentHistoryStore, id: string): 
   return ''
 }
 
+/** The conversations of the store, [] when there is no store; rejects when the store is there but cannot be read, or holds
+ *  no tables this reader knows. */
 export async function listOpencodeSessions(dbPath: string, o: { log?: (m: string) => void } = {}): Promise<AgentConversation[]> {
   let unknown = false
   const found = await withDbSnapshot(
@@ -119,9 +121,11 @@ export async function listOpencodeSessions(dbPath: string, o: { log?: (m: string
       }
       return { store, rows }
     },
-    { log: o.log }
+    // A store that is there and cannot be read rejects: it is not one with no conversations
+    { log: o.log, strict: true }
   )
-  if (unknown) o.log?.(`agent history: ${path.basename(dbPath)} has no session tables this reader knows`)
+  // Nor is one whose tables this reader does not know: what it holds cannot be said
+  if (unknown) throw new Error(`${path.basename(dbPath)} has no session tables this reader knows`)
   if (!found) return []
   const out: AgentConversation[] = []
   for (const r of found.rows) {

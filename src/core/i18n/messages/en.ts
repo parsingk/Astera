@@ -1460,6 +1460,7 @@ export const en: Record<keyof typeof ko, string> = {
   'history.delete.inUseUnknown': 'Couldn\'t confirm nothing is using this project folder, so nothing was removed. Try again in a moment.',
   'settings.history.deleteFailed': 'Could not delete {count}.',
   'settings.history.deleteAgentKept': 'Antigravity and OpenCode conversations are not deleted, so {count} project(s) stay hidden.',
+  'settings.history.deleteAgentUnchecked': 'Couldn\'t check for Antigravity and OpenCode conversations, so {count} project(s) stay hidden.',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': 'Theme',
   'settings.theme.hint':

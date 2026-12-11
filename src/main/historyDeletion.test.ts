@@ -158,15 +158,19 @@ describe('deleteProjectHistory', () => {
     expect(r.skipped).toEqual([{ projectPath: 'mixed', reason: 'AGENT_HISTORY' }])
   })
 
-  it('에이전트 대화가 있는지 묻는 것이 실패하면 숨김을 풀지 않는다', async () => {
+  // Final re-review N1: 읽지 못한 에이전트 저장소는 "대화 없음"이 아니다. 확인하지 못한 폴더는 그 사실을 따로 알린다
+  it('에이전트 대화가 있는지 확인하지 못하면 숨김을 풀지 않고 AGENT_HISTORY_UNCHECKED 로 건너뛴다', async () => {
     const d = deps({
-      hasAgentHistory: async () => {
-        throw new Error('locked')
+      hasAgentHistory: async (p) => {
+        if (p === 'unread') throw new Error('agent:opencode could not be read')
+        return false
       }
     })
-    const r = await deleteProjectHistory(['proj'], d)
-    expect(r.deleted).toEqual([])
-    expect(r.skipped).toEqual([{ projectPath: 'proj', reason: 'AGENT_HISTORY' }])
+    const r = await deleteProjectHistory(['unread', 'plain'], d)
+    expect(r.deleted).toEqual(['plain'])
+    expect(r.skipped).toEqual([{ projectPath: 'unread', reason: 'AGENT_HISTORY_UNCHECKED' }])
+    // Claude 기록은 지운다: 남기는 것은 숨김뿐이다
+    expect(d.trashed).toContain(file('unread', 'a.jsonl'))
   })
 
   it('디렉터리가 비었는지 묻는 것 자체가 실패해도 지운 것은 지운 것이다', async () => {
