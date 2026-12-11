@@ -199,9 +199,30 @@ describe('New Session › an agent starts in a new worktree', () => {
     expect(dialog.match(/worktree=\{worktreeFields\}/g)).toHaveLength(2)
     expect(dialog.match(/prepareFolder=\{prepareAgentFolderHere\}/g)).toHaveLength(2)
     expect(dialog.match(/checking=\{resolvingRepo\}/g)).toHaveLength(2)
-    expect(dialog).toContain('(starting || (agentStarting && withWorktree)) && (')
+    expect(dialog).toContain('(starting || (agentStarting && agentWorktree)) && (')
+    expect(dialog).toContain('withWorktree={starting ? withWorktree : agentWorktree}')
     expect(dialog.match(/<WorktreeFields/g)).toHaveLength(1)
     expect(dialog).toContain('{worktreeFields}')
+  })
+  it("an agent start's overlay follows the choice recorded when its folder step ran, not the live box", () => {
+    const prep = dialog.slice(dialog.indexOf('const prepareAgentFolderHere'), dialog.indexOf('const onAgentStarting'))
+    expect(prep).toContain('setAgentWorktree(withWorktree && !!repoRoot)')
+    expect(prep.indexOf('setAgentWorktree(')).toBeLessThan(prep.indexOf('trackWorktreeCreate('))
+    const done = dialog.slice(dialog.indexOf('const onAgentStarting'), dialog.indexOf('const start = async'))
+    expect(done).toContain('setAgentWorktree(false)')
+    const overlay = dialog.slice(dialog.indexOf('(starting || (agentStarting'), dialog.indexOf('onCancel={cancelWorktree}'))
+    expect(overlay).not.toContain('withWorktree={withWorktree}')
+  })
+  it('both agent forms say a cancelled creation, and word a failed start with the kept worktree', () => {
+    for (const name of ['AgentChatStart', 'AgentTerminalStart']) {
+      const from = dialog.indexOf('export function ' + name + '(')
+      const body = dialog.slice(from, dialog.indexOf('\n}\n', from))
+      expect(body).toContain("if (folder.kind === 'cancelled') return setError(t('worktree.error.cancelled'))")
+      expect(body).toContain('agentStartFailureText(callErrorText(err), kept, t)')
+      expect(body).toContain('kept = folder.worktreeName')
+    }
+    expect(dialog).toContain("setError(agentStartFailureText(tm(acpRefusalMessage(r, { agent: agent.name })) ?? '', kept, t))")
+    expect(dialog).toContain("setError(agentStartFailureText(tm(r.refusal) ?? '', kept, t))")
   })
   it('each agent form prepares the folder before it calls the Host, and starts with that folder', () => {
     for (const name of ['AgentChatStart', 'AgentTerminalStart']) {

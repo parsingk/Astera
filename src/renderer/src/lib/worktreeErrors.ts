@@ -73,6 +73,7 @@ export function worktreeErrorMessage(raw: string): Message {
         : { key: 'worktree.inUse.run', params: { name: value } }
   }
   for (const [code, key] of MESSAGES) if (raw.includes(code)) return { key }
+  if (/IN_USE:\s*UNKNOWN\b/.test(raw)) return { key: 'worktree.error.inUseUnknown' }
   if (raw.includes('IN_USE')) return { key: 'worktree.inUse.unknown' }
   return { key: 'worktree.error.raw', params: { detail: raw } }
 }

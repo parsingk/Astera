@@ -58,7 +58,7 @@ describe('SessionAccountSelect', () => {
     expect(html).not.toContain('session-pick-kind')
     expect(css).not.toContain('.session-pick-kind')
   })
-  it('the sign-in text is dim, 12px, does not shrink and sits right before the caret', () => {
+  it('the sign-in text is dim, 12px, shrinks first (before the account name) and sits right before the caret', () => {
     expect(css).toMatch(/\.sel-trigger-meta \{[^}]*flex: 0 1000 auto;[^}]*white-space: nowrap;[^}]*font-size: 12px;[^}]*color: var\(--text-faint\)/)
   })
   it("the picker's group headings keep their case", () => {

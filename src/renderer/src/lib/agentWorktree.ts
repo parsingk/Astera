@@ -29,19 +29,30 @@ export async function prepareAgentFolder(o: {
 }): Promise<AgentFolder> {
   if (!o.worktree) return { kind: 'ready', cwd: o.cwd, worktreeName: null }
   const { repoRoot, name, baseRef, opId } = o.worktree
+  let created: WorktreeCreated
   try {
-    const created = await o.create({
+    created = await o.create({
       repoPath: repoRoot,
       name: name.trim() || undefined,
       baseRef: baseRef.trim() || undefined,
       opId
     })
-    created.warnings.forEach((w) => o.onWarning(w))
-    o.onCreated()
-    return { kind: 'ready', cwd: created.info.path, worktreeName: created.info.name }
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e)
     return isCancelled(raw) ? { kind: 'cancelled' } : { kind: 'failed', raw }
+  }
+  // Told after the try: the worktree exists, so a callback that throws must not be reported as a failed creation (and the
+  // start goes on in it)
+  for (const w of created.warnings) quietly(() => o.onWarning(w))
+  quietly(o.onCreated)
+  return { kind: 'ready', cwd: created.info.path, worktreeName: created.info.name }
+}
+
+function quietly(f: () => void): void {
+  try {
+    f()
+  } catch {
+    // a notice that could not be shown changes nothing about the folder
   }
 }
 

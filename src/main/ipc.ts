@@ -78,7 +78,7 @@ import { findHostHeld, hostHeldLive, nativeOfForwardedRekey } from './host/hostN
 import { applyAdoptRolling } from './host/adoptRolling'
 import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdopt'
 import { reattachSessions, type ReattachResult } from './host/reattach'
-import { adoptAgentTerminal, createAgentTerminalStates } from './agentTerminals'
+import { adoptAgentTerminal, agentTerminalNameOf, createAgentTerminalStates } from './agentTerminals'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
 import { createPluginsRoute, hostSender } from './host/pluginsRoute'
 import { createPanelAsker } from './plugins/panelAsk'
@@ -1077,6 +1077,15 @@ export function registerIpc(
   // S5b Task 8: the Host's agent terminal sessions' state, as it pushes it (`agent-terminal-state`), to the renderer and
   // to the attention verdict above, whose move into waiting is the desktop notification. Fed by the Host wiring below.
   const agentTerminalStates = createAgentTerminalStates({ attention, send, log: (m) => hostWiring?.log(`host: ${m}`) })
+  /** The agent terminals as the in-use verdict reads them: with the registration's name, which an untitled one is told by. */
+  const agentTerminalUsers = () =>
+    core.terminal.agentList().map((a) => ({
+      ...a,
+      name: agentTerminalNameOf(a.id, {
+        agentOf: (x) => core.terminal.agentOf(x),
+        reviewers: () => core.appSettings.getReviewerSettings().reviewers
+      })
+    }))
   pendingPrompt.subscribe((sessionId, prompt) => send('conversation:pendingPrompt', { sessionId, prompt }))
   // A renderer reload leaves every open conversation with nobody watching it — the same kind of gap
   // the preview.registerAgentGuest handler's own 'destroyed' listener exists for below, just with a
@@ -3539,7 +3548,7 @@ export function registerIpc(
       // An agent session is held by the Host alone; ask it before the folder goes (hostAcpSessions is declared further down)
       beforeRemove: reapBeforeRemove(
         () => hostAcpSessions('sessions-list', { acp: true }),
-        () => ({ sessions: allSessions(), runs: core.run.listActive(), agentTerminals: core.terminal.agentList() })
+        () => ({ sessions: allSessions(), runs: core.run.listActive(), agentTerminals: agentTerminalUsers() })
       ),
       log: orchLog
     }
@@ -4612,14 +4621,14 @@ export function registerIpc(
   // UNKNOWN (kept), not "free". Agent terminals are mirrored in main.
   // The reap in main (sync) has no way to ask the Host; it sees what main holds. The Host's own reap sees its sessions.
   const isPathInUse = (p: string): string | null =>
-    pathInUseVerdict(p, { sessions: allSessions(), runs: core.run.listActive(), agentTerminals: core.terminal.agentList(), acpSessions: [] })
+    pathInUseVerdict(p, { sessions: allSessions(), runs: core.run.listActive(), agentTerminals: agentTerminalUsers(), acpSessions: [] })
   const inUseCheck = async (): Promise<(p: string) => string | null> => {
     const acpSessions = await acpSessionsForInUse(() => hostAcpSessions('sessions-list', { acp: true }))
     return (p) =>
       pathInUseVerdict(p, {
         sessions: allSessions(),
         runs: core.run.listActive(),
-        agentTerminals: core.terminal.agentList(),
+        agentTerminals: agentTerminalUsers(),
         acpSessions
       })
   }

@@ -1319,7 +1319,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     },
 
     rows: () => [...sessions.values()].map(rowOf),
-    live: () => [...sessions.values()].filter(aliveOf).map((s) => ({ id: s.rec.id, cwd: s.rec.cwd, title: s.rec.title || s.rec.id })),
+    live: () => [...sessions.values()].filter(aliveOf).map((s) => ({ id: s.rec.id, cwd: s.rec.cwd, title: s.rec.title || s.rec.agent.name || s.rec.id })),
     has: (id) => sessions.has(id),
     record: (id) => {
       const s = sessions.get(id)

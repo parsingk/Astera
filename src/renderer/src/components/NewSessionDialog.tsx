@@ -151,6 +151,9 @@ export function NewSessionDialog({
   const [kind, setKind] = useState<SessionKind>(defaultSessionKind)
   // A start of an agent session in flight: it may take minutes (the agent's initialize), and the dialog stays open
   const [agentStarting, setAgentStarting] = useState(false)
+  // Whether the agent start under way makes a worktree: the choice when its folder step ran, so ticking the box mid-start
+  // neither opens the creating overlay nor hides it
+  const [agentWorktree, setAgentWorktree] = useState(false)
   // S5c: the registered agents sit in the account list beside the Claude and Codex accounts, Antigravity and OpenCode in
   // either kind and any other agent in Chat. Each kind lists them only while the Host holds its agent sessions and the
   // app can open their tabs. Picking one makes the session that agent's: no profile, roll or schedule is offered, since
@@ -555,6 +558,7 @@ export function NewSessionDialog({
   // one (progress and Cancel on the same overlay). The start itself is the agent form's.
   const prepareAgentFolderHere = async (): Promise<AgentFolder> => {
     if (!cwd) return { kind: 'failed', raw: '' }
+    setAgentWorktree(withWorktree && !!repoRoot)
     if (!withWorktree || !repoRoot) return { kind: 'ready', cwd, worktreeName: null }
     setWtProgress(null)
     setWtCreated(false)
@@ -588,6 +592,7 @@ export function NewSessionDialog({
   const onAgentStarting = (s: boolean): void => {
     setAgentStarting(s)
     if (!s && mounted.current) {
+      setAgentWorktree(false)
       setWtProgress(null)
       setWtCreated(false)
       setCancelling(false)
@@ -683,9 +688,9 @@ export function NewSessionDialog({
     // Cancelling a worktree creation is the overlay's own Cancel button.
     <div className="modal-backdrop" {...backdropProps(() => !starting && !agentStarting && onCancel())}>
       <div className="modal new-session" onClick={(e) => e.stopPropagation()}>
-        {(starting || (agentStarting && withWorktree)) && (
+        {(starting || (agentStarting && agentWorktree)) && (
           <StartingOverlay
-            withWorktree={withWorktree}
+            withWorktree={starting ? withWorktree : agentWorktree}
             progress={wtProgress}
             created={wtCreated}
             cancelling={cancelling}

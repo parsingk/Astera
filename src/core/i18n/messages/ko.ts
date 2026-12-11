@@ -1173,6 +1173,7 @@ export const ko = {
   'worktree.inUse.session': "실행 중 세션 '{title}'이(가) 이 worktree를 사용 중입니다. 세션을 먼저 닫으세요.",
   'worktree.inUse.run': "실행 중 프로세스 '{name}'이(가) 이 worktree를 사용 중입니다. 실행을 먼저 중지하세요.",
   'worktree.inUse.unknown': '이 worktree를 사용 중입니다.',
+  'worktree.error.inUseUnknown': '이 worktree를 쓰는 세션이 없는지 확인하지 못해 지우지 않았습니다. 잠시 뒤 다시 해 보세요.',
   // ROLL_MIXED_PROVIDER in sessions/manager.ts — a session-rolling constraint unrelated to worktrees, so it uses
   // session.* rather than worktree.*. The MESSAGES array in worktreeErrors.ts maps to this key
   'session.roll.mixedProvider': 'Claude와 Codex 계정을 섞어 롤링할 수 없습니다',
@@ -1514,6 +1515,7 @@ export const ko = {
   'settings.history.deleteConfirm': '휴지통으로 보내기',
   'settings.history.deleteDone': '기록 {count}개를 휴지통으로 보냈습니다.',
   'settings.history.deleteBusy': '{name} 이(가) 실행 중이라 {count}개를 건너뛰었습니다.',
+  'history.delete.inUseUnknown': '이 프로젝트 폴더를 쓰는 세션이 없는지 확인하지 못해 지우지 않았습니다. 잠시 뒤 다시 해 보세요.',
   'settings.history.deleteFailed': '{count}개는 지우지 못했습니다.',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': '테마',

@@ -37,6 +37,21 @@ describe('prepareAgentFolder', () => {
     expect(order).toEqual(['create', 'created'])
   })
 
+  it('a callback that throws after the creation does not turn the made worktree into a failure', async () => {
+    const r = await prepareAgentFolder({
+      cwd: '/p',
+      worktree: { repoRoot: '/repo', name: 'fix-x', baseRef: '', opId: 'op1' },
+      create: vi.fn(async () => created),
+      onWarning: () => {
+        throw new Error('toast broke')
+      },
+      onCreated: () => {
+        throw new Error('notify broke')
+      }
+    })
+    expect(r).toEqual({ kind: 'ready', cwd: '/wt/fix-x', worktreeName: 'fix-x' })
+  })
+
   it('blank name and base ref become undefined', async () => {
     const create = vi.fn(async () => created)
     await prepareAgentFolder({

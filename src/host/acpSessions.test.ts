@@ -518,6 +518,14 @@ describe('createAcpSessionManager', () => {
     expect(m.live()).toEqual([])
   })
 
+  it('live() names an untitled session by its agent, not its id', async () => {
+    const { reg } = registered({ turns: [] }, 'Open Code')
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd, title: '' }, { callerBoxed: false })
+    expect(m.live()).toEqual([{ id, cwd, title: 'Open Code' }])
+    await m.stop(id)
+  })
+
   it('stop mid-turn cancels first and ends closed; stop uses session/close when offered', async () => {
     const offered = registered({ sessionCapabilities: { close: true }, turns: [[{ update: text('busy') }, { waitCancel: true }]] })
     const { m, spawns } = managerOf([offered.reg])

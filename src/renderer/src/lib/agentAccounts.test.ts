@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
-import { agentAccountRows, isAbsoluteProgramPath, withAgentPath, withAgentAdded, withAgentHidden, writeAgentSettings } from './agentAccounts'
+import { agentAccountRows, isAbsoluteProgramPath, withAgentPath, withAgentAdded, withAgentHidden, writeAgentSettings, agentLoadOutcome, agentSearchDisabled } from './agentAccounts'
+import { loadAgentPickData } from './sessionPick'
 
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
 const AGY2 = { id: 'ext_0000000b', name: 'Antigravity (work)', command: 'agy', args: ['acp'] }
@@ -109,5 +110,28 @@ describe('writeAgentSettings', () => {
     const ok = await writeAgentSettings(next, prev, () => Promise.reject(new Error('x')), (s) => seen.push(s.reviewers.length), true)
     expect(ok).toBe(false)
     expect(seen).toEqual([1, 0])
+  })
+})
+
+describe('a failed settings load', () => {
+  const failing = {
+    agentAccounts: { state: () => Promise.resolve(DET), usage: () => Promise.resolve({}) },
+    settings: { getReviewerSettings: () => Promise.reject(new Error('read failed')) }
+  } as unknown as Parameters<typeof loadAgentPickData>[0]
+  const before = reviewerSettingsOf({ reviewers: [AGY] })
+
+  it('is reported and keeps the settings from before, so the rows stay as they were', async () => {
+    const out = agentLoadOutcome(await loadAgentPickData(failing), before)
+    expect(out).toEqual({ failed: true, settings: before })
+  })
+  it('a successful load clears it and takes the new settings', () => {
+    const next = reviewerSettingsOf({ reviewers: [AGY, OC] })
+    expect(agentLoadOutcome({ settings: next }, null)).toEqual({ failed: false, settings: next })
+  })
+  it('leaves search again enabled, the retry; it is disabled only while searching or before the first answer', () => {
+    expect(agentSearchDisabled(null, true, false)).toBe(false)
+    expect(agentSearchDisabled(null, false, false)).toBe(true)
+    expect(agentSearchDisabled(before, false, false)).toBe(false)
+    expect(agentSearchDisabled(null, true, true)).toBe(true)
   })
 })

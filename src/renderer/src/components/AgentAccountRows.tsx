@@ -3,7 +3,7 @@ import type { AgentUsageStore, AgentUsageView } from '../../../core/agentTermina
 import { DETECTED_NAME, type AgentDetection } from '../../../core/agents/detect'
 import { MAX_EXTERNAL_REVIEWERS, type ReviewerSettings } from '../../../core/settings/externalReviewers'
 import { useI18n } from '../i18n/I18nProvider'
-import { AGENT_PROGRAM, agentAccountRows, withAgentAdded, withAgentHidden, withAgentPath, writeAgentSettings, type AgentAccountRowView } from '../lib/agentAccounts'
+import { AGENT_PROGRAM, agentAccountRows, agentLoadOutcome, agentSearchDisabled, withAgentAdded, withAgentHidden, withAgentPath, writeAgentSettings, type AgentAccountRowView } from '../lib/agentAccounts'
 import { agentUsageView } from '../../../core/agentTerminals/usage'
 import { PICK_KIND_LABEL, loadAgentPickData } from '../lib/sessionPick'
 import { toast } from '../lib/toast'
@@ -38,7 +38,6 @@ export function AgentAccountRow({ row, usage, onSavePath, onHide, onShow }: RowP
     setError(null)
     setEditing(true)
   }
-  // The editor stays open with the typed text until the save has resolved
   // Not while a save is under way: a failure would then have nowhere to be shown
   const cancel = (): void => {
     if (saving) return
@@ -121,6 +120,12 @@ export function AgentAccountRows(): React.JSX.Element {
   const [searching, setSearching] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   const alive = useRef(true)
+  // The settings the rows show, for a load that failed to keep them
+  const settingsRef = useRef<ReviewerSettings | null>(null)
+  const putSettings = useCallback((s: ReviewerSettings | null): void => {
+    settingsRef.current = s
+    setSettings(s)
+  }, [])
 
   // The settings a save writes back are read after the search under way, as loadAgentPickData reads them: read beside it,
   // they could be the list from before the start-up search, and a save would drop the registration it made
@@ -133,11 +138,12 @@ export function AgentAccountRows(): React.JSX.Element {
       return
     }
     if (!alive.current) return
-    setLoadFailed(false)
     setDet(data.detection)
     setUsage(data.usage)
-    setSettings(data.settings)
-  }, [])
+    const out = agentLoadOutcome(data, settingsRef.current)
+    setLoadFailed(out.failed)
+    putSettings(out.settings)
+  }, [putSettings])
 
   useEffect(() => {
     alive.current = true
@@ -165,7 +171,7 @@ export function AgentAccountRows(): React.JSX.Element {
   /** A hide or show is optimistic and toasts a failure; a path save (`quiet`) waits for the write and leaves the failure to
    *  its row. Resolves true when it saved. */
   const save = async (next: ReviewerSettings, quiet = false): Promise<boolean> => {
-    const ok = await writeAgentSettings(next, settings, (v) => window.api.settings.setReviewerSettings(v), (s) => alive.current && setSettings(s), !quiet)
+    const ok = await writeAgentSettings(next, settings, (v) => window.api.settings.setReviewerSettings(v), (s) => alive.current && putSettings(s), !quiet)
     if (!alive.current) return ok
     // The saved command is checked again so each row's status describes it, not the one before the edit
     if (ok) void load()
@@ -201,7 +207,7 @@ export function AgentAccountRows(): React.JSX.Element {
       </ul>
       {loadFailed && <span className="settings-hint is-warning">{t('settings.agentAccounts.loadFailed')}</span>}
       <div className="agent-acct-foot">
-        <button disabled={settings === null || searching} onClick={refresh}>
+        <button disabled={agentSearchDisabled(settings, loadFailed, searching)} onClick={refresh}>
           {searching && <span className="loading-spinner small" aria-hidden="true" />}
           {t('settings.agentAccounts.refresh')}
         </button>

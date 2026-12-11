@@ -1177,6 +1177,7 @@ export const es: Catalog = {
   'worktree.inUse.run':
     'El proceso «{name}» está en ejecución y usa este worktree. Detenlo primero.',
   'worktree.inUse.unknown': 'Este worktree está en uso.',
+  'worktree.error.inUseUnknown': 'No se pudo confirmar que nada esté usando este worktree, así que no se eliminó nada. Vuelve a intentarlo en un momento.',
   // ROLL_MIXED_PROVIDER in sessions/manager.ts — a session-rolling constraint unrelated to worktrees
   'session.roll.mixedProvider': 'La rotación no puede mezclar cuentas de Claude y de Codex',
   'session.resume.hostChatNotAdopted': 'Esta conversación sigue ejecutándose en el Host de Astera y esta ventana aún no la ha recuperado. Vuelve a intentarlo en un momento.',
@@ -1395,6 +1396,7 @@ export const es: Catalog = {
   'settings.history.deleteConfirm': 'Mover a la papelera',
   'settings.history.deleteDone': 'Se movió a la papelera el historial de {count} conversación(es).',
   'settings.history.deleteBusy': 'Se omitieron {count}: {name} está en ejecución.',
+  'history.delete.inUseUnknown': 'No se pudo confirmar que nada esté usando esta carpeta de proyecto, así que no se eliminó nada. Vuelve a intentarlo en un momento.',
   'settings.history.deleteFailed': 'No se pudieron eliminar {count}.',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': 'Tema',

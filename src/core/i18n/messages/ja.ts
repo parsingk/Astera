@@ -1170,6 +1170,7 @@ export const ja: Catalog = {
   'worktree.inUse.run':
     '実行中のプロセス「{name}」がこの worktree を使用中です。先に実行を停止してください。',
   'worktree.inUse.unknown': 'この worktree は使用中です。',
+  'worktree.error.inUseUnknown': 'この worktree を使っているセッションがないことを確認できなかったため、削除しませんでした。少し待ってからもう一度お試しください。',
   // ROLL_MIXED_PROVIDER in sessions/manager.ts — a session-rolling constraint unrelated to worktrees
   'session.roll.mixedProvider': 'Claude と Codex のアカウントを混在させてローリングはできません',
   'session.resume.hostChatNotAdopted': 'この会話はまだ Astera Host で動いていて、このウィンドウはまだ引き継いでいません。しばらくしてからもう一度お試しください。',
@@ -1384,6 +1385,7 @@ export const ja: Catalog = {
   'settings.history.deleteConfirm': 'ゴミ箱に移す',
   'settings.history.deleteDone': '記録 {count} 件をゴミ箱に移しました。',
   'settings.history.deleteBusy': '{name} が実行中のため {count} 件をスキップしました。',
+  'history.delete.inUseUnknown': 'このプロジェクトフォルダーを使っているセッションがないことを確認できなかったため、削除しませんでした。少し待ってからもう一度お試しください。',
   'settings.history.deleteFailed': '{count} 件は削除できませんでした。',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': 'テーマ',

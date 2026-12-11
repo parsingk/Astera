@@ -104,3 +104,16 @@ export async function writeAgentSettings(
     return false
   }
 }
+
+/** What a finished load means for the rows. `loadAgentPickData` never rejects: a failed settings read comes back as
+ *  `settings: null`, which is the failure, and the settings from before stay so the rows do not turn to "not found". */
+export function agentLoadOutcome(
+  data: { settings: ReviewerSettings | null }, prev: ReviewerSettings | null
+): { failed: boolean; settings: ReviewerSettings | null } {
+  return data.settings === null ? { failed: true, settings: prev } : { failed: false, settings: data.settings }
+}
+
+/** "Search again" waits while it runs, and before the first answer; after a failed load it is the way to try again. */
+export function agentSearchDisabled(settings: ReviewerSettings | null, loadFailed: boolean, searching: boolean): boolean {
+  return searching || (settings === null && !loadFailed)
+}

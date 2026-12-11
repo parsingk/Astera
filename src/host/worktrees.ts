@@ -216,6 +216,7 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
     inTree: (p) => sessionsIn(p),
     // Every live pty of that session, wherever it runs: a roll can leave an old one alive a while.
     kill: (sessionId) => {
+      // Pty ids never start with `acp_`, so this prefix is only an agent chat session's id.
       if (sessionId.startsWith('acp_')) {
         try {
           d.acp?.()?.stop(sessionId).catch((err: unknown) => d.log(`could not stop agent session ${sessionId}: ${message(err)}`))

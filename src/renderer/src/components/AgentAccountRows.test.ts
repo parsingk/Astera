@@ -67,6 +67,9 @@ describe('AgentAccountRow', () => {
   })
   it('a failed load and a failed search say so', () => {
     expect(src).toContain('settings.agentAccounts.loadFailed')
+    expect(src).toContain('agentLoadOutcome(data, settingsRef.current)')
+    expect(src).toContain('{loadFailed && <span className="settings-hint is-warning">')
+    expect(src).toContain('agentSearchDisabled(settings, loadFailed, searching)')
     expect(src).toContain("toast.error(t('settings.agentAccounts.refreshFailed'))")
     expect(src).toContain('settings.agentAccounts.otherProgram')
   })
@@ -94,7 +97,7 @@ describe('AgentAccountRow', () => {
     expect(button).toBeGreaterThan(html.indexOf('</ul><div class="agent-acct-foot">'))
   })
   it('search again waits with the small spinner while the search runs', () => {
-    expect(src).toContain('disabled={settings === null || searching}')
+    expect(src).toContain('disabled={agentSearchDisabled(settings, loadFailed, searching)}')
     expect(src).toContain('{searching && <span className="loading-spinner small" aria-hidden="true" />}')
     const from = src.indexOf('const refresh = (): void => {')
     const body = src.slice(from, src.indexOf('\n  }\n', from))
@@ -106,9 +109,9 @@ describe('AgentAccountRow', () => {
   // here writes the whole list back, dropping the registration that search made
   it('the settings a save writes back are read only after the search under way ended', () => {
     const from = src.indexOf('const load = useCallback(')
-    const body = src.slice(from, src.indexOf('}, [])', from))
+    const body = src.slice(from, src.indexOf('}, [putSettings])', from))
     expect(body).toContain('await loadAgentPickData(window.api)')
     expect(body).not.toContain('getReviewerSettings')
-    expect(body).toContain('setSettings(data.settings)')
+    expect(body).toContain('putSettings(out.settings)')
   })
 })

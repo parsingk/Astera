@@ -1165,6 +1165,7 @@ export const en: Record<keyof typeof ko, string> = {
   'worktree.inUse.session': 'Session “{title}” is running and using this worktree. Close the session first.',
   'worktree.inUse.run': 'Process “{name}” is running and using this worktree. Stop it first.',
   'worktree.inUse.unknown': 'This worktree is in use.',
+  'worktree.error.inUseUnknown': 'Couldn\'t confirm nothing is using this worktree, so nothing was removed. Try again in a moment.',
   'session.roll.mixedProvider': 'Rolling cannot mix Claude and Codex accounts.',
   'session.resume.hostChatNotAdopted': 'This conversation is still running in the Astera Host and this window has not taken it back yet. Try again in a moment.',
   // ---- github ----
@@ -1456,6 +1457,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.history.deleteConfirm': 'Move to bin',
   'settings.history.deleteDone': 'Moved the history of {count} conversation(s) to the bin.',
   'settings.history.deleteBusy': 'Skipped {count}: {name} is running.',
+  'history.delete.inUseUnknown': 'Couldn\'t confirm nothing is using this project folder, so nothing was removed. Try again in a moment.',
   'settings.history.deleteFailed': 'Could not delete {count}.',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': 'Theme',

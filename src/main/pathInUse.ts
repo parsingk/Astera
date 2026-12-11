@@ -7,7 +7,8 @@ import { isPathWithin } from '../core/files/tree'
 export interface PathUsers {
   sessions: ReadonlyArray<{ status: string; cwd: string; title: string }>
   runs: ReadonlyArray<{ projectPath: string; configName: string }>
-  agentTerminals: ReadonlyArray<{ cwd: string; title: string | null; agentId: string }>
+  // `name` is the registration's name (main/agentTerminals.ts agentTerminalNameOf), resolved by the caller to keep this pure
+  agentTerminals: ReadonlyArray<{ cwd: string; title: string | null; name?: string | null; agentId: string }>
   acpSessions: ReadonlyArray<{ cwd: string; title: string; alive: boolean }> | 'unknown'
 }
 
@@ -18,10 +19,16 @@ export function pathInUseVerdict(p: string, u: PathUsers): string | null {
   const r = u.runs.find((x) => isPathWithin(p, x.projectPath))
   if (r) return `RUN:${r.configName}`
   const t = u.agentTerminals.find((x) => isPathWithin(p, x.cwd))
-  if (t) return `SESSION:${t.title ?? t.agentId}`
+  if (t) return `SESSION:${t.title ?? t.name ?? t.agentId}`
   if (u.acpSessions === 'unknown') return 'UNKNOWN'
   const a = u.acpSessions.find((x) => x.alive && isPathWithin(p, x.cwd))
   if (a) return `SESSION:${a.title}`
+  return null
+}
+
+/** The first of these that is a non-empty string. */
+function firstText(...v: unknown[]): string | null {
+  for (const x of v) if (typeof x === 'string' && x !== '') return x
   return null
 }
 
@@ -37,7 +44,7 @@ export async function acpSessionsForInUse(
     const rows: Array<{ cwd: string; title: string; alive: boolean }> = []
     for (const x of r.body as Array<Record<string, unknown>>) {
       if (!x || typeof x.cwd !== 'string') continue
-      rows.push({ cwd: x.cwd, title: typeof x.title === 'string' && x.title !== '' ? x.title : typeof x.id === 'string' && x.id !== '' ? x.id : 'agent', alive: x.alive === true })
+      rows.push({ cwd: x.cwd, title: firstText(x.title, (x.agent as { name?: unknown } | null | undefined)?.name, x.id) ?? 'agent', alive: x.alive === true })
     }
     return rows
   } catch {

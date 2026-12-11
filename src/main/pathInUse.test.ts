@@ -17,6 +17,11 @@ describe('pathInUseVerdict', () => {
     expect(pathInUseVerdict(P, { ...none, agentTerminals: [{ cwd: IN, title: 'gem', agentId: 'ext_1' }] })).toBe('SESSION:gem')
     expect(pathInUseVerdict(P, { ...none, agentTerminals: [{ cwd: IN, title: null, agentId: 'ext_1' }] })).toBe('SESSION:ext_1')
   })
+  it('an untitled agent terminal is named by its registration, the id last', () => {
+    expect(pathInUseVerdict(P, { ...none, agentTerminals: [{ cwd: IN, title: 'mine', name: 'Antigravity', agentId: 'ext_1' }] })).toBe('SESSION:mine')
+    expect(pathInUseVerdict(P, { ...none, agentTerminals: [{ cwd: IN, title: null, name: 'Antigravity', agentId: 'ext_1' }] })).toBe('SESSION:Antigravity')
+    expect(pathInUseVerdict(P, { ...none, agentTerminals: [{ cwd: IN, title: null, name: null, agentId: 'ext_1' }] })).toBe('SESSION:ext_1')
+  })
   it('a live ACP session in the folder', () => {
     expect(pathInUseVerdict(P, { ...none, acpSessions: [{ cwd: IN, title: 'chat', alive: true }] })).toBe('SESSION:chat')
     expect(pathInUseVerdict(P, { ...none, acpSessions: [{ cwd: IN, title: 'chat', alive: false }] })).toBeNull()
@@ -46,6 +51,14 @@ describe('acpSessionsForInUse', () => {
 })
 
 describe('a row without a title', () => {
+  it('is tagged with its agent name, then its id, then agent', async () => {
+    const n = await acpSessionsForInUse(async () => ({ status: 200, body: [
+      { id: 'acp_9', title: 'mine', agent: { name: 'OpenCode' }, cwd: 'D:/p', alive: true },
+      { id: 'acp_8', title: '', agent: { name: 'OpenCode' }, cwd: 'D:/p', alive: true },
+      { id: 'acp_7', title: '', agent: {}, cwd: 'D:/p', alive: true }
+    ] }))
+    expect(n).toEqual([{ cwd: 'D:/p', title: 'mine', alive: true }, { cwd: 'D:/p', title: 'OpenCode', alive: true }, { cwd: 'D:/p', title: 'acp_7', alive: true }])
+  })
   it('is tagged with its id, or agent', async () => {
     const r = await acpSessionsForInUse(async () => ({ status: 200, body: [{ id: 'acp_9', cwd: 'D:/p', alive: true }, { cwd: 'D:/q', alive: true }] }))
     expect(r).toEqual([{ cwd: 'D:/p', title: 'acp_9', alive: true }, { cwd: 'D:/q', title: 'agent', alive: true }])
