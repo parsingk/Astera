@@ -95,8 +95,8 @@ describe('eligibleAgents', () => {
     const ok = r.filter((e) => e.eligible)
     expect(new Set(ok.map((e) => e.agentId))).toEqual(new Set(['claude', 'codex', 'google-antigravity']))
     expect(ok.map((e) => e.ref).sort()).toEqual(['acc_c1', 'acc_c2', 'acc_x1', 'ext_0a1b2c3d'])
-    // Antigravity's own terminal session coordinated a real Run (R3 run B, 2026-12-11); the custom registration stays out
-    expect(ok.find((e) => e.agentId === 'google-antigravity')).toMatchObject({ status: 'supported' })
+    // Antigravity's own terminal session coordinates on contract records only (its app-started run waits for its quota reset); the custom registration stays out
+    expect(ok.find((e) => e.agentId === 'google-antigravity')).toMatchObject({ status: 'unverified', statusReason: 'terminal sessions only; contract tests only' })
     expect(r.find((e) => e.ref === 'ext_0000beef' && e.role === 'coordinator')).toMatchObject({ eligible: false })
     const no = r.filter((e) => !e.eligible)
     expect(no.length).toBeGreaterThan(0)

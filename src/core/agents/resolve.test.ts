@@ -70,6 +70,14 @@ describe('resolveAgent', () => {
     const r = resolveAgent(oc, ext('opencode'), ctx({ handshake: parseInitialize({}) }))
     expect(JSON.stringify(oc)).toBe(before)
     for (const [role, x] of Object.entries(r.roles)) expect(x.status, role).toBe(oc.capabilities.roles[role as keyof typeof oc.capabilities.roles].status)
+    // A custom registration has no supported role (its coordinator is unsupported, the rest unverified), so a handshake that upgraded anything would show here
+    const mine = customEntry('ext_0123abcd', 'Mine')
+    const h = parseInitialize({ protocolVersion: 1, agentCapabilities: { loadSession: true } })
+    const rc = resolveAgent(mine, { kind: 'external', id: 'ext_0123abcd', name: 'Mine', command: 'my-agent', args: [] }, ctx({ handshake: h }))
+    for (const [role, x] of Object.entries(rc.roles)) {
+      expect(x.status, role).not.toBe('supported')
+      expect(x.status, role).toBe(mine.capabilities.roles[role as keyof typeof mine.capabilities.roles].status)
+    }
   })
   it('resolves a custom registration like any ACP agent', () => {
     const id = catalogIdOf({ id: 'ext_0123abcd', command: 'my-agent', args: [] })

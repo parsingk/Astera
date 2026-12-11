@@ -1,5 +1,5 @@
 // The evidence records the catalog's statuses come from (provider-capability-baseline.json, measured 2026-12-09). Only
-// real-account records make a status supported; of the ACP agents only Antigravity has any (its worker role from PoC-A, and seven conversation-session capabilities from the S5 real run, and its terminal session from the S5b real run), plus OpenCode's cancel and its terminal session (S5b real run), so every other ACP status stays unverified. The S5c real run added records for both agents' terminal sessions and Antigravity's conversation, each opened from New Session's account list. Release step 3 (2026-12-11) ran real role runs B, A', C, D and F' on a scratch Host (coordinator, worker and reviewer, and an OpenCode chat); Antigravity's run E and Antigravity as worker and reviewer again wait for its weekly quota reset.
+// real-account records make a status supported. Of the ACP agents, Antigravity has real-account records for its worker role (PoC-A), seven conversation-session capabilities (S5 real run) and its terminal session (S5b real run). OpenCode has them for cancel, its terminal session (S5b), and, from release step 3's real role runs, its worker, reviewer, coordinator and interactive roles, structured chat, streaming and tool calls. Every other ACP status stays unverified, as does Antigravity's coordinator role: its record waits for its app-started run. The S5c real run added records for both agents' terminal sessions and Antigravity's conversation, each opened from New Session's account list. Release step 3 (2026-12-11) ran real role runs B, A', C, D and F' on a scratch Host (coordinator, worker and reviewer, and an OpenCode chat); Antigravity's run E and Antigravity as worker and reviewer again wait for its weekly quota reset.
 import type { AgentCapabilities, Capability, Evidence, Role } from './types'
 
 export interface EvidenceRecord {
@@ -106,7 +106,7 @@ const RECORDS: readonly EvidenceRecord[] = [
   ...NATIVE.flatMap(agentId => NATIVE_FEATURES.map(([capability, ref]) => ({ agentId, capability, evidence: real(ref) }))),
   { agentId: 'claude', capability: 'usage', evidence: real('src/core/usage (usage meter, shipped)') },
   ...ACP_IDS.flatMap(agentId => ACP_CONTRACT.map(r => ({ agentId, ...r }))),
-  // A real OpenCode cancelled mid turn; it never ran a Task with a real model, so nothing real on worker or reviewer.
+  // A real OpenCode cancelled mid turn (2026-12-07). Its worker, reviewer, coordinator and interactive records come later, from release step 3's runs with a local model (below).
   { agentId: 'opencode', capability: 'cancel', evidence: { kind: 'real-account', ref: 'OpenCode 1.19.6 real cancel mid turn', date: '2026-12-07', version: '1.19.6', platform: 'win32' } },
   // Antigravity worked two delegated attempts with its own sign-in (PoC-A). It was not run as a reviewer, and its cancel was not exercised.
   // The S5 real run (2026-12-10) held a conversation with it in an Astera agent session: edit and execute turns, a permission
@@ -141,7 +141,9 @@ const RECORDS: readonly EvidenceRecord[] = [
     ['resume', 'agy process killed; the same provider session reopened (reason resumed) and recalled the earlier turn'],
   ] as [Cap, string][]).map(([capability, note]): EvidenceRecord => ({ agentId: 'google-antigravity', capability, evidence: s5Run(note) })),
   // Release step 3 real role runs (2026-12-11, scratch Host, permission mode yolo, no hand nudges).
-  { agentId: 'google-antigravity', capability: 'role:coordinator', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, run_b1bad5c82ad2c7ef, agt_ec4c19469cdc', date: '2026-12-11', version: '1.5.29', platform: 'win32', note: 'coordinated from its own terminal session (sessions create --agent, prompt typed): made the Run, delegated to Codex, read the result, sent tasks revise, then asked OpenCode for the review; yolo; its terminal stays in its own auto mode and asked before astera commands, answered run once by the harness (not a nudge)' } },
+  // Antigravity's per-agent role:coordinator record is held. Run B passed from agy's own session on 2026-12-11 (run_b1bad5c82ad2c7ef,
+  // agt_ec4c19469cdc), but the app-started path is checked separately (spec 4.3) and run E stopped on agy's weekly quota; the record goes in
+  // when run E passes, after the quota resets (2026-12-17). Run B's collaboration record below stays: it records what B showed.
   { agentId: 'opencode', capability: 'role:reviewer', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, run_b1bad5c82ad2c7ef, agt_ec4c19469cdc', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'reviewed Codex\'s revision 2 over ACP (dsp_32ca0ea560ee2ab1), asked by an Antigravity coordinator, and approved; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
   { agentId: 'opencode', capability: 'role:worker', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, run_68b23904bcbbad88, 01ffb339-0b84-496a-b6f9-087e4009fd23', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'worked two revisions over ACP for a Claude coordinator (dsp_31ca6034c00821d1, dsp_2c64f473fc5ffa6e); Codex reviewed revision 2 and approved; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
   { agentId: 'opencode', capability: 'role:coordinator', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, run_c7709459e8372639, agt_078037eaa1c0', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'started by Astera as the Run\'s coordinator (run-create --coordinator-agent, run-start); the brief path was typed by the app and the app nudged it once after the verdict; it made the Task, started the Claude worker account, sent tasks revise; the review path was asked for from outside the Run (task-create gave no default review), Codex reviewed and approved; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
@@ -201,7 +203,7 @@ const COLLABORATIONS: readonly CollaborationRecord[] = [
     date: '2026-12-11',
     platform: 'win32',
     version: { 'google-antigravity': '1.5.29', codex: '0.172.0', opencode: '2.5.1' },
-    note: 'scratch Host, yolo, no hand nudges; Antigravity coordinated from its own terminal session, delegated to Codex, which worked revisions 1 (67d08c5) and 2 (3cfda2a) after tasks revise; OpenCode reviewed revision 2 over ACP (dsp_32ca0ea560ee2ab1), cross-agent, approved; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21'
+    note: 'scratch Host, yolo, no hand nudges (agy\'s terminal stays in its own auto mode and asked before astera commands; the harness answered run once, which is not a nudge); Antigravity coordinated from its own terminal session, delegated to Codex, which worked revisions 1 (67d08c5) and 2 (3cfda2a) after tasks revise; OpenCode reviewed revision 2 over ACP (dsp_32ca0ea560ee2ab1), cross-agent, approved; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21'
   },
   {
     kind: 'real-account',

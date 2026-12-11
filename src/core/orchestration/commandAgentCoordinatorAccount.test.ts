@@ -315,7 +315,7 @@ describe('an agent coordinator is held to its worker account whatever it names',
     const base = { objective: 'o', cwd: 'D:/p', coordinatorAgent: EXT.id }
     expect(said(await as(agent, 'run-create', { ...base, workerAccount: 'acc_x' }))).toEqual([409, WORKER_ONLY])
     expect(deps.getState().jobs).toHaveLength(1)
-    // Registered agents' ids in the test host: the agent is not eligible here, so the worker account check must come first
+    // The worker account check comes first; then this Host cannot start a coordinator, which is the refusal pinned below
     const r = await as(agent, 'run-create', { ...base, workerAccount: 'acc_c' })
     expect(said(r)).toEqual([409, "an Antigravity or OpenCode coordinator is started by the Astera Host"])
   })
@@ -357,7 +357,10 @@ describe('roll accounts, refused worker-starts and Claude coordinators', () => {
   it('sessions-create: --roll-accounts of the worker account alone is not refused by the rule', async () => {
     const { as } = setup()
     noRule(await as(agent, 'sessions-create', { ...args, account: 'acc_c', rollAccounts: 'acc_c' }))
-    noRule(await as(agent, 'sessions-create', { ...args, account: 'acc_c', rollAccounts: 'acc_c,acc_c' }))
+    // a duplicate is refused as a list error before the worker-account rule is reached
+    const dup = await as(agent, 'sessions-create', { ...args, account: 'acc_c', rollAccounts: 'acc_c,acc_c' })
+    expect(dup.status).toBe(400)
+    expect(JSON.stringify(dup.body)).toContain('--roll-accounts lists acc_c twice')
   })
 
   it('sessions-create: a person and a Claude coordinator keep --roll-accounts', async () => {

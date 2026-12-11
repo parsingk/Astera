@@ -19,7 +19,7 @@ function cap<T = boolean>(agentId: string, key: Key, implemented: boolean, value
 
 const NO_COORDINATOR = 'external agents are kept out of coordinator Jobs; no Astera tools handed to an ACP agent (mcpServers: [])'
 
-/** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. */
+/** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. OpenCode has since earned real-account records, so only Antigravity's coordinator still carries it. */
 const TERMINAL_COORDINATOR = 'terminal sessions only; contract tests only'
 
 const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'opencode']

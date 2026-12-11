@@ -29,12 +29,12 @@ describe('built-in agent catalog', () => {
       }
       // Antigravity's worker role (PoC-A 2026-12-10) and OpenCode's (R3 run A', 2026-12-11) have real-account records; every other ACP worker is unverified
       expect(roles.worker.status).toBe(['google-antigravity', 'opencode'].includes(e.id) ? 'supported' : 'unverified')
-      // A terminal agent coordinates from its own shell; Antigravity and OpenCode have real coordinator runs (R3, 2026-12-11); a chat agent is handed no Astera tools
-      expect(roles.coordinator.status).toBe(['google-antigravity', 'opencode'].includes(e.id) ? 'supported' : 'unsupported')
+      // A terminal agent coordinates from its own shell: OpenCode has real coordinator runs (R3, 2026-12-11), Antigravity's record waits for its app-started run; a chat agent is handed no Astera tools
+      expect(roles.coordinator.status).toBe(e.id === 'opencode' ? 'supported' : e.id === 'google-antigravity' ? 'unverified' : 'unsupported')
     }
   })
 
-  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A) and in a conversation session (S5 real run) and a terminal session (S5b real run), and OpenCode cancel and a terminal session (S5b real run)', () => {
+  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A), in a conversation session (S5 real run) and a terminal session (S5b real run); OpenCode cancel, a terminal session (S5b real run) and the roles and chat capabilities from release step 3 runs (R3, 2026-12-11)', () => {
     const supported: string[] = []
     for (const e of BUILTIN_CATALOG.filter(x => x.kind !== 'native')) {
       const { roles, ...rest } = e.capabilities
@@ -42,7 +42,7 @@ describe('built-in agent catalog', () => {
         if (c.status === 'supported') supported.push(`${e.id} ${k}`)
     }
     expect(supported.sort()).toEqual([
-      'google-antigravity configOptions', 'google-antigravity coordinator', 'google-antigravity interactive', 'google-antigravity permission', 'google-antigravity resume',
+      'google-antigravity configOptions', 'google-antigravity interactive', 'google-antigravity permission', 'google-antigravity resume',
       'google-antigravity streaming', 'google-antigravity structuredChat', 'google-antigravity terminalSession', 'google-antigravity toolCalls',
       'google-antigravity worker',
       'opencode cancel', 'opencode coordinator', 'opencode interactive', 'opencode reviewer', 'opencode streaming', 'opencode structuredChat',
@@ -89,8 +89,9 @@ describe('built-in agent catalog', () => {
 
 describe('catalog reasons and keys', () => {
   it('an implemented capability carries an explicit reason unless a real-account record makes it supported', () => {
-    // coordinator of the two terminal agents has real-account records from R3 (2026-12-11): supported, no reason
-    for (const id of ['google-antigravity', 'opencode']) expect(catalogEntry(id)!.capabilities.roles.coordinator).not.toHaveProperty('reason')
+    // Antigravity's coordinator has a contract record only (its app-started run waits for the quota reset); OpenCode's has real-account records from R3 (2026-12-11): supported, no reason
+    expect(catalogEntry('google-antigravity')!.capabilities.roles.coordinator.reason).toBe('terminal sessions only; contract tests only')
+    expect(catalogEntry('opencode')!.capabilities.roles.coordinator).not.toHaveProperty('reason')
     // Claude's coordinator is real-account: supported, no reason
     expect(catalogEntry('claude')!.capabilities.roles.coordinator).not.toHaveProperty('reason')
     // the defaults still apply where no reason is given
@@ -99,7 +100,7 @@ describe('catalog reasons and keys', () => {
   })
 
   const ACP = ['google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli']
-  it('ACP worker and reviewer are unverified because only contract tests ran', () => {
+  it('ACP worker and reviewer are unverified because only contract tests ran, except where R3 (2026-12-11) has a real-account record: OpenCode, and Antigravity as worker', () => {
     for (const id of ACP) {
       const c = catalogEntry(id)!.capabilities
       if (id === 'google-antigravity') expect(c.roles.worker.status).toBe('supported')
@@ -107,19 +108,20 @@ describe('catalog reasons and keys', () => {
       else expect(c.roles.worker).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       if (id === 'opencode') expect(c.roles.reviewer.status).toBe('supported')
       else expect(c.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
-      if (['google-antigravity', 'opencode'].includes(id)) expect(c.roles.coordinator.status).toBe('supported')
+      if (id === 'opencode') expect(c.roles.coordinator.status).toBe('supported')
+      else if (id === 'google-antigravity') expect(c.roles.coordinator).toMatchObject({ status: 'unverified', reason: 'terminal sessions only; contract tests only' })
       else expect(c.roles.coordinator.reason).toContain('mcpServers: []')
       expect(c.filesystemIsolation).toMatchObject({ status: 'unverified', value: 'none', reason: 'not run' })
     }
   })
   const S5_REF = 'S5 real run 2026-12-10, acp_d3fdebad10f8'
   const NOT_ANTIGRAVITY = ACP.filter(id => id !== 'google-antigravity')
-  it("an ACP agent's interactive role is unverified with contract tests only, except Antigravity's", () => {
+  it("an ACP agent's interactive role is unverified with contract tests only, except Antigravity's and OpenCode's", () => {
     // OpenCode's conversation was seen in R3 run D (2026-12-11), so it is supported too
     expect(catalogEntry('opencode')!.capabilities.roles.interactive.status).toBe('supported')
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.roles.interactive).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
   })
-  it('structuredChat, configOptions and resume are unverified with contract tests only for ACP agents but Antigravity', () => {
+  it('structuredChat, configOptions and resume are unverified with contract tests only for ACP agents but Antigravity and OpenCode (structuredChat), and every custom agent', () => {
     for (const c of [...NOT_ANTIGRAVITY.filter(id => id !== 'opencode').map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
       expect(c.roles.interactive.status).toBe('unverified')
       expect(c.structuredChat).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
