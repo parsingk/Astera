@@ -194,10 +194,16 @@ repaired, and while a repair runs its `subject`: `ci` with the failing `check`, 
 
 `jobs.create` takes an `objective`, and where the work happens: a `projectId` (a project registered in the app) or an
 absolute `cwd`. A relative `cwd` is refused, because the Host would resolve it against its own folder. The rest is
-optional: `coordinator` (`{ provider: 'claude' }`, `{ provider: 'codex' }` or `{ accountId }`), `concurrency`, and
+optional: `coordinator` (`{ provider: 'claude' }`, `{ provider: 'codex' }`, `{ accountId }` or
+`{ agentId, workerAccountId? }`), `concurrency`, and
 `convergence` (`true` for the Host's repair defaults, or a policy), and `agentProfileId` (an agent profile's id or name:
-its Tasks run as that profile unless a Task names its own; it does not pick the coordinator). A Job with no coordinator
-runs only the Tasks you add to it:
+its Tasks run as that profile unless a Task names its own; it does not pick the coordinator). `{ agentId }` is a
+registered Antigravity or OpenCode agent (its `ext_` id from `agents.list`) that coordinates instead of an account, and
+`workerAccountId` the Claude or Codex account its workers run on; without one the agent hands work only to registered
+agents. It takes no `agentProfileId` beside it. Such a Job carries `coordinatorAgentId` and `workerAccountId`, as one
+with an account carries `coordinatorAccountId`. An Astera without the `agent-coordinator` feature refuses `agentId` with
+`VERSION_MISMATCH` before anything is sent, since it would ignore it and make a Job with no coordinator. A Job with no
+coordinator runs only the Tasks you add to it:
 
 ```ts
 import { randomUUID } from 'node:crypto'
@@ -300,7 +306,7 @@ order), `validate` (run configuration ids that check the work, or `plugin:<id>` 
 the order the checks run), `review` and `agentProfileId` (an agent profile's id or name, which decides its shared MCP
 servers and permission prompts; without it the Task runs as its Job's profile, if the Job has one). Without
 `accountIds` it runs on its profile's accounts, copied when it is made; with no profile, on the Job's coordinator
-account, and it is refused when the Job has none. A `plugin:<id>` whose plugin is not installed, does not offer completion checks, or is disabled is
+account, or else the worker account of the agent that coordinates it, and it is refused when the Job has neither. A `plugin:<id>` whose plugin is not installed, does not offer completion checks, or is disabled is
 refused with `PLUGIN_CAPABILITY_MISSING` ([plugins.md](plugins.md#completion-check-plugins)). `externalAgentId` names an
 external agent a person registered in Settings, Agents (an ACP agent such as OpenCode, `ext_` and 8 hex) to work the Task
 in the Run folder instead of accounts; give it or `accountIds` and `agentProfileId`, not both. Such a Task carries

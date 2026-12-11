@@ -80,6 +80,16 @@ const SESSION = {
         about: 'the account the coordinator session runs on (one, not a list)'
       },
       {
+        name: 'coordinator-agent',
+        value: '<agentId>',
+        about: 'a registered Antigravity or OpenCode agent that coordinates instead of an account (its ext_ id, one, not a list)'
+      },
+      {
+        name: 'worker-account',
+        value: '<accountId>',
+        about: "the Claude or Codex account the agent coordinator's workers run on (one, not a list); needs --coordinator-agent"
+      },
+      {
         name: 'convergence',
         about: 'repair failing Tasks for you instead of the coordinator retrying them'
       },
