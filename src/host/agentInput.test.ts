@@ -67,6 +67,15 @@ describe('createAgentInput', () => {
     expect(r.writes.map((w) => w.data)).toEqual(['go'])
   })
 
+  it.each([
+    ['working' as const, { alive: true, state: 'working' as const, prompt: null }],
+    ['unknown' as const, { alive: true, state: 'unknown' as const, prompt: null }]
+  ])('no Enter when the agent reads %s after the paste', async (reason, turn) => {
+    const r = rig([FREE, turn])
+    expect(await r.input.deliver(AGT, 'go', 'schedule')).toEqual({ ok: false, code: 'BUSY', reason })
+    expect(r.writes.map((w) => w.data)).toEqual(['go'])
+  })
+
   it('no Enter when the session ended after the paste', async () => {
     const r = rig([FREE, { alive: false, state: 'unknown', prompt: null }])
     expect(await r.input.deliver(AGT, 'go', 'schedule')).toEqual({ ok: false, code: 'ENDED' })

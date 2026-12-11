@@ -2104,6 +2104,10 @@ export function createHostOrch(a: {
             return { status: 400, body: { error: 'roll-journal takes an ack that is a whole number, 0 or more' } }
           return { status: 200, body: await a.rollJournal.take(ack as number | undefined) }
         }
+        // **`agent-send` types into an agent session, so it is the app's alone.** The CLI passes any command name through, and an
+        // agent's shell would otherwise reach another session's input (or call its own text a person's with `by: 'slack'`).
+        // The Host's own Slack calls `agentInput.deliver` in this process, not this command. The command layer answers the rest.
+        if (cmd === 'agent-send' && from?.role !== 'app') return { status: 403, body: { error: 'agent-send is the app’s to send' } }
         // **Beside roll-journal, for its reason (Slack in the Host, P17).** The app, after its settings screen
         // wrote slack.json, has the Host read it again. Never a command layer command, never a receipt.
         if (cmd === 'slack-reload') {

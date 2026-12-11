@@ -3786,6 +3786,19 @@ describe('Host-local spawn (S2)', () => {
     expect((await orchOver().call({ cmd: 'slack-reload', args: {}, sessionId: '', from: app })).status).toBe(501)
     expect(slack.reload).toHaveBeenCalledTimes(1)
   })
+  it('answers agent-send for the app only: an agent or CLI caller is refused before anything is typed (release step 5)', async () => {
+    const agentInput = { deliver: vi.fn(async () => ({ ok: true as const })) }
+    const orch = orchOver({ agentInput })
+    const app = { role: 'app' as const, toOthers: () => {} }
+    const cli = { role: 'cli' as const, toOthers: () => {} }
+    const args = { id: 'agt_0123456789ab', text: 'go', by: 'slack' }
+    expect((await orch.call({ cmd: 'agent-send', args, sessionId: 'sess_agent', from: cli })).status).toBe(403)
+    expect((await orch.call({ cmd: 'agent-send', args, sessionId: '', from: cli })).status).toBe(403)
+    expect((await orch.call({ cmd: 'agent-send', args, sessionId: '' })).status).toBe(403)
+    expect(agentInput.deliver).not.toHaveBeenCalled()
+    expect(await orch.call({ cmd: 'agent-send', args, sessionId: '', from: app })).toMatchObject({ status: 200, body: { ok: true } })
+    expect(agentInput.deliver).toHaveBeenCalledTimes(1)
+  })
   // Plugin Phase 5 C8: where the app drives a Task's checks, it asks the Host's plugins through this; nobody else may
   it('answers checks-plugin-run for the app only, with the plugin’s answer, and 501 without completion checks', async () => {
     const answer = { name: 'D', status: 'failed' as const, summary: '1 leftover' }
