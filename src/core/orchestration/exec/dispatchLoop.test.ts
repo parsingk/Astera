@@ -1692,7 +1692,7 @@ describe('a coordinator out of this process’s reach is left alone', () => {
     const s = h.state()
     h.setState({ ...s, runs: s.runs.map((r) => (r.id === runId ? { ...r, coordinatorSessionId: sessionId, ...over } : r)) })
   }
-  const said = (h: ReturnType<typeof rig>, sessionId: string): string[] => h.logs.filter((l) => l.includes(sessionId) && l.includes('left to the Astera Host'))
+  const said = (h: ReturnType<typeof rig>, sessionId: string): string[] => h.logs.filter((l) => l.includes(sessionId) && l.includes('this app does not nudge or stop'))
 
   it('is never nudged, and that is said once', async () => {
     const h = rig({ coordinatorMail: true })

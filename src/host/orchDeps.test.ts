@@ -1245,6 +1245,10 @@ describe('an agent coordinator', () => {
       }
       expect(t.create).toHaveBeenCalledTimes(2)
       expect(act).not.toHaveBeenCalled()
+      // Final review M2: the deps say whether this Host can start one, so run-create refuses it up front
+      expect(deps.canStartAgentCoordinator).toBe(true)
+      for (const over of [{ agentTerminals: undefined }, { specsDir: undefined }])
+        expect(hostOrchDeps(base({ act, local, specsDir, agentTerminals: t, ...over })).canStartAgentCoordinator).toBe(false)
     } finally {
       await fsp.rm(specsDir, { recursive: true, force: true })
     }

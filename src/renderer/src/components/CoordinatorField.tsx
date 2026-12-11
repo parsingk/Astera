@@ -3,7 +3,7 @@ import type { Account } from '../../../core/types'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
 import type { AgentUsageStore } from '../../../core/agentTerminals/usage'
 import { useI18n } from '../i18n/I18nProvider'
-import { unverifiedCoordinators } from '../lib/coordinatorPick'
+import { staleAgentPick, unverifiedCoordinators } from '../lib/coordinatorPick'
 import type { OrchDoor } from '../lib/orchDoor'
 import { PICK_KIND_LABEL, loadAgentPickData, pickItemOf, sessionPickGroups, type PickGroup, type SessionPick } from '../lib/sessionPick'
 import { AccountSelect } from './AccountSelect'
@@ -61,6 +61,10 @@ export function CoordinatorField({
   }, [agentsOffered, accounts, data, unverified])
 
   const agent = value?.kind === 'agent' ? value : null
+  // An agent pick is dropped once agents are no longer offered, so nothing sends `coordinatorAgent` to a Host that does not take it
+  useEffect(() => {
+    if (staleAgentPick(value, agentsOffered)) onChange(null)
+  }, [value, agentsOffered, onChange])
   const item = agent !== null ? pickItemOf(groups, agent) : undefined
   // The first account is the worker account until the person picks another
   useEffect(() => {
@@ -74,7 +78,7 @@ export function CoordinatorField({
       <div className="field">
         <label>{t('jobs.new.coordinator')}</label>
         {agentsOffered ? (
-          <SessionAccountSelect groups={groups} value={value} onChange={onChange} placeholder={t('jobs.new.coordinatorPickAny')} />
+          <SessionAccountSelect groups={groups} value={value} onChange={onChange} ariaLabel={t('jobs.new.coordinator')} placeholder={t('jobs.new.coordinatorPickAny')} />
         ) : (
           <AccountSelect
             accounts={accounts}
@@ -90,7 +94,7 @@ export function CoordinatorField({
         <div className="field">
           <label>{t('jobs.new.workerAccount')}</label>
           <AccountSelect accounts={accounts} value={workerAccountId ?? accounts[0].id} onChange={onWorkerAccount} />
-          <p className="modal-hint">{t('jobs.new.workerAccountHint', { agent: agentName })}</p>
+          {agentName !== '' && <p className="modal-hint">{t('jobs.new.workerAccountHint', { agent: agentName })}</p>}
         </div>
       )}
     </>

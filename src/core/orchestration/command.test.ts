@@ -12028,7 +12028,7 @@ describe('run-create --coordinator-agent and --worker-account', () => {
   const ACP: ExternalReviewer = { id: 'ext_acp', name: 'My agent', command: '/opt/x', args: ['--acp'] }
   const person: Caller = { sessionId: '', role: 'cli' }
   const base = { objective: 'o', cwd: 'D:/p' }
-  const setup = (o: { agents?: false; terminals?: false; sandboxed?: string } = {}) => {
+  const setup = (o: { agents?: false; terminals?: false; cannotStart?: true; sandboxed?: string } = {}) => {
     const create = vi.fn(async () => {
       throw new Error('nothing may be started')
     })
@@ -12051,6 +12051,7 @@ describe('run-create --coordinator-agent and --worker-account', () => {
             })
           }),
       ...(o.terminals === false ? {} : { agentTerminals: { create, list: () => [] } }),
+      ...(o.cannotStart === true ? { canStartAgentCoordinator: false } : {}),
       ...(o.sandboxed !== undefined ? { sessionSandboxed: (id: string) => id === o.sandboxed } : {})
     })
     const as = (caller: Caller, args: Record<string, unknown>, cmd = 'run-create') => handleCommand(deps, caller, cmd, args)
@@ -12128,6 +12129,12 @@ describe('run-create --coordinator-agent and --worker-account', () => {
 
   it('refuses --coordinator-agent where no Host starts agent terminals (4)', async () => {
     const { deps, as } = setup({ terminals: false })
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'an Antigravity or OpenCode coordinator is started by the Astera Host'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses --coordinator-agent where the Host has terminals but cannot start an agent coordinator (final review M2)', async () => {
+    const { deps, as } = setup({ cannotStart: true })
     expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'an Antigravity or OpenCode coordinator is started by the Astera Host'])
     expect(deps.getState().jobs).toEqual([])
   })

@@ -875,6 +875,9 @@ export interface OrchServerDeps {
    *  the Host joins them into. **Only the Host injects it**; absent, `--agent --kind terminal` answers 409. `stop` ends an
    *  agent coordinator (release step 2): the Host's `stopCoordinator` sends it an `agt_` id. */
   agentTerminals?: Pick<AgentTerminalsPort, 'create' | 'list' | 'stop'>
+  /** Whether this Host can start an Antigravity or OpenCode coordinator (agent terminals and a specs folder). False: run-create
+   *  refuses `--coordinator-agent` before anything is written. Absent is as before: only `agentTerminals` decides. */
+  canStartAgentCoordinator?: boolean
   /** GitHub through the user's gh (MCP P2-B): the runner, and the worktree registry's entry for a
    *  Run's worktree (its branch, base and repository), or null when the registry does not hold it.
    *  `worktreeOf` is absent on a Host that never loaded its registry (one with no spawner).
@@ -2096,24 +2099,8 @@ function holdsAgentCoordinatorSlot(s: OrchState, caller: { sessionId: string }, 
   return appCoordinatorOf(s.jobs.find((j) => j.id === run.jobId))?.kind === 'agent'
 }
 
-/** Release step 2: the session that holds the slot of a Run whose Job has an Antigravity or OpenCode coordinator (`appCoordinatorOf`
- *  says agent) starts Claude or Codex work only on the Job's worker account; a registered agent's work goes through
- *  `tasks delegate --agent ext_…`, which names no account. `ownAccountIds` are accounts the person already set on a Task
- *  (worker-start). A person (no session) and any session that does not drive the Run are not asked. Null when it passes. */
-function agentCoordinatorAccountRefusal(
-  s: OrchState,
-  caller: { sessionId: string },
-  runId: string,
-  accountIds: readonly string[],
-  ownAccountIds: readonly string[] = []
-): Reply | null {
-  if (!holdsAgentCoordinatorSlot(s, caller, runId)) return null
-  const run = s.runs.find((r) => r.id === runId)
-  return workerAccountRefusal(run && s.jobs.find((j) => j.id === run.jobId), accountIds, ownAccountIds)
-}
-
 /** The Job whose agent coordinator this caller is: it holds the slot of a Run (`holdsAgentCoordinatorSlot`, any outcome) of a Job that has an Antigravity
- *  or OpenCode coordinator. For the commands that name no Run (sessions-create, run-create, a reviewer's accounts). */
+ *  or OpenCode coordinator. The rule is the caller's, whatever Run or Job a command names (final review I1). */
 function agentCoordinatorJobOfCaller(s: OrchState, caller: { sessionId: string }): Job | undefined {
   for (const run of s.runs) {
     if (holdsAgentCoordinatorSlot(s, caller, run.id)) return s.jobs.find((j) => j.id === run.jobId)
@@ -2256,16 +2243,16 @@ async function newTaskTarget(
   }
   // An Antigravity or OpenCode coordinator starts Claude/Codex work only on its worker account (release step 2): with no
   // account, agent or profile it is that account; a profile brings accounts of its own, so it is refused
+  // The rule is the caller's, whatever Run or Job id it names (final review I1)
   if (externalAgentArg === null && profileArg !== null) {
-    const refused = agentCoordinatorAccountRefusal(s, caller, runId, [''])
+    const refused = agentCoordinatorCallerRefusal(s, caller, [''])
     if (refused) return no(refused)
   }
   if (externalAgentArg === null && accountArg === null && profileArg === null) {
-    const driven = holdsAgentCoordinatorSlot(s, caller, runId) ? s.jobs.find((j) => j.id === s.runs.find((r) => r.id === runId)?.jobId) : undefined
-    const worker = driven?.workerAccountId || undefined
+    const worker = agentCoordinatorJobOfCaller(s, caller)?.workerAccountId || undefined
     if (worker) accountArg = worker
     else {
-      const refused = agentCoordinatorAccountRefusal(s, caller, runId, [''])
+      const refused = agentCoordinatorCallerRefusal(s, caller, [''])
       if (refused) return no(refused)
     }
   }
@@ -2294,7 +2281,7 @@ async function newTaskTarget(
     const parsedAccounts = parseAccountList(accountArg, known, a.flags.account)
     if (!parsedAccounts.ok) return no(parsedAccounts.missing ? notFound(parsedAccounts.reason) : bad(parsedAccounts.reason))
     accountIds = parsedAccounts.ids
-    const refusedAccounts = agentCoordinatorAccountRefusal(s, caller, runId, accountIds)
+    const refusedAccounts = agentCoordinatorCallerRefusal(s, caller, accountIds)
     if (refusedAccounts) return no(refusedAccounts)
   } else {
     accountIds = liveAccounts(profile!, known)
@@ -2376,11 +2363,16 @@ async function coordinatorAgentArgs(
   const agentId = str(args.coordinatorAgent)
   const workerAccountId = str(args.workerAccount)
   if (agentId === null) return workerAccountId === null ? {} : bad('--worker-account goes with --coordinator-agent')
+  // An agent coordinator makes no second agent coordinator on another account (final review I1)
+  if (workerAccountId !== null) {
+    const refusedWorker = agentCoordinatorCallerRefusal(s, caller, [workerAccountId])
+    if (refusedWorker) return refusedWorker
+  }
   if (args.coordinatorAccount !== undefined || args.coordinatorProvider !== undefined)
     return bad('--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider')
   // A profile brings its own accounts, which the worker-account rule would refuse (plan ruling)
   if (args.agentProfileId !== undefined) return bad('an Antigravity or OpenCode coordinator takes --worker-account, not --agent-profile')
-  if (!deps.agentTerminals) return conflict('an Antigravity or OpenCode coordinator is started by the Astera Host')
+  if (!deps.agentTerminals || deps.canStartAgentCoordinator === false) return conflict('an Antigravity or OpenCode coordinator is started by the Astera Host')
   // eligibleAgents keeps a sandboxed caller out of the worker role only, and the agent runs outside any sandbox (Ruling P1)
   const callerSandboxed = await sandboxedCaller(deps, caller)
   if (callerSandboxed) return conflict('a sandboxed session cannot start an Antigravity or OpenCode coordinator')
@@ -3217,6 +3209,9 @@ export async function handleCommand(
       const profileArg = str(args.agentProfileId)
       let agentProfileId: string | undefined
       if (profileArg !== null) {
+        // A profile brings accounts of its own: an agent coordinator makes no Job with one (final review I1)
+        const refusedProfile = agentCoordinatorCallerRefusal(s, caller, [''])
+        if (refusedProfile) return refusedProfile
         const found = await profileFor(deps, caller, profileArg)
         if (!found.ok) return found.reply
         agentProfileId = found.profile.id
@@ -5126,9 +5121,12 @@ export async function handleCommand(
 
       const run = s.runs.find((r) => r.id === task.runId)
       const runJob = run && jobOf(s, run)
-      // An Antigravity or OpenCode coordinator starts work only on its worker account, or on one the person set on the Task
-      if (task.runId !== undefined) {
-        const refusedAccount = agentCoordinatorAccountRefusal(s, caller, task.runId, [account], task.accountIds ?? [])
+      // An Antigravity or OpenCode coordinator starts work only on its worker account, whatever Task it names; the one
+      // exception is an account the person set on a Task of the Run whose slot it holds (final review I1)
+      const callerJob = agentCoordinatorJobOfCaller(s, caller)
+      if (callerJob) {
+        const own = task.runId !== undefined && holdsAgentCoordinatorSlot(s, caller, task.runId) ? (task.accountIds ?? []) : []
+        const refusedAccount = workerAccountRefusal(callerJob, [account], own)
         if (refusedAccount) return refusedAccount
       }
       // **400, not 404.** The id this command was given is the Task's, and the Task is there; what is

@@ -625,7 +625,13 @@ async function main(): Promise<void> {
   const slackSdk = spawner ? await loadSlackSdk({ env: process.env, log: (m) => log.write(m) }) : null
   /** What this Host announces beyond the core flags: in every hello, and to a plugin's client (plugin runtime design P10). */
   const announcedFeatures = (): string[] =>
-    hostFeatures({ spawns: spawner !== null, slack: slackSdk !== null, workspace: workspaceSupported(process.platform) })
+    hostFeatures({
+      spawns: spawner !== null,
+      slack: slackSdk !== null,
+      workspace: workspaceSupported(process.platform),
+      // The specs folder rides the spawner (below), and agentTerminals is built for every Host: orchDeps' own condition
+      agentCoordinator: spawner !== null
+    })
 
   // **The Host drives Jobs** (S4+S5 §4, §5.1): its own checks, the dispatch loop and its triggers, and
   // the hooks they hand `createHostOrch` and `startHostServer` — one composition, which the integration

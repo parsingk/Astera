@@ -26,6 +26,11 @@ export function unverifiedCoordinators(reply: CommandReply): ReadonlySet<string>
   return out
 }
 
+/** An agent pick that is no longer offered (agents stopped being offered after it was made): the screen resets it. */
+export function staleAgentPick(value: SessionPick | null, agentsOffered: boolean): boolean {
+  return value?.kind === 'agent' && !agentsOffered
+}
+
 /** Whether the screen lists Antigravity and OpenCode as coordinators: this computer's Host only (a paired Runtime's
  *  registrations are its own), with agent sessions on, and a Host that announces `agent-coordinator` (an older Host left
  *  running would ignore the field). */

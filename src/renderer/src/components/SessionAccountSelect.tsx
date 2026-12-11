@@ -34,13 +34,15 @@ export function sessionPickOptions(groups: readonly PickGroup[], t: T): SelectOp
   return out
 }
 
-export function SessionAccountSelect({ groups, value, onChange, disabled, placeholder }: {
+export function SessionAccountSelect({ groups, value, onChange, disabled, placeholder, ariaLabel }: {
   groups: readonly PickGroup[]
   value: SessionPick | null
   onChange: (p: SessionPick) => void
   disabled?: boolean
   /** What the closed list says while nothing is picked (default: the select's own). */
   placeholder?: string
+  /** The closed list's accessible name (default: the account label of New Session). */
+  ariaLabel?: string
 }): React.JSX.Element {
   const { t } = useI18n()
   const picked = value ? pickItemOf(groups, value) : undefined
@@ -51,7 +53,7 @@ export function SessionAccountSelect({ groups, value, onChange, disabled, placeh
         items={sessionPickOptions(groups, t)}
         value={value ? pickValue(value) : ''}
         onChange={(v) => { const p = pickOfValue(v); if (p) onChange(p) }}
-        ariaLabel={t('session.field.account')}
+        ariaLabel={ariaLabel ?? t('session.field.account')}
         disabled={disabled}
         placeholder={placeholder}
         noCheck

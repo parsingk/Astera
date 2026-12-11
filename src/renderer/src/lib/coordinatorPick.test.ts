@@ -1,7 +1,7 @@
 // The New Run screen's coordinator pick (universal agents, app agent coordinator Task 6): what the pick sends, which
 // agents the Host marks unverified, and when agents are offered at all.
 import { describe, it, expect } from 'vitest'
-import { agentCoordinatorsOffered, coordinatorArgsOf, unverifiedCoordinators } from './coordinatorPick'
+import { agentCoordinatorsOffered, coordinatorArgsOf, staleAgentPick, unverifiedCoordinators } from './coordinatorPick'
 
 describe('coordinatorArgsOf', () => {
   it('an account pick sends coordinatorAccount', () => {
@@ -42,5 +42,15 @@ describe('agentCoordinatorsOffered', () => {
     expect(agentCoordinatorsOffered({ ...ok, agentSessions: false })).toBe(false)
     expect(agentCoordinatorsOffered({ ...ok, hostFeatures: ['acp-sessions'] })).toBe(false)
     expect(agentCoordinatorsOffered({ ...ok, hostFeatures: null })).toBe(false)
+  })
+})
+
+// Final review M3: an agent pick is dropped once agents are no longer offered
+describe('staleAgentPick', () => {
+  it('is true only for an agent pick while agents are not offered', () => {
+    expect(staleAgentPick({ kind: 'agent', id: 'ext_agy' } as never, false)).toBe(true)
+    expect(staleAgentPick({ kind: 'agent', id: 'ext_agy' } as never, true)).toBe(false)
+    expect(staleAgentPick({ kind: 'account', id: 'acc_c' } as never, false)).toBe(false)
+    expect(staleAgentPick(null, false)).toBe(false)
   })
 })

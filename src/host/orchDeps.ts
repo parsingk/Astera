@@ -32,7 +32,7 @@ import { startAgentCoordinator } from './agentCoordinator'
  *  so the copy is of the state the command that asked for it just saw. */
 // `resumeStopWaitMs` is a number, not a call: the Host leaves it unset (RESUME_STOP_WAIT_MS) and only
 // tests set it, so it is never forwarded. `cancelWaitMs` (universal agents Task 14) is the same, for CANCEL_SEEN_WAIT_MS.
-const OWNED = ['getState', 'setState', 'now', 'log', 'runningSessions', 'appVersion', 'backup', 'resumeStopWaitMs', 'cancelWaitMs'] as const
+const OWNED = ['getState', 'setState', 'now', 'log', 'runningSessions', 'appVersion', 'backup', 'resumeStopWaitMs', 'cancelWaitMs', 'canStartAgentCoordinator'] as const
 
 /**
  * **Forwarded, and a refusal reaches the caller.** `handleCommand` either awaits these and lets the
@@ -518,6 +518,7 @@ const EFFECTFUL: Record<Classified, boolean> = {
   backup: true,
   resumeStopWaitMs: false,
   cancelWaitMs: false,
+  canStartAgentCoordinator: false,
   // HOST_LOCAL — the same values these names had in PROPAGATES and SWALLOWED before S2 (the six), and
   // in PROPAGATES before S3 (the three worktree names).
   startWorker: true,
@@ -1491,6 +1492,7 @@ export function hostOrchDeps(a: {
     ...(a.agents ? { agents: a.agents } : {}),
     ...(acpSessions ? { acpSessions } : {}),
     ...(agentTerminals ? { agentTerminals } : {}),
+    canStartAgentCoordinator: agentTerminals !== undefined && a.specsDir !== undefined,
     ...(a.checkWaits
       ? {
           enterCheckWait: (runId: string, sessionId: string) => a.checkWaits!.enter(runId, sessionId),

@@ -278,7 +278,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     const out = c.coordinatorOutOfReach?.(sessionId) === true
     if (out && !outOfReachSaid.has(sessionId)) {
       outOfReachSaid.add(sessionId)
-      log(`run=${runId}: its coordinator ${sessionId} is not one this process can read, type into or stop; it is left to the Astera Host, neither nudged nor stopped from here`)
+      log(`run=${runId}: its coordinator ${sessionId} is an Antigravity or OpenCode terminal this app does not nudge or stop; the person can stop it from its tab or with astera runs stop`)
     }
     return out
   }

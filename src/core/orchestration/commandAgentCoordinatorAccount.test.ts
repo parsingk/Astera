@@ -248,3 +248,87 @@ describe('the guard holds after the Run completed (step 2 app check F1)', () => 
     expect(said(old)).toEqual(said(other))
   })
 })
+
+// Final review I1: the rule is the caller's, whatever Run or Job a command names
+describe('an agent coordinator is held to its worker account whatever it names', () => {
+  const withPerson = async () => {
+    const made = setup()
+    const s = made.deps.getState()
+    await made.deps.setState({
+      ...s,
+      jobs: [...s.jobs, { id: 'jP', objective: 'person job', cwd: 'D:/p', createdAt: NOW }],
+      runs: [...s.runs, { id: 'rP', jobId: 'jP', ordinal: 1, createdAt: NOW }]
+    })
+    return made
+  }
+  const start = (as: ReturnType<typeof setup>['as'], taskId: string, account: string) =>
+    as(agent, 'worker-start', { taskId, agent: 'codex', account, worktree: 'current' })
+
+  it("a Run it does not coordinate: task-create on another account is refused, the worker account allowed, and worker-start follows", async () => {
+    const { as, deps } = await withPerson()
+    expect(said(await as(agent, 'task-create', { run: 'rP', spec: 's', account: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    expect(tasksOf(deps)).toHaveLength(0)
+    const ok = await as(agent, 'task-create', { run: 'rP', spec: 's', account: 'acc_c' })
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+    expect(tasksOf(deps)[0].accountIds).toEqual(['acc_c'])
+    // A Task a person put on acc_x in that other Run is not the caller's own Task to start there
+    const theirs = (await as(person, 'task-create', { run: 'rP', spec: 'p', account: 'acc_x' })).body as { id: string }
+    expect(said(await start(as, theirs.id, 'acc_x'))).toEqual([409, WORKER_ONLY])
+    expect((await start(as, tasksOf(deps)[0].id, 'acc_c')).status).toBe(200)
+  })
+
+  it('a nested Run it made itself: task-create and worker-start on another account are refused', async () => {
+    const { as, deps } = setup()
+    const made = await as(agent, 'run-create', { objective: 'nested', cwd: 'D:/p' })
+    expect(made.status, JSON.stringify(made.body)).toBe(200)
+    const nested = deps.getState().runs.find((r) => r.id !== 'rD')!
+    expect(said(await as(agent, 'task-create', { run: nested.id, spec: 's', account: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    expect(tasksOf(deps)).toHaveLength(0)
+    const planted = (await as(person, 'task-create', { run: nested.id, spec: 'p', account: 'acc_x' })).body as { id: string }
+    expect(said(await start(as, planted.id, 'acc_x'))).toEqual([409, WORKER_ONLY])
+    const ok = await as(agent, 'task-create', { run: nested.id, spec: 's' })
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+    expect(tasksOf(deps).find((t) => t.title !== undefined && t.accountIds?.[0] === 'acc_c')).toBeDefined()
+  })
+
+  it("a planned Task through the Job id: another account refused, none given uses the worker account", async () => {
+    const { as, deps } = await withPerson()
+    for (const job of ['jD', 'jP']) {
+      expect(said(await as(agent, 'task-create', { run: job, spec: 's', account: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    }
+    expect(tasksOf(deps)).toHaveLength(0)
+    const ok = await as(agent, 'task-create', { run: 'jP', spec: 's' })
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+    expect(tasksOf(deps)[0].accountIds).toEqual(['acc_c'])
+  })
+
+  it('run-create with an agent profile is refused; a default task-create then never uses a profile', async () => {
+    const { as, deps } = setup()
+    expect(said(await as(agent, 'run-create', { objective: 'o', cwd: 'D:/p', agentProfileId: 'P' }))).toEqual([409, WORKER_ONLY])
+    expect(said(await as(agent, 'jobs-create', { objective: 'o', cwd: 'D:/p', agentProfile: 'P' }))).toEqual([409, WORKER_ONLY])
+    expect(deps.getState().jobs).toHaveLength(1)
+    expect(said(await as(agent, 'task-create', { run: 'rD', spec: 's', agentProfileId: 'P' }))).toEqual([409, WORKER_ONLY])
+  })
+
+  it('run-create with --coordinator-agent: only its own worker account', async () => {
+    const { as, deps } = setup()
+    const base = { objective: 'o', cwd: 'D:/p', coordinatorAgent: EXT.id }
+    expect(said(await as(agent, 'run-create', { ...base, workerAccount: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    expect(deps.getState().jobs).toHaveLength(1)
+    // Registered agents' ids in the test host: the agent is not eligible here, so the worker account check must come first
+    const r = await as(agent, 'run-create', { ...base, workerAccount: 'acc_c' })
+    expect(said(r)[1] ?? '').not.toBe(WORKER_ONLY)
+  })
+
+  it('a person and a Claude coordinator are unaffected on the same paths', async () => {
+    const { as, deps } = await withPerson()
+    expect((await as(person, 'task-create', { run: 'rP', spec: 's', account: 'acc_x' })).status).toBe(200)
+    expect((await as(person, 'task-create', { run: 'jP', spec: 's', account: 'acc_x' })).status).toBe(200)
+    expect((await as(person, 'run-create', { objective: 'o', cwd: 'D:/p', coordinatorAccount: 'acc_x' })).status).toBe(200)
+    expect(tasksOf(deps)).toHaveLength(2)
+    const claude = setup({ coordinatorAccountId: 'acc_c' })
+    expect((await claude.as(agent, 'task-create', { run: 'jD', spec: 's', account: 'acc_x' })).status).toBe(200)
+    expect((await claude.as(agent, 'run-create', { objective: 'o', cwd: 'D:/p' })).status).toBe(200)
+    expect((await claude.as(agent, 'task-create', { run: 'rD', spec: 's2', account: 'acc_x' })).status).toBe(200)
+  })
+})
