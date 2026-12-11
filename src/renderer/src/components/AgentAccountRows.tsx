@@ -3,7 +3,7 @@ import type { AgentUsageStore, AgentUsageView } from '../../../core/agentTermina
 import { DETECTED_NAME, type AgentDetection } from '../../../core/agents/detect'
 import { MAX_EXTERNAL_REVIEWERS, type ReviewerSettings } from '../../../core/settings/externalReviewers'
 import { useI18n } from '../i18n/I18nProvider'
-import { AGENT_PROGRAM, agentAccountRows, withAgentAdded, withAgentHidden, withAgentPath, type AgentAccountRowView } from '../lib/agentAccounts'
+import { AGENT_PROGRAM, agentAccountRows, withAgentAdded, withAgentHidden, withAgentPath, writeAgentSettings, type AgentAccountRowView } from '../lib/agentAccounts'
 import { agentUsageView } from '../../../core/agentTerminals/usage'
 import { PICK_KIND_LABEL, loadAgentPickData } from '../lib/sessionPick'
 import { toast } from '../lib/toast'
@@ -39,6 +39,11 @@ export function AgentAccountRow({ row, usage, onSavePath, onHide, onShow }: RowP
     setEditing(true)
   }
   // The editor stays open with the typed text until the save has resolved
+  // Not while a save is under way: a failure would then have nowhere to be shown
+  const cancel = (): void => {
+    if (saving) return
+    setEditing(false)
+  }
   const save = async (): Promise<void> => {
     if (saving) return
     setSaving(true)
@@ -76,17 +81,17 @@ export function AgentAccountRow({ row, usage, onSavePath, onHide, onShow }: RowP
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 void save()
               } else if (e.key === 'Escape') {
-                setEditing(false)
+                cancel()
               }
             }}
           />
           <span className="settings-reviewer-actions">
             <button disabled={saving} onClick={() => void save()}>{t('settings.reviewer.save')}</button>
-            <button onClick={() => setEditing(false)}>{t('settings.reviewer.cancel')}</button>
+            <button disabled={saving} onClick={cancel}>{t('settings.reviewer.cancel')}</button>
           </span>
         </div>
       )}
@@ -157,26 +162,15 @@ export function AgentAccountRows(): React.JSX.Element {
       })
   }
 
-  /** Optimistic: shown at once, put back when the save fails. Resolves true when it saved; a failure toasts unless the
-   *  caller (a path save) shows it beside its input */
-  const save = (next: ReviewerSettings, quiet = false): Promise<boolean> => {
-    const prev = settings
-    setSettings(next)
-    return window.api.settings
-      .setReviewerSettings(next)
-      .then((saved) => {
-        if (!alive.current) return true
-        setSettings(saved)
-        // The saved command is checked again so each row's status describes it, not the one before the edit
-        void load()
-        return true
-      })
-      .catch(() => {
-        if (!alive.current) return false
-        setSettings(prev)
-        if (!quiet) toast.error(t('settings.reviewer.saveFailed'))
-        return false
-      })
+  /** A hide or show is optimistic and toasts a failure; a path save (`quiet`) waits for the write and leaves the failure to
+   *  its row. Resolves true when it saved. */
+  const save = async (next: ReviewerSettings, quiet = false): Promise<boolean> => {
+    const ok = await writeAgentSettings(next, settings, (v) => window.api.settings.setReviewerSettings(v), (s) => alive.current && setSettings(s), !quiet)
+    if (!alive.current) return ok
+    // The saved command is checked again so each row's status describes it, not the one before the edit
+    if (ok) void load()
+    else if (!quiet) toast.error(t('settings.reviewer.saveFailed'))
+    return ok
   }
 
   const rows = agentAccountRows(settings?.reviewers ?? [], det)

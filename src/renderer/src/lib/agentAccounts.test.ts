@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
-import { agentAccountRows, isAbsoluteProgramPath, withAgentPath, withAgentAdded, withAgentHidden } from './agentAccounts'
+import { agentAccountRows, isAbsoluteProgramPath, withAgentPath, withAgentAdded, withAgentHidden, writeAgentSettings } from './agentAccounts'
 
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
 const AGY2 = { id: 'ext_0000000b', name: 'Antigravity (work)', command: 'agy', args: ['acp'] }
@@ -81,5 +81,33 @@ describe('agentAccounts', () => {
     const back = withAgentHidden(h, 'ext_0000000a', false)
     expect(back).toEqual(s)
     same(back)
+  })
+})
+
+// Review fix: a path save for a preset with no registration changes the row's key, so the editor must not see the new
+// list before the write resolved; a failed write must leave the list as it was
+describe('writeAgentSettings', () => {
+  const prev = { reviewers: [], reviewBy: null }
+  const next = { reviewers: [OC], reviewBy: null }
+  it('a path save (not optimistic) sets nothing before the write resolves, and nothing when it fails', async () => {
+    const seen: string[] = []
+    let fail!: (e: Error) => void
+    const write = (): Promise<ReviewerSettings> => new Promise((_, rej) => { fail = rej })
+    const p = writeAgentSettings(next, prev, write, (s) => seen.push(String(s.reviewers.length)), false)
+    expect(seen).toEqual([])
+    fail(new Error('x'))
+    expect(await p).toBe(false)
+    expect(seen).toEqual([])
+  })
+  it('a path save sets the saved list once the write resolves', async () => {
+    const seen: number[] = []
+    expect(await writeAgentSettings(next, prev, async (s) => s, (s) => seen.push(s.reviewers.length), false)).toBe(true)
+    expect(seen).toEqual([1])
+  })
+  it('an optimistic save shows at once and puts the old list back on failure', async () => {
+    const seen: number[] = []
+    const ok = await writeAgentSettings(next, prev, () => Promise.reject(new Error('x')), (s) => seen.push(s.reviewers.length), true)
+    expect(ok).toBe(false)
+    expect(seen).toEqual([1, 0])
   })
 })

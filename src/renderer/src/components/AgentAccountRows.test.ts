@@ -56,6 +56,9 @@ describe('AgentAccountRow', () => {
   })
   it('the path input saves on Enter and cancels on Escape, and the editor stays open until the save resolves', () => {
     expect(src).toContain('onKeyDown')
+    expect(src).toContain('!e.nativeEvent.isComposing')
+    expect(src).toMatch(/if \(saving\) return\s+setEditing\(false\)/)
+    expect(src).toContain('writeAgentSettings(')
     expect(src).toMatch(/e\.key === 'Enter'/)
     expect(src).toMatch(/e\.key === 'Escape'/)
     expect(src).toContain('onSavePath: (command: string) => Promise<string | null>')
@@ -76,8 +79,8 @@ describe('AgentAccountRow', () => {
     expect(as.indexOf("t('account.panel.empty')")).toBeLessThan(as.indexOf('<AgentAccountRows />'))
   })
   it('a successful save reads the rows again so their status is recomputed, and starts no new search', () => {
-    const from = src.indexOf('.setReviewerSettings(next)')
-    const body = src.slice(from, src.indexOf('.catch', from))
+    const from = src.indexOf('const save = async (next')
+    const body = src.slice(from, src.indexOf('\n  }\n', from))
     expect(body).toContain('void load()')
     expect(body).not.toContain('refresh')
   })

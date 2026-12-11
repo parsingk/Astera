@@ -87,3 +87,20 @@ export function withAgentHidden(s: ReviewerSettings, id: string, hidden: boolean
     })
   }
 }
+
+/** Writes the settings. Optimistic: `show` gets the new list at once and the old one back when the write fails. A path
+ *  save is not: a new registration changes its row's key, which would close the editor before the write resolved, so
+ *  `show` gets the saved list only once it has. Resolves whether the write succeeded. */
+export async function writeAgentSettings(
+  next: ReviewerSettings, prev: ReviewerSettings | null, write: (s: ReviewerSettings) => Promise<ReviewerSettings>,
+  show: (s: ReviewerSettings) => void, optimistic: boolean
+): Promise<boolean> {
+  if (optimistic) show(next)
+  try {
+    show(await write(next))
+    return true
+  } catch {
+    if (optimistic && prev !== null) show(prev)
+    return false
+  }
+}
