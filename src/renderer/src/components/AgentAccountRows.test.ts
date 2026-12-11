@@ -6,7 +6,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { t as translate } from '../../../core/i18n'
 import { agentAccountRows } from '../lib/agentAccounts'
-import { AgentAccountRow } from './AgentAccountRows'
+import { AgentAccountRow, AgentAccountRows } from './AgentAccountRows'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (key: string, params?: Record<string, string | number>) => translate('ko', key as never, params), tm: (m: unknown) => String(m) })
@@ -52,6 +52,25 @@ describe('AgentAccountRow', () => {
     const body = src.slice(from, src.indexOf('.catch', from))
     expect(body).toContain('void load()')
     expect(body).not.toContain('refresh')
+  })
+  // Final review M8: [다시 찾기] sat alone between the Claude rows and the agent rows, with no sign of a search under way
+  it('search again is drawn with the agent rows, after them, in their own block', () => {
+    const html = renderToStaticMarkup(React.createElement(AgentAccountRows))
+    expect(html.startsWith('<li class="agent-acct-block"><ul>')).toBe(true)
+    expect(html).not.toContain('agent-acct-head')
+    const button = html.indexOf('다시 찾기')
+    expect(button).toBeGreaterThan(html.lastIndexOf('OpenCode 계정'))
+    expect(button).toBeGreaterThan(html.indexOf('</ul><div class="agent-acct-foot">'))
+  })
+  it('search again waits with the small spinner while the search runs, and a failed one says nothing', () => {
+    expect(src).toContain('disabled={settings === null || searching}')
+    expect(src).toContain('{searching && <span className="loading-spinner small" aria-hidden="true" />}')
+    const from = src.indexOf('const refresh = (): void => {')
+    const body = src.slice(from, src.indexOf('\n  }\n', from))
+    expect(body.indexOf('setSearching(true)')).toBeLessThan(body.indexOf('.refresh()'))
+    expect(body).toContain('.then(() => load())')
+    expect(body).toMatch(/\.finally\(\(\) => \{\s*if \(alive\.current\) setSearching\(false\)/)
+    expect(body).not.toContain('toast')
   })
   // Final review I1: settings read beside the search's state could be the list from before the start-up search, and a save
   // here writes the whole list back, dropping the registration that search made

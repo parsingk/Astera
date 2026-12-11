@@ -92,6 +92,7 @@ export function AgentAccountRows(): React.JSX.Element {
   const [settings, setSettings] = useState<ReviewerSettings | null>(null)
   const [det, setDet] = useState<AgentDetection | null>(null)
   const [usage, setUsage] = useState<AgentUsageStore>({})
+  const [searching, setSearching] = useState(false)
   const alive = useRef(true)
 
   // The settings a save writes back are read after the search under way, as loadAgentPickData reads them: read beside it,
@@ -112,8 +113,17 @@ export function AgentAccountRows(): React.JSX.Element {
     }
   }, [load])
 
+  // The button waits with the small spinner while the search runs. A failed one says nothing: the search logs its own
+  // failures and never rejects, so only the call to main can fail, and the app has no generic failure words for it
   const refresh = (): void => {
-    window.api.agentAccounts.refresh().then(() => load()).catch(() => {})
+    setSearching(true)
+    window.api.agentAccounts
+      .refresh()
+      .then(() => load())
+      .catch(() => {})
+      .finally(() => {
+        if (alive.current) setSearching(false)
+      })
   }
 
   /** Optimistic: shown at once, put back with a toast when the save fails */
@@ -137,27 +147,33 @@ export function AgentAccountRows(): React.JSX.Element {
 
   const rows = agentAccountRows(settings?.reviewers ?? [], det)
   const now = Date.now()
+  // One block of the account list: the agent rows, then the search that fills them
   return (
-    <>
-      <li className="agent-acct-head">
-        <button disabled={settings === null} onClick={refresh}>{t('settings.agentAccounts.refresh')}</button>
-      </li>
-      {rows.map((row) => (
-        <AgentAccountRow
-          key={row.key}
-          row={row}
-          usage={row.reg === null ? null : agentUsageView(usage[row.reg.id], now)}
-          onSavePath={(command) => {
-            if (!settings) return t('settings.agentAccounts.invalidPath')
-            const next = row.reg === null ? withAgentAdded(settings, row.preset, command) : withAgentPath(settings, row.reg.id, command)
-            if ('error' in next) return next.error === 'limit' ? t('settings.reviewer.limit', { max: MAX_EXTERNAL_REVIEWERS }) : t('settings.agentAccounts.invalidPath')
-            save(next)
-            return null
-          }}
-          onHide={() => settings && row.reg && save(withAgentHidden(settings, row.reg.id, true))}
-          onShow={() => settings && row.reg && save(withAgentHidden(settings, row.reg.id, false))}
-        />
-      ))}
-    </>
+    <li className="agent-acct-block">
+      <ul>
+        {rows.map((row) => (
+          <AgentAccountRow
+            key={row.key}
+            row={row}
+            usage={row.reg === null ? null : agentUsageView(usage[row.reg.id], now)}
+            onSavePath={(command) => {
+              if (!settings) return t('settings.agentAccounts.invalidPath')
+              const next = row.reg === null ? withAgentAdded(settings, row.preset, command) : withAgentPath(settings, row.reg.id, command)
+              if ('error' in next) return next.error === 'limit' ? t('settings.reviewer.limit', { max: MAX_EXTERNAL_REVIEWERS }) : t('settings.agentAccounts.invalidPath')
+              save(next)
+              return null
+            }}
+            onHide={() => settings && row.reg && save(withAgentHidden(settings, row.reg.id, true))}
+            onShow={() => settings && row.reg && save(withAgentHidden(settings, row.reg.id, false))}
+          />
+        ))}
+      </ul>
+      <div className="agent-acct-foot">
+        <button disabled={settings === null || searching} onClick={refresh}>
+          {searching && <span className="loading-spinner small" aria-hidden="true" />}
+          {t('settings.agentAccounts.refresh')}
+        </button>
+      </div>
+    </li>
   )
 }
