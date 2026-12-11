@@ -27,12 +27,15 @@ const setup = (job: Partial<Job> = { coordinatorAgentId: 'ext_agy', workerAccoun
     },
     startWorker: async () => ({ sessionId: 's', cwd: 'D:/p', specPath: 'S' }),
     releaseWorker: async () => {},
-    listAccounts: () => [
-      { id: 'acc_c', label: 'C', provider: 'claude' as const },
-      { id: 'acc_x', label: 'X', provider: 'codex' as const },
-      { id: 'acc_y', label: 'Y', provider: 'claude' as const }
-    ],
     readWorker: async () => '',
+    createSession: async () => ({ id: 'sess_new', kind: 'terminal', title: 't', accountId: 'acc_c', cwd: 'D:/p', alive: true, state: 'unknown' }),
+    startReview: async () => undefined,
+    listAccounts: (provider?: string, o?: { withDefault?: boolean }) =>
+      [
+        { id: 'acc_c', label: 'C', provider: 'claude' as const, default: o?.withDefault ? true : undefined },
+        { id: 'acc_x', label: 'X', provider: 'codex' as const, default: o?.withDefault ? true : undefined },
+        { id: 'acc_y', label: 'Y', provider: 'claude' as const }
+      ].filter((a) => provider === undefined || a.provider === provider),
     now: () => NOW,
     agents: createHostAgents({
       registrations: async () => [EXT],
@@ -125,5 +128,55 @@ describe('an agent coordinator starts Claude/Codex work only on its worker accou
     const { as } = setup({ coordinatorAccountId: 'acc_c' })
     expect((await as(agent, 'task-create', { run: 'rD', spec: 's', account: 'acc_x' })).status).toBe(200)
     expect(said(await as(agent, 'task-create', { run: 'rD', spec: 's2' }))).toEqual([400, '--account is required'])
+  })
+})
+
+describe('the same rule on the other commands an agent coordinator has', () => {
+  const noRule = (r: { body: unknown }) => expect(JSON.stringify(r.body)).not.toContain('worker account')
+  it('a reviewer account on task-create: only the worker account; an ext_ reviewer and a person are not refused by it', async () => {
+    const { as, deps } = setup()
+    expect(said(await as(agent, 'task-create', { run: 'rD', spec: 's', account: 'acc_c', reviewer: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    expect(tasksOf(deps)).toHaveLength(0)
+    noRule(await as(agent, 'task-create', { run: 'rD', spec: 's', account: 'acc_c', reviewer: 'acc_c' }))
+    noRule(await as(agent, 'task-create', { run: 'rD', spec: 's', account: 'acc_c', reviewer: EXT.id }))
+    noRule(await as(person, 'task-create', { run: 'rD', spec: 's', account: 'acc_c', reviewer: 'acc_x' }))
+  })
+
+  it('a reviewer account on tasks-delegate: only the worker account; ext_ passes', async () => {
+    const { as } = setup()
+    expect(said(await as(agent, 'tasks-delegate', { run: 'rD', objective: 'o', agent: EXT.id, reviewer: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    noRule(await as(agent, 'tasks-delegate', { run: 'rD', objective: 'o', agent: EXT.id, reviewer: EXT.id }))
+    noRule(await as(agent, 'tasks-delegate', { run: 'rD', objective: 'o', agent: EXT.id, reviewer: 'acc_c' }))
+    noRule(await as(person, 'tasks-delegate', { run: 'rD', objective: 'o', agent: EXT.id, reviewer: 'acc_x' }))
+  })
+
+  it('tasks-review naming an account reviewer: only the worker account', async () => {
+    const { as } = setup()
+    const t = (await as(person, 'task-create', { run: 'rD', spec: 'a', account: 'acc_x' })).body as { id: string }
+    expect(said(await as(agent, 'tasks-review', { task: t.id, reviewer: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    noRule(await as(agent, 'tasks-review', { task: t.id, reviewer: EXT.id }))
+    noRule(await as(agent, 'tasks-review', { task: t.id, reviewer: 'acc_c' }))
+    noRule(await as(person, 'tasks-review', { task: t.id, reviewer: 'acc_x' }))
+  })
+
+  it('sessions-create --account: only the worker account', async () => {
+    const { as } = setup()
+    const args = { cwd: 'D:/p' }
+    expect(said(await as(agent, 'sessions-create', { ...args, account: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    noRule(await as(agent, 'sessions-create', { ...args, account: 'acc_c' }))
+    noRule(await as(person, 'sessions-create', { ...args, account: 'acc_x' }))
+    expect(said(await setup({ coordinatorAgentId: 'ext_agy' }).as(agent, 'sessions-create', { ...args, account: 'acc_c' }))).toEqual([409, NO_WORKER])
+  })
+
+  it('run-create from it: --coordinator-account and --coordinator-provider only the worker account; an agent Job or none passes', async () => {
+    const { as } = setup()
+    const base = { objective: 'o', cwd: 'D:/p' }
+    expect(said(await as(agent, 'run-create', { ...base, coordinatorAccount: 'acc_x' }))).toEqual([409, WORKER_ONLY])
+    expect(said(await as(agent, 'run-create', { ...base, coordinatorProvider: 'codex' }))).toEqual([409, WORKER_ONLY])
+    expect((await as(agent, 'run-create', { ...base, coordinatorAccount: 'acc_c' })).status).toBe(200)
+    expect((await as(agent, 'run-create', { ...base, coordinatorProvider: 'claude' })).status).toBe(200)
+    expect((await as(agent, 'jobs-create', { ...base })).status).toBe(200)
+    expect((await as(person, 'run-create', { ...base, coordinatorAccount: 'acc_x' })).status).toBe(200)
+    expect(said(await setup({ coordinatorAgentId: 'ext_agy' }).as(agent, 'run-create', { ...base, coordinatorAccount: 'acc_c' }))).toEqual([409, NO_WORKER])
   })
 })

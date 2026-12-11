@@ -2099,7 +2099,28 @@ function agentCoordinatorAccountRefusal(
 ): Reply | null {
   if (!drivesRun(s, caller, runId)) return null
   const run = s.runs.find((r) => r.id === runId)
-  const job = run && s.jobs.find((j) => j.id === run.jobId)
+  return workerAccountRefusal(run && s.jobs.find((j) => j.id === run.jobId), accountIds, ownAccountIds)
+}
+
+/** The Job whose agent coordinator this caller is: it drives a running Run (`drivesRun`) of a Job that has an Antigravity
+ *  or OpenCode coordinator. For the commands that name no Run (sessions-create, run-create, a reviewer's accounts). */
+function agentCoordinatorJobOfCaller(s: OrchState, caller: { sessionId: string }): Job | undefined {
+  if (!caller.sessionId) return undefined
+  for (const run of s.runs) {
+    if (!drivesRun(s, caller, run.id)) continue
+    const job = s.jobs.find((j) => j.id === run.jobId)
+    if (appCoordinatorOf(job)?.kind === 'agent') return job
+  }
+  return undefined
+}
+
+/** The same rule asked of the caller alone: any account it names (a reviewer, a session, a coordinator) is its Job's
+ *  worker account. Null for anyone who is not an agent coordinator. */
+function agentCoordinatorCallerRefusal(s: OrchState, caller: { sessionId: string }, accountIds: readonly string[]): Reply | null {
+  return workerAccountRefusal(agentCoordinatorJobOfCaller(s, caller), accountIds, [])
+}
+
+function workerAccountRefusal(job: Job | undefined, accountIds: readonly string[], ownAccountIds: readonly string[]): Reply | null {
   if (appCoordinatorOf(job)?.kind !== 'agent') return null
   const worker = job?.workerAccountId || undefined
   if (accountIds.every((id) => id === worker || ownAccountIds.includes(id))) return null
@@ -2233,8 +2254,8 @@ async function newTaskTarget(
     if (refused) return no(refused)
   }
   if (externalAgentArg === null && accountArg === null && profileArg === null) {
-    const run = s.runs.find((r) => r.id === runId)
-    const worker = run && drivesRun(s, caller, runId) && appCoordinatorOf(s.jobs.find((j) => j.id === run.jobId))?.kind === 'agent' ? s.jobs.find((j) => j.id === run.jobId)?.workerAccountId : undefined
+    const driven = drivesRun(s, caller, runId) ? agentCoordinatorJobOfCaller(s, caller) : undefined
+    const worker = driven?.workerAccountId || undefined
     if (worker) accountArg = worker
     else {
       const refused = agentCoordinatorAccountRefusal(s, caller, runId, [''])
@@ -3176,6 +3197,11 @@ export async function handleCommand(
             `no ${coordProvider} account is logged in to coordinate this Job; log one in, or name one from \`accounts list\` with --coordinator-account`
           )
         coordinatorAccountId = chosen.id
+      }
+      // An agent coordinator makes a Job coordinated on its worker account alone (an agent coordinator or none passes)
+      if (coordinatorAccountId !== undefined) {
+        const refused = agentCoordinatorCallerRefusal(s, caller, [coordinatorAccountId])
+        if (refused) return refused
       }
       // The agent profile the Job runs as (Agent Profiles design §6), by id or name, stored as its real id: only its
       // Tasks' default. It never picks the coordinator: who drives the Job (a coordinator account, `--auto`, or the
@@ -4654,6 +4680,10 @@ export async function handleCommand(
         if (raw === null) return bad('--reviewer needs a value: an account id or an external agent id, from `agents eligible --role reviewer`')
         reviewerArg = reviewerNamed(raw.trim())
         if (!reviewerArg.ok) return reviewerArg.reply
+        if ('accountIds' in reviewerArg.stored) {
+          const refused = agentCoordinatorCallerRefusal(s, caller, reviewerArg.stored.accountIds)
+          if (refused) return refused
+        }
       }
       // `--account` 는 이 Task 를 띄울 계정들이다 — **쉼표로 순서 있는 목록**을 받는다(`a,b,c`).
       // 첫 계정으로 띄우고 나머지는 한도에 걸렸을 때 갈아탈 순서다.
@@ -4765,6 +4795,10 @@ export async function handleCommand(
           },
           accounts: async (raw, flag) => {
             const parsed = parseAccountList(raw, await deps.listAccounts(), flag)
+            if (parsed.ok && flag === '--reviewer') {
+              const refused = agentCoordinatorCallerRefusal(deps.getState(), caller, parsed.ids)
+              if (refused) return { ok: false, reply: refused }
+            }
             return parsed.ok ? parsed : { ok: false, reply: parsed.missing ? notFound(parsed.reason) : bad(parsed.reason) }
           },
           eligible: async (runId, role) => {
@@ -6253,6 +6287,12 @@ export async function handleCommand(
       // reviewRequest.ts has the command; the review start, the verdict and the state machine are the ones every review
       // has. The agents are listed for the reviewer's eligibility, as tasks-delegate lists them for its --reviewer.
       const sessionAlive = await sessionAliveOf(deps, routed)
+      // An agent coordinator's reviewer on a Claude/Codex account is its worker account alone; an ext_ agent passes
+      const namedReviewer = str(args.reviewer) === null ? undefined : reviewerNamed(str(args.reviewer)!.trim())
+      if (namedReviewer?.ok && 'accountIds' in namedReviewer.stored) {
+        const refused = agentCoordinatorCallerRefusal(s, caller, namedReviewer.stored.accountIds)
+        if (refused) return refused
+      }
       return requestReview(
         {
           state: () => deps.getState(),
@@ -6700,6 +6740,11 @@ export async function handleCommand(
         return bad('--account is required: the account the session runs on (from `accounts list`)')
       const accountArg = args.account === undefined ? undefined : str(args.account)
       if (accountArg === null) return bad('--account needs a value: an account id (from `accounts list`)')
+      // An agent coordinator starts sessions only on its worker account; a profile brings accounts of its own
+      {
+        const refused = agentCoordinatorCallerRefusal(s, caller, accountArg !== undefined ? [accountArg] : [''])
+        if (refused && (accountArg !== undefined || args.agentProfile !== undefined)) return refused
+      }
       if (args.cwd === undefined) return bad('--cwd is required: the folder the session starts in')
       const asked = str(args.cwd)
       if (asked === null) return bad('--cwd needs a value: a folder')
