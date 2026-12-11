@@ -24,7 +24,7 @@ const NOT_FOR_AGENTS = ['session.new.rollLabel', 'session.new.schedLabel', 'sess
 
 describe('New Session › a picked agent', () => {
   it('a picked terminal agent shows the picker and Start, with no title, none of an account’s options and no hint', () => {
-    const html = renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, openAgentIds: new Set<string>() }))
+    const html = renderToStaticMarkup(React.createElement(AgentTerminalStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, openAgentIds: new Set<string>(), remember: false, onRemember: () => {}, rememberAt: 'D:/work/app' }))
     expect(html).toContain('<span id="picker"></span>')
     expect(html).not.toContain('remote.sessions.sessionTitle')
     for (const k of NOT_FOR_AGENTS) expect(html).not.toContain(k)
@@ -32,7 +32,7 @@ describe('New Session › a picked agent', () => {
   })
 
   it('a picked chat agent shows the picker and Start, with no title or first message, none of an account’s options and no hint', () => {
-    const html = renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {} }))
+    const html = renderToStaticMarkup(React.createElement(AgentChatStart, { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app' }))
     expect(html).toContain('<span id="picker"></span>')
     expect(html).not.toContain('remote.sessions.sessionTitle')
     expect(html).not.toContain('remote.sessions.prompt')
@@ -94,5 +94,37 @@ describe('New Session › the agent sessions to open again', () => {
     expect(dialog).toContain('<AcpReopenList route={cwd ?? listPath} disabled={starting} onOpen={onOpen} showError />')
     expect(dialog).toContain('setRows(reopenableOf(acpRowsOf(r.body)))')
     expect(dialog).toContain('{showError && listError !== null && <p className="modal-hint">{listError}</p>}')
+  })
+})
+
+describe('New Session › the kind switch and the folder default', () => {
+  const noRemember = { picker, agent, cwd: 'D:/work/app', listPath: null, onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app' }
+  it('a picked agent keeps "remember this account for this project", unticked by default', () => {
+    for (const html of [
+      renderToStaticMarkup(React.createElement(AgentTerminalStart, { ...noRemember, openAgentIds: new Set<string>() })),
+      renderToStaticMarkup(React.createElement(AgentChatStart, noRemember))
+    ]) {
+      expect(html).toContain('session.new.saveDefaultAccount')
+      expect(html).not.toMatch(/type="checkbox" checked=""/)
+    }
+    const on = renderToStaticMarkup(React.createElement(AgentChatStart, { ...noRemember, remember: true }))
+    expect(on).toMatch(/type="checkbox" checked=""/)
+  })
+  it('remembers the agent for the folder after a start, by kind, and reads it when the folder is known', () => {
+    expect(dialog).toContain("void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'terminal' })")
+    expect(dialog).toContain("void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'chat' })")
+    const read = dialog.indexOf('void window.api.projects.getDefaultAgent(root ?? cwd)')
+    expect(read).toBeGreaterThan(-1)
+    expect(read).toBeLessThan(dialog.indexOf('const id = await window.api.projects.getDefaultAccount(root ?? cwd)'))
+    expect(dialog).toContain('const p = defaultAgentPick(folderAgent, kind, groups)')
+    expect(dialog).toMatch(/if \(folderAgent === null \|\| touched\.current\) return/)
+    expect(dialog).toContain('remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}')
+  })
+  it('the kind switch moves only an agent pick, or an account pick no account group offers', () => {
+    expect(dialog).toContain('if (agentPick === null && hasAccountGroup(groups)) return')
+    expect(dialog).toContain('const next = pickAfterKindSwitch(current, groups)')
+    // Chat offered only through agent sessions: no account group, so the account pick moves to the first enabled agent
+    expect(dialog).toContain('[kind, groupsKey]')
+    expect(dialog).toContain("else { setAgentPick(null); setAccountIds([next.id]) }")
   })
 })

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type {
   Account,
+  DefaultAgent,
   BranchRef,
   ScheduleConfig,
   SessionKind,
@@ -40,7 +41,7 @@ import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
 import type { AgentDetection } from '../../../core/agents/detect'
 import type { AgentUsageStore } from '../../../core/agentTerminals/usage'
 import { isTerminalPresetRegistration } from '../../../core/agentTerminals/ids'
-import { loadAgentPickData, pickItemOf, sessionPickGroups, type SessionPick } from '../lib/sessionPick'
+import { defaultAgentPick, hasAccountGroup, loadAgentPickData, pickAfterKindSwitch, pickItemOf, pickValue, sessionPickGroups, type SessionPick } from '../lib/sessionPick'
 import { SessionAccountSelect } from './SessionAccountSelect'
 import {
   acpRefusalMessage,
@@ -155,6 +156,7 @@ export function NewSessionDialog({
   const chatAgentsOn = agentSessions && onAgentSession !== undefined
   const [agentData, setAgentData] = useState<{ regs: ExternalReviewer[]; detection: AgentDetection | null; usage: AgentUsageStore } | null>(null)
   const [agentPick, setAgentPick] = useState<string | null>(null)
+  const [folderAgent, setFolderAgent] = useState<DefaultAgent | null>(null)
   // Read once, and only while the Host holds agent sessions: a Host without them gets no agent read at all
   useEffect(() => {
     if (!agentSessions) return
@@ -360,6 +362,7 @@ export function NewSessionDialog({
       setRepoProbe(probe)
       if (probe.kind !== 'repo') setUseWorktree(false)
       const root = probe.kind === 'repo' ? probe.root : null
+      void window.api.projects.getDefaultAgent(root ?? cwd).then((a) => { if (!cancelled) setFolderAgent(a) }, () => {})
       const id = await window.api.projects.getDefaultAccount(root ?? cwd)
       if (cancelled || !id || touched.current || !accounts.some((a) => a.id === id)) return
       setAccountIds((prev) => (prev.includes(id) ? prev : [id, ...prev.slice(1)]))
@@ -436,6 +439,24 @@ export function NewSessionDialog({
   // The one account list (S5c Task 5): slot 0's accounts under Claude and Codex, then the agents this kind lists. A picked
   // agent the list no longer offers, or whose program is missing, leaves the dialog on the account form.
   const groups = sessionPickGroups({ sessionKind: kind, accounts: options(0), regs: agentData?.regs ?? [], commandExists: agentData?.detection?.commandExists ?? {}, usage: agentData?.usage ?? {}, now: Date.now(), terminalAgents: terminalAgentsOn, chatAccounts: chatEnabled, chatAgents: chatAgentsOn })
+  const groupsKey = groups.map((g) => g.kind + ':' + g.items.map((i) => pickValue(i.pick) + (i.disabled ? '!' : '')).join(',')).join('|')
+  // The kind switch (R15): only an agent pick the new list lacks moves, or an account pick when no account is offered
+  useEffect(() => {
+    if (agentPick === null && hasAccountGroup(groups)) return
+    const current: SessionPick = agentPick !== null ? { kind: 'agent', id: agentPick } : { kind: 'account', id: accountIds[0] ?? '' }
+    const next = pickAfterKindSwitch(current, groups)
+    if (next === null || pickValue(next) === pickValue(current)) return
+    if (next.kind === 'agent') setAgentPick(next.id)
+    else { setAgentPick(null); setAccountIds([next.id]) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind, groupsKey])
+  // The folder's remembered agent, unless the person has picked something themselves
+  useEffect(() => {
+    if (folderAgent === null || touched.current) return
+    const p = defaultAgentPick(folderAgent, kind, groups)
+    if (p !== null) setAgentPick(p.id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folderAgent, groupsKey])
   const agentItem = agentPick === null ? undefined : pickItemOf(groups, { kind: 'agent', id: agentPick })
   const agentChosen = agentItem !== undefined && !agentItem.disabled ? agentItem : undefined
   // The agent terminal sessions to open again are listed under an account's Terminal form once a terminal agent is
@@ -673,6 +694,7 @@ export function NewSessionDialog({
             onOpen={onAgentSession}
             onCancel={onCancel}
             onStarting={setAgentStarting}
+            remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}
           />
         ) : agentChosen && kind === 'terminal' && onAgentTerminal ? (
           <AgentTerminalStart
@@ -684,6 +706,7 @@ export function NewSessionDialog({
             onCancel={onCancel}
             onStarting={setAgentStarting}
             openAgentIds={openAgentIds}
+            remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}
           />
         ) : (
           <>
@@ -972,7 +995,10 @@ export function AgentChatStart({
   listPath,
   onOpen,
   onCancel,
-  onStarting
+  onStarting,
+  remember,
+  onRemember,
+  rememberAt
 }: {
   picker: React.ReactNode
   agent: { id: string; name: string }
@@ -981,6 +1007,9 @@ export function AgentChatStart({
   onOpen: (tab: AcpTabRef) => void
   onCancel: () => void
   onStarting: (s: boolean) => void
+  remember: boolean
+  onRemember: (v: boolean) => void
+  rememberAt: string | null
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [starting, setStarting] = useState(false)
@@ -1003,7 +1032,10 @@ export function AgentChatStart({
       if (!mounted.current) return
       const [row] = r.status === 200 ? acpRowsOf([r.body]) : []
       // Its calls go through the folder it was started in, which main has just allowed
-      if (row) return onOpen(acpTabOf(row, cwd))
+      if (row) {
+        if (remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'chat' })
+        return onOpen(acpTabOf(row, cwd))
+      }
       setError(tm(acpRefusalMessage(r, { agent: agent.name })))
     } catch (err) {
       if (mounted.current) setError(callErrorText(err))
@@ -1022,6 +1054,7 @@ export function AgentChatStart({
         <label>{t('session.field.account')}</label>
         {picker}
       </div>
+      <label className="row check-small"><input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />{t('session.new.saveDefaultAccount')}</label>
       {error !== null && <p className="warn">{error}</p>}
       <div className="row right">
         <button onClick={onCancel} disabled={starting}>
@@ -1200,7 +1233,10 @@ export function AgentTerminalStart({
   onOpen,
   onCancel,
   onStarting,
-  openAgentIds
+  openAgentIds,
+  remember,
+  onRemember,
+  rememberAt
 }: {
   picker: React.ReactNode
   agent: { id: string; name: string }
@@ -1210,6 +1246,9 @@ export function AgentTerminalStart({
   onCancel: () => void
   onStarting: (s: boolean) => void
   openAgentIds: ReadonlySet<string>
+  remember: boolean
+  onRemember: (v: boolean) => void
+  rememberAt: string | null
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [starting, setStarting] = useState(false)
@@ -1233,6 +1272,7 @@ export function AgentTerminalStart({
       // Through the folder picked, which main allows; its tab's calls go through it too
       const r = await startAgentTerminal(localAcpCall(cwd), { agentId: agent.id, cwd, title: '', agentName: agent.name })
       if (!mounted.current) return
+      if ('tab' in r && remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'terminal' })
       if ('tab' in r) return onOpen(r.tab)
       setError(tm(r.refusal))
     } catch (err) {
@@ -1252,6 +1292,7 @@ export function AgentTerminalStart({
         <label>{t('session.field.account')}</label>
         {picker}
       </div>
+      <label className="row check-small"><input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />{t('session.new.saveDefaultAccount')}</label>
       {error !== null && <p className="warn">{error}</p>}
       <div className="row right">
         <button onClick={onCancel} disabled={starting}>
