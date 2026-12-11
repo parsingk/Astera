@@ -79,7 +79,11 @@ export function SessionRow({
       onClick={onOpenPreview}
     >
       {e.agent ? (
-        <AgentBadge kind={e.agent.kind} />
+        <>
+          {/* An agent has no colour: the dot keeps its place with nothing drawn, so its logo sits in the badge's column */}
+          <span className="color-dot" style={{ visibility: 'hidden' }} />
+          <AgentBadge kind={e.agent.kind} />
+        </>
       ) : (
         <>
           {/* A ghost gets a hollow dot: its colour is a single grey, so colour alone would not separate

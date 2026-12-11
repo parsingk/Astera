@@ -86,13 +86,16 @@ const renderRow = (entry: HistoryEntry): string =>
 
 describe('SessionRow', () => {
   // The person's rule: a row that existed before keeps its form. An agent row is a Claude/Codex row with the agent's logo
-  // in the place of the account's dot and badge: title, time, resume button, the same tooltip.
-  it('draws an agent row as a Claude/Codex row, its logo alone in the place of the dot and badge', () => {
+  // in the place of the account's badge: title, time, resume button, the same tooltip. The agent has no colour, so the
+  // dot keeps its place with nothing drawn (as in Settings > Accounts), and the logo and title line up with the badge and
+  // title of the Claude/Codex rows (the screen check: they started 14 px to the left).
+  it('draws an agent row as a Claude/Codex row: the dot’s place kept with nothing drawn, its logo in the badge’s place', () => {
     const agentHtml = renderRow(agentEntry)
     const agentLogo = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'antigravity' }))
+    const hiddenDot = '<span class="color-dot" style="visibility:hidden"></span>'
     const dotAndBadge = '<span class="color-dot" style="background:#888"></span>' + renderToStaticMarkup(React.createElement(ProviderBadge, { provider: undefined }))
-    expect(agentHtml).toContain(agentLogo)
-    expect(agentHtml.replace(agentLogo, dotAndBadge)).toBe(renderRow(claudeEntry))
+    expect(agentHtml).toContain(`<li class="session-row" title="${/title="([^"]*)"/.exec(agentHtml)?.[1] ?? ''}">${hiddenDot}${agentLogo}<span class="entry-title">`)
+    expect(agentHtml.replace(hiddenDot + agentLogo, dotAndBadge)).toBe(renderRow(claudeEntry))
   })
 
   it('reads only the time in the row\'s meta and "<title> · <time>" in its tooltip, with no agent name or step count', () => {
