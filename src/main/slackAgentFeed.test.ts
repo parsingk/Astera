@@ -224,6 +224,27 @@ describe("the app-held Slack quotes an agent terminal's last answer (release ste
     }
   })
 
+  it('reads with the conversation a push names after the turn end, as the wait fires (agy reports it late)', async () => {
+    vi.useFakeTimers()
+    const { feed, calls, terminalAnswer } = setup({ terminalAnswer: async () => 'late answer' })
+    feed.agentTerminal(agt({ notify: true, agentKind: 'antigravity' }))
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS / 2)
+    feed.agentTerminal(agt({ conversationId: 'conv-1', agentKind: 'antigravity' }))
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS)
+    expect(terminalAnswer).toHaveBeenCalledWith(AGT, { conversationId: 'conv-1', agentKind: 'antigravity' })
+    expect(calls).toEqual([`register ${AGT} Antigravity /w`, `done ${AGT} late answer`])
+  })
+
+  it('posts once, with no quote and no read, when no push named a conversation by the time the wait fires', async () => {
+    vi.useFakeTimers()
+    const { feed, calls, terminalAnswer } = setup({ terminalAnswer: async () => 'x' })
+    feed.agentTerminal(agt({ notify: true }))
+    feed.agentTerminal(agt({ state: 'working' }))
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS * 2)
+    expect(terminalAnswer).not.toHaveBeenCalled()
+    expect(calls).toEqual([`register ${AGT} Antigravity /w`, `done ${AGT} null`])
+  })
+
   it('a needs-you is told at once', async () => {
     vi.useFakeTimers()
     const { feed, calls, terminalAnswer } = setup({ terminalAnswer: async () => 'x' })

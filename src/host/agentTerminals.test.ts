@@ -895,8 +895,12 @@ describe('agent terminals: state', () => {
     await writeStatus(file, { at: 2_000_100, state: 'waiting', prompt: null, sessionId: 'ses_1' })
     await sleep(150)
     expect(m.turnOf(oc.id, 2_000_300)).toEqual({ alive: true, state: 'waiting', prompt: null })
-    // Nothing changed for anyone listening: only the first state was told, and silently
-    expect(told).toEqual([{ state: 'waiting', prompt: null, alive: true, notify: false }])
+    // Nothing changed for anyone listening: only the first state was told, and silently, and once more with the session's
+    // conversation (the file's first read gave it)
+    expect(told).toEqual([
+      { state: 'waiting', prompt: null, alive: true, notify: false },
+      { state: 'waiting', prompt: null, alive: true, notify: false }
+    ])
   })
 
   it('a session that ends before it reported anything, or after a clear, still tells its end', async () => {
@@ -935,6 +939,8 @@ describe('agent terminals: state', () => {
     expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
     expect(m.list()[0]).toMatchObject({ state: 'waiting' })
     expect(told).toEqual([
+      { state: 'working', prompt: null, alive: true, notify: false },
+      // the file's first read also gave the conversation: the state told again, to nobody
       { state: 'working', prompt: null, alive: true, notify: false },
       { state: 'waiting', prompt: 'permission', alive: true, notify: true }
     ])
@@ -1920,6 +1926,26 @@ function until<T>(check: () => T | undefined | false, ms = 20_000): Promise<T> {
     tick()
   })
 }
+
+describe('agent terminals: a new conversation id is told (release step 6, Task 5)', () => {
+  it('a new conversation id is told once, as the same state with notify false, the record already holding it', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, row.id), { agent_state: 'working' })
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    const told: Array<{ s: AgentTerminalSignal; conversationId?: string }> = []
+    m.subscribe((id, s) => told.push({ s, conversationId: m.record(id)?.conversationId }))
+    await writeStatus(statusFileOf(profileDir, row.id), { agent_state: 'working', conversation_id: 'conv-1' })
+    await until(() => told.length > 0)
+    expect(told).toEqual([{ s: { state: 'working', prompt: null, alive: true, notify: false }, conversationId: 'conv-1' }])
+    // The same id again says nothing more
+    await writeStatus(statusFileOf(profileDir, row.id), { agent_state: 'working', conversation_id: 'conv-1', model: { id: 'gemini-3-pro' } })
+    await until(() => m.modelOf(row.id) === 'gemini-3-pro')
+    expect(told).toHaveLength(1)
+    ptys.exit(row.ptyId!)
+  })
+})
 
 describe('agent terminals: the last answer of a terminal (release step 6, Task 5)', () => {
   const SES = 'ses_a1B2c3D4e5F6g7H8i9J0k1L2m3'

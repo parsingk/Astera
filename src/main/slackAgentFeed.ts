@@ -104,6 +104,7 @@ export function createSlackAgentFeed(d: {
   }
   const ended = (id: string): void => {
     cancelWaits(id)
+    conversations.delete(id)
     if (!followed(id)) return
     ending.add(id)
     d.notifier.onAgentEnded(id)
@@ -113,6 +114,8 @@ export function createSlackAgentFeed(d: {
   const waits = new Map<string, Set<ReturnType<typeof setTimeout>>>()
   const generation = new Map<string, number>()
   let disposed = false
+  /** Each agent terminal's conversation and agent kind, from the latest push that named them. */
+  const conversations = new Map<string, { conversationId: string; agentKind: AgentHistoryKind }>()
   const cancelWaits = (id: string): void => {
     generation.set(id, (generation.get(id) ?? 0) + 1)
     for (const t of waits.get(id) ?? []) clearTimeout(t)
@@ -128,7 +131,7 @@ export function createSlackAgentFeed(d: {
 
   /** An agent terminal's turn end, posted once its answer had time to be written; a push that names no conversation, and a
    *  read that fails or is empty, still post it, with no excerpt (a failure logged once). */
-  const terminalTurnDone = (id: string, c: { conversationId: string; agentKind: AgentHistoryKind } | null): void => {
+  const terminalTurnDone = (id: string): void => {
     const gen = generation.get(id) ?? 0
     const timer = setTimeout(() => {
       const mine = waits.get(id)
@@ -136,6 +139,8 @@ export function createSlackAgentFeed(d: {
       if (mine?.size === 0) waits.delete(id)
       void (async () => {
         let excerpt: string | null = null
+        // The latest the Host has told by now: agy reports its conversation after its first turn's end
+        const c = conversations.get(id) ?? null
         if (c !== null) {
           try {
             excerpt = (await d.terminalAnswer(id, c))?.trim() || null
@@ -161,16 +166,17 @@ export function createSlackAgentFeed(d: {
         const v = record(m)
         if (v === null || v.t !== 'agent-terminal-state' || typeof v.id !== 'string' || !isAgentTerminalId(v.id)) return
         if (typeof v.alive !== 'boolean') return
+        if (v.alive && typeof v.conversationId === 'string' && v.conversationId !== '' && (v.agentKind === 'antigravity' || v.agentKind === 'opencode')) {
+          conversations.set(v.id, { conversationId: v.conversationId, agentKind: v.agentKind })
+        }
         if (!v.alive) return ended(v.id)
         if (!followed(v.id)) {
           if (v.slack !== true) return
           follow(v.id, str(v.title) || str(v.name) || v.id, str(v.cwd))
         }
         if (v.notify !== true) return
-        if (v.prompt === null || v.prompt === undefined) {
-          const kind = v.agentKind === 'antigravity' || v.agentKind === 'opencode' ? v.agentKind : null
-          terminalTurnDone(v.id, typeof v.conversationId === 'string' && v.conversationId !== '' && kind !== null ? { conversationId: v.conversationId, agentKind: kind } : null)
-        } else d.notifier.onAgentNeedsYou(v.id)
+        if (v.prompt === null || v.prompt === undefined) terminalTurnDone(v.id)
+        else d.notifier.onAgentNeedsYou(v.id)
       }),
     acpSession: (m) =>
       guarded('an agent chat push', () => {

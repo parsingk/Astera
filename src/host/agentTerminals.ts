@@ -286,6 +286,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     updateAgentTerminalRegistry(d.profileDir, (records) => records.map((r) => (r.id === id ? { ...r, conversationId } : r))).catch((e: unknown) =>
       log(`agent terminal ${id}: its conversation could not be recorded (${codeOf(e)})`)
     )
+    // The app reads a terminal's last answer by this id, and agy's turn end (OSC 7501) can come before it: the same state is
+    // told again, to nobody (notify false), carrying it
+    if (s.alive) tell(s, { state: s.state, prompt: s.prompt, alive: true, notify: false })
   }
 
   /** agy's quota buckets, written to the profile when they changed or a minute has passed. A status with no quota writes
