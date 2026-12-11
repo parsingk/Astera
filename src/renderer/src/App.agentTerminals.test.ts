@@ -57,7 +57,7 @@ describe('New Session › Terminal › an agent', () => {
   it('choosing an agent starts it through the Host and opens one tab', async () => {
     const command = vi.fn(async () => ({ status: 200, body: ROW }))
     vi.stubGlobal('window', { api: { orch: { command } } })
-    // The dialog's start, as TerminalAgentFields calls it: through the folder picked, which main allows
+    // The dialog's start, as AgentTerminalStart calls it: through the folder picked, which main allows
     const r = await startAgentTerminal(localAcpCall('D:/work/app'), { agentId: 'ext_0000000a', cwd: 'D:/work/app', title: '', agentName: 'Antigravity (work)' })
     expect(command.mock.calls).toEqual([['D:/work/app', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/work/app' }]])
     if (!('tab' in r)) throw new Error('the start was refused')
@@ -74,23 +74,25 @@ describe('New Session › Terminal › an agent', () => {
   })
 
   it('is wired: the dialog starts through the Host and hands the tab to App, which places it as a session tab', () => {
-    expect(dialog).toContain("startAgentTerminal(localAcpCall(cwd), { agentId: choice.id, cwd, title, agentName: choice.name })")
+    expect(dialog).toContain("startAgentTerminal(localAcpCall(cwd), { agentId: agent.id, cwd, title: '', agentName: agent.name })")
     expect(dialog).toContain("if ('tab' in r) return onOpen(r.tab)")
-    expect(dialog).toContain('terminalAgentChoices(')
-    // Final review, Minor 2: whether the agent asks before it runs a command, from the app-wide permission mode
-    expect(dialog).toContain('<p className="modal-hint">{tm(terminalAgentAskHint(choice.name, bypass))}</p>')
-    expect(dialog).toContain('bypass={appWideYolo}')
+    expect(dialog).toContain('sessionPickGroups(')
+    // S5c: the agent is an item of the one account list, and S5b's agent list, its hints and the Agent kind are gone
+    for (const gone of ['terminalAgentAskHint', 'session.new.terminalAgents.chosen', 'bypass={appWideYolo}', "t('session.kind.agent')", 'setAgentKind', 'TerminalAgentList', 'AgentSessionFields']) expect(dialog).not.toContain(gone)
     // A picked agent takes the place of every field an account's session has (account, profile, roll, schedule)
-    expect(dialog).toMatch(/\) : terminalChoice && terminalChoices && onAgentTerminal \? \(\s*<TerminalAgentFields/)
-    // Offered in the Terminal kind only, below the accounts, and the ended ones listed to open again
-    expect(dialog).toContain("const terminalAgentsOffered = terminalAgentsOn && !agentOn && kind === 'terminal'")
+    expect(dialog).toMatch(/\) : agentChosen && kind === 'terminal' && onAgentTerminal \? \(\s*<AgentTerminalStart/)
+    // The ended and running ones listed to open again, in the Terminal kind once a terminal agent is registered
+    expect(dialog).toContain("const terminalAgentsOffered = terminalAgentsOn && kind === 'terminal' && (agentData?.regs.some(isTerminalPresetRegistration) ?? false)")
     expect(dialog).toContain('setRows(r.status === 200 ? agentTerminalRowsOf(r.body) : [])')
     expect(dialog).toContain('const offered = reopenableAgentRows(rows, openAgentIds)')
-    // Task 9 review, minor 5: the Agent kind is held only while an agent terminal starts; an ACP start leaves it as it was
-    expect(dialog).toContain('disabled={starting || (agentStarting && !agentOn)}')
+    // Chat is held while an agent starts, and offered when the Host has proc or agent sessions (R14)
+    expect(dialog).toContain('disabled={!chatOffered || agentStarting}')
     expect(app).toMatch(/onAgentTerminal=\{\(tab\) => \{[\s\S]*?openAgentTerminal\(tab, pending\)/)
     expect(app).toContain('updateAgentTabs((prev) => openAgentTerminalTab(prev, next))')
     expect(app).toContain('place(layoutRef.current, next.sessionId, splitDir, null, background)')
+    // R16: a tab's label is the item's label, for an agent terminal and for the agent part of an ACP tab
+    expect(grid).toContain("title: t('session.pick.agentAccount', { name: g.name }),")
+    expect(grid).toContain("agentName: a.agentName === null ? null : t('session.pick.agentAccount', { name: a.agentName })")
   })
 
   it('takes agent terminals back on mount and follows main’s two events, by id', () => {

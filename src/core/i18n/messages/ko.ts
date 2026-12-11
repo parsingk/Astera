@@ -2212,7 +2212,6 @@ export const ko = {
   // (kindHostOld); 계정이 Codex 인지 Claude 인지는 더 이상 가리지 않는다.
   'session.kind.terminal': '터미널',
   'session.kind.chat': '대화',
-  'session.kind.agent': '에이전트',
   'session.pick.usage': '{bucket} {percent}% 남음 · {date} 리셋',
   'session.pick.usageReset': '{bucket} 리셋됨 · 아직 확인 안 함',
   'session.pick.agentAccount': '{name} 계정',
@@ -2220,15 +2219,9 @@ export const ko = {
   'session.pick.missing': '못 찾음',
   'session.new.kindLabel': '세션 방식',
   'session.new.kindHostOld': 'Host 가 새 버전으로 바뀐 뒤 사용할 수 있습니다',
-  // S5 Task 11: the New Session dialog's Agent kind: a registered external agent to start, or an agent session to open again
-  'session.new.agent.pick': '등록된 에이전트',
+  // S5 Task 11: the New Session dialog's agent sessions to open again
   'session.new.agent.reopen': '다시 열 수 있는 에이전트 세션',
-  'session.new.agent.none': '등록된 외부 에이전트가 없습니다. 설정 › 에이전트에서 추가하세요.',
-  // S5b Task 9: New Session › Terminal's terminal agents (Antigravity, OpenCode), opened as a session tab
-  'session.new.terminalAgents': '에이전트',
-  'session.new.terminalAgents.chosen': '{agent}은(는) 자체 터미널에서 열리고 자체 로그인을 씁니다. 그래서 계정, 자동 재개, 스케줄러는 적용되지 않습니다.',
-  'session.new.terminalAgents.bypass': '설정 › 에이전트 › 권한 확인 없이 에이전트 실행이 켜져 있어서 {agent}은(는) 묻지 않고 명령을 실행할 수 있습니다. 실행 전에 묻게 하려면 그곳에서 끄세요.',
-  'session.new.terminalAgents.asks': '설정 › 에이전트 › 권한 확인 없이 에이전트 실행이 꺼져 있어서 {agent}은(는) 명령을 실행하거나 파일을 바꾸기 전에 먼저 묻습니다.',
+  // S5b Task 9: New Session › Terminal's agent terminal sessions (Antigravity, OpenCode) to open again in a session tab
   'session.new.terminalAgents.reopen': '이어서 할 수 있는 끝난 에이전트 세션',
   'session.new.terminalAgents.running': '탭이 열려 있지 않은 실행 중인 에이전트 세션',
   'session.new.folderNotSelected': '(선택 안 됨)',

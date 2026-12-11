@@ -1083,8 +1083,6 @@ label.field > span:first-child { display: block; font-size: 12px; color: var(--t
 }
 .kind-segmented .segmented.active { color: var(--text); border-color: var(--accent); background: var(--elevated); }
 .kind-segmented .segmented:disabled { opacity: 0.5; cursor: not-allowed; }
-/* New Session › Terminal's agents (S5b Task 9): one toggle per registration, wrapping onto more rows in a narrow dialog */
-.kind-segmented.terminal-agents { flex-wrap: wrap; }
 /* An agent terminal tab's head row (an ended session, a refused resume): its refusal in the danger colour */
 .agent-terminal-error { color: var(--danger); }
 /* The kind toggle's own hint and disabled-reason note. Scoped to its own class rather than written as

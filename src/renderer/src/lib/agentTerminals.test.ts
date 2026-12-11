@@ -21,7 +21,6 @@ import {
   resumeAgentTerminal,
   startAgentTerminal,
   stopAgentTerminal,
-  terminalAgentAskHint,
   terminalAgentChoices,
   withAgentHeld,
   withAgentRow,
@@ -73,15 +72,6 @@ describe('terminalAgentChoices', () => {
       { id: 'ext_0000000c', name: 'OpenCode', preset: 'opencode' }
     ])
     expect(terminalAgentChoices([])).toEqual([])
-  })
-})
-
-// Final review, Minor 2: the Terminal kind's agent form replaces the one with Claude's "start without permission prompts"
-// checkbox, and the Host applies Astera's permission mode, whose default is bypass. The form says which applies.
-describe('terminalAgentAskHint', () => {
-  it('says the agent may run commands without asking while the permission mode is bypass, and that it asks otherwise', () => {
-    expect(terminalAgentAskHint('Antigravity (work)', true)).toEqual({ key: 'session.new.terminalAgents.bypass', params: { agent: 'Antigravity (work)' } })
-    expect(terminalAgentAskHint('OpenCode', false)).toEqual({ key: 'session.new.terminalAgents.asks', params: { agent: 'OpenCode' } })
   })
 })
 

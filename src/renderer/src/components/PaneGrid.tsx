@@ -885,8 +885,10 @@ export function PaneGrid({
                   tabId,
                   kind: 'session',
                   sessionId: g.sessionId,
-                  // The agent's name, the session's title after it, its spinner, and a mark while it waits on the person
+                  // The session's title, its spinner, and a mark while it waits on the person; its label is the label of
+                  // its item in New Session's account list (R16)
                   ...agentTabDraw(g),
+                  title: t('session.pick.agentAccount', { name: g.name }),
                   color: REMOTE_TAB_COLOR,
                   profileTooltip: null,
                   sandboxKind: undefined,
@@ -900,7 +902,8 @@ export function PaneGrid({
                   tabId,
                   kind: 'session',
                   sessionId: a.id,
-                  title: acpTabTitle(a),
+                  // Its agent part is the label of the agent's item in New Session's account list (R16)
+                  title: acpTabTitle({ ...a, agentName: a.agentName === null ? null : t('session.pick.agentAccount', { name: a.agentName }) }),
                   color: REMOTE_TAB_COLOR,
                   busy: acpStatus[a.id] === 'working',
                   // Struck through only once ended: a starting session has no live agent yet

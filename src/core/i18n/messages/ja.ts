@@ -2058,7 +2058,6 @@ export const ja: Catalog = {
   'session.field.account': 'アカウント',
   'session.kind.terminal': 'ターミナル',
   'session.kind.chat': 'チャット',
-  'session.kind.agent': 'エージェント',
   'session.pick.usage': '{bucket} 残り {percent}% · {date} にリセット',
   'session.pick.usageReset': '{bucket} リセット済み · まだ確認していません',
   'session.pick.agentAccount': '{name} アカウント',
@@ -2066,15 +2065,9 @@ export const ja: Catalog = {
   'session.pick.missing': '見つかりません',
   'session.new.kindLabel': 'セッションの種類',
   'session.new.kindHostOld': 'Host が新しいバージョンに置き換わると使えるようになります',
-  // S5 Task 11: the New Session dialog's Agent kind: a registered external agent to start, or an agent session to open again
-  'session.new.agent.pick': '登録済みのエージェント',
+  // S5 Task 11: the New Session dialog's agent sessions to open again
   'session.new.agent.reopen': '開き直せるエージェントのセッション',
-  'session.new.agent.none': '登録済みの外部エージェントがありません。設定 › エージェントで追加してください。',
-  // S5b Task 9: New Session › Terminal's terminal agents (Antigravity, OpenCode), opened as a session tab
-  'session.new.terminalAgents': 'エージェント',
-  'session.new.terminalAgents.chosen': '{agent} は自分のターミナルで開き、自分のサインインを使います。そのため、アカウント、自動再開、スケジューラーは適用されません。',
-  'session.new.terminalAgents.bypass': '設定 › エージェント › 権限確認なしでエージェントを実行 がオンのため、{agent} は確認せずにコマンドを実行することがあります。実行前に確認させるには、そこでオフにしてください。',
-  'session.new.terminalAgents.asks': '設定 › エージェント › 権限確認なしでエージェントを実行 がオフのため、{agent} はコマンドを実行したりファイルを変更したりする前に確認します。',
+  // S5b Task 9: New Session › Terminal's agent terminal sessions (Antigravity, OpenCode) to open again in a session tab
   'session.new.terminalAgents.reopen': '再開できる終了したエージェントのセッション',
   'session.new.terminalAgents.running': 'タブが開いていない実行中のエージェントのセッション',
   'session.new.folderNotSelected': '(未選択)',

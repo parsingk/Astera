@@ -2072,7 +2072,6 @@ export const es: Catalog = {
   'session.field.account': 'Cuenta',
   'session.kind.terminal': 'Terminal',
   'session.kind.chat': 'Chat',
-  'session.kind.agent': 'Agente',
   'session.pick.usage': '{bucket} {percent}% restante · se reinicia el {date}',
   'session.pick.usageReset': '{bucket} reiniciado · aún sin comprobar',
   'session.pick.agentAccount': 'Cuenta de {name}',
@@ -2080,15 +2079,9 @@ export const es: Catalog = {
   'session.pick.missing': 'No encontrado',
   'session.new.kindLabel': 'Tipo de sesión',
   'session.new.kindHostOld': 'Disponible cuando el Host se haya sustituido por la versión nueva',
-  // S5 Task 11: the New Session dialog's Agent kind: a registered external agent to start, or an agent session to open again
-  'session.new.agent.pick': 'Agente registrado',
+  // S5 Task 11: the New Session dialog's agent sessions to open again
   'session.new.agent.reopen': 'Sesiones de agente que puedes volver a abrir',
-  'session.new.agent.none': 'No hay ningún agente externo registrado. Añade uno en Configuración › Agentes.',
-  // S5b Task 9: New Session › Terminal's terminal agents (Antigravity, OpenCode), opened as a session tab
-  'session.new.terminalAgents': 'Agentes',
-  'session.new.terminalAgents.chosen': '{agent} se abre en su propio terminal y usa su propio inicio de sesión, así que la cuenta, la reanudación automática y el programador no se aplican.',
-  'session.new.terminalAgents.bypass': '{agent} puede ejecutar comandos sin preguntarte antes, porque Configuración › Agentes › Ejecutar agentes sin comprobar permisos está activado. Desactívalo ahí para que pregunte.',
-  'session.new.terminalAgents.asks': '{agent} te pregunta antes de ejecutar un comando o cambiar un archivo, porque Configuración › Agentes › Ejecutar agentes sin comprobar permisos está desactivado.',
+  // S5b Task 9: New Session › Terminal's agent terminal sessions (Antigravity, OpenCode) to open again in a session tab
   'session.new.terminalAgents.reopen': 'Sesiones de agente terminadas que puedes reanudar',
   'session.new.terminalAgents.running': 'Sesiones de agente en ejecución sin pestaña abierta',
   'session.new.folderNotSelected': '(Sin seleccionar)',

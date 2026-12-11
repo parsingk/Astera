@@ -2099,7 +2099,6 @@ export const en: Record<keyof typeof ko, string> = {
   'session.field.account': 'Account',
   'session.kind.terminal': 'Terminal',
   'session.kind.chat': 'Chat',
-  'session.kind.agent': 'Agent',
   'session.pick.usage': '{bucket} {percent}% left · resets {date}',
   'session.pick.usageReset': '{bucket} reset · not checked yet',
   'session.pick.agentAccount': '{name} account',
@@ -2107,15 +2106,9 @@ export const en: Record<keyof typeof ko, string> = {
   'session.pick.missing': 'Not found',
   'session.new.kindLabel': 'Session type',
   'session.new.kindHostOld': 'Available once the Host has been replaced by the new version',
-  // S5 Task 11: the New Session dialog's Agent kind: a registered external agent to start, or an agent session to open again
-  'session.new.agent.pick': 'Registered agent',
+  // S5 Task 11: the New Session dialog's agent sessions to open again
   'session.new.agent.reopen': 'Agent sessions you can open again',
-  'session.new.agent.none': 'No external agent is registered. Add one in Settings › Agents.',
-  // S5b Task 9: New Session › Terminal's terminal agents (Antigravity, OpenCode), opened as a session tab
-  'session.new.terminalAgents': 'Agents',
-  'session.new.terminalAgents.chosen': '{agent} opens in its own terminal and uses its own sign-in, so the account, automatic resume and scheduler do not apply.',
-  'session.new.terminalAgents.bypass': '{agent} may run commands without asking you first, because Settings › Agents › Run agents without permission checks is on. Turn it off there to have it ask.',
-  'session.new.terminalAgents.asks': '{agent} asks you before it runs a command or changes a file, because Settings › Agents › Run agents without permission checks is off.',
+  // S5b Task 9: New Session › Terminal's agent terminal sessions (Antigravity, OpenCode) to open again in a session tab
   'session.new.terminalAgents.reopen': 'Ended agent sessions you can resume',
   'session.new.terminalAgents.running': 'Running agent sessions with no tab open',
   'session.new.folderNotSelected': '(Not selected)',

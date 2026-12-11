@@ -1,4 +1,4 @@
-// The app's ACP agent sessions (S5 Task 11) speak in every language the app does: the New Session dialog's Agent kind,
+// The app's ACP agent sessions (S5 Task 11) speak in every language the app does: the New Session dialog's reopen list,
 // a start's refusals, the twelve lifecycles, the pane's buttons and notices, and the words a refusal is given from its
 // code (the Host's sentences are the CLI's, never shown).
 import { describe, it, expect } from 'vitest'
@@ -8,10 +8,7 @@ const LIFECYCLES = ['created', 'starting', 'ready', 'running', 'awaitingApproval
 
 // The brief's keys, then the ones the app needs to word every refusal itself (the report lists them)
 const KEYS = [
-  'session.kind.agent',
-  'session.new.agent.pick',
   'session.new.agent.reopen',
-  'session.new.agent.none',
   'session.spawn.enforce.acpAgent',
   'session.spawn.signIn',
   ...LIFECYCLES.map((l) => `acp.lifecycle.${l}`),

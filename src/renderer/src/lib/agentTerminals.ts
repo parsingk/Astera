@@ -83,13 +83,6 @@ export function agentTerminalRowsOf(body: unknown): AgentTerminalRow[] {
   })
 }
 
-/** What New Session says of asking (final review, Minor 2): whether the agent is told to ask before it runs a command or
- *  changes a file, which follows Astera's app-wide permission mode (`bypass`) as a Claude terminal's bypass does, and
- *  where that is changed. With bypass on the agent is left to its own settings, so it may run commands unasked. */
-export function terminalAgentAskHint(agent: string, bypass: boolean): Message {
-  return { key: bypass ? 'session.new.terminalAgents.bypass' : 'session.new.terminalAgents.asks', params: { agent } }
-}
-
 /** The sessions the dialog offers to open in a tab: the ended ones, where Resume starts them on their own conversation,
  *  and a running one no tab is open for (`open`, the sessions with a tab), so a session whose tab went while it ran can
  *  always be brought back (final review, Important 1). */
