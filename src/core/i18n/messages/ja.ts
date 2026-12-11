@@ -2302,7 +2302,6 @@ export const ja: Catalog = {
   'history.agent.permSkip': '権限の確認なしで実行',
   'history.agent.where': 'その会話のフォルダー({folder})で新しいターミナルタブとして開きます。会話は {agent} が引き継ぎます。',
   'history.agent.open': '開く',
-  'history.agent.steps': '{n} ステップ',
   'history.agent.none': 'この会話を続けられる {agent} の登録がありません。',
   'history.agent.loadFailed': '登録済みのエージェントを読み取れませんでした: {error}',
   'history.agent.folderMissing': '会話のフォルダーがありません: {folder}',

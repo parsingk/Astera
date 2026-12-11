@@ -2286,7 +2286,6 @@ export const en: Record<keyof typeof ko, string> = {
   'history.agent.permSkip': 'Run without asking for permission',
   'history.agent.where': 'Opens in a new terminal tab in the conversation\'s folder ({folder}). {agent} picks the conversation up.',
   'history.agent.open': 'Open',
-  'history.agent.steps': '{n} steps',
   'history.agent.none': 'No {agent} is registered to continue this conversation.',
   'history.agent.loadFailed': 'Could not read the registered agents: {error}',
   'history.agent.folderMissing': 'The conversation\'s folder is gone: {folder}',

@@ -2427,7 +2427,6 @@ export const ko = {
   'history.agent.permSkip': '권한 확인 없이 실행',
   'history.agent.where': '그 대화의 폴더({folder})에서 새 터미널 탭으로 엽니다. 대화는 {agent}가 이어 갑니다.',
   'history.agent.open': '열기',
-  'history.agent.steps': '{n}단계',
   'history.agent.none': '이 대화를 이어 갈 {agent} 등록이 없습니다.',
   'history.agent.loadFailed': '등록된 에이전트를 읽지 못했습니다: {error}',
   'history.agent.folderMissing': '대화의 폴더가 없습니다: {folder}',

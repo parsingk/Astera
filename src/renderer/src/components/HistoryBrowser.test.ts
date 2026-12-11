@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { HistoryEntry, ProjectSummary } from '../../../core/types'
-import { ProjectRow, ScanStatus, SessionRow } from './HistoryBrowser'
+import { ProjectRow, ScanStatus, SessionRow, TranscriptPreviewModal } from './HistoryBrowser'
+import { AgentBadge, ProviderBadge } from './ProviderBadge'
 import { assistantLabel } from '../lib/agentHistory'
 
 // UnderstandingView.test.ts 와 같은 이유 — I18nProvider 의 효과는 renderToStaticMarkup 에서 돌지
@@ -84,35 +85,64 @@ const renderRow = (entry: HistoryEntry): string =>
   renderToStaticMarkup(React.createElement(SessionRow, { entry, account: undefined, unread: false, onOpenPreview: () => {}, onResume: () => {} }))
 
 describe('SessionRow', () => {
-  it('draws an agent row with its own logo alone, its name in the title and its step count after the time', () => {
-    const html = renderRow(agentEntry)
-    expect(html).toContain('provider-badge antigravity')
-    expect(html).not.toContain('provider-badge claude')
-    expect(html).not.toContain('color-dot')
-    expect(html).toContain('Antigravity ·')
-    expect(html).toContain(' · history.agent.steps {&quot;n&quot;:14}</span>')
+  // The person's rule: a row that existed before keeps its form. An agent row is a Claude/Codex row with the agent's logo
+  // in the place of the account's dot and badge: title, time, resume button, the same tooltip.
+  it('draws an agent row as a Claude/Codex row, its logo alone in the place of the dot and badge', () => {
+    const agentHtml = renderRow(agentEntry)
+    const agentLogo = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'antigravity' }))
+    const dotAndBadge = '<span class="color-dot" style="background:#888"></span>' + renderToStaticMarkup(React.createElement(ProviderBadge, { provider: undefined }))
+    expect(agentHtml).toContain(agentLogo)
+    expect(agentHtml.replace(agentLogo, dotAndBadge)).toBe(renderRow(claudeEntry))
   })
 
-  // The approved mockup's row: "Antigravity · 10분 전 · 14단계"
-  it('reads "<Agent> · <time> · <steps>" in the row\'s meta, and "<Agent> · <time>" with no steps', () => {
+  it('reads only the time in the row\'s meta and "<title> · <time>" in its tooltip, with no agent name or step count', () => {
     const sub = (h: string): string => /<span class="entry-sub">([^<]*)<\/span>/.exec(h)?.[1] ?? ''
-    expect(sub(renderRow(agentEntry))).toMatch(/^Antigravity · [^·]+ · history\.agent\.steps \{&quot;n&quot;:14\}$/)
-    const oc = sub(renderRow({ ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2' } }))
-    expect(oc).toMatch(/^OpenCode · [^·]+$/)
-    expect(sub(renderRow(claudeEntry))).not.toContain('·')
+    const tip = (h: string): string => /<li class="session-row" title="([^"]*)"/.exec(h)?.[1] ?? ''
+    for (const e of [agentEntry, { ...agentEntry, agent: { kind: 'opencode' as const, store: 'opencode-v2' as const } }]) {
+      const html = renderRow(e)
+      expect(sub(html)).toBe(sub(renderRow(claudeEntry)))
+      expect(tip(html)).toBe(tip(renderRow(claudeEntry)))
+      expect(html).not.toContain('Antigravity ·')
+      expect(html).not.toContain('OpenCode ·')
+      expect(html).not.toContain('history.agent.steps')
+    }
   })
 
-  it('names Codex for a Codex row and the agent for an agent row', () => {
-    expect(assistantLabel(claudeEntry, 'codex')).toBe('Codex')
-    expect(assistantLabel(agentEntry, undefined)).toBe('Antigravity')
-  })
-
-  it('leaves a Claude row as it was, and a row with no step count without one', () => {
+  it('leaves a Claude row as it was, and draws each agent row with its own logo', () => {
     const html = renderRow(claudeEntry)
     expect(html).toContain('color-dot')
     expect(html).toContain('provider-badge claude')
-    expect(html).not.toContain('history.agent.steps')
-    expect(renderRow({ ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2' } })).not.toContain('history.agent.steps')
+    expect(renderRow(agentEntry)).toContain('provider-badge antigravity')
     expect(renderRow({ ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2' } })).toContain('provider-badge opencode')
+  })
+})
+
+describe('TranscriptPreviewModal', () => {
+  const preview = { entryId: 'a1:s1', messages: [{ role: 'user' as const, text: 'hi' }, { role: 'assistant' as const, text: 'PONG' }], truncated: false }
+  const render = (speaker: string, p = preview): string =>
+    renderToStaticMarkup(React.createElement(TranscriptPreviewModal, { preview: p, speaker, onClose: () => {} }))
+  // The window as it was before the agents came: heading, the turns, one close button. Only the speaker's name follows the row.
+  const before = (speaker: string): string =>
+    '<div class="modal-backdrop"><div class="modal preview"><h2>history.entry.preview </h2><div class="preview-scroll">' +
+    '<p class="msg user"><b>history.preview.me</b> hi</p>' +
+    `<p class="msg assistant"><b>${speaker}</b> PONG</p>` +
+    '</div><div class="row right"><button>common.close</button></div></div></div>'
+
+  it('is the same window for an agent row as for a Claude or Codex row: no hint line and no continue button', () => {
+    expect(render('Claude')).toBe(before('Claude'))
+    expect(render('Antigravity')).toBe(before('Antigravity'))
+    expect(render('OpenCode')).toBe(before('OpenCode'))
+    expect(render('Antigravity')).not.toContain('modal-hint')
+    expect(render('Antigravity')).not.toContain('primary')
+  })
+
+  it('names Codex for a Codex row, Claude for a Claude row and the agent for an agent row', () => {
+    expect(render(assistantLabel(claudeEntry, 'codex'))).toContain('<b>Codex</b> PONG')
+    expect(render(assistantLabel(claudeEntry, 'claude'))).toContain('<b>Claude</b> PONG')
+    expect(render(assistantLabel(agentEntry, undefined))).toContain('<b>Antigravity</b> PONG')
+  })
+
+  it('keeps the truncated note in the heading', () => {
+    expect(render('Claude', { ...preview, truncated: true })).toContain('<h2>history.entry.preview history.preview.truncated</h2>')
   })
 })

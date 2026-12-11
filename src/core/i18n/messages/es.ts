@@ -2318,7 +2318,6 @@ export const es: Catalog = {
   'history.agent.permSkip': 'Ejecutar sin pedir permiso',
   'history.agent.where': 'Se abre en una pestaña de terminal nueva en la carpeta de la conversación ({folder}). {agent} la continúa.',
   'history.agent.open': 'Abrir',
-  'history.agent.steps': '{n} pasos',
   'history.agent.none': 'No hay ningún {agent} registrado para continuar esta conversación.',
   'history.agent.loadFailed': 'No se pudieron leer los agentes registrados: {error}',
   'history.agent.folderMissing': 'La carpeta de la conversación ya no existe: {folder}',
