@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest'
-import { createHostSlackAgentSessions } from './slackAgentSessions'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { createHostSlackAgentSessions, TURN_ANSWER_DELAY_MS } from './slackAgentSessions'
 import type { AgentTerminalSignal, HostSession } from '../core/orchestration/command'
 import type { AcpSessionSignal } from './acpSessions'
 import type { AcpSessionRecord } from '../core/acpSessions/registry'
@@ -33,13 +33,14 @@ const acpRec = (id: string, o: Partial<AcpSessionRecord> = {}): AcpSessionRecord
     ...o
   }) as AcpSessionRecord
 
-function fakeTerminals(rows: HostSession[]) {
+function fakeTerminals(rows: HostSession[], answer: (id: string) => Promise<string | null> = async () => null) {
   const listeners = new Set<(id: string, s: AgentTerminalSignal) => void>()
   const threads: Array<[string, NotedThread | null]> = []
   return {
     rows,
     threads,
     listeners,
+    lastAnswer: vi.fn(answer),
     subscribe: (cb: (id: string, s: AgentTerminalSignal) => void) => {
       listeners.add(cb)
       return () => {
@@ -106,8 +107,8 @@ function fakeNotifier() {
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
-function rig(o: { rows?: HostSession[]; records?: AcpSessionRecord[]; live?: string[]; turns?: ChatTurn[] | (() => Promise<ChatTurn[]>) } = {}) {
-  const terms = fakeTerminals(o.rows ?? [])
+function rig(o: { rows?: HostSession[]; records?: AcpSessionRecord[]; live?: string[]; turns?: ChatTurn[] | (() => Promise<ChatTurn[]>); answer?: (id: string) => Promise<string | null> } = {}) {
+  const terms = fakeTerminals(o.rows ?? [], o.answer)
   const acp = withLive(fakeAcp(o.records ?? [], o.live ?? [], o.turns))
   const notifier = fakeNotifier()
   const logs: string[] = []
@@ -150,14 +151,13 @@ describe('the Host Slack feed of agent sessions (release step 5, Task 5)', () =>
 
   // r5-facts §4: `notify && prompt===null` is a turn end, `notify && prompt!==null` a needs-you; a change nobody is told
   // of (the first state, a repeat) says nothing.
-  it('maps an agent terminal signal: needs-you, turn done, nothing for a quiet change, ended', () => {
+  it('maps an agent terminal signal: needs-you, nothing for a quiet change, ended', () => {
     const h = rig({ rows: [termRow('agt_1')] })
     h.terms.tell('agt_1', { state: 'working' })
     h.terms.tell('agt_1', { state: 'waiting', prompt: 'permission', notify: true })
     h.terms.tell('agt_1', { state: 'waiting', prompt: 'question', notify: true })
-    h.terms.tell('agt_1', { state: 'waiting', prompt: null, notify: true })
     h.terms.tell('agt_1', { alive: false, state: 'unknown' })
-    expect(h.notifier.calls.slice(1)).toEqual([['needs-you', 'agt_1'], ['needs-you', 'agt_1'], ['turn-done', 'agt_1', null], ['ended', 'agt_1']])
+    expect(h.notifier.calls.slice(1)).toEqual([['needs-you', 'agt_1'], ['needs-you', 'agt_1'], ['ended', 'agt_1']])
   })
 
   // ACP: working→idle is a turn end, read from its journal (chatTurns); waiting with a permission card is a needs-you.
@@ -258,5 +258,91 @@ describe('the Host Slack feed of agent sessions (release step 5, Task 5)', () =>
     }
     expect(() => h.terms.tell('agt_1', { prompt: 'permission', notify: true })).not.toThrow()
     expect(h.logs.join('\n')).toMatch(/boom/)
+  })
+})
+
+describe("a terminal's turn end quotes its last answer (release step 6, Task 5)", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const turnEnd = { state: 'waiting', prompt: null, notify: true } as const
+  const done = (h: ReturnType<typeof rig>) => h.notifier.calls.filter((c) => c[0] === 'turn-done')
+
+  it('waits for the agent to write its answer, then posts the turn end with it, read once', async () => {
+    vi.useFakeTimers()
+    const h = rig({ rows: [termRow('agt_1')], answer: async () => '  all done\n' })
+    h.terms.tell('agt_1', turnEnd)
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS - 1)
+    expect(done(h)).toEqual([])
+    expect(h.terms.lastAnswer).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(done(h)).toEqual([['turn-done', 'agt_1', 'all done']])
+    expect(h.terms.lastAnswer).toHaveBeenCalledTimes(1)
+    expect(h.terms.lastAnswer).toHaveBeenCalledWith('agt_1')
+  })
+
+  it('posts the turn end with no quote, and logs once, when the read resolves null, is empty, or rejects', async () => {
+    vi.useFakeTimers()
+    for (const [answer, logged] of [[async () => null, 0], [async () => '  ', 0], [async () => Promise.reject(new Error('db locked')), 1]] as const) {
+      const h = rig({ rows: [termRow('agt_1')], answer })
+      h.terms.tell('agt_1', turnEnd)
+      await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS)
+      expect(done(h)).toEqual([['turn-done', 'agt_1', null]])
+      expect(h.logs.filter((l) => /last answer of agt_1/.test(l))).toHaveLength(logged)
+    }
+  })
+
+  it('tells a needs-you at once, with no wait and no read', async () => {
+    vi.useFakeTimers()
+    const h = rig({ rows: [termRow('agt_1')], answer: async () => 'x' })
+    h.terms.tell('agt_1', { state: 'waiting', prompt: 'permission', notify: true })
+    expect(h.notifier.calls.slice(1)).toEqual([['needs-you', 'agt_1']])
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS * 2)
+    expect(done(h)).toEqual([])
+    expect(h.terms.lastAnswer).not.toHaveBeenCalled()
+  })
+
+  it('posts no turn end for a session that ended during the wait', async () => {
+    vi.useFakeTimers()
+    const h = rig({ rows: [termRow('agt_1')], answer: async () => 'x' })
+    h.terms.tell('agt_1', turnEnd)
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS / 2)
+    h.terms.tell('agt_1', { alive: false, state: 'unknown' })
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS * 2)
+    expect(done(h)).toEqual([])
+    expect(h.notifier.calls.slice(1)).toEqual([['ended', 'agt_1']])
+  })
+
+  it('posts no turn end for a session that ended while its answer was being read', async () => {
+    vi.useFakeTimers()
+    let release: (v: string) => void = () => {}
+    const h = rig({ rows: [termRow('agt_1')], answer: () => new Promise<string>((r) => (release = r)) })
+    h.terms.tell('agt_1', turnEnd)
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS)
+    h.terms.tell('agt_1', { alive: false, state: 'unknown' })
+    release('late')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(done(h)).toEqual([])
+  })
+
+  it('posts no turn end once the feed is disposed during the wait', async () => {
+    vi.useFakeTimers()
+    const h = rig({ rows: [termRow('agt_1')], answer: async () => 'x' })
+    h.terms.tell('agt_1', turnEnd)
+    h.feed.dispose()
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS * 2)
+    expect(done(h)).toEqual([])
+    expect(h.terms.lastAnswer).not.toHaveBeenCalled()
+  })
+
+  it('a second turn end during the wait posts once for each turn end, never twice for one', async () => {
+    vi.useFakeTimers()
+    let n = 0
+    const h = rig({ rows: [termRow('agt_1')], answer: async () => `answer ${++n}` })
+    h.terms.tell('agt_1', turnEnd)
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS / 2)
+    h.terms.tell('agt_1', turnEnd)
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS * 2)
+    expect(done(h)).toEqual([['turn-done', 'agt_1', 'answer 1'], ['turn-done', 'agt_1', 'answer 2']])
   })
 })

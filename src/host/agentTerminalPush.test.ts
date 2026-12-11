@@ -17,11 +17,12 @@ const row = (id: string, alive: boolean, slack?: boolean): HostSession => ({
 
 /** The manager's three members the push reads, over a fixed list of sessions and their turns. */
 const fakeTerminals = (
-  turns: Record<string, { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 'permission' | 'question' | null; slack?: boolean }>
+  turns: Record<string, { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 'permission' | 'question' | null; slack?: boolean }>,
+  records: Record<string, { preset?: string; conversationId?: string }> = {}
 ) => {
   let cb: ((id: string, s: AgentTerminalSignal) => void) | null = null
   let unsubscribed = 0
-  const terminals: Pick<AgentTerminalsPort, 'subscribe' | 'list' | 'turnOf'> = {
+  const terminals: Pick<AgentTerminalsPort, 'subscribe' | 'list' | 'turnOf' | 'record'> = {
     subscribe: (f) => {
       cb = f
       return () => {
@@ -30,7 +31,8 @@ const fakeTerminals = (
       }
     },
     list: () => Object.entries(turns).map(([id, t]) => row(id, t.alive, t.slack)),
-    turnOf: (id) => turns[id] ?? null
+    turnOf: (id) => turns[id] ?? null,
+    record: (id) => records[id]
   }
   return { terminals, tell: (id: string, s: AgentTerminalSignal) => cb?.(id, s), unsubscribed: () => unsubscribed }
 }
@@ -100,6 +102,26 @@ describe('the agent terminal state push (S5b Task 8)', () => {
     expect(told).toEqual([
       { t: 'agent-terminal-state', id: 'agt_0123456789ab', state: 'working', prompt: null, alive: true, name: 'Antigravity', cwd: 'D:/p', slack: true, notify: false }
     ])
+  })
+
+  // The app's own Slack reads the terminal's last answer itself (release step 6, Task 5): it needs which conversation, of which agent.
+  it("carries the session's conversation and its agent's kind when its record has them, on each signal and in the greeting", () => {
+    const f = fakeTerminals(
+      { agt_0123456789ab: { alive: true, state: 'working', prompt: null }, agt_ba9876543210: { alive: true, state: 'working', prompt: null } },
+      { agt_0123456789ab: { preset: 'opencode', conversationId: 'ses_1' }, agt_ba9876543210: { preset: 'antigravity' } }
+    )
+    const sent: HostMessage[] = []
+    const push = attachAgentTerminalPush({ terminals: f.terminals, broadcast: (m) => sent.push(m) })
+    f.tell('agt_0123456789ab', { state: 'waiting', prompt: null, alive: true, notify: true })
+    f.tell('agt_ba9876543210', { state: 'waiting', prompt: null, alive: true, notify: true })
+    expect(sent).toEqual([
+      expect.objectContaining({ id: 'agt_0123456789ab', conversationId: 'ses_1', agentKind: 'opencode' }),
+      expect.objectContaining({ id: 'agt_ba9876543210', agentKind: 'antigravity' })
+    ])
+    expect(sent[1]).not.toHaveProperty('conversationId')
+    const told: HostMessage[] = []
+    push.greeted((m) => told.push(m), new Set([HOST_YIELD_AGENT_TERMINALS]))
+    expect(told[0]).toMatchObject({ id: 'agt_0123456789ab', conversationId: 'ses_1', agentKind: 'opencode', notify: false })
   })
 
   it('a throwing broadcast costs the manager nothing', () => {

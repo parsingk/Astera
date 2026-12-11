@@ -3,7 +3,9 @@
 // host/slackAgentSessions.ts, from its managers' signals; the app hears the same things as pushes, `agent-terminal-state`
 // (an `agt_` terminal) and `acp-session-state` (an `acp_` chat), and maps them the same way:
 //
-// - an agent terminal: `notify` with a prompt is a needs-you, `notify` with none a turn end, `alive: false` its end;
+// - an agent terminal: `notify` with a prompt is a needs-you, `notify` with none a turn end, quoting its last answer (read
+//   by `terminalAnswer` from the conversation and agent kind the push names, TURN_ANSWER_DELAY_MS after it), `alive: false`
+//   its end;
 // - an agent chat: `waiting` with a permission card is a needs-you, working→idle a turn end quoting its last answer,
 //   `ended` its end.
 //
@@ -18,6 +20,8 @@ import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import type { AgentInputResult } from '../core/sessions/agentInput'
 import type { SessionDriver } from '../core/sessions/sessionDriver'
 import type { SlackNotifier } from '../core/slack/notifier'
+import type { AgentHistoryKind } from '../core/agentHistory/types'
+import { TURN_ANSWER_DELAY_MS } from '../host/slackAgentSessions'
 import { AgentSendError } from './agentSend'
 
 const REASONS: ReadonlySet<string> = new Set(['working', 'prompt', 'unknown', 'not-ready'])
@@ -64,6 +68,8 @@ export interface SlackAgentFeed {
   agentTerminal(m: unknown): void
   /** One Host message; only `acp-session-state` is read. Never throws. */
   acpSession(m: unknown): void
+  /** Stops every turn end still waiting for its answer: they post nothing. */
+  dispose(): void
 }
 
 const record = (m: unknown): Record<string, unknown> | null => (typeof m === 'object' && m !== null ? (m as Record<string, unknown>) : null)
@@ -75,6 +81,9 @@ export function createSlackAgentFeed(d: {
   owns(): boolean
   /** The session's last answer (`sessions-read --id <acp> --turns 1`), or null. */
   lastAnswer(id: string): Promise<string | null>
+  /** An agent terminal's last answer, by the conversation and agent the Host's push names (release step 6): read from the
+   *  agent's own history with this app's environment. */
+  terminalAnswer(id: string, c: { conversationId: string; agentKind: AgentHistoryKind }): Promise<string | null>
   log?(m: string): void
 }): SlackAgentFeed {
   const log = (m: string): void => {
@@ -94,9 +103,20 @@ export function createSlackAgentFeed(d: {
     d.notifier.registerAgent({ id, title, cwd })
   }
   const ended = (id: string): void => {
+    cancelWaits(id)
     if (!followed(id)) return
     ending.add(id)
     d.notifier.onAgentEnded(id)
+  }
+  /** The turn ends of agent terminals waiting for their answer, by session, and a session's end count, so a turn end whose
+   *  read was under way at its end posts nothing. */
+  const waits = new Map<string, Set<ReturnType<typeof setTimeout>>>()
+  const generation = new Map<string, number>()
+  let disposed = false
+  const cancelWaits = (id: string): void => {
+    generation.set(id, (generation.get(id) ?? 0) + 1)
+    for (const t of waits.get(id) ?? []) clearTimeout(t)
+    waits.delete(id)
   }
   const guarded = (what: string, fn: () => void): void => {
     try {
@@ -106,7 +126,36 @@ export function createSlackAgentFeed(d: {
     }
   }
 
+  /** An agent terminal's turn end, posted once its answer had time to be written; a push that names no conversation, and a
+   *  read that fails or is empty, still post it, with no excerpt (a failure logged once). */
+  const terminalTurnDone = (id: string, c: { conversationId: string; agentKind: AgentHistoryKind } | null): void => {
+    const gen = generation.get(id) ?? 0
+    const timer = setTimeout(() => {
+      const mine = waits.get(id)
+      mine?.delete(timer)
+      if (mine?.size === 0) waits.delete(id)
+      void (async () => {
+        let excerpt: string | null = null
+        if (c !== null) {
+          try {
+            excerpt = (await d.terminalAnswer(id, c))?.trim() || null
+          } catch (err) {
+            log(`slack agent feed: the last answer of ${id} could not be read: ${String(err)}`)
+          }
+        }
+        if (!disposed && (generation.get(id) ?? 0) === gen) guarded('a turn end', () => d.notifier.onAgentTurnDone(id, excerpt))
+      })()
+    }, TURN_ANSWER_DELAY_MS)
+    const mine = waits.get(id) ?? new Set()
+    mine.add(timer)
+    waits.set(id, mine)
+  }
+
   return {
+    dispose: () => {
+      disposed = true
+      for (const id of [...waits.keys()]) cancelWaits(id)
+    },
     agentTerminal: (m) =>
       guarded('an agent terminal push', () => {
         const v = record(m)
@@ -118,8 +167,10 @@ export function createSlackAgentFeed(d: {
           follow(v.id, str(v.title) || str(v.name) || v.id, str(v.cwd))
         }
         if (v.notify !== true) return
-        if (v.prompt === null || v.prompt === undefined) d.notifier.onAgentTurnDone(v.id, null)
-        else d.notifier.onAgentNeedsYou(v.id)
+        if (v.prompt === null || v.prompt === undefined) {
+          const kind = v.agentKind === 'antigravity' || v.agentKind === 'opencode' ? v.agentKind : null
+          terminalTurnDone(v.id, typeof v.conversationId === 'string' && v.conversationId !== '' && kind !== null ? { conversationId: v.conversationId, agentKind: kind } : null)
+        } else d.notifier.onAgentNeedsYou(v.id)
       }),
     acpSession: (m) =>
       guarded('an agent chat push', () => {

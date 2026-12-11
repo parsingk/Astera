@@ -15,6 +15,8 @@ import { cachedByStamp } from '../core/stampCache'
 import fsSync, { promises as fs, existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
+import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
 import { createThisMachineControl } from './remote/thisMachineControl'
 import { readRemoteSettings, writeRemoteSettings } from '../core/remote/settings'
 import { loadIdentity, loadOrCreateIdentity } from '../core/remote/identity'
@@ -7875,6 +7877,9 @@ export function registerIpc(
           const last = Array.isArray(turns) ? (turns.at(-1) as { role?: unknown; text?: unknown } | undefined) : undefined
           return r.status === 200 && last?.role === 'assistant' && typeof last.text === 'string' && last.text.trim() !== '' ? last.text.trim() : null
         },
+        // main's own environment: the one an agent terminal of this app's own Host inherits
+        terminalAnswer: (_id, c) =>
+          c.agentKind === 'antigravity' ? agyLastAnswer(agyHome(os.homedir()), c.conversationId) : opencodeLastAnswer(opencodeDbPath(process.env, os.homedir()), c.conversationId),
         log: (m) => hostWiring?.log(`host: ${m}`)
       })
       client.onMessage((m) => {

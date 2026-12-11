@@ -543,6 +543,10 @@ export type HostMessage =
       name?: string
       cwd?: string
       slack?: boolean
+      /** The agent's own conversation, once it has one, and whose history it is in (release step 6): the app's own Slack
+       *  reads a terminal's last answer from it. */
+      conversationId?: string
+      agentKind?: 'antigravity' | 'opencode'
       notify: boolean
     }
   /** An agent chat session's (`acp_`) state, to the apps that yield HOST_YIELD_ACP_SESSIONS: each change its manager tells

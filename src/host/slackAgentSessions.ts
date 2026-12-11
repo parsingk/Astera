@@ -2,8 +2,9 @@
 // host/agentTerminals.ts) and an agent chat (`acp_`, host/acpSessions.ts) whose record says `slack: true`, each in one
 // thread, told from its manager's own signals (r5-facts §4):
 //
-// - an agent terminal: `notify` with a prompt is a needs-you, `notify` with none a turn end (no excerpt: nothing reads
-//   agy's or OpenCode's conversation before step 6), `alive: false` its end;
+// - an agent terminal: `notify` with a prompt is a needs-you, `notify` with none a turn end, quoting its last answer from
+//   its agent's own history (`lastAnswer`, release step 6) read TURN_ANSWER_DELAY_MS after the signal, once the agent has
+//   written it, `alive: false` its end;
 // - an agent chat: `waiting` with a permission card is a needs-you, working→idle a turn end quoting its last answer from
 //   its journal (`chatTurns`, read once: a turn reads idle only once its lines are written), `ended` its end.
 //
@@ -23,7 +24,11 @@ import type { SlackNotifier } from '../core/slack/notifier'
 import type { NotedThread } from '../core/slack/threadNote'
 import type { AcpSessionManager } from './acpSessions'
 
-export type SlackAgentTerminals = Pick<AgentTerminalsPort, 'subscribe' | 'list' | 'setSlackThread'>
+/** How long a terminal's turn end waits before its last answer is read: the agent's signal can come before its history
+ *  holds the answer. The app's own Slack (main/slackAgentFeed.ts) waits the same. */
+export const TURN_ANSWER_DELAY_MS = 1500
+
+export type SlackAgentTerminals = Pick<AgentTerminalsPort, 'subscribe' | 'list' | 'setSlackThread' | 'lastAnswer'>
 export type SlackAcpSessions = Pick<AcpSessionManager, 'subscribe' | 'live' | 'chatTurns' | 'setSlackThread'> & {
   recordOf(id: string): AcpSessionRecord | null
 }
@@ -76,6 +81,15 @@ export function createHostSlackAgentSessions(d: {
   const ending = new Set<string>()
   /** Each followed agent chat's last status, for its working→idle edge. */
   const chatStatus = new Map<string, 'idle' | 'working' | 'waiting'>()
+  /** The turn ends of agent terminals waiting for their answer, by session; each timer is its own turn end's. */
+  const waits = new Map<string, Set<ReturnType<typeof setTimeout>>>()
+  /** Bumped at a session's end, so a turn end whose read was under way then posts nothing. */
+  const generation = new Map<string, number>()
+  const cancelWaits = (id: string): void => {
+    generation.set(id, (generation.get(id) ?? 0) + 1)
+    for (const t of waits.get(id) ?? []) clearTimeout(t)
+    waits.delete(id)
+  }
 
   const followed = (id: string): boolean => d.notifier.isAgent(id) && !ending.has(id)
   const follow = (id: string, kind: 'terminal' | 'chat', title: string, cwd: string, thread: NotedThread | null): void => {
@@ -103,6 +117,7 @@ export function createHostSlackAgentSessions(d: {
     return true
   }
   const ended = (id: string): void => {
+    cancelWaits(id)
     if (!followed(id)) return
     ending.add(id)
     d.notifier.onAgentEnded(id)
@@ -118,6 +133,28 @@ export function createHostSlackAgentSessions(d: {
     }
     if (!disposed) safe('a turn end', () => d.notifier.onAgentTurnDone(id, excerpt))
   }
+  /** An agent terminal's turn end, posted once its answer had time to be written, with its last answer read once; a read that
+   *  fails still posts it, with no excerpt. A session that ends, or this feed's end, during the wait or the read posts none. */
+  const terminalTurnDone = (t: SlackAgentTerminals, id: string): void => {
+    const gen = generation.get(id) ?? 0
+    const timer = setTimeout(() => {
+      const mine = waits.get(id)
+      mine?.delete(timer)
+      if (mine?.size === 0) waits.delete(id)
+      void (async () => {
+        let excerpt: string | null = null
+        try {
+          excerpt = (await t.lastAnswer(id))?.trim() || null
+        } catch (err) {
+          log(`slack agent sessions: the last answer of ${id} could not be read: ${String(err)}`)
+        }
+        if (!disposed && (generation.get(id) ?? 0) === gen) safe('a turn end', () => d.notifier.onAgentTurnDone(id, excerpt))
+      })()
+    }, TURN_ANSWER_DELAY_MS)
+    const mine = waits.get(id) ?? new Set()
+    mine.add(timer)
+    waits.set(id, mine)
+  }
 
   const offTerminals =
     terminals?.subscribe((id, s) => {
@@ -126,7 +163,7 @@ export function createHostSlackAgentSessions(d: {
         if (!s.alive) return ended(id)
         if (!terminalFollowed(id) || !s.notify) return
         if (s.prompt !== null) d.notifier.onAgentNeedsYou(id)
-        else d.notifier.onAgentTurnDone(id, null)
+        else if (terminals !== null) terminalTurnDone(terminals, id)
       })
     }) ?? null
   const offAcp =
@@ -164,6 +201,7 @@ export function createHostSlackAgentSessions(d: {
     },
     dispose: () => {
       disposed = true
+      for (const id of [...waits.keys()]) cancelWaits(id)
       offTerminals?.()
       offAcp?.()
     }

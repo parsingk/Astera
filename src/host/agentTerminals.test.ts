@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as pty from 'node-pty'
+import { DatabaseSync } from 'node:sqlite'
 import { removeFixture, waitPidsGone } from '../core/testFixtures'
 import { AGENT_TERMINAL_ID } from '../core/agentTerminals/ids'
 import { guidePathsOf } from '../core/agentTerminals/guide'
@@ -1919,3 +1920,59 @@ function until<T>(check: () => T | undefined | false, ms = 20_000): Promise<T> {
     tick()
   })
 }
+
+describe('agent terminals: the last answer of a terminal (release step 6, Task 5)', () => {
+  const SES = 'ses_a1B2c3D4e5F6g7H8i9J0k1L2m3'
+  const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+
+  /** An OpenCode 2.x database under a scratch data folder, `ses` holding one answer. */
+  function seedOpencode(dataHome: string, ses: string, answer: string): void {
+    fs.mkdirSync(path.join(dataHome, 'opencode'), { recursive: true })
+    const db = new DatabaseSync(path.join(dataHome, 'opencode', 'opencode.db'))
+    db.exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+      CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, session_id TEXT, type TEXT, data TEXT, PRIMARY KEY (message_id, ordinal))`)
+    db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)').run(ses, null, 'F:/a', 'T', 1796871072832, null)
+    db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run('msg_1', ses, 'assistant', 1, 1796871001000, 0, '{}')
+    db.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?)').run('msg_1', 0, ses, 'text', JSON.stringify({ text: answer }))
+    db.close()
+  }
+
+  it('is null for a session this manager does not hold, and for one with no conversation yet, reading nothing', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY, OPENCODE], { homedir: () => path.join(profileDir, 'nowhere') })
+    expect(await m.lastAnswer('agt_000000000000')).toBeNull()
+    const agy = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(m.record(agy.id)?.conversationId).toBeUndefined()
+    expect(await m.lastAnswer(agy.id)).toBeNull()
+    expect(await m.lastAnswer(oc.id)).toBeNull()
+  })
+
+  it("reads an OpenCode's answer from the database its own environment names, not the Host's", async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    seedOpencode(dataHome, SES, '  the answer \n')
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.lastAnswer(row.id)).toBe('the answer')
+  })
+
+  it('is null for an empty answer or a conversation the store does not hold', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    seedOpencode(dataHome, SES, '   ')
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }) })
+    const a = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    const b = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: 'ses_other0000000000000000000', store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.lastAnswer(a.id)).toBeNull()
+    expect(await m.lastAnswer(b.id)).toBeNull()
+  })
+
+  it("reads an agy session's answer from the home it is given, null when that home holds no such conversation", async () => {
+    const { profileDir, cwd, root } = folders()
+    const { m } = managerOf(profileDir, [AGY], { homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: AGY.id, cwd, conversation: { id: '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10', store: 'agy' } }, { callerBoxed: false })
+    expect(await m.lastAnswer(row.id)).toBeNull()
+  })
+})

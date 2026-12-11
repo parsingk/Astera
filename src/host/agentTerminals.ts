@@ -36,11 +36,14 @@
 // - **A Host restart** (`boot`): ptys die with the Host, so every record an earlier Host left is listed as ended, and is
 //   resumed like any ended session.
 import { randomUUID } from 'node:crypto'
+import { homedir as osHomedir } from 'node:os'
 import { promises as fs, watch as fsWatch } from 'node:fs'
 import path from 'node:path'
 import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion, findOnPosixPath, isExecutableFile, type VersionCheck } from '../core/acp/version'
 import { catalogIdOf } from '../core/agents/catalog'
+import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
+import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
 import type { AgentHistoryStore } from '../core/agentHistory/types'
 import { agentErrorOf } from '../core/agents/errors'
 import { isAgentTerminalId, newAgentTerminalId, newOpencodeSessionId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
@@ -97,6 +100,8 @@ export interface AgentTerminalDeps {
   /** Watches a session's folder; absent, fs.watch. Test seam. */
   watch?(dir: string, cb: (event: string, name: string | null) => void): StatusWatch
   now?(): Date
+  /** The home folder agy's history is under; absent, the OS's. Test seam. */
+  homedir?(): string
   log(m: string): void
 }
 
@@ -853,6 +858,20 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       updateAgentTerminalRegistry(d.profileDir, (records) => records.map((r) => (r.id === id ? { ...r, slackThread: t } : r))).catch((e) =>
         log(`agent terminal ${id}: its Slack thread could not be written to its record (${codeOf(e)})`)
       )
+    },
+    lastAnswer: async (id) => {
+      const s = sessions.get(id)
+      const conversation = s?.rec.conversationId
+      if (s === undefined || !conversation) return null
+      const home = d.homedir?.() ?? osHomedir()
+      // OpenCode reads the environment its session was started with (its XDG_DATA_HOME / OPENCODE_DB), not the Host's bare one
+      const text =
+        s.rec.preset === 'antigravity'
+          ? await agyLastAnswer(agyHome(home), conversation)
+          : s.rec.preset === 'opencode'
+            ? await opencodeLastAnswer(opencodeDbPath(d.env(s.rec.cwd), home), conversation)
+            : null
+      return text?.trim() || null
     },
     turnOf: (id, since) => {
       const s = sessions.get(id)

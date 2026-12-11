@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { TURN_ANSWER_DELAY_MS } from '../host/slackAgentSessions'
 import { agentReplyDeps, createSlackAgentFeed, slackAgentDeliver } from './slackAgentFeed'
 import { SlackInbox, type SocketClient } from '../core/slack/inbox'
 import { hostAgentDriver } from './agentSend'
@@ -7,9 +8,10 @@ const AGT = 'agt_0123456789ab'
 const ACP = 'acp_0123456789ab'
 const ACP2 = 'acp_ba9876543210'
 
-const setup = (o: { owns?: boolean; answer?: string | null | Error } = {}) => {
+const setup = (o: { owns?: boolean; answer?: string | null | Error; terminalAnswer?: (id: string, c: { conversationId: string; agentKind: 'antigravity' | 'opencode' }) => Promise<string | null> } = {}) => {
   const held = new Set<string>()
   const calls: string[] = []
+  const logs: string[] = []
   const notifier = {
     registerAgent: vi.fn((a: { id: string; title: string; cwd: string }) => {
       held.add(a.id)
@@ -20,29 +22,31 @@ const setup = (o: { owns?: boolean; answer?: string | null | Error } = {}) => {
     onAgentEnded: vi.fn((id: string) => void calls.push(`ended ${id}`)),
     isAgent: (id: string) => held.has(id)
   }
+  const terminalAnswer = vi.fn(o.terminalAnswer ?? (async () => null))
   const feed = createSlackAgentFeed({
     notifier,
     owns: () => o.owns ?? true,
+    terminalAnswer,
+    log: (m) => logs.push(m),
     lastAnswer: async () => {
       if (o.answer instanceof Error) throw o.answer
       return o.answer === undefined ? 'the answer' : o.answer
     }
   })
-  return { feed, notifier, calls }
+  return { feed, notifier, calls, logs, terminalAnswer }
 }
 const agt = (x: Record<string, unknown>) => ({ t: 'agent-terminal-state', id: AGT, state: 'waiting', prompt: null, alive: true, notify: false, name: 'Antigravity', cwd: '/w', slack: true, ...x })
 const acp = (x: Record<string, unknown>) => ({ t: 'acp-session-state', id: ACP, status: 'idle', prompt: null, title: 'T', name: 'OpenCode', cwd: '/w', slack: true, ...x })
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
 describe('the app-held Slack follows an agent terminal', () => {
-  it('registers on the first push with slack, by title else name, then maps notify', () => {
+  it('registers on the first push with slack, by title else name, then maps a needs-you and the end', () => {
     const { feed, calls } = setup()
     feed.agentTerminal(agt({}))
     feed.agentTerminal(agt({ notify: true, prompt: 'permission', title: 'Fix' }))
-    feed.agentTerminal(agt({ notify: true }))
     feed.agentTerminal(agt({ state: 'working' }))
     feed.agentTerminal(agt({ alive: false }))
-    expect(calls).toEqual([`register ${AGT} Antigravity /w`, `needs ${AGT}`, `done ${AGT} null`, `ended ${AGT}`])
+    expect(calls).toEqual([`register ${AGT} Antigravity /w`, `needs ${AGT}`, `ended ${AGT}`])
   })
   it('uses the push title when it has one', () => {
     const { feed, calls } = setup()
@@ -183,5 +187,97 @@ describe('an app-held Slack reply to an agent thread', () => {
     expect(answered).toEqual([])
     expect(notes).toHaveLength(1)
     expect(notes[0]).toContain('입력하지 않았습니다')
+  })
+})
+
+describe("the app-held Slack quotes an agent terminal's last answer (release step 6, Task 5)", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const turnEnd = (x: Record<string, unknown> = {}) => agt({ notify: true, conversationId: 'ses_1', agentKind: 'opencode', ...x })
+
+  it('reads through the injected reader with the push conversation and kind, after the wait, and quotes it', async () => {
+    vi.useFakeTimers()
+    const { feed, calls, terminalAnswer } = setup({ terminalAnswer: async () => '  the answer\n' })
+    feed.agentTerminal(turnEnd())
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS - 1)
+    expect(calls).toEqual([`register ${AGT} Antigravity /w`])
+    expect(terminalAnswer).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(terminalAnswer).toHaveBeenCalledWith(AGT, { conversationId: 'ses_1', agentKind: 'opencode' })
+    expect(calls).toEqual([`register ${AGT} Antigravity /w`, `done ${AGT} the answer`])
+  })
+
+  it('posts the turn end with no quote when the push names no conversation (nothing is read), or the read is empty or fails, logging a failure once', async () => {
+    vi.useFakeTimers()
+    const none = setup({ terminalAnswer: async () => 'x' })
+    none.feed.agentTerminal(agt({ notify: true }))
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS)
+    expect(none.terminalAnswer).not.toHaveBeenCalled()
+    expect(none.calls).toEqual([`register ${AGT} Antigravity /w`, `done ${AGT} null`])
+    for (const [terminalAnswer, logged] of [[async () => '  ', 0], [async () => Promise.reject(new Error('locked')), 1]] as const) {
+      const h = setup({ terminalAnswer })
+      h.feed.agentTerminal(turnEnd())
+      await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS)
+      expect(h.calls).toEqual([`register ${AGT} Antigravity /w`, `done ${AGT} null`])
+      expect(h.logs.filter((l) => l.includes(AGT))).toHaveLength(logged)
+    }
+  })
+
+  it('a needs-you is told at once', async () => {
+    vi.useFakeTimers()
+    const { feed, calls, terminalAnswer } = setup({ terminalAnswer: async () => 'x' })
+    feed.agentTerminal(turnEnd({ prompt: 'permission' }))
+    expect(calls).toEqual([`register ${AGT} Antigravity /w`, `needs ${AGT}`])
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS * 2)
+    expect(terminalAnswer).not.toHaveBeenCalled()
+  })
+
+  it('posts no turn end for a session that ended during the wait, or once the feed is disposed', async () => {
+    vi.useFakeTimers()
+    const a = setup({ terminalAnswer: async () => 'x' })
+    a.feed.agentTerminal(turnEnd())
+    a.feed.agentTerminal(agt({ alive: false }))
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS * 2)
+    expect(a.calls).toEqual([`register ${AGT} Antigravity /w`, `ended ${AGT}`])
+    const b = setup({ terminalAnswer: async () => 'x' })
+    b.feed.agentTerminal(turnEnd())
+    b.feed.dispose()
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS * 2)
+    expect(b.calls).toEqual([`register ${AGT} Antigravity /w`])
+  })
+
+  it('a second turn end during the wait posts once for each, never twice for one', async () => {
+    vi.useFakeTimers()
+    let n = 0
+    const { feed, calls } = setup({ terminalAnswer: async () => `answer ${++n}` })
+    feed.agentTerminal(turnEnd())
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS / 2)
+    feed.agentTerminal(turnEnd())
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS * 2)
+    expect(calls).toEqual([`register ${AGT} Antigravity /w`, `done ${AGT} answer 1`, `done ${AGT} answer 2`])
+  })
+
+  it('posts nothing when the app no longer holds Slack at the end of the wait', async () => {
+    vi.useFakeTimers()
+    let owns = true
+    const calls: string[] = []
+    const held = new Set<string>()
+    const feed = createSlackAgentFeed({
+      notifier: {
+        registerAgent: (a) => void held.add(a.id),
+        onAgentNeedsYou: () => {},
+        onAgentTurnDone: (id, x) => void calls.push(`done ${id} ${x}`),
+        onAgentEnded: () => {},
+        isAgent: (id) => held.has(id)
+      },
+      owns: () => owns,
+      lastAnswer: async () => null,
+      terminalAnswer: async () => 'x'
+    })
+    feed.agentTerminal(turnEnd())
+    owns = false
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS * 2)
+    expect(calls).toEqual([])
   })
 })

@@ -349,8 +349,13 @@ export interface AgentTerminalsPort {
    *  each with the state it last reported. */
   list(): HostSession[]
   has(id: string): boolean
-  /** Who started the session (`createdBy`), as its record says: the agent rules read it (ADR-UA-11). */
-  record(id: string): { createdBy?: string } | undefined
+  /** Who started the session (`createdBy`), as its record says: the agent rules read it (ADR-UA-11). `preset` and
+   *  `conversationId` (once the agent has one) tell which agent's history its conversation is in. */
+  record(id: string): { createdBy?: string; preset?: string; conversationId?: string } | undefined
+  /** The session's last answer, trimmed, read from its agent's own history (agy's files, OpenCode's database) by its
+   *  conversation; null for a session this Host does not hold, one with no conversation yet (nothing is read), an empty
+   *  answer, and a conversation the store does not hold. Rejects when the store cannot be read. */
+  lastAnswer(id: string): Promise<string | null>
   /** Remembers the Slack thread the session owns (null: none), in its record, so a Host restart finds it. An unknown id is ignored. */
   setSlackThread(id: string, t: NotedThread | null): void
   /** Ends the session's pty: `killed` once it is sent its kill (the end itself comes through the pty's exit, as any end

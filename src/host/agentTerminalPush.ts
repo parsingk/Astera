@@ -17,8 +17,8 @@ export interface AgentTerminalPush {
 
 const holdsAgents = (y: ReadonlySet<string>): boolean => y.has(HOST_YIELD_AGENT_TERMINALS)
 
-/** `row` is the session's row as the manager lists it: its agent's name, folder and Slack choice ride along, none for a session the manager no longer lists. */
-const stateMessage = (id: string, s: AgentTerminalSignal, row?: HostSession): HostMessage => ({
+/** `row` is the session's row as the manager lists it: its agent's name, folder and Slack choice ride along, none for a session the manager no longer lists. `rec` is its record: the conversation (once it has one) and the agent's kind. */
+const stateMessage = (id: string, s: AgentTerminalSignal, row?: HostSession, rec?: { preset?: string; conversationId?: string }): HostMessage => ({
   t: 'agent-terminal-state',
   id,
   state: s.state,
@@ -28,11 +28,13 @@ const stateMessage = (id: string, s: AgentTerminalSignal, row?: HostSession): Ho
   ...(row !== undefined
     ? { ...(row.agent !== undefined ? { name: row.agent.name } : {}), ...(row.cwd !== null ? { cwd: row.cwd } : {}), slack: row.slack === true }
     : {}),
+  ...(rec?.conversationId ? { conversationId: rec.conversationId } : {}),
+  ...(rec?.preset === 'antigravity' || rec?.preset === 'opencode' ? { agentKind: rec.preset } : {}),
   notify: s.notify
 })
 
 export function attachAgentTerminalPush(d: {
-  terminals: Pick<AgentTerminalsPort, 'subscribe' | 'list' | 'turnOf'>
+  terminals: Pick<AgentTerminalsPort, 'subscribe' | 'list' | 'turnOf' | 'record'>
   /** server.ts `broadcast`: `to` filters by each app's hello. */
   broadcast(m: HostMessage, to: (yields: ReadonlySet<string>, features: ReadonlySet<string>) => boolean): void
   log?(m: string): void
@@ -40,7 +42,7 @@ export function attachAgentTerminalPush(d: {
   const off = d.terminals.subscribe((id, s) => {
     // Inside the manager's own report: a push that cannot go out must not cost the session its state.
     try {
-      d.broadcast(stateMessage(id, s, d.terminals.list().find((r) => r.id === id)), holdsAgents)
+      d.broadcast(stateMessage(id, s, d.terminals.list().find((r) => r.id === id), d.terminals.record(id)), holdsAgents)
     } catch (err) {
       d.log?.(`agent-terminal-state broadcast failed session=${id}: ${String(err)}`)
     }
@@ -50,7 +52,7 @@ export function attachAgentTerminalPush(d: {
       if (!holdsAgents(yields)) return
       for (const row of d.terminals.list()) {
         const turn = d.terminals.turnOf(row.id)
-        if (turn) send(stateMessage(row.id, { ...turn, notify: false }, row))
+        if (turn) send(stateMessage(row.id, { ...turn, notify: false }, row, d.terminals.record(row.id)))
       }
     },
     dispose: off
