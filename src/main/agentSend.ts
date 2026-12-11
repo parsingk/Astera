@@ -111,7 +111,7 @@ export function acpSessionStateOf(m: unknown): AcpSessionState | null {
  *  afterwards starts from, `registerAgentSchedule`'s `lastState`), moves a schedule to the session that is a checkpoint
  *  restart of its session, and feeds the scheduler through the same tap as an `agt_` session's, as a chat. */
 export function createAcpScheduleFeed(d: {
-  scheduler: Pick<SchedulerCoordinator, 'handleBusy' | 'handleExit' | 'registerAgent' | 'stateOf' | 'rekey'>
+  scheduler: Pick<SchedulerCoordinator, 'handleBusy' | 'handleExit' | 'registerAgent' | 'stateOf' | 'rekey' | 'relearn'>
   savedConfig(id: string): ScheduleConfig | null
   saveConfig(id: string, config: ScheduleConfig): void
   deleteConfig(id: string): void
@@ -125,11 +125,17 @@ export function createAcpScheduleFeed(d: {
       // The restarted session takes the schedule of the one it replaces, first: that one is closed before the restart, so its
       // entry has usually ended already (the saved schedule stays), and the tap below arms the new id from what is saved.
       if (s.restartOf !== undefined && s.status !== 'ended') {
-        const saved = d.savedConfig(s.restartOf)
-        if (d.scheduler.stateOf(s.restartOf) !== null) d.scheduler.rekey(s.restartOf, s.id)
-        if (saved !== null && d.savedConfig(s.id) === null) {
-          d.saveConfig(s.id, saved)
-          d.deleteConfig(s.restartOf)
+        if (d.scheduler.stateOf(s.restartOf) !== null) {
+          // A live entry: rekey moves it, and relearn moves its persistence key (deletes the old key, saves the new one),
+          // so a later disable of the new id deletes what is saved.
+          d.scheduler.rekey(s.restartOf, s.id)
+          d.scheduler.relearn(s.id, s.id)
+        } else {
+          const saved = d.savedConfig(s.restartOf)
+          if (saved !== null && d.savedConfig(s.id) === null) {
+            d.saveConfig(s.id, saved)
+            d.deleteConfig(s.restartOf)
+          }
         }
       }
       const alive = s.status !== 'ended'

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { AgentSendError, acpSessionStateOf, agentScheduleTap, createAcpScheduleFeed, registerAgentSchedule, hostAgentDriver, isAgentSessionId, ptyWriteOrThrow } from './agentSend'
 import type { ScheduleConfig } from '../core/types'
+import { SchedulerCoordinator } from './scheduler'
 
 const AGT = 'agt_0123456789ab'
 const ACP = 'acp_0123456789ab'
@@ -243,6 +244,15 @@ describe('the ACP session feed', () => {
         entries.delete(a)
         entries.add(b)
         calls.push(`rekey ${a} ${b}`)
+      },
+      relearn: (id: string, key: string) => {
+        // what the real one does for an entry keyed by its old id: delete that key, save the new one
+        const old = [...Object.keys(store)].find((k) => k !== key && !entries.has(k))
+        if (old !== undefined) {
+          store[key] = store[old]
+          delete store[old]
+        }
+        calls.push(`relearn ${id} ${key}`)
       }
     }
     const feed = createAcpScheduleFeed({
@@ -270,7 +280,7 @@ describe('the ACP session feed', () => {
   it('restartOf moves the schedule: the entry is rekeyed and the saved config moves to the new id', () => {
     const r = rig({ [OLD]: cfg }, [OLD])
     r.feed.pushed(msg({ restartOf: OLD }))
-    expect(r.calls.slice(0, 3)).toEqual([`rekey ${OLD} ${ACP}`, `set ${ACP}`, `delete ${OLD}`])
+    expect(r.calls.slice(0, 2)).toEqual([`rekey ${OLD} ${ACP}`, `relearn ${ACP} ${ACP}`])
     expect(r.store).toEqual({ [ACP]: cfg })
     expect(r.calls.filter((c) => c.startsWith('register'))).toEqual([])
     expect(r.calls.at(-1)).toBe(`busy ${ACP} false`)
@@ -327,5 +337,39 @@ describe('the ACP session feed', () => {
     expect(calls).toEqual([`register ${ACP} chat`, `busy ${ACP} false`])
     r.feed.pushed(msg({ status: 'ended' }))
     expect(r.feed.stateOf(ACP)).toBeNull()
+  })
+})
+
+describe('a schedule moved by an agent chat restart, on the real scheduler', () => {
+  const OLD = 'acp_0ddba11ba11d'
+  const cfg: ScheduleConfig = { rule: { kind: 'interval', minutes: 5 }, command: 'go' }
+  const push = (o: Record<string, unknown>) => ({ t: 'acp-session-state', id: ACP, status: 'idle', prompt: null, title: 'T', name: 'OpenCode', cwd: 'D:/p', slack: false, ...o })
+
+  it('is turned off under its new id: nothing stays saved and the next push does not re-arm it', () => {
+    const store: Record<string, ScheduleConfig> = {}
+    const scheduler = new SchedulerCoordinator({
+      deliver: async () => {},
+      readStatusPayload: async () => null,
+      send: () => {},
+      log: () => {},
+      persistConfig: (k, c) => void (store[k] = c),
+      deleteConfig: (k) => void delete store[k]
+    })
+    const feed = createAcpScheduleFeed({
+      scheduler,
+      savedConfig: (id) => store[id] ?? null,
+      saveConfig: (id, c) => void (store[id] = c),
+      deleteConfig: (id) => void delete store[id]
+    })
+    scheduler.registerAgent(OLD, cfg, 'chat')
+    expect(Object.keys(store)).toEqual([OLD])
+    feed.pushed(push({ restartOf: OLD }))
+    expect(Object.keys(store)).toEqual([ACP])
+    expect(scheduler.stateOf(ACP)).not.toBeNull()
+    scheduler.disable(ACP)
+    expect(store).toEqual({})
+    feed.pushed(push({ restartOf: OLD, status: 'working' }))
+    expect(scheduler.stateOf(ACP)).toBeNull()
+    scheduler.stop()
   })
 })
