@@ -2100,6 +2100,8 @@ export const en: Record<keyof typeof ko, string> = {
   'session.kind.terminal': 'Terminal',
   'session.kind.chat': 'Chat',
   'session.kind.agent': 'Agent',
+  'session.pick.usage': '{bucket} {percent}% left · resets {date}',
+  'session.pick.usageReset': '{bucket} reset · not checked yet',
   'session.new.kindLabel': 'Session type',
   'session.new.kindHostOld': 'Available once the Host has been replaced by the new version',
   // S5 Task 11: the New Session dialog's Agent kind: a registered external agent to start, or an agent session to open again

@@ -1,0 +1,136 @@
+// New Session's one list of accounts and agents (S5c Task 5). Claude and Codex accounts and the registered agents are
+// drawn as one grouped list; this file decides what is listed, what can be picked and what a kind switch does to the
+// pick. Node-free: the dialog and its tests import it.
+import { isTerminalPresetRegistration } from '../../../core/agentTerminals/ids'
+import { agentUsageView, type AgentUsageStore, type AgentUsageView } from '../../../core/agentTerminals/usage'
+import type { AgentDetection } from '../../../core/agents/detect'
+import type { Message } from '../../../core/i18n'
+import { providerOf } from '../../../core/providers/meta'
+import { presetOf, type ExternalReviewer, type ReviewerSettings } from '../../../core/settings/externalReviewers'
+import type { Account, CoreApi, DefaultAgent } from '../../../core/types'
+
+export type SessionPick = { kind: 'account'; id: string } | { kind: 'agent'; id: string }
+export type PickKind = 'claude' | 'codex' | 'antigravity' | 'opencode' | 'custom'
+export const PICK_KIND_LABEL: Record<Exclude<PickKind, 'custom'>, string> = {
+  claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity(Gemini)', opencode: 'OpenCode'
+}
+export interface PickItem {
+  pick: SessionPick
+  kind: PickKind
+  name: string
+  disabled: boolean
+  missing: boolean
+  usage: AgentUsageView | null
+}
+export interface PickGroup {
+  kind: PickKind
+  items: PickItem[]
+}
+
+const ORDER: readonly PickKind[] = ['claude', 'codex', 'antigravity', 'opencode', 'custom']
+
+export function sessionPickGroups(o: {
+  sessionKind: 'terminal' | 'chat'
+  accounts: readonly Pick<Account, 'id' | 'label' | 'provider'>[]
+  regs: readonly ExternalReviewer[]
+  commandExists: Readonly<Record<string, boolean>>
+  usage: Readonly<AgentUsageStore>
+  now: number
+  terminalAgents: boolean
+  chatAccounts: boolean
+  chatAgents: boolean
+}): PickGroup[] {
+  const by: Record<PickKind, PickItem[]> = { claude: [], codex: [], antigravity: [], opencode: [], custom: [] }
+  if (o.sessionKind === 'terminal' || o.chatAccounts) {
+    for (const a of o.accounts) {
+      const kind: PickKind = providerOf(a)
+      by[kind].push({ pick: { kind: 'account', id: a.id }, kind, name: a.label, disabled: false, missing: false, usage: null })
+    }
+  }
+  const agents = o.sessionKind === 'terminal' ? o.terminalAgents : o.chatAgents
+  if (agents) {
+    for (const r of o.regs) {
+      if (r.hidden === true) continue
+      if (o.sessionKind === 'terminal' && !isTerminalPresetRegistration(r)) continue
+      const p = presetOf(r)
+      const kind: PickKind = p === 'antigravity' || p === 'opencode' ? p : 'custom'
+      const missing = o.commandExists[r.id] === false
+      by[kind].push({
+        pick: { kind: 'agent', id: r.id }, kind, name: r.name, disabled: missing, missing,
+        usage: kind === 'antigravity' ? agentUsageView(o.usage[r.id], o.now) : null
+      })
+    }
+  }
+  return ORDER.filter((k) => by[k].length > 0).map((kind) => ({ kind, items: by[kind] }))
+}
+
+export const pickValue = (p: SessionPick): string => `${p.kind}:${p.id}`
+
+export function pickOfValue(v: string): SessionPick | null {
+  const i = v.indexOf(':')
+  if (i < 0) return null
+  const kind = v.slice(0, i)
+  const id = v.slice(i + 1)
+  if (id === '' || (kind !== 'account' && kind !== 'agent')) return null
+  return { kind, id }
+}
+
+export function pickItemOf(groups: readonly PickGroup[], p: SessionPick): PickItem | undefined {
+  for (const g of groups) for (const i of g.items) if (i.pick.kind === p.kind && i.pick.id === p.id) return i
+  return undefined
+}
+
+export const hasAccountGroup = (groups: readonly PickGroup[]): boolean =>
+  groups.some((g) => g.items.some((i) => i.pick.kind === 'account'))
+
+/** The pick after the session kind changed: the pick itself while the new list has it and it can start, else the first
+ *  account that can start, else the first item that can. */
+export function pickAfterKindSwitch(p: SessionPick | null, groups: readonly PickGroup[]): SessionPick | null {
+  if (p !== null) {
+    const it = pickItemOf(groups, p)
+    if (it !== undefined && !it.disabled) return p
+  }
+  const all = groups.flatMap((g) => g.items).filter((i) => !i.disabled)
+  return (all.find((i) => i.pick.kind === 'account') ?? all[0])?.pick ?? null
+}
+
+export function defaultAgentPick(
+  stored: DefaultAgent | null, sessionKind: 'terminal' | 'chat', groups: readonly PickGroup[]
+): SessionPick | null {
+  if (stored === null || stored.kind !== sessionKind) return null
+  const p: SessionPick = { kind: 'agent', id: stored.id }
+  const it = pickItemOf(groups, p)
+  return it !== undefined && !it.disabled ? p : null
+}
+
+/** "m/d" in local time, zero-padded: `12/17`. */
+export function shortDate(iso: string): string {
+  const d = new Date(iso)
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`
+}
+
+export function pickUsageSummary(view: AgentUsageView | null): Message | null {
+  if (view === null || view.buckets.length === 0) return null
+  const b = view.buckets.find((x) => x.name.endsWith('weekly')) ?? view.buckets[0]
+  if (b.reset) return { key: 'session.pick.usageReset', params: { bucket: b.name } }
+  return { key: 'session.pick.usage', params: { bucket: b.name, percent: b.remainingPercent, date: shortDate(b.resetTime) } }
+}
+
+const NO_DETECTION: AgentDetection = {
+  presets: { antigravity: { found: false, path: null }, opencode: { found: false, path: null } },
+  commandExists: {},
+  searchedAt: null
+}
+
+/** What the picker reads when New Session opens. The detection is awaited first so a registration made by the search at
+ *  start is in the list. A failed read gives that part's empty value, so the accounts still show. */
+export async function loadAgentPickData(
+  api: Pick<CoreApi, 'agentAccounts' | 'settings'>
+): Promise<{ regs: ExternalReviewer[]; detection: AgentDetection; usage: AgentUsageStore }> {
+  const detection = await api.agentAccounts.state().catch(() => NO_DETECTION)
+  const [s, usage] = await Promise.all([
+    api.settings.getReviewerSettings().catch((): ReviewerSettings | null => null),
+    api.agentAccounts.usage().catch((): AgentUsageStore => ({}))
+  ])
+  return { regs: s?.reviewers ?? [], detection, usage }
+}
