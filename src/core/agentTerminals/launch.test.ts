@@ -157,7 +157,40 @@ describe('terminalLaunchOf', () => {
       expect(l.env.ASTERA_AGENT_STATUS_OUT).toBe(path.join(dir, 'status.json'))
       expect(l.env).not.toHaveProperty('AGY_CLI_OSC7501')
       expect(l.files).toEqual([])
-      expect(ok(terminalLaunchOf(reviewer('opencode'), { ...v2, ask: true })).env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+    })
+
+    const ASK = { edit: 'ask', bash: 'ask', webfetch: 'ask' }
+    const configOf = (l: TerminalLaunch): unknown => JSON.parse(l.env.OPENCODE_CONFIG_CONTENT)
+
+    it('asks through inline config on OpenCode 2.x, which does not read OPENCODE_PERMISSION', () => {
+      const l = ok(terminalLaunchOf(reviewer('opencode'), { ...v2, ask: true }))
+      expect(configOf(l)).toEqual({ permission: ASK })
+      expect(l.env.OPENCODE_PERMISSION).toBeUndefined()
+    })
+
+    it("keeps a person's own inline config on 2.x and sets only its permission", () => {
+      const hostEnv = { OPENCODE_CONFIG_CONTENT: '{"model":"x/y","permission":{"bash":"allow"}}' }
+      expect(configOf(ok(terminalLaunchOf(reviewer('opencode'), { ...v2, ask: true, hostEnv })))).toEqual({ model: 'x/y', permission: ASK })
+    })
+
+    it('replaces inline config it cannot read on 2.x', () => {
+      for (const v of ['not json', '[1]', '', 'null', '5']) {
+        expect(configOf(ok(terminalLaunchOf(reviewer('opencode'), { ...v2, ask: true, hostEnv: { OPENCODE_CONFIG_CONTENT: v } })))).toEqual({ permission: ASK })
+      }
+    })
+
+    it('sets no inline config on 2.x under bypass', () => {
+      const l = ok(terminalLaunchOf(reviewer('opencode'), { ...v2, ask: false, hostEnv: { OPENCODE_CONFIG_CONTENT: '{"model":"x/y"}' } }))
+      expect(l.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+      expect(l.env).not.toHaveProperty('OPENCODE_PERMISSION')
+    })
+
+    it('leaves OpenCode 1.x asking through OPENCODE_PERMISSION', () => {
+      for (const opencodeVersion of ['1.19.6', null]) {
+        const l = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion, ask: true, hostEnv: { OPENCODE_CONFIG_CONTENT: '{"model":"x/y"}' } }))
+        expect(l.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+        expect(l.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+      }
     })
 
     it('resumes OpenCode 2.x on the conversation it was started on', () => {

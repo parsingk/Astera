@@ -13,6 +13,21 @@ export interface TerminalLaunch {
   conversationId?: string
 }
 
+/** What OpenCode asks about in ask mode. 1.x reads it as OPENCODE_PERMISSION, 2.x inside inline config. */
+const OPENCODE_ASK = { edit: 'ask', bash: 'ask', webfetch: 'ask' }
+
+/** The inline config 2.x asks through: the person's own object with its `permission` set, or one holding only that. */
+function opencodeAskConfig(own: string | undefined): string {
+  let base: Record<string, unknown> = {}
+  try {
+    const v: unknown = own === undefined || own === '' ? null : JSON.parse(own)
+    if (v !== null && typeof v === 'object' && !Array.isArray(v)) base = v as Record<string, unknown>
+  } catch {
+    // unreadable: replaced
+  }
+  return JSON.stringify({ ...base, permission: OPENCODE_ASK })
+}
+
 /** The leading integer of an `x.y.z` version; null when there is none or no version. */
 export function opencodeMajor(version: string | null): number | null {
   const m = version === null ? null : /^\s*v?(\d+)(?:\.|$)/.exec(version)
@@ -182,7 +197,11 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
   // environment and token. --session creates the conversation under the id Astera chose
   const args = v2 ? ['--standalone', '--session', conversationId] : o.resume !== undefined ? ['--session', o.resume] : []
   const env: Record<string, string> = { ASTERA_AGENT_STATUS_OUT: statusOut }
-  if (o.ask) env.OPENCODE_PERMISSION = '{"edit":"ask","bash":"ask","webfetch":"ask"}'
+  // 2.x does not read OPENCODE_PERMISSION; it reads the same map in inline config
+  if (o.ask) {
+    if (v2) env.OPENCODE_CONFIG_CONTENT = opencodeAskConfig(o.hostEnv.OPENCODE_CONFIG_CONTENT)
+    else env.OPENCODE_PERMISSION = JSON.stringify(OPENCODE_ASK)
+  }
   const userDir = o.hostEnv.OPENCODE_CONFIG_DIR
   if (v2) {
     // No plugin to load: 2.x says its state itself, so a person's own folder costs it nothing
