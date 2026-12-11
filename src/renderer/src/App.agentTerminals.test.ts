@@ -161,6 +161,16 @@ describe('New Session › Terminal › an agent', () => {
     expect(ended).toContain('>agentTerminal.resume</button>')
   })
 
+  // Round 3 fix round, H7 (review Minor 5): an End under way when its tab was closed puts nothing on screen once refused:
+  // the close has gone on to end it in the background (G5), so the refusal is logged as the close's would be
+  it('an End refused after its tab closed says nothing on screen and is logged', () => {
+    const end = app.slice(app.indexOf('const endAgentTab = async'), app.indexOf('/** A file tab closes through its existing path'))
+    const gone = end.indexOf('if (!agentTabsRef.current.some((a) => a.sessionId === id))')
+    expect(gone).toBeGreaterThan(end.indexOf('if (said !== null) {'))
+    expect(gone).toBeLessThan(end.indexOf('toast.error(said)'))
+    expect(end).toContain("console.warn('agent terminal end: the session was not ended', said)")
+  })
+
   it('is wired: one end for the tab menu and the head row, kept apart per session, the tab kept', () => {
     const end = app.slice(app.indexOf('const endAgentTab = async'), app.indexOf('/** A file tab closes through its existing path'))
     expect(end).toContain('const endAgentTab = async (agent: AgentTerminalTab): Promise<void> => {')
@@ -196,9 +206,12 @@ describe('New Session › Terminal › an agent', () => {
   it('drops the tab at once and ends the session in the background, logging what failed', () => {
     const close = app.slice(app.indexOf('if (isAgentTerminalId(ref.id)) {'), app.indexOf('closeSession(ref.id)', app.indexOf('if (isAgentTerminalId(ref.id)) {')))
     const drop = close.indexOf('dropAgentTab(ref.id, tabId)')
-    const stop = close.indexOf('if (agent?.alive && !agentEnding.current.has(ref.id))')
+    // Round 3 fix round, H8 (review Minor 6): whatever the tab last heard of it, as c102087c's closeSession always kills, so
+    // a session the Host still holds is not brought back as a background tab by its next pty (agentTerminal:created)
+    const stop = close.indexOf('if (agent && !agentEnding.current.has(ref.id))')
     expect(drop).toBeGreaterThan(0)
     expect(stop).toBeGreaterThan(drop)
+    expect(close).not.toContain('alive')
     expect(close).toContain("void closeAgentTerminal(localAcpCall(agent.route), agent).then((failed) => failed !== null && console.warn('agent terminal close: the session was not ended', failed))")
     expect(close).not.toContain('endAgentTab')
     expect(close).not.toContain('toast')

@@ -292,9 +292,14 @@ export async function endAgentTerminal(call: AcpCall, tab: AgentTerminalTab, wor
 
 /** A tab's close, after its tab went (round 3, G5): the session ends through the Host's stop in the background, as a
  *  Claude/Codex terminal tab's close kills its session at c102087c (closeSession) and as a chat tab's close ends its own
- *  (closeAcpSession, the same stop read the same way). Null once it stopped or had already ended; else what refused it, or
- *  the call that failed, for the log. Never throws. */
-export const closeAgentTerminal = (call: AcpCall, tab: AgentTerminalTab): Promise<string | null> => closeAcpSession(call, tab.sessionId)
+ *  (closeAcpSession, the same stop read the same way). Sent whatever the tab last heard of it (round 3 fix round, H8), so
+ *  a Host that no longer holds the session (404) has nothing to end either. Null once it stopped, had already ended or is
+ *  not held; else what refused it, or the call that failed, for the log. Never throws. */
+export const closeAgentTerminal = (call: AcpCall, tab: AgentTerminalTab): Promise<string | null> =>
+  closeAcpSession(async (cmd, args) => {
+    const r = await call(cmd, args)
+    return r.status === 404 ? { status: 200, body: {} } : r
+  }, tab.sessionId)
 
 /** What an end was refused for, kept only for a tab that is open and whose session runs: one that ended, or whose tab
  *  went, has nothing left to end. The same object when nothing goes, so nothing draws again. */

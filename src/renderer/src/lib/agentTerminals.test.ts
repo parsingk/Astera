@@ -272,6 +272,10 @@ describe('the Host’s commands of an agent terminal', () => {
     expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf())).toBe(`${AGT}: 409 BUSY session is being resumed`)
     vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => Promise.reject(new Error('the pipe broke'))) } } })
     expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf())).toContain('the pipe broke')
+    // Round 3 fix round, H8: a tab whose session ended is closed with a stop too, and a Host that no longer holds the
+    // session has nothing to end: neither is a failure to log
+    stubHost(() => ({ status: 404, body: { error: `no session ${AGT} on this Runtime` } }))
+    expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }))).toBeNull()
   })
 
   it('keeps what an end was refused for only while its tab is open and its session runs', () => {

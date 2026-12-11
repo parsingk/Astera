@@ -2768,6 +2768,12 @@ export default function App(): React.JSX.Element {
     try {
       const said = await endAgentTerminal(localAcpCall(agent.route), agent, (m) => tm(m) ?? '')
       if (said !== null) {
+        // Its tab closed meanwhile (round 3 fix round, H7): nothing on screen is about it now, so it is logged as the
+        // close's own stop is
+        if (!agentTabsRef.current.some((a) => a.sessionId === id)) {
+          console.warn('agent terminal end: the session was not ended', said)
+          return
+        }
         setAgentEndErrors((prev) => ({ ...prev, [id]: said }))
         toast.error(said)
       }
@@ -2877,10 +2883,12 @@ export default function App(): React.JSX.Element {
       // An agent terminal session's tab closes as a Claude or Codex terminal tab closes at c102087c (closeSession; G5, round
       // 3, as G1 for a chat tab): the tab goes at once and the session ends in the background. A refusal, or a Host that
       // cannot be reached, is logged and costs the tab nothing; a session left running comes back as a background tab at
-      // the next start. One ending already (its End session pressed) is not stopped again; an ended one's tab is only dropped.
+      // the next start. One ending already (its End session pressed) is not stopped again. The stop goes whatever the tab
+      // last heard of the session (round 3 fix round, H8), as closeSession always kills: one the Host still holds is not
+      // brought back as a background tab by its next pty (agentTerminal:created).
       const agent = agentTabsRef.current.find((a) => a.sessionId === ref.id)
       dropAgentTab(ref.id, tabId)
-      if (agent?.alive && !agentEnding.current.has(ref.id))
+      if (agent && !agentEnding.current.has(ref.id))
         void closeAgentTerminal(localAcpCall(agent.route), agent).then((failed) => failed !== null && console.warn('agent terminal close: the session was not ended', failed))
       return
     }
