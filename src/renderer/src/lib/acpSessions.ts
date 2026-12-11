@@ -211,6 +211,9 @@ export function acpRefusalMessage(r: { status: number; body: unknown }, o: { age
       return { key: 'acp.session.bindingMismatch', params: { agent, field: typeof b.field === 'string' ? b.field : '' } }
     case 'UNSUPPORTED_CAPABILITY':
       return { key: 'acp.session.cannotResume', params: { agent } }
+    // A Resume of a conversation another session holds (round 3 fix round, H1), said as an agent terminal's start is
+    case 'CONVERSATION_OPEN':
+      return { key: 'agentTerminal.conversationOpen' }
     case 'FOLDER_UNKNOWN':
       return { key: 'acp.session.folderUnknown' }
   }

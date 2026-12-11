@@ -61,10 +61,12 @@ export async function continueChatConversation(
   const [row] = r.status === 200 ? acpRowsOf([r.body]) : []
   if (row) return { tab: acpTabOf(row, entry.projectPath) }
   const b = (r.body ?? {}) as { code?: unknown; agent?: unknown }
+  // An agent that offers neither open, or refused this conversation when asked (round 3 fix round, H2): it cannot open it
+  // in a chat, whatever a retry does
+  if (r.status === 424 && (b.code === 'UNSUPPORTED_CAPABILITY' || b.code === 'CONVERSATION_REFUSED'))
+    return { refusal: { key: 'history.agent.chatCannotOpen', params: { agent: typeof b.agent === 'string' && b.agent !== '' ? b.agent : f.agentName } } }
   const conversation = typeof b.code === 'string' && b.code.startsWith('CONVERSATION_') ? agentTerminalCodeMessage(r, f.agentName) : null
   if (conversation !== null) return { refusal: conversation }
-  if (r.status === 424 && b.code === 'UNSUPPORTED_CAPABILITY')
-    return { refusal: { key: 'history.agent.chatCannotOpen', params: { agent: typeof b.agent === 'string' && b.agent !== '' ? b.agent : f.agentName } } }
   return { refusal: acpRefusalMessage(r, { agent: f.agentName }) }
 }
 

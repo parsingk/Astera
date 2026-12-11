@@ -292,6 +292,11 @@ describe('acpRefusalMessage', () => {
         { key: 'acp.session.busy', params: { state: { key: 'acp.lifecycle.running' } } }
       ],
       [{ status: 404, body: { error: 'no session acp_x on this Runtime' } }, { key: 'acp.session.notFound' }],
+      // Round 3 fix round, H1: a Resume of a conversation another session holds, said as an agent terminal's is
+      [
+        { status: 409, body: { code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' }, error: 'conversation p1 is open in session agt_0123456789ab' } },
+        { key: 'agentTerminal.conversationOpen' }
+      ],
       [{ status: 500, body: { error: 'boom' } }, { key: 'acp.session.failed', params: { status: 500 } }]
     ]
     for (const [reply, expected] of cases)

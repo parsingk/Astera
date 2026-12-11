@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { HistoryEntry } from '../../../core/types'
+import type { Message } from '../../../core/i18n'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { agentChoices, agentPickAfterLoad, assistantLabel, continueArgs, continueChatArgs, continueChatConversation, continueDialogState, refusalIsFinal, resumeScheduleHintKey } from './agentHistory'
 import { sessionPickGroups } from './sessionPick'
@@ -126,6 +127,11 @@ describe('continueChatConversation', () => {
     expect(await continueChatConversation(answering(424, { error: 'x', code: 'UNSUPPORTED_CAPABILITY', agent: 'Google Antigravity' }), base, f)).toEqual({
       refusal: { key: 'history.agent.chatCannotOpen', params: { agent: 'Google Antigravity' } }
     })
+    // Round 3 fix round, H2: an agent that refused the conversation (its error answer to the open) is said the same way, and
+    // holds the confirm for that registration
+    const refused = await continueChatConversation(answering(424, { error: 'no such session', code: 'CONVERSATION_REFUSED', agent: 'Google Antigravity' }), base, f)
+    expect(refused).toEqual({ refusal: { key: 'history.agent.chatCannotOpen', params: { agent: 'Google Antigravity' } } })
+    expect(refusalIsFinal((refused as { refusal: Message }).refusal)).toBe(true)
     expect(await continueChatConversation(answering(424, { error: 'x', code: 'TIMEOUT', agent: 'Google Antigravity' }), base, f)).toEqual({
       refusal: { key: 'session.spawn.agentFailed', params: { agent: 'Google Antigravity', code: 'TIMEOUT' } }
     })
