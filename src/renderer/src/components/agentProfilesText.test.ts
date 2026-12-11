@@ -160,7 +160,8 @@ describe('agentProfilesText', () => {
     expect(resumeProfile(list, 'ap_gone', 'ap_1')).toBeNull()
     const dialog = source('./ResumeDialog.tsx')
     expect(dialog).toMatch(/setSavedProfile\(d\.agentProfileId\)/)
-    expect(dialog).toContain('const carried = resumeProfile(profiles, tabProfileId, savedProfile)')
+    // An Antigravity or OpenCode conversation resumed in the same window carries none: profiles are Claude/Codex sessions'
+    expect(dialog).toContain('const carried = entry.agent ? null : resumeProfile(profiles, tabProfileId, savedProfile)')
     const history = source('./HistoryBrowser.tsx')
     expect(history).toContain('tabProfileId={tabProfileOf(pendingResume.entry.sessionId)}')
     const app = source('../App.tsx')

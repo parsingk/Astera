@@ -1,15 +1,57 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Account, HistoryEntry, RollConfig, ScheduleConfig, SessionKind } from '../../../core/types'
+import type { AgentHistoryKind } from '../../../core/agentHistory/types'
 import { resumeAccountOptions, resumeChatAllowed, resumeRollAccountIds } from '../../../core/resume'
+import { presetOf } from '../../../core/settings/externalReviewers'
 import { isSlackReady } from '../../../core/slack/ready'
 import { useI18n } from '../i18n/I18nProvider'
 import { useChatAvailability } from '../hooks/useChatAvailability'
 import { isGhostAccountId } from '../../../core/accounts/ghostId'
 import { AccountSelect } from './AccountSelect'
+import { AgentBadge } from './ProviderBadge'
+import { Select } from './Select'
 import { ScheduleFields } from './ScheduleFields'
 import { backdropProps } from '../lib/backdrop'
 import { useAgentProfilesNaming } from '../lib/agentProfiles'
+import { localAcpCall } from '../lib/acpSessions'
+import { agentChoices, assistantLabel, continueConversation, continueDialogState } from '../lib/agentHistory'
+import { registerAgentScheduleAfterStart } from '../lib/agentSchedule'
+import type { AgentTerminalTab } from '../lib/agentTerminals'
+import { callErrorText } from '../lib/remoteSessions'
+import { toast } from '../lib/toast'
 import { permissionFields, resumeAsLine, resumeProfile } from './agentProfilesText'
+
+/** The account row's list for an Antigravity or OpenCode conversation: the registrations of its agent, each drawn as New
+ *  Session draws it (the agent's logo, "<name> 계정"). In place of the list, what the row lacks, in the window's warn
+ *  style (none registered, or a read that failed); nothing while the registrations are read. Exported for the tests. */
+export function AgentRegistrationSelect({
+  kind,
+  choices,
+  value,
+  onChange,
+  notice,
+  disabled
+}: {
+  kind: AgentHistoryKind
+  choices: { id: string; name: string }[] | null
+  value: string
+  onChange: (id: string) => void
+  notice: string | null
+  disabled?: boolean
+}): React.JSX.Element | null {
+  const { t } = useI18n()
+  if (notice !== null) return <span className="warn">{notice}</span>
+  if (choices === null) return null
+  return (
+    <Select
+      items={choices.map((c) => ({ value: c.id, label: t('session.pick.agentAccount', { name: c.name }), icon: <AgentBadge kind={kind} /> }))}
+      value={value}
+      onChange={onChange}
+      disabled={disabled}
+      noCheck
+    />
+  )
+}
 
 /** Modal for resuming a session from history. Only logged-in accounts appear as candidates and the
  *  original account is preselected. Picking a different account makes ipc copy the transcript into that
@@ -19,7 +61,12 @@ import { permissionFields, resumeAsLine, resumeProfile } from './agentProfilesTe
  *  The rolling, scheduler, Slack and permission checkboxes are settled here. ipc.ts used to quietly
  *  revive the saved rolling and schedule settings (with no way to turn them off) and there was no way
  *  at all to enable Slack. Now the saved values are only the checkbox initial values, and what goes to
- *  spawn is what the user settled on. */
+ *  spawn is what the user settled on.
+ *
+ *  An Antigravity or OpenCode conversation (`entry.agent`) is resumed in the same window: it continues in a terminal, in its
+ *  own folder, on a registration of its agent, so the window offers 터미널 alone, lists those registrations in the account
+ *  row and hides what an agent has no use for (the original account, rolling, profiles). Its confirm starts the agent's
+ *  terminal itself (`onOpenAgentTerminal` gets its tab) and says a refusal here. */
 export function ResumeDialog({
   entry,
   cwd,
@@ -28,7 +75,8 @@ export function ResumeDialog({
   defaultSessionKind,
   tabProfileId,
   onConfirm,
-  onCancel
+  onCancel,
+  onOpenAgentTerminal
 }: {
   entry: HistoryEntry
   cwd: string
@@ -54,15 +102,17 @@ export function ResumeDialog({
     agentProfileId?: string
   }) => void
   onCancel: () => void
+  /** An agent conversation's new terminal tab, once its start was taken. */
+  onOpenAgentTerminal?: (tab: AgentTerminalTab) => void
 }): React.JSX.Element {
-  const { t } = useI18n()
+  const { t, tm } = useI18n()
   const [options, setOptions] = useState<Account[] | null>(null) // null = login status still being checked
   const [selectedId, setSelectedId] = useState<string>('')
   // Session kind — terminal (pty) or chat (a Host-owned line process resumed by its protocol thread
   // id — since slice 4c the transcript is copied into the chosen account first, same as terminal, so
   // either kind can land on any candidate the picker offers). Same seeded-and-falls-back rule as
   // NewSessionDialog.
-  const [kind, setKind] = useState<SessionKind>(defaultSessionKind)
+  const [kind, setKind] = useState<SessionKind>(entry.agent ? 'terminal' : defaultSessionKind)
   // The saved settings — the source of the checkbox initial values and the input to the roll chain calculation
   const [savedRoll, setSavedRoll] = useState<RollConfig | null>(null)
   const [rollOn, setRollOn] = useState(false)
@@ -76,6 +126,22 @@ export function ResumeDialog({
   // The agent profile the app recorded for the conversation (sessions.resumeDefaults), so its MCP servers come back
   const [savedProfile, setSavedProfile] = useState<string | null>(null)
   const [loadedDefaults, setLoadedDefaults] = useState(false) // mount ScheduleFields only after the prefill
+  // An agent conversation's: the registrations of its agent (null while read), the one chosen, whether its folder is
+  // there, a refusal of the start, and a start in flight (a ref as well: state is stale for a second click in one tick)
+  const [agentRegs, setAgentRegs] = useState<{ id: string; name: string }[] | null>(null)
+  const [agentLoadError, setAgentLoadError] = useState<string | null>(null)
+  const [agentId, setAgentId] = useState('')
+  const [folderOk, setFolderOk] = useState<boolean | null>(null)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const [starting, setStarting] = useState(false)
+  const startingRef = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   // The entry's owner, registered or not. undefined means not even detection knows the directory any
   // more (an old entry whose folder is gone) — resume still works on another account.
@@ -83,6 +149,8 @@ export function ResumeDialog({
   const ownerGone = owner === undefined || isGhostAccountId(owner.id)
 
   useEffect(() => {
+    // An agent conversation has no account to log in: its registrations are read below
+    if (entry.agent) return
     let cancelled = false
     // Candidates are only logged-in accounts with the same provider as the original account —
     // resumeAccountOptions does the filtering. Cross-account between codex accounts is supported too,
@@ -113,6 +181,13 @@ export function ResumeDialog({
     void window.api.slack.getConfig().then((c) => {
       if (!cancelled) setSlackReady(isSlackReady(c))
     })
+    // An agent conversation has no saved rolling, schedule or profile: every box starts off
+    if (entry.agent) {
+      setLoadedDefaults(true)
+      return () => {
+        cancelled = true
+      }
+    }
     void window.api.sessions
       .resumeDefaults(entry.sessionId)
       .then((d) => {
@@ -133,15 +208,49 @@ export function ResumeDialog({
     }
   }, [entry.sessionId])
 
+  // An agent conversation continues only in its own folder (a folder that is gone is said, never picked), on a registration
+  // of its agent. Read again for another entry, and nothing said about the last one stays.
+  useEffect(() => {
+    if (!entry.agent) return
+    let cancelled = false
+    setAgentRegs(null)
+    setAgentLoadError(null)
+    setFolderOk(null)
+    setRefusal(null)
+    void window.api.system.pathExists(entry.projectPath).then(
+      (ok) => !cancelled && setFolderOk(ok),
+      () => !cancelled && setFolderOk(false)
+    )
+    // The settings read itself, not loadAgentPickData, which answers a failed read as an empty list
+    void window.api.settings
+      .getReviewerSettings()
+      .then((s) => {
+        if (cancelled) return
+        const regs = s.reviewers.filter((r) => r.hidden !== true).map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined }))
+        const own = agentChoices(entry, regs).map(({ id, name }) => ({ id, name }))
+        setAgentRegs(own)
+        setAgentId((cur) => (own.some((c) => c.id === cur) ? cur : (own[0]?.id ?? '')))
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setAgentLoadError(callErrorText(err))
+        setAgentRegs([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [entry])
+
   // The profile the resume carries, decided once (an open tab's first, then the record) and only while the shared list
   // has it (read again once when it does not name it yet): the same one is said under the controls, decides the
   // permission as in the New Session dialog, and goes to the spawn. None: the dialog is today's.
-  const wantedProfile = tabProfileId ?? savedProfile
+  const wantedProfile = entry.agent ? null : (tabProfileId ?? savedProfile)
   const profiles = useAgentProfilesNaming(wantedProfile !== null ? [wantedProfile] : [])
-  const carried = resumeProfile(profiles, tabProfileId, savedProfile)
+  // Profiles are Claude/Codex sessions': an agent conversation carries none
+  const carried = entry.agent ? null : resumeProfile(profiles, tabProfileId, savedProfile)
   const resumeAs = resumeAsLine(carried, t)
 
-  const crossAccount = selectedId !== '' && selectedId !== entry.accountId
+  const crossAccount = !entry.agent && selectedId !== '' && selectedId !== entry.accountId
   // The chain that actually goes to spawn — the display uses this value too (the result after the provider filter and the rotation reorder)
   const rollChain = selectedId ? resumeRollAccountIds(savedRoll?.accountIds ?? null, accounts, selectedId) : []
   const labelOf = (id: string): string => accounts.find((a) => a.id === id)?.label ?? id
@@ -164,6 +273,47 @@ export function ResumeDialog({
     if (kind === 'chat' && !chatAllowed && !chatChecking && options !== null) setKind('terminal')
   }, [kind, chatAllowed, chatChecking, options])
 
+  const agentName = assistantLabel(entry, undefined)
+  const agentState = continueDialogState(
+    { folderExists: folderOk, choices: agentRegs, chosenId: agentId, starting, refusal, loadError: agentLoadError },
+    (key) => t(key, { folder: entry.projectPath, agent: agentName, error: agentLoadError ?? '' })
+  )
+
+  // While an agent's start is in flight the window stays: its tab opens when the start lands
+  const close = (): void => {
+    if (!startingRef.current) onCancel()
+  }
+
+  // The agent's terminal on the conversation, with 권한, Slack and the schedule as New Session's agent terminal start sends them
+  const startAgent = async (): Promise<void> => {
+    const chosen = agentRegs?.find((c) => c.id === agentId)
+    if (!entry.agent || !chosen || startingRef.current) return
+    startingRef.current = true
+    setStarting(true)
+    setRefusal(null)
+    try {
+      // The folder may have gone while the window was open
+      if (!(await window.api.system.pathExists(entry.projectPath))) {
+        if (mounted.current) setFolderOk(false)
+        return
+      }
+      const r = await continueConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) })
+      if (!mounted.current) return
+      if ('tab' in r) {
+        // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
+        await registerAgentScheduleAfterStart({ id: r.tab.sessionId, kind: 'terminal', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
+        onOpenAgentTerminal?.(r.tab)
+        return
+      }
+      setRefusal(tm(r.refusal) ?? '')
+    } catch (err) {
+      if (mounted.current) setRefusal(callErrorText(err))
+    } finally {
+      startingRef.current = false
+      if (mounted.current) setStarting(false)
+    }
+  }
+
   const confirm = (): void => {
     if (!selectedId) return
     onConfirm({
@@ -178,7 +328,7 @@ export function ResumeDialog({
   }
 
   return (
-    <div className="modal-backdrop" {...backdropProps(onCancel)}>
+    <div className="modal-backdrop" {...backdropProps(close)}>
       <div className="modal resume" onClick={(e) => e.stopPropagation()}>
         <h2>{t('session.resume.title')}</h2>
         {/* Heads the form as its own ruled-off section, as in NewSessionDialog: the way the resumed
@@ -195,18 +345,21 @@ export function ResumeDialog({
             >
               {t('session.kind.terminal')}
             </button>
-            <button
-              type="button"
-              className={`segmented${kind === 'chat' ? ' active' : ''}`}
-              disabled={!chatAllowed}
-              onClick={() => {
-                setKind('chat')
-              }}
-            >
-              {t('session.kind.chat')}
-            </button>
+            {/* An agent conversation continues in a terminal */}
+            {!entry.agent && (
+              <button
+                type="button"
+                className={`segmented${kind === 'chat' ? ' active' : ''}`}
+                disabled={!chatAllowed}
+                onClick={() => {
+                  setKind('chat')
+                }}
+              >
+                {t('session.kind.chat')}
+              </button>
+            )}
           </div>
-          {!chatEnabled && !chatChecking && (
+          {!entry.agent && !chatEnabled && !chatChecking && (
             <span className="kind-note">{t('session.new.kindHostOld')}</span>
           )}
         </div>
@@ -220,7 +373,7 @@ export function ResumeDialog({
         </div>
         {/* Only when the owning account is gone. With it alive the picker already preselects it and puts
             the '(original account)' suffix on it, so a second row would just repeat that. */}
-        {ownerGone && (
+        {ownerGone && !entry.agent && (
           <div className="field">
             <label>{t('session.resume.originAccount')}</label>
             <span className="path">
@@ -231,7 +384,16 @@ export function ResumeDialog({
         )}
         <div className="field">
           <label>{t('session.field.account')}</label>
-          {options === null ? (
+          {entry.agent ? (
+            <AgentRegistrationSelect
+              kind={entry.agent.kind}
+              choices={agentRegs}
+              value={agentId}
+              onChange={setAgentId}
+              notice={agentState.accountNotice}
+              disabled={starting}
+            />
+          ) : options === null ? (
             <span className="check-note">{t('session.resume.checkingLogin')}</span>
           ) : options.length === 0 ? (
             <span className="warn">{t('session.resume.noLoggedInAccounts')}</span>
@@ -247,12 +409,14 @@ export function ResumeDialog({
             <span className="roll-prompt-hint">{t('session.resume.crossAccountHint')}</span>
           )}
         </div>
-        {/* Rolling now applies to 대화 too (slice 4c) — see NewSessionDialog's own note. */}
-        <label className="row check-small">
-          <input type="checkbox" checked={rollOn} onChange={(e) => setRollOn(e.target.checked)} />
-          {t('session.new.rollLabel')}
-        </label>
-        {rollOn && (
+        {/* Rolling now applies to 대화 too (slice 4c) — see NewSessionDialog's own note. An agent does not roll. */}
+        {!entry.agent && (
+          <label className="row check-small">
+            <input type="checkbox" checked={rollOn} onChange={(e) => setRollOn(e.target.checked)} />
+            {t('session.new.rollLabel')}
+          </label>
+        )}
+        {!entry.agent && rollOn && (
           <div className="field roll-prompt-field">
             <input
               type="text"
@@ -306,12 +470,13 @@ export function ResumeDialog({
           </label>
         )}
         {resumeAs !== null && <p className="modal-hint">{resumeAs}</p>}
+        {agentState.notice !== null && <p className="warn">{agentState.notice}</p>}
         <div className="row right">
-          <button onClick={onCancel}>{t('common.cancel')}</button>
+          <button onClick={onCancel} disabled={starting}>{t('common.cancel')}</button>
           <button
             className="primary"
-            disabled={!selectedId || (schedOn && !schedule)}
-            onClick={confirm}
+            disabled={(entry.agent ? !agentState.canOpen : !selectedId) || (schedOn && !schedule)}
+            onClick={entry.agent ? () => void startAgent() : confirm}
           >
             {t('session.resume.confirm')}
           </button>

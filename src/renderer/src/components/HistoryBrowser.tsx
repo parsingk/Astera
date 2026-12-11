@@ -3,7 +3,6 @@ import type { Account, HistoryEntry, ProjectSummary, ScheduleConfig, SessionKind
 import { ResumeDialog } from './ResumeDialog'
 import { AccountSelect } from './AccountSelect'
 import { AgentBadge, ProviderBadge } from './ProviderBadge'
-import { AgentResumeDialog } from './AgentResumeDialog'
 import { assistantLabel } from '../lib/agentHistory'
 import type { AgentTerminalTab } from '../lib/agentTerminals'
 import { ResumeGlyph } from './ResumeGlyph'
@@ -339,7 +338,7 @@ export function HistoryBrowser({
       agentProfileId?: string
     }
   ) => void
-  /** An Antigravity or OpenCode conversation continued (이어서 열기): the new terminal's tab, opened as New Session opens one. */
+  /** An Antigravity or OpenCode conversation resumed: the new terminal's tab, opened as New Session opens one. */
   onOpenAgentTerminal: (tab: AgentTerminalTab) => void
 }): React.JSX.Element {
   const { t } = useI18n()
@@ -357,8 +356,6 @@ export function HistoryBrowser({
   const [preview, setPreview] = useState<TranscriptPreview | null>(null)
   // The entry the preview shows: whose words its answers are
   const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null)
-  // An agent conversation being continued: it has no account to pick, so it never reaches ResumeDialog
-  const [agentResume, setAgentResume] = useState<HistoryEntry | null>(null)
   const [resumingId, setResumingId] = useState<string | null>(null)
   // Account picker modal for resuming — opens after a row click has resolved the cwd
   const [pendingResume, setPendingResume] = useState<{ entry: HistoryEntry; cwd: string } | null>(null)
@@ -524,8 +521,10 @@ export function HistoryBrowser({
 
   const resume = async (entry: HistoryEntry): Promise<void> => {
     if (entry.agent) {
+      // An agent conversation continues only in its own folder: never the folder check and picker below. The resume
+      // window says when the folder is gone, and nothing starts.
       markSeen(entry)
-      setAgentResume(entry)
+      setPendingResume({ entry, cwd: entry.projectPath })
       return
     }
     if (resumingId) return
@@ -630,17 +629,6 @@ export function HistoryBrowser({
           onClose={closePreview}
         />
       )}
-      {agentResume && (
-        <AgentResumeDialog
-          key={agentResume.id}
-          entry={agentResume}
-          onOpen={(tab) => {
-            setAgentResume(null)
-            onOpenAgentTerminal(tab)
-          }}
-          onCancel={() => setAgentResume(null)}
-        />
-      )}
       {pendingResume && (
         <ResumeDialog
           entry={pendingResume.entry}
@@ -654,6 +642,10 @@ export function HistoryBrowser({
             setPendingResume(null)
           }}
           onCancel={() => setPendingResume(null)}
+          onOpenAgentTerminal={(tab) => {
+            setPendingResume(null)
+            onOpenAgentTerminal(tab)
+          }}
         />
       )}
     </section>
