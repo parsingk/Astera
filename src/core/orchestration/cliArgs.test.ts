@@ -603,3 +603,9 @@ describe('--flag=value', () => {
     expect(parseArgs(['run-create', '--objective=X', '--cwd=F:\\p'])).toEqual(parseArgs(['run-create', '--objective', 'X', '--cwd', 'F:\\p']))
   })
 })
+
+describe('parseArgs: --help takes no value', () => {
+  it('refuses --help=<anything> instead of running the command', () => {
+    expect(parseArgs(['jobs', 'list', '--help=1'])).toEqual({ error: '--help takes no value' })
+  })
+})

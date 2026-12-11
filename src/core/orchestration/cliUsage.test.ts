@@ -406,6 +406,12 @@ describe('unknownFlagError — 공개 명령은 모르는 플래그를 거절한
     return unknownFlagError(parsed.cmd, argv)
   }
 
+  it('refuses an inline value on a flag that takes no value, and accepts the bare flag and a declared value flag', () => {
+    expect(check('tasks repair --task tsk_1 --dry-run=true')).toContain('--dry-run takes no value')
+    expect(check('tasks repair --task tsk_1 --dry-run')).toBeNull()
+    expect(check('tasks repair --task=tsk_1 --dry-run')).toBeNull()
+  })
+
   it('reads --name=value as the flag --name: a declared one passes, an unknown one is named without its value', () => {
     expect(check('runs wait --id=run_1 --timeout-ms=600000')).toBeNull()
     const err = check('runs wait --id=run_1 --nope=1')

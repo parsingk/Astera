@@ -1127,6 +1127,12 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
     })
   })
 
+  it('an inline value with spaces is rebuilt quoted and parses back to the same objective', () => {
+    const line = retryCommandLine({ argv: ['run-create', '--objective=Fix sum test'], request: 'rq-1' })
+    expect(line).toContain(`'--objective=Fix sum test'`)
+    expect(parseArgs(splitCommandLine(line).slice(1))).toMatchObject({ args: { objective: 'Fix sum test' } })
+  })
+
   /**
    * **우리는 이 줄을 "그대로 치면 된다" 고 발행한다. 그러니 치는 것이 무엇을 실행해서는 안 된다.**
    *

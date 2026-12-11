@@ -874,6 +874,8 @@ commands agents use inside sessions (see the end of this section) are not checke
 and sessions started by older builds pass them flags they ignore, and refusing those would break a
 running coordinator over a flag that never did anything.
 
+A flag's value may be written `--name value` or `--name=value`. A flag that takes no value, such as `--dry-run`, refuses an inline value (`--dry-run=true`) with exit 2.
+
 ```text
 astera version                           CLI, app and protocol versions
 astera status                            is the orchestrator there, and what is running

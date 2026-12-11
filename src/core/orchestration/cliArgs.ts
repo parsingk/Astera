@@ -371,7 +371,7 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
     const key = camel(flag)
     const next = inline ?? argv[i + 1]
     const hasValue = next !== undefined && (inline !== undefined || !next.startsWith('--'))
-    if (inline !== undefined && LEADING_MODES.has(key)) return { error: `--${flag} takes no value` }
+    if (inline !== undefined && (LEADING_MODES.has(key) || key === 'help')) return { error: `--${flag} takes no value` }
     if (key === 'json') {
       json = true
       continue
