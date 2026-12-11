@@ -3405,6 +3405,7 @@ export const ja: Catalog = {
   'agentTerminal.end': 'セッションを終了',
   'agentTerminal.noConversation': '{agent} がこのセッションの会話を報告しなかったため、再開する会話がありません。新しいセッションを始めてください。',
   'agentTerminal.busy': 'セッションは今起動中か実行中のため、それは行われませんでした。少ししてからもう一度試してください。',
+  'agentTerminal.conversationOpen': 'この会話はすでに開いているセッションで続いています。',
   'agentTerminal.unsupportedAgent': '{agent} はターミナルセッションとして開きません。開けるのは Google Antigravity と OpenCode だけです。',
   'jobs.changes.show': '変更されたファイルを表示',
   'jobs.changes.hide': '変更されたファイルを閉じる',

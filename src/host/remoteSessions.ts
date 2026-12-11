@@ -88,7 +88,7 @@ export type RemoteAcpSessions = Pick<AcpSessionManager, 'has' | 'rows' | 'facts'
 export type RemoteAgentTerminals = Pick<AgentTerminalsPort, 'has' | 'record' | 'stop' | 'resume' | 'usageOf' | 'modelOf'>
 
 /** What refuses an agent terminal's resume before it starts, each answered 409 with its code (S5b Task 6). */
-const AGENT_TERMINAL_RESUME_REFUSALS: ReadonlySet<string> = new Set(['NO_CONVERSATION', 'BUSY', 'NOT_FOUND', 'UNSUPPORTED_AGENT'])
+const AGENT_TERMINAL_RESUME_REFUSALS: ReadonlySet<string> = new Set(['NO_CONVERSATION', 'BUSY', 'NOT_FOUND', 'UNSUPPORTED_AGENT', 'CONVERSATION_OPEN'])
 
 type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
@@ -404,7 +404,17 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     const refusal = (e: unknown): Reply => {
       const code = codeOf(e)
       const agent = (e as { agent?: unknown } | null)?.agent
-      return { status: 409, body: { error: messageOf(e), ...(typeof code === 'string' ? { code } : {}), ...(typeof agent === 'string' ? { agent } : {}) } }
+      // CONVERSATION_OPEN names the session that holds the conversation
+      const details = (e as { details?: unknown } | null)?.details
+      return {
+        status: 409,
+        body: {
+          error: messageOf(e),
+          ...(typeof code === 'string' ? { code } : {}),
+          ...(typeof agent === 'string' ? { agent } : {}),
+          ...(details !== null && typeof details === 'object' ? { details } : {})
+        }
+      }
     }
     if (cmd === 'sessions-stop') {
       try {

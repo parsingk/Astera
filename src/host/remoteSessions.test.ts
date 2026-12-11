@@ -540,6 +540,16 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
     expect(h.opened).toHaveLength(1)
   })
 
+  // Release step 6: 이어서 열기 from History may have continued the conversation in a session of its own meanwhile
+  it('a resume onto a conversation another running session continues is 409 CONVERSATION_OPEN naming that session', async () => {
+    const h = await agentRig()
+    const cwd = h.agentTerminals.list().find((r) => r.id === MINE)!.cwd!
+    const other = await h.agentTerminals.create({ agentId: AGY.id, cwd, conversation: { id: 'conv-1', store: 'agy' } }, { callerBoxed: false })
+    const r = (await h.remote.change('sessions-resume', { id: MINE }, () => {}))!
+    expect(r).toEqual({ status: 409, body: { error: expect.stringContaining(other.id), code: 'CONVERSATION_OPEN', details: { sessionId: other.id } } })
+    expect(h.opened).toHaveLength(1)
+  })
+
   // S5b Task 7: cancel and option are an ACP conversation's; a terminal agent session is told so, not that it is no
   // agent session
   it('sessions-cancel and sessions-option say they do not apply to a terminal agent session', async () => {

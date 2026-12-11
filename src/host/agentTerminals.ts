@@ -206,6 +206,8 @@ interface Live {
 export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
   const sessions = new Map<string, Live>()
   const byPty = new Map<string, Live>()
+  /** A past conversation a create is starting on, by the session id it will be held under, until that session is held. */
+  const opening = new Map<string, string>()
   const root = profilePaths(d.profileDir).agentTerminals
   const capturePath = path.join(root, CAPTURE_SCRIPT)
   const opencodeConfigDir = path.join(root, 'opencode')
@@ -643,6 +645,25 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     return ptyId
   }
 
+  /** The session of this Host that holds a conversation, other than `except`: one running, one being resumed, or one whose
+   *  start on it is under way. */
+  function holderOf(conversationId: string, except: string): string | undefined {
+    for (const s of sessions.values()) {
+      if (s.rec.id !== except && (s.alive || s.resuming) && s.rec.conversationId === conversationId) return s.rec.id
+    }
+    const starting = opening.get(conversationId)
+    return starting !== undefined && starting !== except ? starting : undefined
+  }
+
+  /** A conversation is continued where it is open (release step 6): a second agent process on it would be a second writer
+   *  in the agent's own store, which neither agy nor OpenCode was ever seen to handle. Refused before anything is read,
+   *  minted, written or started. */
+  function refuseHeldConversation(conversationId: string, except: string): void {
+    const holder = holderOf(conversationId, except)
+    if (holder !== undefined)
+      throw coded(`conversation ${conversationId} is open in session ${holder} on this Host: continue it there`, 'CONVERSATION_OPEN', undefined, { sessionId: holder })
+  }
+
   async function create(o: AgentTerminalCreate, c: { callerBoxed: boolean }): Promise<HostSession> {
     await refuseUnsandboxed(c.callerBoxed)
     const reg = await registrationOf(o.agentId)
@@ -652,6 +673,20 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     const preset = terminalPresetOf(reg)
     let id = newAgentTerminalId()
     while (sessions.has(id)) id = newAgentTerminalId()
+    const conversation = o.conversation?.id
+    if (conversation === undefined) return start(o, reg, preset, id)
+    refuseHeldConversation(conversation, id)
+    // Claimed until the session is held (or its start failed): two starts at once would each pass the other's check
+    opening.set(conversation, id)
+    try {
+      return await start(o, reg, preset, id)
+    } finally {
+      if (opening.get(conversation) === id) opening.delete(conversation)
+    }
+  }
+
+  /** A create past the refusals of the request itself: a start's own refusals, then the files, the pty and the record. */
+  async function start(o: AgentTerminalCreate, reg: ExternalReviewer, preset: PresetKey, id: string): Promise<HostSession> {
     const p = await prepare(reg, id, o.cwd, {
       // A past conversation is the agent's resume input, on a new session
       ...(o.conversation !== undefined ? { resume: o.conversation.id, conversationStore: o.conversation.store } : {}),
@@ -741,6 +776,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     // Never a new conversation in its place: the person would take it for the old one
     if (conversation === undefined)
       throw coded(`${s.rec.name} reported no conversation for session ${id}, so there is none to resume: start a new session`, 'NO_CONVERSATION')
+    // Another session continued it meanwhile (이어서 열기 from History): that one holds it
+    refuseHeldConversation(conversation, id)
     s.resuming = true
     try {
       return await relaunch(s, conversation, c.callerBoxed)

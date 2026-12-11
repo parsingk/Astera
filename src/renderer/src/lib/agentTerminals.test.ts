@@ -348,6 +348,8 @@ describe('agentTerminalRefusalMessage', () => {
     expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_STORE_MISMATCH' }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.storeMismatchNoMajor', params: { store: '2.x' } })
     expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_VERSION_UNKNOWN' }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.versionUnknown' })
     expect(agentTerminalRefusalMessage(r(400, { code: 'CONVERSATION_AGENT_MISMATCH' }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.otherAgent', params: { agent: 'OpenCode' } })
+    // A conversation a running session already continues: 이어서 열기's start and a resume alike
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } }), { agent: 'OpenCode' })).toEqual({ key: 'agentTerminal.conversationOpen' })
     expect(agentTerminalRefusalMessage(r(409, { error: 'SANDBOX_UNAVAILABLE: agent-terminal', code: 'SANDBOX_UNAVAILABLE' }), {})).toEqual({ key: 'session.spawn.sandbox.agentTerminal' })
     expect(agentTerminalRefusalMessage(r(424, { code: 'COMMAND_REFUSED', agent: 'OpenCode' }), {})).toEqual({ key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'COMMAND_REFUSED' } })
     expect(agentTerminalRefusalMessage(r(424, { code: 'PROVIDER_CRASH', agent: 'OpenCode' }), {})).toEqual({ key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'PROVIDER_CRASH' } })

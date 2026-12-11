@@ -340,7 +340,9 @@ export interface AgentTerminalsPort {
    *  `code: 'UNSUPPORTED_AGENT'` for one whose preset does not open in a terminal; `CWD_MISSING: …` for a folder that is
    *  not there; the settings file's own error when it cannot be read; `code: 'UNSUPPORTED_VERSION'` (and `agent`) below
    *  the preset's minimum, and for a `coordinator` start of an OpenCode whose version cannot be read, which would start
-   *  without Astera's commands; `code: 'COMMAND_REFUSED'` (and `agent`) for a command that cannot be run as registered. A program that is not there, and a pty that cannot be
+   *  without Astera's commands; `code: 'COMMAND_REFUSED'` (and `agent`) for a command that cannot be run as registered;
+   *  `code: 'CONVERSATION_OPEN'` (`details.sessionId`) for a `conversation` a running session of this Host holds, or one
+   *  being resumed or started on it. A program that is not there, and a pty that cannot be
    *  opened, reject with `code: 'PROVIDER_CRASH'` (and `agent`), and no session is recorded: on Windows the pty's own open
    *  refuses a missing program (`File not found`); on macOS and Linux it is looked up on PATH before the pty is opened,
    *  where node-pty would start a pty that ends at once. */
@@ -366,7 +368,8 @@ export interface AgentTerminalsPort {
    *  reported: agy with `--conversation`, OpenCode with `--session`. Asking, the version gate and the session's files are
    *  read and written again, as at a start, and the last run's status is cleared first. Rejects, before anything is
    *  started: `code: 'BUSY'` while it runs or is being resumed; `code: 'NO_CONVERSATION'` when it never reported a
-   *  conversation (a new session is the way on); create's Enforce and sandbox refusals; `code: 'NOT_FOUND'` (and
+   *  conversation (a new session is the way on); `code: 'CONVERSATION_OPEN'` (`details.sessionId`) when another
+   *  session of this Host holds that conversation now; create's Enforce and sandbox refusals; `code: 'NOT_FOUND'` (and
    *  `agent`) when its registration is gone; `code: 'UNSUPPORTED_AGENT'` when the registration no longer opens this
    *  conversation in a terminal; then create's own folder, settings, version and command refusals. A program that is not
    *  there, and a pty that cannot be opened, reject with `code: 'PROVIDER_CRASH'` as at a start, and the session stays
@@ -1701,7 +1704,8 @@ function agentTerminalStartRefusal(e: unknown): Reply {
   // a state the person can change
   if (code === 'UNSUPPORTED_AGENT' || code === 'CONVERSATION_AGENT_MISMATCH') return { status: 400, body: { error: message, code } }
   if (code === 'CONVERSATION_VERSION_UNKNOWN') return coded(409, message, code)
-  if (code === 'CONVERSATION_STORE_MISMATCH') {
+  // CONVERSATION_OPEN: a running session of the Host continues it, named in `details.sessionId`
+  if (code === 'CONVERSATION_STORE_MISMATCH' || code === 'CONVERSATION_OPEN') {
     const details = (e as { details?: unknown }).details
     return coded(409, message, code, details !== null && typeof details === 'object' ? (details as Record<string, unknown>) : undefined)
   }

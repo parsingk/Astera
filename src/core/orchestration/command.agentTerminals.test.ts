@@ -270,6 +270,9 @@ describe('sessions create --agent --kind terminal', () => {
       expect(await refused(coded('y', 'CONVERSATION_VERSION_UNKNOWN'))).toEqual({ status: 409, body: { error: 'y', code: 'CONVERSATION_VERSION_UNKNOWN' } })
       const mismatch = Object.assign(coded('z', 'CONVERSATION_STORE_MISMATCH'), { details: { store: 'opencode-v1', agentMajor: 2 } })
       expect(await refused(mismatch)).toEqual({ status: 409, body: { error: 'z', code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v1', agentMajor: 2 } } })
+      // A conversation a running session holds names that session
+      const open = Object.assign(coded('o', 'CONVERSATION_OPEN'), { details: { sessionId: 'agt_0123456789ab' } })
+      expect(await refused(open)).toEqual({ status: 409, body: { error: 'o', code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } } })
     })
   })
 

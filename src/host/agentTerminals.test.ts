@@ -1902,6 +1902,72 @@ describe('agent terminals: a new terminal on a past conversation (release step 6
     await m.resume(row.id, { callerBoxed: false })
     expect(ptys.opened[1].args).toEqual(expect.arrayContaining(['--conversation', UUID]))
   })
+
+  // Two processes on one conversation: what agy or OpenCode do with two writers on it was never checked. noTrace's
+  // question, asked of a Host that already holds a session: the refusal adds nothing to what was there before it.
+  const traceOf = async (profileDir: string, m: ReturnType<typeof managerOf>['m'], ptys: ReturnType<typeof fakePtys>) => ({
+    opened: ptys.opened.length,
+    rows: m.list().map((r) => [r.id, r.alive]),
+    registry: await readAgentTerminalRegistry(profileDir),
+    folders: fs.existsSync(terminalsDir(profileDir)) ? fs.readdirSync(terminalsDir(profileDir)).filter((n) => AGENT_TERMINAL_ID.test(n)).sort() : []
+  })
+
+  it('a conversation a running session holds is CONVERSATION_OPEN naming that session, and nothing is minted, written or started', async () => {
+    const cases = [
+      [AGY.id, { id: UUID, store: 'agy' }],
+      [OPENCODE.id, { id: SES, store: 'opencode-v2' }]
+    ] as const
+    for (const [agentId, conversation] of cases) {
+      const { profileDir, cwd } = folders()
+      let minted = 0
+      const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, mintGateway: () => (minted++, { ASTERA_GATEWAY_TOKEN: 't', ASTERA_GATEWAY_GRANT: '' }) })
+      const held = await m.create({ agentId, cwd, conversation }, { callerBoxed: false })
+      const before = await traceOf(profileDir, m, ptys)
+      const mintedBefore = minted
+      const e = await errorOf(m.create({ agentId, cwd, conversation }, { callerBoxed: false }))
+      expect(e).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: held.id } })
+      expect(await traceOf(profileDir, m, ptys)).toEqual(before)
+      expect(minted).toBe(mintedBefore)
+    }
+  })
+
+  it('once the holding session ended, the conversation opens again', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const conversation = { id: SES, store: 'opencode-v2' } as const
+    const held = await m.create({ agentId: OPENCODE.id, cwd, conversation }, { callerBoxed: false })
+    ptys.exit(held.ptyId!)
+    await m.create({ agentId: OPENCODE.id, cwd, conversation }, { callerBoxed: false })
+    expect(ptys.opened).toHaveLength(2)
+  })
+
+  it('two starts on one conversation at once open it once', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const o = { agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } as const }
+    const both = await Promise.allSettled([m.create(o, { callerBoxed: false }), m.create(o, { callerBoxed: false })])
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    const won = both.find((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof m.create>>> => r.status === 'fulfilled')!.value
+    expect(both.find((r): r is PromiseRejectedResult => r.status === 'rejected')!.reason).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: won.id } })
+    expect(ptys.opened).toHaveLength(1)
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => r.id)).toEqual([won.id])
+  })
+
+  it('a resume onto a conversation another running session holds is CONVERSATION_OPEN naming it, nothing is started, and it resumes once that one ended', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY], {})
+    const conversation = { id: UUID, store: 'agy' } as const
+    const first = await m.create({ agentId: AGY.id, cwd, conversation }, { callerBoxed: false })
+    ptys.exit(first.ptyId!)
+    const second = await m.create({ agentId: AGY.id, cwd, conversation }, { callerBoxed: false })
+    const before = await traceOf(profileDir, m, ptys)
+    const e = await errorOf(m.resume(first.id, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: second.id } })
+    expect(await traceOf(profileDir, m, ptys)).toEqual(before)
+    ptys.exit(second.ptyId!)
+    await m.resume(first.id, { callerBoxed: false })
+    expect(ptys.opened).toHaveLength(3)
+  })
 })
 
 /** `until` for a check that reads asynchronously. */

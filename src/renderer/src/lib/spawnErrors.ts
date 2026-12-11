@@ -134,6 +134,9 @@ export function agentTerminalCodeMessage(r: { status: number; body: unknown }, a
       return { key: 'history.agent.versionUnknown' }
     case 'CONVERSATION_AGENT_MISMATCH':
       return { key: 'history.agent.otherAgent', params: { agent: name } }
+    // A conversation a running session continues already: 이어서 열기's start and a resume alike
+    case 'CONVERSATION_OPEN':
+      return { key: 'agentTerminal.conversationOpen' }
     default:
       return null
   }

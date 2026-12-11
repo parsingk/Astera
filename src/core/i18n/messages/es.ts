@@ -3435,6 +3435,7 @@ export const es: Catalog = {
   'agentTerminal.end': 'Terminar sesión',
   'agentTerminal.noConversation': '{agent} no informó de ninguna conversación para esta sesión, así que no hay ninguna que reanudar. Inicia una sesión nueva.',
   'agentTerminal.busy': 'La sesión se está iniciando o está en marcha ahora mismo, así que no se hizo. Vuelve a intentarlo en un momento.',
+  'agentTerminal.conversationOpen': 'Esta conversación ya continúa en una sesión abierta.',
   'agentTerminal.unsupportedAgent': '{agent} no se abre como sesión de terminal. Solo lo hacen Google Antigravity y OpenCode.',
   'jobs.changes.show': 'Mostrar archivos cambiados',
   'jobs.changes.hide': 'Ocultar archivos cambiados',

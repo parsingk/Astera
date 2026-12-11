@@ -3635,6 +3635,7 @@ export const ko = {
   'agentTerminal.end': '세션 끝내기',
   'agentTerminal.noConversation': '{agent}이(가) 이 세션의 대화를 알려 주지 않아서 이어서 할 대화가 없습니다. 새 세션을 시작하세요.',
   'agentTerminal.busy': '세션이 지금 시작하는 중이거나 실행 중이라서 그 일을 하지 않았습니다. 잠시 뒤 다시 시도하세요.',
+  'agentTerminal.conversationOpen': '이 대화는 이미 열린 세션에서 이어지고 있습니다.',
   'agentTerminal.unsupportedAgent': '{agent}은(는) 터미널 세션으로 열리지 않습니다. 터미널 세션으로 열리는 것은 Google Antigravity와 OpenCode뿐입니다.',
   'jobs.changes.show': '바뀐 파일 보기',
   'jobs.changes.hide': '바뀐 파일 접기',

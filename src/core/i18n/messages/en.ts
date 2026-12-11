@@ -3380,6 +3380,7 @@ export const en: Record<keyof typeof ko, string> = {
   'agentTerminal.end': 'End session',
   'agentTerminal.noConversation': '{agent} reported no conversation for this session, so there is none to resume. Start a new session.',
   'agentTerminal.busy': 'The session is starting or running right now, so that was not done. Try again in a moment.',
+  'agentTerminal.conversationOpen': 'This conversation is already continuing in an open session.',
   'agentTerminal.unsupportedAgent': '{agent} does not open as a terminal session. Only Google Antigravity and OpenCode do.',
   'jobs.changes.show': 'Show changed files',
   'jobs.changes.hide': 'Hide changed files',

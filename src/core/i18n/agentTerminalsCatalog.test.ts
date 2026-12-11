@@ -17,7 +17,8 @@ const KEYS = [
   'agentTerminal.end',
   'agentTerminal.noConversation',
   'agentTerminal.busy',
-  'agentTerminal.unsupportedAgent'
+  'agentTerminal.unsupportedAgent',
+  'agentTerminal.conversationOpen'
 ]
 
 // Each placeholder a key's words must keep, in every language
