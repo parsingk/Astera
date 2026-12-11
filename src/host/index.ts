@@ -640,6 +640,7 @@ async function main(): Promise<void> {
         registry,
         procs,
         spawner,
+        agentTurn: (id) => agentTerminals.turnOf(id),
         worktrees,
         orch: () => orch,
         server: () => server,
