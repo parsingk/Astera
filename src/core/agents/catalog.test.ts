@@ -33,7 +33,7 @@ describe('built-in agent catalog', () => {
     }
   })
 
-  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A) and in a conversation session (S5 real run) and a terminal session (S5b real run), and OpenCode cancel, a terminal session (S5b real run) and a conversation (S5c real run)', () => {
+  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A) and in a conversation session (S5 real run) and a terminal session (S5b real run), and OpenCode cancel and a terminal session (S5b real run)', () => {
     const supported: string[] = []
     for (const e of BUILTIN_CATALOG.filter(x => x.kind !== 'native')) {
       const { roles, ...rest } = e.capabilities
@@ -44,7 +44,7 @@ describe('built-in agent catalog', () => {
       'google-antigravity configOptions', 'google-antigravity interactive', 'google-antigravity permission', 'google-antigravity resume',
       'google-antigravity streaming', 'google-antigravity structuredChat', 'google-antigravity terminalSession', 'google-antigravity toolCalls',
       'google-antigravity worker',
-      'opencode cancel', 'opencode interactive', 'opencode terminalSession',
+      'opencode cancel', 'opencode terminalSession',
     ])
   })
 
@@ -99,23 +99,15 @@ describe('catalog reasons and keys', () => {
   })
   const S5_REF = 'S5 real run 2026-12-10, acp_d3fdebad10f8'
   const NOT_ANTIGRAVITY = ACP.filter(id => id !== 'google-antigravity')
-  it("an ACP agent's interactive role is unverified with contract tests only, except Antigravity's and OpenCode's", () => {
-    for (const id of ['deepseek-harness', 'gemini-cli', 'github-copilot-cli']) {
+  it("an ACP agent's interactive role is unverified with contract tests only, except Antigravity's", () => {
+    for (const id of ['opencode']) {
       expect(catalogEntry(id)!.capabilities.roles.interactive).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
     }
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.roles.interactive).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
   })
-  it("OpenCode's interactive role is supported on the S5c real run's conversation, and nothing else of its conversation is", () => {
-    const c = catalogEntry('opencode')!.capabilities
-    expect(c.roles.interactive.status).toBe('supported')
-    expect(c.roles.interactive.evidence!.filter(e => e.kind === 'real-account')).toEqual([expect.objectContaining({
-      ref: 'S5c real run 2026-12-11, opened from the account list, acp_8acb6887cb92', date: '2026-12-11', version: '1.19.6', platform: 'win32',
-    })])
-  })
   it('structuredChat, configOptions and resume are unverified with contract tests only for ACP agents but Antigravity', () => {
-    for (const [id, c] of [...NOT_ANTIGRAVITY.map(id => [id, catalogEntry(id)!.capabilities] as const), ['custom', customEntry('ext_0123abcd', 'Mine').capabilities] as const]) {
-      // OpenCode's interactive role rests on the S5c real run (the test above); the rest of its conversation is unverified
-      if (id !== 'opencode') expect(c.roles.interactive.status).toBe('unverified')
+    for (const c of [...NOT_ANTIGRAVITY.map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
+      expect(c.roles.interactive.status).toBe('unverified')
       expect(c.structuredChat).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.configOptions).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.resume).toMatchObject({ status: 'unverified', reason: 'contract tests only', value: 'native' })
@@ -131,6 +123,14 @@ describe('catalog reasons and keys', () => {
       }))
     }
     expect(c.resume.value).toBe('native')
+  })
+  it("Antigravity's interactive role rests on exactly two real-account records: the S5 conversation and the S5c one opened from the account list", () => {
+    const real = catalogEntry('google-antigravity')!.capabilities.roles.interactive.evidence!.filter(e => e.kind === 'real-account')
+    expect(real).toHaveLength(2)
+    expect(real).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ref: S5_REF, version: '1.5.27', date: '2026-12-10', platform: 'win32' }),
+      expect.objectContaining({ ref: 'S5c real run 2026-12-11, opened from the account list, acp_b2cbf3a26081', version: '1.5.28', date: '2026-12-11', platform: 'win32' }),
+    ]))
   })
   it("Antigravity's cancel and reviewer role stay unverified: the run did not exercise them", () => {
     const c = catalogEntry('google-antigravity')!.capabilities
