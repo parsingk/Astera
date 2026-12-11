@@ -76,11 +76,20 @@ export function withSearchJoined(current: ReviewerSettings, before: ReviewerSett
 }
 
 /** An edit of the name and the line keeps the preset the agent was added from: presetOf drops it once the command is
- *  another program. */
+ *  another program. A program typed here over one the start-up search found makes it the person's (`manual`), which that
+ *  search never repoints; a name or arguments edited leave it where it came from. */
 export function withReviewerEdited(s: ReviewerSettings, r: ExternalReviewer): ReviewerSettings | FieldError {
   const c = cleaned(r)
   if ('error' in c) return c
-  return { ...s, reviewers: s.reviewers.map((x) => (x.id === r.id ? { id: r.id, ...c, ...(x.preset ? { preset: x.preset } : {}), ...(x.source ? { source: x.source } : {}), ...(x.hidden === true ? { hidden: true } : {}) } : x)) }
+  const sourceOf = (x: ExternalReviewer): ExternalReviewer['source'] => (x.source === 'detected' && c.command !== x.command ? 'manual' : x.source)
+  return {
+    ...s,
+    reviewers: s.reviewers.map((x) => {
+      if (x.id !== r.id) return x
+      const source = sourceOf(x)
+      return { id: r.id, ...c, ...(x.preset ? { preset: x.preset } : {}), ...(source ? { source } : {}), ...(x.hidden === true ? { hidden: true } : {}) }
+    })
+  }
 }
 
 /** The args line the person edits. Whitespace separates args. A double-quoted section groups (its quotes are removed)

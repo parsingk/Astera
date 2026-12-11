@@ -2085,7 +2085,6 @@ export const es: Catalog = {
   'session.pick.missing': 'No encontrado',
   'session.pick.unverified': 'Sin verificar',
   'settings.agentAccounts.hide': 'Quitar de la lista',
-  'settings.reviewer.managedInAccounts': 'Se gestiona en Configuración › Cuentas',
   'session.new.kindLabel': 'Tipo de sesión',
   'session.new.kindHostOld': 'Disponible cuando el Host se haya sustituido por la versión nueva',
   // S5 Task 11: the New Session dialog's agent sessions to open again

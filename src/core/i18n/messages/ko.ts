@@ -2225,7 +2225,6 @@ export const ko = {
   'session.pick.missing': '못 찾음',
   'session.pick.unverified': '미검증',
   'settings.agentAccounts.hide': '목록에서 빼기',
-  'settings.reviewer.managedInAccounts': '설정 › 계정에서 관리합니다',
   'session.new.kindLabel': '세션 방식',
   'session.new.kindHostOld': 'Host 가 새 버전으로 바뀐 뒤 사용할 수 있습니다',
   // S5 Task 11: the New Session dialog's agent sessions to open again

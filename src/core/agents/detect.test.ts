@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { agyDefaultPath, commandExistsOf, detectedCommandOf, withDetectedRegistrations } from './detect'
+import { agyDefaultPath, commandExistsOf, detectedCommandOf, withDetectedRegistrations, withRepointedRegistrations } from './detect'
+import type { ExternalReviewer } from '../settings/externalReviewers'
 
 const AGY = 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe'
 const OC = 'C:\\Users\\me\\AppData\\Roaming\\npm\\opencode.cmd'
@@ -59,5 +60,57 @@ describe('agent detection', () => {
     // A launcher named in full is that file alone; elsewhere than Windows a path is its own file
     expect(commandExistsOf(reg('C:\\tools\\agy.exe'), presets, (p) => p === 'C:\\tools\\agy.exe.cmd', 'win32')).toBe(false)
     expect(commandExistsOf(reg('/opt/agy/agy'), presets, (p) => p === '/opt/agy/agy.exe', 'linux')).toBe(false)
+  })
+})
+
+// The person's answer (2026-12-12): a moved program is followed when the app starts. Only a registration the search made
+// itself (`source: 'detected'`, an absolute path) whose program is gone is pointed at the path the search just found.
+describe('repointing a registration whose program moved', () => {
+  const AGY_NEW = 'D:\\tools\\agy\\agy.exe'
+  const OC_NEW = 'C:\\Users\\me\\scoop\\shims\\opencode.exe'
+  const detectedAgy: ExternalReviewer = { id: 'ext_00000001', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' }
+  const detectedOc: ExternalReviewer = { id: 'ext_00000002', name: 'OpenCode', command: OC, args: ['acp', '--x'], preset: 'opencode', source: 'detected' }
+  const s = (...reviewers: ExternalReviewer[]): { reviewers: ExternalReviewer[]; reviewBy: string | null } => ({ reviewers, reviewBy: 'ext_00000002' })
+
+  it('points a detected registration whose program is gone at the path just found, keeping everything else', () => {
+    const before = s(detectedAgy, detectedOc)
+    const r = withRepointedRegistrations(before, { antigravity: AGY_NEW, opencode: OC_NEW }, () => false, 'win32')
+    expect(r.settings).toEqual({ reviewBy: 'ext_00000002', reviewers: [{ ...detectedAgy, command: AGY_NEW }, { ...detectedOc, command: OC_NEW }] })
+    expect(r.repointed).toEqual([
+      { id: 'ext_00000001', name: 'Antigravity', from: AGY, to: AGY_NEW },
+      { id: 'ext_00000002', name: 'OpenCode', from: OC, to: OC_NEW }
+    ])
+  })
+
+  it('keeps a hidden one hidden', () => {
+    const hidden = { ...detectedAgy, hidden: true }
+    expect(withRepointedRegistrations(s(hidden), { antigravity: AGY_NEW }, () => false, 'win32').settings.reviewers).toEqual([{ ...hidden, command: AGY_NEW }])
+  })
+
+  it('never touches one whose program is there, found elsewhere or not', () => {
+    const before = s(detectedAgy)
+    const r = withRepointedRegistrations(before, { antigravity: AGY_NEW }, (f) => f === AGY, 'win32')
+    expect(r.settings).toBe(before)
+    expect(r.repointed).toEqual([])
+    // On Windows a path without a launcher extension is there when a launcher beside it is, as the start resolves it
+    const bare = { ...detectedAgy, command: 'D:\\old\\agy' }
+    expect(withRepointedRegistrations(s(bare), { antigravity: AGY_NEW }, (f) => f === 'D:\\old\\agy.exe', 'win32').repointed).toEqual([])
+  })
+
+  it('never touches a bare name, which follows PATH, nor one the person registered or set', () => {
+    for (const r of [
+      { ...detectedAgy, command: 'agy' },
+      { ...detectedAgy, source: 'manual' as const },
+      { id: 'ext_00000003', name: 'Google Antigravity', command: AGY, args: ['acp'], preset: 'antigravity' as const }
+    ]) {
+      const before = s(r)
+      expect(withRepointedRegistrations(before, { antigravity: AGY_NEW }, () => false, 'win32').settings, r.command).toBe(before)
+    }
+  })
+
+  it('leaves one alone when the search found nothing for its agent, or what it found is where it already points', () => {
+    const before = s(detectedAgy, detectedOc)
+    expect(withRepointedRegistrations(before, { opencode: OC }, () => false, 'win32').settings).toBe(before)
+    expect(withRepointedRegistrations(before, {}, () => false, 'win32').repointed).toEqual([])
   })
 })

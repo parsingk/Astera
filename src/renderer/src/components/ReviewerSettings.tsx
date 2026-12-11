@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { MAX_EXTERNAL_REVIEWERS, OPENCODE_MIN_VERSION, REVIEWER_PRESETS, type PresetKey, type ReviewerSettings as Settings } from '../../../core/settings/externalReviewers'
-import { isTerminalPresetRegistration } from '../../../core/agentTerminals/ids'
 import { capabilityGaps, EXTERNAL_AGENT_CAPABILITIES } from '../../../core/providers/capabilities'
 import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
@@ -226,15 +225,6 @@ export function ReviewerSettings(): React.JSX.Element {
                 {lineOfReviewer(r)}
               </code>
               <span className="settings-reviewer-actions">
-                {isTerminalPresetRegistration(r) ? (
-                  <>
-                    <button disabled={testing[r.id] === true} onClick={() => test(r.id, r.command, r.args, r.preset)}>
-                      {t('settings.reviewer.test')}
-                    </button>
-                    <span className="settings-hint">{t('settings.reviewer.managedInAccounts')}</span>
-                  </>
-                ) : (
-                  <>
                 <button
                   onClick={() => {
                     setEditing(r.id)
@@ -256,8 +246,6 @@ export function ReviewerSettings(): React.JSX.Element {
                 >
                   {t('settings.reviewer.remove')}
                 </button>
-                  </>
-                )}
               </span>
               {testing[r.id] === true && (
                 <span className="settings-hint settings-reviewer-result">

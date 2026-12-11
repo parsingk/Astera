@@ -114,6 +114,16 @@ describe('withReviewerEdited', () => {
     const agy = rv(1, { name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity', source: 'detected', hidden: true })
     expect(withReviewerEdited({ reviewers: [agy], reviewBy: null }, { id: agy.id, name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'] })).toEqual({ reviewers: [agy], reviewBy: null })
   })
+  // F3: the start-up search follows a program it registered that moved, and never one the person typed. A program typed
+  // here over a found one is the person's from then on; a name or arguments edited leave it the search's.
+  it('makes a found agent the person’s once its program is typed here, and keeps it found for a name or arguments', () => {
+    const agy = rv(1, { name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity', source: 'detected' })
+    const typed = withReviewerEdited({ reviewers: [agy], reviewBy: null }, { id: agy.id, name: 'Antigravity', command: 'D:\\agy.exe', args: ['acp'] })
+    expect(typed).toEqual({ reviewers: [{ ...agy, command: 'D:\\agy.exe', source: 'manual' }], reviewBy: null })
+    expect(narrowed(typed as ReviewerSettings)).toEqual(typed)
+    const renamed = withReviewerEdited({ reviewers: [agy], reviewBy: null }, { id: agy.id, name: 'Agy', command: 'C:\\agy\\agy.exe', args: ['acp', '-v'] })
+    expect(renamed).toEqual({ reviewers: [{ ...agy, name: 'Agy', args: ['acp', '-v'] }], reviewBy: null })
+  })
   it('replaces the reviewer by id, trimmed, keeping the choice', () => {
     const s: ReviewerSettings = { reviewers: [rv(1), rv(2)], reviewBy: rv(2).id }
     const r = withReviewerEdited(s, { ...rv(2), name: ' New ', command: ' cmd ', args: ['a b'] })

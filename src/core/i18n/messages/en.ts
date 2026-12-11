@@ -2112,7 +2112,6 @@ export const en: Record<keyof typeof ko, string> = {
   'session.pick.missing': 'Not found',
   'session.pick.unverified': 'Unverified',
   'settings.agentAccounts.hide': 'Remove from list',
-  'settings.reviewer.managedInAccounts': 'Managed in Settings › Accounts',
   'session.new.kindLabel': 'Session type',
   'session.new.kindHostOld': 'Available once the Host has been replaced by the new version',
   // S5 Task 11: the New Session dialog's agent sessions to open again

@@ -46,12 +46,19 @@ describe('ReviewerSettings', () => {
     expect(source).toContain("onChange={(v) => settings && save({ ...settings, reviewBy: v === '' ? null : v })}")
   })
 
-  it('terminal-preset registrations point to Settings › Accounts and cannot be edited or removed here', () => {
-    expect(source).toContain('isTerminalPresetRegistration(r)')
-    expect(source).toContain("t('settings.reviewer.managedInAccounts')")
-    const from = source.indexOf('isTerminalPresetRegistration(r)')
-    const slice = source.slice(from, source.indexOf(') : (', from))
-    expect(slice).not.toContain('settings.reviewer.edit')
-    expect(slice).not.toContain('withReviewerRemoved')
+  // F4 (2026-12-12, the person's rule): every registered reviewer's row has 수정, 테스트 and 삭제, as every row had at
+  // c102087c (an OpenCode reviewer could be registered then); an Antigravity or OpenCode row no more points elsewhere
+  it('gives every registered reviewer’s row 수정, 테스트 and 삭제, an Antigravity or OpenCode one included', () => {
+    expect(source).not.toContain('isTerminalPresetRegistration')
+    expect(source).not.toContain('managedInAccounts')
+    const from = source.indexOf('<span className="settings-reviewer-actions">', source.indexOf('<code className="settings-reviewer-line"'))
+    const actions = source.slice(from, source.indexOf('</span>', source.indexOf("t('settings.reviewer.remove')", from)))
+    expect(actions).not.toContain('?')
+    const at = (k: string): number => actions.indexOf(k)
+    expect(at("t('settings.reviewer.edit')")).toBeGreaterThan(-1)
+    expect(at("t('settings.reviewer.edit')")).toBeLessThan(at("t('settings.reviewer.test')"))
+    expect(at("t('settings.reviewer.test')")).toBeLessThan(at("t('settings.reviewer.remove')"))
+    expect(actions).toContain('onClick={() => test(r.id, r.command, r.args, r.preset)}')
+    expect(actions).toContain('save(withReviewerRemoved(settings, r.id))')
   })
 })

@@ -1,8 +1,9 @@
-// Finds an installed agy and opencode and registers each preset that has no registration (S5c). Main's memory of the last
+// Finds an installed agy and opencode, points a registration of its own whose program moved at where it is now, and
+// registers each preset that has no registration (S5c). Main's memory of the last
 // search; `state` never starts one (R4). Never runs an agent: `locate` asks the OS where a program is, `exists` checks a file,
 // and the only thing written is Astera's own app settings.
 import {
-  agyDefaultPath, commandExistsOf, detectedCommandOf, withDetectedRegistrations, TERMINAL_PRESET_ORDER,
+  agyDefaultPath, commandExistsOf, detectedCommandOf, withDetectedRegistrations, withRepointedRegistrations, TERMINAL_PRESET_ORDER,
   type AgentDetection, type TerminalPresetKey
 } from '../core/agents/detect'
 import { MAX_EXTERNAL_REVIEWERS, newExternalReviewerId, type ReviewerSettings } from '../core/settings/externalReviewers'
@@ -59,9 +60,14 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
     searchedAt = now().toISOString()
     try {
       const before = d.settings.get()
-      const after = withDetectedRegistrations(before, found, newId)
-      if (after !== before) await d.settings.set(after)
-      else if (before.reviewers.length >= MAX_EXTERNAL_REVIEWERS && Object.keys(found).length > 0) {
+      // A registration of its own whose program moved follows it first; then a preset with none gets one
+      const moved = withRepointedRegistrations(before, found, d.exists, d.platform)
+      const after = withDetectedRegistrations(moved.settings, found, newId)
+      if (after !== before) {
+        await d.settings.set(after)
+        for (const m of moved.repointed) d.log(`agent search: ${m.name} (${m.id}) moved: ${m.from} -> ${m.to}`)
+      }
+      if (after === moved.settings && before.reviewers.length >= MAX_EXTERNAL_REVIEWERS && Object.keys(found).length > 0) {
         d.log(`agent search: found a program but there are already ${MAX_EXTERNAL_REVIEWERS} registrations, none added`)
       }
     } catch (e) {

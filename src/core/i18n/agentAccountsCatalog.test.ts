@@ -6,7 +6,7 @@ import { CATALOGS, LANGS } from './index'
 // Settings > 계정's found/missing notes, path editor and search again went with R9 (2026-12-12): a found agent is a row of
 // the Claude/Codex form, whose remove button is settings.agentAccounts.hide
 const KEYS = ['session.pick.usage', 'session.pick.usageReset', 'session.pick.agentAccount', 'session.pick.group.custom', 'session.pick.missing',
-  'settings.agentAccounts.hide', 'settings.reviewer.managedInAccounts']
+  'settings.agentAccounts.hide']
 
 const PLACEHOLDERS: Record<string, string[]> = {
   'session.pick.usage': ['{bucket}', '{percent}', '{date}'],
@@ -25,11 +25,8 @@ describe('the agent accounts’ words', () => {
     }
     expect([...LANGS].sort()).toEqual(['en', 'es', 'ja', 'ko'])
   })
-  it('managedInAccounts names Settings and Accounts as the screen does, in every language', () => {
-    for (const lang of LANGS) {
-      const m = CATALOGS[lang].messages as Record<string, string | undefined>
-      expect(m['settings.reviewer.managedInAccounts'], lang).toContain(m['settings.title'])
-      expect(m['settings.reviewer.managedInAccounts'], lang).toContain(m['settings.tab.accounts'])
-    }
+  // F4: Settings > 검토자 gives an Antigravity or OpenCode row its 수정/삭제 again, so nothing points to Settings > 계정
+  it('has no "managed in Settings › Accounts" line any more, in any language', () => {
+    for (const lang of LANGS) expect(Object.keys(CATALOGS[lang].messages), lang).not.toContain('settings.reviewer.managedInAccounts')
   })
 })

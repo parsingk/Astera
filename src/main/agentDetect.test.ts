@@ -70,6 +70,22 @@ describe('createAgentDetection', () => {
     expect(st.presets.antigravity.found).toBe(false)
     expect(st.commandExists['ext_00000001']).toBe(false)
   })
+  // The person's answer (2026-12-12): a program that moved is followed when the app starts, and said once in the log
+  it('a detected registration whose program moved is pointed at the path the search found, one log line each', async () => {
+    const moved = 'D:\\tools\\agy\\agy.exe'
+    const h = harness({ reviewers: [{ ...detectedAgy, hidden: true }], located: { agy: moved, opencode: null }, files: [moved] })
+    await h.port.refresh()
+    expect(h.settings.reviewers).toEqual([{ ...detectedAgy, command: moved, hidden: true }])
+    expect((await h.port.state()).commandExists['ext_00000001']).toBe(true)
+    expect(h.log.filter((l) => l.includes('ext_00000001'))).toEqual([`agent search: Antigravity (ext_00000001) moved: ${AGY} -> ${moved}`])
+  })
+  it('a path changed by hand whose program is gone is not followed', async () => {
+    const manual: ExternalReviewer = { ...detectedAgy, command: 'D:\\old\\agy.exe', source: 'manual' }
+    const h = harness({ reviewers: [manual], located: { opencode: null }, files: [AGY] })
+    await h.port.refresh()
+    expect(h.settings.reviewers).toEqual([manual])
+    expect(h.log).toEqual([])
+  })
   // Final review M4: `C:\tools\agy` with only `agy.exe` beside it read missing, yet resolveAgentCommand starts it
   it('on Windows a path without a launcher extension reads there when a launcher beside it is', async () => {
     const typed: ExternalReviewer = { id: 'ext_0000000a', name: 'Antigravity', command: 'D:\\tools\\agy', args: ['acp'], preset: 'antigravity', source: 'manual' }

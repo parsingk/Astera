@@ -57,6 +57,28 @@ export function withDetectedRegistrations(
   return added.length === 0 ? s : { ...s, reviewers: [...s.reviewers, ...added] }
 }
 
+const NONE_FOUND: AgentDetection['presets'] = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+
+/** A registration the search made (`source: 'detected'`, an absolute path) whose program is gone, pointed at the path the
+ *  search just found for its agent (the person's answer, 2026-12-12: a moved program is followed when the app starts).
+ *  Never one whose program is there, a bare name (it follows PATH), or one the person registered or set (`manual`, or
+ *  no source). Everything else of it stays, hidden included. Returns `s` itself, and nothing repointed, when none is. */
+export function withRepointedRegistrations(
+  s: ReviewerSettings, found: Partial<Record<TerminalPresetKey, string>>, exists: (p: string) => boolean, platform: string
+): { settings: ReviewerSettings; repointed: { id: string; name: string; from: string; to: string }[] } {
+  const repointed: { id: string; name: string; from: string; to: string }[] = []
+  const reviewers = s.reviewers.map((r) => {
+    if (r.source !== 'detected' || !ABSOLUTE.test(r.command)) return r
+    const key = presetOf(r)
+    if (key !== 'antigravity' && key !== 'opencode') return r
+    const to = found[key]
+    if (to === undefined || to === r.command || commandExistsOf(r, NONE_FOUND, exists, platform)) return r
+    repointed.push({ id: r.id, name: r.name, from: r.command, to })
+    return { ...r, command: to }
+  })
+  return repointed.length === 0 ? { settings: s, repointed } : { settings: { ...s, reviewers }, repointed }
+}
+
 /** Whether a registration's command is there: an absolute one by its file, a preset's bare program by the last search,
  *  any other bare name as present (it is not looked up; a start reports a missing program). On Windows an absolute one
  *  without a launcher's extension is there too when a launcher is beside it (`.com`, `.exe`, `.bat`, `.cmd`), which is

@@ -2071,7 +2071,6 @@ export const ja: Catalog = {
   'session.pick.missing': '見つかりません',
   'session.pick.unverified': '未検証',
   'settings.agentAccounts.hide': '一覧から外す',
-  'settings.reviewer.managedInAccounts': '設定 › アカウントで管理します',
   'session.new.kindLabel': 'セッションの種類',
   'session.new.kindHostOld': 'Host が新しいバージョンに置き換わると使えるようになります',
   // S5 Task 11: the New Session dialog's agent sessions to open again
