@@ -250,10 +250,14 @@ describe('sessions list, read and send of an agent terminal session (S5b Task 7)
   })
 })
 
-describe('an agent terminal session coordinates a Run on its own (UA R1 Task 4)', () => {
+// The evidence records of both agents cite this test, so it runs for each preset: the command layer does not depend on which
+describe.each([
+  ['Antigravity', AGY],
+  ['OpenCode', OPENCODE]
+])('an agent terminal session coordinates a Run on its own (UA R1 Task 4), %s', (_name, agent) => {
   it("an agent terminal session that runs run-create becomes the Run's external coordinator, and check --run keeps it", async () => {
     const h = rig()
-    const row = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd })).body as HostSession
+    const row = (await h.call('sessions-create', { agent: agent.id, kind: 'terminal', cwd: h.cwd })).body as HostSession
     expect(row.id).toMatch(/^agt_/)
     // The session's own CLI starts a Run with no coordinator account: the session itself coordinates it
     const created = await h.call('run-create', { objective: 'the agent drives this', cwd: h.cwd }, row.id)

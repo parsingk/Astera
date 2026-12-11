@@ -116,7 +116,7 @@ const RECORDS: readonly EvidenceRecord[] = [
   // A terminal agent session's own CLI starts a Run and keeps it with check --run, which makes it the Run's external coordinator.
   // Contract only: no real agent has coordinated a Run yet.
   ...(['google-antigravity', 'opencode'] as const).map((agentId): EvidenceRecord => ({
-    agentId, capability: 'role:coordinator', evidence: { kind: 'contract', ref: 'src/host/agentTerminals.commands.test.ts', date: '2026-12-11', note: 'fake pty; the Host command layer called as the agt_ session; no real agent or account' }
+    agentId, capability: 'role:coordinator', evidence: { kind: 'contract', ref: 'src/host/agentTerminals.commands.test.ts', date: '2026-12-11', note: 'fake pty; the Host command layer called as the agt_ session, opened as this agent in the test; the command-layer path does not depend on the preset; no real agent or account' }
   })),
   ...(['google-antigravity', 'opencode'] as const).flatMap(agentId => TERMINAL_CONTRACT.map((ref): EvidenceRecord => ({
     agentId, capability: 'terminalSession', evidence: { kind: 'contract', ref, date: '2026-12-10', note: 'fake agent program and fake status channel; no real agent or account' }
