@@ -11,16 +11,27 @@ export function newAgentTerminalId(): string {
 
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 
-/** An OpenCode 2.x session id Astera chooses: `ses_` and 26 characters of 0-9A-Za-z, each drawn uniformly (a byte past the
- *  last multiple of 62 is thrown away, so no character is likelier). Node-free, as this file is. */
-export function newOpencodeSessionId(): string {
-  let out = ''
-  while (out.length < 26) {
+let lastMs = 0
+let counter = 0
+
+/** An OpenCode 2.x session id Astera chooses, in OpenCode's own layout so it sorts among the person's own sessions as
+ *  theirs do: `ses_`, 12 hex of `~(ms * 4096 + counter)` (48 bits, so a newer id sorts first; the counter restarts when
+ *  the millisecond changes and tells two ids of one millisecond apart), then 14 characters of 0-9A-Za-z, each drawn
+ *  uniformly (a byte past the last multiple of 62 is thrown away, so no character is likelier). Node-free, as this file is. */
+export function newOpencodeSessionId(now: number = Date.now()): string {
+  if (now !== lastMs) {
+    lastMs = now
+    counter = 0
+  }
+  counter++
+  const hex = ((~(BigInt(now) * 4096n + BigInt(counter))) & 0xffffffffffffn).toString(16).padStart(12, '0')
+  let tail = ''
+  while (tail.length < 14) {
     const bytes = new Uint8Array(32)
     crypto.getRandomValues(bytes)
-    for (const b of bytes) if (b < 248 && out.length < 26) out += BASE62[b % 62]
+    for (const b of bytes) if (b < 248 && tail.length < 14) tail += BASE62[b % 62]
   }
-  return 'ses_' + out
+  return 'ses_' + hex + tail
 }
 
 export const isAgentTerminalId = (id: string): boolean => AGENT_TERMINAL_ID.test(id)
