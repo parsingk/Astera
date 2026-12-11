@@ -1,0 +1,227 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { promises as fs, type watch as fsWatch } from 'node:fs'
+import os from 'node:os'
+import { EventEmitter } from 'node:events'
+import path from 'node:path'
+import type { Account } from '../types'
+import type { TranscriptMessage } from '../types'
+import { HistoryIndex } from './index'
+import { PREVIEW_TURNS } from './parser'
+import { AGENT_SOURCE_IDS, type AgentHistorySource } from '../agentHistory/sources'
+import type { AgentConversation } from '../agentHistory/types'
+
+let tmp: string
+let index: HistoryIndex | null = null
+
+beforeEach(async () => {
+  tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-agent-hist-'))
+})
+afterEach(async () => {
+  await index?.stop()
+  index = null
+  await fs.rm(tmp, { recursive: true, force: true })
+})
+
+function account(id: string): Account {
+  return { id, label: id, configDir: path.join(tmp, id), color: '#fff', createdAt: '2026-07-20T00:00:00Z' }
+}
+
+/** A Claude transcript whose cwd is `cwd`, so the Claude project lands in a chosen folder. */
+async function claudeSession(acc: Account, cwd: string, sessionId: string): Promise<string> {
+  const dir = path.join(acc.configDir, 'projects', 'slug-' + sessionId)
+  await fs.mkdir(dir, { recursive: true })
+  const file = path.join(dir, `${sessionId}.jsonl`)
+  await fs.writeFile(file, JSON.stringify({ type: 'user', sessionId, cwd, message: { role: 'user', content: `hello ${sessionId}` } }), 'utf8')
+  return file
+}
+
+const conv = (id: string, folder: string, updatedAt: string): AgentConversation => ({
+  kind: 'antigravity',
+  store: 'agy',
+  id,
+  title: `title ${id}`,
+  folder,
+  updatedAt
+})
+
+function fakeSource(
+  list: () => Promise<AgentConversation[]>,
+  extra: Partial<AgentHistorySource> = {}
+): AgentHistorySource & { listCalls: number } {
+  const s = {
+    id: AGENT_SOURCE_IDS.antigravity,
+    kind: 'antigravity' as const,
+    listCalls: 0,
+    list: () => {
+      s.listCalls++
+      return list()
+    },
+    preview: async () => ({ messages: [], truncated: false }),
+    watch: () => [],
+    ...extra
+  }
+  return s
+}
+
+describe('HistoryIndex with agent sources', () => {
+  it('shows an agent project, merged with a Claude project in the same folder, and none under a Claude account filter', async () => {
+    const a = account('acc-a')
+    await claudeSession(a, 'F:/w/a', 's1')
+    const src = fakeSource(async () => [conv('c1', 'f:\\w\\a', '2099-01-01T00:00:00.000Z'), conv('c2', '/only/agent', '2098-01-01T00:00:00.000Z')])
+    index = new HistoryIndex(() => [a], undefined, undefined, {}, [src])
+    const all = await index.projectsPage()
+    // one row for the shared folder, one for the agent-only folder
+    expect(all.total).toBe(2)
+    expect(all.projects.map((p) => p.accountId)).toEqual([AGENT_SOURCE_IDS.antigravity, AGENT_SOURCE_IDS.antigravity])
+    expect((await index.projectsPage({ accountId: 'acc-a' })).projects.map((p) => p.accountId)).toEqual(['acc-a'])
+    expect((await index.projectsPage({ accountId: AGENT_SOURCE_IDS.antigravity })).total).toBe(2)
+  })
+
+  it('drops an agent project whose path is hidden', async () => {
+    const src = fakeSource(async () => [conv('c1', '/w/a', '2099-01-01T00:00:00Z'), conv('c2', '/w/b', '2098-01-01T00:00:00Z')])
+    index = new HistoryIndex(() => [], undefined, undefined, {}, [src])
+    const r = await index.projectsPage({ hiddenPaths: ['/w/a'] })
+    expect(r.projects.map((p) => p.projectPath)).toEqual(['/w/b'])
+  })
+
+  it('lists Claude and agent rows of one folder by updatedAt, and knows agent folders', async () => {
+    const a = account('acc-a')
+    await claudeSession(a, '/w/a', 's1')
+    const src = fakeSource(async () => [conv('c1', '/w/a', '2000-01-01T00:00:00Z'), conv('c2', '/w/a', '2999-01-01T00:00:00Z'), conv('c3', '/w/x', '2999-01-01T00:00:00Z')])
+    index = new HistoryIndex(() => [a], undefined, undefined, {}, [src])
+    const page = await index.page({ projectPath: '/w/a' })
+    expect(page.entries.map((e) => e.id)).toEqual(['agent:antigravity:c2', 'acc-a:s1', 'agent:antigravity:c1'])
+    expect(page.entries[0].agent).toEqual({ kind: 'antigravity', store: 'agy', steps: undefined })
+    expect(await index.knownProjectPaths()).toEqual(expect.arrayContaining(['/w/a', '/w/x']))
+    expect((await index.page({ accountId: 'acc-a' })).entries.map((e) => e.id)).toEqual(['acc-a:s1'])
+  })
+
+  it('previews an agent row through its source, keeping the last turns', async () => {
+    const msgs: TranscriptMessage[] = []
+    for (let i = 0; i < PREVIEW_TURNS + 3; i++) {
+      msgs.push({ role: 'user', text: `q${i}` }, { role: 'assistant', text: `a${i}` })
+    }
+    const asked: string[] = []
+    const src = fakeSource(async () => [conv('c1', '/w/a', '2099-01-01T00:00:00Z')], {
+      preview: async (id) => {
+        asked.push(id)
+        return { messages: msgs, truncated: false }
+      }
+    })
+    index = new HistoryIndex(() => [], undefined, undefined, {}, [src])
+    // Before any listing: located through the source
+    const p = await index.preview('agent:antigravity:c1')
+    expect(asked).toEqual(['c1'])
+    expect(p.entryId).toBe('agent:antigravity:c1')
+    expect(p.messages).toHaveLength(PREVIEW_TURNS * 2)
+    expect(p.messages[0].text).toBe('q3')
+    expect(p.truncated).toBe(true)
+    await expect(index.preview('agent:antigravity:nope')).rejects.toThrow(/unknown history entry/)
+    await expect(index.preview('agent:opencode:c1')).rejects.toThrow(/unknown history entry/)
+  })
+
+  it('keeps the reader truncation flag in the preview', async () => {
+    const src = fakeSource(async () => [conv('c1', '/w/a', '2099-01-01T00:00:00Z')], {
+      preview: async () => ({ messages: [{ role: 'user', text: 'x' }], truncated: true })
+    })
+    index = new HistoryIndex(() => [], undefined, undefined, {}, [src])
+    expect((await index.preview('agent:antigravity:c1')).truncated).toBe(true)
+  })
+
+  it('never offers an agent row or store to deletion, and the scan roots stay the accounts', async () => {
+    const a = account('acc-a')
+    const file = await claudeSession(a, '/w/a', 's1')
+    const without = new HistoryIndex(() => [a])
+    const base = await without.deletionTargets('/w/a')
+    const src = fakeSource(async () => [conv('c1', '/w/a', '2999-01-01T00:00:00Z')])
+    index = new HistoryIndex(() => [a], undefined, undefined, {}, [src])
+    const t = await index.deletionTargets('/w/a')
+    expect(t.files).toEqual([file])
+    expect(t.files).not.toContain('')
+    expect(t).toEqual(base)
+    // an agent-only folder has nothing to delete
+    const onlyAgent = new HistoryIndex(() => [], undefined, undefined, {}, [fakeSource(async () => [conv('c1', '/w/q', '2999-01-01T00:00:00Z')])])
+    expect(await onlyAgent.deletionTargets('/w/q')).toEqual({ files: [], dirs: [], scanRoots: [] })
+  })
+
+  it('a source that rejects contributes nothing, is logged once, and leaves the others and the accounts', async () => {
+    const a = account('acc-a')
+    await claudeSession(a, '/w/a', 's1')
+    const bad = fakeSource(async () => {
+      throw new Error('locked')
+    })
+    const good = fakeSource(async () => [{ ...conv('o1', '/w/o', '2999-01-01T00:00:00Z'), kind: 'opencode', store: 'opencode-v2' }], { id: AGENT_SOURCE_IDS.opencode, kind: 'opencode' })
+    const logs: string[] = []
+    index = new HistoryIndex(() => [a], undefined, undefined, { log: (m) => logs.push(m) }, [bad, good])
+    expect((await index.projectsPage()).projects.map((p) => p.projectPath).sort()).toEqual(['/w/a', '/w/o'])
+    await index.page({ projectPath: '/w/a' })
+    expect(bad.listCalls).toBe(1)
+    expect(logs.filter((m) => m.includes('locked'))).toHaveLength(1)
+  })
+
+  it('a refresh lists the sources again', async () => {
+    let list = [conv('c1', '/w/a', '2099-01-01T00:00:00Z')]
+    const src = fakeSource(async () => list)
+    index = new HistoryIndex(() => [], undefined, undefined, {}, [src])
+    expect((await index.projectsPage()).total).toBe(1)
+    list = []
+    expect((await index.projectsPage()).total).toBe(1) // cached
+    await index.refresh()
+    expect((await index.projectsPage()).total).toBe(0)
+  })
+
+  describe('watching a source', () => {
+    function fakeWatch() {
+      const made: Array<{ dir: string; opts: unknown; closes: number; fire(name: string | null): void }> = []
+      const watch = ((dir: string, opts: unknown, listener: (ev: string, name: string | null) => void) => {
+        if (dir.includes('missing')) throw Object.assign(new Error('nope'), { code: 'ENOENT' })
+        const w = Object.assign(new EventEmitter(), {
+          dir,
+          opts,
+          closes: 0,
+          close() {
+            w.closes++
+          },
+          fire: (name: string | null) => listener('change', name)
+        })
+        made.push(w)
+        return w
+      }) as unknown as typeof fsWatch
+      return { made, watch }
+    }
+
+    it('re-lists and notifies on a watched name only, skips a missing folder, and closes with the others', async () => {
+      vi.useFakeTimers()
+      try {
+        let list = [conv('c1', '/w/a', '2099-01-01T00:00:00Z')]
+        const src = fakeSource(async () => list, {
+          watch: () => [
+            { dir: path.join(tmp, 'agy'), names: /^conversation_summaries\.db(-wal)?$/ },
+            { dir: path.join(tmp, 'missing'), names: /./ }
+          ]
+        })
+        const { made, watch } = fakeWatch()
+        index = new HistoryIndex(() => [], undefined, undefined, { watch }, [src])
+        let updates = 0
+        index.onUpdated = () => void updates++
+        await index.startBackground()
+        expect(made).toHaveLength(1)
+        expect(made[0].opts).not.toMatchObject({ recursive: true })
+        expect((await index.projectsPage()).total).toBe(1)
+        list = []
+        made[0].fire('other.txt')
+        await vi.advanceTimersByTimeAsync(500)
+        expect(updates).toBe(0)
+        expect((await index.projectsPage()).total).toBe(1) // still cached
+        made[0].fire('conversation_summaries.db-wal')
+        await vi.advanceTimersByTimeAsync(500)
+        expect(updates).toBe(1)
+        expect((await index.projectsPage()).total).toBe(0)
+        await index.stop()
+        expect(made[0].closes).toBe(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+})

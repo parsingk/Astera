@@ -20,6 +20,9 @@ import {
   type CwdStore
 } from './projects'
 import { ScanProgress, type ScanProgressEvent } from './scanProgress'
+import { PREVIEW_TURNS, lastTurns } from './parser'
+import { agentEntryOf, agentProjectsOf, type AgentHistorySource } from '../agentHistory/sources'
+import type { AgentConversation } from '../agentHistory/types'
 
 // Paths compare through comparablePath (core/files/tree.ts): case folded on win32 and darwin, exact on linux.
 
@@ -116,13 +119,18 @@ export class HistoryIndex {
   // a changed file misses on its own. Absent a persisted one (tests, a caller without userData), it
   // lives in memory for the life of this object.
   private readonly store: CwdStore
+  // Each agent source's list as last read (a failed read is cached as empty, so it is told once). Dropped
+  // by invalidate() and by the source's own watch.
+  private agentLists = new Map<string, AgentConversation[]>()
 
   constructor(
     private getAccounts: () => Account[],
     private descriptors: Record<Provider, ProviderDescriptor> = makeDescriptors(process.platform),
     cwdCache?: CwdStore,
     /** `watch`: a test seam, node's fs.watch when left out. `log`: where a closed watch is told. */
-    private watchDeps: { watch?: typeof fsWatch; log?: (m: string) => void } = {}
+    private watchDeps: { watch?: typeof fsWatch; log?: (m: string) => void } = {},
+    /** Agents whose conversations are rows beside the accounts' (never accounts themselves, never deleted). */
+    private agentSources: AgentHistorySource[] = []
   ) {
     this.store = cwdCache ?? new MemoryCwdStore()
   }
@@ -198,6 +206,7 @@ export class HistoryIndex {
     this.projectByDir.clear()
     this.entryById.clear()
     this.projectsByAccount.clear()
+    this.agentLists.clear()
     this.pendingDirs.clear() // the whole list is being reread, so a per-directory patch is moot
     this.projectsCache = null
   }
@@ -258,12 +267,28 @@ export class HistoryIndex {
       if (gen === this.generation) this.projectsByAccount.set(account.id, rows)
       projects.push(...rows)
     }
+    for (const source of this.agentSources) projects.push(...agentProjectsOf(source, await this.agentListOf(source)))
     projects.sort(byUpdatedDesc)
     // A build that started before an invalidate must not write its result back. At startup the first
     // projectsPage is still in flight when the ghost scan lands, and caching that ghost-less list here
     // made the history:updated re-query hand back exactly the list it was meant to replace.
     if (gen === this.generation) this.projectsCache = projects
     return projects
+  }
+
+  /** A source's conversations. One that cannot be read has none, so it never stops the others. */
+  private async agentListOf(source: AgentHistorySource): Promise<AgentConversation[]> {
+    const cached = this.agentLists.get(source.id)
+    if (cached) return cached
+    const gen = this.generation
+    let list: AgentConversation[] = []
+    try {
+      list = (await source.list()) ?? []
+    } catch (err) {
+      ;(this.watchDeps.log ?? ((m: string) => console.warn(m)))(`history: ${source.id} could not be read: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (gen === this.generation) this.agentLists.set(source.id, list)
+    return list
   }
 
   /** Merge projects whose normalized path is the same (one folder used from several accounts) into
@@ -284,6 +309,15 @@ export class HistoryIndex {
   private async rawEntries(accountId?: string, projectPath?: string): Promise<HistoryEntry[]> {
     const accounts = this.getAccounts().filter((a) => !accountId || a.id === accountId)
     const all: HistoryEntry[] = []
+    for (const source of this.agentSources) {
+      if (accountId && accountId !== source.id) continue
+      for (const c of await this.agentListOf(source)) {
+        if (projectPath && comparablePath(c.folder) !== comparablePath(projectPath)) continue
+        const e = agentEntryOf(source, c)
+        this.entryById.set(e.id, e)
+        all.push(e)
+      }
+    }
     for (const account of accounts) {
       const forProject = this.strategyFor(account).entriesForProject
       if (projectPath && forProject) {
@@ -336,7 +370,8 @@ export class HistoryIndex {
     dirs: string[]
     scanRoots: string[]
   }> {
-    const files = [...new Set((await this.rawEntries(undefined, projectPath)).map((e) => e.filePath))]
+    // An agent row has no file: its store belongs to the agent, and nothing here may touch it.
+    const files = [...new Set((await this.rawEntries(undefined, projectPath)).filter((e) => !e.agent).map((e) => e.filePath))]
     return {
       files,
       dirs: [...new Set(files.map((f) => path.dirname(f)))],
@@ -347,6 +382,13 @@ export class HistoryIndex {
   async preview(entryId: string): Promise<TranscriptPreview> {
     const entry = this.entryById.get(entryId) ?? (await this.locateEntry(entryId))
     if (!entry) throw new Error(`unknown history entry: ${entryId}`)
+    if (entry.agent) {
+      const source = this.agentSources.find((s) => s.id === entry.accountId)
+      if (!source) throw new Error(`unknown history entry: ${entryId}`)
+      const read = await source.preview(entry.sessionId)
+      const last = lastTurns(read.messages, PREVIEW_TURNS)
+      return { entryId, messages: last.messages, truncated: read.truncated || last.truncated }
+    }
     const account = this.getAccounts().find((a) => a.id === entry.accountId)
     const { messages, truncated } = await this.strategyFor(account ?? {}).preview(entry.filePath)
     return { entryId, messages, truncated }
@@ -420,6 +462,15 @@ export class HistoryIndex {
   /** On an entryById miss — delegates to the strategy (strategyFor) to find the entry by sessionId.
    *  Loading the cache (entryById.set) is done here (the caller), not by the strategy. */
   private async locateEntry(entryId: string): Promise<HistoryEntry | null> {
+    const source = this.agentSources.find((s) => entryId.startsWith(s.id + ':'))
+    if (source) {
+      const id = entryId.slice(source.id.length + 1)
+      const c = (await this.agentListOf(source)).find((x) => x.id === id)
+      if (!c) return null
+      const entry = agentEntryOf(source, c)
+      this.entryById.set(entry.id, entry)
+      return entry
+    }
     const idx = entryId.indexOf(':')
     if (idx < 0) return null
     const accountId = entryId.slice(0, idx)
@@ -497,6 +548,29 @@ export class HistoryIndex {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue // no history yet
         await this.startChokidarWatcher(root) // no recursive support (older linux), EMFILE, EPERM…
+      }
+    }
+    for (const source of this.agentSources) this.watchAgentSource(source, watch, log)
+  }
+
+  /** A source's own folders, not recursive: the files that change when its list does. A folder that is
+   *  not there yet is skipped, as a scan root is; reload() registers it again. */
+  private watchAgentSource(source: AgentHistorySource, watch: typeof fsWatch, log: (m: string) => void): void {
+    for (const { dir, names } of source.watch()) {
+      try {
+        const w = watch(dir, {}, (_type, filename) => {
+          // A platform that cannot name the file might have changed any of them
+          if (filename !== null && !names.test(String(filename))) return
+          this.agentLists.delete(source.id)
+          this.projectsCache = null
+          this.emitUpdated()
+        })
+        w.on('error', () => {
+          /* the manual refresh is the fallback */
+        })
+        this.watchers.push(w)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log(`history: could not watch ${dir}: ${(err as Error).message}`)
       }
     }
   }

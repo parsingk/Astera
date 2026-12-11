@@ -42,6 +42,7 @@ export type { PythonInterpreter } from './run/python'
 // with that session history entry; the two types are unrelated.
 import type { HistoryEntry as LocalHistoryEntry } from './files/localHistory'
 import type { FileChangeBatch } from './files/changeBatch'
+import type { AgentHistoryKind, AgentHistoryStore } from './agentHistory/types'
 export type { HistoryEntry as LocalHistoryEntry } from './files/localHistory'
 import type { Lang, LangPreference, Message } from './i18n'
 import type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
@@ -328,6 +329,8 @@ export interface HistoryEntry {
   /** A file of the project's history that is not a row of the list: a codex child thread (a sub-agent's
    *  rollout, which repeats its parent's session id). page() leaves it out; deletionTargets() keeps it. */
   hidden?: true
+  /** Set on a row that is an Antigravity or OpenCode conversation (absent on Claude and Codex rows). */
+  agent?: { kind: AgentHistoryKind; store: AgentHistoryStore; steps?: number }
 }
 
 export interface TranscriptMessage {
