@@ -19,6 +19,7 @@ export interface AgentDetection {
 
 const ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/
 const SHIM_EXTENSIONS = ['.com', '.exe', '.bat', '.cmd']
+const LAUNCHER_EXTENSION = /\.(?:com|exe|bat|cmd)$/i
 
 /** Where agy installs itself on Windows; no other default place is assumed. */
 export function agyDefaultPath(platform: string, env: Record<string, string | undefined>): string | null {
@@ -57,11 +58,16 @@ export function withDetectedRegistrations(
 }
 
 /** Whether a registration's command is there: an absolute one by its file, a preset's bare program by the last search,
- *  any other bare name as present (it is not looked up; a start reports a missing program). */
+ *  any other bare name as present (it is not looked up; a start reports a missing program). On Windows an absolute one
+ *  without a launcher's extension is there too when a launcher is beside it (`.com`, `.exe`, `.bat`, `.cmd`), which is
+ *  what resolveAgentCommand starts for it. */
 export function commandExistsOf(
-  r: ExternalReviewer, presets: AgentDetection['presets'], exists: (p: string) => boolean
+  r: ExternalReviewer, presets: AgentDetection['presets'], exists: (p: string) => boolean, platform: string
 ): boolean {
-  if (ABSOLUTE.test(r.command)) return exists(r.command)
+  if (ABSOLUTE.test(r.command)) {
+    if (exists(r.command)) return true
+    return platform === 'win32' && !LAUNCHER_EXTENSION.test(r.command) && SHIM_EXTENSIONS.some((ext) => exists(r.command + ext))
+  }
   const key = presetOf({ command: r.command, args: r.args, preset: r.preset })
   if (key === 'antigravity' || key === 'opencode') {
     const bare = REVIEWER_PRESETS.find((p) => p.key === key)?.command

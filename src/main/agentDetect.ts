@@ -35,7 +35,7 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
   const snapshot = (): AgentDetection => {
     const commandExists: Record<string, boolean> = {}
     try {
-      for (const r of d.settings.get().reviewers) commandExists[r.id] = commandExistsOf(r, presets, d.exists)
+      for (const r of d.settings.get().reviewers) commandExists[r.id] = commandExistsOf(r, presets, d.exists, d.platform)
     } catch (e) {
       d.log(`agent search: the registrations could not be read (${(e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? String(e)})`)
     }

@@ -41,9 +41,23 @@ describe('agent detection', () => {
   })
   it('commandExistsOf: a path by the file, a preset program by its search, any other name as there', () => {
     const presets = { antigravity: { found: false, path: null }, opencode: { found: true, path: OC } }
-    expect(commandExistsOf({ id: 'ext_0000000a', name: 'A', command: AGY, args: ['acp'] }, presets, (p) => p !== AGY)).toBe(false)
-    expect(commandExistsOf({ id: 'ext_0000000b', name: 'B', command: 'agy', args: ['acp'] }, presets, () => true)).toBe(false)
-    expect(commandExistsOf({ id: 'ext_0000000c', name: 'C', command: 'opencode', args: ['acp'] }, presets, () => false)).toBe(true)
-    expect(commandExistsOf({ id: 'ext_0000000d', name: 'D', command: 'copilot', args: ['--acp'] }, presets, () => false)).toBe(true)
+    expect(commandExistsOf({ id: 'ext_0000000a', name: 'A', command: AGY, args: ['acp'] }, presets, (p) => p !== AGY, 'win32')).toBe(false)
+    expect(commandExistsOf({ id: 'ext_0000000b', name: 'B', command: 'agy', args: ['acp'] }, presets, () => true, 'win32')).toBe(false)
+    expect(commandExistsOf({ id: 'ext_0000000c', name: 'C', command: 'opencode', args: ['acp'] }, presets, () => false, 'win32')).toBe(true)
+    expect(commandExistsOf({ id: 'ext_0000000d', name: 'D', command: 'copilot', args: ['--acp'] }, presets, () => false, 'win32')).toBe(true)
+  })
+  // Final review M4: resolveAgentCommand starts `C:\tools\agy` through the first of `.com .exe .bat .cmd` beside it
+  it('commandExistsOf on Windows: a path without a launcher extension is there when a launcher beside it is', () => {
+    const presets = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+    const reg = (command: string): { id: string; name: string; command: string; args: string[] } => ({ id: 'ext_0000000a', name: 'A', command, args: ['acp'] })
+    for (const ext of ['.com', '.exe', '.bat', '.cmd']) {
+      expect(commandExistsOf(reg('C:\\tools\\agy'), presets, (p) => p === `C:\\tools\\agy${ext}`, 'win32')).toBe(true)
+    }
+    expect(commandExistsOf(reg('C:\\tools\\agy'), presets, (p) => p === 'C:\\tools\\agy', 'win32')).toBe(true)
+    expect(commandExistsOf(reg('C:\\tools\\agy'), presets, (p) => p === 'C:\\tools\\agy.ps1', 'win32')).toBe(false)
+    expect(commandExistsOf(reg('C:\\tools\\agy'), presets, () => false, 'win32')).toBe(false)
+    // A launcher named in full is that file alone; elsewhere than Windows a path is its own file
+    expect(commandExistsOf(reg('C:\\tools\\agy.exe'), presets, (p) => p === 'C:\\tools\\agy.exe.cmd', 'win32')).toBe(false)
+    expect(commandExistsOf(reg('/opt/agy/agy'), presets, (p) => p === '/opt/agy/agy.exe', 'linux')).toBe(false)
   })
 })

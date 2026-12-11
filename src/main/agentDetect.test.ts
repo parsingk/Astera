@@ -70,6 +70,12 @@ describe('createAgentDetection', () => {
     expect(st.presets.antigravity.found).toBe(false)
     expect(st.commandExists['ext_00000001']).toBe(false)
   })
+  // Final review M4: `C:\tools\agy` with only `agy.exe` beside it read missing, yet resolveAgentCommand starts it
+  it('on Windows a path without a launcher extension reads there when a launcher beside it is', async () => {
+    const typed: ExternalReviewer = { id: 'ext_0000000a', name: 'Antigravity', command: 'D:\\tools\\agy', args: ['acp'], preset: 'antigravity', source: 'manual' }
+    const h = harness({ reviewers: [typed], located: { agy: null, opencode: null }, files: ['D:\\tools\\agy.exe'] })
+    expect((await h.port.state()).commandExists['ext_0000000a']).toBe(true)
+  })
   it('a second refresh while one runs shares it, and state waits for it without a search of its own', async () => {
     const h = harness()
     const a = h.port.refresh()
