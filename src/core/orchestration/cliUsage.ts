@@ -1595,6 +1595,7 @@ const UNLISTED: Partial<Record<PublicCommand, readonly string[]>> = {
  *
  * **It reads the flags off `argv`, not off the parsed arguments**, so the message names the flag as
  * it was typed. Every token that starts with `--` is a flag: `parseArgs` never takes one as a value.
+ * `--name=value` is the flag `--name` with its value inline, so the name is cut at the first `=`.
  */
 export function unknownFlagError(cmd: string, argv: readonly string[]): string | null {
   if (!Object.hasOwn(USAGE, cmd)) return null
@@ -1605,7 +1606,7 @@ export function unknownFlagError(cmd: string, argv: readonly string[]): string |
   )
   const unknown = argv
     .filter((t) => t.startsWith('--'))
-    .map((t) => t.slice(2))
+    .map((t) => (t.includes('=') ? t.slice(2, t.indexOf('=')) : t.slice(2)))
     .filter((name) => !allowed.has(camel(name)))
   if (unknown.length === 0) return null
   const named = [...new Set(unknown)].map((n) => `--${n}`).join(', ')

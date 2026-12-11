@@ -406,6 +406,13 @@ describe('unknownFlagError — 공개 명령은 모르는 플래그를 거절한
     return unknownFlagError(parsed.cmd, argv)
   }
 
+  it('reads --name=value as the flag --name: a declared one passes, an unknown one is named without its value', () => {
+    expect(check('runs wait --id=run_1 --timeout-ms=600000')).toBeNull()
+    const err = check('runs wait --id=run_1 --nope=1')
+    expect(err).toContain('does not take --nope:')
+    expect(err).not.toContain('--nope=1')
+  })
+
   it('선언하지 않은 플래그는 그 이름과 그 명령이 받는 플래그를 말한다', () => {
     const err = check('runs wait --id run_1 --timeout 30m')
     expect(err).toContain('--timeout')

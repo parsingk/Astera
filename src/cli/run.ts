@@ -512,6 +512,8 @@ export function retryCommandLine(a: {
 }): string {
   const rest: string[] = []
   for (let i = 0; i < a.argv.length; i++) {
+    // `--request-id=<id>` carries its value in the same token: nothing to skip.
+    if (a.argv[i].startsWith('--request-id=')) continue
     if (a.argv[i] !== '--request-id') {
       rest.push(a.argv[i])
       continue

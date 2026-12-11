@@ -1108,6 +1108,12 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
     ).toBe('astera jobs get --id job_1 --request-id rq-9')
   })
 
+  it('--request-id=<id> written inline is taken off too', () => {
+    expect(
+      retryCommandLine({ argv: ['jobs', 'get', '--request-id=old', '--id', 'job_1'], request: 'rq-9' })
+    ).toBe('astera jobs get --id job_1 --request-id rq-9')
+  })
+
   /** 빈칸이 든 값은 따옴표로 묶는다. 묶지 않으면 그 줄은 다른 명령이 된다 — `--objective 두 낱말` 은
    *  두 번째 낱말에서 `unexpected argument` 로 죽는다. */
   it('빈칸과 따옴표가 든 값은 묶여 나가고, 묶인 채로 도로 파싱된다', () => {
