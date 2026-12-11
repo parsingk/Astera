@@ -106,17 +106,18 @@ describe('a failed settings load', () => {
   })
 })
 
-// F2 (2026-12-12): an agent taken out of Settings > 계정 comes back when it is added again in Settings > 검토자, from its
-// preset as the add form does. The added registration is a new one, shown everywhere; the hidden one stays hidden (and
-// 검토자 lists it, with 삭제).
+// F2, then G3 (fix round 2): an agent taken out of Settings > 계정 comes back when it is added again in Settings > 검토자,
+// from its preset as the add form does: the hidden registration is shown again, everywhere, and no second one is added.
 describe('adding an agent again after it was taken out of the list', () => {
-  it('lists the new registration in Settings > 계정, New Session and the resume window', () => {
+  it('shows the hidden registration again in Settings > 계정, New Session and the resume window', () => {
     const hidden = { ...AGY, hidden: true }
     const p = REVIEWER_PRESETS.find((x) => x.key === 'antigravity')!
     const added = withReviewerAdded({ reviewers: [hidden], reviewBy: null }, { name: p.name, command: p.command, args: [...p.args], preset: 'antigravity' })
     if ('error' in added) throw new Error(added.error)
     same(added)
-    const fresh = added.reviewers[1]
+    expect(added.reviewers).toHaveLength(1)
+    const fresh = added.reviewers[0]
+    expect(fresh.id).toBe(AGY.id)
     expect(fresh.hidden).toBeUndefined()
     // main's snapshot computes each registration's presence at each read: the bare `agy` by the search that found it
     const presets = { antigravity: { found: true, path: AGY.command }, opencode: { found: false, path: null } }

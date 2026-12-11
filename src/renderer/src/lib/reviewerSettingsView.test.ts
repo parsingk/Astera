@@ -84,6 +84,42 @@ describe('withReviewerAdded', () => {
   })
 })
 
+// G3 (fix round 2): adding an agent again over a hidden registration of the same agent (Settings > 계정's ×) shows that
+// one again; no second row of the same name. The form's name is taken. Its command line stays the registration's own when
+// the form says the preset's own line (what picking the preset fills); a command line the person typed replaces it, as an
+// edit would, so one the start-up search found becomes the person's. It takes no room, so the limit does not refuse it.
+describe('withReviewerAdded over a hidden registration of the same agent', () => {
+  const AGY: ExternalReviewer = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity', source: 'detected', hidden: true }
+  it('shows the hidden one again, its own command line kept, from the preset’s line', () => {
+    const r = withReviewerAdded({ reviewers: [rv(1), AGY], reviewBy: null }, { name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' })
+    if ('error' in r) throw new Error(r.error)
+    expect(r.reviewers).toEqual([rv(1), { id: AGY.id, name: 'Google Antigravity', command: AGY.command, args: ['acp'], preset: 'antigravity', source: 'detected' }])
+    expect(narrowed(r)).toEqual(r)
+  })
+  it('takes a command line the person typed, as an edit would', () => {
+    const r = withReviewerAdded({ reviewers: [AGY], reviewBy: null }, { name: 'Antigravity', command: 'D:\\tools\\agy.exe', args: ['acp', '--x'], preset: 'antigravity' })
+    if ('error' in r) throw new Error(r.error)
+    expect(r.reviewers).toEqual([{ id: AGY.id, name: 'Antigravity', command: 'D:\\tools\\agy.exe', args: ['acp', '--x'], preset: 'antigravity', source: 'manual' }])
+  })
+  it('reads the agent from the command line too, the custom form included, and takes no room', () => {
+    const full: ReviewerSettings = { reviewers: [...Array.from({ length: MAX_EXTERNAL_REVIEWERS - 1 }, (_, i) => rv(i)), AGY], reviewBy: null }
+    const r = withReviewerAdded(full, { name: 'Antigravity', command: 'agy', args: ['acp'] })
+    if ('error' in r) throw new Error(r.error)
+    expect(r.reviewers).toHaveLength(MAX_EXTERNAL_REVIEWERS)
+    expect(r.reviewers.filter((x) => x.hidden === true)).toEqual([])
+  })
+  it('adds a new one for another agent, or when none of that agent is hidden', () => {
+    const shown = { ...AGY, hidden: undefined }
+    const r = withReviewerAdded({ reviewers: [AGY], reviewBy: null }, { name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    if ('error' in r) throw new Error(r.error)
+    expect(r.reviewers.map((x) => x.name)).toEqual(['Antigravity', 'OpenCode'])
+    expect(r.reviewers[0].hidden).toBe(true)
+    const again = withReviewerAdded({ reviewers: [shown], reviewBy: null }, { name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' })
+    if ('error' in again) throw new Error(again.error)
+    expect(again.reviewers).toHaveLength(2)
+  })
+})
+
 // Final fix wave E3: a saved edit drops the reviewer's shown Test result
 describe('withoutKey', () => {
   it('drops one entry and keeps the rest, leaving the input as it was', () => {

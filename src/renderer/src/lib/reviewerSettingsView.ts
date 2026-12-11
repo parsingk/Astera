@@ -5,6 +5,7 @@
 import type { ReviewerProbe } from '../../../core/acp/probeTypes'
 import {
   MAX_EXTERNAL_REVIEWERS,
+  REVIEWER_PRESETS,
   isRelativeCommandPath,
   newExternalReviewerId,
   presetOf,
@@ -42,9 +43,29 @@ function cleaned(r: Fields): Fields | FieldError {
   return { name, command, args: [...r.args], ...(r.preset ? { preset: r.preset } : {}) }
 }
 
+/** An add over a hidden registration of the same agent (taken out in Settings > 계정) shows that one again instead (G3, fix
+ *  round 2): no second row of the same name, and no room taken. It takes the form's name. Its command line stays its own
+ *  when the form says the preset's own line (what picking the preset fills: the person typed none); a line the person
+ *  typed replaces it, as an edit would, so one the start-up search found becomes the person's. */
+function revivedHidden(s: ReviewerSettings, c: Fields): ReviewerSettings | null {
+  const key = presetOf(c)
+  if (key === null) return null
+  const x = s.reviewers.find((r) => r.hidden === true && presetOf(r) === key)
+  if (x === undefined) return null
+  const p = REVIEWER_PRESETS.find((q) => q.key === key)
+  const presetLine = p !== undefined && c.command === p.command && c.args.length === p.args.length && c.args.every((a, i) => a === p.args[i])
+  const line = presetLine ? { command: x.command, args: [...x.args] } : { command: c.command, args: [...c.args] }
+  const source = x.source === 'detected' && line.command !== x.command ? 'manual' : x.source
+  const preset = x.preset ?? c.preset
+  const back: ExternalReviewer = { id: x.id, name: c.name, ...line, ...(preset ? { preset } : {}), ...(source ? { source } : {}) }
+  return { ...s, reviewers: s.reviewers.map((r) => (r.id === x.id ? back : r)) }
+}
+
 export function withReviewerAdded(s: ReviewerSettings, r: Fields): ReviewerSettings | { error: 'limit' | 'name' | 'command' } {
-  if (s.reviewers.length >= MAX_EXTERNAL_REVIEWERS) return { error: 'limit' }
   const c = cleaned(r)
+  const back = 'error' in c ? null : revivedHidden(s, c)
+  if (back !== null) return back
+  if (s.reviewers.length >= MAX_EXTERNAL_REVIEWERS) return { error: 'limit' }
   if ('error' in c) return c
   let id = newExternalReviewerId()
   while (s.reviewers.some((x) => x.id === id)) id = newExternalReviewerId()
