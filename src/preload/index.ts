@@ -124,7 +124,9 @@ const api = {
   },
   projects: {
     getDefaultAccount: invoke('projects.getDefaultAccount'),
-    setDefaultAccount: invoke('projects.setDefaultAccount')
+    setDefaultAccount: invoke('projects.setDefaultAccount'),
+    getDefaultAgent: invoke('projects.getDefaultAgent'),
+    setDefaultAgent: invoke('projects.setDefaultAgent')
   },
   worktrees: {
     list: invoke('worktrees.list'),

@@ -108,6 +108,12 @@ export type RepoProbe =
  *  error). Each gets its own hint — blaming a slow share for a missing git sends people the wrong way. */
 export type RepoUnknownReason = 'timeout' | 'no-git' | 'no-folder' | 'error'
 
+/** A folder's remembered agent (an external registration), beside its account default. */
+export interface DefaultAgent {
+  id: string
+  kind: 'terminal' | 'chat'
+}
+
 export interface Account {
   id: string
   label: string
@@ -1403,6 +1409,8 @@ export interface CoreApi {
   projects: {
     getDefaultAccount(projectPath: string): Promise<string | null>
     setDefaultAccount(projectPath: string, accountId: string | null): Promise<void>
+    getDefaultAgent(projectPath: string): Promise<DefaultAgent | null>
+    setDefaultAgent(projectPath: string, v: DefaultAgent | null): Promise<void>
   }
   worktrees: {
     // Splitting a session off into a git worktree.

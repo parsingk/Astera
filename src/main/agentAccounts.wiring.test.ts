@@ -24,4 +24,9 @@ describe('agent accounts wiring', () => {
     expect(core).toContain('locate: locateProgram')
     expect(core).toContain('void agentAccounts.refresh()')
   })
+  it('ipc and preload carry the folder default agent beside the account default', () => {
+    expect(ipc).toContain("ipcMain.handle('projects.getDefaultAgent', (_e, p) => core.projects.getDefaultAgent(p))")
+    expect(ipc).toContain("ipcMain.handle('projects.setDefaultAgent', (_e, p, v) => core.projects.setDefaultAgent(p, v))")
+    expect(preload).toMatch(/getDefaultAgent: invoke\('projects\.getDefaultAgent'\),\s*setDefaultAgent: invoke\('projects\.setDefaultAgent'\)/)
+  })
 })
