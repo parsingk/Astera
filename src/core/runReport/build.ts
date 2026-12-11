@@ -187,8 +187,9 @@ export function buildRunReport(s: OrchState, runId: string, o: { spent?: readonl
     see(d.accountId)
     for (const r of d.resumes ?? []) see(r.toAccountId)
   }
-  // An agent coordinator is named by its `ext_` id; the report's account names skip an id that is no account
-  see(appCoordinatorOf(job)?.id)
+  // accountIds are accounts: only an account coordinator is named here, an agent coordinator's `ext_` id is not
+  const coordinator = appCoordinatorOf(job)
+  if (coordinator?.kind === 'account') see(coordinator.id)
   const tokens = o.spent ? runTokensOf(s, runId, o.spent) : {}
   const cost = tokens.tokens || tokens.coordinatorTokens || accountIds.length > 0 ? { ...tokens, accountIds } : undefined
 

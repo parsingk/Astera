@@ -175,7 +175,7 @@ export function placedByApp(job: Job | undefined, run: JobRun): boolean {
 }
 
 /** Whether Astera gives this Run a worktree of its own: the app or the Host makes one lazily before the first slot of a Run
- *  it places, and one is made at the hand-over for a coordinator Astera starts (the Job's `coordinatorAccountId`). A Run
+ *  it places, and one is made at the hand-over for a coordinator Astera starts (`appCoordinatorOf(job)`: an account or an agent). A Run
  *  that is neither (run-create's, driven by the session that made it) works where its coordinator puts it, `'current'`
  *  by default. worker-start refuses a start with no `--worktree` on a Run Astera gives one before it has it, and the
  *  dispatch loop places a delegated Task in the current root of a Run Astera gives none (integrate.ts worksInCurrentRoot). */
