@@ -1692,6 +1692,19 @@ describe('agent terminals: OpenCode 2.x', () => {
       expect(line[0]).not.toContain('asking')
     })
 
+    it("gives a ticked session no --auto and no ask variables when the version cannot be read: OpenCode's own mode", async () => {
+      const { profileDir, cwd } = folders()
+      const lines: string[] = []
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...answering([null]), bypass: async () => false, log: (l) => void lines.push(l) })
+      await m.create({ agentId: OPENCODE.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+      expect(ptys.opened[0].args).toEqual([])
+      expect(ptys.opened[0].opts.env).not.toHaveProperty('OPENCODE_PERMISSION')
+      expect(ptys.opened[0].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+      const line = lines.filter((l) => l.includes('opencode version unreadable'))
+      expect(line).toHaveLength(1)
+      expect(line[0]).toContain("OpenCode's own mode")
+    })
+
     it('logs the launch kind of every OpenCode start', async () => {
       const { profileDir, cwd } = folders()
       const lines: string[] = []
