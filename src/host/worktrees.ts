@@ -42,6 +42,7 @@ import type { WorktreeInfo } from '../core/types'
 import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostServer } from './server'
+import type { AcpSessionManager } from './acpSessions'
 
 export const WORKTREE_CALLS: ReadonlySet<string> = new Set(['worktree-list', 'worktree-add', 'worktree-remove', 'worktree-root'])
 
@@ -50,6 +51,9 @@ export interface HostWorktreesDeps {
   homeDir: string
   ptys: Pick<PtyRegistry, 'liveEntries' | 'kill'>
   procs: Pick<ProcRegistry, 'liveEntries'>
+  /** The ACP agent sessions (children outside the pty and proc registries); lazy because the manager is built after
+   *  this. A live one in a folder keeps it, and the reap stops it as it closes a session. */
+  acp?: () => Pick<AcpSessionManager, 'live' | 'stop'> | null
   getState(): OrchState
   broadcast(m: HostMessage): void
   log(m: string): void
@@ -179,6 +183,7 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
   const isPathInUse = (p: string): string | null => {
     try {
       for (const e of [...d.ptys.liveEntries(), ...d.procs.liveEntries()]) if (liveIn(p, e)) return tagOf(e)
+      for (const a of d.acp?.()?.live() ?? []) if (isPathWithin(p, a.cwd)) return `SESSION:${a.title}`
       return null
     } catch (err) {
       // A folder whose use cannot be read is in use: the answer that keeps it.
@@ -188,22 +193,40 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
   }
 
   // ---- the reap (rule 11, R9) ----
-  const sessionsIn = (p: string): Live[] => {
+  const isSessionKind = (e: Live): boolean => e.meta?.kind === 'session' || e.meta?.kind === 'agent'
+  const acpIn = (p: string): string[] => {
     try {
-      return d.ptys.liveEntries().filter((e) => e.meta?.kind === 'session' && liveIn(p, e))
+      return (d.acp?.()?.live() ?? []).filter((a) => typeof a.cwd === 'string' && isPathWithin(p, a.cwd)).map((a) => a.id)
     } catch (err) {
-      d.log(`could not list the sessions in ${p}: ${message(err)}`)
+      d.log(`could not list the agent sessions in ${p}: ${message(err)}`)
       return []
     }
   }
+  const sessionsIn = (p: string): Array<{ id: string }> => {
+    let ptys: Live[] = []
+    try {
+      ptys = d.ptys.liveEntries().filter((e) => isSessionKind(e) && liveIn(p, e))
+    } catch (err) {
+      d.log(`could not list the sessions in ${p}: ${message(err)}`)
+    }
+    return [...ptys.map((e) => ({ id: e.meta?.id ?? e.id })), ...acpIn(p).map((id) => ({ id }))]
+  }
   const sessions: ReapContext['sessions'] = {
     // The session id, as a Dispatch holds it (`sessionId`), not the pty id.
-    inTree: (p) => sessionsIn(p).map((e) => ({ id: e.meta?.id ?? e.id })),
+    inTree: (p) => sessionsIn(p),
     // Every live pty of that session, wherever it runs: a roll can leave an old one alive a while.
     kill: (sessionId) => {
+      if (sessionId.startsWith('acp_')) {
+        try {
+          d.acp?.()?.stop(sessionId).catch((err: unknown) => d.log(`could not stop agent session ${sessionId}: ${message(err)}`))
+        } catch (err) {
+          d.log(`could not stop agent session ${sessionId}: ${message(err)}`)
+        }
+        return
+      }
       let live: Live[] = []
       try {
-        live = d.ptys.liveEntries().filter((e) => e.meta?.kind === 'session' && e.meta.id === sessionId)
+        live = d.ptys.liveEntries().filter((e) => isSessionKind(e) && e.meta?.id === sessionId)
       } catch (err) {
         d.log(`could not find the ptys of session ${sessionId}: ${message(err)}`)
       }

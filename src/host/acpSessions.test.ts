@@ -508,6 +508,16 @@ describe('createAcpSessionManager', () => {
     expect(await onDisk(id)).toMatchObject({ lifecycle: 'unknown', exitObserved: true })
   })
 
+  it('live() lists only sessions whose agent is alive', async () => {
+    const { reg } = registered({ turns: [] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd, title: 'Live one' }, { callerBoxed: false })
+    expect(m.live()).toEqual([{ id, cwd, title: 'Live one' }])
+    await m.stop(id)
+    await until(() => !pidAlive(spawns[0].proc.pid))
+    expect(m.live()).toEqual([])
+  })
+
   it('stop mid-turn cancels first and ends closed; stop uses session/close when offered', async () => {
     const offered = registered({ sessionCapabilities: { close: true }, turns: [[{ update: text('busy') }, { waitCancel: true }]] })
     const { m, spawns } = managerOf([offered.reg])

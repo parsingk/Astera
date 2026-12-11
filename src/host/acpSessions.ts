@@ -120,6 +120,8 @@ export interface AcpSessionManager {
   start(): Promise<void>
   create(o: AcpSessionCreate, c: { callerBoxed: boolean }): Promise<HostSession>
   rows(): HostSession[]
+  /** The sessions whose agent process is alive now (the test `rows` gives `alive`); title is the row's, or the id. */
+  live(): Array<{ id: string; cwd: string; title: string }>
   has(id: string): boolean
   record(id: string): AcpSessionRecord | undefined
   facts(id: string): AcpFacts | undefined
@@ -1317,6 +1319,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     },
 
     rows: () => [...sessions.values()].map(rowOf),
+    live: () => [...sessions.values()].filter(aliveOf).map((s) => ({ id: s.rec.id, cwd: s.rec.cwd, title: s.rec.title || s.rec.id })),
     has: (id) => sessions.has(id),
     record: (id) => {
       const s = sessions.get(id)

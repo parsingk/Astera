@@ -523,6 +523,7 @@ async function main(): Promise<void> {
     homeDir: os.homedir(),
     ptys: registry,
     procs,
+    acp: () => acpSessions,
     getState: () => orch.state(),
     // E2 §4: a merge this Host runs is its own git operation for its work units too, registered before
     // the merge starts (the `begin` is told right before `git merge`).
