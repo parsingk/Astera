@@ -1173,6 +1173,14 @@ describe('mcpHttp', () => {
 describe('reviewer settings', () => {
   const entry = { id: 'ext_0123abcd', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] }
 
+  it('keeps source and hidden through set and a fresh load', async () => {
+    const agy = { id: 'ext_0123abce', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const, hidden: true }
+    const a = new AppSettingsStore(file()); await a.load()
+    await a.setReviewerSettings({ reviewers: [agy], reviewBy: null })
+    const b = new AppSettingsStore(file()); await b.load()
+    expect(b.getReviewerSettings().reviewers).toEqual([agy])
+  })
+
   it('are empty by default and a default write leaves both keys out of the file', async () => {
     const store = new AppSettingsStore(file())
     await store.load()

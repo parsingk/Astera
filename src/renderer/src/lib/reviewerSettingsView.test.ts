@@ -109,6 +109,10 @@ describe('withReviewerRemoved', () => {
 })
 
 describe('withReviewerEdited', () => {
+  it('keeps where the agent came from and whether it is hidden through an edit', () => {
+    const agy = rv(1, { name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity', source: 'detected', hidden: true })
+    expect(withReviewerEdited({ reviewers: [agy], reviewBy: null }, { id: agy.id, name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'] })).toEqual({ reviewers: [agy], reviewBy: null })
+  })
   it('replaces the reviewer by id, trimmed, keeping the choice', () => {
     const s: ReviewerSettings = { reviewers: [rv(1), rv(2)], reviewBy: rv(2).id }
     const r = withReviewerEdited(s, { ...rv(2), name: ' New ', command: ' cmd ', args: ['a b'] })

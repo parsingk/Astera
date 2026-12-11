@@ -67,7 +67,7 @@ export function withReviewerRemoved(s: ReviewerSettings, id: string): ReviewerSe
 export function withReviewerEdited(s: ReviewerSettings, r: ExternalReviewer): ReviewerSettings | FieldError {
   const c = cleaned(r)
   if ('error' in c) return c
-  return { ...s, reviewers: s.reviewers.map((x) => (x.id === r.id ? { id: r.id, ...c, ...(x.preset ? { preset: x.preset } : {}) } : x)) }
+  return { ...s, reviewers: s.reviewers.map((x) => (x.id === r.id ? { id: r.id, ...c, ...(x.preset ? { preset: x.preset } : {}), ...(x.source ? { source: x.source } : {}), ...(x.hidden === true ? { hidden: true } : {}) } : x)) }
 }
 
 /** The args line the person edits. Whitespace separates args. A double-quoted section groups (its quotes are removed)

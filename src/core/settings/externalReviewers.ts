@@ -7,7 +7,14 @@
 export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness'
 /** `preset`: the preset the agent was added from (batch C 9), absent on a custom agent and on one saved before the key was
  *  kept; presetOf reads it. */
-export interface ExternalReviewer { id: string; name: string; command: string; args: string[]; preset?: PresetKey }
+export interface ExternalReviewer {
+  id: string; name: string; command: string; args: string[]; preset?: PresetKey
+  /** `detected`: Astera found the program and registered it; `manual`: the person registered it or set its path. Absent on
+   *  a registration saved before the key existed. */
+  source?: 'detected' | 'manual'
+  /** True: out of the account list (only the list reads it). Only true is kept; false reads as absent. */
+  hidden?: boolean
+}
 export interface ReviewerSettings { reviewers: ExternalReviewer[]; reviewBy: string | null }
 
 export const MAX_EXTERNAL_REVIEWERS = 10
@@ -69,7 +76,9 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
   if (!command || LINE_BREAK.test(command) || isRelativeCommandPath(command)) return null
   if (!Array.isArray(o.args) || o.args.length > MAX_ARGS || !o.args.every((a) => typeof a === 'string')) return null
   const preset = typeof o.preset === 'string' && PRESET_KEYS.has(o.preset) ? { preset: o.preset as PresetKey } : {}
-  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset }
+  const source = o.source === 'detected' || o.source === 'manual' ? { source: o.source as 'detected' | 'manual' } : {}
+  const hidden = o.hidden === true ? { hidden: true } : {}
+  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset, ...source, ...hidden }
 }
 
 /** Narrowing over the parsed app-settings.json object (fields `externalReviewers`, `reviewBy`). Never

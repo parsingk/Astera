@@ -31,6 +31,13 @@ const of = (externalReviewers: unknown, reviewBy?: unknown): ReturnType<typeof r
   reviewerSettingsOf({ externalReviewers, reviewBy })
 
 describe('reviewerSettingsOf', () => {
+  it('keeps source detected or manual and hidden true, and drops any other value of them', () => {
+    const base = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const }
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, source: 'detected', hidden: true }] }).reviewers).toEqual([{ ...base, source: 'detected', hidden: true }])
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, source: 'manual' }] }).reviewers).toEqual([{ ...base, source: 'manual' }])
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, source: 'auto', hidden: 'yes' }] }).reviewers).toEqual([base])
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, hidden: false }] }).reviewers).toEqual([base])
+  })
   it('is empty for a missing object, missing fields or the wrong shapes', () => {
     expect(reviewerSettingsOf(null)).toEqual(EMPTY_REVIEWER_SETTINGS)
     expect(reviewerSettingsOf({})).toEqual({ reviewers: [], reviewBy: null })
