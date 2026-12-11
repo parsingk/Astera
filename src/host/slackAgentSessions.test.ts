@@ -88,11 +88,12 @@ const withLive = (a: ReturnType<typeof fakeAcp>) => ({
 })
 
 /** What the notifier was told, in order; a session it follows stays followed until `expire` (the exit delay's end). */
-function fakeNotifier() {
+function fakeNotifier(o: { transport?: boolean } = {}) {
   const calls: unknown[][] = []
   const followed = new Set<string>()
   return {
     calls,
+    hasTransport: () => o.transport !== false,
     expire: (id: string) => followed.delete(id),
     registerAgent: (a: { id: string; title: string; cwd: string }, opts?: { thread?: NotedThread | null }) => {
       followed.add(a.id)
@@ -107,10 +108,10 @@ function fakeNotifier() {
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
-function rig(o: { rows?: HostSession[]; records?: AcpSessionRecord[]; live?: string[]; turns?: ChatTurn[] | (() => Promise<ChatTurn[]>); answer?: (id: string) => Promise<string | null> } = {}) {
+function rig(o: { rows?: HostSession[]; records?: AcpSessionRecord[]; live?: string[]; turns?: ChatTurn[] | (() => Promise<ChatTurn[]>); answer?: (id: string) => Promise<string | null>; transport?: boolean } = {}) {
   const terms = fakeTerminals(o.rows ?? [], o.answer)
   const acp = withLive(fakeAcp(o.records ?? [], o.live ?? [], o.turns))
-  const notifier = fakeNotifier()
+  const notifier = fakeNotifier({ transport: o.transport })
   const logs: string[] = []
   const feed = createHostSlackAgentSessions({ notifier, agentTerminals: () => terms, acp: () => acp, log: (m) => logs.push(m) })
   return { feed, terms, acp, notifier, logs }
@@ -290,6 +291,17 @@ describe("a terminal's turn end quotes its last answer (release step 6, Task 5)"
       expect(done(h)).toEqual([['turn-done', 'agt_1', null]])
       expect(h.logs.filter((l) => /last answer of agt_1/.test(l))).toHaveLength(logged)
     }
+  })
+
+  // The app holds Slack, or Slack is off: nothing would be posted, so the agent's store is not copied for it
+  it('neither waits nor reads the store for a turn end when the notifier has no transport', async () => {
+    vi.useFakeTimers()
+    const h = rig({ rows: [termRow('agt_1')], answer: async () => 'x', transport: false })
+    h.terms.tell('agt_1', turnEnd)
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS * 2)
+    expect(h.terms.lastAnswer).not.toHaveBeenCalled()
+    expect(done(h)).toEqual([])
   })
 
   it('tells a needs-you at once, with no wait and no read', async () => {

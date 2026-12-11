@@ -457,6 +457,12 @@ export class SlackNotifier {
     return this.records.get(sessionId)?.agent === true
   }
 
+  /** Whether anything would be posted now: false while slack.json has not loaded, with Slack off, and on a Host that
+   *  leaves Slack to the app. A caller can skip work whose only use is a post (the Host's read of an agent's store). */
+  hasTransport(): boolean {
+    return this.transport !== null
+  }
+
   /** An agent session waits on a person: a permission or question prompt in its terminal, a permission card in its chat. */
   onAgentNeedsYou(sessionId: string): void {
     const record = this.records.get(sessionId)

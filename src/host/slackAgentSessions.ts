@@ -43,7 +43,7 @@ export interface HostSlackAgentSessions {
 }
 
 export function createHostSlackAgentSessions(d: {
-  notifier: Pick<SlackNotifier, 'registerAgent' | 'onAgentNeedsYou' | 'onAgentTurnDone' | 'onAgentEnded' | 'isAgent'>
+  notifier: Pick<SlackNotifier, 'registerAgent' | 'onAgentNeedsYou' | 'onAgentTurnDone' | 'onAgentEnded' | 'isAgent' | 'hasTransport'>
   /** Read once, here: built after the Slack composition, so each is a getter, and one that is not there yet is logged. */
   agentTerminals: () => SlackAgentTerminals | null
   acp: () => SlackAcpSessions | null
@@ -163,7 +163,9 @@ export function createHostSlackAgentSessions(d: {
         if (!s.alive) return ended(id)
         if (!terminalFollowed(id) || !s.notify) return
         if (s.prompt !== null) d.notifier.onAgentNeedsYou(id)
-        else if (terminals !== null) terminalTurnDone(terminals, id)
+        // With no transport (the app holds Slack, or Slack is off) nothing would be posted: no wait, and no copy of the
+        // agent's store for a quote nobody reads
+        else if (terminals !== null && d.notifier.hasTransport()) terminalTurnDone(terminals, id)
       })
     }) ?? null
   const offAcp =

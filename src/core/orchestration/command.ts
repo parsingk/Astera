@@ -1692,7 +1692,9 @@ function conversationOf(args: Record<string, unknown>): { id: string; store: Age
   if (store === undefined) return { error: `--conversation-store is one of ${HISTORY_STORES.join(', ')}` }
   const id = str(args.conversation)
   if (id === null || !(store === 'agy' ? AGY_CONVERSATION_ID : OPENCODE_CONVERSATION_ID).test(id)) return { error: `--conversation is not a conversation id of the ${store} store: ${store === 'agy' ? 'a UUID' : '`ses_` and its letters and digits'}` }
-  return { id, store }
+  // agy keeps its ids lower-case (its folders are named by them), so an upper-case one is the same conversation; an
+  // OpenCode id is case-sensitive and passed as given
+  return { id: store === 'agy' ? id.toLowerCase() : id, store }
 }
 
 /** What `sessions create --agent --kind terminal` answers when the Host's agent terminal manager refused or the agent did

@@ -175,17 +175,20 @@ describe('sessions create --agent --kind terminal (S5b Task 7)', () => {
     const ticked = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: true })).body as HostSession
     const unticked = (await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: false })).body as HostSession
     const oc = (await h.call('sessions-create', { agent: OPENCODE.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: true })).body as HostSession
-    expect(h.spawned.map((x) => x.file)).toEqual(['agy', 'agy', 'opencode'])
+    // Unticked is 이어서 열기's default (ruling R6-6): OpenCode then asks, with no --auto
+    const ocUnticked = (await h.call('sessions-create', { agent: OPENCODE.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: false })).body as HostSession
+    expect(h.spawned.map((x) => x.file)).toEqual(['agy', 'agy', 'opencode', 'opencode'])
     expect(h.spawned[0].args).toContain('--dangerously-skip-permissions')
     expect(h.spawned[1].args).not.toContain('--dangerously-skip-permissions')
     expect(h.spawned[2].args).toContain('--auto')
+    expect(h.spawned[3].args).not.toContain('--auto')
     const settings = JSON.parse(fs.readFileSync(path.join(h.profileDir, 'agent-terminals', unticked.id, 'agy-settings.json'), 'utf8')) as Record<string, unknown>
     expect(settings.agentMode).toBe('')
     const records = await readAgentTerminalRegistry(h.profileDir)
-    expect([ticked, unticked, oc].map((r) => records.find((x) => x.id === r.id)?.bypass)).toEqual([true, false, true])
+    expect([ticked, unticked, oc, ocUnticked].map((r) => records.find((x) => x.id === r.id)?.bypass)).toEqual([true, false, true, false])
     const odd = await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, bypassPermissions: 'on' })
     expect(odd.status).toBe(400)
-    expect(made).toHaveLength(3)
+    expect(made).toHaveLength(4)
   })
 
   it('--kind terminal for a copilot registration is refused 2 naming the presets that open in a terminal', async () => {

@@ -211,11 +211,11 @@ describe('sessions create --agent --kind terminal', () => {
       return handleCommand(deps, who, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', ...args }).then((r) => ({ r, terminals, deps }))
     }
 
-    it('passes the conversation and its store to the manager, from a person and from an agent alike', async () => {
-      for (const [id, store] of [[UUID, 'agy'], [UUID.toUpperCase(), 'agy'], [SES, 'opencode-v1'], [SES, 'opencode-v2']] as const) {
+    it('passes the conversation and its store to the manager, from a person and from an agent alike, an agy id lower-cased as agy keeps it', async () => {
+      for (const [id, store, passed] of [[UUID, 'agy', UUID], [UUID.toUpperCase(), 'agy', UUID], [SES, 'opencode-v1', SES], [SES, 'opencode-v2', SES]] as const) {
         const { r, terminals } = await start({ conversation: id, conversationStore: store })
         expect(r.status).toBe(200)
-        expect(terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', conversation: { id, store } }, { callerBoxed: false })
+        expect(terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', conversation: { id: passed, store } }, { callerBoxed: false })
       }
       const { terminals } = await start({ conversation: UUID, conversationStore: 'agy' }, stubTerminals(), agent)
       expect(terminals.create).toHaveBeenCalledWith(expect.objectContaining({ conversation: { id: UUID, store: 'agy' }, startedBy: 'agent' }), { callerBoxed: false })
