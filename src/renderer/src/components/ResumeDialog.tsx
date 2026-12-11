@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Account, HistoryEntry, RollConfig, ScheduleConfig, SessionKind } from '../../../core/types'
 import type { AgentHistoryKind } from '../../../core/agentHistory/types'
+import type { AgentDetection } from '../../../core/agents/detect'
+import type { MessageKey, MessageParams } from '../../../core/i18n'
 import { resumeAccountOptions, resumeChatAllowed, resumeRollAccountIds } from '../../../core/resume'
 import { presetOf } from '../../../core/settings/externalReviewers'
 import { isSlackReady } from '../../../core/slack/ready'
@@ -9,21 +11,38 @@ import { useChatAvailability } from '../hooks/useChatAvailability'
 import { isGhostAccountId } from '../../../core/accounts/ghostId'
 import { AccountSelect } from './AccountSelect'
 import { AgentBadge } from './ProviderBadge'
-import { Select } from './Select'
+import { Select, type SelectOption } from './Select'
 import { ScheduleFields } from './ScheduleFields'
 import { backdropProps } from '../lib/backdrop'
 import { useAgentProfilesNaming } from '../lib/agentProfiles'
 import { localAcpCall } from '../lib/acpSessions'
-import { agentChoices, assistantLabel, continueConversation, continueDialogState } from '../lib/agentHistory'
+import { agentChoices, agentPickAfterLoad, assistantLabel, continueConversation, continueDialogState, refusalIsFinal, resumeScheduleHintKey } from '../lib/agentHistory'
 import { registerAgentScheduleAfterStart } from '../lib/agentSchedule'
 import type { AgentTerminalTab } from '../lib/agentTerminals'
 import { callErrorText } from '../lib/remoteSessions'
 import { toast } from '../lib/toast'
 import { permissionFields, resumeAsLine, resumeProfile } from './agentProfilesText'
 
-/** The account row's list for an Antigravity or OpenCode conversation: the registrations of its agent, each drawn as New
- *  Session draws it (the agent's logo, "<name> 계정"). In place of the list, what the row lacks, in the window's warn
- *  style (none registered, or a read that failed); nothing while the registrations are read. Exported for the tests. */
+/** The items of the account row's list for an Antigravity or OpenCode conversation, each as New Session's picker draws an
+ *  agent's (the agent's logo, "<name> 계정"), one whose program is not there with 못 찾음 beside it and not to be picked
+ *  (sessionPick.ts, SessionAccountSelect.tsx). Exported for the tests. */
+export function agentRegistrationItems(
+  kind: AgentHistoryKind,
+  choices: readonly { id: string; name: string; missing?: boolean }[],
+  t: (key: MessageKey, params?: MessageParams) => string
+): SelectOption[] {
+  return choices.map((c) => ({
+    value: c.id,
+    label: t('session.pick.agentAccount', { name: c.name }),
+    icon: <AgentBadge kind={kind} />,
+    meta: c.missing === true ? t('session.pick.missing') : undefined,
+    disabled: c.missing === true
+  }))
+}
+
+/** The account row's list for an Antigravity or OpenCode conversation: the registrations of its agent (agentRegistrationItems).
+ *  In place of the list, what the row lacks, in the window's warn style (none registered, or a read that failed); nothing
+ *  while the registrations are read. Exported for the tests. */
 export function AgentRegistrationSelect({
   kind,
   choices,
@@ -33,7 +52,7 @@ export function AgentRegistrationSelect({
   disabled
 }: {
   kind: AgentHistoryKind
-  choices: { id: string; name: string }[] | null
+  choices: { id: string; name: string; missing?: boolean }[] | null
   value: string
   onChange: (id: string) => void
   notice: string | null
@@ -44,7 +63,7 @@ export function AgentRegistrationSelect({
   if (choices === null) return null
   return (
     <Select
-      items={choices.map((c) => ({ value: c.id, label: t('session.pick.agentAccount', { name: c.name }), icon: <AgentBadge kind={kind} /> }))}
+      items={agentRegistrationItems(kind, choices, t)}
       value={value}
       onChange={onChange}
       disabled={disabled}
@@ -126,13 +145,14 @@ export function ResumeDialog({
   // The agent profile the app recorded for the conversation (sessions.resumeDefaults), so its MCP servers come back
   const [savedProfile, setSavedProfile] = useState<string | null>(null)
   const [loadedDefaults, setLoadedDefaults] = useState(false) // mount ScheduleFields only after the prefill
-  // An agent conversation's: the registrations of its agent (null while read), the one chosen, whether its folder is
-  // there, a refusal of the start, and a start in flight (a ref as well: state is stale for a second click in one tick)
-  const [agentRegs, setAgentRegs] = useState<{ id: string; name: string }[] | null>(null)
+  // An agent conversation's: the registrations of its agent (null while read; `missing`: its program is not there), the one
+  // chosen, whether its folder is there, a refusal of the start (`final`: a retry cannot change it), and a start in flight
+  // (a ref as well: state is stale for a second click in one tick)
+  const [agentRegs, setAgentRegs] = useState<{ id: string; name: string; missing: boolean }[] | null>(null)
   const [agentLoadError, setAgentLoadError] = useState<string | null>(null)
   const [agentId, setAgentId] = useState('')
   const [folderOk, setFolderOk] = useState<boolean | null>(null)
-  const [refusal, setRefusal] = useState<string | null>(null)
+  const [refusal, setRefusal] = useState<{ text: string; final: boolean } | null>(null)
   const [starting, setStarting] = useState(false)
   const startingRef = useRef(false)
   const mounted = useRef(true)
@@ -221,15 +241,21 @@ export function ResumeDialog({
       (ok) => !cancelled && setFolderOk(ok),
       () => !cancelled && setFolderOk(false)
     )
-    // The settings read itself, not loadAgentPickData, which answers a failed read as an empty list
-    void window.api.settings
-      .getReviewerSettings()
-      .then((s) => {
+    // Once the start-up agent search under way ended, as New Session reads them, so a registration it made is listed, with
+    // whether each one's program is there (a failed detection read marks none). The settings read itself, not
+    // loadAgentPickData, which answers a failed read as an empty list.
+    void window.api.agentAccounts
+      .state()
+      .catch((): AgentDetection | null => null)
+      .then(async (det) => ({ det, s: await window.api.settings.getReviewerSettings() }))
+      .then(({ det, s }) => {
         if (cancelled) return
-        const regs = s.reviewers.filter((r) => r.hidden !== true).map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined }))
-        const own = agentChoices(entry, regs).map(({ id, name }) => ({ id, name }))
+        const regs = s.reviewers
+          .filter((r) => r.hidden !== true)
+          .map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined, missing: det?.commandExists[r.id] === false }))
+        const own = agentChoices(entry, regs).map(({ id, name, missing }) => ({ id, name, missing }))
         setAgentRegs(own)
-        setAgentId((cur) => (own.some((c) => c.id === cur) ? cur : (own[0]?.id ?? '')))
+        setAgentId((cur) => agentPickAfterLoad(cur, own))
       })
       .catch((err: unknown) => {
         if (cancelled) return
@@ -279,6 +305,12 @@ export function ResumeDialog({
     (key) => t(key, { folder: entry.projectPath, agent: agentName, error: agentLoadError ?? '' })
   )
 
+  // Another registration: what the last one's start was refused for is not this one's (as New Session's agent form)
+  const pickAgent = (id: string): void => {
+    setAgentId(id)
+    setRefusal(null)
+  }
+
   // While an agent's start is in flight the window stays: its tab opens when the start lands
   const close = (): void => {
     if (!startingRef.current) onCancel()
@@ -305,9 +337,9 @@ export function ResumeDialog({
         onOpenAgentTerminal?.(r.tab)
         return
       }
-      setRefusal(tm(r.refusal) ?? '')
+      setRefusal({ text: tm(r.refusal) ?? '', final: refusalIsFinal(r.refusal) })
     } catch (err) {
-      if (mounted.current) setRefusal(callErrorText(err))
+      if (mounted.current) setRefusal({ text: callErrorText(err), final: false })
     } finally {
       startingRef.current = false
       if (mounted.current) setStarting(false)
@@ -389,7 +421,7 @@ export function ResumeDialog({
               kind={entry.agent.kind}
               choices={agentRegs}
               value={agentId}
-              onChange={setAgentId}
+              onChange={pickAgent}
               notice={agentState.accountNotice}
               disabled={starting}
             />
@@ -446,7 +478,7 @@ export function ResumeDialog({
             intermediate state with an empty command sends null from onChange and is not recorded), so
             that limitation carries over here as well. */}
         {schedOn && loadedDefaults && (
-          <ScheduleFields initial={schedule ?? savedSchedule} onChange={setSchedule} chat={kind === 'chat'} />
+          <ScheduleFields initial={schedule ?? savedSchedule} onChange={setSchedule} chat={kind === 'chat'} hintKey={resumeScheduleHintKey(entry)} />
         )}
         <label className="row check-small">
           <input

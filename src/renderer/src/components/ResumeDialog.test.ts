@@ -3,7 +3,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
 import type { Account, HistoryEntry } from '../../../core/types'
-import { AgentRegistrationSelect, ResumeDialog } from './ResumeDialog'
+import { AgentRegistrationSelect, ResumeDialog, agentRegistrationItems } from './ResumeDialog'
 import { AgentBadge } from './ProviderBadge'
 
 // As in HistoryBrowser.test.ts: the hook is swapped so a render to a string needs no I18nProvider, and a key reads as itself.
@@ -107,6 +107,16 @@ describe('AgentRegistrationSelect', () => {
   it('draws nothing while the registrations are read', () => {
     expect(pick({ choices: null, value: '' })).toBe('')
   })
+
+  // Review M1: as New Session's item (sessionPick.ts, SessionAccountSelect.tsx): 못 찾음 beside it, and it cannot be picked
+  it('marks a registration whose program is not there as New Session does, and it cannot be picked', () => {
+    const t = (k: string, p?: Record<string, unknown>): string => (p ? `${k} ${JSON.stringify(p)}` : k)
+    const items = agentRegistrationItems('antigravity', [{ id: 'r1', name: 'Antigravity', missing: true }, { id: 'r2', name: 'Antigravity (work)' }], t)
+    expect(items.map(({ value, label, meta, disabled }) => ({ value, label, meta, disabled }))).toEqual([
+      { value: 'r1', label: 'session.pick.agentAccount {"name":"Antigravity"}', meta: 'session.pick.missing', disabled: true },
+      { value: 'r2', label: 'session.pick.agentAccount {"name":"Antigravity (work)"}', meta: undefined, disabled: false }
+    ])
+  })
 })
 
 describe('ResumeDialog wiring for an agent entry', () => {
@@ -118,8 +128,30 @@ describe('ResumeDialog wiring for an agent entry', () => {
     expect(start).toContain("registerAgentScheduleAfterStart({ id: r.tab.sessionId, kind: 'terminal', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })")
     // The folder may have gone while the dialog was open: said, and nothing starts
     expect(start.indexOf('window.api.system.pathExists(entry.projectPath)')).toBeLessThan(start.indexOf('continueConversation('))
-    // A refusal is the app's words, in the dialog
-    expect(start).toContain('setRefusal(tm(r.refusal) ?? \'\')')
+    // A refusal is the app's words, in the dialog, and whether a retry could change it (review I1)
+    expect(start).toContain("setRefusal({ text: tm(r.refusal) ?? '', final: refusalIsFinal(r.refusal) })")
+    expect(start).toContain('setRefusal({ text: callErrorText(err), final: false })')
+  })
+
+  // Review M2: as New Session's agent form drops what another agent's start was refused for (NewSessionDialog.tsx)
+  it('drops a refusal when another registration is picked', () => {
+    expect(dialog).toContain('const pickAgent = (id: string): void => {\n    setAgentId(id)\n    setRefusal(null)\n  }')
+    expect(dialog).toContain('onChange={pickAgent}')
+  })
+
+  // Review M1: the registrations are read once the start-up search under way ended, as New Session reads them, with
+  // whether each one's program is there; one whose program is not there is never preselected
+  it('reads which registrations’ programs are there and never preselects one that is not', () => {
+    const read = dialog.slice(dialog.indexOf('void window.api.agentAccounts'), dialog.indexOf('return () => {', dialog.indexOf('void window.api.agentAccounts')))
+    expect(read).toContain('.state()')
+    expect(read.indexOf('.state()')).toBeLessThan(read.indexOf('getReviewerSettings()'))
+    expect(read).toContain('missing: det?.commandExists[r.id] === false')
+    expect(read).toContain('setAgentId((cur) => agentPickAfterLoad(cur, own))')
+  })
+
+  // Review M3: the agent's schedule hint is New Session's agent one
+  it('gives the schedule rows New Session’s agent hint for an agent conversation', () => {
+    expect(dialog).toContain('<ScheduleFields initial={schedule ?? savedSchedule} onChange={setSchedule} chat={kind === \'chat\'} hintKey={resumeScheduleHintKey(entry)} />')
   })
 
   it('holds 취소, the confirm button and the backdrop while a start is in flight', () => {
