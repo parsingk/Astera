@@ -9,7 +9,8 @@ import path from 'node:path'
 // dialog's chat takeover P8 pick (NewSessionDialog.tsx's `unattended` state, arriving here as
 // `opts.unattendedPermission`) into the `window.api.sessions.spawn` call. Mutation: dropping the
 // field from that call object leaves a chat session spawned from the dialog silently defaulting to
-// 'hold' in main/ipc.ts, regardless of what was picked (fix round, chat takeover Task 10).
+// 'hold' in main/ipc.ts, regardless of what was picked (fix round, chat takeover Task 10). Since round 3 (U1) the dialog
+// offers no pick and always sends 'hold' (unattendedOffScreen.test.ts); the line stays, the path a saved choice takes.
 const APP_TSX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'App.tsx')
 const src = readFileSync(APP_TSX, 'utf8')
 const start = src.indexOf('const spawn = async (opts:')

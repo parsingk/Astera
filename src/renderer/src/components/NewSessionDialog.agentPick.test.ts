@@ -28,7 +28,8 @@ const agent = { id: 'ext_0000000a', name: 'Antigravity' }
 // Release step 5 Task 7 (the person, 2026-12-12: "claude랑 동일하게"): the agent forms now carry the scheduler and Slack rows, so
 // session.new.schedLabel, session.new.schedLabelChat and session.new.slackNotify left this list on purpose. Task 7a (the person,
 // 2026-12-12: "그래"): they carry the Claude form's "권한 확인 없이 실행" too, so session.new.bypassPermissions left it on purpose.
-const NOT_FOR_AGENTS = ['session.new.rollLabel', 'session.new.addAccountSlot', 'chat.unattended.heading', 'agentProfiles.pick.permission', 'session.new.terminalAgents.chosen']
+// Round 3, U1: chat.unattended.heading left it with the field itself (unattendedOffScreen.test.ts)
+const NOT_FOR_AGENTS = ['session.new.rollLabel', 'session.new.addAccountSlot', 'agentProfiles.pick.permission', 'session.new.terminalAgents.chosen']
 
 describe('New Session › a picked agent', () => {
   // The approved mockup (AgyStart, OpencodeStart): the agent forms use the Claude form's account-slot row, 계정 1 then the picker
@@ -69,7 +70,7 @@ describe('New Session › the account start', () => {
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith('//') && l !== 'await onSpawn({' && l !== '})')
-    expect(fields).toEqual(['accountIds,', 'cwd,', 'saveDefault,', 'kind,', 'roll: rollChecked,', 'rollPrompt: rollChecked ? rollPrompt.trim() || undefined : undefined,', 'slackNotify: slackReady && slackNotify,', '...permissionFields(profileId, bypassPermissions),', "...(kind === 'chat' ? { unattendedPermission: unattended } : {}),", 'useWorktree: withWorktree,', "worktreeName: wtName.trim() || undefined,", 'worktreeBaseRef: wtBaseRef || undefined,', '...(track ? { worktreeOpId: track.opId } : {}),', 'repoRoot,', 'schedule: schedOn ? (schedule ?? undefined) : undefined'])
+    expect(fields).toEqual(['accountIds,', 'cwd,', 'saveDefault,', 'kind,', 'roll: rollChecked,', 'rollPrompt: rollChecked ? rollPrompt.trim() || undefined : undefined,', 'slackNotify: slackReady && slackNotify,', '...permissionFields(profileId, bypassPermissions),', "...(kind === 'chat' ? { unattendedPermission: 'hold' as const } : {}),", 'useWorktree: withWorktree,', "worktreeName: wtName.trim() || undefined,", 'worktreeBaseRef: wtBaseRef || undefined,', '...(track ? { worktreeOpId: track.opId } : {}),', 'repoRoot,', 'schedule: schedOn ? (schedule ?? undefined) : undefined'])
     expect(dialog).toContain('setAccountIds((prev) => (prev.includes(id) ? prev : [id, ...prev.slice(1)]))')
   })
 

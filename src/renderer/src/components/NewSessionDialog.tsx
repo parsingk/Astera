@@ -30,7 +30,7 @@ import { trackWorktreeCreate } from '../lib/worktreeCreate'
 import { useI18n } from '../i18n/I18nProvider'
 import { AccountSelect } from './AccountSelect'
 import { AgentProfileField } from './AgentProfileField'
-import { chatHoldsPrompts, permissionFields } from './agentProfilesText'
+import { permissionFields } from './agentProfilesText'
 import { useAgentProfiles } from '../lib/agentProfiles'
 import { BranchGlyph } from './BranchGlyph'
 import { Select, type SelectOption } from './Select'
@@ -162,18 +162,10 @@ export function NewSessionDialog({
   // 설정은 그대로다: 이 체크박스는 언제나 "이번 세션"을 말한다. The Antigravity and OpenCode forms show the same box from
   // the same state (release step 5, Task 7a).
   const [bypassPermissions, setBypassPermissions] = useState(true) // start without permission prompts
-  // chat takeover P8: the new chat session's policy for a permission prompt nobody answers while a
-  // Host holds it as the writer. Meaningless once bypassPermissions is on — that session never holds a
-  // prompt at all — so the control offering this is hidden then (see the checkbox below).
-  const [unattended, setUnattended] = useState<UnattendedPermission>('hold')
-  // The app-wide mode itself, apart from the checkbox it seeds: a picked profile that follows the app setting asks
-  // exactly when this does, whatever the hidden checkbox says.
-  const [appWideYolo, setAppWideYolo] = useState(true)
   // The picked agent profile (Agent Profiles design §6), undefined for None: it fills the account list and decides the
   // permission, so the checkbox is hidden while one is picked.
   const [profileId, setProfileId] = useState<string | undefined>(undefined)
   const profiles = useAgentProfiles()
-  const profile = profiles.find((p) => p.id === profileId)
   const [slackReady, setSlackReady] = useState(false) // whether a webhook URL is configured — the checkbox is disabled when it is not
   // Both CLIs, because either one can be the missing one — the app opens with just one installed.
   // Two different questions live here, asked two different ways (design D3, fix round 2):
@@ -240,10 +232,7 @@ export function NewSessionDialog({
     void window.api.slack.getConfig().then((c) => setSlackReady(isSlackReady(c)))
     void window.api.settings
       .getAgentPermissionMode()
-      .then((m) => {
-        setBypassPermissions(m === 'yolo')
-        setAppWideYolo(m === 'yolo')
-      })
+      .then((m) => setBypassPermissions(m === 'yolo'))
     // Existence, not runnability — asked once here because it does not depend on which folder gets
     // picked (design D3, fix round 2). The per-folder question below has its own effect on [cwd].
     void window.api.system.checkCliInstalled().then(setCliInstalled)
@@ -609,7 +598,9 @@ export function NewSessionDialog({
         rollPrompt: rollChecked ? rollPrompt.trim() || undefined : undefined,
         slackNotify: slackReady && slackNotify,
         ...permissionFields(profileId, bypassPermissions),
-        ...(kind === 'chat' ? { unattendedPermission: unattended } : {}),
+        // Round 3, U1: a new chat session holds a request nobody answers (the command layer's option and a saved session's
+        // choice are as they were; no screen offers the choice)
+        ...(kind === 'chat' ? { unattendedPermission: 'hold' as const } : {}),
         useWorktree: withWorktree,
         worktreeName: wtName.trim() || undefined,
         worktreeBaseRef: wtBaseRef || undefined,
@@ -911,29 +902,6 @@ export function NewSessionDialog({
                 />
                 {t('session.new.bypassPermissions')}
               </label>
-            )}
-            {/* chat takeover P8: only meaningful for a chat session that is not already bypassing every
-                prompt — a bypassed one never holds a prompt for this policy to apply to. */}
-            {kind === 'chat' && chatHoldsPrompts(profile, appWideYolo, bypassPermissions) && (
-              <div className="field">
-                <label>{t('chat.unattended.heading')}</label>
-                <div className="kind-segmented">
-                  <button
-                    type="button"
-                    className={`segmented${unattended === 'hold' ? ' active' : ''}`}
-                    onClick={() => setUnattended('hold')}
-                  >
-                    {t('chat.unattended.hold')}
-                  </button>
-                  <button
-                    type="button"
-                    className={`segmented${unattended === 'deny-after-60s' ? ' active' : ''}`}
-                    onClick={() => setUnattended('deny-after-60s')}
-                  >
-                    {t('chat.unattended.deny60')}
-                  </button>
-                </div>
-              </div>
             )}
             {/* checkCli now runs in the chosen folder, not the app's own cwd, so a toolchain manager that
                 refuses this folder's manifest gets caught here instead of killing the session after Start

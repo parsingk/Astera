@@ -3510,12 +3510,6 @@ export const ko = {
   'chat.mode.acceptEdits': '편집 자동 승인',
   'chat.mode.plan': '플랜',
   'chat.mode.auto': '자동',
-  // chat takeover Task 10 — the mode menu's unattended-policy section and the New Session dialog's
-  // matching control (P8): what a chat session does with a permission prompt nobody answers while a
-  // Host holds the process as its writer.
-  'chat.unattended.heading': '자리에 아무도 없을 때',
-  'chat.unattended.hold': '질문을 붙잡아 둔다',
-  'chat.unattended.deny60': '60초 뒤 거절한다',
   'remote.session.readOnly': '읽기 전용으로 페어링된 Runtime 이라 이 세션에 입력할 수 없습니다.',
   'remote.session.reconnecting': 'Runtime 에 다시 연결하는 중입니다. 세션은 그쪽에서 계속 돌고 있습니다.',
   'remote.session.gone': '이 세션의 출력을 받을 수 없습니다: {message}',

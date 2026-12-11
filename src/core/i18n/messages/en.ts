@@ -3255,12 +3255,6 @@ export const en: Record<keyof typeof ko, string> = {
   'chat.mode.acceptEdits': 'Accept edits',
   'chat.mode.plan': 'Plan',
   'chat.mode.auto': 'Auto',
-  // chat takeover Task 10 — the mode menu's unattended-policy section and the New Session dialog's
-  // matching control (P8): what a chat session does with a permission prompt nobody answers while a
-  // Host holds the process as its writer.
-  'chat.unattended.heading': 'With nobody there',
-  'chat.unattended.hold': 'Hold the prompt',
-  'chat.unattended.deny60': 'Deny after 60 s',
   'remote.session.readOnly': 'This Runtime is paired read-only, so this session takes no input from here.',
   'remote.session.reconnecting': 'Reconnecting to the Runtime. The session keeps running there.',
   'remote.session.gone': 'This session\'s output cannot be received: {message}',
