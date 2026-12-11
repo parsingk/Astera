@@ -122,7 +122,7 @@ describe('astera.jobs', () => {
   it('refuses an agent coordinator with VERSION_MISMATCH on a Host without the feature, sending nothing', async () => {
     const { host, astera } = await setup(answers)
     const e = await rejection(astera.jobs.create({ objective: 'o', projectId: 'proj_1', coordinator: { agentId: 'ext_0a1b2c3d', workerAccountId: 'acc_w' } }))
-    expect([e.code, e.message]).toEqual(['VERSION_MISMATCH', "this Host cannot start an agent coordinator (no 'agent-coordinator' feature); update the Astera app"])
+    expect([e.code, e.message]).toEqual(['VERSION_MISMATCH', "this Host cannot start an agent coordinator (no 'agent-coordinator' feature): it is older than this SDK, or it cannot start agent terminals; update or restart the Astera app"])
     expect(sent(host)).toEqual([])
   })
 

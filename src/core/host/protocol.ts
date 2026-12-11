@@ -185,7 +185,8 @@ export const HOST_FEATURE_TASK_REVIEWER = 'task-reviewer'
 export const HOST_FEATURE_ACP_SESSIONS = 'acp-sessions'
 /** An agent coordinator (release step 2): this Host's `run-create`, `jobs create` and the Job-making commands beside them
  *  take `coordinatorAgent` (a registered Antigravity or OpenCode agent coordinates the Job instead of an account) and
- *  `workerAccount` (the one Claude or Codex account its work starts on). Announced by every Host, like `acp-sessions`. A
+ *  `workerAccount` (the one Claude or Codex account its work starts on). Announced only by a Host that can start an agent
+ *  coordinator (`canStartAgentCoordinator`), not by every Host. A
  *  client checks for it first: an older Host ignores both and makes a Job with no coordinator. */
 export const HOST_FEATURE_AGENT_COORDINATOR = 'agent-coordinator'
 /** Host-owned recovery (remote runtime design §2.6, DC-3): this Host decides and carries out the recovery of lost

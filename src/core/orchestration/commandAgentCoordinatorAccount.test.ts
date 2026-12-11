@@ -317,7 +317,7 @@ describe('an agent coordinator is held to its worker account whatever it names',
     expect(deps.getState().jobs).toHaveLength(1)
     // Registered agents' ids in the test host: the agent is not eligible here, so the worker account check must come first
     const r = await as(agent, 'run-create', { ...base, workerAccount: 'acc_c' })
-    expect(said(r)[1] ?? '').not.toBe(WORKER_ONLY)
+    expect(said(r)).toEqual([409, "an Antigravity or OpenCode coordinator is started by the Astera Host"])
   })
 
   it('a person and a Claude coordinator are unaffected on the same paths', async () => {
@@ -330,5 +330,74 @@ describe('an agent coordinator is held to its worker account whatever it names',
     expect((await claude.as(agent, 'task-create', { run: 'jD', spec: 's', account: 'acc_x' })).status).toBe(200)
     expect((await claude.as(agent, 'run-create', { objective: 'o', cwd: 'D:/p' })).status).toBe(200)
     expect((await claude.as(agent, 'task-create', { run: 'rD', spec: 's2', account: 'acc_x' })).status).toBe(200)
+  })
+})
+
+// Step 3 task 1: what step 2's final review left
+describe('roll accounts, refused worker-starts and Claude coordinators', () => {
+  const noRule = (r: { body: unknown }) => expect(JSON.stringify(r.body)).not.toContain('worker account')
+  const args = { cwd: 'D:/p' }
+  const counted = () => {
+    const made = setup()
+    let created = 0
+    const create = (made.deps as unknown as { createSession: (...a: unknown[]) => Promise<unknown> }).createSession
+    ;(made.deps as unknown as { createSession: (...a: unknown[]) => Promise<unknown> }).createSession = async (...a) => {
+      created++
+      return create(...a)
+    }
+    return { ...made, created: () => created }
+  }
+
+  it('sessions-create: --roll-accounts beyond the worker account is refused', async () => {
+    const { as, created } = counted()
+    expect(said(await as(agent, 'sessions-create', { ...args, account: 'acc_c', rollAccounts: 'acc_y' }))).toEqual([409, WORKER_ONLY])
+    expect(created()).toBe(0)
+  })
+
+  it('sessions-create: --roll-accounts of the worker account alone is not refused by the rule', async () => {
+    const { as } = setup()
+    noRule(await as(agent, 'sessions-create', { ...args, account: 'acc_c', rollAccounts: 'acc_c' }))
+    noRule(await as(agent, 'sessions-create', { ...args, account: 'acc_c', rollAccounts: 'acc_c,acc_c' }))
+  })
+
+  it('sessions-create: a person and a Claude coordinator keep --roll-accounts', async () => {
+    const { as } = setup()
+    noRule(await as(person, 'sessions-create', { ...args, account: 'acc_c', rollAccounts: 'acc_y' }))
+    const claude = setup({ coordinatorAccountId: 'acc_c' })
+    noRule(await claude.as(agent, 'sessions-create', { ...args, account: 'acc_c', rollAccounts: 'acc_y' }))
+  })
+
+  it('sessions-create: an emptied slot leaves the former coordinator under no worker-account rule', async () => {
+    const { as, deps } = setup()
+    const s = deps.getState()
+    await deps.setState({ ...s, runs: s.runs.map((r) => ({ ...r, coordinatorSessionId: undefined })) })
+    const a = { ...args, account: 'acc_c', rollAccounts: 'acc_y' }
+    const old = await as(agent, 'sessions-create', a)
+    expect(said(old)[1]).not.toBe(WORKER_ONLY)
+    expect(said(old)).toEqual(said(await as({ sessionId: 'agt_other', role: 'cli' }, 'sessions-create', a)))
+  })
+
+  it('a refused worker-start opens no dispatch', async () => {
+    const { as, deps } = setup()
+    const t = (await as(person, 'task-create', { run: 'rD', spec: 'a', account: 'acc_c' })).body as { id: string }
+    const before = deps.getState().dispatches.length
+    expect(said(await as(agent, 'worker-start', { taskId: t.id, agent: 'codex', account: 'acc_x', worktree: 'current' }))).toEqual([409, WORKER_ONLY])
+    expect(deps.getState().dispatches).toHaveLength(before)
+  })
+
+  it("a Claude coordinator's worker-start in another Run gets the ordinary refusal", async () => {
+    const { as, deps } = setup()
+    const s = deps.getState()
+    await deps.setState({
+      ...s,
+      jobs: [...s.jobs, { id: 'jP', objective: 'p', cwd: 'D:/p', createdAt: NOW, coordinatorAccountId: 'acc_c' }],
+      runs: [...s.runs, { id: 'rP', jobId: 'jP', ordinal: 1, createdAt: NOW, coordinatorSessionId: 'sess_claude' }]
+    })
+    const task = async () => ((await as(person, 'task-create', { run: 'rD', spec: 'a', account: 'acc_c' })).body as { id: string }).id
+    const a = { agent: 'codex', account: 'acc_x', worktree: 'current' }
+    const claude = await as({ sessionId: 'sess_claude', role: 'cli' }, 'worker-start', { ...a, taskId: await task() })
+    const other = await as({ sessionId: 'agt_other', role: 'cli' }, 'worker-start', { ...a, taskId: await task() })
+    expect(said(claude)[1]).not.toBe(WORKER_ONLY)
+    expect(said(claude)).toEqual(said(other))
   })
 })

@@ -201,8 +201,8 @@ its Tasks run as that profile unless a Task names its own; it does not pick the 
 registered Antigravity or OpenCode agent (its `ext_` id from `agents.list`) that coordinates instead of an account, and
 `workerAccountId` the Claude or Codex account its workers run on; without one the agent hands work only to registered
 agents. It takes no `agentProfileId` beside it. Such a Job carries `coordinatorAgentId` and `workerAccountId`, as one
-with an account carries `coordinatorAccountId`. An Astera without the `agent-coordinator` feature refuses `agentId` with
-`VERSION_MISMATCH` before anything is sent, since it would ignore it and make a Job with no coordinator. A Job with no
+with an account carries `coordinatorAccountId`. An Astera without the `agent-coordinator` feature (an older one, or one that cannot start agent terminals) refuses
+`agentId` with `VERSION_MISMATCH` before anything is sent, since it would ignore it and make a Job with no coordinator. A Job with no
 coordinator runs only the Tasks you add to it:
 
 ```ts

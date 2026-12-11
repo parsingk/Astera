@@ -353,7 +353,7 @@ export function createNamespaces(call: Call, features: () => readonly string[], 
         }
         // An older Host ignores both arguments and makes a Job with no coordinator: refused before anything is sent
         if (hasAgent && !features().includes(HOST_FEATURE_AGENT_COORDINATOR))
-          throw new AsteraError('VERSION_MISMATCH', `this Host cannot start an agent coordinator (no '${HOST_FEATURE_AGENT_COORDINATOR}' feature); update the Astera app`)
+          throw new AsteraError('VERSION_MISMATCH', `this Host cannot start an agent coordinator (no '${HOST_FEATURE_AGENT_COORDINATOR}' feature): it is older than this SDK, or it cannot start agent terminals; update or restart the Astera app`)
       }
       const profile = input.agentProfileId !== undefined ? need('agentProfileId', input.agentProfileId) : undefined
       const cwd = input.cwd !== undefined ? input.cwd : await folderOf(need('projectId', input.projectId), callOptions(o))

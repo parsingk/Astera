@@ -2102,8 +2102,11 @@ function holdsAgentCoordinatorSlot(s: OrchState, caller: { sessionId: string }, 
 /** The Job whose agent coordinator this caller is: it holds the slot of a Run (`holdsAgentCoordinatorSlot`, any outcome) of a Job that has an Antigravity
  *  or OpenCode coordinator. The rule is the caller's, whatever Run or Job a command names (final review I1). */
 function agentCoordinatorJobOfCaller(s: OrchState, caller: { sessionId: string }): Job | undefined {
+  if (!caller.sessionId) return undefined
   for (const run of s.runs) {
-    if (holdsAgentCoordinatorSlot(s, caller, run.id)) return s.jobs.find((j) => j.id === run.jobId)
+    if (run.coordinatorSessionId !== caller.sessionId) continue
+    const job = s.jobs.find((j) => j.id === run.jobId)
+    if (appCoordinatorOf(job)?.kind === 'agent') return job
   }
   return undefined
 }
@@ -6811,6 +6814,11 @@ export async function handleCommand(
         const odd = chain.find((id) => known.find((k) => k.id === id)!.provider !== mine.provider)
         if (odd !== undefined)
           return bad(`--roll-accounts must not mix providers: ${account} is ${mine.provider}, ${odd} is not`)
+      }
+      // An agent coordinator's roll chain is its worker account too: a session that rolls over leaves it otherwise
+      {
+        const refusedChain = agentCoordinatorCallerRefusal(s, caller, chain)
+        if (refusedChain) return refusedChain
       }
       // A sandboxed caller's session starts in the sandbox, whatever its profile (final fix pass, C3)
       const sandbox = callerBoxed
