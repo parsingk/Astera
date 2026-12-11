@@ -61,24 +61,49 @@ describe('App.tsx and the Host’s ACP agent sessions', () => {
 
 // The app check (task 11): an ACP tab struck through while it starts (D3), and a head row that spilled out of a narrow
 // pane over the next one (D2)
-// F5: New Session lists no ACP session to open again, so a tab's close ends its session as a Claude/Codex chat tab's
-// close does, and the tab goes only once the Host says it ended; a closed one's tab is only dropped
+// G1 (fix round 2): an ACP session's tab closes as a Claude/Codex tab closes at c102087c (closeSession): the tab goes at once
+// and the session ends in the background. A refusal, or a Host that cannot be reached, is logged and costs the tab nothing,
+// and nothing new is said on screen. One ending or ended already is not stopped again.
 describe('closing an ACP session’s tab', () => {
-  it('ends the session first, as a Claude/Codex tab’s close does, and drops the tab only once it ended', () => {
+  it('drops the tab at once and ends the session in the background, logging what failed', () => {
     const close = src.slice(src.indexOf('if (isAcpSessionId(ref.id)) {'), src.indexOf('if (isAgentTerminalId(ref.id)) {'))
-    // One ending or ended already (canEndAcp false) has nothing left to end: its tab is only dropped
-    expect(close).toContain('if (acp && canEndAcp(acp.lifecycle)) void endAcpTab(acp, tabId)')
-    expect(close).toContain('else dropAcpTab(ref.id, tabId)')
-    expect(close).not.toContain('setAcpTabs(')
-    const end = src.slice(src.indexOf('const endAcpTab = async'), src.indexOf('\n  }\n', src.indexOf('const endAcpTab = async')))
-    expect(end).toContain('if (acpEnding.current.has(acp.id)) return')
-    expect(end).toContain('const said = await closeAcpSession(localAcpCall(acp.route), acp, (m) => tm(m) ?? \'\')')
-    expect(end).toContain('if (said !== null) toast.error(said)')
-    expect(end).toContain('else dropAcpTab(acp.id, tabId)')
-    const drop = src.slice(src.indexOf('const dropAcpTab = '), src.indexOf('\n  }\n', src.indexOf('const dropAcpTab = ')))
-    expect(drop).toContain('setAcpTabs((prev) => prev.filter((a) => a.id !== id))')
-    expect(drop).toContain('setAcpStatus(({ [id]: _s, ...rest }) => rest)')
-    expect(drop).toContain('dropTabFromTree(tabId)')
+    expect(close).toContain('acpTabbedRef.current.add(ref.id)')
+    const drop = close.indexOf('dropAcpTab(ref.id, tabId)')
+    const stop = close.indexOf('if (acp && canEndAcp(acp.lifecycle))')
+    expect(drop).toBeGreaterThan(0)
+    expect(stop).toBeGreaterThan(drop)
+    expect(close).toContain("void closeAcpSession(localAcpCall(acp.route), acp.id).then((failed) => failed !== null && console.warn('ACP session close: the session was not ended', failed))")
+    expect(close).not.toContain('toast')
+    expect(src).not.toContain('const endAcpTab')
+    const dropFn = src.slice(src.indexOf('const dropAcpTab = '), src.indexOf('\n  }\n', src.indexOf('const dropAcpTab = ')))
+    expect(dropFn).toContain('setAcpTabs((prev) => prev.filter((a) => a.id !== id))')
+    expect(dropFn).toContain('setAcpStatus(({ [id]: _s, ...rest }) => rest)')
+    expect(dropFn).toContain('dropTabFromTree(tabId)')
+  })
+
+  // At c102087c a Claude tab had no End session; a Runtime's session had 세션 종료 (confirm, stop, the tab stays). An ACP
+  // tab's End session keeps that shape: it is not the close.
+  it('keeps End session as it was: asked first, the tab stays', () => {
+    const end = src.slice(src.indexOf('const endAcpSession = async'), src.indexOf('const stopRemoteSession = async'))
+    expect(end).toContain('await confirmModal(')
+    expect(end).toContain("const r = await call('sessions-stop', { id })")
+    expect(end).not.toContain('dropAcpTab')
+  })
+})
+
+// G2 (fix round 2): an ACP session started from a shell or by an agent gets a tab in the background from the 3 s look, as a
+// Claude/Codex session gets one through session:created; each at most once, never one this window had a tab for (closed
+// ones included), never an ended one, and only once the restore has said which tabs come back.
+describe('an ACP session started elsewhere', () => {
+  it('gets a background tab from the look, once, and never one the window had', () => {
+    expect(src).toContain('const acpTabbedRef = useRef(new Set<string>())')
+    const watch = src.slice(src.indexOf('watchAcpSessions({'), src.indexOf('}, [acpWatchOn])'))
+    expect(watch).toContain('if (!stopped && layoutRestoredRef.current) for (const tab of acpTabsToAdopt(known, acpTabbedRef.current)) openAcpSessionRef.current(tab, null, true)')
+    const open = src.slice(src.indexOf('const openAcpSession = '), src.indexOf('const openAcpSessionRef'))
+    expect(open).toContain('acpTabbedRef.current.add(tab.id)')
+    expect(open).toContain('place(layoutRef.current, tab.id, splitDir, null, background)')
+    // The restored tabs are the window's too
+    expect(src).toContain('for (const a of acp) acpTabbedRef.current.add(a.id)')
   })
 })
 

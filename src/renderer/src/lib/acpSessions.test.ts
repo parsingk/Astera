@@ -14,6 +14,7 @@ import {
   acpTabToOpen,
   actionsOf,
   canEndAcp,
+  acpTabsToAdopt,
   closeAcpSession,
   createAcpAnswer,
   createAgentSessionArgs,
@@ -483,30 +484,50 @@ describe('canEndAcp', () => {
   })
 })
 
-// F5 (the person's answer "빼기"): with New Session's list gone, a tab's close ends its ACP session as a Claude/Codex chat
-// tab's close ends its session (c102087c: closeSession → sessions.kill), so none runs on with no tab and no way back. Its
-// tab may go only once that says nothing: the session stopped, or had already ended (the Host's 409 with no code). Anything
-// else is said and the tab stays, with End session there; a call that failed before any Host answered is said in its words.
+// F5, then G1 (fix round 2): a tab's close ends its ACP session as a Claude/Codex tab's close ends its session at c102087c
+// (closeSession: the tab goes at once, sessions.kill in the background). The stop runs after the tab went, so it only
+// says what to log: nothing once the session stopped or had already ended (the Host's 409 with no code), else the refusal
+// or the failed call, for the log only.
 describe('closeAcpSession', () => {
-  const tab: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/work', cwd: 'D:/work', title: null, agentName: 'Copilot', alive: true, lifecycle: 'ready' }
-  const words = (m: { key: string; params?: Record<string, unknown> }): string => t('en', m.key as never, m.params as never)
-  it('stops the session through the folder its tab’s calls go through, and says nothing once it stopped or had ended', async () => {
+  const ID = 'acp_0123456789ab'
+  it('stops the session through the call it is given, and has nothing to log once it stopped or had ended', async () => {
     const calls: Array<[string, Record<string, unknown>]> = []
     const answer = (status: number, body: unknown): AcpCall => async (cmd, args) => {
       calls.push([cmd, args])
       return { status, body }
     }
-    expect(await closeAcpSession(answer(200, { stopped: true, via: 'kill' }), tab, words)).toBeNull()
-    expect(calls).toEqual([['sessions-stop', { id: 'acp_0123456789ab' }]])
-    expect(await closeAcpSession(answer(409, { error: 'session acp_0123456789ab has ended' }), tab, words)).toBeNull()
+    expect(await closeAcpSession(answer(200, { stopped: true, via: 'kill' }), ID)).toBeNull()
+    expect(calls).toEqual([['sessions-stop', { id: ID }]])
+    expect(await closeAcpSession(answer(409, { error: `session ${ID} has ended` }), ID)).toBeNull()
   })
-  it('says what refused it otherwise, and a call that failed in its own words', async () => {
+  it('says for the log what refused it, and a call that failed, and never throws', async () => {
     const refused: AcpCall = async () => ({ status: 409, body: { error: 'session is being restarted', code: 'BUSY' } })
-    expect(await closeAcpSession(refused, tab, words)).toBe(words(acpRefusalMessage({ status: 409, body: { error: 'session is being restarted', code: 'BUSY' } }, { agent: 'Copilot' })))
+    expect(await closeAcpSession(refused, ID)).toBe(`${ID}: 409 BUSY session is being restarted`)
     const down: AcpCall = async () => ({ status: 503, body: { code: 'HOST_NOT_RUNNING' } })
-    expect(await closeAcpSession(down, tab, words)).toBe(t('en', 'acp.session.hostDown'))
-    const broken: AcpCall = async () => Promise.reject(new Error("Error invoking remote method 'orch.command': Error: the pipe broke"))
-    expect(await closeAcpSession(broken, tab, words)).toBe('the pipe broke')
+    expect(await closeAcpSession(down, ID)).toBe(`${ID}: 503 HOST_NOT_RUNNING`)
+    const broken: AcpCall = async () => Promise.reject(new Error('the pipe broke'))
+    expect(await closeAcpSession(broken, ID)).toBe(`${ID}: the pipe broke`)
   })
 })
 
+// G2 (fix round 2, the person's rule "same as Claude"): an ACP session started from a shell or by an agent gets a tab in the
+// background, as a Claude/Codex session started that way gets one through session:created. Taken from what the 3 s look
+// already lists: a running session this window never had a tab for. Never one the window had a tab for (closed ones
+// included, so none is opened twice and none the person closed comes back), never one that ended or is ending.
+describe('acpTabsToAdopt', () => {
+  it('takes each running session the window never had a tab for, through the folder it was listed through', () => {
+    const rows = acpRowsOf([
+      row(),
+      row({ id: 'acp_00000000000b', cwd: 'D:/b' }),
+      row({ id: 'acp_00000000000c', alive: false, lifecycle: 'disconnected' }),
+      row({ id: 'acp_00000000000d', lifecycle: 'closing' }),
+      row({ id: 'acp_00000000000e', alive: false, lifecycle: 'closed' }),
+      row({ id: 'acp_00000000000f', alive: false, lifecycle: 'failed' })
+    ])
+    const known = new Map(rows.map((r) => [r.id, { row: r, route: 'D:/p' }]))
+    expect(acpTabsToAdopt(known, new Set())).toEqual([acpTabOf(rows[0], 'D:/p'), acpTabOf(rows[1], 'D:/p')])
+    expect(acpTabsToAdopt(known, new Set(['acp_0123456789ab'])).map((t) => t.id)).toEqual(['acp_00000000000b'])
+    expect(acpTabsToAdopt(known, new Set(['acp_0123456789ab', 'acp_00000000000b']))).toEqual([])
+    expect(acpTabsToAdopt(new Map(), new Set())).toEqual([])
+  })
+})

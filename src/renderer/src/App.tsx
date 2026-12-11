@@ -188,6 +188,7 @@ import { callErrorText, canStartSession, followAction, pollEvery, remoteCall, sa
 import {
   ACP_WATCH_MS,
   acpRefusalMessage,
+  acpTabsToAdopt,
   acpTabOf,
   acpTabTitle,
   acpTabToOpen,
@@ -682,6 +683,9 @@ export default function App(): React.JSX.Element {
   // S5 Task 11: this computer's Host's ACP agent sessions open in tabs, each `session:<acp_ id>`. Never in `sessions`:
   // the Host holds them, and nothing local runs, reads or restarts for them. A paired Runtime's stay remote sessions.
   const [acpTabs, setAcpTabs] = useState<AcpTabRef[]>([])
+  // Every ACP session this window had a tab for, closed ones included: one started elsewhere gets a tab by itself only when
+  // it is not here (G2, fix round 2), so none is opened twice and none the person closed comes back
+  const acpTabbedRef = useRef(new Set<string>())
   const [acpStatus, setAcpStatus] = useState<Record<string, RemoteFacts['status']>>({})
   // S5b Task 9: this computer's Host's agent terminal sessions (Antigravity, OpenCode) open in tabs, each
   // `session:<agt_ id>`. Never in `sessions` either: the Host holds them, main holds their pty under the same id, and
@@ -1547,6 +1551,7 @@ export default function App(): React.JSX.Element {
           // The ACP agent session tabs the Host still lists (S5 fix round 1), each from its saved record
           const acp = restoredAcpTabs(saved, kept)
           if (acp.length > 0) setAcpTabs((prev) => [...prev, ...acp.filter((a) => !prev.some((x) => x.id === a.id))])
+          for (const a of acp) acpTabbedRef.current.add(a.id)
           // The agent terminal session tabs the Host still lists (S5b Task 9), ended ones too: each from its saved record,
           // live until main's list and the Host's row say otherwise (syncAgentTerminals, once the restore is done)
           const agents = restoredAgentTerminalTabs(saved, kept)
@@ -2616,9 +2621,12 @@ export default function App(): React.JSX.Element {
   }
   /** Opens one of this computer's Host's ACP agent sessions in a tab, or brings its open tab forward (S5 Task 11). An
    *  open tab keeps the folder its calls go through. */
-  const openAcpSession = (tab: AcpTabRef, splitDir?: PaneDir | null): void => {
+  /** `background`: one nobody asked for just now (G2: started from a shell or by an agent), placed as session:created places
+   *  a Claude/Codex one, leaving the active tab alone. */
+  const openAcpSession = (tab: AcpTabRef, splitDir?: PaneDir | null, background?: boolean): void => {
+    acpTabbedRef.current.add(tab.id)
     setAcpTabs((prev) => (prev.some((a) => a.id === tab.id) ? prev.map((a) => (a.id === tab.id ? { ...tab, route: a.route } : a)) : [...prev, tab]))
-    place(layoutRef.current, tab.id, splitDir)
+    place(layoutRef.current, tab.id, splitDir, null, background)
   }
   // For the notification listener, registered once
   const openAcpSessionRef = useRef(openAcpSession)
@@ -2734,27 +2742,11 @@ export default function App(): React.JSX.Element {
   // ref뿐이라 최신 상태에 대해 동작한다(toggleExplorer와 같은 관례)
   selectWorkbenchTabRef.current = selectWorkbenchTab
 
-  /** An ACP agent session's tab, gone; its session ended or is ending. */
+  /** An ACP agent session's tab, gone. */
   const dropAcpTab = (id: string, tabId: string): void => {
     setAcpTabs((prev) => prev.filter((a) => a.id !== id))
     setAcpStatus(({ [id]: _s, ...rest }) => rest)
     dropTabFromTree(tabId)
-  }
-  // The ACP sessions whose tab's close is ending them, so a second close waits for the first one's answer
-  const acpEnding = useRef(new Set<string>())
-  /** An ACP agent session's tab's close (F5): its session ends through the Host's stop, as a Claude or Codex chat tab's close
-   *  ends its session, now that New Session lists none to open again. The tab goes only once the Host says it stopped or
-   *  had already ended; a refusal, or a call that failed, is said in a toast and the tab stays, with End session there. */
-  const endAcpTab = async (acp: AcpTabRef, tabId: string): Promise<void> => {
-    if (acpEnding.current.has(acp.id)) return
-    acpEnding.current.add(acp.id)
-    try {
-      const said = await closeAcpSession(localAcpCall(acp.route), acp, (m) => tm(m) ?? '')
-      if (said !== null) toast.error(said)
-      else dropAcpTab(acp.id, tabId)
-    } finally {
-      acpEnding.current.delete(acp.id)
-    }
   }
   /** An agent terminal session's tab, gone with its terminal. */
   const dropAgentTab = (id: string, tabId: string = sessionTab(id)): void => {
@@ -2870,12 +2862,15 @@ export default function App(): React.JSX.Element {
       return
     }
     if (isAcpSessionId(ref.id)) {
-      // An ACP agent session's tab closes as a Claude or Codex chat tab's does (F5: New Session no longer lists one to open
-      // again, so one left running would have no tab and no way back): the session ends with it, and the tab goes once the
-      // Host says it ended (endAcpTab). One ending or ended already is only dropped.
+      // An ACP agent session's tab closes as a Claude or Codex tab closes at c102087c (closeSession; G1, fix round 2): the
+      // tab goes at once and the session ends in the background. A refusal, or a Host that cannot be reached, is logged
+      // and costs the tab nothing. One ending or ended already is not stopped again. The window does not open it again by
+      // itself (acpTabbedRef).
       const acp = acpTabs.find((a) => a.id === ref.id)
-      if (acp && canEndAcp(acp.lifecycle)) void endAcpTab(acp, tabId)
-      else dropAcpTab(ref.id, tabId)
+      acpTabbedRef.current.add(ref.id)
+      dropAcpTab(ref.id, tabId)
+      if (acp && canEndAcp(acp.lifecycle))
+        void closeAcpSession(localAcpCall(acp.route), acp.id).then((failed) => failed !== null && console.warn('ACP session close: the session was not ended', failed))
       return
     }
     if (isAgentTerminalId(ref.id)) {
@@ -4012,6 +4007,9 @@ export default function App(): React.JSX.Element {
         onWaiting: (row, route) => window.api.notify.remoteWaiting({ key: row.id, title: acpTabTitle(acpTabOf(row, route)) })
       })
       if (!stopped && known.size > 0) acpKnownRef.current = known
+      // G2: a session started from a shell or by an agent, running and never tabbed here, gets a tab in the background, as a
+      // Claude/Codex one does through session:created; only once the restore said which tabs come back
+      if (!stopped && layoutRestoredRef.current) for (const tab of acpTabsToAdopt(known, acpTabbedRef.current)) openAcpSessionRef.current(tab, null, true)
     }, ACP_WATCH_MS)
     return () => {
       stopped = true

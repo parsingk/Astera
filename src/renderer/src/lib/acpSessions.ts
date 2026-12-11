@@ -312,20 +312,27 @@ export function acpTabToOpen(id: string, open: ReadonlySet<string>, known: AcpKn
 /** The Host's answer to a stop of a session that had already ended (host/remoteSessions.ts `ended`): a 409 with no code. */
 const STOP_ENDED = /^session \S+ has ended$/
 
-/** A tab's close (F5, the person's answer "빼기": New Session lists no ACP session to open again): the session ends through
- *  the Host's stop, as a Claude/Codex chat tab's close ends its session (c102087c: closeSession, sessions.kill). Null once
- *  it stopped or had already ended, and only then may the tab go; else what refused it in the app's words (`words`), or a
- *  call that failed before any Host answered in its own, and the tab stays with End session there to press again. */
-export async function closeAcpSession(call: AcpCall, tab: AcpTabRef, words: (m: Message) => string): Promise<string | null> {
+/** A tab's close, after its tab went (G1, fix round 2): the session ends through the Host's stop, as a Claude/Codex tab's
+ *  close kills its session in the background at c102087c (closeSession). Null once it stopped or had already ended; else
+ *  what refused it, or the call that failed, for the log. Never throws. */
+export async function closeAcpSession(call: AcpCall, id: string): Promise<string | null> {
   try {
-    const r = await call('sessions-stop', { id: tab.id })
+    const r = await call('sessions-stop', { id })
     if (r.status === 200) return null
     const b = (isRecord(r.body) ? r.body : {}) as { error?: unknown; code?: unknown }
     if (r.status === 409 && b.code === undefined && typeof b.error === 'string' && STOP_ENDED.test(b.error)) return null
-    return words(acpRefusalMessage(r, { agent: tab.agentName }))
+    return [`${id}: ${r.status}`, typeof b.code === 'string' ? b.code : null, typeof b.error === 'string' ? b.error : null].filter((x) => x !== null).join(' ')
   } catch (err) {
-    return callErrorText(err)
+    return `${id}: ${err instanceof Error ? err.message : String(err)}`
   }
+}
+
+/** The sessions a look found running that this window never had a tab for (G2, fix round 2), each as the tab it gets in
+ *  the background: one started from a shell or by an agent, as a Claude/Codex session started so gets one through
+ *  session:created. `tabbed` holds every session this window had a tab for, closed ones included, so none is opened twice
+ *  and none the person closed comes back by itself. One that ended or is ending is never opened. */
+export function acpTabsToAdopt(known: AcpKnown, tabbed: ReadonlySet<string>): AcpTabRef[] {
+  return [...known.values()].filter(({ row }) => row.alive && canEndAcp(row.lifecycle) && !tabbed.has(row.id)).map(({ row, route }) => acpTabOf(row, route))
 }
 
 /** Whether a session can be ended from its tab's menu: unless it is ending or ended (fix round 1, minor 5), a
