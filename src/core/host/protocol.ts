@@ -290,6 +290,9 @@ export const HOST_YIELD_PERSON_WRITES = 'person-writes'
  *  out of its `pty-listed`, announces them with `pty-opened`, and pushes their state, to it alone, because an older app's
  *  sweep kills every live pty whose note it cannot read. */
 export const HOST_YIELD_AGENT_TERMINALS = 'agent-terminals'
+/** `hello.yields` value: this app reads `acp-session-state`, where each of the Host's agent chat sessions (`acp_`) stands, for
+ *  its scheduler (release step 5). An older app has no reader for it and is sent none. */
+export const HOST_YIELD_ACP_SESSIONS = 'acp-sessions'
 /** The shortest gap between two `orch-state` pushes to one client that reads the latest (above): about
  *  ten a second. The first push after a quiet spell goes out at once. */
 export const ORCH_STATE_PUSH_MS = 100
@@ -537,6 +540,21 @@ export type HostMessage =
       alive: boolean
       title?: string
       notify: boolean
+    }
+  /** An agent chat session's (`acp_`) state, to the apps that yield HOST_YIELD_ACP_SESSIONS: each change its manager tells
+   *  (`ended` once, at its end), and, right after such an app's hello, where every live session stands. `title` is the
+   *  record's, or the agent's name when it has none; `slack` is the record's own choice of a Slack thread. `restartOf` is
+   *  the session this one is a checkpoint restart of, so the app moves that session's schedule to this id. */
+  | {
+      t: 'acp-session-state'
+      id: string
+      status: 'idle' | 'working' | 'waiting' | 'ended'
+      prompt: 'permission' | null
+      title: string
+      name: string
+      cwd: string
+      slack: boolean
+      restartOf?: string
     }
   /** A chat session's line process the Host started **itself** for `sessions create` (CLI spec §14),
    *  sent once its start has settled (`hostStarting` cleared), to the apps that yield chat takeover, so

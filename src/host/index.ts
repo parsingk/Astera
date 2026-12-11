@@ -76,6 +76,7 @@ import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
 import { createAgentInput } from './agentInput'
 import { attachAgentTerminalPush } from './agentTerminalPush'
+import { attachAcpSessionPush } from './acpSessionPush'
 import { readPolicyMode } from '../core/audit/policy'
 import { attachPtyHost } from './ptyHost'
 import { attachProcHost } from './procHost'
@@ -882,6 +883,20 @@ async function main(): Promise<void> {
     log: (m) => log.write(m)
   })
   const acp = acpSessions
+  // Release step 5: the app's scheduler hears where each agent chat session stands (each change, and right after a hello).
+  const acpSessionPush = attachAcpSessionPush({
+    acp: {
+      subscribe: (cb) => acp.subscribe(cb),
+      live: () => acp.live(),
+      stateOf: (id) => {
+        const t = acp.turnOf(id)
+        return t === undefined ? null : { status: t.status, prompt: t.prompt === null ? null : 'permission' }
+      },
+      recordOf: (id) => acp.record(id) ?? null
+    },
+    broadcast: (m, to) => server.broadcast(m, to),
+    log: (m) => log.write(m)
+  })
   // Plugin Phase 3 (N2, N3): a session waiting on a person, stopped at a limit or moved to another account, recorded in
   // the public event log. On every Host, since every Host holds ACP sessions (S5 Task 9): their signals come from the
   // manager, and their rows from it when the registries do not hold them. The chats and the chains are the rolling's,
@@ -1780,6 +1795,8 @@ async function main(): Promise<void> {
         void gateway.reload()
         // S5b Task 8: and, to an app that holds agent terminals, where each of them stands now.
         agentTerminalPush.greeted(send, yields)
+        // Release step 5: and, to an app that reads them, where each agent chat session stands.
+        acpSessionPush.greeted(send, yields)
       },
       log
     })

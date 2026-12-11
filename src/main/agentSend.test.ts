@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { AgentSendError, agentScheduleTap, registerAgentSchedule, hostAgentDriver, isAgentSessionId, ptyWriteOrThrow } from './agentSend'
+import { AgentSendError, acpSessionStateOf, agentScheduleTap, createAcpScheduleFeed, registerAgentSchedule, hostAgentDriver, isAgentSessionId, ptyWriteOrThrow } from './agentSend'
 import type { ScheduleConfig } from '../core/types'
 
 const AGT = 'agt_0123456789ab'
@@ -207,5 +207,125 @@ describe('registerAgentSchedule', () => {
     expect(r.run(ACP, cmd, 'terminal')).toBe(false)
     expect(r.run(AGT, cmd, 'chat')).toBe(false)
     expect(r.calls).toEqual([])
+  })
+})
+
+describe('the ACP session feed', () => {
+  const OLD = 'acp_0ddba11ba11d'
+  const cfg: ScheduleConfig = { rule: { kind: 'interval', minutes: 5 }, command: 'go' }
+  const msg = (o: Record<string, unknown> = {}) => ({
+    t: 'acp-session-state',
+    id: ACP,
+    status: 'idle',
+    prompt: null,
+    title: 'T',
+    name: 'OpenCode',
+    cwd: 'D:/p',
+    slack: false,
+    ...o
+  })
+  const rig = (saved: Record<string, ScheduleConfig> = {}, live: string[] = []) => {
+    const calls: string[] = []
+    const entries = new Set(live)
+    const store = { ...saved }
+    const scheduler = {
+      handleBusy: (id: string, busy: boolean) => void calls.push(`busy ${id} ${busy}`),
+      handleExit: (e: { sessionId: string }) => {
+        entries.delete(e.sessionId)
+        calls.push(`exit ${e.sessionId}`)
+      },
+      registerAgent: (id: string, _c: ScheduleConfig, kind: string) => {
+        entries.add(id)
+        calls.push(`register ${id} ${kind}`)
+      },
+      stateOf: (id: string) => (entries.has(id) ? ({ sessionId: id, state: 'active' } as never) : null),
+      rekey: (a: string, b: string) => {
+        entries.delete(a)
+        entries.add(b)
+        calls.push(`rekey ${a} ${b}`)
+      }
+    }
+    const feed = createAcpScheduleFeed({
+      scheduler,
+      savedConfig: (id) => store[id] ?? null,
+      saveConfig: (id, c) => {
+        store[id] = c
+        calls.push(`set ${id}`)
+      },
+      deleteConfig: (id) => {
+        delete store[id]
+        calls.push(`delete ${id}`)
+      }
+    })
+    return { feed, calls, store }
+  }
+
+  it('narrows the wire message and refuses anything else', () => {
+    expect(acpSessionStateOf(msg())).toMatchObject({ id: ACP, status: 'idle' })
+    expect(acpSessionStateOf(msg({ id: AGT }))).toBeNull()
+    expect(acpSessionStateOf(msg({ status: 'busy' }))).toBeNull()
+    expect(acpSessionStateOf({ t: 'other' })).toBeNull()
+  })
+
+  it('restartOf moves the schedule: the entry is rekeyed and the saved config moves to the new id', () => {
+    const r = rig({ [OLD]: cfg }, [OLD])
+    r.feed.pushed(msg({ restartOf: OLD }))
+    expect(r.calls.slice(0, 3)).toEqual([`rekey ${OLD} ${ACP}`, `set ${ACP}`, `delete ${OLD}`])
+    expect(r.store).toEqual({ [ACP]: cfg })
+    expect(r.calls.filter((c) => c.startsWith('register'))).toEqual([])
+    expect(r.calls.at(-1)).toBe(`busy ${ACP} false`)
+  })
+
+  it('restartOf follows a saved schedule whose entry already ended with the old session, and arms the new one', () => {
+    const r = rig({ [OLD]: cfg }, [])
+    r.feed.pushed(msg({ restartOf: OLD, status: 'working' }))
+    expect(r.store).toEqual({ [ACP]: cfg })
+    expect(r.calls).toEqual([`set ${ACP}`, `delete ${OLD}`, `register ${ACP} chat`, `busy ${ACP} true`])
+  })
+
+  it('restartOf with no schedule on the old session does nothing to the scheduler', () => {
+    const r = rig()
+    r.feed.pushed(msg({ restartOf: OLD }))
+    expect(r.calls).toEqual([])
+  })
+
+  it('a later push of the restarted session does not move anything again', () => {
+    const r = rig({ [OLD]: cfg }, [OLD])
+    r.feed.pushed(msg({ restartOf: OLD }))
+    r.calls.length = 0
+    r.feed.pushed(msg({ restartOf: OLD, status: 'working' }))
+    expect(r.calls).toEqual([`busy ${ACP} true`])
+  })
+
+  it('working is busy, idle is free, waiting with a permission prompt is busy', () => {
+    const r = rig({}, [ACP])
+    r.feed.pushed(msg({ status: 'working' }))
+    r.feed.pushed(msg({ status: 'idle' }))
+    r.feed.pushed(msg({ status: 'waiting', prompt: 'permission' }))
+    expect(r.calls).toEqual([`busy ${ACP} true`, `busy ${ACP} false`, `busy ${ACP} true`])
+  })
+
+  it('ended reaches handleExit, and the saved schedule stays', () => {
+    const r = rig({ [ACP]: cfg }, [ACP])
+    r.feed.pushed(msg({ status: 'ended' }))
+    expect(r.calls).toEqual([`exit ${ACP}`])
+    expect(r.store).toEqual({ [ACP]: cfg })
+  })
+
+  it('stateOf answers what was last pushed, null once ended, and seeds a schedule registered afterwards', () => {
+    const r = rig()
+    expect(r.feed.stateOf(ACP)).toBeNull()
+    r.feed.pushed(msg({ status: 'idle' }))
+    expect(r.feed.stateOf(ACP)).toEqual({ state: 'waiting', prompt: null, alive: true })
+    const calls: string[] = []
+    const scheduler = {
+      registerAgent: (id: string, _c: ScheduleConfig, kind: string) => void calls.push(`register ${id} ${kind}`),
+      handleBusy: (id: string, busy: boolean) => void calls.push(`busy ${id} ${busy}`)
+    }
+    const cmd = { rule: { kind: 'interval', minutes: 5 }, command: 'go' }
+    expect(registerAgentSchedule({ scheduler, lastState: (id, k) => (k === 'chat' ? r.feed.stateOf(id) : null) }, ACP, cmd, 'chat')).toBe(true)
+    expect(calls).toEqual([`register ${ACP} chat`, `busy ${ACP} false`])
+    r.feed.pushed(msg({ status: 'ended' }))
+    expect(r.feed.stateOf(ACP)).toBeNull()
   })
 })

@@ -160,6 +160,7 @@ const HOST_MESSAGE_AUDIENCE: Record<HostMessage['t'], 'app' | 'any'> = {
   'pty-size': 'app',
   'pty-opened': 'app',
   'agent-terminal-state': 'app',
+  'acp-session-state': 'app',
   'proc-line': 'app',
   'proc-opened': 'app',
   'proc-exit': 'app',

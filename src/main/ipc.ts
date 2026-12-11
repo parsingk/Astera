@@ -79,7 +79,7 @@ import { applyAdoptRolling } from './host/adoptRolling'
 import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdopt'
 import { reattachSessions, type ReattachResult } from './host/reattach'
 import { adoptAgentTerminal, agentTerminalNameOf, agentTerminalStateOf, createAgentTerminalStates } from './agentTerminals'
-import { agentScheduleTap, registerAgentSchedule } from './agentSend'
+import { agentScheduleTap, createAcpScheduleFeed, registerAgentSchedule } from './agentSend'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
 import { createPluginsRoute, hostSender } from './host/pluginsRoute'
 import { createPanelAsker } from './plugins/panelAsk'
@@ -1081,6 +1081,9 @@ export function registerIpc(
   // S5b Task 8: the Host's agent terminal sessions' state, as it pushes it (`agent-terminal-state`), to the renderer and
   // to the attention verdict above, whose move into waiting is the desktop notification. Fed by the Host wiring below.
   const agentTerminalStates = createAgentTerminalStates({ attention, send, log: (m) => hostWiring?.log(`host: ${m}`) })
+  // Release step 5: where the Host last said each agent chat session (`acp_`) stands, and the scheduler's feed from it. Built
+  // below, with the scheduler; the schedule IPC reads its `stateOf`.
+  let acpScheduleFeed: ReturnType<typeof createAcpScheduleFeed> | null = null
   /** The agent terminals as the in-use verdict reads them: with the registration's name, which an untitled one is told by. */
   const agentTerminalUsers = () =>
     core.terminal.agentList().map((a) => ({
@@ -4540,7 +4543,7 @@ export function registerIpc(
   // the agent (registerAgentSchedule); with none known the scheduler holds it busy until the Host says free.
   ipcMain.handle('scheduler.registerAgent', (_e, id: unknown, schedule: unknown, kind: unknown): boolean =>
     scheduler
-      ? registerAgentSchedule({ scheduler, lastState: (sid, k) => (k === 'terminal' ? agentTerminalStates.stateOf(sid) : null) }, id, schedule, kind)
+      ? registerAgentSchedule({ scheduler, lastState: (sid, k) => (k === 'terminal' ? agentTerminalStates.stateOf(sid) : (acpScheduleFeed?.stateOf(sid) ?? null)) }, id, schedule, kind)
       : false
   )
   // Turning a schedule off — the banner button
@@ -7869,6 +7872,21 @@ export function registerIpc(
           tap(s, 'terminal')
         } catch (err) {
           hostWiring?.log(`host: the scheduler could not take the state of ${s.id}: ${String(err)}`)
+        }
+      })
+      // And an `acp_` chat session's, as a chat: busy and free, its end, a schedule moved to its checkpoint restart.
+      const feed = createAcpScheduleFeed({
+        scheduler,
+        savedConfig: (id) => core.schedulerConfig.get(id),
+        saveConfig: (id, c) => void core.schedulerConfig.set(id, c).catch(() => {}),
+        deleteConfig: (id) => void core.schedulerConfig.delete(id).catch(() => {})
+      })
+      acpScheduleFeed = feed
+      client.onMessage((m) => {
+        try {
+          feed.pushed(m)
+        } catch (err) {
+          hostWiring?.log(`host: the scheduler could not take an agent chat state: ${String(err)}`)
         }
       })
     }

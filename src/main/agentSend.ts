@@ -89,6 +89,64 @@ export function agentScheduleTap(d: {
   }
 }
 
+/** The Host's `acp-session-state` push, narrowed (never trust the wire), or null for anything else. */
+export interface AcpSessionState {
+  id: string
+  status: 'idle' | 'working' | 'waiting' | 'ended'
+  prompt: 'permission' | null
+  restartOf?: string
+}
+
+export function acpSessionStateOf(m: unknown): AcpSessionState | null {
+  if (typeof m !== 'object' || m === null) return null
+  const v = m as Record<string, unknown>
+  if (v.t !== 'acp-session-state' || typeof v.id !== 'string' || !isAcpSessionId(v.id)) return null
+  if (v.status !== 'idle' && v.status !== 'working' && v.status !== 'waiting' && v.status !== 'ended') return null
+  if (v.prompt !== 'permission' && v.prompt !== null) return null
+  if (v.restartOf !== undefined && (typeof v.restartOf !== 'string' || !isAcpSessionId(v.restartOf))) return null
+  return { id: v.id, status: v.status, prompt: v.prompt, ...(v.restartOf !== undefined ? { restartOf: v.restartOf } : {}) }
+}
+
+/** The app's reader of `acp-session-state`: keeps the last state main heard of each live `acp_` session (what a schedule made
+ *  afterwards starts from, `registerAgentSchedule`'s `lastState`), moves a schedule to the session that is a checkpoint
+ *  restart of its session, and feeds the scheduler through the same tap as an `agt_` session's, as a chat. */
+export function createAcpScheduleFeed(d: {
+  scheduler: Pick<SchedulerCoordinator, 'handleBusy' | 'handleExit' | 'registerAgent' | 'stateOf' | 'rekey'>
+  savedConfig(id: string): ScheduleConfig | null
+  saveConfig(id: string, config: ScheduleConfig): void
+  deleteConfig(id: string): void
+}): { pushed(m: unknown): void; stateOf(id: string): { state: string; prompt: string | null; alive: boolean } | null } {
+  const tap = agentScheduleTap({ scheduler: d.scheduler, savedConfig: d.savedConfig })
+  const last = new Map<string, { state: string; prompt: string | null; alive: boolean }>()
+  return {
+    pushed: (m) => {
+      const s = acpSessionStateOf(m)
+      if (s === null) return
+      // The restarted session takes the schedule of the one it replaces, first: that one is closed before the restart, so its
+      // entry has usually ended already (the saved schedule stays), and the tap below arms the new id from what is saved.
+      if (s.restartOf !== undefined && s.status !== 'ended') {
+        const saved = d.savedConfig(s.restartOf)
+        if (d.scheduler.stateOf(s.restartOf) !== null) d.scheduler.rekey(s.restartOf, s.id)
+        if (saved !== null && d.savedConfig(s.id) === null) {
+          d.saveConfig(s.id, saved)
+          d.deleteConfig(s.restartOf)
+        }
+      }
+      const alive = s.status !== 'ended'
+      // Working is working; idle and waiting are the agent waiting for input (its prompt tells which); ended is unknown.
+      const state = s.status === 'working' ? 'working' : alive ? 'waiting' : 'unknown'
+      const now = { state, prompt: s.prompt, alive }
+      if (alive) last.set(s.id, now)
+      else last.delete(s.id)
+      tap({ id: s.id, ...now }, 'chat')
+    },
+    stateOf: (id) => {
+      const s = last.get(id)
+      return s ? { ...s } : null
+    }
+  }
+}
+
 /** The `scheduler.registerAgent` IPC's body. False for a config that is not valid, a kind that is not terminal or chat, or an id
  *  of the other kind. A new entry starts busy, and `lastState` (what main last heard of the session) seeds it: agents push only
  *  on a change, so without this a schedule made after the last push would wait for a push that never comes. `lastState` is the
