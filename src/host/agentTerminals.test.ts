@@ -1792,6 +1792,111 @@ describe('agent terminals: OpenCode 2.x', () => {
   })
 })
 
+describe('agent terminals: a new terminal on a past conversation (release step 6, Task 3)', () => {
+  const UUID = '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10'
+  const SES = 'ses_a1B2c3D4e5F6g7H8i9J0k1L2m3'
+  const V1 = { checkVersion: async () => ({ version: '1.19.6', min: null, refusal: null }) }
+  const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+  const NONE = { checkVersion: async () => ({ version: null, min: null, refusal: null }) }
+  const noTrace = async (profileDir: string, m: ReturnType<typeof managerOf>['m'], ptys: ReturnType<typeof fakePtys>): Promise<void> => {
+    expect(ptys.opened).toEqual([])
+    expect(m.list()).toEqual([])
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir)) ? fs.readdirSync(terminalsDir(profileDir)).filter((n) => AGENT_TERMINAL_ID.test(n)) : []).toEqual([])
+  }
+
+  it('agy starts with --conversation <id>, and its record names the conversation before the pty opens', async () => {
+    const { profileDir, cwd } = folders()
+    const ptys = fakePtys()
+    const seen: string[] = []
+    const open = ptys.open
+    ptys.open = (a) => {
+      seen.push(fs.readFileSync(path.join(terminalsDir(profileDir), 'registry.json'), 'utf8'))
+      return open(a)
+    }
+    const { m } = managerOf(profileDir, [AGY], { ptys })
+    const row = await m.create({ agentId: AGY.id, cwd, conversation: { id: UUID, store: 'agy' } }, { callerBoxed: false })
+    expect(ptys.opened[0].args).toEqual(expect.arrayContaining(['--conversation', UUID]))
+    expect(ptys.opened[0].args.slice(ptys.opened[0].args.indexOf('--conversation'))).toEqual(['--conversation', UUID])
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toContain(UUID)
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([expect.objectContaining({ id: row.id, conversationId: UUID })])
+  })
+
+  it('OpenCode 2.x with opencode-v2 starts --standalone --session <id>; 1.x with opencode-v1 starts --session <id>', async () => {
+    const { profileDir, cwd } = folders()
+    const two = managerOf(profileDir, [OPENCODE], V2)
+    const a = await two.m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(two.ptys.opened[0].args).toEqual(['--standalone', '--session', SES])
+    const one = managerOf(profileDir, [OPENCODE], V1)
+    const b = await one.m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v1' } }, { callerBoxed: false })
+    expect(one.ptys.opened[0].args).toEqual(['--session', SES])
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => [r.id, r.conversationId])).toEqual([[a.id, SES], [b.id, SES]])
+  })
+
+  it('a 2.x with opencode-v1 and a 1.x with opencode-v2 are CONVERSATION_STORE_MISMATCH with details, and nothing is written or started', async () => {
+    for (const [v, store, major] of [[V2, 'opencode-v1', 2], [V1, 'opencode-v2', 1]] as const) {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], v)
+      const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store } }, { callerBoxed: false }))
+      expect(e).toMatchObject({ code: 'CONVERSATION_STORE_MISMATCH', details: { store, agentMajor: major } })
+      await noTrace(profileDir, m, ptys)
+    }
+  })
+
+  it('an OpenCode whose version cannot be read is CONVERSATION_VERSION_UNKNOWN, after its second read, with nothing written', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], NONE)
+    const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false }))
+    expect(e.code).toBe('CONVERSATION_VERSION_UNKNOWN')
+    await noTrace(profileDir, m, ptys)
+  })
+
+  it("a store of the other agent is CONVERSATION_AGENT_MISMATCH, before anything is minted or written", async () => {
+    const { profileDir, cwd } = folders()
+    let minted = 0
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, mintGateway: () => (minted++, { ASTERA_GATEWAY_TOKEN: 't', ASTERA_GATEWAY_GRANT: '' }) })
+    for (const [agentId, store] of [[AGY.id, 'opencode-v2'], [AGY.id, 'opencode-v1'], [OPENCODE.id, 'agy']] as const) {
+      const e = await errorOf(m.create({ agentId, cwd, conversation: { id: store === 'agy' ? UUID : SES, store } }, { callerBoxed: false }))
+      expect(e.code).toBe('CONVERSATION_AGENT_MISMATCH')
+    }
+    expect(minted).toBe(0)
+    await noTrace(profileDir, m, ptys)
+  })
+
+  it('bypassPermissions beside a conversation behaves as on a plain start', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, bypass: async () => false })
+    const agy = await m.create({ agentId: AGY.id, cwd, bypassPermissions: true, conversation: { id: UUID, store: 'agy' } }, { callerBoxed: false })
+    await m.create({ agentId: OPENCODE.id, cwd, bypassPermissions: true, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(ptys.opened[0].args).toContain('--dangerously-skip-permissions')
+    expect(ptys.opened[0].args).toEqual(expect.arrayContaining(['--conversation', UUID]))
+    expect(ptys.opened[1].args).toEqual(['--standalone', '--session', SES, '--auto'])
+    expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === agy.id)).toMatchObject({ bypass: true, ask: false })
+  })
+
+  it('a pty that cannot open takes the early record back, for agy too', async () => {
+    const { profileDir, cwd } = folders()
+    const ptys = fakePtys()
+    ptys.open = () => {
+      throw new Error('pty spawn blew up')
+    }
+    const { m } = managerOf(profileDir, [AGY], { ptys })
+    expect((await errorOf(m.create({ agentId: AGY.id, cwd, conversation: { id: UUID, store: 'agy' } }, { callerBoxed: false }))).message).toBe('pty spawn blew up')
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([])
+    expect(m.list()).toEqual([])
+  })
+
+  it('a later resume of that session opens the same conversation', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY], {})
+    const row = await m.create({ agentId: AGY.id, cwd, conversation: { id: UUID, store: 'agy' } }, { callerBoxed: false })
+    ptys.exit(row.ptyId!)
+    await m.resume(row.id, { callerBoxed: false })
+    expect(ptys.opened[1].args).toEqual(expect.arrayContaining(['--conversation', UUID]))
+  })
+})
+
 /** `until` for a check that reads asynchronously. */
 async function untilAsync(check: () => Promise<boolean>, ms = 20_000): Promise<void> {
   const t0 = Date.now()

@@ -153,6 +153,7 @@ import { RepairNeeded } from '../settings/repairNeeded'
 import { EXTERNAL_AGENT_ID, type ExternalReviewer } from '../settings/externalReviewers'
 import { findProfile, liveAccounts } from '../agentProfiles/store'
 import type { AgentProfile, AgentProfileStore } from '../agentProfiles/types'
+import type { AgentHistoryStore } from '../agentHistory/types'
 import { archivedProfilesOfJob, profileIdsOfJob } from './archivedProfiles'
 import { parseRunGitHubPatch, type RunGitHubPatch } from '../github/runState'
 import { sanitize } from './checkpoint'
@@ -326,6 +327,9 @@ export interface AgentTerminalCreate {
   /** A Run's coordinator (release step 2): a hidden registration is refused, as a deleted one is. Any other start of a
    *  hidden one goes on, since hidden takes it out of the account list only. */
   coordinator?: true
+  /** A past conversation the terminal opens on instead of a new one (release step 6): its id and the history store it was
+   *  read from. The Host checks the store against the agent and its version. Never with `initialPrompt`. */
+  conversation?: { id: string; store: AgentHistoryStore }
 }
 
 /** The Host's agent terminal sessions (host/agentTerminals.ts, S5b) as a structural port, so nothing in core imports the
@@ -1666,12 +1670,36 @@ export function acpStartRefusal(e: unknown): Reply {
   return bad(`could not start the session: ${message}`)
 }
 
+const AGY_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// OpenCode 1.x and 2.x name a session alike: `ses_` and 26 base62 characters (a range, so a longer one is not turned away)
+const OPENCODE_CONVERSATION_ID = /^ses_[0-9A-Za-z]{20,40}$/
+const HISTORY_STORES: readonly AgentHistoryStore[] = ['agy', 'opencode-v1', 'opencode-v2']
+
+/** `sessions create --conversation <id> --conversation-store <store>` read: null when none is asked, else the conversation
+ *  with its id in its store's shape, or what is wrong with it. Both being given is checked by the caller. */
+function conversationOf(args: Record<string, unknown>): { id: string; store: AgentHistoryStore } | { error: string } | null {
+  if (args.conversation === undefined && args.conversationStore === undefined) return null
+  const store = HISTORY_STORES.find((x) => x === args.conversationStore)
+  if (store === undefined) return { error: `--conversation-store is one of ${HISTORY_STORES.join(', ')}` }
+  const id = str(args.conversation)
+  if (id === null || !(store === 'agy' ? AGY_CONVERSATION_ID : OPENCODE_CONVERSATION_ID).test(id)) return { error: `--conversation is not a conversation id of the ${store} store: ${store === 'agy' ? 'a UUID' : '`ses_` and its letters and digits'}` }
+  return { id, store }
+}
+
 /** What `sessions create --agent --kind terminal` answers when the Host's agent terminal manager refused or the agent did
  *  not start (S5b Task 7): an ACP start's answers (acpStartRefusal), and a registration whose preset opens no terminal is
  *  a 400 with its code, whose sentence names the presets that do. */
 function agentTerminalStartRefusal(e: unknown): Reply {
-  if ((e as { code?: unknown } | null)?.code === 'UNSUPPORTED_AGENT')
-    return { status: 400, body: { error: e instanceof Error ? e.message : String(e), code: 'UNSUPPORTED_AGENT' } }
+  const code = (e as { code?: unknown } | null)?.code
+  const message = e instanceof Error ? e.message : String(e)
+  // A conversation of another agent is a wrong request; one the agent's version cannot open (or whose version is unknown) is
+  // a state the person can change
+  if (code === 'UNSUPPORTED_AGENT' || code === 'CONVERSATION_AGENT_MISMATCH') return { status: 400, body: { error: message, code } }
+  if (code === 'CONVERSATION_VERSION_UNKNOWN') return coded(409, message, code)
+  if (code === 'CONVERSATION_STORE_MISMATCH') {
+    const details = (e as { details?: unknown }).details
+    return coded(409, message, code, details !== null && typeof details === 'object' ? (details as Record<string, unknown>) : undefined)
+  }
   return acpStartRefusal(e)
 }
 
@@ -6784,6 +6812,14 @@ export async function handleCommand(
           return bad('--unattended is for a chat session: a terminal agent session asks in its own screen, where a person answers it')
         // The S5 ruling: MCP reaches no ACP session, so it starts none either; held here, not only by the tool's schema
         if (caller.role === 'mcp') return denied('MCP clients do not start agent sessions (--agent): start one with the astera CLI or in Astera')
+        // A past conversation (release step 6, Task 3): both flags or neither, a terminal's only, in the shape of its store
+        if (args.conversation !== undefined || args.conversationStore !== undefined) {
+          if (args.conversation === undefined || args.conversationStore === undefined)
+            return bad('--conversation and --conversation-store go together: the conversation to open and the store it was read from')
+          if (!inTerminal) return bad('--conversation is for a terminal agent session: start it with --kind terminal')
+        }
+        const conversation = conversationOf(args)
+        if (conversation !== null && 'error' in conversation) return bad(conversation.error)
         const terminals = inTerminal ? deps.agentTerminals : undefined
         if (inTerminal ? !terminals : !deps.acpSessions) return conflict('agent sessions are started by the Astera Host, and this caller is not one')
         if (args.cwd === undefined) return bad('--cwd is required: the folder the session starts in')
@@ -6812,7 +6848,8 @@ export async function handleCommand(
           ...(typeof args.bypassPermissions === 'boolean' ? { bypassPermissions: args.bypassPermissions } : {}),
           ...(args.title !== undefined ? { title: str(args.title)! } : {}),
           ...(creator !== undefined ? { createdBy: creator } : {}),
-          ...(fromAgent ? { startedBy: 'agent' as const } : {})
+          ...(fromAgent ? { startedBy: 'agent' as const } : {}),
+          ...(conversation !== null ? { conversation } : {})
         }
         if (terminals) {
           try {

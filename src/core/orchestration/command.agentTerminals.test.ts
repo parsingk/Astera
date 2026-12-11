@@ -203,6 +203,76 @@ describe('sessions create --agent --kind terminal', () => {
     expect(error(unread)).toContain('could not start the session')
   })
 
+  describe('a new terminal on a past conversation (release step 6, Task 3)', () => {
+    const UUID = '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10'
+    const SES = 'ses_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3'
+    const start = (args: Record<string, unknown>, terminals = stubTerminals(), who: typeof shell = shell) => {
+      const deps = makeDeps(terminals)
+      return handleCommand(deps, who, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', ...args }).then((r) => ({ r, terminals, deps }))
+    }
+
+    it('passes the conversation and its store to the manager, from a person and from an agent alike', async () => {
+      for (const [id, store] of [[UUID, 'agy'], [UUID.toUpperCase(), 'agy'], [SES, 'opencode-v1'], [SES, 'opencode-v2']] as const) {
+        const { r, terminals } = await start({ conversation: id, conversationStore: store })
+        expect(r.status).toBe(200)
+        expect(terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', conversation: { id, store } }, { callerBoxed: false })
+      }
+      const { terminals } = await start({ conversation: UUID, conversationStore: 'agy' }, stubTerminals(), agent)
+      expect(terminals.create).toHaveBeenCalledWith(expect.objectContaining({ conversation: { id: UUID, store: 'agy' }, startedBy: 'agent' }), { callerBoxed: false })
+    })
+
+    it('takes both flags or neither, and only for a terminal', async () => {
+      for (const only of [{ conversation: UUID }, { conversationStore: 'agy' }]) {
+        const { r, terminals } = await start(only)
+        expect(r.status).toBe(400)
+        expect(error(r)).toContain('--conversation')
+        expect(terminals.create).not.toHaveBeenCalled()
+      }
+      for (const kind of ['chat', undefined]) {
+        const deps = makeDeps(stubTerminals())
+        const r = await handleCommand(deps, shell, 'sessions-create', { agent: AGY, ...(kind ? { kind } : {}), cwd: 'D:/p', conversation: UUID, conversationStore: 'agy' })
+        expect(r.status).toBe(400)
+        expect(error(r)).toContain('--kind terminal')
+        expect(deps.acp.create).not.toHaveBeenCalled()
+      }
+    })
+
+    it('refuses a store it does not know and an id that does not fit its store', async () => {
+      const bad: Array<Record<string, unknown>> = [
+        { conversation: UUID, conversationStore: 'claude' },
+        { conversation: UUID, conversationStore: 7 },
+        { conversation: SES, conversationStore: 'agy' },
+        { conversation: UUID, conversationStore: 'opencode-v2' },
+        { conversation: UUID.slice(1), conversationStore: 'agy' },
+        { conversation: UUID + '0', conversationStore: 'agy' },
+        { conversation: 'ses_short', conversationStore: 'opencode-v1' },
+        { conversation: 'ses_' + 'a'.repeat(41), conversationStore: 'opencode-v2' },
+        { conversation: 'ses_' + 'a'.repeat(19) + '-', conversationStore: 'opencode-v2' },
+        { conversation: '', conversationStore: 'agy' }
+      ]
+      for (const a of bad) {
+        const { r, terminals } = await start(a)
+        expect(r.status, JSON.stringify(a)).toBe(400)
+        expect(terminals.create).not.toHaveBeenCalled()
+      }
+    })
+
+    it('a prompt beside a conversation is refused as it is beside any terminal start', async () => {
+      const { r, terminals } = await start({ conversation: UUID, conversationStore: 'agy', prompt: 'go' })
+      expect(r.status).toBe(400)
+      expect(error(r)).toContain('--prompt')
+      expect(terminals.create).not.toHaveBeenCalled()
+    })
+
+    it("the manager's conversation refusals: a store of the other agent is 400, a version mismatch or unknown is 409 with its details", async () => {
+      const refused = async (e: Error) => (await start({ conversation: UUID, conversationStore: 'agy' }, stubTerminals({ create: async () => Promise.reject(e) }))).r
+      expect(await refused(coded('x', 'CONVERSATION_AGENT_MISMATCH'))).toEqual({ status: 400, body: { error: 'x', code: 'CONVERSATION_AGENT_MISMATCH' } })
+      expect(await refused(coded('y', 'CONVERSATION_VERSION_UNKNOWN'))).toEqual({ status: 409, body: { error: 'y', code: 'CONVERSATION_VERSION_UNKNOWN' } })
+      const mismatch = Object.assign(coded('z', 'CONVERSATION_STORE_MISMATCH'), { details: { store: 'opencode-v1', agentMajor: 2 } })
+      expect(await refused(mismatch)).toEqual({ status: 409, body: { error: 'z', code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v1', agentMajor: 2 } } })
+    })
+  })
+
   it('MCP create stays refused', async () => {
     const terminals = stubTerminals()
     // In a registered project, so the folder rule lets it by and the S5 ruling is what refuses it

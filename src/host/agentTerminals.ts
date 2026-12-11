@@ -41,6 +41,7 @@ import path from 'node:path'
 import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion, findOnPosixPath, isExecutableFile, type VersionCheck } from '../core/acp/version'
 import { catalogIdOf } from '../core/agents/catalog'
+import type { AgentHistoryStore } from '../core/agentHistory/types'
 import { agentErrorOf } from '../core/agents/errors'
 import { isAgentTerminalId, newAgentTerminalId, newOpencodeSessionId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
 import { GUIDE_STUB_FILE, guidePathsOf } from '../core/agentTerminals/guide'
@@ -145,10 +146,10 @@ const TERMINAL_NAMES = REVIEWER_PRESETS.filter((p) => TERMINAL_PRESETS.has(p.key
   .map((p) => p.name)
   .join(' and ')
 
-type CodedError = Error & { code: string; agent?: string }
+type CodedError = Error & { code: string; agent?: string; details?: Record<string, unknown> }
 
-function coded(message: string, code: string, agent?: string): CodedError {
-  return Object.assign(new Error(message), { code, ...(agent !== undefined ? { agent } : {}) })
+function coded(message: string, code: string, agent?: string, details?: Record<string, unknown>): CodedError {
+  return Object.assign(new Error(message), { code, ...(agent !== undefined ? { agent } : {}), ...(details !== undefined ? { details } : {}) })
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -532,17 +533,32 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     guide?: string
   }
 
+  /** A past conversation's store against the agent and its version (release step 6): Antigravity opens only 'agy', and
+   *  OpenCode 1.x only 'opencode-v1' and 2.x only 'opencode-v2', since each keeps its sessions where its own version
+   *  reads them. An unreadable OpenCode version cannot say which, so nothing is guessed. */
+  function checkConversationStore(reg: ExternalReviewer, store: AgentHistoryStore, version: string | null, isOpencode: boolean): void {
+    if (isOpencode ? store === 'agy' : store !== 'agy')
+      throw coded(`${reg.name} cannot open a conversation from the ${store} store: it belongs to another agent`, 'CONVERSATION_AGENT_MISMATCH', reg.name)
+    if (!isOpencode) return
+    const major = opencodeMajor(version)
+    if (major === null)
+      throw coded(`${reg.name}'s version could not be read, so it cannot be told whether it opens a conversation from the ${store} store`, 'CONVERSATION_VERSION_UNKNOWN', reg.name)
+    if ((store === 'opencode-v2') !== (major >= 2))
+      throw coded(`${reg.name} ${version ?? ''} cannot open a conversation from the ${store} store`, 'CONVERSATION_STORE_MISMATCH', reg.name, { store, agentMajor: major })
+  }
+
   /** The rest of what can refuse a start, a create's and a resume's alike, before anything is written: the folder, the
    *  permission setting, the version gate, the launch and its command. Then the environment. `resume` is the
    *  conversation the agent is started on. `initialPrompt` is a create's first prompt (release step 2: an agent
    *  coordinator's launch prompt); a resume never passes one. `coordinator`: a Run's coordinator, refused where it could
    *  not coordinate. `bypass`: the session's own choice (release step 5, Task 7a), which needs no settings file; absent,
-   *  Astera's permission mode is read. */
+   *  Astera's permission mode is read. `conversationStore`: the store a new start's `resume` was read from (release step 6),
+   *  checked against the agent and its settled version before anything is read, written or minted. */
   async function prepare(
     reg: ExternalReviewer,
     id: string,
     cwd: string,
-    o: { resume?: string; initialPrompt?: string; coordinator?: true; bypass?: boolean } = {}
+    o: { resume?: string; conversationStore?: AgentHistoryStore; initialPrompt?: string; coordinator?: true; bypass?: boolean } = {}
   ): Promise<Prepared> {
     const { resume, initialPrompt } = o
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
@@ -567,6 +583,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     // A coordinator with no way to run `astera` would hold its Run's slot and coordinate nothing (release step 2)
     if (unreadable && o.coordinator === true)
       throw coded(`${reg.name}'s version could not be read, so it cannot coordinate a Run: it would start without Astera's commands`, 'UNSUPPORTED_VERSION', reg.name)
+    if (o.conversationStore !== undefined) checkConversationStore(reg, o.conversationStore, version?.version ?? null, isOpencode)
     // An unreadable OpenCode is never forced into a flag it may not have: a ticked box gives it no --auto there
     const skip = ticked && !unreadable
     if (isOpencode) {
@@ -628,11 +645,15 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
     let id = newAgentTerminalId()
     while (sessions.has(id)) id = newAgentTerminalId()
     const p = await prepare(reg, id, o.cwd, {
+      // A past conversation is the agent's resume input, on a new session
+      ...(o.conversation !== undefined ? { resume: o.conversation.id, conversationStore: o.conversation.store } : {}),
       ...(o.initialPrompt !== undefined ? { initialPrompt: o.initialPrompt } : {}),
       ...(o.coordinator === true ? { coordinator: true as const } : {}),
       ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {})
     })
 
+    // A start's own minted id (OpenCode 2.x), or the past conversation it is opened on (agy's own id arrives later)
+    const conversationId = o.conversation?.id ?? p.launch.conversationId
     const rec: AgentTerminalRecord = {
       id,
       agentId: reg.id,
@@ -649,19 +670,19 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalsPort {
       ask: p.ask,
       status: p.launch.status,
       ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {}),
-      ...(p.launch.conversationId !== undefined ? { conversationId: p.launch.conversationId } : {})
+      ...(conversationId !== undefined ? { conversationId } : {})
     }
     const record = async (): Promise<void> => {
       await updateAgentTerminalRegistry(d.profileDir, (records) => [...records.filter((r) => r.id !== id), rec])
     }
     // A conversation the launch names is in the registry before its pty opens: a Host that ends meanwhile still finds the
     // session it can resume. Its record is written first, and taken back if the pty cannot be opened
-    const early = p.launch.conversationId !== undefined
+    const early = conversationId !== undefined
     let ptyId: string
     try {
       await writeFiles(preset, p)
       if (early) await record()
-      ptyId = openPty(reg, id, o.cwd, p, { agentId: reg.id, cwd: o.cwd, title: o.title ?? null, ...(p.launch.conversationId !== undefined ? { conversationId: p.launch.conversationId } : {}) })
+      ptyId = openPty(reg, id, o.cwd, p, { agentId: reg.id, cwd: o.cwd, title: o.title ?? null, ...(conversationId !== undefined ? { conversationId } : {}) })
     } catch (e) {
       await discard(p.sessionDir)
       // The take-back may fail too (the registry that refused the write); that is told, and the first error is the one thrown
