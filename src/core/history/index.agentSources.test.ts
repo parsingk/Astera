@@ -217,6 +217,68 @@ describe('HistoryIndex with agent sources', () => {
       expect(src.listCalls).toBe(2)
     })
 
+    // After an update the renderer asks for the project list and every expanded project's sessions at once: one copy
+    // of the store serves them all.
+    it('one watch event, then concurrent projectsPage, knownProjectPaths and page calls read the source once', async () => {
+      let list = [conv('c1', '/w/a', '2099-01-01T00:00:00Z')]
+      const src = fakeSource(
+        async () => {
+          await new Promise((r) => setTimeout(r, 10))
+          return list
+        },
+        { watch: () => [{ dir: path.join(tmp, 'oc'), names: /./ }] }
+      )
+      const { made, watch } = fakeWatch()
+      index = new HistoryIndex(() => [], undefined, undefined, { watch }, [src])
+      await index.startBackground()
+      expect((await index.projectsPage()).total).toBe(1)
+      list = [conv('c1', '/w/a', '2099-01-01T00:00:00Z'), conv('c2', '/w/b', '2098-01-01T00:00:00Z')]
+      made[0].fire('opencode.db-wal')
+      const [projects, known, a, b, again] = await Promise.all([
+        index.projectsPage(),
+        index.knownProjectPaths(),
+        index.page({ projectPath: '/w/a' }),
+        index.page({ projectPath: '/w/b' }),
+        index.projectsPage()
+      ])
+      expect(src.listCalls).toBe(2) // the first list, then one read after the change
+      expect(projects.total).toBe(2)
+      expect(again.total).toBe(2)
+      expect(known).toEqual(expect.arrayContaining(['/w/a', '/w/b']))
+      expect([a.total, b.total]).toEqual([1, 1])
+    })
+
+    // A running agent writes its store about once a second; each write must not mean another copy of the whole store.
+    it('a 3 s burst of watch events reads the source at most twice, and the last state lands after the trailing re-read', async () => {
+      vi.useFakeTimers()
+      try {
+        let n = 0
+        const src = fakeSource(async () => [conv(`c${n}`, `/w/${n}`, '2099-01-01T00:00:00Z')], {
+          watch: () => [{ dir: path.join(tmp, 'oc'), names: /^opencode\.db(-wal)?$/ }]
+        })
+        const { made, watch } = fakeWatch()
+        index = new HistoryIndex(() => [], undefined, undefined, { watch }, [src])
+        let updates = 0
+        index.onUpdated = () => void updates++
+        await index.startBackground()
+        await index.projectsPage()
+        const before = src.listCalls
+        for (let t = 0; t < 3000; t += 100) {
+          n++
+          made[0].fire('opencode.db-wal')
+          await vi.advanceTimersByTimeAsync(100)
+          await index.projectsPage() // the renderer re-queries meanwhile
+        }
+        expect(src.listCalls - before).toBe(1) // the first event's re-read; the rest of the burst is served from it
+        await vi.advanceTimersByTimeAsync(5000)
+        expect((await index.projectsPage()).projects.map((p) => p.projectPath)).toEqual([`/w/${n}`])
+        expect(src.listCalls - before).toBe(2)
+        expect(updates).toBe(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('re-lists and notifies on a watched name only, skips a missing folder, and closes with the others', async () => {
       vi.useFakeTimers()
       try {

@@ -34,6 +34,10 @@ const UPDATE_DEBOUNCE_MS = 150
  *  chokidar's awaitWriteFinish used to hide that by staying silent mid-write; a native watcher emits
  *  per append, so the ceiling has to be stated. */
 const UPDATE_MAX_WAIT_MS = 1000
+/** A running agent writes its store about once a second, and every re-read is a copy of the whole store, so a source's
+ *  watch drops its list at most once per this long. The last change of a burst is dropped at the end of the span, so
+ *  the final state still lands; until then the list read last keeps being served. */
+const AGENT_SOURCE_REREAD_MS = 5000
 
 /** Either watcher kind behind the one thing this file does with them. */
 interface WatchHandle {
@@ -125,6 +129,12 @@ export class HistoryIndex {
   // Bumped by a source's watch, so a read that started before the change does not cache its pre-change list.
   // Per source, so a busy agent store leaves a Claude/Codex build alone.
   private agentVersions = new Map<string, number>()
+  // The read of each source in progress, shared by every caller that asks meanwhile: after an update the project list
+  // and each expanded project's sessions are asked for at once. Dropped with the list, so a caller after a change
+  // never waits on a read that began before it.
+  private agentReads = new Map<string, Promise<AgentConversation[]>>()
+  // Per source: when its watch last dropped the list, and the trailing drop a burst of changes is waiting on.
+  private agentThrottles = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> | null }>()
   private agentStamp(): number {
     let n = 0
     for (const v of this.agentVersions.values()) n += v
@@ -183,6 +193,10 @@ export class HistoryIndex {
     await this.closeWatchers()
     if (this.updateTimer) clearTimeout(this.updateTimer)
     this.updateTimer = null
+    for (const t of this.agentThrottles.values()) {
+      if (t.timer) clearTimeout(t.timer)
+      t.timer = null
+    }
   }
 
   /** On adding/removing an account — clears the caches and rebuilds the watcher. Serialized even
@@ -215,6 +229,7 @@ export class HistoryIndex {
     this.entryById.clear()
     this.projectsByAccount.clear()
     this.agentLists.clear()
+    this.agentReads.clear()
     this.pendingDirs.clear() // the whole list is being reread, so a per-directory patch is moot
     this.projectsCache = null
   }
@@ -285,10 +300,23 @@ export class HistoryIndex {
     return projects
   }
 
-  /** A source's conversations. One that cannot be read has none, so it never stops the others. */
-  private async agentListOf(source: AgentHistorySource): Promise<AgentConversation[]> {
+  /** A source's conversations. One that cannot be read has none, so it never stops the others. Callers that ask while
+   *  a read is in progress share it. */
+  private agentListOf(source: AgentHistorySource): Promise<AgentConversation[]> {
     const cached = this.agentLists.get(source.id)
-    if (cached) return cached
+    if (cached) return Promise.resolve(cached)
+    const reading = this.agentReads.get(source.id)
+    if (reading) return reading
+    const read = this.readAgentList(source)
+    this.agentReads.set(source.id, read)
+    const done = (): void => {
+      if (this.agentReads.get(source.id) === read) this.agentReads.delete(source.id)
+    }
+    read.then(done, done)
+    return read
+  }
+
+  private async readAgentList(source: AgentHistorySource): Promise<AgentConversation[]> {
     const gen = this.generation
     const version = this.agentVersions.get(source.id) ?? 0
     let list: AgentConversation[] = []
@@ -571,10 +599,7 @@ export class HistoryIndex {
         const w = watch(dir, {}, (_type, filename) => {
           // A platform that cannot name the file might have changed any of them
           if (filename !== null && !names.test(String(filename))) return
-          this.agentVersions.set(source.id, (this.agentVersions.get(source.id) ?? 0) + 1)
-          this.agentLists.delete(source.id)
-          this.projectsCache = null
-          this.emitUpdated()
+          this.agentStoreChanged(source)
         })
         w.on('error', () => {
           /* the manual refresh is the fallback */
@@ -584,6 +609,37 @@ export class HistoryIndex {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log(`history: could not watch ${dir}: ${(err as Error).message}`)
       }
     }
+  }
+
+  /** A source's store changed: its list is dropped now when the last drop is AGENT_SOURCE_REREAD_MS old, else once at
+   *  the end of that span, however many changes come meanwhile. */
+  private agentStoreChanged(source: AgentHistorySource): void {
+    let t = this.agentThrottles.get(source.id)
+    if (!t) {
+      t = { at: Number.NEGATIVE_INFINITY, timer: null }
+      this.agentThrottles.set(source.id, t)
+    }
+    if (t.timer) return // the drop at the end of this span is already due
+    const throttle = t
+    const wait = throttle.at + AGENT_SOURCE_REREAD_MS - Date.now()
+    if (wait <= 0) {
+      this.dropAgentList(source, throttle)
+      return
+    }
+    throttle.timer = setTimeout(() => {
+      throttle.timer = null
+      this.dropAgentList(source, throttle)
+    }, wait)
+  }
+
+  /** The version bump keeps a read that began before the change out of the cache; the next caller reads afresh. */
+  private dropAgentList(source: AgentHistorySource, throttle: { at: number }): void {
+    throttle.at = Date.now()
+    this.agentVersions.set(source.id, (this.agentVersions.get(source.id) ?? 0) + 1)
+    this.agentLists.delete(source.id)
+    this.agentReads.delete(source.id)
+    this.projectsCache = null
+    this.emitUpdated()
   }
 
   /** The fallback path. Resolves once registration is done (chokidar `ready`); a failure before ready
