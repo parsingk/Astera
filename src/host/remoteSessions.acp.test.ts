@@ -181,6 +181,18 @@ describe('ACP sessions through remoteSessions (S5 Task 9)', () => {
     expect((facts?.body as { model: unknown }).model).toBe('OPENAI_API_KEY: [redacted]')
   })
 
+  it('sessions-facts serves the options with the agent\'s text redacted', async () => {
+    const h = rig()
+    h.acp.record = (id: string) => (id === ACP ? { createdBy: 'controller:c1', configOptions: [] } : undefined)
+    const secret = [{ id: 'model', name: 'Model OPENAI_API_KEY: sk-abc123', category: 'model', type: 'select' as const, currentValue: 'OPENAI_API_KEY: sk-abc123', options: [{ value: 'OPENAI_API_KEY: sk-abc123', name: 'OPENAI_API_KEY: sk-abc123' }] }]
+    h.acp.facts = (id: string) => (id === ACP ? { ...(stubManager().facts(id) as object), configOptions: secret } : undefined) as never
+    const body = (await h.remote.read('sessions-facts', { id: ACP }))?.body as { acp: { configOptions: AcpConfigOption[] } }
+    const o = body.acp.configOptions[0]
+    expect(o).toMatchObject({ id: 'model', category: 'model', type: 'select' })
+    expect(JSON.stringify(body.acp.configOptions)).not.toContain('sk-abc123')
+    expect(o.options).toHaveLength(1)
+  })
+
   it('sessions-commands answers the session\'s redacted list', async () => {
     const h = rig()
     const r = await h.remote.read('sessions-commands', { id: ACP })

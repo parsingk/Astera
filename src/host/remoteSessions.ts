@@ -42,7 +42,7 @@ import {
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import type { AcpSessionManager } from './acpSessions'
 import type { AcpPermissionGate } from './acpPermissions'
-import type { AcpConfigOption } from '../core/acp/connection'
+import { ACP_COMMAND_DESCRIPTION_MAX, ACP_COMMAND_HINT_MAX, ACP_COMMAND_NAME_MAX, type AcpConfigOption } from '../core/acp/connection'
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import type { ChatAnswer } from '../core/chat/types'
 import { HOST_ACT_SLACK_ANSWER } from '../core/host/protocol'
@@ -194,11 +194,29 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
   /** An ACP session's facts and conversation (S5 Task 9), from its manager: the facts a chat's are, with `acp` beside
    *  them (lifecycle, uncertainty, what the agent offers, what the journal knows), and the conversation page as its
    *  journal holds it. */
-  const acpFactsOf = (acp: RemoteAcpSessions, id: string): Omit<NonNullable<ReturnType<RemoteAcpSessions['facts']>>, 'configOptions'> | undefined => {
+  /** The agent's own text in an option (names, descriptions, values, the current value) redacted and capped; `id`,
+   *  `category` and `type` are left as they are. */
+  const ACP_OPTION_TEXT_MAX = 200
+  const redactedOptions = (options: AcpConfigOption[]): AcpConfigOption[] =>
+    options.map((o) => ({
+      ...o,
+      name: redactAgentText(o.name, ACP_OPTION_TEXT_MAX),
+      ...(o.description !== undefined ? { description: redactAgentText(o.description, ACP_OPTION_TEXT_MAX) } : {}),
+      ...(typeof o.currentValue === 'string' ? { currentValue: redactAgentText(o.currentValue, ACP_OPTION_TEXT_MAX) } : {}),
+      ...(o.options !== undefined
+        ? {
+            options: o.options.map((v) => ({
+              ...v,
+              value: redactAgentText(v.value, ACP_OPTION_TEXT_MAX),
+              name: redactAgentText(v.name, ACP_OPTION_TEXT_MAX),
+              ...(v.description !== undefined ? { description: redactAgentText(v.description, ACP_OPTION_TEXT_MAX) } : {})
+            }))
+          }
+        : {})
+    }))
+  const acpFactsOf = (acp: RemoteAcpSessions, id: string): ReturnType<RemoteAcpSessions['facts']> => {
     const f = acp.facts(id)
-    if (f === undefined) return undefined
-    const { configOptions: _held, ...rest } = f
-    return rest
+    return f === undefined ? undefined : { ...f, configOptions: redactedOptions(f.configOptions) }
   }
 
   const acpReads = async (acp: RemoteAcpSessions, cmd: string, id: string, args: Record<string, unknown>): Promise<Reply> => {
@@ -219,7 +237,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
           model: typeof model === 'string' ? redactAgentText(model, ACP_MODEL_MAX) : null,
           sources: row?.sources ?? { ...ACP_SOURCES },
           requests,
-          // The options are the agent's text and are served by their own read, redacted; the facts leave them out
+          // The agent's own text, redacted as every agent text shown is
           acp: acpFactsOf(acp, id)
         }
       }
@@ -232,9 +250,9 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
         status: 200,
         body: {
           commands: list.map((c) => ({
-            name: redactAgentText(c.name, 100),
-            description: redactAgentText(c.description, 200),
-            ...(c.hint !== undefined ? { hint: redactAgentText(c.hint, 100) } : {})
+            name: redactAgentText(c.name, ACP_COMMAND_NAME_MAX),
+            description: redactAgentText(c.description, ACP_COMMAND_DESCRIPTION_MAX),
+            ...(c.hint !== undefined ? { hint: redactAgentText(c.hint, ACP_COMMAND_HINT_MAX) } : {})
           }))
         }
       }

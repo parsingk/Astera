@@ -114,7 +114,7 @@ export interface AcpFacts {
   prompt: { image: boolean; embeddedContext: boolean } | null
   /** The options the record holds, a copy. */
   configOptions: AcpConfigOption[]
-  /** How many command lists the live connection has taken; the `/` list is read again when it moves. */
+  /** How many command lists the session has taken on any connection, never back down; the `/` list is read again when it moves. */
   commandsRev: number
 }
 
@@ -260,6 +260,8 @@ interface Live {
   /** The updates a session/load replayed in this generation: counted on the reconnect line, journaled nowhere, except while
    *  `keepsReplay`. */
   replayed: number
+  /** How many command lists this session has taken, on any of its connections: never goes back while the Host runs. */
+  commandsRev: number
   /** A start on a past conversation is opening it (round 3, R10): what the agent replays is that conversation, journaled
    *  as it comes, since no journal holds it yet. */
   keepsReplay: boolean
@@ -386,6 +388,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       restarting: false,
       restartStopped: false,
       replayed: 0,
+      commandsRev: 0,
       keepsReplay: false,
       forgotten: false,
       stopAsked: false,
@@ -700,6 +703,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     // A start on a past conversation is the exception (round 3, R10): no journal holds it yet, so its replay is journaled
     // as the conversation itself, once
     if (upd.replaying) s.replayed += 1
+    if (upd.update.sessionUpdate === 'available_commands_update') s.commandsRev += 1
     if (upd.replaying && !s.keepsReplay) return
     const u = upd.replaying ? { ...upd, replaying: false } : upd
     const turnId = s.turn?.id
@@ -1528,7 +1532,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         ...(r.exitObserved !== undefined ? { exitObserved: r.exitObserved } : {}),
         prompt: r.capabilities === null ? null : { image: r.capabilities.prompt.image, embeddedContext: r.capabilities.prompt.embeddedContext },
         configOptions: structuredClone(r.configOptions),
-        commandsRev: s.conn?.commandsRev() ?? 0
+        commandsRev: s.commandsRev
       }
     },
 

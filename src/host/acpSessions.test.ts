@@ -1390,6 +1390,21 @@ describe('resume and checkpoint restart', () => {
   const MISMATCH = (field: string): string =>
     `the session was started with another ${field}; native resume is refused. Use sessions resume --checkpoint for a new session from this one's record`
 
+  it('commandsRev never goes back across a resume onto a new connection', async () => {
+    const list = { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'init', description: 'd' }] }
+    const { reg } = registered({ ...RESUMING, turns: [[{ update: list }, { stop: 'end_turn' }]] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'first')
+    await until(() => m.facts(id)!.commandsRev === 1 && m.record(id)!.lifecycle === 'ready')
+    await lose(m, spawns, id)
+    expect(m.facts(id)!.commandsRev).toBe(1)
+    await m.resume(id, { checkpoint: false }, { callerBoxed: false })
+    expect(m.facts(id)!.commandsRev).toBe(1)
+    await m.send(id, 'second')
+    await until(() => m.facts(id)!.commandsRev === 2)
+  })
+
   it('resume uses session/resume when offered and comes back ready at generation 2', async () => {
     // UA-21
     const { reg, rec } = registered({ ...RESUMING, loadSession: true, turns: [[{ update: text('reply') }, { stop: 'end_turn' }]] })

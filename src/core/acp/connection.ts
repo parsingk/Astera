@@ -27,9 +27,9 @@ export interface AcpCommand {
   hint?: string
 }
 export const ACP_COMMANDS_MAX = 300
-const ACP_COMMAND_NAME_MAX = 100
-const ACP_COMMAND_DESCRIPTION_MAX = 200
-const ACP_COMMAND_HINT_MAX = 100
+export const ACP_COMMAND_NAME_MAX = 100
+export const ACP_COMMAND_DESCRIPTION_MAX = 200
+export const ACP_COMMAND_HINT_MAX = 100
 
 /** The commands an `available_commands_update` carries: at most ACP_COMMANDS_MAX, a name without its leading `/`, a
  *  description cut to its first line, a row without a name left out. */
