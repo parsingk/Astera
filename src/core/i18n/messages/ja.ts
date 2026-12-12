@@ -1274,6 +1274,7 @@ export const ja: Catalog = {
   'status.hostOutdated': 'Host の更新',
   'status.hostOutdatedTitle': 'Host {host} · アプリ {app}。押すと今すぐ再起動します。それまでチャットセッションは開始できません。',
   'session.statusbar.count': 'セッション {count}',
+  'session.statusbar.countWithAgents': 'セッション {count} (エージェント {agents})',
   'session.statusbar.none': 'セッションなし',
   'session.statusbar.accountCount': 'アカウント {count}',
   // App.tsx — file editor buffer state, save, conflict, close confirmation

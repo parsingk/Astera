@@ -1282,6 +1282,7 @@ export const es: Catalog = {
   'status.hostOutdated': 'Actualización del Host',
   'status.hostOutdatedTitle': 'Host {host} · app {app}: pulsa para reiniciarlo ahora. Hasta entonces no se puede iniciar una sesión de chat.',
   'session.statusbar.count': '{count} sesión(es)',
+  'session.statusbar.countWithAgents': '{count} sesión(es) ({agents} de agente)',
   'session.statusbar.none': 'Sin sesiones',
   'session.statusbar.accountCount': '{count} cuenta(s)',
   // App.tsx — file editor buffer state, save, conflict, close confirmation

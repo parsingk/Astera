@@ -1374,6 +1374,7 @@ export const ko = {
   'status.hostOutdated': '호스트 업데이트',
   'status.hostOutdatedTitle': 'Host {host} · 앱 {app}. 눌러서 지금 재시작합니다. 그 전까지 대화 세션을 시작할 수 없습니다.',
   'session.statusbar.count': '세션 {count}',
+  'session.statusbar.countWithAgents': '세션 {count} (에이전트 {agents})',
   'session.statusbar.none': '세션 없음',
   'session.statusbar.accountCount': '계정 {count}',
   // App.tsx — file editor buffer state, save, conflict, close confirmation

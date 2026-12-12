@@ -1344,6 +1344,7 @@ export const en: Record<keyof typeof ko, string> = {
   'status.hostOutdated': 'Host update',
   'status.hostOutdatedTitle': 'Host {host} · app {app}. Press to restart it now. Until then a chat session cannot be started.',
   'session.statusbar.count': '{count} session(s)',
+  'session.statusbar.countWithAgents': '{count} session(s) ({agents} agent(s))',
   'session.statusbar.none': 'No sessions',
   'session.statusbar.accountCount': '{count} account(s)',
   'files.editor.binaryUnsupported': 'Binary files cannot be displayed.',

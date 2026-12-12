@@ -221,6 +221,8 @@ import {
   type AgentTerminalRow,
   type AgentTerminalTab
 } from './lib/agentTerminals'
+import { agentBarOf, agentChipsShown, sessionCountText, sessionFactsOf, type SessionFacts } from './lib/agentStatusBar'
+import { AgentBadge } from './components/ProviderBadge'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
 import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
 import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '../../core/panes/savedLayout'
@@ -1104,6 +1106,9 @@ export default function App(): React.JSX.Element {
   const [openTasks, setOpenTasks] = useState<{ root: string; data: OpenSessionTask[] } | null>(null)
   const [isMax, setIsMax] = useState(false)
   const [usage, setUsage] = useState<SessionUsage | null>(null)
+  // What the Host says of the Antigravity or OpenCode tab on screen (release step 7): the status bar's chips where agy's
+  // statusLine fills them
+  const [agentFacts, setAgentFacts] = useState<SessionFacts | null>(null)
   const [rollStates, setRollStates] = useState<Record<string, RollStateEvent>>({})
   const [schedStates, setSchedStates] = useState<Record<string, SchedStateEvent>>({}) // the schedule banner
   const [busy, setBusy] = useState<Record<string, boolean>>({}) // whether each session is working — the tab spinner
@@ -6248,6 +6253,40 @@ export default function App(): React.JSX.Element {
     }
   }, [usageSessionId])
 
+  // An Antigravity or OpenCode tab on screen, terminal or chat (release step 7): the status bar shows it as it shows a
+  // Claude tab
+  const agentBar = agentBarOf({ terminal: activeAgentId ? agentTabs.find((a) => a.sessionId === activeAgentId) : null, chat: activeAcpId ? acpTabs.find((a) => a.id === activeAcpId) : null }, t)
+  const agentBarId = agentBar?.id ?? null
+  const agentBarRoute = agentBar?.route ?? null
+  // Facts read for another tab are not this one's: the frame drawn before the poll below starts again for this tab
+  const agentBarFacts = agentFacts?.id === agentBarId ? agentFacts : null
+  // The facts of the Antigravity or OpenCode tab on screen, for its chips: asked as the Claude usage above is, every 3 s
+  // while the window shows and again as it takes focus, through the folder the tab's calls go through, and only while
+  // that tab is the one shown
+  useEffect(() => {
+    if (agentBarId === null || agentBarRoute === null) {
+      setAgentFacts(null)
+      return
+    }
+    let cancelled = false
+    const call = localAcpCall(agentBarRoute)
+    const load = (): void => {
+      void call('sessions-facts', { id: agentBarId })
+        .then((r) => {
+          if (!cancelled) setAgentFacts((held) => sameOrNext(held, sessionFactsOf(r)))
+        })
+        .catch(() => {})
+    }
+    const stop = pollWhileVisible(load, 3_000)
+    const onFocus = (): void => load()
+    window.addEventListener('focus', onFocus)
+    return () => {
+      cancelled = true
+      stop()
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [agentBarId, agentBarRoute])
+
   // Main needs the session on screen to suppress a notification for it, and the renderer is the only
   // place that can answer — panes and tabs are its structure (design doc §7). null covers a file tab
   // being focused, no pane having a session, and the panes being empty.
@@ -7239,7 +7278,42 @@ export default function App(): React.JSX.Element {
                 title={t('session.usage.weekly')}
               />
             </span>
-            <span className="sp">{t('session.statusbar.count', { count: sessions.length })}</span>
+            <span className="sp">{sessionCountText(t, sessions.length, agentTabs.length + acpTabs.length)}</span>
+          </>
+        ) : agentBar ? (
+          <>
+            <span className="status-account">
+              {agentBar.badge && <AgentBadge kind={agentBar.badge} />}
+              {agentBar.account}
+            </span>
+            <span className="status-item">{agentBar.title}</span>
+            <span className="status-item status-path">{agentBar.cwd}</span>
+            {/* Only the chips the agent fills (Antigravity: no 5-hour bucket); none for OpenCode or a chat */}
+            {agentChipsShown(agentBarFacts) && (
+              <span className="status-metrics">
+                <UsageChip
+                  label="Context"
+                  percent={agentBarFacts?.usage?.context?.usedPercent}
+                  title={
+                    agentBarFacts?.usage?.context
+                      ? agentBarFacts.usage.context.usedTokens != null && agentBarFacts.usage.context.windowSize != null
+                        ? t('session.usage.contextTitleWithTokens', {
+                            used: agentBarFacts.usage.context.usedTokens.toLocaleString(),
+                            window: agentBarFacts.usage.context.windowSize.toLocaleString()
+                          })
+                        : t('session.usage.contextTitle')
+                      : t('session.usage.contextEmpty')
+                  }
+                />
+                <UsageChip
+                  label={t('session.usage.weekly')}
+                  percent={agentBarFacts?.usage?.weekly?.usedPercent}
+                  resetsAt={agentBarFacts?.usage?.weekly?.resetsAt}
+                  title={t('session.usage.weekly')}
+                />
+              </span>
+            )}
+            <span className="sp">{sessionCountText(t, sessions.length, agentTabs.length + acpTabs.length)}</span>
           </>
         ) : (
           <>

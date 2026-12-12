@@ -224,7 +224,8 @@ describe('the rows and tabs of ACP sessions', () => {
       title: null,
       agentName: 'Gemini CLI',
       alive: true,
-      lifecycle: 'ready'
+      lifecycle: 'ready',
+      agentId: 'gemini-cli'
     })
     const [noCwd] = acpRowsOf([row({ cwd: null, title: 'Fix', agent: undefined, lifecycle: undefined })])
     expect(acpTabOf(noCwd, 'D:/known')).toEqual({ id: 'acp_0123456789ab', route: 'D:/known', cwd: 'D:/known', title: 'Fix', agentName: null, alive: true, lifecycle: null })
@@ -429,7 +430,7 @@ describe('watchAcpSessions', () => {
     const h = rig()
     h.set({ 'D:/known': [row({ cwd: 'D:/elsewhere', lifecycle: 'running', state: 'working', title: 'Fix' })] })
     await h.look([tab({ route: 'D:/known', cwd: 'D:/known' })], [])
-    expect(h.updates).toEqual([tab({ route: 'D:/known', cwd: 'D:/elsewhere', lifecycle: 'running', title: 'Fix' })])
+    expect(h.updates).toEqual([tab({ route: 'D:/known', cwd: 'D:/elsewhere', lifecycle: 'running', title: 'Fix', agentId: 'gemini-cli' })])
     expect(h.status).toEqual([['acp_0123456789ab', 'working']])
     // A list that fails leaves its tabs unknown, never their last status as current
     h.set({})

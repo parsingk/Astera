@@ -159,6 +159,9 @@ export interface AcpTabRef {
   /** The name a person gave the session (release step 7, the Host's `customTitle`), the tab's name alone while set.
    *  Absent or null for none. */
   customTitle?: string | null
+  /** The catalog id of the agent its row names (`agent.id`, core/agents/catalog.ts), for the badge the status bar draws
+   *  (release step 7). Absent until a row was read: a restored tab has it from the watch's first look. */
+  agentId?: string
 }
 
 /** A tab for a row reached through `route`. */
@@ -172,7 +175,8 @@ export function acpTabOf(row: AcpSessionRow, route: string): AcpTabRef {
     agentName: row.agent?.name ?? null,
     alive: row.alive,
     lifecycle: row.lifecycle ?? null,
-    ...(customTitle !== null ? { customTitle } : {})
+    ...(customTitle !== null ? { customTitle } : {}),
+    ...(typeof row.agent?.id === 'string' && row.agent.id !== '' ? { agentId: row.agent.id } : {})
   }
 }
 
@@ -207,7 +211,8 @@ export const sameAcpTab = (a: AcpTabRef, b: AcpTabRef): boolean =>
   a.agentName === b.agentName &&
   a.alive === b.alive &&
   a.lifecycle === b.lifecycle &&
-  (a.customTitle ?? null) === (b.customTitle ?? null)
+  (a.customTitle ?? null) === (b.customTitle ?? null) &&
+  (a.agentId ?? null) === (b.agentId ?? null)
 
 /** A tab's name: the name a person gave the session alone (release step 7), else its title and the agent it talks to. */
 export function acpTabTitle(r: Pick<AcpTabRef, 'title' | 'agentName'> & { id?: string; customTitle?: string | null }): string {
