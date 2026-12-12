@@ -35,6 +35,8 @@
 //   first state is.
 // - **A Host restart** (`boot`): ptys die with the Host, so every record an earlier Host left is listed as ended, and is
 //   resumed like any ended session.
+// - **A name a person gives it** (release step 7, `rename`) is its record's `customTitle`, the row's title while it is set;
+//   the title it was started with stays in the record and in its pty's note.
 import { randomUUID } from 'node:crypto'
 import { homedir as osHomedir } from 'node:os'
 import { promises as fs, watch as fsWatch } from 'node:fs'
@@ -50,7 +52,7 @@ import { isAgentTerminalId, newAgentTerminalId, newOpencodeSessionId, TERMINAL_P
 import { GUIDE_STUB_FILE, guidePathsOf } from '../core/agentTerminals/guide'
 import { AGY_CAPTURE_SCRIPT, opencodeMajor, terminalLaunchOf, type TerminalLaunch } from '../core/agentTerminals/launch'
 import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
-import { readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentTerminalRecord } from '../core/agentTerminals/registry'
+import { agentSessionTitle, readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentTerminalRecord } from '../core/agentTerminals/registry'
 import { readAgentStatus } from '../core/agentTerminals/status'
 import { agyQuotaOf, usageWriteDue, type AgentUsageRecord } from '../core/agentTerminals/usage'
 import { recordAgentUsage } from '../core/agentTerminals/usageFile'
@@ -162,6 +164,8 @@ function coded(message: string, code: string, agent?: string, details?: Record<s
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+/** The name a person gave a session (release step 7), when its record holds one: a record an edit spoiled holds none. */
+const customTitleOf = (r: AgentTerminalRecord): string | undefined => (typeof r.customTitle === 'string' && r.customTitle !== '' ? r.customTitle : undefined)
 /** An error's code for a log line, which then names no path. */
 const codeOf = (e: unknown): string => {
   const c = (e as { code?: unknown } | null)?.code
@@ -477,10 +481,13 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
 
   function rowOf(s: Live): HostSession {
     const r = s.rec
+    const custom = customTitleOf(r)
     return {
       id: r.id,
       kind: 'terminal',
-      title: r.title,
+      // The name a person gave it, while it has one (release step 7)
+      title: custom ?? r.title,
+      ...(custom !== undefined ? { customTitle: custom } : {}),
       accountId: null,
       cwd: r.cwd,
       alive: s.alive,
@@ -849,6 +856,30 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     return rowOf(s)
   }
 
+  /** The name a person gives the session (release step 7), as agentSessionTitle leaves it; none clears it. Its record is
+   *  written once, then a running session is told again as the state it is in (notify false), which the app's push carries
+   *  the name on: a person is told nothing. An ended one is told nothing; its next start is. A record that cannot be written
+   *  is logged, and the name holds in this Host until it restarts. */
+  async function rename(id: string, title: string | null): Promise<boolean> {
+    const s = sessions.get(id)
+    if (s === undefined) return false
+    const name = agentSessionTitle(title)
+    const named = (r: AgentTerminalRecord): AgentTerminalRecord => {
+      const next = { ...r }
+      delete next.customTitle
+      if (name !== null) next.customTitle = name
+      return next
+    }
+    s.rec = named(s.rec)
+    try {
+      await updateAgentTerminalRegistry(d.profileDir, (records) => records.map((r) => (r.id === id ? named(r) : r)))
+    } catch (e) {
+      log(`agent terminal ${id}: its name could not be written to its record (${codeOf(e)}); it holds until the Host restarts`)
+    }
+    if (s.alive) tell(s, { state: s.state, prompt: s.prompt, alive: true, notify: false })
+    return true
+  }
+
   /** A record an earlier Host wrote that a row can be made of. */
   const usable = (r: AgentTerminalRecord): boolean =>
     isAgentTerminalId(r.id) &&
@@ -882,6 +913,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     create,
     stop,
     resume,
+    rename,
     boot,
     conversationHolder: (conversationId) => ownHolderOf(conversationId, ''),
     list: () => [...sessions.values()].map(rowOf),

@@ -954,8 +954,8 @@ export function hostOrchDeps(a: {
    * **The Host's ACP agent sessions, with their effects marked** (S5 Task 9; NOT_FORWARDED). A create marks once a
    * session exists, a start that failed included (it leaves a failed session), and never for a refusal before any (Enforce,
    * a sandboxed caller, an unknown registration). A send marks once the prompt went, or when it failed for anything but
-   * the manager's refusal (BUSY) or an unknown id, since it may have gone. An answer marks when the gate answered. So a
-   * keyed retry replays what acted and runs again what was refused.
+   * the manager's refusal (BUSY) or an unknown id, since it may have gone. An answer marks when the gate answered, and a
+   * rename (release step 7) when the session was held. So a keyed retry replays what acted and runs again what was refused.
    */
   const acpSessions: OrchServerDeps['acpSessions'] = a.acpSessions && {
     rows: () => a.acpSessions!.rows(),
@@ -985,6 +985,11 @@ export function hostOrchDeps(a: {
         throw err
       }
     },
+    rename: async (id, title) => {
+      const held = await a.acpSessions!.rename(id, title)
+      if (held) a.onEffect?.()
+      return held
+    },
     gate: {
       open: (sid) => a.acpSessions!.gate.open(sid),
       prompts: (sid) => a.acpSessions!.gate.prompts(sid),
@@ -1008,7 +1013,13 @@ export function hostOrchDeps(a: {
       a.onEffect?.()
       return row
     },
-    stop: (id) => a.agentTerminals!.stop(id)
+    stop: (id) => a.agentTerminals!.stop(id),
+    // A name given is marked, as a delivery is (release step 7); an unknown id is not
+    rename: async (id, title) => {
+      const held = await a.agentTerminals!.rename(id, title)
+      if (held) a.onEffect?.()
+      return held
+    }
   }
   /** An `acp_` id the Host's ACP sessions hold: answered by them before any chat name forwards it to an app. */
   const acpHolds = (id: string | undefined): boolean => id !== undefined && acpSessions !== undefined && acpSessions.has(id)

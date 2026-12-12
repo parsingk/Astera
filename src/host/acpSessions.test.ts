@@ -28,6 +28,8 @@ import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import { profilePaths } from '../core/profile/paths'
 import { fakeAgent, recorded, type FakeScenario } from '../core/acp/__fixtures__/fakeAcpV1.js'
 import { createAcpSessionManager, type AcpSessionDeps, type AcpSessionManager, type AcpSessionSignal } from './acpSessions'
+import { attachAcpSessionPush } from './acpSessionPush'
+import type { HostMessage } from '../core/host/protocol'
 
 // 20 s: a real child process on a loaded machine.
 const until = <T>(check: () => T | undefined | false | Promise<T | undefined | false>, ms = 20_000): Promise<T> =>
@@ -1527,6 +1529,20 @@ describe('resume and checkpoint restart', () => {
     expect(m.record(row.id)).not.toHaveProperty('bypass')
   })
 
+  it('a restart keeps the name the person gave the session it replaces (release step 7)', async () => {
+    const { f, reg } = registered({ turns: [[{ update: text('half way') }, { sleepMs: 100 }, { exit: 3 }]] })
+    const { m } = managerOf([reg])
+    const old = await m.create({ agentId: AGENT_ID, cwd, title: 'T' }, { callerBoxed: false })
+    await m.rename(old.id, '쿠폰 고치기')
+    await m.send(old.id, 'go')
+    await until(() => m.record(old.id)!.lifecycle === 'disconnected')
+    rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
+    const row = await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
+    expect(m.record(row.id)).toMatchObject({ restartOf: old.id, title: 'T', customTitle: '쿠폰 고치기' })
+    expect(row).toMatchObject({ title: '쿠폰 고치기', customTitle: '쿠폰 고치기' })
+    expect(await onDisk(row.id)).toMatchObject({ customTitle: '쿠폰 고치기' })
+  })
+
   it("a restart keeps the replaced session's own permission choice, and the new session's requests follow it", async () => {
     const { f, reg, rec } = registered({ turns: [[{ update: text('half way') }, { sleepMs: 100 }, { exit: 3 }]] })
     const { m } = managerOf([reg], { permissionMode: async () => 'manual' })
@@ -2340,5 +2356,101 @@ describe('a new chat session on a past conversation', () => {
     expect(row.lifecycle).toBe('ready')
     expect(methods(rec())).toEqual(['initialize', 'session/new'])
     expect(asked).toEqual([])
+  })
+})
+
+// Release step 7, Task 1: the name a person gives an agent chat session, kept on its record by the Host. It is the row's
+// title while it is set, and the state the app is told carries it.
+describe('the name a person gives a chat session (release step 7, Task 1)', () => {
+  /** The manager as the Host's push reads it (host/index.ts acpView). */
+  const viewOf = (m: AcpSessionManager) => ({
+    subscribe: (cb: (id: string, s: AcpSessionSignal) => void) => m.subscribe(cb),
+    live: () => m.live(),
+    stateOf: (id: string) => {
+      const t = m.turnOf(id)
+      return t === undefined ? null : { status: t.status, prompt: t.prompt === null ? null : ('permission' as const) }
+    },
+    recordOf: (id: string) => m.record(id) ?? null
+  })
+
+  it('rename writes the name to the record, the next row has it as its title, and the app is told it in a state', async () => {
+    const { reg } = registered({ turns: [] })
+    const { m } = managerOf([reg])
+    const row = await m.create({ agentId: AGENT_ID, cwd, title: 'Start title' }, { callerBoxed: false })
+    const told: Array<{ s: AcpSessionSignal; customTitle?: string }> = []
+    m.subscribe((id, s) => told.push({ s, customTitle: m.record(id)?.customTitle }))
+    const sent: HostMessage[] = []
+    attachAcpSessionPush({ acp: viewOf(m), broadcast: (msg) => sent.push(msg) })
+
+    expect(await m.rename(row.id, '쿠폰 고치기')).toBe(true)
+    expect(await onDisk(row.id)).toMatchObject({ title: 'Start title', customTitle: '쿠폰 고치기' })
+    expect(m.rows().find((r) => r.id === row.id)).toMatchObject({ title: '쿠폰 고치기', customTitle: '쿠폰 고치기' })
+    expect(m.record(row.id)).toMatchObject({ title: 'Start title', customTitle: '쿠폰 고치기' })
+    expect(m.live()).toEqual([{ id: row.id, cwd, title: '쿠폰 고치기' }])
+    // Told once, as the status it stands in, the record already holding the name
+    expect(told).toEqual([{ s: { type: 'status', status: 'idle' }, customTitle: '쿠폰 고치기' }])
+    expect(sent).toEqual([expect.objectContaining({ t: 'acp-session-state', id: row.id, status: 'idle', title: 'Start title', customTitle: '쿠폰 고치기' })])
+
+    // Normalized as the command normalizes it
+    expect(await m.rename(row.id, '  쿠폰\t다시 ')).toBe(true)
+    expect(m.record(row.id)?.customTitle).toBe('쿠폰 다시')
+
+    // Cleared: the field goes from the record, and the row's title is the start title again
+    expect(await m.rename(row.id, null)).toBe(true)
+    expect(await onDisk(row.id)).not.toHaveProperty('customTitle')
+    const cleared = m.rows().find((r) => r.id === row.id)
+    expect(cleared?.title).toBe('Start title')
+    expect(cleared).not.toHaveProperty('customTitle')
+    expect(sent.at(-1)).toMatchObject({ id: row.id, customTitle: null })
+    await m.stop(row.id)
+  })
+
+  it('an unknown id is false, and nothing is written or told', async () => {
+    const { reg } = registered({ turns: [] })
+    const { m } = managerOf([reg])
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    const before = JSON.stringify(await readAcpRegistry(profileDir))
+    const told: string[] = []
+    m.subscribe((id) => told.push(id))
+    expect(await m.rename('acp_000000000000', '쿠폰 고치기')).toBe(false)
+    expect(JSON.stringify(await readAcpRegistry(profileDir))).toBe(before)
+    expect(told).toEqual([])
+    await m.stop(row.id)
+  })
+
+  it('an ended session is renamed with no state told, and keeps its name across a Host restart', async () => {
+    const { reg } = registered({ turns: [] })
+    const { m, spawns } = managerOf([reg])
+    const row = await m.create({ agentId: AGENT_ID, cwd, title: 'T' }, { callerBoxed: false })
+    await m.stop(row.id)
+    await until(() => !pidAlive(spawns[0].proc.pid))
+    const told: string[] = []
+    m.subscribe((id) => told.push(id))
+    expect(await m.rename(row.id, '쿠폰 고치기')).toBe(true)
+    expect(told).toEqual([])
+    await m.dispose()
+    const next = managerOf([reg]).m
+    await next.start()
+    expect(next.rows().find((r) => r.id === row.id)).toMatchObject({ title: '쿠폰 고치기', customTitle: '쿠폰 고치기' })
+  })
+
+  // A rename's push repeats the status the session stands in: a permission card still open is not a second needs-you
+  it('a session waiting on a card is told it again with the name, and nothing else moves', async () => {
+    const OPTIONS = [
+      { optionId: 'allow-1', kind: 'allow_once', name: 'Allow' },
+      { optionId: 'reject-1', kind: 'reject_once', name: 'Reject' }
+    ]
+    const { reg } = registered({ turns: [[{ permission: { toolCall: { toolCallId: 't1', title: 'Edit a.txt', kind: 'edit' }, options: OPTIONS }, id: 'perm-1' }, { stop: 'end_turn' }]] })
+    const { m } = managerOf([reg], { permissionMode: async () => 'manual' })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(row.id, 'edit it')
+    await until(() => m.record(row.id)!.lifecycle === 'awaitingApproval')
+    const told: AcpSessionSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    expect(await m.rename(row.id, '쿠폰 고치기')).toBe(true)
+    expect(told).toEqual([{ type: 'status', status: 'waiting', prompt: 'permission' }])
+    expect(m.record(row.id)!.lifecycle).toBe('awaitingApproval')
+    expect(m.gate.open(row.id)).toHaveLength(1)
+    await m.stop(row.id)
   })
 })

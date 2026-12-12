@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { adoptAgentTerminal, agentAttentionSteps, agentTerminalStateOf, createAgentTerminalStates } from './agentTerminals'
+import { adoptAgentTerminal, agentAttentionSteps, agentTerminalNameOf, agentTerminalStateOf, createAgentTerminalStates } from './agentTerminals'
 import { createAttentionState, type Attention } from '../core/sessions/attention'
 import type { PtyLike } from '../core/sessions/pty'
 
@@ -39,9 +39,19 @@ describe('agentTerminalStateOf: the Host push, narrowed (never trust the wire)',
       { ...good, prompt: 'auth' },
       { ...good, alive: 'yes' },
       { ...good, notify: 1 },
-      { ...good, title: 5 }
+      { ...good, title: 5 },
+      { ...good, customTitle: 5 },
+      { ...good, customTitle: { name: 'x' } }
     ])
       expect(agentTerminalStateOf(bad), JSON.stringify(bad)).toBeNull()
+  })
+
+  // Release step 7: the name a person gave the session, or null for none (a clear); an older Host says nothing of it
+  it("reads the person's name for the session, and a clear of it", () => {
+    const good = { t: 'agent-terminal-state', id: ID, state: 'working', prompt: null, alive: true, notify: false }
+    expect(agentTerminalStateOf({ ...good, customTitle: '쿠폰 고치기' })).toEqual({ id: ID, state: 'working', prompt: null, alive: true, notify: false, customTitle: '쿠폰 고치기' })
+    expect(agentTerminalStateOf({ ...good, customTitle: null })).toEqual({ id: ID, state: 'working', prompt: null, alive: true, notify: false, customTitle: null })
+    expect(agentTerminalStateOf(good)).not.toHaveProperty('customTitle')
   })
 })
 
@@ -99,6 +109,47 @@ describe('createAgentTerminalStates', () => {
     // Another session's title is its own
     states.pushed({ t: 'agent-terminal-state', id: 'agt_00000000000b', state: 'working', prompt: null, alive: true, notify: false })
     expect(states.stateOf('agt_00000000000b')).toEqual({ id: 'agt_00000000000b', state: 'working', prompt: null, alive: true })
+  })
+})
+
+describe("createAgentTerminalStates: the person's name for a session (release step 7)", () => {
+  it('forwards the name and keeps it, takes a clear, and keeps it through a push from a Host that says nothing of it', () => {
+    const sent: unknown[] = []
+    const states = createAgentTerminalStates({ attention: createAttentionState(), send: (_c, p) => void sent.push(p) })
+    states.pushed({ t: 'agent-terminal-state', id: ID, state: 'working', prompt: null, alive: true, notify: false, customTitle: '쿠폰 고치기' })
+    expect(sent.at(-1)).toEqual({ id: ID, state: 'working', prompt: null, alive: true, customTitle: '쿠폰 고치기' })
+    expect(states.stateOf(ID)?.customTitle).toBe('쿠폰 고치기')
+    states.pushed({ t: 'agent-terminal-state', id: ID, state: 'waiting', prompt: null, alive: true, notify: true })
+    expect(states.stateOf(ID)?.customTitle).toBe('쿠폰 고치기')
+    states.pushed({ t: 'agent-terminal-state', id: ID, state: 'waiting', prompt: null, alive: true, notify: false, customTitle: null })
+    expect(states.stateOf(ID)?.customTitle).toBeNull()
+  })
+})
+
+describe('agentTerminalNameOf: what a desktop notification of an agent terminal is titled', () => {
+  const d = (custom?: string | null) => ({
+    agentOf: (id: string) => (id === ID ? { agentId: 'ext_1' } : null),
+    reviewers: () => [{ id: 'ext_1', name: 'Google Antigravity' }],
+    ...(custom !== undefined ? { customTitleOf: () => custom } : {})
+  })
+  it("is the person's name for the session first, else the agent's registered name", () => {
+    expect(agentTerminalNameOf(ID, d('쿠폰 고치기'))).toBe('쿠폰 고치기')
+    expect(agentTerminalNameOf(ID, d(null))).toBe('Google Antigravity')
+    expect(agentTerminalNameOf(ID, d(''))).toBe('Google Antigravity')
+    expect(agentTerminalNameOf(ID, d())).toBe('Google Antigravity')
+    expect(agentTerminalNameOf('agt_ffffffffffff', d())).toBeNull()
+  })
+
+  // index.ts is not run by a test: the desktop notifier's title is pinned to read the name main last heard of
+  it("index.ts gives the desktop notifier the name main last heard of, from ipc.ts's agent terminal states", () => {
+    const index = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8')
+    const from = index.indexOf('titleOf: (id) =>')
+    const titleOf = index.slice(from, index.indexOf('lang: () => core!.lang,', from))
+    expect(titleOf).toContain('agentTerminalNameOf(id, {')
+    expect(titleOf).toContain('customTitleOf: (x) => agentTerminalStatesRef?.stateOf(x)?.customTitle')
+    expect(index).toContain('onAgentTerminalStates: (states) => {')
+    const ipc = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ipc.ts'), 'utf8')
+    expect(ipc).toContain('hostWiring?.onAgentTerminalStates?.(agentTerminalStates)')
   })
 })
 

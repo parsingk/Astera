@@ -18,10 +18,11 @@ import { readAgentTerminalRegistry, updateAgentTerminalRegistry } from '../core/
 import { agentUsageFile, readAgentUsage } from '../core/agentTerminals/usageFile'
 import { captureCommand } from '../core/sessions/statusline'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
-import type { PtyMeta, PtyOpenOptions } from '../core/host/protocol'
+import type { HostMessage, PtyMeta, PtyOpenOptions } from '../core/host/protocol'
 import type { AgentTerminalSignal } from '../core/orchestration/command'
 import { PtyRegistry } from './registry'
 import { createAgentTerminals, resolveTerminalCommand, type AgentTerminalDeps } from './agentTerminals'
+import { attachAgentTerminalPush } from './agentTerminalPush'
 import { registrySessions } from './sessions'
 import { createSessionFacts } from './sessionFacts'
 
@@ -2113,5 +2114,94 @@ describe('agent terminals: the last answer of a terminal (release step 6, Task 5
     const { m } = managerOf(profileDir, [AGY], { homedir: () => path.join(root, 'nowhere') })
     const row = await m.create({ agentId: AGY.id, cwd, conversation: { id: '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10', store: 'agy' } }, { callerBoxed: false })
     expect(await m.lastAnswer(row.id)).toBeNull()
+  })
+})
+
+// Release step 7, Task 1: the name a person gives an Antigravity or OpenCode terminal session, kept on its record by the
+// Host. It is the row's title while it is set, and every state the app is told carries it.
+describe('agent terminals: the name a person gives a session (release step 7, Task 1)', () => {
+  const onDisk = async (profileDir: string, id: string) => (await readAgentTerminalRegistry(profileDir)).find((r) => r.id === id)
+
+  it('rename writes the name to the record, the next row has it as its title, and the app is told it in a state', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd, title: 'Start title' }, { callerBoxed: false })
+    const told: Array<{ s: AgentTerminalSignal; customTitle?: string }> = []
+    m.subscribe((id, s) => told.push({ s, customTitle: m.record(id)?.customTitle }))
+    const sent: HostMessage[] = []
+    attachAgentTerminalPush({ terminals: m, broadcast: (msg) => sent.push(msg) })
+
+    expect(await m.rename(row.id, '쿠폰 고치기')).toBe(true)
+    expect(await onDisk(profileDir, row.id)).toMatchObject({ title: 'Start title', customTitle: '쿠폰 고치기' })
+    expect(m.list().find((r) => r.id === row.id)).toMatchObject({ title: '쿠폰 고치기', customTitle: '쿠폰 고치기' })
+    expect(m.record(row.id)).toMatchObject({ title: 'Start title', customTitle: '쿠폰 고치기' })
+    // Told once, as the same state with notify false, the record already holding the name
+    expect(told).toEqual([{ s: { state: 'unknown', prompt: null, alive: true, notify: false }, customTitle: '쿠폰 고치기' }])
+    expect(sent).toEqual([expect.objectContaining({ t: 'agent-terminal-state', id: row.id, state: 'unknown', alive: true, notify: false, customTitle: '쿠폰 고치기' })])
+
+    // Normalized as the command normalizes it
+    expect(await m.rename(row.id, '  쿠폰   다시 ')).toBe(true)
+    expect(m.record(row.id)?.customTitle).toBe('쿠폰 다시')
+
+    // Cleared: the field goes from the record, and the row's title is the start title again
+    expect(await m.rename(row.id, null)).toBe(true)
+    expect(await onDisk(profileDir, row.id)).not.toHaveProperty('customTitle')
+    const cleared = m.list().find((r) => r.id === row.id)
+    expect(cleared?.title).toBe('Start title')
+    expect(cleared).not.toHaveProperty('customTitle')
+    expect(m.record(row.id)).not.toHaveProperty('customTitle')
+    expect(sent.at(-1)).toMatchObject({ id: row.id, customTitle: null })
+    // A blank name clears it too
+    await m.rename(row.id, 'x')
+    expect(await m.rename(row.id, '   ')).toBe(true)
+    expect(m.record(row.id)).not.toHaveProperty('customTitle')
+    ptys.exit(row.ptyId!)
+  })
+
+  it('an unknown id is false, and nothing is written or told', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const before = fs.readFileSync(path.join(terminalsDir(profileDir), 'registry.json'), 'utf8')
+    const told: string[] = []
+    m.subscribe((id) => told.push(id))
+    expect(await m.rename('agt_000000000000', '쿠폰 고치기')).toBe(false)
+    expect(fs.readFileSync(path.join(terminalsDir(profileDir), 'registry.json'), 'utf8')).toBe(before)
+    expect(told).toEqual([])
+    expect(m.list().find((r) => r.id === row.id)?.title).toBeNull()
+    ptys.exit(row.ptyId!)
+  })
+
+  it('an ended session is renamed with no state told, and keeps its name across a Host restart and a resume', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd, title: 'before' }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, row, 'antigravity', 'conv-1')
+    const told: string[] = []
+    before.m.subscribe((id) => told.push(id))
+    expect(await before.m.rename(row.id, '쿠폰 고치기')).toBe(true)
+    expect(told).toEqual([])
+    const after = managerOf(profileDir, [AGY])
+    await after.m.boot()
+    expect(after.m.list().find((r) => r.id === row.id)).toMatchObject({ alive: false, title: '쿠폰 고치기', customTitle: '쿠폰 고치기' })
+    const resumed = await after.m.resume(row.id, { callerBoxed: false })
+    expect(resumed).toMatchObject({ alive: true, title: '쿠폰 고치기', customTitle: '쿠폰 고치기' })
+    expect(await onDisk(profileDir, row.id)).toMatchObject({ title: 'before', customTitle: '쿠폰 고치기', conversationId: 'conv-1' })
+    // The pty's note keeps the start title: the app's adoption reads that, and the Host's state tells the name
+    expect(after.ptys.opened[0].meta).toMatchObject({ restore: { title: 'before' } })
+    after.ptys.exit(resumed.ptyId!)
+  })
+
+  it('a name an edit spoiled in the registry is not listed', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd, title: 'before' }, { callerBoxed: false })
+    before.ptys.exit(row.ptyId!)
+    await updateAgentTerminalRegistry(profileDir, (rs) => rs.map((r) => ({ ...r, customTitle: 7 as unknown as string })))
+    const after = managerOf(profileDir, [AGY])
+    await after.m.boot()
+    const listed = after.m.list().find((r) => r.id === row.id)
+    expect(listed?.title).toBe('before')
+    expect(listed).not.toHaveProperty('customTitle')
   })
 })

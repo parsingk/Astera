@@ -48,6 +48,10 @@ const ROUTED: [string, Record<string, unknown>, boolean][] = [
   ['agent-send', { id: AGT, text: 'hi', by: 'schedule' }, true],
   ['agent-send', { id: ACP, text: 'hi', by: 'slack' }, true],
   ['agent-send', { id: 'sess_1', text: 'hi', by: 'slack' }, false],
+  // release step 7: the name a person gives an agent session, kept on its record by the Host
+  ['agent-rename', { id: AGT, title: 'x' }, true],
+  ['agent-rename', { id: ACP, title: null }, true],
+  ['agent-rename', { id: 'sess_1', title: 'x' }, false],
   ['sessions-facts', { id: AGT }, true],
   ['sessions-stop', { id: AGT }, true],
   ['sessions-resume', { id: AGT }, true],

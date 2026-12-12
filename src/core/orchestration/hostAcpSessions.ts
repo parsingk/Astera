@@ -5,7 +5,8 @@
 // list stays here. `chats-*` name their session by `session`: their `id` is a prompt's (preflight finding 10).
 // The Host's agent terminal sessions (S5b Task 7) are its own too: one starts as an ACP one does (`--agent`, with `--kind
 // terminal`), its rows are among `acp: true`'s, and the commands that apply to one go by its `agt_` id: send, read,
-// facts, stop and resume. It answers no card and has no conversation to read. Node-free.
+// facts, stop and resume. It answers no card and has no conversation to read. `agent-send` and `agent-rename` go there for
+// either kind. Node-free.
 import { isAcpSessionId } from '../acpSessions/ids'
 import { isAgentTerminalId } from '../agentTerminals/ids'
 
@@ -26,6 +27,8 @@ export function needsHostAcpSessions(cmd: string, args: Record<string, unknown>)
     case 'sessions-send':
     // release step 5: the scheduler's and Slack's input into an agent session, answered by the Host's input path
     case 'agent-send':
+    // release step 7: the name a person gives an agent session, kept on its record by the Host
+    case 'agent-rename':
     case 'sessions-read':
     case 'sessions-facts':
     case 'sessions-stop':

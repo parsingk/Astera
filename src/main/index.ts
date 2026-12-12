@@ -75,7 +75,7 @@ import { HookEventWatcher } from '../core/hooks/eventWatcher'
 import { fanOutHookEvent } from './hookFanOut'
 import { extractStatusLineSession } from '../core/usage/statusline'
 import { DesktopNotifier } from './desktopNotifier'
-import { agentTerminalNameOf } from './agentTerminals'
+import { agentTerminalNameOf, type AgentTerminalStates } from './agentTerminals'
 import { createAttentionState } from '../core/sessions/attention'
 import { createPendingPromptState } from '../core/sessions/pendingPrompt'
 import { CodexRolloutWatcher } from '../core/sessions/codexRolloutWatcher'
@@ -609,12 +609,20 @@ app.whenReady().then(async () => {
   // app until now — only Tray was.
   // One line per desktop notification, shown or refused: "I got no notification" is answered from here.
   const notifyLog = lineLog(path.join(app.getPath('userData'), 'notifications.log'))
+  // The Host's agent terminal states as main last heard them, handed over by registerIpc, which builds them (release step 7)
+  let agentTerminalStatesRef: Pick<AgentTerminalStates, 'stateOf'> | null = null
   const desktop = new DesktopNotifier({
     settings: core!.appSettings,
     isFocused: () => !win.isDestroyed() && win.isFocused(),
     getSession: (id) => core!.sessions.list().find((s) => s.id === id) ?? null,
-    // An agent terminal session the Host started (S5b Task 8) has no SessionInfo: it is told by its agent's registered name
-    titleOf: (id) => agentTerminalNameOf(id, { agentOf: (x) => core!.terminal.agentOf(x), reviewers: () => core!.appSettings.getReviewerSettings().reviewers }),
+    // An agent terminal session the Host started (S5b Task 8) has no SessionInfo: it is told by the name a person gave it
+    // (release step 7), else by its agent's registered name
+    titleOf: (id) =>
+      agentTerminalNameOf(id, {
+        agentOf: (x) => core!.terminal.agentOf(x),
+        reviewers: () => core!.appSettings.getReviewerSettings().reviewers,
+        customTitleOf: (x) => agentTerminalStatesRef?.stateOf(x)?.customTitle
+      }),
     lang: () => core!.lang,
     attention,
     show: (req) => {
@@ -1363,6 +1371,10 @@ app.whenReady().then(async () => {
       fanOutRollEvent,
       // Plugin Phase 3 (N3): handed the Host client in registerIpc, which also feeds it the chat events.
       sessionSignals,
+      // Release step 7: the desktop notifier above titles an agent terminal by the name a person gave it
+      onAgentTerminalStates: (states) => {
+        agentTerminalStatesRef = states
+      },
       // Handed over as soon as the client exists, whether or not a Host is ever reached — the same
       // shape as onTabResumeReady above. Read from will-quit.
       onHostClientReady: ({ stop, retire, survivesUpdate }) => {

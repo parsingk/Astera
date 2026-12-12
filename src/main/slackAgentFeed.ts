@@ -14,6 +14,11 @@
 // notifier has no way to move a thread from one id to another, so a checkpoint restart (`restartOf`) starts a new thread
 // under the new id while the old id's ends with its own end note.
 //
+// A session's thread is titled by the name a person gave it (release step 7, the push's `customTitle`), else as before: a
+// terminal by the push's title or its agent's name, a chat by its title. A push that names it differently moves a followed
+// thread's title (null: back to the title it was followed by); one that says nothing of it (an older Host) moves nothing. A
+// rename is pushed as the state the session stands in again, so a chat's card already told of is not told again.
+//
 // A reply typed into a thread goes only through `slackAgentDeliver`: the Host's `agent-send` (by 'slack'), never a pty write.
 import { isAcpSessionId } from '../core/acpSessions/ids'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
@@ -76,7 +81,7 @@ const record = (m: unknown): Record<string, unknown> | null => (typeof m === 'ob
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
 export function createSlackAgentFeed(d: {
-  notifier: Pick<SlackNotifier, 'registerAgent' | 'onAgentNeedsYou' | 'onAgentTurnDone' | 'onAgentEnded' | 'isAgent'>
+  notifier: Pick<SlackNotifier, 'registerAgent' | 'onAgentNeedsYou' | 'onAgentTurnDone' | 'onAgentEnded' | 'isAgent' | 'rename'>
   /** Whether this app holds Slack now. */
   owns(): boolean
   /** The session's last answer (`sessions-read --id <acp> --turns 1`), or null. */
@@ -98,13 +103,27 @@ export function createSlackAgentFeed(d: {
   /** Each followed agent chat's last status, for its working→idle edge. */
   const chatStatus = new Map<string, string>()
   const followed = (id: string): boolean => d.notifier.isAgent(id) && !ending.has(id)
-  const follow = (id: string, title: string, cwd: string): void => {
+  /** Each followed session's title as it was followed (`base`), and the name a person gave it as last pushed. */
+  const titles = new Map<string, { base: string; custom: string | null }>()
+  /** The name a push gives the session: a string, null for none, undefined when it says nothing of it. */
+  const customOf = (v: Record<string, unknown>): string | null | undefined =>
+    v.customTitle === undefined ? undefined : typeof v.customTitle === 'string' && v.customTitle !== '' ? v.customTitle : null
+  const follow = (id: string, base: string, cwd: string, custom: string | null | undefined): void => {
     ending.delete(id)
-    d.notifier.registerAgent({ id, title, cwd })
+    titles.set(id, { base, custom: custom ?? null })
+    d.notifier.registerAgent({ id, title: custom ?? base, cwd })
+  }
+  /** A followed session's thread title, moved when a push names it differently. */
+  const retitle = (id: string, custom: string | null | undefined): void => {
+    const held = titles.get(id)
+    if (custom === undefined || held === undefined || held.custom === custom) return
+    held.custom = custom
+    d.notifier.rename(id, custom ?? held.base)
   }
   const ended = (id: string): void => {
     cancelWaits(id)
     conversations.delete(id)
+    titles.delete(id)
     if (!followed(id)) return
     ending.add(id)
     d.notifier.onAgentEnded(id)
@@ -172,8 +191,8 @@ export function createSlackAgentFeed(d: {
         if (!v.alive) return ended(v.id)
         if (!followed(v.id)) {
           if (v.slack !== true) return
-          follow(v.id, str(v.title) || str(v.name) || v.id, str(v.cwd))
-        }
+          follow(v.id, str(v.title) || str(v.name) || v.id, str(v.cwd), customOf(v))
+        } else retitle(v.id, customOf(v))
         if (v.notify !== true) return
         if (v.prompt === null || v.prompt === undefined) terminalTurnDone(v.id)
         else d.notifier.onAgentNeedsYou(v.id)
@@ -191,11 +210,12 @@ export function createSlackAgentFeed(d: {
         if (status !== 'idle' && status !== 'working' && status !== 'waiting') return
         if (!followed(id)) {
           if (v.slack !== true) return
-          follow(id, str(v.title) || str(v.name) || id, str(v.cwd))
-        }
+          follow(id, str(v.title) || str(v.name) || id, str(v.cwd), customOf(v))
+        } else retitle(id, customOf(v))
         const before = chatStatus.get(id)
         chatStatus.set(id, status)
-        if (status === 'waiting' && v.prompt === 'permission') d.notifier.onAgentNeedsYou(id)
+        // A card's wait told again (a rename's repeat) is the card already told of
+        if (status === 'waiting' && v.prompt === 'permission' && before !== 'waiting') d.notifier.onAgentNeedsYou(id)
         else if (before === 'working' && status === 'idle') {
           // Its last answer, read once; a read that fails still posts the turn's end, with no excerpt.
           void d

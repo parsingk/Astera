@@ -102,6 +102,7 @@ function fakeNotifier(o: { transport?: boolean } = {}) {
     onAgentNeedsYou: (id: string) => calls.push(['needs-you', id]),
     onAgentTurnDone: (id: string, excerpt: string | null) => calls.push(['turn-done', id, excerpt]),
     onAgentEnded: (id: string) => calls.push(['ended', id]),
+    rename: (id: string, title: string) => calls.push(['rename', id, title]),
     isAgent: (id: string) => followed.has(id)
   }
 }
@@ -259,6 +260,54 @@ describe('the Host Slack feed of agent sessions (release step 5, Task 5)', () =>
     }
     expect(() => h.terms.tell('agt_1', { prompt: 'permission', notify: true })).not.toThrow()
     expect(h.logs.join('\n')).toMatch(/boom/)
+  })
+})
+
+// Release step 7, Task 1: the name a person gives a session is its thread's title, as a Claude session's rename is
+describe('the Host Slack feed names a session by the name a person gave it (release step 7, Task 1)', () => {
+  it('follows a session by its name first, else its title, else its agent', () => {
+    const h = rig({
+      rows: [termRow('agt_1', { title: 'Start', customTitle: '쿠폰 고치기' }), termRow('agt_2', { title: 'Build' }), termRow('agt_3')],
+      records: [acpRec('acp_1', { title: 'Start', customTitle: '쿠폰 고치기' }), acpRec('acp_2', { title: 'Fix login' }), acpRec('acp_3')],
+      live: ['acp_1', 'acp_2', 'acp_3']
+    })
+    expect(h.notifier.calls.map((c) => (c[1] as { title: string }).title)).toEqual(['쿠폰 고치기', 'Build', 'OpenCode', '쿠폰 고치기', 'Fix login', 'Antigravity'])
+  })
+
+  it("a rename moves a followed terminal's thread title once, and a clear moves it back", () => {
+    const h = rig({ rows: [termRow('agt_1', { title: 'Start' })] })
+    h.terms.rows[0] = termRow('agt_1', { title: '쿠폰 고치기', customTitle: '쿠폰 고치기' })
+    h.terms.tell('agt_1', { state: 'working' })
+    h.terms.tell('agt_1', { state: 'waiting', prompt: null })
+    h.terms.rows[0] = termRow('agt_1', { title: 'Start' })
+    h.terms.tell('agt_1', { state: 'working' })
+    expect(h.notifier.calls.slice(1)).toEqual([
+      ['rename', 'agt_1', '쿠폰 고치기'],
+      ['rename', 'agt_1', 'Start']
+    ])
+  })
+
+  it("a rename moves a followed chat's thread title once, and its repeated status posts nothing", () => {
+    const h = rig({ records: [acpRec('acp_1')], live: ['acp_1'] })
+    h.acp.tell('acp_1', { type: 'status', status: 'working' })
+    h.acp.tell('acp_1', { type: 'status', status: 'waiting', prompt: 'permission' })
+    h.acp.records[0] = acpRec('acp_1', { customTitle: '쿠폰 고치기' })
+    // The manager tells the status it stands in again with the name: the card is the one already told of
+    h.acp.tell('acp_1', { type: 'status', status: 'waiting', prompt: 'permission' })
+    h.acp.tell('acp_1', { type: 'status', status: 'working' })
+    h.acp.tell('acp_1', { type: 'status', status: 'waiting', prompt: 'permission' })
+    expect(h.notifier.calls.slice(1)).toEqual([
+      ['needs-you', 'acp_1'],
+      ['rename', 'acp_1', '쿠폰 고치기'],
+      ['needs-you', 'acp_1']
+    ])
+  })
+
+  it('a session it does not follow is not renamed', () => {
+    const h = rig({ rows: [termRow('agt_1', { slack: false, customTitle: '쿠폰 고치기' })], records: [acpRec('acp_1', { slack: undefined, customTitle: '쿠폰 고치기' })] })
+    h.terms.tell('agt_1', { state: 'working' })
+    h.acp.tell('acp_1', { type: 'status', status: 'idle' })
+    expect(h.notifier.calls).toEqual([])
   })
 })
 

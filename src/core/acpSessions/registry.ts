@@ -28,6 +28,9 @@ export interface AcpSessionRecord {
   schemaVersion: 1
   id: string
   title: string | null
+  /** The name a person gave the session (release step 7, `agent-rename`), as agentTerminals/registry.ts agentSessionTitle
+   *  leaves it; absent for none. `title` stays the one it was started with. */
+  customTitle?: string
   cwd: string
   agent: { id: string; instanceId: string; name: string; adapter: 'acp' }
   binding: AcpBinding

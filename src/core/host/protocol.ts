@@ -547,6 +547,10 @@ export type HostMessage =
        *  reads a terminal's last answer from it. */
       conversationId?: string
       agentKind?: 'antigravity' | 'opencode'
+      /** The name a person gave the session (release step 7, `agent-rename`), from its record; null for none, so a clear is
+       *  told too. A rename is told as the state the session is in again, `notify` false. An older Host says nothing of it,
+       *  and has none to say. */
+      customTitle?: string | null
       notify: boolean
     }
   /** An agent chat session's (`acp_`) state, to the apps that yield HOST_YIELD_ACP_SESSIONS: each change its manager tells
@@ -559,6 +563,9 @@ export type HostMessage =
       status: 'idle' | 'working' | 'waiting' | 'ended'
       prompt: 'permission' | null
       title: string
+      /** The name a person gave the session (release step 7, `agent-rename`), from its record; null for none. `title` stays
+       *  the record's own, which an older app reads. A rename is told as the status the session is in again. */
+      customTitle?: string | null
       name: string
       cwd: string
       slack: boolean

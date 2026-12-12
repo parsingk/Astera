@@ -1176,7 +1176,8 @@ describe('an agent coordinator', () => {
   const terminals = () => ({
     create: vi.fn(async () => row),
     list: vi.fn(() => [row]),
-    stop: vi.fn(async (): Promise<{ via: 'killed' | 'already-closed' }> => ({ via: 'killed' }))
+    stop: vi.fn(async (): Promise<{ via: 'killed' | 'already-closed' }> => ({ via: 'killed' })),
+    rename: vi.fn(async () => true)
   })
 
   it('stopCoordinator sends an agt_ id to the agent terminals', async () => {
@@ -1641,6 +1642,7 @@ describe('hostOrchDeps — acpSessions (S5 Task 9)', () => {
     send: vi.fn(async () => ({ sent: true as const })),
     turnOf: vi.fn(() => ({ alive: true, status: 'idle' as const, error: null, prompt: null })),
     chatTurns: vi.fn(async () => []),
+    rename: vi.fn(async (id: string) => id === ACP),
     gate: {
       prompts: vi.fn((sid?: string) => (sid === undefined || sid === ACP ? [prompt] : [])),
       open: vi.fn(() => [card]),
@@ -1696,9 +1698,10 @@ describe('hostOrchDeps — acpSessions (S5 Task 9)', () => {
     const create = vi.fn(async () => row)
     const list = vi.fn(() => [row])
     const stop = vi.fn(async () => ({ via: 'killed' as const }))
+    const rename = vi.fn(async () => true)
     const act = vi.fn()
     let effects = 0
-    const deps = hostOrchDeps(base({ act, onEffect: () => void (effects += 1), agentTerminals: { create, list, stop } }))
+    const deps = hostOrchDeps(base({ act, onEffect: () => void (effects += 1), agentTerminals: { create, list, stop, rename } }))
     expect(deps.agentTerminals?.list()).toEqual([row])
     expect(effects).toBe(0)
     // A stop passes through, unmarked: it ends a session a start already marked (release step 2)
@@ -1715,6 +1718,26 @@ describe('hostOrchDeps — acpSessions (S5 Task 9)', () => {
     expect(effects).toBe(1)
     expect(act).not.toHaveBeenCalled()
     expect(hostOrchDeps(base()).agentTerminals).toBeUndefined()
+  })
+
+  // Release step 7: a name given to a session it holds is marked, so a keyed retry replays it; an unknown id is not
+  it('a rename is marked when the manager held the session, and not for an unknown id', async () => {
+    const row = { id: 'agt_0123456789ab', kind: 'terminal' as const, title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown' as const }
+    const rename = vi.fn(async (id: string) => id === row.id)
+    let effects = 0
+    const t = hostOrchDeps(base({ onEffect: () => void (effects += 1), agentTerminals: { create: vi.fn(async () => row), list: vi.fn(() => [row]), stop: vi.fn(async () => ({ via: 'killed' as const })), rename } }))
+    expect(await t.agentTerminals?.rename(row.id, '쿠폰 고치기')).toBe(true)
+    expect(rename).toHaveBeenCalledWith(row.id, '쿠폰 고치기')
+    expect(effects).toBe(1)
+    expect(await t.agentTerminals?.rename('agt_ba9876543210', null)).toBe(false)
+    expect(effects).toBe(1)
+    const a = acp()
+    const c = hostOrchDeps(base({ onEffect: () => void (effects += 1), acpSessions: a }))
+    expect(await c.acpSessions?.rename(ACP, null)).toBe(true)
+    expect(a.rename).toHaveBeenCalledWith(ACP, null)
+    expect(effects).toBe(2)
+    expect(await c.acpSessions?.rename('acp_ba9876543210', 'x')).toBe(false)
+    expect(effects).toBe(2)
   })
 
   it('without ACP sessions, an acp_ id is forwarded as any other was', async () => {

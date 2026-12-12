@@ -20,6 +20,7 @@ const setup = (o: { owns?: boolean; answer?: string | null | Error; terminalAnsw
     onAgentNeedsYou: vi.fn((id: string) => void calls.push(`needs ${id}`)),
     onAgentTurnDone: vi.fn((id: string, x: string | null) => void calls.push(`done ${id} ${x}`)),
     onAgentEnded: vi.fn((id: string) => void calls.push(`ended ${id}`)),
+    rename: vi.fn((id: string, title: string) => void calls.push(`rename ${id} ${title}`)),
     isAgent: (id: string) => held.has(id)
   }
   const terminalAnswer = vi.fn(o.terminalAnswer ?? (async () => null))
@@ -115,6 +116,47 @@ describe('the app-held Slack follows an agent chat', () => {
     expect(() => feed.acpSession(acp({}))).not.toThrow()
     expect(() => feed.acpSession(null)).not.toThrow()
     expect(() => feed.agentTerminal({ t: 'x' })).not.toThrow()
+    expect(calls).toEqual([])
+  })
+})
+
+// Release step 7, Task 1: the name a person gives a session is its thread's title, as a Claude session's rename is
+describe('the app-held Slack names a session by the name a person gave it (release step 7, Task 1)', () => {
+  it('follows a terminal and a chat by the name first; without one, by the title, else the name', () => {
+    const { feed, calls } = setup()
+    feed.agentTerminal(agt({ customTitle: '쿠폰 고치기', title: 'Fix' }))
+    feed.acpSession(acp({ customTitle: '쿠폰 고치기' }))
+    feed.agentTerminal(agt({ id: 'agt_ba9876543210', customTitle: null }))
+    feed.acpSession(acp({ id: ACP2, customTitle: null }))
+    expect(calls).toEqual([`register ${AGT} 쿠폰 고치기 /w`, `register ${ACP} 쿠폰 고치기 /w`, 'register agt_ba9876543210 Antigravity /w', `register ${ACP2} T /w`])
+  })
+
+  it("a rename moves a followed terminal's thread title once, a clear moves it back, and a push that says nothing of it moves nothing", () => {
+    const { feed, calls } = setup()
+    feed.agentTerminal(agt({ title: 'Fix', customTitle: null }))
+    feed.agentTerminal(agt({ customTitle: '쿠폰 고치기' }))
+    feed.agentTerminal(agt({ customTitle: '쿠폰 고치기' }))
+    feed.agentTerminal(agt({}))
+    feed.agentTerminal(agt({ customTitle: null }))
+    expect(calls).toEqual([`register ${AGT} Fix /w`, `rename ${AGT} 쿠폰 고치기`, `rename ${AGT} Fix`])
+  })
+
+  it("a rename moves a followed chat's thread title once, and its repeated status posts nothing", () => {
+    const { feed, calls } = setup()
+    feed.acpSession(acp({ status: 'working', customTitle: null }))
+    feed.acpSession(acp({ status: 'waiting', prompt: 'permission', customTitle: null }))
+    // The Host tells the status it stands in again with the name: the card is the one already told of
+    feed.acpSession(acp({ status: 'waiting', prompt: 'permission', customTitle: '쿠폰 고치기' }))
+    feed.acpSession(acp({ status: 'working', customTitle: '쿠폰 고치기' }))
+    feed.acpSession(acp({ status: 'waiting', prompt: 'permission', customTitle: '쿠폰 고치기' }))
+    feed.acpSession(acp({ status: 'waiting', prompt: 'permission', customTitle: null }))
+    expect(calls).toEqual([`register ${ACP} T /w`, `needs ${ACP}`, `rename ${ACP} 쿠폰 고치기`, `needs ${ACP}`, `rename ${ACP} T`])
+  })
+
+  it('a session it does not follow is not renamed', () => {
+    const { feed, calls } = setup()
+    feed.agentTerminal(agt({ slack: false, customTitle: '쿠폰 고치기' }))
+    feed.acpSession(acp({ slack: false, customTitle: '쿠폰 고치기' }))
     expect(calls).toEqual([])
   })
 })
@@ -290,6 +332,7 @@ describe("the app-held Slack quotes an agent terminal's last answer (release ste
         onAgentNeedsYou: () => {},
         onAgentTurnDone: (id, x) => void calls.push(`done ${id} ${x}`),
         onAgentEnded: () => {},
+        rename: () => {},
         isAgent: (id) => held.has(id)
       },
       owns: () => owns,

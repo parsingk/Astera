@@ -83,6 +83,9 @@ import { eventCountFor, timelineWith } from './timeline'
 import { workerDoneFieldError } from './sendArgs'
 import type { SessionState } from '../hooks/sessionState'
 import type { AcpLifecycle } from '../acpSessions/lifecycle'
+import { isAcpSessionId } from '../acpSessions/ids'
+import { isAgentTerminalId } from '../agentTerminals/ids'
+import { agentSessionTitle } from '../agentTerminals/registry'
 import type { ChatAnswer, ChatRequest } from '../chat/types'
 import {
   CHAT_TURNS_DEFAULT,
@@ -227,7 +230,11 @@ export interface HostSession {
   id: string
   /** `terminal` is an agent CLI in a pty; `chat` is a chat session's line process. */
   kind: 'terminal' | 'chat'
+  /** An agent session's (`agt_`, `acp_`) is the name a person gave it while it has one (`customTitle`), else the one it was
+   *  started with. */
   title: string | null
+  /** The name a person gave an agent session (release step 7, `agent-rename`); absent for none, and for every other row. */
+  customTitle?: string
   accountId: string | null
   cwd: string | null
   alive: boolean
@@ -313,6 +320,11 @@ export interface AcpSessionsPort {
   send(id: string, text: string, by?: { person: true }): Promise<ChatSendResult>
   turnOf(id: string): ChatTurnState | undefined
   chatTurns(id: string, last: number): Promise<ChatTurn[]>
+  /** Gives the session the name a person chose (release step 7), as agentSessionTitle leaves it; null or a blank name clears
+   *  it. Its record is written once, then a session whose agent runs is told again in the status it stands in, which the
+   *  app's push carries the name on. False for an id this manager does not hold, with nothing written or told. Never
+   *  rejects for a record it cannot write: that is logged, and the name holds until the Host restarts. */
+  rename(id: string, title: string | null): Promise<boolean>
 }
 
 /** What a terminal session of a registered agent is started with (S5b): `agentId` is the registration's `ext_` id, whose
@@ -360,8 +372,15 @@ export interface AgentTerminalsPort {
   list(): HostSession[]
   has(id: string): boolean
   /** Who started the session (`createdBy`), as its record says: the agent rules read it (ADR-UA-11). `preset` and
-   *  `conversationId` (once the agent has one) tell which agent's history its conversation is in. */
-  record(id: string): { createdBy?: string; preset?: string; conversationId?: string } | undefined
+   *  `conversationId` (once the agent has one) tell which agent's history its conversation is in. `customTitle` is the
+   *  name a person gave it (release step 7). */
+  record(id: string): { createdBy?: string; preset?: string; conversationId?: string; customTitle?: string } | undefined
+  /** Gives the session the name a person chose (release step 7), as agentSessionTitle leaves it; null or a blank name clears
+   *  it. Its record is written once, then a running session is told again as the state it is in (notify false), which the
+   *  app's push carries the name on; an ended one is told nothing. False for an id this Host does not hold, with nothing
+   *  written or told. Never rejects for a record it cannot write: that is logged, and the name holds until the Host
+   *  restarts. */
+  rename(id: string, title: string | null): Promise<boolean>
   /** The session's last answer, trimmed, read from its agent's own history (agy's files, OpenCode's database) by its
    *  conversation; null for a session this Host does not hold, one with no conversation yet (nothing is read), an empty
    *  answer, a conversation the store does not hold, and a store that cannot be read (told in the Host's log): it never
@@ -915,8 +934,9 @@ export interface OrchServerDeps {
    *  one, and `sessions list --acp` lists them beside the ACP sessions, as the agent sessions started with --agent. Their
    *  read, send and turn are a terminal's, through `listSessions`, `readSession`, `sendSession` and `sessionTurn`, which
    *  the Host joins them into. **Only the Host injects it**; absent, `--agent --kind terminal` answers 409. `stop` ends an
-   *  agent coordinator (release step 2): the Host's `stopCoordinator` sends it an `agt_` id. */
-  agentTerminals?: Pick<AgentTerminalsPort, 'create' | 'list' | 'stop'>
+   *  agent coordinator (release step 2): the Host's `stopCoordinator` sends it an `agt_` id. `rename` is `agent-rename`'s
+   *  (release step 7). */
+  agentTerminals?: Pick<AgentTerminalsPort, 'create' | 'list' | 'stop' | 'rename'>
   /** The Host's one input path into agent sessions (release step 5, host/agentInput.ts): the scheduler's and Slack's text,
    *  typed only when the agent is free. **Only the Host injects it**; absent, `agent-send` answers 409. */
   agentInput?: AgentInput
@@ -2793,6 +2813,28 @@ export async function handleCommand(
     if (r.code === 'NOT_FOUND') return coded(404, `unknown session: ${id}`, 'NOT_FOUND')
     if (r.code === 'ENDED') return coded(409, `session ${id} has ended`, 'SESSION_ENDED', r.typed ? { typed: true } : undefined)
     return coded(400, 'there is no text to type', 'EMPTY_TEXT')
+  }
+  // 앱이 에이전트 세션(`agt_`·`acp_`)에 사람이 붙인 이름을 주는 길 (release step 7) — agent-send 처럼 내부 명령이다(CLI 사용법에
+  // 없고, 스키마 밖이라 아래 switch 가 아니라 여기서 답한다). 앱만 보낸다: Host 의 문(orch.ts)이 먼저 막고, 여기서도 막는다.
+  // 이름은 agentSessionTitle 로 다듬어 기록에 남고, 빈 이름이나 null 은 지운다. 답은 다듬은 이름이다.
+  if (cmd === 'agent-rename') {
+    if (caller.role !== 'app') return denied('agent-rename is the app’s to send')
+    const id = str(args.id)
+    if (id === null) return bad('--id is required: an agent session id')
+    if (args.title !== null && typeof args.title !== 'string') return bad('--title is required: the name, or null to clear it')
+    const terminal = isAgentTerminalId(id)
+    if (!terminal && !isAcpSessionId(id)) return coded(404, `unknown session: ${id}`, 'NOT_FOUND')
+    const sessions = terminal ? deps.agentTerminals : deps.acpSessions
+    if (!sessions) return conflict('agent sessions are named by the Astera Host, and this caller is not one')
+    const title = agentSessionTitle(args.title)
+    let held: boolean
+    try {
+      held = await sessions.rename(id, title)
+    } catch (e) {
+      return conflict(`could not rename ${id}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    if (!held) return coded(404, `unknown session: ${id}`, 'NOT_FOUND')
+    return okBody({ ok: true, title })
   }
   if (cmd === 'handoff') {
     // Its own toggle and none of the orchestration state below — the same footing as browser-js

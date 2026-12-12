@@ -18,7 +18,7 @@ const row = (id: string, alive: boolean, slack?: boolean): HostSession => ({
 /** The manager's three members the push reads, over a fixed list of sessions and their turns. */
 const fakeTerminals = (
   turns: Record<string, { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 'permission' | 'question' | null; slack?: boolean }>,
-  records: Record<string, { preset?: string; conversationId?: string }> = {}
+  records: Record<string, { preset?: string; conversationId?: string; customTitle?: string }> = {}
 ) => {
   let cb: ((id: string, s: AgentTerminalSignal) => void) | null = null
   let unsubscribed = 0
@@ -122,6 +122,27 @@ describe('the agent terminal state push (S5b Task 8)', () => {
     const told: HostMessage[] = []
     push.greeted((m) => told.push(m), new Set([HOST_YIELD_AGENT_TERMINALS]))
     expect(told[0]).toMatchObject({ id: 'agt_0123456789ab', conversationId: 'ses_1', agentKind: 'opencode', notify: false })
+  })
+
+  // Release step 7: the name a person gave the session rides on every state, null when it has none, so the app's tab, its
+  // notification and its own Slack follow a rename, and a clear
+  it("carries the person's name for the session from its record, null when it has none, on each signal and in the greeting", () => {
+    const f = fakeTerminals(
+      { agt_0123456789ab: { alive: true, state: 'working', prompt: null }, agt_ba9876543210: { alive: true, state: 'working', prompt: null } },
+      { agt_0123456789ab: { preset: 'antigravity', customTitle: '쿠폰 고치기' }, agt_ba9876543210: { preset: 'opencode' } }
+    )
+    const sent: HostMessage[] = []
+    const push = attachAgentTerminalPush({ terminals: f.terminals, broadcast: (m) => sent.push(m) })
+    f.tell('agt_0123456789ab', { state: 'working', prompt: null, alive: true, notify: false })
+    f.tell('agt_ba9876543210', { state: 'working', prompt: null, alive: true, notify: false })
+    // A session the manager no longer holds has no record to read it from: nothing is said of it
+    f.tell('agt_ffffffffffff', { state: 'unknown', prompt: null, alive: false, notify: false })
+    expect(sent[0]).toMatchObject({ id: 'agt_0123456789ab', customTitle: '쿠폰 고치기' })
+    expect(sent[1]).toMatchObject({ id: 'agt_ba9876543210', customTitle: null })
+    expect(sent[2]).not.toHaveProperty('customTitle')
+    const told: HostMessage[] = []
+    push.greeted((m) => told.push(m), new Set([HOST_YIELD_AGENT_TERMINALS]))
+    expect(told).toEqual([expect.objectContaining({ id: 'agt_0123456789ab', customTitle: '쿠폰 고치기' }), expect.objectContaining({ id: 'agt_ba9876543210', customTitle: null })])
   })
 
   it('a throwing broadcast costs the manager nothing', () => {

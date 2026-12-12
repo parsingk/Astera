@@ -19,12 +19,15 @@ export function agentTerminalStateOf(m: unknown): (AgentTerminalState & { notify
   if (v.t !== 'agent-terminal-state' || typeof v.id !== 'string' || !isAgentTerminalId(v.id)) return null
   if (!STATES.has(v.state) || !PROMPTS.has(v.prompt) || typeof v.alive !== 'boolean' || typeof v.notify !== 'boolean') return null
   if (v.title !== undefined && typeof v.title !== 'string') return null
+  // The name a person gave the session (release step 7), or null for none; an older Host says nothing of it
+  if (v.customTitle !== undefined && v.customTitle !== null && typeof v.customTitle !== 'string') return null
   return {
     id: v.id,
     state: v.state as AgentTerminalState['state'],
     prompt: v.prompt as AgentTerminalState['prompt'],
     alive: v.alive,
     ...(typeof v.title === 'string' ? { title: v.title } : {}),
+    ...(v.customTitle !== undefined ? { customTitle: v.customTitle as string | null } : {}),
     notify: v.notify
   }
 }
@@ -72,9 +75,15 @@ export function createAgentTerminalStates(d: {
       }
       const { notify, ...state } = s
       try {
-        // Most pushes carry no title: the one an earlier push carried stays (what a window that mounts later reads)
-        const held = last.get(state.id)?.title
-        if (state.alive) last.set(state.id, state.title === undefined && held !== undefined ? { ...state, title: held } : state)
+        // Most pushes carry no title: the one an earlier push carried stays (what a window that mounts later reads). The name a
+        // person gave the session stays the same way through a push that says nothing of it
+        const before = last.get(state.id)
+        const kept = {
+          ...state,
+          ...(state.title === undefined && before?.title !== undefined ? { title: before.title } : {}),
+          ...(state.customTitle === undefined && before?.customTitle !== undefined ? { customTitle: before.customTitle } : {})
+        }
+        if (state.alive) last.set(state.id, kept)
         else last.delete(state.id)
         for (const v of agentAttentionSteps(d.attention.get(state.id), s)) d.attention.set(state.id, v)
         // The session ended: its verdict goes, as a chat session's does at its exit. A resume starts from idle.
@@ -114,13 +123,21 @@ export function adoptAgentTerminal(
   return true
 }
 
-/** The name an agent terminal session is told by (the desktop notification's title): the registration's name, from the
- *  `ext_` id its note carries. Null for a session the app does not hold, or whose registration is gone. */
+/** The name an agent terminal session is told by (the desktop notification's title): the name a person gave it (release
+ *  step 7, `customTitleOf`: the Host's last push, as createAgentTerminalStates keeps it), as a Claude session's rename is its
+ *  notification's title; else the registration's name, from the `ext_` id its note carries. Null for a session the app does
+ *  not hold, or whose registration is gone. */
 export function agentTerminalNameOf(
   id: string,
-  d: { agentOf(id: string): { agentId: string } | null; reviewers(): ReadonlyArray<{ id: string; name: string }> }
+  d: {
+    agentOf(id: string): { agentId: string } | null
+    reviewers(): ReadonlyArray<{ id: string; name: string }>
+    customTitleOf?(id: string): string | null | undefined
+  }
 ): string | null {
   const agent = d.agentOf(id)
   if (!agent) return null
+  const custom = d.customTitleOf?.(id)
+  if (typeof custom === 'string' && custom !== '') return custom
   return d.reviewers().find((r) => r.id === agent.agentId)?.name ?? null
 }

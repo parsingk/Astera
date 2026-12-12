@@ -3799,6 +3799,18 @@ describe('Host-local spawn (S2)', () => {
     expect(await orch.call({ cmd: 'agent-send', args, sessionId: '', from: app })).toMatchObject({ status: 200, body: { ok: true } })
     expect(agentInput.deliver).toHaveBeenCalledTimes(1)
   })
+  it('answers agent-rename for the app only: an agent, CLI, MCP or plugin caller is refused before anything is named (release step 7)', async () => {
+    const rename = vi.fn(async () => true)
+    const orch = orchOver({ agentTerminals: { list: () => [], create: vi.fn(), stop: vi.fn(), rename } as never })
+    const app = { role: 'app' as const, toOthers: () => {} }
+    const args = { id: 'agt_0123456789ab', title: '  쿠폰 고치기 ' }
+    for (const role of ['cli', 'mcp', 'plugin'] as const)
+      expect((await orch.call({ cmd: 'agent-rename', args, sessionId: 'sess_agent', from: { role, toOthers: () => {} } })).status, role).toBe(403)
+    expect((await orch.call({ cmd: 'agent-rename', args, sessionId: '' })).status).toBe(403)
+    expect(rename).not.toHaveBeenCalled()
+    expect(await orch.call({ cmd: 'agent-rename', args, sessionId: '', from: app })).toMatchObject({ status: 200, body: { ok: true, title: '쿠폰 고치기' } })
+    expect(rename).toHaveBeenCalledWith('agt_0123456789ab', '쿠폰 고치기')
+  })
   // Plugin Phase 5 C8: where the app drives a Task's checks, it asks the Host's plugins through this; nobody else may
   it('answers checks-plugin-run for the app only, with the plugin’s answer, and 501 without completion checks', async () => {
     const answer = { name: 'D', status: 'failed' as const, summary: '1 leftover' }

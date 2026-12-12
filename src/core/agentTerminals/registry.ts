@@ -26,6 +26,9 @@ export interface AgentTerminalRecord {
   createdBy?: string
   startedBy?: 'agent'
   conversationId?: string
+  /** The name a person gave the session (release step 7, `agent-rename`), as agentSessionTitle leaves it; absent for none.
+   *  `title` stays the one it was started with. */
+  customTitle?: string
   /** The session posts its progress to Slack (release step 5), and the thread it owns there, once it has one. */
   slack?: boolean
   slackThread?: NotedThread | null
@@ -36,6 +39,27 @@ export interface AgentTerminalRecord {
   ask: boolean
   status: TerminalLaunch['status']
   statusReason?: string
+}
+
+/** The longest name a person can give an agent session, in characters. */
+const AGENT_SESSION_TITLE_MAX = 100
+
+/**
+ * The name a person gives an agent session (`agt_` or `acp_`, release step 7) as its record keeps it: control characters
+ * dropped (a tab or a line break is a space), every run of spaces one, no space at either end, and at most 100 characters,
+ * never half of one. Null for a blank name, which clears it, and for anything that is not text.
+ */
+export function agentSessionTitle(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw
+    .replace(/[\t\n\v\f\r]/g, ' ')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const chars = Array.from(text)
+  const cut = chars.length > AGENT_SESSION_TITLE_MAX ? chars.slice(0, AGENT_SESSION_TITLE_MAX).join('').trimEnd() : text
+  return cut === '' ? null : cut
 }
 
 const registryFile = (profileDir: string): string => path.join(profilePaths(profileDir).agentTerminals, 'registry.json')

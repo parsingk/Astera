@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { removeFixture } from '../testFixtures'
-import { readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentTerminalRecord } from './registry'
+import { agentSessionTitle, readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentTerminalRecord } from './registry'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -53,5 +53,31 @@ describe('agent terminal registry', () => {
     fs.writeFileSync(file(p), JSON.stringify({ schemaVersion: 1, sessions: [record('agt_000000000003'), { title: 'no id' }] }))
     expect((await readAgentTerminalRegistry(p)).map((r) => r.id)).toEqual(['agt_000000000003'])
     expect(kept()).toHaveLength(2)
+  })
+})
+
+// Release step 7, Task 1: the name a person gives an agent session (`agt_` or `acp_`), as its record keeps it
+describe('agentSessionTitle', () => {
+  it('trims, drops control characters and makes each run of spaces one', () => {
+    expect(agentSessionTitle('  쿠폰  고치기 ')).toBe('쿠폰 고치기')
+    expect(agentSessionTitle('a\u0007b')).toBe('ab')
+    expect(agentSessionTitle('a\tb\r\nc\u3000d')).toBe('a b c d')
+    expect(agentSessionTitle('a \u0007 b\u009b')).toBe('a b')
+  })
+
+  it('is null for a blank name, and for anything but text', () => {
+    expect(agentSessionTitle('   ')).toBeNull()
+    expect(agentSessionTitle('')).toBeNull()
+    expect(agentSessionTitle('\u0001\u0002')).toBeNull()
+    for (const raw of [null, undefined, 7, {}, ['a']]) expect(agentSessionTitle(raw), JSON.stringify(raw)).toBeNull()
+  })
+
+  it('keeps 100 characters, never half of one', () => {
+    expect(agentSessionTitle('x'.repeat(150))).toBe('x'.repeat(100))
+    const emoji = agentSessionTitle('😀'.repeat(150))
+    expect(Array.from(emoji ?? '')).toHaveLength(100)
+    expect(emoji).toBe('😀'.repeat(100))
+    // A cut that lands after a space leaves none at the end
+    expect(agentSessionTitle(`${'y'.repeat(99)} z`)).toBe('y'.repeat(99))
   })
 })

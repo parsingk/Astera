@@ -84,6 +84,7 @@ import {
   type AcpLifecycle
 } from '../core/acpSessions/lifecycle'
 import { localRuntimeId, newAcpSessionId, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
+import { agentSessionTitle } from '../core/agentTerminals/registry'
 import { createAcpPermissionGate, type AcpPermissionGate } from './acpPermissions'
 import { checkConversationAgent, checkConversationStore, conversationOpen } from './agentConversation'
 import { ACP_LOAD_OPEN_MS, BindingRefused, bindingMismatch, checkpointBriefing, handshakeMismatch, shownHandshake, UNSUPPORTED_RESUME, type BindingMismatch } from './acpResume'
@@ -138,7 +139,8 @@ export interface AcpSessionManager {
   start(): Promise<void>
   create(o: AcpSessionCreate, c: { callerBoxed: boolean }): Promise<HostSession>
   rows(): HostSession[]
-  /** The sessions whose agent process is alive now (the test `rows` gives `alive`); title is the row's, or the id. */
+  /** The sessions whose agent process is alive now (the test `rows` gives `alive`); title is the row's (the name a person gave
+   *  it first), or the agent's name, or the id. */
   live(): Array<{ id: string; cwd: string; title: string }>
   has(id: string): boolean
   record(id: string): AcpSessionRecord | undefined
@@ -152,6 +154,8 @@ export interface AcpSessionManager {
   chatTurns(id: string, last: number): Promise<ChatTurn[]>
   /** Remembers the Slack thread the session owns (null: none) in its record. An unknown id is ignored. */
   setSlackThread(id: string, t: NotedThread | null): void
+  /** The name a person gives the session (release step 7): AcpSessionsPort.rename. */
+  rename(id: string, title: string | null): Promise<boolean>
   subscribe(cb: (id: string, s: AcpSessionSignal) => void): () => void
   /** Task 10. Without `checkpoint`: the session itself again, natively (session/resume, else session/load), from
    *  NATIVE_RESUME_FROM and only with the binding it was started with (BINDING_MISMATCH names what differs). With it: a
@@ -266,6 +270,8 @@ interface Live {
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+/** The name a person gave a session (release step 7), when its record holds one: a record an edit spoiled holds none. */
+const customTitleOf = (r: AcpSessionRecord): string | undefined => (typeof r.customTitle === 'string' && r.customTitle !== '' ? r.customTitle : undefined)
 
 function coded(message: string, code: string, agent?: string): CodedError {
   return Object.assign(new Error(message), { code, ...(agent !== undefined ? { agent } : {}) })
@@ -566,16 +572,21 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   /** Tells subscribers what the lifecycle means for a chat session, when that changed. `quiet`: only remembered (a
    *  record loaded at start, which nothing has heard of yet). */
   function signal(s: Live, quiet = false): void {
-    const l = s.rec.lifecycle
-    let next: AcpSessionSignal
-    if (NO_PROCESS.has(l)) next = { type: 'ended' }
-    else {
-      const status = chatStatusOf(l)
-      next = { type: 'status', status, ...(l === 'awaitingApproval' ? { prompt: 'permission' as const } : {}) }
-    }
+    const next = signalOf(s.rec.lifecycle)
     if (s.told !== null && JSON.stringify(s.told) === JSON.stringify(next)) return
     s.told = next
     if (quiet) return
+    tellAll(s, next)
+  }
+
+  /** What the lifecycle means for a chat session's subscribers. */
+  function signalOf(l: AcpLifecycle): AcpSessionSignal {
+    if (NO_PROCESS.has(l)) return { type: 'ended' }
+    return { type: 'status', status: chatStatusOf(l), ...(l === 'awaitingApproval' ? { prompt: 'permission' as const } : {}) }
+  }
+
+  /** Tells every subscriber, each apart: one that throws stops neither the others nor the session. */
+  function tellAll(s: Live, next: AcpSessionSignal): void {
     for (const cb of [...listeners]) {
       try {
         cb(s.id, next)
@@ -1089,10 +1100,13 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
   function rowOf(s: Live): HostSession {
     const r = s.rec
+    const custom = customTitleOf(r)
     return {
       id: r.id,
       kind: 'chat',
-      title: r.title,
+      // The name a person gave it, while it has one (release step 7)
+      title: custom ?? r.title,
+      ...(custom !== undefined ? { customTitle: custom } : {}),
       accountId: null,
       cwd: r.cwd,
       alive: aliveOf(s),
@@ -1109,7 +1123,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   /** A new session of `p`'s agent: create's, and a checkpoint restart's (`restart`: the session it is made from, and how
    *  many of that one's turns its briefing carries). `past` (round 3, R10): the past conversation it opens instead of a new
    *  one, and the id its create claimed it under; a start of it that fails is forgotten, not left failed. */
-  async function startNew(o: AcpSessionCreate, p: Prepared, restart?: { from: string; turns: number }, past?: { id: string; conversationId: string }): Promise<HostSession> {
+  async function startNew(o: AcpSessionCreate, p: Prepared, restart?: { from: string; turns: number; customTitle?: string }, past?: { id: string; conversationId: string }): Promise<HostSession> {
     const shuttingDown = (): CodedError => coded('the Host is shutting down: no ACP session is started', 'CANCELED')
     // Each wait may outlast the Host: a create it disposed under writes and spawns nothing more
     if (disposed) throw shuttingDown()
@@ -1123,6 +1137,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       schemaVersion: 1,
       id,
       title: o.title ?? null,
+      // A checkpoint restart goes on under the name a person gave the session it replaces (release step 7)
+      ...(restart?.customTitle !== undefined ? { customTitle: restart.customTitle } : {}),
       cwd: o.cwd,
       agent: { id: catalogIdOf(reg), instanceId: reg.id, name: reg.name, adapter: 'acp' },
       // The registration's own command and args, never the resolved spawn (a Windows shim would read as changed)
@@ -1413,7 +1429,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           ...(typeof old.bypass === 'boolean' ? { bypassPermissions: old.bypass } : {})
         },
         p,
-        { from: s.id, turns: turns.length }
+        { from: s.id, turns: turns.length, customTitle: customTitleOf(s.rec) }
       )
     } finally {
       s.restarting = false
@@ -1480,7 +1496,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     conversationHolder: (conversationId) => ownHolderOf(conversationId),
 
     rows: () => [...sessions.values()].map(rowOf),
-    live: () => [...sessions.values()].filter(aliveOf).map((s) => ({ id: s.rec.id, cwd: s.rec.cwd, title: s.rec.title || s.rec.agent.name || s.rec.id })),
+    live: () => [...sessions.values()].filter(aliveOf).map((s) => ({ id: s.rec.id, cwd: s.rec.cwd, title: customTitleOf(s.rec) || s.rec.title || s.rec.agent.name || s.rec.id })),
     has: (id) => sessions.has(id),
     record: (id) => {
       const s = sessions.get(id)
@@ -1629,6 +1645,25 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       s.rec.slackThread = t
       s.rec.updatedAt = now().toISOString()
       void persist(s)
+    },
+
+    async rename(id, title) {
+      const s = sessions.get(id)
+      if (s === undefined) return false
+      const name = agentSessionTitle(title)
+      if (name === null) delete s.rec.customTitle
+      else s.rec.customTitle = name
+      s.rec.updatedAt = now().toISOString()
+      // Written once (a write that fails is logged by persist, and the name holds until the Host restarts), then told
+      await persist(s)
+      // A session whose agent runs is told the status it stands in again, which the app's push carries the name on; an
+      // ended one is told nothing, since its end is told once
+      const next = signalOf(s.rec.lifecycle)
+      if (!disposed && next.type === 'status') {
+        s.told = next
+        tellAll(s, next)
+      }
+      return true
     },
 
     subscribe(cb) {

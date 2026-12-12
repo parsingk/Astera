@@ -17,6 +17,10 @@
 // The thread the notifier opens goes into the session's own record (`setSlackThread`, through `noteThread`), so a Host
 // restart resumes it. A reply in it is typed only through agentInput (slackRoutes.ts), never here.
 //
+// **A session's thread is titled by the name a person gave it** (release step 7, `customTitle`), else its title, else its
+// agent's name, as a Claude session's rename titles its thread. A rename is told as the state it stands in again: a
+// followed session's thread title moves then, and that repeat is no news (a chat's card already told of is not told again).
+//
 // Imports only core and this folder: this bundles into the Host.
 import type { AgentTerminalsPort, HostSession } from '../core/orchestration/command'
 import type { AcpSessionRecord } from '../core/acpSessions/registry'
@@ -43,7 +47,7 @@ export interface HostSlackAgentSessions {
 }
 
 export function createHostSlackAgentSessions(d: {
-  notifier: Pick<SlackNotifier, 'registerAgent' | 'onAgentNeedsYou' | 'onAgentTurnDone' | 'onAgentEnded' | 'isAgent' | 'hasTransport'>
+  notifier: Pick<SlackNotifier, 'registerAgent' | 'onAgentNeedsYou' | 'onAgentTurnDone' | 'onAgentEnded' | 'isAgent' | 'hasTransport' | 'rename'>
   /** Read once, here: built after the Slack composition, so each is a getter, and one that is not there yet is logged. */
   agentTerminals: () => SlackAgentTerminals | null
   acp: () => SlackAcpSessions | null
@@ -77,6 +81,8 @@ export function createHostSlackAgentSessions(d: {
   let disposed = false
   /** Which manager holds each session followed here, for its thread's record. */
   const kinds = new Map<string, 'terminal' | 'chat'>()
+  /** The title each session followed here was last given the notifier, so a rename moves it once. */
+  const titles = new Map<string, string>()
   /** Told ended while the notifier still holds them for the end's delay: a start again inside it is followed anew. */
   const ending = new Set<string>()
   /** Each followed agent chat's last status, for its working→idle edge. */
@@ -95,11 +101,20 @@ export function createHostSlackAgentSessions(d: {
   const follow = (id: string, kind: 'terminal' | 'chat', title: string, cwd: string, thread: NotedThread | null): void => {
     kinds.set(id, kind)
     ending.delete(id)
+    titles.set(id, title)
     d.notifier.registerAgent({ id, title, cwd }, { thread })
   }
+  /** A followed session's thread title, moved when the name a person gave it changed. */
+  const retitle = (id: string, title: string): void => {
+    if (!followed(id) || titles.get(id) === title) return
+    titles.set(id, title)
+    d.notifier.rename(id, title)
+  }
+  const terminalTitle = (r: HostSession): string => r.customTitle || r.title || r.agent?.name || r.id
+  const chatTitle = (r: AcpSessionRecord): string => r.customTitle || r.title || r.agent.name || r.id
   const followTerminal = (r: HostSession): boolean => {
     if (!r.alive || r.slack !== true) return false
-    follow(r.id, 'terminal', r.title || r.agent?.name || r.id, r.cwd ?? '', r.slackThread ?? null)
+    follow(r.id, 'terminal', terminalTitle(r), r.cwd ?? '', r.slackThread ?? null)
     return true
   }
   /** Followed already, or now when its manager lists it running with Slack. */
@@ -113,11 +128,12 @@ export function createHostSlackAgentSessions(d: {
     if (followed(id)) return true
     const r = acp?.recordOf(id) ?? null
     if (r === null || r.slack !== true) return false
-    follow(id, 'chat', r.title || r.agent.name || id, r.cwd, r.slackThread ?? null)
+    follow(id, 'chat', chatTitle(r), r.cwd, r.slackThread ?? null)
     return true
   }
   const ended = (id: string): void => {
     cancelWaits(id)
+    titles.delete(id)
     if (!followed(id)) return
     ending.add(id)
     d.notifier.onAgentEnded(id)
@@ -161,7 +177,10 @@ export function createHostSlackAgentSessions(d: {
       if (disposed) return
       safe(`a signal of ${id}`, () => {
         if (!s.alive) return ended(id)
-        if (!terminalFollowed(id) || !s.notify) return
+        if (!terminalFollowed(id)) return
+        const row = terminals?.list().find((r) => r.id === id)
+        if (row !== undefined) retitle(id, terminalTitle(row))
+        if (!s.notify) return
         if (s.prompt !== null) d.notifier.onAgentNeedsYou(id)
         // With no transport (the app holds Slack, or Slack is off) nothing would be posted: no wait, and no copy of the
         // agent's store for a quote nobody reads
@@ -177,9 +196,12 @@ export function createHostSlackAgentSessions(d: {
           return ended(id)
         }
         if (!chatFollowed(id)) return
+        const r = acp.recordOf(id)
+        if (r !== null) retitle(id, chatTitle(r))
         const before = chatStatus.get(id)
         chatStatus.set(id, s.status)
-        if (s.status === 'waiting' && s.prompt === 'permission') d.notifier.onAgentNeedsYou(id)
+        // A card's wait told again (a rename's repeat) is the card already told of
+        if (s.status === 'waiting' && s.prompt === 'permission' && before !== 'waiting') d.notifier.onAgentNeedsYou(id)
         else if (before === 'working' && s.status === 'idle') void chatTurnDone(acp, id)
       })
     }) ?? null

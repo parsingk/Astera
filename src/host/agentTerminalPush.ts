@@ -17,8 +17,8 @@ export interface AgentTerminalPush {
 
 const holdsAgents = (y: ReadonlySet<string>): boolean => y.has(HOST_YIELD_AGENT_TERMINALS)
 
-/** `row` is the session's row as the manager lists it: its agent's name, folder and Slack choice ride along, none for a session the manager no longer lists. `rec` is its record: the conversation (once it has one) and the agent's kind. */
-const stateMessage = (id: string, s: AgentTerminalSignal, row?: HostSession, rec?: { preset?: string; conversationId?: string }): HostMessage => ({
+/** `row` is the session's row as the manager lists it: its agent's name, folder and Slack choice ride along, none for a session the manager no longer lists. `rec` is its record: the conversation (once it has one), the agent's kind, and the name a person gave it (release step 7), null for none, so a clear is told too. */
+const stateMessage = (id: string, s: AgentTerminalSignal, row?: HostSession, rec?: { preset?: string; conversationId?: string; customTitle?: string }): HostMessage => ({
   t: 'agent-terminal-state',
   id,
   state: s.state,
@@ -30,6 +30,7 @@ const stateMessage = (id: string, s: AgentTerminalSignal, row?: HostSession, rec
     : {}),
   ...(rec?.conversationId ? { conversationId: rec.conversationId } : {}),
   ...(rec?.preset === 'antigravity' || rec?.preset === 'opencode' ? { agentKind: rec.preset } : {}),
+  ...(rec !== undefined ? { customTitle: typeof rec.customTitle === 'string' && rec.customTitle !== '' ? rec.customTitle : null } : {}),
   notify: s.notify
 })
 

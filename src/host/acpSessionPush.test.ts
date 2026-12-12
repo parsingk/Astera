@@ -4,7 +4,7 @@ import { HOST_YIELD_ACP_SESSIONS, type HostMessage } from '../core/host/protocol
 import type { AcpSessionSignal } from './acpSessions'
 import type { AcpSessionRecord } from '../core/acpSessions/registry'
 
-const rec = (id: string, o: { title?: string | null; restartOf?: string; slack?: boolean } = {}): AcpSessionRecord =>
+const rec = (id: string, o: { title?: string | null; restartOf?: string; slack?: boolean; customTitle?: string } = {}): AcpSessionRecord =>
   ({
     schemaVersion: 1,
     id,
@@ -13,7 +13,8 @@ const rec = (id: string, o: { title?: string | null; restartOf?: string; slack?:
     agent: { id: 'opencode', instanceId: 'ext_1', name: 'OpenCode', adapter: 'acp' },
     lifecycle: 'ready',
     ...(o.restartOf !== undefined ? { restartOf: o.restartOf } : {}),
-    ...(o.slack === true ? { slack: true } : {})
+    ...(o.slack === true ? { slack: true } : {}),
+    ...(o.customTitle !== undefined ? { customTitle: o.customTitle } : {})
   }) as unknown as AcpSessionRecord
 
 type Stand = { status: 'idle' | 'working' | 'waiting'; prompt: 'permission' | null }
@@ -54,7 +55,7 @@ describe('the ACP session state push (release step 5, Task 3)', () => {
     f.tell(ACP, { type: 'status', status: 'waiting', prompt: 'permission' })
     expect(sent).toEqual([
       {
-        m: { t: 'acp-session-state', id: ACP, status: 'waiting', prompt: 'permission', title: '이슈 #4', name: 'OpenCode', cwd: 'D:/p', slack: false, restartOf: 'acp_0ddba11ba11d' },
+        m: { t: 'acp-session-state', id: ACP, status: 'waiting', prompt: 'permission', title: '이슈 #4', customTitle: null, name: 'OpenCode', cwd: 'D:/p', slack: false, restartOf: 'acp_0ddba11ba11d' },
         older: false,
         current: true
       }
@@ -70,7 +71,24 @@ describe('the ACP session state push (release step 5, Task 3)', () => {
     const sent: HostMessage[] = []
     attachAcpSessionPush({ acp: f.acp, broadcast: (m) => sent.push(m) })
     f.tell(ACP, { type: 'status', status: 'idle' })
-    expect(sent).toEqual([{ t: 'acp-session-state', id: ACP, status: 'idle', prompt: null, title: 'OpenCode', name: 'OpenCode', cwd: 'D:/p', slack: true }])
+    expect(sent).toEqual([{ t: 'acp-session-state', id: ACP, status: 'idle', prompt: null, title: 'OpenCode', customTitle: null, name: 'OpenCode', cwd: 'D:/p', slack: true }])
+  })
+
+  // Release step 7: the name a person gave the session rides beside its title, which stays the record's own (an older app
+  // reads that one), null when it has none
+  it("carries the person's name for the session beside the record title, on each signal and in the greeting", () => {
+    const f = fake({ [ACP]: { rec: rec(ACP, { title: '이슈 #4', customTitle: '쿠폰 고치기' }), stand: { status: 'idle', prompt: null } } })
+    const sent: HostMessage[] = []
+    const push = attachAcpSessionPush({ acp: f.acp, broadcast: (m) => sent.push(m) })
+    f.tell(ACP, { type: 'status', status: 'working' })
+    f.tell(ACP, { type: 'ended' })
+    expect(sent).toMatchObject([
+      { status: 'working', title: '이슈 #4', customTitle: '쿠폰 고치기' },
+      { status: 'ended', title: '이슈 #4', customTitle: '쿠폰 고치기' }
+    ])
+    const told: HostMessage[] = []
+    push.greeted((m) => told.push(m), new Set([HOST_YIELD_ACP_SESSIONS]))
+    expect(told).toMatchObject([{ id: ACP, status: 'idle', customTitle: '쿠폰 고치기' }])
   })
 
   it('tells ended as status ended', () => {

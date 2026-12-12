@@ -80,7 +80,7 @@ import { findHostHeld, hostHeldLive, nativeOfForwardedRekey } from './host/hostN
 import { applyAdoptRolling } from './host/adoptRolling'
 import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdopt'
 import { reattachSessions, type ReattachResult } from './host/reattach'
-import { adoptAgentTerminal, agentTerminalNameOf, agentTerminalStateOf, createAgentTerminalStates } from './agentTerminals'
+import { adoptAgentTerminal, agentTerminalNameOf, agentTerminalStateOf, createAgentTerminalStates, type AgentTerminalStates } from './agentTerminals'
 import { createSlackAgentFeed } from './slackAgentFeed'
 import { agentScheduleTap, createAcpScheduleFeed, registerAgentSchedule } from './agentSend'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
@@ -466,6 +466,10 @@ export interface HostWiring {
    *  sessionSignals.ts): handed the Host client below, and every chat event of this app's adapters. Optional so a
    *  test wiring can omit it. */
   sessionSignals?: SessionSignalForwarder
+  /** Hands index.ts the Host's agent terminal states as main last heard them (release step 7), once and unconditionally from
+   *  inside `registerIpc`, which builds them: its desktop notifier titles an agent terminal by the name a person gave it
+   *  (`agentTerminalNameOf`'s `customTitleOf`). Optional so a test wiring can omit it. */
+  onAgentTerminalStates?: (states: Pick<AgentTerminalStates, 'stateOf'>) => void
   /** Hands over the shutdown handle once the client is built. Called from inside `registerIpc`, not
    *  from a boot path — the same shape as `OrchWiring.onTabResumeReady` — and read from will-quit.
    *  Not called at all when there is no Host bundle to talk to: there is then nothing to stop. */
@@ -1084,6 +1088,8 @@ export function registerIpc(
   // S5b Task 8: the Host's agent terminal sessions' state, as it pushes it (`agent-terminal-state`), to the renderer and
   // to the attention verdict above, whose move into waiting is the desktop notification. Fed by the Host wiring below.
   const agentTerminalStates = createAgentTerminalStates({ attention, send, log: (m) => hostWiring?.log(`host: ${m}`) })
+  // Release step 7: index.ts's desktop notifier titles an agent terminal by the name a person gave it, as main last heard it
+  hostWiring?.onAgentTerminalStates?.(agentTerminalStates)
   // Release step 5: where the Host last said each agent chat session (`acp_`) stands, and the scheduler's feed from it. Built
   // below, with the scheduler; the schedule IPC reads its `stateOf`.
   let acpScheduleFeed: ReturnType<typeof createAcpScheduleFeed> | null = null

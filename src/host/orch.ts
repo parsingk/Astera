@@ -2108,6 +2108,9 @@ export function createHostOrch(a: {
         // agent's shell would otherwise reach another session's input (or call its own text a person's with `by: 'slack'`).
         // The Host's own Slack calls `agentInput.deliver` in this process, not this command. The command layer answers the rest.
         if (cmd === 'agent-send' && from?.role !== 'app') return { status: 403, body: { error: 'agent-send is the app’s to send' } }
+        // **`agent-rename` names an agent session, so it is the app's alone too** (release step 7): the name is a person's, and
+        // an agent's shell would otherwise rename another session. The command layer answers the rest, and refuses it again.
+        if (cmd === 'agent-rename' && from?.role !== 'app') return { status: 403, body: { error: 'agent-rename is the app’s to send' } }
         // **Beside roll-journal, for its reason (Slack in the Host, P17).** The app, after its settings screen
         // wrote slack.json, has the Host read it again. Never a command layer command, never a receipt.
         if (cmd === 'slack-reload') {

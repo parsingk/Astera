@@ -36,6 +36,8 @@ export function attachAcpSessionPush(d: {
       status,
       prompt,
       title: r.title || r.agent.name,
+      // The name a person gave it (release step 7), null for none: `title` stays the record's own, which an older app reads
+      customTitle: typeof r.customTitle === 'string' && r.customTitle !== '' ? r.customTitle : null,
       name: r.agent.name,
       cwd: r.cwd,
       // The record's own choice: only an explicit true is a Slack thread.
