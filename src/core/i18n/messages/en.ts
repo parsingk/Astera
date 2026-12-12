@@ -2143,6 +2143,7 @@ export const en: Record<keyof typeof ko, string> = {
   'session.new.multiAccountAuto': '(Multi-account: automatic)',
   'session.new.rollPromptPlaceholder': 'Continue the work',
   'session.new.rollPromptHint': 'Sent when resuming (default if left blank)',
+  'session.new.previewMark': 'Preview',
   'session.new.slackNotify': 'Slack progress notifications',
   'session.new.slackNeedsWebhook': '(Set a webhook URL in Settings first)',
   'session.new.saveDefaultAccount': 'Remember this account for this project',

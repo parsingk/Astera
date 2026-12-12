@@ -2257,6 +2257,7 @@ export const ko = {
   'session.new.multiAccountAuto': '(다계정: 자동)',
   'session.new.rollPromptPlaceholder': '이어서 작업 진행해 줘',
   'session.new.rollPromptHint': '재개 시 이 문구를 전송 (비우면 기본값)',
+  'session.new.previewMark': '미리보기',
   'session.new.slackNotify': 'Slack 진행상황 알림',
   'session.new.slackNeedsWebhook': '(설정에서 Webhook URL 등록 필요)',
   // Nothing to do with the default account above — this only remembers which account this project used,

@@ -214,6 +214,7 @@ const KINDS = '<button type="button" class="segmented active">session.kind.termi
 const ROWS =
   '<div class="field"><label>session.resume.conversationLabel</label><span class="path">쿠폰 오류</span></div>' +
   '<div class="field"><label>session.field.projectFolder</label><span class="path">D:/work/astera</span></div>'
+const LIMIT_ROW = '<label class="row check-small"><input type="checkbox"/>session.new.rollLabel<span class="check-note">session.new.previewMark</span></label>'
 const ROLL = '<label class="row check-small"><input type="checkbox"/>session.new.rollLabel</label>'
 const TAIL =
   '<label class="row check-small"><input type="checkbox"/>session.new.schedLabel</label>' +
@@ -243,7 +244,8 @@ describe('세션 이어하기 with only the entry’s own kind', () => {
     const regSelect = renderToStaticMarkup(
       createElement(AgentRegistrationSelect, { kind: 'antigravity', choices: [{ id: agy.id, name: 'Antigravity', missing: false }], value: agy.id, onChange: () => {}, notice: null, disabled: false })
     )
-    expect(d.html()).toBe(HEAD + KINDS + ROWS + field(regSelect) + TAIL)
+    // The one addition (D9.1): the Antigravity terminal's auto-resume row, before the schedule row
+    expect(d.html()).toBe(HEAD + KINDS + ROWS + field(regSelect) + LIMIT_ROW + TAIL)
     expect(d.picker()).toBeUndefined()
   })
 
@@ -294,6 +296,17 @@ describe('세션 이어하기 with other kinds', () => {
     expect(g.confirmDisabled()).toBe(true)
   })
 
+  it('offers the limit row for another agent’s conversation continued in an Antigravity terminal, not in OpenCode or in 대화', async () => {
+    world.loggedIn = new Set(['a1'])
+    world.reviewers = [agy, oc]
+    const d = await open(claudeEntry, { accounts: [a1] })
+    expect(d.html()).not.toContain('session.new.previewMark')
+    await d.pick({ kind: 'agent', id: agy.id })
+    expect(d.html()).toContain(LIMIT_ROW)
+    await d.pick({ kind: 'agent', id: oc.id })
+    expect(d.html()).not.toContain('session.new.previewMark')
+  })
+
   // Ruling 7: picking the other kind is the consent; the hint says what goes over, rolling and the profile go for an agent
   it('says what goes over once another kind is picked, and hides 롤링 and 프로필 for an agent', async () => {
     world.loggedIn = new Set(['a1', 'b1'])
@@ -306,7 +319,9 @@ describe('세션 이어하기 with other kinds', () => {
     await d.pick({ kind: 'agent', id: agy.id })
     const html = d.html()
     expect(html).toContain(hint('Antigravity'))
-    expect(html).not.toContain('session.new.rollLabel')
+    // Claude's own row is gone for an agent; Antigravity's terminal offers its preview row in its place (D9.1)
+    expect(html).not.toContain('session.new.rollLabel</label>')
+    expect(html).toContain(LIMIT_ROW)
     expect(html).not.toContain('agentProfiles.resumeAs')
     expect(html).toContain('session.new.bypassPermissions')
     expect(html).not.toContain('session.resume.crossAccountHint')
@@ -608,7 +623,7 @@ describe('세션 이어하기’s account row while its reads land', () => {
     const regSelect = renderToStaticMarkup(
       createElement(AgentRegistrationSelect, { kind: 'antigravity', choices: [{ id: agy.id, name: 'Antigravity', missing: false }], value: agy.id, onChange: () => {}, notice: null, disabled: false })
     )
-    expect(d.html()).toBe(HEAD + KINDS + ROWS + field(regSelect) + TAIL)
+    expect(d.html()).toBe(HEAD + KINDS + ROWS + field(regSelect) + LIMIT_ROW + TAIL)
   })
 
   it('an agent row whose registrations cannot be read says so in place of the list, as before, once the login check is in', async () => {

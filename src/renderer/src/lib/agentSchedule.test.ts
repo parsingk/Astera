@@ -51,6 +51,7 @@ describe('wiring', () => {
   })
   it('after a reload App seeds the schedule banner of the restored agent terminal and chat tabs', () => {
     expect(app).toContain('for (const a of acp) seedSchedState(a.id)')
-    expect(app).toContain('for (const a of agents) seedSchedState(a.sessionId)')
+    // Task 3 (release step 9): the same loop asks for the terminal's limit banner too
+    expect(app).toMatch(/for \(const a of agents\) \{\s*seedSchedState\(a\.sessionId\)\s*seedRollState\(a\.sessionId\)/)
   })
 })

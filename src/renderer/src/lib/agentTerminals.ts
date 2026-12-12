@@ -13,6 +13,7 @@ import { acpRefusalMessage, closeAcpSession, type AcpCall } from './acpSessions'
 import { callErrorText } from './remoteSessions'
 import { agentTerminalCodeMessage } from './spawnErrors'
 import type { AgentHistoryStore } from '../../../core/agentHistory/types'
+import type { AgentLimitChoice } from '../../../core/agentTerminals/limitChoice'
 
 /** The presets that open as a terminal session (core/agentTerminals/ids.ts TERMINAL_PRESETS). */
 export type AgentTerminalPreset = 'antigravity' | 'opencode'
@@ -292,8 +293,11 @@ export function createAgentTerminalArgs(f: {
   /** A past conversation of the agent to start on (History's 이어서 열기): its id and the store it lives in, together. */
   conversation?: string
   conversationStore?: AgentHistoryStore
+  /** The Antigravity limit auto-resume choice (release step 9, preview): sent only when set; a blank text is left out. */
+  limitResume?: AgentLimitChoice
 }): Record<string, unknown> {
   const title = f.title.trim()
+  const limitText = f.limitResume?.prompt?.trim()
   return {
     agent: f.agentId,
     kind: 'terminal',
@@ -301,7 +305,8 @@ export function createAgentTerminalArgs(f: {
     ...(title ? { title } : {}),
     ...(f.slack === true ? { slack: true } : {}),
     ...(typeof f.bypassPermissions === 'boolean' ? { bypassPermissions: f.bypassPermissions } : {}),
-    ...(f.conversation !== undefined && f.conversationStore !== undefined ? { conversation: f.conversation, conversationStore: f.conversationStore } : {})
+    ...(f.conversation !== undefined && f.conversationStore !== undefined ? { conversation: f.conversation, conversationStore: f.conversationStore } : {}),
+    ...(f.limitResume !== undefined ? { limitResume: limitText ? { prompt: limitText } : {} } : {})
   }
 }
 
@@ -316,7 +321,7 @@ export function agentTerminalRefusalMessage(r: { status: number; body: unknown }
  *  words. A call that failed before any Host answered throws, its own words. */
 export async function startAgentTerminal(
   call: AcpCall,
-  f: { agentId: string; cwd: string; title: string; agentName: string; slack?: boolean; bypassPermissions?: boolean }
+  f: { agentId: string; cwd: string; title: string; agentName: string; slack?: boolean; bypassPermissions?: boolean; limitResume?: AgentLimitChoice }
 ): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
   return sendAgentTerminalCreate(call, createAgentTerminalArgs(f), f)
 }

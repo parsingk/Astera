@@ -2118,6 +2118,7 @@ export const es: Catalog = {
   'session.new.multiAccountAuto': '(Varias cuentas: automático)',
   'session.new.rollPromptPlaceholder': 'Continúa con el trabajo',
   'session.new.rollPromptHint': 'Se envía al reanudar (valor predeterminado si se deja vacío)',
+  'session.new.previewMark': 'Vista previa',
   'session.new.slackNotify': 'Notificaciones de progreso en Slack',
   'session.new.slackNeedsWebhook': '(Hay que registrar la URL del webhook en la configuración)',
   'session.new.saveDefaultAccount': 'Recordar esta cuenta para este proyecto',

@@ -549,6 +549,7 @@ export function PaneGrid({
                 onRow={onAgentRow}
                 endError={agentEndErrors[a.sessionId] ?? null}
                 schedState={schedStates[a.sessionId] ?? null}
+                rollState={rollStates[a.sessionId] ?? null}
                 onEnd={onAgentEnd ? () => onAgentEnd(a) : undefined}
               />
             </div>

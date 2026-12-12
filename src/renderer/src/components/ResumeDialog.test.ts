@@ -66,6 +66,8 @@ const TAIL =
 const KINDS = '<button type="button" class="segmented active">session.kind.terminal</button><button type="button" class="segmented" disabled="">session.kind.chat</button></div></div>'
 const ACCOUNT = '<div class="field"><label>session.field.account</label><span class="check-note">session.resume.checkingLogin</span></div>'
 const ROLL = '<label class="row check-small"><input type="checkbox"/>session.new.rollLabel</label>'
+// Release step 9 (the person, D9.1): an Antigravity conversation's terminal window gains Claude's auto-resume row, marked a preview
+const LIMIT_ROW = '<label class="row check-small"><input type="checkbox"/>session.new.rollLabel<span class="check-note">session.new.previewMark</span></label>'
 const C102087C_CLAUDE = HEAD + KINDS + ROWS + ACCOUNT + ROLL + TAIL
 const C102087C_OWNER_GONE =
   HEAD + KINDS + ROWS + '<div class="field"><label>session.resume.originAccount</label><span class="path">gone<em class="origin-deleted">session.resume.originDeleted</em></span></div>' + ACCOUNT + ROLL + TAIL
@@ -87,10 +89,10 @@ describe('ResumeDialog for an Antigravity or OpenCode entry', () => {
       const claude = render(claudeEntry, kind)
       expect(claude).toContain(ACCOUNT + ROLL)
       const want = claude.replace(ACCOUNT + ROLL, agentAccount)
-      expect(render(agentEntry, kind), kind).toBe(want)
+      expect(render(agentEntry, kind), kind).toBe(kind === 'terminal' ? want.replace(agentAccount, agentAccount + LIMIT_ROW) : want)
       expect(render({ ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2' } }, kind), kind).toBe(want)
     }
-    expect(render(agentEntry)).toBe(HEAD + KINDS + ROWS + agentAccount + TAIL)
+    expect(render(agentEntry)).toBe(HEAD + KINDS + ROWS + agentAccount + LIMIT_ROW + TAIL)
     // 대화 picked: its scheduler row is New Session's agent chat one
     expect(render(agentEntry, 'chat')).toBe(
       HEAD +
@@ -108,7 +110,8 @@ describe('ResumeDialog for an Antigravity or OpenCode entry', () => {
     const claude = render(claudeEntry)
     expect(claude).toContain(NOTE)
     for (const kind of ['terminal', 'chat'] as const) {
-      expect(render(agentEntry, kind, false), kind).toBe(render(claudeEntry, kind).replace(ACCOUNT + ROLL, '<div class="field"><label>session.field.account</label></div>'))
+      const account = '<div class="field"><label>session.field.account</label></div>'
+      expect(render(agentEntry, kind, false), kind).toBe(render(claudeEntry, kind).replace(ACCOUNT + ROLL, account + (kind === 'terminal' ? LIMIT_ROW : '')))
     }
     expect(render(agentEntry, 'terminal', true)).not.toContain(NOTE)
     // Claude's chat runs, the agent sessions do not: each says its own
@@ -121,10 +124,22 @@ describe('ResumeDialog for an Antigravity or OpenCode entry', () => {
     expect(render(agentEntry, 'terminal', false)).not.toContain(NOTE)
   })
 
+  it('ResumeDialog shows the limit row for an Antigravity terminal target and not for a chat target', () => {
+    const row = '<label class="row check-small"><input type="checkbox"/>session.new.rollLabel<span class="check-note">session.new.previewMark</span></label>'
+    expect(render(agentEntry, 'terminal')).toContain(row)
+    expect(render(agentEntry, 'chat')).not.toContain('session.new.previewMark')
+    expect(render(agentEntry, 'chat')).not.toContain('session.new.rollLabel')
+    // an OpenCode conversation and a Claude one keep their windows: no preview mark
+    const opencodeEntry: HistoryEntry = { ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2', steps: 1 } }
+    expect(render(opencodeEntry, 'terminal')).not.toContain('session.new.previewMark')
+    expect(render(claudeEntry, 'terminal')).not.toContain('session.new.previewMark')
+  })
+
   it('shows no explanatory text for what it hides, and never the word CLI', () => {
     for (const kind of ['terminal', 'chat'] as const) {
       const html = render(agentEntry, kind)
-      for (const gone of ['session.new.kindHostOld', 'session.resume.originAccount', 'session.new.rollLabel', 'agentProfiles', 'history.agent']) expect(html).not.toContain(gone)
+      for (const gone of ['session.new.kindHostOld', 'session.resume.originAccount', 'agentProfiles', 'history.agent']) expect(html).not.toContain(gone)
+      if (kind === 'chat') expect(html).not.toContain('session.new.rollLabel')
       expect(html).not.toMatch(/\bCLI\b/)
     }
   })
@@ -170,7 +185,7 @@ describe('ResumeDialog wiring for an agent entry', () => {
   const start = dialog.slice(dialog.indexOf('const startAgent = async'), dialog.indexOf('\n  }\n', dialog.indexOf('const startAgent = async')))
 
   it('starts the agent terminal on the conversation with 권한, Slack and the schedule as New Session’s agent terminal start does', () => {
-    expect(start).toContain('continueConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) })')
+    expect(start).toContain('continueConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}), ...limitFields })')
     expect(start).toContain("registerAgentScheduleAfterStart({ id: r.tab.sessionId, kind: 'terminal', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })")
     // The folder may have gone while the dialog was open: said, and nothing starts
     expect(start.indexOf('window.api.system.pathExists(entry.projectPath)')).toBeLessThan(start.indexOf('continueConversation('))

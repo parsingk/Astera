@@ -8,6 +8,7 @@ import { providerOf } from '../../../core/providers/meta'
 import { resumeAccountOptions, resumeChatAllowed } from '../../../core/resume'
 import { acpRefusalMessage, acpRowsOf, acpTabOf, createAgentSessionArgs, type AcpCall, type AcpTabRef } from './acpSessions'
 import { createAgentTerminalArgs, sendAgentTerminalCreate, type AgentTerminalTab } from './agentTerminals'
+import type { AgentLimitChoice } from '../../../core/agentTerminals/limitChoice'
 import type { PickGroup, PickItem, SessionPick } from './sessionPick'
 import { agentTerminalCodeMessage } from './spawnErrors'
 
@@ -27,16 +28,16 @@ export function agentChoices<T extends { id: string; preset?: string; name: stri
 
 /** `sessions-create` for a history resume of an agent's conversation: a new terminal in the conversation's folder, on the
  *  conversation. Slack is asked for as New Session's agent terminal start asks: only when its box is ticked. */
-export function continueArgs(entry: HistoryEntry, f: { agentId: string; bypassPermissions: boolean; slack?: boolean }): Record<string, unknown> {
+export function continueArgs(entry: HistoryEntry, f: { agentId: string; bypassPermissions: boolean; slack?: boolean; limitResume?: AgentLimitChoice }): Record<string, unknown> {
   if (!entry.agent) throw new Error('not an agent conversation')
-  return createAgentTerminalArgs({ agentId: f.agentId, cwd: entry.projectPath, title: '', slack: f.slack, bypassPermissions: f.bypassPermissions, conversation: entry.sessionId, conversationStore: entry.agent.store })
+  return createAgentTerminalArgs({ agentId: f.agentId, cwd: entry.projectPath, title: '', slack: f.slack, bypassPermissions: f.bypassPermissions, conversation: entry.sessionId, conversationStore: entry.agent.store, limitResume: f.limitResume })
 }
 
 /** The resume through the folder's call: the new terminal's tab, or the refusal in the app's words. */
 export function continueConversation(
   call: AcpCall,
   entry: HistoryEntry,
-  f: { agentId: string; agentName: string; bypassPermissions: boolean; slack?: boolean }
+  f: { agentId: string; agentName: string; bypassPermissions: boolean; slack?: boolean; limitResume?: AgentLimitChoice }
 ): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
   return sendAgentTerminalCreate(call, continueArgs(entry, f), { cwd: entry.projectPath, agentName: f.agentName })
 }
@@ -237,8 +238,8 @@ export function continueOtherCanOpen(s: {
 
 /** `sessions-create` for a continue in an agent's terminal: a new terminal in the folder, the memo's one-line pointer its
  *  first prompt (the app's `firstPrompt`, Task 5), with 권한 and Slack as New Session's agent terminal start sends them. */
-export function continueMemoTerminalArgs(f: { agentId: string; cwd: string; pointer: string; bypassPermissions: boolean; slack?: boolean }): Record<string, unknown> {
-  return { ...createAgentTerminalArgs({ agentId: f.agentId, cwd: f.cwd, title: '', slack: f.slack, bypassPermissions: f.bypassPermissions }), firstPrompt: f.pointer }
+export function continueMemoTerminalArgs(f: { agentId: string; cwd: string; pointer: string; bypassPermissions: boolean; slack?: boolean; limitResume?: AgentLimitChoice }): Record<string, unknown> {
+  return { ...createAgentTerminalArgs({ agentId: f.agentId, cwd: f.cwd, title: '', slack: f.slack, bypassPermissions: f.bypassPermissions, limitResume: f.limitResume }), firstPrompt: f.pointer }
 }
 
 /** `sessions-create` for a continue in an agent's chat: New Session's agent chat start in the folder, the memo's text its
@@ -274,7 +275,7 @@ export async function continueInAgent(
   },
   entry: HistoryEntry,
   kind: SessionKind,
-  f: { agentId: string; agentName: string; cwd: string; bypassPermissions: boolean; slack?: boolean }
+  f: { agentId: string; agentName: string; cwd: string; bypassPermissions: boolean; slack?: boolean; limitResume?: AgentLimitChoice }
 ): Promise<{ terminal: AgentTerminalTab } | { chat: AcpTabRef } | { refusal: Message }> {
   const brief = await d.brief(entry.id, f.cwd)
   if ('error' in brief) return { refusal: continueBriefRefusal(brief.error) }
@@ -285,6 +286,6 @@ export async function continueInAgent(
     if (row) return { chat: acpTabOf(row, f.cwd) }
     return { refusal: acpRefusalMessage(r, { agent: f.agentName }) }
   }
-  const r = await sendAgentTerminalCreate(d.call, continueMemoTerminalArgs({ ...start, pointer: brief.pointer }), { cwd: f.cwd, agentName: f.agentName })
+  const r = await sendAgentTerminalCreate(d.call, continueMemoTerminalArgs({ ...start, pointer: brief.pointer, ...(f.limitResume !== undefined ? { limitResume: f.limitResume } : {}) }), { cwd: f.cwd, agentName: f.agentName })
   return 'tab' in r ? { terminal: r.tab } : r
 }

@@ -194,6 +194,15 @@ describe('the Host’s commands of an agent terminal', () => {
     return command
   }
 
+  it('createAgentTerminalArgs passes limitResume only when set, and a blank prompt as {}', () => {
+    const base = { agentId: 'ext_0000000a', cwd: 'D:/w', title: '' }
+    expect(createAgentTerminalArgs(base)).not.toHaveProperty('limitResume')
+    expect(createAgentTerminalArgs({ ...base, limitResume: { prompt: ' go on ' } })).toMatchObject({ limitResume: { prompt: 'go on' } })
+    expect(createAgentTerminalArgs({ ...base, limitResume: { prompt: '   ' } })).toMatchObject({ limitResume: {} })
+    expect(createAgentTerminalArgs({ ...base, limitResume: {} })).toMatchObject({ limitResume: {} })
+    expect(createAgentTerminalArgs({ ...base, limitResume: { prompt: '   ' } }).limitResume).not.toHaveProperty('prompt')
+  })
+
   it('starts with the agent, kind terminal, the folder and a title only when given', async () => {
     expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '  ' })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w' })
     expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: ' Fix ' })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', title: 'Fix' })

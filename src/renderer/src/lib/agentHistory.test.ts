@@ -69,6 +69,11 @@ describe('agentChoices', () => {
 })
 
 describe('continueArgs', () => {
+  it('carries the limit-resume choice only when set', () => {
+    expect(continueArgs(base, { agentId: 'a', bypassPermissions: false })).not.toHaveProperty('limitResume')
+    expect(continueArgs(base, { agentId: 'a', bypassPermissions: false, limitResume: { prompt: 'go on' } })).toMatchObject({ limitResume: { prompt: 'go on' } })
+  })
+
   it('starts a terminal in the conversation’s folder on its id and store', () => {
     expect(continueArgs(base, { agentId: 'a', bypassPermissions: false })).toEqual({
       agent: 'a',

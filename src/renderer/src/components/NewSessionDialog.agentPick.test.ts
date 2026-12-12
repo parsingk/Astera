@@ -320,3 +320,33 @@ describe('New Session › a picked agent › "권한 확인 없이 실행"', () 
     expect(forms).toContain("setDefaultAgent(rememberAt, { id: agent.id, kind: 'terminal' })")
   })
 })
+
+// Release step 9 Task 4 (the person, D9.1): an Antigravity terminal start offers Claude's auto-resume row, marked as a preview
+describe('New Session › a picked Antigravity terminal › the limit-resume row', () => {
+  const base = { picker, agent, cwd: 'D:/work/app', onOpen: () => {}, onCancel: () => {}, onStarting: () => {}, remember: false, onRemember: () => {}, rememberAt: 'D:/work/app', ...wtProps, ...perm }
+  const term = (extra: object = {}): string => renderToStaticMarkup(React.createElement(AgentTerminalStart, { ...base, ...extra }))
+
+  it('AgentTerminalStart shows the limit row for Antigravity only', () => {
+    const agy = term({ preset: 'antigravity' })
+    expect(agy).toContain('<label class="row check-small"><input type="checkbox"/>session.new.rollLabel<span class="check-note">session.new.previewMark</span></label>')
+    // unticked: no text input yet, and it is not a saved default
+    expect(agy).not.toContain('roll-prompt-input')
+    expect(term({ preset: 'opencode' })).not.toContain('session.new.rollLabel')
+    expect(term()).not.toContain('session.new.rollLabel')
+    expect(term({ preset: 'opencode' })).not.toContain('session.new.previewMark')
+  })
+
+  it('is absent in the chat kind', () => {
+    const chat = renderToStaticMarkup(React.createElement(AgentChatStart, { ...base, preset: 'antigravity' } as never))
+    expect(chat).not.toContain('session.new.rollLabel')
+    expect(chat).not.toContain('session.new.previewMark')
+  })
+
+  it('sends limitResume with the typed text when ticked, and none when unticked', () => {
+    const form = dialog.slice(dialog.indexOf('export function AgentTerminalStart('))
+    expect(form).toContain("const [limitOn, setLimitOn] = useState(false)")
+    expect(form).toContain("...(limitOn && preset === 'antigravity' ? { limitResume: { prompt: limitPrompt } } : {})")
+    // it is not one of the remembered choices
+    expect(form).not.toMatch(/setDefaultAgent\([^)]*limit/)
+  })
+})

@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useI18n } from '../i18n/I18nProvider'
 import { TerminalBody } from './TerminalBody'
 import { SessionStateBanners } from './SessionStateBanners'
-import type { SchedStateEvent } from '../../../core/types'
+import type { RollStateEvent, SchedStateEvent } from '../../../core/types'
 import { localAcpCall } from '../lib/acpSessions'
 import { callErrorText } from '../lib/remoteSessions'
 import { activationFocusHeld } from '../lib/focusHold'
@@ -66,7 +66,8 @@ export function AgentTerminalPane({
   onRow,
   endError = null,
   onEnd,
-  schedState = null
+  schedState = null,
+  rollState = null
 }: {
   tab: AgentTerminalTab
   /** The replay its terminal starts from and which pty main holds for it (a new one: a new terminal); undefined until
@@ -84,6 +85,8 @@ export function AgentTerminalPane({
   onEnd?: () => void
   /** The session's schedule, when it has a live one (release step 5): the same banner a Claude terminal wears. */
   schedState?: SchedStateEvent | null
+  /** The Host's wait for an Antigravity limit (release step 9, preview), drawn as the Claude terminal's waiting banner. */
+  rollState?: RollStateEvent | null
 }): ReactNode {
   const { tm } = useI18n()
   const [resuming, setResuming] = useState(false)
@@ -135,7 +138,7 @@ export function AgentTerminalPane({
   const said = error ?? endSaid
   return (
     <>
-      <SessionStateBanners sessionId={tab.sessionId} rollState={null} schedState={schedState} />
+      <SessionStateBanners sessionId={tab.sessionId} rollState={rollState} schedState={schedState} />
       {(!tab.alive || said !== null) && (
         <AgentTerminalHead tab={tab} resuming={resuming} error={said} onResume={() => void resume()} {...(endSaid !== null && onEnd ? { onEnd } : {})} />
       )}

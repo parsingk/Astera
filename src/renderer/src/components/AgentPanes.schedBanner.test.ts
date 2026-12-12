@@ -11,7 +11,7 @@ const read = (f: string): string => readFileSync(path.join(here, f), 'utf8')
 describe('agent tabs › the schedule banner', () => {
   it('the terminal pane draws SessionStateBanners for its session id', () => {
     const src = read('AgentTerminalPane.tsx')
-    expect(src).toContain('<SessionStateBanners sessionId={tab.sessionId} rollState={null} schedState={schedState} />')
+    expect(src).toContain('<SessionStateBanners sessionId={tab.sessionId} rollState={rollState} schedState={schedState} />')
   })
 
   it('the chat pane draws it in a strip of its own above the thread, with the pane always under one wrapper', () => {

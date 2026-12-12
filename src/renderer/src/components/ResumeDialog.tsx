@@ -12,6 +12,7 @@ import { isGhostAccountId } from '../../../core/accounts/ghostId'
 import { AccountSelect } from './AccountSelect'
 import { AgentBadge } from './ProviderBadge'
 import { Select, type SelectOption } from './Select'
+import { LimitResumeRow } from './LimitResumeRow'
 import { ScheduleFields } from './ScheduleFields'
 import { SessionAccountSelect } from './SessionAccountSelect'
 import { backdropProps } from '../lib/backdrop'
@@ -168,6 +169,9 @@ export function ResumeDialog({
   const [savedRoll, setSavedRoll] = useState<RollConfig | null>(null)
   const [rollOn, setRollOn] = useState(false)
   const [rollPrompt, setRollPrompt] = useState('')
+  // The Antigravity limit auto-resume choice (release step 9, preview): unticked on every open
+  const [limitOn, setLimitOn] = useState(false)
+  const [limitPrompt, setLimitPrompt] = useState('')
   const [savedSchedule, setSavedSchedule] = useState<ScheduleConfig | null>(null)
   const [schedOn, setSchedOn] = useState(false)
   const [schedule, setSchedule] = useState<ScheduleConfig | null>(null)
@@ -396,6 +400,9 @@ export function ResumeDialog({
   const samePick: SessionPick | null = entry.agent ? (agentId !== '' ? { kind: 'agent', id: agentId } : null) : selectedId !== '' ? { kind: 'account', id: selectedId } : null
   // Whether the window starts an agent: another kind's agent picked, else the entry's own
   const toAgent = otherPick !== null ? otherPick.pick.kind === 'agent' : entry.agent !== undefined
+  // The row is an Antigravity terminal's: its own conversation, or another agent's conversation continued there, never 대화
+  const limitOffered = kind === 'terminal' && (otherPick !== null ? otherPick.pick.kind === 'agent' && otherPick.kind === 'antigravity' : entry.agent?.kind === 'antigravity')
+  const limitFields = limitOffered && limitOn ? { limitResume: { prompt: limitPrompt } } : {}
   // Another kind picked: 대화 only where it can start one, the Host's answer awaited as the rules above await it
   const otherChat = otherPick !== null && continueTargetChat(otherPick, { chatEnabled, agentSessions: agentSessions && onOpenAgentSession !== undefined })
   useEffect(() => {
@@ -468,7 +475,7 @@ export function ResumeDialog({
         setRefusal({ text: tm(r.refusal) ?? '', final: refusalIsFinal(r.refusal) })
         return
       }
-      const r = await continueConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) })
+      const r = await continueConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}), ...limitFields })
       if (!mounted.current) return
       if ('tab' in r) {
         // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
@@ -516,7 +523,7 @@ export function ResumeDialog({
         { brief: (entryId, folder) => window.api.history.continueBrief(entryId, folder), call: localAcpCall(cwd) },
         entry,
         kind,
-        { agentId: target.pick.id, agentName: target.name, cwd, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) }
+        { agentId: target.pick.id, agentName: target.name, cwd, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}), ...limitFields }
       )
       if (!mounted.current) return
       if ('chat' in r) {
@@ -674,6 +681,7 @@ export function ResumeDialog({
             )}
           </div>
         )}
+        {limitOffered && <LimitResumeRow on={limitOn} onOn={setLimitOn} prompt={limitPrompt} onPrompt={setLimitPrompt} />}
         {/* The label follows the field below it — see NewSessionDialog's own note. */}
         <label className="row check-small">
           <input type="checkbox" checked={schedOn} onChange={(e) => setSchedOn(e.target.checked)} />

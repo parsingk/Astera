@@ -50,6 +50,7 @@ import { SessionAccountSelect } from './SessionAccountSelect'
 import { acpRefusalMessage, acpRowsOf, acpTabOf, createAgentSessionArgs, localAcpCall, type AcpTabRef } from '../lib/acpSessions'
 import { callErrorText } from '../lib/remoteSessions'
 import { startAgentTerminal, type AgentTerminalTab } from '../lib/agentTerminals'
+import { LimitResumeRow } from './LimitResumeRow'
 
 const SOFT_LIMIT = 12
 const MAX_ROLL_ACCOUNTS = 3
@@ -750,6 +751,7 @@ export function NewSessionDialog({
           <AgentTerminalStart
             picker={picker}
             agent={{ id: agentChosen.pick.id, name: agentChosen.name }}
+            preset={agentChosen.kind}
             cwd={cwd}
             onOpen={onAgentTerminal}
             onCancel={onCancel}
@@ -1141,6 +1143,7 @@ export function AgentChatStart({
 export function AgentTerminalStart({
   picker,
   agent,
+  preset,
   cwd,
   onOpen,
   onCancel,
@@ -1157,6 +1160,8 @@ export function AgentTerminalStart({
 }: {
   picker: React.ReactNode
   agent: { id: string; name: string }
+  /** The picked registration's preset: the limit auto-resume row (release step 9, preview) is Antigravity's alone. */
+  preset?: string
   cwd: string | null
   onOpen: (tab: AgentTerminalTab) => void
   onCancel: () => void
@@ -1180,6 +1185,9 @@ export function AgentTerminalStart({
   const [schedOn, setSchedOn] = useState(false)
   const [schedule, setSchedule] = useState<ScheduleConfig | null>(null)
   const [slack, setSlack] = useState(false)
+  // The Antigravity limit auto-resume choice (release step 9, preview): unticked on every open and never remembered
+  const [limitOn, setLimitOn] = useState(false)
+  const [limitPrompt, setLimitPrompt] = useState('')
   const [error, setError] = useState<string | null>(null)
   const mounted = useRef(true)
   useEffect(() => {
@@ -1190,6 +1198,10 @@ export function AgentTerminalStart({
   }, [])
   // What another agent's start was refused for is not this one's
   useEffect(() => setError(null), [agent.id])
+  useEffect(() => {
+    setLimitOn(false)
+    setLimitPrompt('')
+  }, [agent.id])
 
   const start = async (): Promise<void> => {
     if (!cwd || starting) return
@@ -1204,7 +1216,7 @@ export function AgentTerminalStart({
       if (folder.kind === 'failed') return setError(tm(spawnErrorMessage(folder.raw)))
       kept = folder.worktreeName
       // Through the folder it starts in (a new worktree's path once made), which main allows; its tab's calls go through it too
-      const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}) })
+      const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}), ...(limitOn && preset === 'antigravity' ? { limitResume: { prompt: limitPrompt } } : {}) })
       if (!mounted.current) return
       // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
       if ('tab' in r) await registerAgentScheduleAfterStart({ id: r.tab.sessionId, kind: 'terminal', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
@@ -1234,6 +1246,7 @@ export function AgentTerminalStart({
         </div>
       </div>
       {worktree}
+      {preset === 'antigravity' && <LimitResumeRow on={limitOn} onOn={setLimitOn} prompt={limitPrompt} onPrompt={setLimitPrompt} />}
       <AgentSchedSlackRows
         chat={false}
         schedOn={schedOn}

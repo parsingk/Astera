@@ -2104,6 +2104,7 @@ export const ja: Catalog = {
   'session.new.multiAccountAuto': '(複数アカウント: 自動)',
   'session.new.rollPromptPlaceholder': '続けて作業を進めて',
   'session.new.rollPromptHint': '再開時にこの文言を送信 (空欄なら既定値)',
+  'session.new.previewMark': 'プレビュー',
   'session.new.slackNotify': 'Slack 進捗通知',
   'session.new.slackNeedsWebhook': '(設定で Webhook URL の登録が必要)',
   'session.new.saveDefaultAccount': 'このプロジェクトでこのアカウントを記憶',

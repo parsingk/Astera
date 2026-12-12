@@ -15,7 +15,9 @@ const KEYS = [
   'agentTerminal.noConversation',
   'agentTerminal.busy',
   'agentTerminal.unsupportedAgent',
-  'agentTerminal.conversationOpen'
+  'agentTerminal.conversationOpen',
+  // Release step 9 Task 4: the mark after the limit-resume checkbox where an Antigravity terminal starts
+  'session.new.previewMark'
 ]
 
 // Each placeholder a key's words must keep, in every language
