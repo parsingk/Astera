@@ -21,7 +21,7 @@ import type { ConvTurn } from "../../../../core/history/convTypes";
 import { callErrorText, createRemoteAnswer, mergeTurns, pollEvery, remoteCall, remoteChatState, sameOrNext, type RemoteFacts, type RemoteSessionRef, readFacts } from "../../lib/remoteSessions";
 import { acpRefusalMessage, createAcpAnswer, type AcpCall, type AcpFactsReply } from "../../lib/acpSessions";
 import { ModelControl, type ModelControlProps } from "./ModelControl";
-import { acpModelControlOf, acpPickOutcome, headShowsModel, holdAcpOption, nextAcpPick, settledAcpPicks, type AcpConfigOptionFact } from "../../lib/acpModelControl";
+import { acpModelControlOf, acpPickOutcome, hasModelButton, headShowsModel, holdAcpOption, nextAcpPick, settledAcpPicks, type AcpConfigOptionFact } from "../../lib/acpModelControl";
 import { useComposerCompletion } from "./useComposerCompletion";
 import { linksForSend, relativeToRoot } from "./agentCompletion";
 import { agentAttachmentOf, attachmentsForSend, composerPathText, type AgentAttachment } from "@/lib/agentAttach";
@@ -162,6 +162,13 @@ export function RemoteConversationPane({
   const sentRef = useRef(new Map<string, string>());
   const sendingRef = useRef(false);
   const [sendRev, setSendRev] = useState(0);
+  const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (retryRef.current !== null) clearTimeout(retryRef.current);
+    },
+    []
+  );
   useEffect(() => {
     setHeld(new Map());
     sentRef.current = new Map();
@@ -192,7 +199,13 @@ export function RemoteConversationPane({
       }
       // The agent confirmed another value than the pick: the pick is let go, and what the facts show is right
       // BUSY: still held, tried again when the facts next say ready
-      if (outcome === "keep") return;
+      // It is tried again at the pane's poll interval: the facts may come back unchanged (a turn shorter than the poll), and
+      // then nothing else would wake this effect. Nothing was recorded as sent, and one send runs at a time, so a retry
+      // that finds the pick settled or sent sends nothing.
+      if (outcome === "keep") {
+        retryRef.current = setTimeout(() => setSendRev((n) => n + 1), REMOTE_CHAT_POLL_MS);
+        return;
+      }
       if (outcome === "refused" && r !== null) toast.error(refused(r));
       setHeld((h) => (h.get(pick.config) === pick.value ? new Map([...h].filter(([c]) => c !== pick.config)) : h));
     })();
@@ -214,6 +227,7 @@ export function RemoteConversationPane({
       onPickModel: pick(modelControl.modelId),
       effortChoices: modelControl.efforts,
       onPickEffort: pick(modelControl.effortId),
+      ...(hasModelButton(modelControl) ? {} : { hideModel: true }),
       permissionMode: modelControl.currentMode ?? "",
       permissionModes: modelControl.modes,
       // Drawn only for an agent that offers a mode

@@ -91,3 +91,21 @@ describe('the head row and a refused pick', () => {
     expect(acpPickOutcome({ status: 400, body: { error: 'x' } }, pick)).toBe('refused')
   })
 })
+
+describe('review fix wave: hideModel and the held pick retry', () => {
+  it('hideModel leaves the model button out and the mode pill in', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ModelControl, {
+        line: null, cli: 'acp', choices: [], onPickModel: () => undefined, effortChoices: [], onPickEffort: () => undefined,
+        permissionMode: 'build', permissionModes: [{ key: 'build', label: 'Build' }], onPickPermissionMode: () => undefined, hideModel: true
+      })
+    )
+    expect(html).not.toContain(translate('en', 'conversation.model.unknown'))
+    expect(html).toContain('Build')
+  })
+
+  it('a BUSY pick is tried again at the poll interval', () => {
+    const src = source('RemoteConversationPane.tsx')
+    expect(src).toMatch(/outcome === "keep"\) \{[\s\S]*setTimeout\(\(\) => setSendRev\(\(n\) => n \+ 1\), REMOTE_CHAT_POLL_MS\)/)
+  })
+})

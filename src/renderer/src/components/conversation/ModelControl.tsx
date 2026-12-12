@@ -52,6 +52,9 @@ export interface ModelControlProps {
   /** Whether the mode button is lit, where the caller knows better than "any mode but `default`" (an agent's first mode is
    *  its baseline, and it is not called `default`). Absent: that rule. */
   modeLit?: boolean;
+  /** The model/effort button is left out, for an agent chat that offers a mode and neither a model nor a thought level:
+   *  what an agent does not offer is absent, with no explanatory text. Claude's and Codex's never pass it. */
+  hideModel?: boolean;
 }
 
 /** What to write on the mode button: the same word its own row carries, so the two never disagree. A
@@ -75,7 +78,8 @@ export function ModelControl({
   permissionMode = "default",
   permissionModes = [],
   onPickPermissionMode,
-  modeLit
+  modeLit,
+  hideModel = false
 }: ModelControlProps): ReactNode {
   const { t } = useI18n();
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
@@ -109,7 +113,7 @@ export function ModelControl({
   return (
     <>
       <div className="flex min-w-0 items-center gap-1">
-        <button
+        {!hideModel && <button
           type="button"
           className="text-muted-foreground hover:text-foreground flex max-w-56 items-center gap-1 px-1.5 py-0.5 text-xs disabled:hover:text-muted-foreground"
           aria-label={t("conversation.model.aria")}
@@ -123,7 +127,7 @@ export function ModelControl({
         >
           {busy && <Loader2Icon className="size-3 shrink-0 animate-spin" aria-hidden="true" />}
           <span className="truncate">{line ?? t("conversation.model.unknown")}</span>
-        </button>
+        </button>}
         {onPickPermissionMode && (
           <button
             type="button"

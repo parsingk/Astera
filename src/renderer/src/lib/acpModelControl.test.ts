@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { t as translate } from '../../../core/i18n'
-import { acpModelControlOf, holdAcpOption, nextAcpPick, settledAcpPicks, type AcpConfigOptionFact } from './acpModelControl'
+import { acpModelControlOf, hasModelButton, headShowsModel, holdAcpOption, nextAcpPick, settledAcpPicks, type AcpConfigOptionFact } from './acpModelControl'
 
 // The option sets measured on the real agents (r8-measured.md): the agent's own names.
 const agy: AcpConfigOptionFact[] = [
@@ -165,5 +165,18 @@ describe('holding a pick', () => {
     const held = new Map([['mode', 'plan']])
     for (const l of ['closing', 'closed', 'failed'] as const) expect(settledAcpPicks(held, agy, l).size, l).toBe(0)
     for (const l of ['ready', 'running', 'awaitingApproval', 'disconnected'] as const) expect(settledAcpPicks(held, agy, l).size, l).toBe(1)
+  })
+
+  it('an agent with a mode and no model or thought level has no model button; with a thought level alone, the effort is the line', () => {
+    const modeOnly = agy.filter((o) => o.id === 'mode')
+    expect(hasModelButton(acpModelControlOf(modeOnly))).toBe(false)
+    expect(acpModelControlOf(modeOnly)!.modes.length).toBeGreaterThan(0)
+    expect(headShowsModel(modeOnly, false)).toBe(true)
+    const effortOnly = agy.filter((o) => o.id === 'thought_level')
+    const c = acpModelControlOf(effortOnly)!
+    expect(hasModelButton(c)).toBe(true)
+    expect(c.line).toBe('High')
+    expect(hasModelButton(acpModelControlOf(agy))).toBe(true)
+    expect(hasModelButton(null)).toBe(false)
   })
 })

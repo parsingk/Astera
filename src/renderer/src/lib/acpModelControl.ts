@@ -70,7 +70,8 @@ export function acpModelControlOf(
   const effortLabel = labelOf(effort, currentEffort, (n) => n)
   const modes = (mode?.options ?? []).map((v) => ({ key: v.value, label: v.name }))
   return {
-    line: modelLabel === null ? null : effortLabel === null ? modelLabel : format(modelLabel, effortLabel),
+    // The thought level alone reads as the line when the agent offers no model
+    line: modelLabel === null ? effortLabel : effortLabel === null ? modelLabel : format(modelLabel, effortLabel),
     models: (model?.options ?? []).map((v) => ({ key: v.value, label: modelLabelOf(v.name) })),
     modelId: model?.id ?? null,
     currentModel,
@@ -86,7 +87,13 @@ export function acpModelControlOf(
 
 /** Whether the head row still says the model: not while the model button does (a read-only pairing has no button). */
 export function headShowsModel(options: readonly AcpConfigOptionFact[] | undefined, readOnly: boolean): boolean {
-  return readOnly || acpModelControlOf(options ?? []) === null
+  return readOnly || !hasModelButton(acpModelControlOf(options ?? []))
+}
+
+/** Whether the control has anything for the model/effort button: a model row or a thought level row. A mode alone leaves
+ *  the button out (the mode pill still shows). */
+export function hasModelButton(c: AcpModelControl | null): boolean {
+  return c !== null && (c.models.length > 0 || c.efforts.length > 0)
 }
 
 /** A pick made while the session cannot take it: the latest per option wins, in the order the options were first picked.
