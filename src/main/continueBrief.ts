@@ -5,13 +5,18 @@
 // its text.
 //
 // Spec §10.2: the memo carries the task, the changed files, the unfinished work and the recent conversation, and never
-// the whole conversation or a credential. So an agent's conversation gives what a transcript gives, cut by the same
-// formatter (the last 5 requests and 6 messages, each at most 500 characters, credentials redacted), and nothing of an
-// account is read: no label, no e-mail. Acceptance criteria and test results are in no source, so none are written.
+// "provider 대화 전체나 credentials". So an agent's conversation gives what a transcript gives, cut by the same formatter
+// (the last 5 requests and 6 messages, each at most 500 characters, credentials redacted), and no part of the memo names
+// a path into an account's folder (fix round 1, controller ruling): such a path is one file read away from the whole
+// unredacted conversation, and the folder's name is made from the account's label. The source line names a Claude or
+// Codex conversation by its session id, and a path into an account folder written anywhere in the material is replaced
+// (accountFolderScrub). Acceptance criteria and test results are in no source, so none are written.
 import { randomUUID } from 'node:crypto'
 import { buildTabResumeBriefing, tabResumeLine, type TabResumeDeps } from '../core/orchestration/exec/resumePacket'
 import { sanitize } from '../core/orchestration/checkpoint'
-import { sanitizeResumePrompt } from '../core/sessions/commands'
+import { argvSafePointer } from '../core/sessions/commands'
+import { parseTranscriptForResume, type TranscriptResumeMaterial } from '../core/history/parser'
+import { parseCodexForResume } from '../core/history/codexParser'
 import type { HistoryEntry, Provider } from '../core/types'
 import type { AgentTranscript } from '../core/agentHistory/types'
 import type { HandoffLookup } from '../core/handoff/types'
@@ -37,6 +42,11 @@ export interface ContinueBriefDeps {
   preview(entryId: string): Promise<AgentTranscript | null>
   /** The provider of a Claude or Codex entry's account: which parser reads its transcript. Not read for an agent entry. */
   provider?: Provider
+  /** Every account's folder (Account.configDir: Claude's config folders, Codex's homes). A path into one, in either slash
+   *  style or from the home folder, is replaced wherever the material carries it. Absent, nothing is replaced. */
+  accountDirs?: readonly string[]
+  /** The person's home folder, for the `~`, `$HOME` and `%USERPROFILE%` spellings of an account folder under it. */
+  homedir?: string
   git?: TabResumeDeps['git']
   log?(message: string): void
   /** The handoff memo a Claude or Codex conversation's session left, by its id (main's HandoffStore), as a history
@@ -56,8 +66,61 @@ const TAIL_MESSAGES = 6
 const AGENT_NAMES = { antigravity: 'Antigravity', opencode: 'OpenCode' } as const
 const PROVIDER_NAMES = { claude: 'Claude', codex: 'Codex' } as const
 
-function titleOf(title: string): string {
-  const t = sanitize(title).trim()
+/** What a path into an account folder is replaced with. */
+export const ACCOUNT_FOLDER = '[account folder]'
+/** One or more separators, either slash: a path written by Windows, by POSIX, or escaped in JSON (`\\`). */
+const SEP = '[\\\\/]+'
+/** The home folder as a shell or a person writes it. */
+const HOME_SPELLINGS = '(?:~|\\$HOME|\\$\\{HOME\\}|%USERPROFILE%)'
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const segmentsOf = (p: string): string[] => p.split(/[\\/]+/).filter((x) => x !== '')
+
+/**
+ * Replaces each path into one of `dirs` with ACCOUNT_FOLDER: the folder itself and the rest of the path after it, up to a
+ * space or a quote, in either slash style and any case, and, for a folder under `homedir`, from `~`, `$HOME`, `${HOME}`
+ * or `%USERPROFILE%`. A folder whose name only begins with one's (`.codex-old` beside `.codex`) is not one. A root, a bare
+ * name and the home folder itself are never matched: they would take every path with them.
+ */
+export function accountFolderScrub(dirs: readonly string[], homedir?: string): (text: string) => string {
+  const home = homedir ? segmentsOf(homedir).map((s) => s.toLowerCase()) : null
+  const alternatives: string[] = []
+  for (const dir of dirs) {
+    const segs = segmentsOf(dir)
+    if (segs.length < 2) continue
+    const lower = segs.map((s) => s.toLowerCase())
+    const underHome = home !== null && lower.length >= home.length && home.every((h, i) => lower[i] === h)
+    if (underHome && lower.length === home!.length) continue
+    alternatives.push((/^[\\/]/.test(dir) ? SEP : '') + segs.map(escapeRegExp).join(SEP))
+    if (underHome) alternatives.push(HOME_SPELLINGS + SEP + segs.slice(home!.length).map(escapeRegExp).join(SEP))
+  }
+  if (alternatives.length === 0) return (text) => text
+  alternatives.sort((a, b) => b.length - a.length)
+  // Not a longer name (a letter, a digit, `_`, `-`, or `.` and one of them), then the rest of the path, if any
+  const re = new RegExp(`(?:${alternatives.join('|')})(?![\\w-]|\\.[\\w-])(?:[\\\\/][^\\s"'\`<>|]*)?`, 'gi')
+  return (text) => text.replace(re, ACCOUNT_FOLDER)
+}
+
+/** Every string in a value (a handoff memo), through `f`. */
+function mapStrings<T>(v: T, f: (s: string) => string): T {
+  if (typeof v === 'string') return f(v) as T
+  if (Array.isArray(v)) return v.map((x) => mapStrings(x, f)) as T
+  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapStrings(x, f)])) as T
+  return v
+}
+
+function scrubMaterial(m: TranscriptResumeMaterial, scrub: (s: string) => string): TranscriptResumeMaterial {
+  return {
+    title: m.title === null ? null : scrub(m.title),
+    requests: m.requests.map(scrub),
+    editedFiles: m.editedFiles.map(scrub),
+    tail: m.tail.map((t) => ({ ...t, text: scrub(t.text) })),
+    lastCommand: m.lastCommand === null ? null : { ...m.lastCommand, command: scrub(m.lastCommand.command), excerpt: scrub(m.lastCommand.excerpt) }
+  }
+}
+
+/** Replaced first, so a cut never leaves half of a path; then redacted and cut to one message's length. */
+function titleOf(title: string, scrub: (s: string) => string): string {
+  const t = sanitize(scrub(title)).trim()
   return t.length > TITLE_CHARS_MAX ? t.slice(0, TITLE_CHARS_MAX) + '…' : t
 }
 
@@ -70,13 +133,17 @@ function titleOf(title: string): string {
  *   file records. Source `"<Antigravity|OpenCode> conversation <id> (<store>)"`.
  * - A Claude or Codex entry: its transcript, read as buildTabResumeText reads it, with the handoff memo its session
  *   left; the memo is the one a history resume writes today plus the source line. Source
- *   `"<Claude|Codex> transcript <filePath>"`.
+ *   `"<Claude|Codex> transcript <sessionId>"`: never the transcript's path (fix round 1).
+ *
+ * The material and the handoff memo pass accountFolderScrub before the formatter cuts them. The working folder and git's
+ * values are the new session's own and are left as they are.
  *
  * Null, logged, when there is no conversation evidence (an empty or missing preview, a transcript with no request,
  * message or command in it), when the preview cannot be read, and when the memo cannot be written. Never rejects.
  */
 export async function buildContinueBrief(entry: HistoryEntry, d: ContinueBriefDeps): Promise<ContinueBrief | null> {
   const name = `continue-${randomUUID()}`
+  const scrub = accountFolderScrub(d.accountDirs ?? [], d.homedir)
   const common = { cwd: d.cwd, dir: d.dir, ...(d.git ? { git: d.git } : {}), ...(d.log ? { log: d.log } : {}), ...(d.writeFile ? { writeFile: d.writeFile } : {}) }
   let r: { path: string; text: string } | null
   if (entry.agent) {
@@ -96,28 +163,33 @@ export async function buildContinueBrief(entry: HistoryEntry, d: ContinueBriefDe
       // Not read: the material is given, so no transcript is parsed
       provider: 'claude',
       transcriptPath: null,
-      material: {
-        title: titleOf(entry.title),
-        requests: read.messages.filter((m) => m.role === 'user').map((m) => m.text),
-        tail: read.messages.slice(-TAIL_MESSAGES),
-        editedFiles: [],
-        lastCommand: null
-      },
+      material: scrubMaterial(
+        {
+          title: titleOf(entry.title, scrub),
+          requests: read.messages.filter((m) => m.role === 'user').map((m) => m.text),
+          tail: read.messages.slice(-TAIL_MESSAGES),
+          editedFiles: [],
+          lastCommand: null
+        },
+        scrub
+      ),
       source: `${AGENT_NAMES[entry.agent.kind]} conversation ${entry.sessionId} (${entry.agent.store})`
     })
   } else {
-    if (d.provider === undefined) {
+    const provider = d.provider
+    if (provider === undefined) {
       d.log?.(`continue brief: ${entry.id} has no provider to read its transcript with`)
       return null
     }
+    const read = d.readTranscript ?? (provider === 'codex' ? parseCodexForResume : parseTranscriptForResume)
     const readHandoff = d.readHandoff
     r = await buildTabResumeBriefing(name, {
       ...common,
-      provider: d.provider,
+      provider,
       transcriptPath: entry.filePath || null,
-      ...(d.readTranscript ? { readTranscript: d.readTranscript } : {}),
-      ...(readHandoff ? { readHandoff: () => readHandoff(entry.sessionId) } : {}),
-      source: `${PROVIDER_NAMES[d.provider]} transcript ${entry.filePath}`
+      readTranscript: async (p) => scrubMaterial(await read(p), scrub),
+      ...(readHandoff ? { readHandoff: () => mapStrings(readHandoff(entry.sessionId), scrub) } : {}),
+      source: `${PROVIDER_NAMES[provider]} transcript ${entry.sessionId}`
     })
   }
   if (r === null) return null
@@ -160,9 +232,15 @@ export async function continueBriefOf(
 
 /**
  * The first prompt a spawn with `continueFrom` gives its new Claude or Codex session (ruling 8): a terminal the pointer,
- * as a history resume's blank start gives it (Codex's through sanitizeResumePrompt, since it goes on Codex's command
- * line); a chat the memo's text, which it is sent as its first message. No memo throws `<code>: …`, the spawn's refusal:
- * nothing is started.
+ * as a history resume's blank start gives it; a chat the memo's text, which it is sent as its first message.
+ *
+ * Throws `<code>: …`, the spawn's refusal, and nothing is started:
+ * - `NO_CONVERSATION` / `NOT_FOUND`: there is no memo.
+ * - `POINTER_MANGLED` (fix round 1): a Codex terminal, whose pointer goes on its command line through the resume
+ *   sanitizer, when the sanitizer would change it (the tab-resume folder's path holds `"&|<>^%` or a double space): it
+ *   would name a file that is not there. The same check (argvSafePointer) and words as a history resume's refusal in that
+ *   state (historyResumePlan's `mangled`, and the warning ipc.ts logs at start); a continue has no `--resume` to fall
+ *   back on. A Claude terminal and a chat do not pass the sanitizer, so they go on, as a history resume's do.
  */
 export function continuePromptOf(
   brief: ContinueBrief | { error: ContinueBriefError },
@@ -176,5 +254,50 @@ export function continuePromptOf(
     )
   }
   if (target.kind === 'chat') return brief.text
-  return target.provider === 'codex' ? sanitizeResumePrompt(brief.pointer) : brief.pointer
+  if (target.provider !== 'codex') return brief.pointer
+  const safe = argvSafePointer(brief.pointer)
+  if (safe === null)
+    throw new Error(
+      'POINTER_MANGLED: refused, the briefing pointer would be mangled by the argv sanitizer (the tab-resume folder path contains " & | < > ^ % or a double space), so nothing was started'
+    )
+  return safe
+}
+
+/**
+ * spawnSession's `continueFrom` step (main/ipc.ts), taken before any guard, copy, prepare or spawn: the options without
+ * `continueFrom`, any resume id (`resumeSessionId`, `resumeThreadId`, `resumeTranscriptPath`, `takeOverBackground`) or
+ * the caller's `initialPrompt`, so the session is a new conversation; and its first prompt, continuePromptOf's for the
+ * memo `d.brief` builds in the session's folder (a chat when `kind` is 'chat', else a terminal). Rejects, logged, with
+ * continuePromptOf's refusals, and for a `continueFrom` that names no entry before any memo is asked for.
+ */
+export async function continueSpawn(
+  opts: Record<string, any>,
+  d: {
+    provider: Provider
+    brief(entryId: string, cwd: string): Promise<ContinueBrief | { error: ContinueBriefError }>
+    log?(message: string): void
+  }
+): Promise<{ opts: Record<string, any>; prompt: string }> {
+  const from: unknown = opts.continueFrom
+  const entryId = typeof from === 'object' && from !== null ? (from as { entryId?: unknown }).entryId : undefined
+  if (typeof entryId !== 'string' || entryId === '') throw new Error('continueFrom needs the history entry it continues: { entryId }')
+  const {
+    continueFrom: _from,
+    resumeSessionId: _session,
+    resumeThreadId: _thread,
+    resumeTranscriptPath: _transcript,
+    takeOverBackground: _takeOver,
+    initialPrompt: _prompt,
+    ...fresh
+  } = opts
+  const kind = fresh.kind === 'chat' ? 'chat' : 'terminal'
+  let prompt: string
+  try {
+    prompt = continuePromptOf(await d.brief(entryId, fresh.cwd), { provider: d.provider, kind })
+  } catch (err) {
+    d.log?.(`continue — nothing started from history entry ${entryId}: ${err instanceof Error ? err.message : String(err)}`)
+    throw err
+  }
+  d.log?.(`continue — a new ${d.provider} ${kind} session briefed from history entry ${entryId}`)
+  return { opts: fresh, prompt }
 }

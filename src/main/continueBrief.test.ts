@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildContinueBrief, continueBriefOf, continuePromptOf } from './continueBrief'
+import { buildContinueBrief, continueBriefOf, continuePromptOf, continueSpawn } from './continueBrief'
 import { buildTabResumeText, tabResumeLine } from '../core/orchestration/exec/resumePacket'
 import { sanitizeResumePrompt } from '../core/sessions/commands'
 import type { HistoryEntry, TranscriptMessage } from '../core/types'
@@ -211,7 +211,8 @@ describe('buildContinueBrief — a Claude or Codex conversation', () => {
       })
       expect(line).not.toBeNull()
       const today = await fs.readFile(path.join(todayDir, `${claudeEntry.sessionId}.md`), 'utf8')
-      const sourceSection = `SOURCE CONVERSATION\nClaude transcript ${claudeEntry.filePath}\n\n`
+      // Fix round 1 (controller ruling): the session id, never the transcript's path
+      const sourceSection = `SOURCE CONVERSATION\nClaude transcript ${claudeEntry.sessionId}\n\n`
       expect(brief.text).toContain(sourceSection)
       expect(brief.text.replace(sourceSection, '')).toBe(today)
     } finally {
@@ -226,13 +227,96 @@ describe('buildContinueBrief — a Claude or Codex conversation', () => {
   it('a Codex conversation is named a Codex transcript', async () => {
     const codexEntry = { ...claudeEntry, filePath: 'C:/Users/p/.codex/sessions/2026/12/12/rollout-x.jsonl' }
     const brief = (await buildContinueBrief(codexEntry, { dir, cwd: CWD, provider: 'codex', preview: vi.fn(), git: fakeGit(), readTranscript: async () => material }))!
-    expect(brief.text).toContain(`SOURCE CONVERSATION\nCodex transcript ${codexEntry.filePath}`)
+    expect(brief.text).toContain(`SOURCE CONVERSATION\nCodex transcript ${codexEntry.sessionId}`)
+    expect(brief.text).not.toContain(codexEntry.filePath)
   })
 
   it('a transcript with no conversation in it briefs nothing', async () => {
     const empty: TranscriptResumeMaterial = { title: 'x', requests: [], editedFiles: ['a.ts'], tail: [], lastCommand: null }
     expect(await buildContinueBrief(claudeEntry, { dir, cwd: CWD, provider: 'claude', preview: vi.fn(), git: fakeGit(), readTranscript: async () => empty })).toBeNull()
     expect(await fs.readdir(dir)).toEqual([])
+  })
+})
+
+// Fix round 1 (controller ruling, spec §10.2): no part of the memo names a path into an account's folder. The source line
+// names the session, not its transcript; a path into an account folder written anywhere in the conversation, its last
+// command or its handoff memo is replaced, in either slash style and from the home folder (~) too.
+describe('buildContinueBrief — no path into an account folder', () => {
+  const HOME = 'C:\\Users\\p'
+  const CLAUDE_DIR = 'C:\\Users\\p\\.claude-accounts\\person-at-example-com'
+  const CODEX_DIR = 'C:\\Users\\p\\.codex'
+  const accountDirs = [CLAUDE_DIR, CODEX_DIR]
+  const transcript = `${CLAUDE_DIR}\\projects\\D--shop\\${claudeEntry.sessionId}.jsonl`
+  const leaky: TranscriptResumeMaterial = {
+    title: `read ${transcript}`,
+    requests: [`Look at ${transcript} and C:/Users/p/.claude-accounts/person-at-example-com/settings.json`],
+    editedFiles: ['src/coupon.ts'],
+    tail: [{ role: 'assistant', text: `I read ~/.codex/sessions/2026/12/12/rollout-x.jsonl and c:\\users\\p\\.CODEX\\auth.json` }],
+    lastCommand: { command: `type "${CLAUDE_DIR}\\.credentials.json"`, failed: false, excerpt: `${CODEX_DIR}\\config.toml read` }
+  }
+  const handoff: Handoff = {
+    version: 1,
+    sessionId: claudeEntry.sessionId,
+    projectPath: CWD,
+    provider: 'claude',
+    createdAt: '2026-12-12T08:00:00.000Z',
+    git: { branch: 'main', head: 'abc123' },
+    completed: [],
+    currentProblems: [],
+    nextActions: [`compare with ${transcript}`],
+    constraints: [],
+    decisions: [],
+    verification: [],
+    relevantFiles: [transcript, 'src/coupon.ts']
+  }
+  const leaks = (text: string): string[] =>
+    ['.claude-accounts', 'person-at-example-com', '.codex', '.CODEX', '.credentials', 'auth.json', 'config.toml', claudeEntry.filePath].filter((x) => text.includes(x))
+
+  it('a Claude row: neither its transcript, nor any account folder in its material or its handoff memo', async () => {
+    const entry = { ...claudeEntry, filePath: transcript }
+    const brief = (await buildContinueBrief(entry, {
+      dir,
+      cwd: CWD,
+      provider: 'claude',
+      preview: vi.fn(),
+      git: fakeGit(),
+      accountDirs,
+      homedir: HOME,
+      readTranscript: async () => leaky,
+      readHandoff: () => ({ state: 'found', memo: handoff })
+    }))!
+    expect(leaks(brief.text)).toEqual([])
+    expect(brief.text).toContain('[account folder]')
+    expect(brief.text).toContain(`SOURCE CONVERSATION\nClaude transcript ${claudeEntry.sessionId}`)
+    // What is not a path into an account folder stays as it was
+    expect(brief.text).toContain('- src/coupon.ts')
+    expect(brief.text).toContain('Working directory: D:/shop')
+    // The pointer names the app's own memo file, which is not in an account folder
+    expect(brief.pointer).toContain(dir)
+  })
+
+  it("an agent row: an account folder named in its conversation or its title is replaced", async () => {
+    const { text } = (await buildContinueBrief(
+      { ...agyEntry, title: `about ${CODEX_DIR}\\history.jsonl` },
+      agentDeps(
+        [
+          { role: 'user', text: `Why does ${CLAUDE_DIR}\\projects grow?` },
+          { role: 'assistant', text: 'Because ~/.codex/sessions keeps every rollout; $HOME/.codex/log too.' }
+        ],
+        { accountDirs, homedir: HOME }
+      )
+    ))!
+    expect(leaks(text)).toEqual([])
+    expect(text).toContain('Why does [account folder] grow?')
+  })
+
+  it("a folder that only begins like an account folder's name is not one", async () => {
+    const { text } = (await buildContinueBrief(
+      agyEntry,
+      agentDeps([{ role: 'user', text: 'Compare C:\\Users\\p\\.codex-old\\x and C:\\Users\\p\\.codexes' }], { accountDirs, homedir: HOME })
+    ))!
+    expect(text).toContain('C:\\Users\\p\\.codex-old\\x')
+    expect(text).toContain('C:\\Users\\p\\.codexes')
   })
 })
 
@@ -267,7 +351,7 @@ describe('continueBriefOf — what history.continueBrief answers', () => {
 
   it('a Claude entry is read with its account’s provider', async () => {
     const r = await continueBriefOf(claudeEntry.id, CWD, deps([claudeEntry]))
-    expect((r as { text: string }).text).toContain(`Claude transcript ${claudeEntry.filePath}`)
+    expect((r as { text: string }).text).toContain(`Claude transcript ${claudeEntry.sessionId}`)
   })
 })
 
@@ -287,5 +371,90 @@ describe('continuePromptOf — what a spawn with continueFrom gives a new Claude
   it('no brief rejects the spawn with its code: nothing is started', () => {
     expect(() => continuePromptOf({ error: 'NO_CONVERSATION' }, { provider: 'claude', kind: 'terminal' })).toThrow(/^NO_CONVERSATION: /)
     expect(() => continuePromptOf({ error: 'NOT_FOUND' }, { provider: 'claude', kind: 'terminal' })).toThrow(/^NOT_FOUND: /)
+  })
+})
+
+// Fix round 1, Important 1: a Codex terminal is told the pointer on its command line, through the resume sanitizer. When
+// the tab-resume folder's path holds " & | < > ^ % or a double space, the sanitizer would garble it into a file that is not
+// there, so the continue is refused, as a history resume's smart start is refused in that state (historyResumePlan), and
+// nothing is started.
+describe('continuePromptOf — a pointer the sanitizer would garble', () => {
+  for (const folder of ['C:/Users/R&D/AppData/Roaming/Astera/tab-resume', 'C:/Users/a  b/AppData/Roaming/Astera/tab-resume', 'C:/Users/100%/x']) {
+    const file = `${folder}/continue-1.md`
+    const brief = { path: file, pointer: tabResumeLine(file), text: 'MEMO' }
+
+    it(`a Codex terminal is refused: ${folder}`, () => {
+      expect(() => continuePromptOf(brief, { provider: 'codex', kind: 'terminal' })).toThrow(
+        /^POINTER_MANGLED: refused, the briefing pointer would be mangled by the argv sanitizer/
+      )
+    })
+
+    it(`a Claude terminal and any chat go on: neither passes the sanitizer: ${folder}`, () => {
+      expect(continuePromptOf(brief, { provider: 'claude', kind: 'terminal' })).toBe(brief.pointer)
+      expect(continuePromptOf(brief, { provider: 'codex', kind: 'chat' })).toBe('MEMO')
+    })
+  }
+})
+
+// Fix round 1, Minor 1: spawnSession's continueFrom step (ipc.ts calls continueSpawn first, before any guard, copy,
+// prepare or spawn: continueFrom.wiring.test.ts holds that order).
+describe('continueSpawn — the continueFrom step of a spawn', () => {
+  const brief = { path: 'C:/A/tab-resume/continue-1.md', pointer: tabResumeLine('C:/A/tab-resume/continue-1.md'), text: 'MEMO\n\nline two' }
+  const asked = {
+    accountId: 'acc_x',
+    cwd: 'D:/shop',
+    schedule: { every: 5 },
+    resumeSessionId: 'old-session',
+    resumeThreadId: 'old-thread',
+    resumeTranscriptPath: 'C:/Users/p/.claude/projects/x/old-session.jsonl',
+    takeOverBackground: true,
+    initialPrompt: 'something else',
+    continueFrom: { entryId: 'agent:antigravity:9f' }
+  }
+
+  it('strips every resume id and the caller’s prompt, keeps the rest, and gives a terminal the pointer', async () => {
+    const make = vi.fn(async () => brief)
+    const log = vi.fn()
+    const r = await continueSpawn(asked, { provider: 'claude', brief: make, log })
+    expect(make).toHaveBeenCalledWith('agent:antigravity:9f', 'D:/shop')
+    expect(r.opts).toEqual({ accountId: 'acc_x', cwd: 'D:/shop', schedule: { every: 5 } })
+    expect(r.prompt).toBe(brief.pointer)
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('agent:antigravity:9f'))
+  })
+
+  it('gives a chat the text, and a Codex terminal the sanitized pointer', async () => {
+    expect((await continueSpawn({ ...asked, kind: 'chat' }, { provider: 'codex', brief: async () => brief })).prompt).toBe(brief.text)
+    expect((await continueSpawn(asked, { provider: 'codex', brief: async () => brief })).prompt).toBe(sanitizeResumePrompt(brief.pointer))
+  })
+
+  it('no memo refuses with NO_CONVERSATION (or NOT_FOUND), logged', async () => {
+    const log = vi.fn()
+    await expect(continueSpawn(asked, { provider: 'claude', brief: async () => ({ error: 'NO_CONVERSATION' as const }), log })).rejects.toThrow(/^NO_CONVERSATION: /)
+    await expect(continueSpawn(asked, { provider: 'claude', brief: async () => ({ error: 'NOT_FOUND' as const }), log })).rejects.toThrow(/^NOT_FOUND: /)
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('NO_CONVERSATION'))
+  })
+
+  it('a Codex terminal whose memo folder the sanitizer would garble is refused with the words a history resume logs', async () => {
+    const amp = await fs.mkdtemp(path.join(dir, 'R&D '))
+    const log = vi.fn()
+    const make = (entryId: string, cwd: string) =>
+      continueBriefOf(entryId, cwd, {
+        dir: amp,
+        preview: async () => ({ messages: fourMessages, truncated: false }),
+        git: fakeGit(),
+        entry: async () => agyEntry,
+        providerOf: () => null
+      })
+    await expect(continueSpawn({ ...asked, continueFrom: { entryId: agyEntry.id } }, { provider: 'codex', brief: make, log })).rejects.toThrow(/^POINTER_MANGLED: /)
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('the briefing pointer would be mangled by the argv sanitizer'))
+    // A Claude terminal in the same state goes on, as a history resume's does
+    expect((await continueSpawn({ ...asked, continueFrom: { entryId: agyEntry.id } }, { provider: 'claude', brief: make })).prompt).toContain(amp)
+  })
+
+  it('a continueFrom with no entry id is refused before any memo is asked for', async () => {
+    const make = vi.fn(async () => brief)
+    for (const continueFrom of [{}, { entryId: '' }, { entryId: 7 }, 'x', null])
+      await expect(continueSpawn({ ...asked, continueFrom }, { provider: 'claude', brief: make })).rejects.toThrow(/continueFrom/)
+    expect(make).not.toHaveBeenCalled()
   })
 })

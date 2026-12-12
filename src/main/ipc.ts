@@ -135,7 +135,7 @@ import { prependToPath } from '../core/sessions/manager'
 import { listClaudeModels, listCodexModels } from './models/discover'
 import { UnderstandingPipeline } from '../core/understanding/pipeline'
 import { copyTranscript, samePath } from '../core/rolling/transcript'
-import { sanitizeResumePrompt } from '../core/sessions/commands'
+import { argvSafePointer } from '../core/sessions/commands'
 import type { OrchLoadResult } from '../core/orchestration/store'
 import { createMirrorStore, OrchStateConflict } from './orchestration/mirrorStore'
 import { createResumeSweep, type ResumeSweep } from '../core/orchestration/exec/resumeSweep'
@@ -273,7 +273,7 @@ import { previewShotsDir } from './preview/shots'
 import { PREVIEW_PARTITION } from '../core/preview/guards'
 import { guardPartition } from './preview/guest'
 import { buildResumeNote, buildResumePacket, buildTabResumeText } from '../core/orchestration/exec/resumePacket'
-import { continueBriefOf, continuePromptOf } from './continueBrief'
+import { continueBriefOf, continueSpawn } from './continueBrief'
 import { extractStatusLineModel, extractStatusLineSession } from '../core/usage/statusline'
 import { listCodexMentions } from './codexMentions'
 import { createFileIndex } from './fileIndex'
@@ -867,8 +867,8 @@ export function historyResumePlan(a: {
 }): { blankSlate: boolean; initialPrompt?: string; mangled: boolean } {
   if (a.strategy !== 'smart' || a.briefing === null) return { blankSlate: false, mangled: false }
   if (a.provider !== 'codex') return { blankSlate: true, initialPrompt: a.briefing, mangled: false }
-  const safe = sanitizeResumePrompt(a.briefing)
-  if (safe !== a.briefing) return { blankSlate: false, mangled: true }
+  const safe = argvSafePointer(a.briefing)
+  if (safe === null) return { blankSlate: false, mangled: true }
   return { blankSlate: true, initialPrompt: safe, mangled: false }
 }
 
@@ -2305,7 +2305,8 @@ export function registerIpc(
   }
   /** Release step 7, Task 5: the continue memo of a history row (main/continueBrief.ts), in the tab-resume folder, for a
    *  new session in `cwd`: `history.continueBrief` answers it and a spawn's `continueFrom` starts from it. A Claude or
-   *  Codex row is read with its account's provider and the handoff memo its session left, as a history resume reads it. */
+   *  Codex row is read with its account's provider and the handoff memo its session left, as a history resume reads it.
+   *  Every account's folder is named to it, so no path into one reaches the memo (fix round 1). */
   const continueBriefFor = (entryId: string, cwd: string): ReturnType<typeof continueBriefOf> =>
     continueBriefOf(entryId, cwd, {
       dir: tabResumeDir,
@@ -2318,21 +2319,26 @@ export function registerIpc(
         }
       },
       preview: (id) => core.history.preview(id),
+      accountDirs: core.accounts.list().map((a) => a.configDir),
+      homedir: os.homedir(),
       log: orchLog,
       readHandoff: (id) => handoffs.lookup(id)
     })
   async function spawnSession(opts: any): Promise<SessionInfo> {
     // Release step 7, Task 5 (ruling 8): a new session briefed by a conversation of any agent (History's 세션 이어하기
-    // to another agent). It is a new conversation: no resume id of any kind reaches the guards, the copy or the spawns
-    // below, and the memo is its first prompt (continuePromptOf: a terminal the pointer, a chat the text). No memo
-    // refuses the spawn, `NO_CONVERSATION: …` (or `NOT_FOUND: …`), before anything is started.
-    let continueFrom: { entryId: string } | undefined
+    // to another agent), taken first (continueSpawn, main/continueBrief.ts). It is a new conversation: no resume id of any
+    // kind reaches the guards, the copy or the spawns below, and the memo is its first prompt (a terminal the pointer, a
+    // chat the text). No memo, or a Codex pointer the argv sanitizer would garble, refuses the spawn (`NO_CONVERSATION:
+    // …`, `NOT_FOUND: …`, `POINTER_MANGLED: …`), logged, before anything is recorded, copied, prepared or started.
+    let continuePrompt: string | undefined
     if (opts.continueFrom !== undefined) {
-      if (typeof opts.continueFrom?.entryId !== 'string' || opts.continueFrom.entryId === '')
-        throw new Error('continueFrom needs the history entry it continues: { entryId }')
-      continueFrom = { entryId: opts.continueFrom.entryId }
-      const { continueFrom: _from, resumeSessionId: _session, resumeThreadId: _thread, resumeTranscriptPath: _transcript, takeOverBackground: _takeOver, initialPrompt: _prompt, ...fresh } = opts
-      opts = fresh
+      const continued = await continueSpawn(opts, {
+        provider: providerOf(core.accounts.get(opts.accountId)),
+        brief: continueBriefFor,
+        log: orchLog
+      })
+      opts = continued.opts
+      continuePrompt = continued.prompt
     }
     // First, so the guards below look for a live tab on the conversation that will actually be resumed.
     opts = await claudeResumeOpts(opts)
@@ -2401,13 +2407,6 @@ export function registerIpc(
       void core.schedulerConfig.set(resumeId, opts.schedule).catch(() => {})
     }
     const account = core.accounts.get(opts.accountId)
-    // The continue memo, for the folder this session starts in: built before anything below writes or starts
-    let continuePrompt: string | undefined
-    if (continueFrom) {
-      const kind = opts.kind === 'chat' ? 'chat' : 'terminal'
-      continuePrompt = continuePromptOf(await continueBriefFor(continueFrom.entryId, opts.cwd), { provider: providerOf(account), kind })
-      orchLog(`continue — a new ${providerOf(account)} ${kind} session briefed from history entry ${continueFrom.entryId}`)
-    }
     // **The sandbox comes from the profile only** (final fix pass, minor 1; permission.ts: "never a caller's"): a
     // `sandbox` in the options is dropped, whoever sent it. The app's own start of a sandboxed session's work, a Job's
     // worker or coordinator, asks for it apart (`forceSandbox`, C3), and must have it: the prepares and spawns below are
