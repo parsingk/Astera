@@ -8,7 +8,9 @@ export interface EvidenceRecord {
   evidence: Evidence
 }
 
-const real = (ref: string): Evidence => ({ kind: 'real-account', ref, date: '2026-12-09', platform: 'win32', note: 'baseline measurement' })
+const real = (ref: string, note = 'baseline measurement'): Evidence => ({ kind: 'real-account', ref, date: '2026-12-09', platform: 'win32', note })
+/** The note of a native feature the 2026-12-09 baseline did not measure. */
+const NOT_IN_BASELINE = 'shipped feature, not in the 2026-12-09 baseline'
 
 const contract = (ref: string): Evidence => ({ kind: 'contract', ref, date: '2026-12-09', note: 'generic fake ACP agent; no vendor code on the path' })
 
@@ -17,8 +19,8 @@ const NATIVE = ['claude', 'codex'] as const
 const ACP_IDS = ['google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli'] as const
 
 // Shipped native features the baseline's capabilities block marks present (usageMeter only for claude), and two long-standing Astera
-// features the baseline did not measure: the account chosen per session and the MCP servers shared with the sessions.
-const NATIVE_FEATURES: [Cap, string][] = [
+// features the baseline did not measure: the account chosen per session and the MCP servers shared with the sessions; and sessions on a paired Runtime (Remote Runtime).
+const NATIVE_FEATURES: [Cap, string, string?][] = [
   ['structuredChat', 'src/core/chat (structured stream, shipped)'],
   ['streaming', 'src/core/chat (structured stream, shipped)'],
   ['toolCalls', 'src/core/chat (structured stream, shipped)'],
@@ -28,8 +30,9 @@ const NATIVE_FEATURES: [Cap, string][] = [
   ['limitResume', 'src/core/rolling (account rolling, shipped)'],
   ['cancel', 'session process end (shipped)'],
   ['modelSelection', 'model choice per session (shipped)'],
-  ['accountSelection', 'account choice per session (shipped)'],
-  ['mcp', 'MCP servers shared with Claude Code and Codex sessions (shipped; Settings > MCP & Skills)'],
+  ['accountSelection', 'account choice per session (shipped)', NOT_IN_BASELINE],
+  ['mcp', 'MCP servers shared with Claude Code and Codex sessions (shipped; Settings > MCP & Skills)', NOT_IN_BASELINE],
+  ['remote', 'sessions on a paired Runtime (remote runtime design, shipped)', NOT_IN_BASELINE],
   ['filesystemIsolation', "the CLI's own sandbox (sandbox design 6, shipped)"],
 ]
 
@@ -117,7 +120,7 @@ const RECORDS: readonly EvidenceRecord[] = [
   { agentId: 'codex', capability: 'role:coordinator', evidence: real('coordinator.ts') },
   { agentId: 'codex', capability: 'role:worker', evidence: real('dispatchLoop.ts') },
   { agentId: 'codex', capability: 'role:reviewer', evidence: real('exec/review.ts') },
-  ...NATIVE.flatMap(agentId => NATIVE_FEATURES.map(([capability, ref]) => ({ agentId, capability, evidence: real(ref) }))),
+  ...NATIVE.flatMap(agentId => NATIVE_FEATURES.map(([capability, ref, note]) => ({ agentId, capability, evidence: real(ref, note) }))),
   { agentId: 'claude', capability: 'usage', evidence: real('src/core/usage (usage meter, shipped)') },
   ...ACP_IDS.flatMap(agentId => ACP_CONTRACT.map(r => ({ agentId, ...r }))),
   // A real OpenCode cancelled mid turn (2026-12-07). Its worker, reviewer, coordinator and interactive records come later, from release step 3's runs with a local model (below).

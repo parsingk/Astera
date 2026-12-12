@@ -143,8 +143,8 @@ reset has been observed yet, so treat it as a preview.
 <!-- agent-support-table:start -->
 | Agent | Integration | Interactive | Coordinator | Worker | Reviewer | Streaming | Tool approval | Resume | Models | Usage | Account selection | Account rolling | Limit resume | MCP | Attachments | Cancel | Remote | Isolation | Tested |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | native | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Unsupported | Supported | 2026-12-09 |
-| Codex | native | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Unsupported | Supported | Unsupported | Supported | 2026-12-09 |
+| Claude Code | native | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
+| Codex | native | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
 | Google Antigravity | acp | Supported | Unverified | Supported | Unverified | Supported | Supported | Supported | Unverified | Unsupported | Unsupported | Unsupported | Unverified (preview) | Unsupported | Unverified | Unverified | Unsupported | Unverified | 2026-12-12 |
 | DeepSeek Harness (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
 | OpenCode | acp | Supported | Supported | Supported | Supported | Supported | Unverified | Unverified | Supported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Supported | Unsupported | Unverified | 2026-12-12 |
@@ -152,6 +152,8 @@ reset has been observed yet, so treat it as a preview.
 | GitHub Copilot CLI (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
 
 Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 7 agents listed, 4 with a real-account record.
+
+Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antigravity 1.5.27–1.5.29 on Windows; OpenCode 1.19.6 and 2.5.1 on Windows.
 <!-- agent-support-table:end -->
 
 Unverified means Astera has no record of the capability running with a real account. Some have
@@ -160,6 +162,11 @@ contract tests only and some have no test at all, so Astera does not claim any o
 In the Agent column, (preview) or (legacy) after a name is the agent's own stage. Integration
 `native` is Astera's own Claude Code and Codex integration, and `acp` is the Agent Client Protocol.
 Isolation is the agent's own sandbox, not the separate worktree you can start a session in.
+Attachments is the agent session's own attachment capability: files and images sent through the agent
+protocol, which is why it reads Unsupported for Claude Code and Codex even though you can drop a file or paste
+an image into their chats. Account selection is choosing among several accounts of the same agent, so
+Antigravity and OpenCode read Unsupported although you pick the agent itself as the Account. Remote is
+running the agent's sessions on a paired Runtime.
 
 Usage here is what a session reports while it runs, which Antigravity does not. Its remaining
 allowance shows beside its account in **Settings → Accounts** and in the **New session** account list.

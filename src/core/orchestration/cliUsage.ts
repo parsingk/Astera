@@ -1251,7 +1251,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'sessions-stop': {
     summary: 'end an agent session started with --agent',
     detail:
-      "Cancels its turn if one runs, asks the agent to close the session when it offers that, and ends its process; `via` says which (session/close or kill). The session stays listed as closed, with its journal. A session already closed is 6. A terminal agent session (--kind terminal) is ended by ending its program (`via` is killed) and stays listed as not alive, with its folder and the conversation it last reported, so `sessions resume` can start it again; one that is not running is 6. A terminal or chat session started on an account is 2: end it in the app. From inside another agent session it is refused with 5. With --request-id a retry is not stopped twice.",
+      "Cancels its turn if one runs, asks the agent to close the session when it offers that, and ends its process; `via` says which (session/close or kill). The session stays listed as closed, with its journal. A session already closed is 6. A terminal agent session (--kind terminal) is ended by ending its program (`via` is killed) and stays listed as not alive, with its folder and the conversation it last reported, so `sessions resume` can start it again; one that is not running is 6, except an Antigravity terminal that ended while waiting out its usage limit, which answers stopped (`via` is wait-ended) and its wait ends. A terminal or chat session started on an account is 2: end it in the app. From inside another agent session it is refused with 5. With --request-id a retry is not stopped twice.",
     flags: [ID('<sessionId>', 'the agent session to end (from `sessions list --acp`)')]
   },
   'sessions-resume': {

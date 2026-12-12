@@ -1255,7 +1255,7 @@ export function hostOrchDeps(a: {
     if (isAgentTerminalId(sessionId) && a.agentTerminals) {
       try {
         const { via } = await a.agentTerminals.stop(sessionId)
-        a.log(`coordinator ${sessionId} ${via === 'killed' ? 'stopped' : 'had already ended'}${reason === undefined ? '' : `: ${reason}`}`)
+        a.log(`coordinator ${sessionId} ${via === 'killed' ? 'stopped' : via === 'wait-ended' ? 'had ended, and its limit wait ended' : 'had already ended'}${reason === undefined ? '' : `: ${reason}`}`)
       } catch (err) {
         a.log(`coordinator ${sessionId} could not be stopped: ${err instanceof Error ? err.message : String(err)}`)
       }

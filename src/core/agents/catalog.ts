@@ -53,7 +53,7 @@ function nativeCaps(id: string, usageReported: boolean): AgentCapabilities {
     mcp: cap(id, 'mcp', true),
     attachments: cap(id, 'attachments', false),
     cancel: cap(id, 'cancel', true),
-    remote: cap(id, 'remote', false),
+    remote: cap(id, 'remote', true),
     filesystemIsolation: cap(id, 'filesystemIsolation', true, 'os-enforced' as const),
   }
 }

@@ -63,6 +63,21 @@ describe('agentSupportTable', () => {
     expect(table).toContain(`${BUILTIN_CATALOG.length} agents listed, `)
   })
 
+  it('names the platform and the versions the real-account records were measured on', () => {
+    const e = fixture({
+      streaming: { status: 'supported', evidence: [
+        { kind: 'real-account', ref: 'a', date: '2026-12-10', version: '9.1.0', platform: 'darwin' },
+        { kind: 'real-account', ref: 'b', date: '2026-12-11', version: '9.0.2', platform: 'linux' }
+      ] }
+    })
+    expect(agentSupportTable([e])).toContain('Real-account runs so far: Fixture 9.0.2 and 9.1.0 on Linux and macOS.')
+    const line = agentSupportTable().split('\n').find(l => l.startsWith('Real-account runs so far'))!
+    expect(line).toMatch(/Google Antigravity 1\.5\.27\u20131\.5\.29 on Windows/)
+    expect(line).toMatch(/OpenCode 1\.19\.6 and 2\.5\.1 on Windows/)
+    // no record, no line
+    expect(agentSupportTable([fixture({})])).not.toContain('Real-account runs so far')
+  })
+
   it('docs/usage-guide.md carries the table the evidence gives', () => {
     const guide = readFileSync(join(__dirname, '../../../docs/usage-guide.md'), 'utf8').replace(/\r\n/g, '\n')
     const start = guide.indexOf(SUPPORT_TABLE_START)
