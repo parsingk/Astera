@@ -7,6 +7,9 @@
 // **Where the signals come from** is the split Slack in the Host uses (slackSources.ts): every hook event of the
 // profile (the rolling's hook tap), the chats and chains this Host holds, and the app's `session-signal` for the chats
 // and chains only the app holds. A forward for a session the Host sources itself is dropped, so each is recorded once.
+// The Host's ACP agent sessions (S5 Task 8) are chats it holds too: a permission card turns one to waiting. Its agent
+// terminal sessions (S5b Task 5) are judged by their manager, which says which move a person is told of (`notify`): each
+// such move is one `session.input_needed`, and nothing is kept for them here.
 //
 // **The session is read at the time of recording** (`sessionById`), falling back to what the app forwarded, then to
 // its id and kind. The reads are chained, so two events of one session keep their order. Never throws: a failure is
@@ -18,7 +21,7 @@ import { createPendingPromptState } from '../core/sessions/pendingPrompt'
 import { hookEventPrompt } from '../core/hooks/sessionState'
 import { parseSessionSignal, type SignalSession } from '../core/sessions/sessionSignal'
 import type { EventDraft } from '../core/orchestration/publicEvents'
-import type { HostSession } from '../core/orchestration/command'
+import type { AgentTerminalSignal, HostSession } from '../core/orchestration/command'
 import type { ChatEvent } from '../core/chat/types'
 import type { EventType } from '../core/publicContract'
 import type { Attention, RollStateEvent } from '../core/types'
@@ -26,6 +29,7 @@ import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostChats } from './hostChats'
 import type { HostRolling } from './rolling'
+import type { AcpSessionSignal } from './acpSessions'
 
 export interface HostSessionEvents {
   /** Every hook event of the profile (the rolling's hook tap). */
@@ -58,6 +62,11 @@ export function createHostSessionEvents(d: {
   procs: Pick<ProcRegistry, 'onExit' | 'list'>
   chats: Pick<HostChats, 'subscribe' | 'has'> | null
   rolling: Pick<HostRolling, 'has'> | null
+  /** The Host's ACP session manager (S5 Task 8): a status signal is a chat's status, `waiting` with `prompt: 'permission'`
+   *  while a card is open; `ended` forgets the session. */
+  acp?: { subscribe(cb: (id: string, s: AcpSessionSignal) => void): () => void }
+  /** The Host's agent terminal sessions (S5b Task 5): each change of one's state, with whether a person is to know. */
+  agentTerminals?: { subscribe(cb: (id: string, s: AgentTerminalSignal) => void): () => void }
   log(message: string): void
 }): HostSessionEvents {
   /** A log line never throws. */
@@ -171,6 +180,20 @@ export function createHostSessionEvents(d: {
       guard('a chat event', () => {
         if (e.type === 'status') onChat(sessionId, { type: 'status', status: e.status })
         else if (e.type === 'request') onChat(sessionId, { type: 'request', request: e.request === null ? null : e.request.kind })
+      })
+    ) ?? (() => {}),
+    d.acp?.subscribe((sessionId, s) =>
+      guard('an ACP session signal', () => {
+        if (s.type === 'ended') return ended(sessionId)
+        // What it waits on first, then the status: a turn into waiting records with it
+        onChat(sessionId, { type: 'request', request: s.status === 'waiting' && s.prompt === 'permission' ? 'approval' : null })
+        onChat(sessionId, { type: 'status', status: s.status })
+      })
+    ) ?? (() => {}),
+    d.agentTerminals?.subscribe((sessionId, s) =>
+      guard('an agent terminal signal', () => {
+        // The manager judged it: never the first state after the start, never a repeat, every other prompt
+        if (s.notify) record(sessionId, 'session.input_needed', { prompt: s.prompt }, undefined, 'terminal')
       })
     ) ?? (() => {}),
     d.registry.onExit((ptyId) =>

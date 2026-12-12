@@ -1,6 +1,8 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { foldPathCase } from '../files/paths'
+import { EXTERNAL_AGENT_ID } from '../settings/externalReviewers'
+import type { DefaultAgent } from '../types'
 
 // Case is folded only where the filesystem ignores it (win32, darwin's default APFS) — foldPathCase.
 // On linux /home/u/Proj and /home/u/proj are two projects with two settings.
@@ -12,6 +14,9 @@ function isValidMap(obj: unknown): obj is Record<string, string> {
   }
   return true
 }
+
+const AGENT_PREFIX = 'agent:'
+const AGENT_VALUE = /^(terminal|chat):(ext_[0-9a-f]{8})$/
 
 export class ProjectSettings {
   private map: Record<string, string> = {}
@@ -62,7 +67,34 @@ export class ProjectSettings {
   async setDefaultAccount(projectPath: string, accountId: string | null): Promise<void> {
     const key = this.key(projectPath)
     if (accountId === null) delete this.map[key]
-    else this.map[key] = accountId
+    else {
+      this.map[key] = accountId
+      // Starting by account replaces an agent default (R2).
+      delete this.map[AGENT_PREFIX + key]
+    }
+    await this.save()
+  }
+
+  /** The folder's default agent. A string entry `agent:<folded path>` = `<kind>:<ext id>`: the file stays a
+   *  flat string map an older build loads and writes back untouched, and the prefix is never a resolved
+   *  path, so getDefaultAccount cannot read it. Anything that does not match reads as none. */
+  getDefaultAgent(projectPath: string): DefaultAgent | null {
+    const m = AGENT_VALUE.exec(this.map[AGENT_PREFIX + this.key(projectPath)] ?? '')
+    return m ? { id: m[2], kind: m[1] as DefaultAgent['kind'] } : null
+  }
+
+  async setDefaultAgent(projectPath: string, v: DefaultAgent | null): Promise<void> {
+    const key = AGENT_PREFIX + this.key(projectPath)
+    if (v === null) delete this.map[key]
+    else {
+      const ok = !!v && (v.kind === 'terminal' || v.kind === 'chat') && typeof v.id === 'string' && EXTERNAL_AGENT_ID.test(v.id)
+      if (!ok) return
+      this.map[key] = `${v.kind}:${v.id}`
+    }
+    await this.save()
+  }
+
+  private async save(): Promise<void> {
     await fs.mkdir(path.dirname(this.filePath), { recursive: true })
     await fs.writeFile(this.filePath, JSON.stringify(this.map, null, 2), 'utf8')
   }

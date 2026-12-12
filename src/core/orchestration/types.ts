@@ -1,10 +1,12 @@
 // Pure data for cross-vendor orchestration. This file imports no values — it can end up in the
 // renderer compilation target, so no fs/path dependency may leak in (the same rule as
 // providers/meta.ts).
+import type { AcpUsage } from '../acp/usage'
 import type { Provider } from '../providers/meta'
 import type { ScheduleRule } from '../scheduler/rule'
 import type { GitHubLifecyclePolicy, RunGitHubState } from '../github/lifecycle'
 import type { SandboxKind } from '../types'
+import type { AgentLimitChoice } from '../agentTerminals/limitChoice'
 import type { RunReport } from '../runReport/types'
 
 export type TaskStatus = 'pending' | 'ready' | 'dispatched' | 'validating' | 'reviewing' | 'completed' | 'failed' | 'blocked'
@@ -224,6 +226,9 @@ export const isPlaceholderSessionId = (id: string): boolean => id.startsWith('pe
  *  `isPlaceholderSessionId` keeps meaning only that. */
 export const EXTERNAL_REVIEW_SESSION_PREFIX = 'acp:'
 export const isExternalReviewSessionId = (id: string): boolean => id.startsWith(EXTERNAL_REVIEW_SESSION_PREFIX)
+/** An external agent's work Dispatch's made-up session id, `acp:work-<8 hex>`, as `external-work-start` makes one. A repair
+ *  opened in the pure layer (universal agents Task 17) borrows newId's hex, as placeholderSessionId does. */
+export const externalWorkSessionId = (): string => `${EXTERNAL_REVIEW_SESSION_PREFIX}work-${newId('w').slice(2, 10)}`
 
 /** A repository this app has been used in. **The project is a registered thing now, not a path the
  *  app infers every time** (docs/2026-09-21-job-run-split-and-projects-design.md §6): the public CLI
@@ -276,6 +281,14 @@ export interface Job {
    *  생기기 전에 만든 Run 과 CLI 로 만든 Run 이 그 갈래다 — UI 가 만들지 못하는 것과 코드가 다루지
    *  못하는 것은 다르다. 그때 워커의 질문을 풀어 주는 것은 앱의 그물이다(inbox.ts). */
   coordinatorAccountId?: string
+  /** A registered agent's `ext_` id that Astera starts as this Job's coordinator, in a terminal session (Antigravity,
+   *  OpenCode). Exclusive with `coordinatorAccountId` (createJob refuses both). Ask it through `appCoordinatorOf`. */
+  coordinatorAgentId?: string
+  /** The one Claude/Codex account an agent coordinator may start work on. Only with `coordinatorAgentId`. */
+  workerAccountId?: string
+  /** The person's limit auto-resume choice for an Antigravity coordinator: its terminal is started with it, on every Run.
+   *  Only with `coordinatorAgentId`. */
+  coordinatorLimitResume?: AgentLimitChoice
   /** The agent profile this Job runs as (Agent Profiles design §6), its real id: only the default of its Tasks. It never
    *  picks the coordinator account, and the coordinator starts without it (Astera's own role). */
   agentProfileId?: string
@@ -368,6 +381,15 @@ export interface GitRange {
   head?: string
 }
 
+/** One external agent's usage over a Run (universal agents Task 21c): `attempts` is how many of its attempts reported any,
+ *  `tokens` the sum of the token counts it sent and `costs` the sum of its cost, one entry per currency it named. */
+export interface ExternalUsageTotal {
+  agentId: string
+  attempts: number
+  tokens?: { input?: number; output?: number; total?: number; thought?: number; cachedRead?: number; cachedWrite?: number }
+  costs?: { currency: string; amount: number }[]
+}
+
 export interface JobRun {
   id: string
   jobId: string
@@ -375,6 +397,9 @@ export interface JobRun {
    *  남은 번호가 바뀌지 않는다. */
   ordinal: number
   createdAt: string
+  /** The usage of external agents' attempts whose Dispatch was removed (a review that failed into a question): folded in here
+   *  so `runs get` still counts them (`carryExternalUsage`). Hidden from every public view but `externalUsage`; never account tokens. */
+  externalUsageCarried?: ExternalUsageTotal[]
   /** 지금 이 회차를 관리하고 있는 세션 — **Astera 가 띄운 코디네이터다.** 깨우기와 안전망이 이 칸의
    *  유무로 판단하고, 안전망은 밖에서 모는 세션(`externalCoordinatorSessionId`)도 함께 본다.
    *  세션이 사라지면 배선이 이 칸을 지운다.
@@ -429,6 +454,10 @@ export interface JobRun {
    *  C9, `stampRunReports`), kept through later commits and dropped on the commit that sets the Run running again. Absent
    *  on a Run that runs and on one that finished before reports. Kept back from the public surface. */
   report?: RunReport
+  /** When `run-merge` last merged this Run's worktrees into its project folder (universal agents Task 12): its work has
+   *  moved on, so a completed Task of it is not revised (`tasks revise`). Stamped only when something was merged. Kept
+   *  back from the public surface. */
+  mergedAt?: string
   /** 이 회차의 워커들이 일하는 워크트리. **없으면 아직 만들어지지 않았다** — 첫 워커를 띄우기
    *  직전에 만들고 기록한다: 예약의 게으른 포크는 배선이 `run-worktree-set` 으로(src/main/ipc.ts),
    *  코디네이터가 있는 Job 의 첫 실행은 command.ts 가 직접(Host 도 만든다, Host S3).
@@ -512,6 +541,36 @@ export interface Task {
   /** Phase 5 A1: the external agent (an ACP agent registered in Settings, Agents, `ext_<8 hex>`) that works this Task
    *  instead of accounts. A Task names one or the other; it is placed by the dispatch loop like any Task. */
   externalAgentId?: string
+  /** What a person or agent asked this Task to satisfy: at most 20 criteria of at most 500 characters. */
+  acceptanceCriteria?: string[]
+  /** Who handed this Task to its agent: `by` is the caller's session id or `'person'`; `key` is the caller's
+   *  idempotency key, kept back from the public DTO. */
+  delegation?: { by: string; key?: string; at: string }
+  /** The revision the Task is on; absent means 1 (`revisionOf`). */
+  revision?: number
+  /** Each ask for a revision (revision 2 and up), with who asked and when. `key` is the caller's idempotency key
+   *  (universal agents Task 12, `tasks revise --key`), kept back from the public DTO as delegation's is. */
+  revisionRequests?: { revision: number; instruction: string; by: string; at: string; key?: string }[]
+  /** The Host placed this Task itself (not the app); kept back from the public DTO (TASK_HIDDEN). */
+  hostPlaced?: true
+  /** Who reviews this Task: one agent, or the accounts to pick from. */
+  reviewer?: { agentId: string } | { accountIds: string[] }
+  /** The Task was cancelled (`tasks cancel`, universal agents Task 14): by whom (a session id or `'person'`), when, why,
+   *  and whether its stop was confirmed: true only once the end of every process the cancel stopped was seen
+   *  (Dispatch.exitObserved), or at once when nothing of it was running. Dropped when the Task leaves `failed` in any way
+   *  (state.ts leavingFailed): a Task set going again is no longer cancelled. */
+  cancelled?: { by: string; at: string; reason?: string; confirmed: boolean }
+  /** Review Dispatches of this Task removed while the process behind each may still be running (universal agents Task 14,
+   *  fix round 3): a failed external review's, removed as its Gate opens before its end was seen (reviewGate.gateDispatch),
+   *  and an open review a review start's Gate removed with a session or an external run behind it (reviewGate.gate). Each
+   *  is dropped once that process is seen to end, as Dispatch.exitObserved is marked (cancelTask.ts observeStopEnd):
+   *  handleExit for `sessionId`, the external review's run for `dispatchId`. A cancel of the Task is not confirmed while
+   *  any is listed. The Host's own record: kept back from the public DTO (TASK_HIDDEN). */
+  reviewEndsUnseen?: { dispatchId: string; sessionId?: string }[]
+  /** The outcomes of this delegated Task its Run's inbox was told (universal agents Task 15, inbox.ts
+   *  stampResultMessages), each `<revision>:<outcome>` (resultKeyOf): kept so a repeated save, a reload or a Host restart
+   *  never tells one twice. The Host's own record: kept back from the public DTO (TASK_HIDDEN). */
+  resultsDelivered?: string[]
   /** The agent profile this Task's workers run as (Agent Profiles design §6), its real id. When the Task was made from
    *  it alone, `accountIds` were copied from it then and stay fixed; the profile decides MCP and permission at each
    *  spawn, and one deleted since falls back to implicit there. */
@@ -659,6 +718,13 @@ export interface Dispatch {
    *  reason: a paused schedule fire is documented not to continue (docs/jobs.md), so resuming the
    *  schedule must not resurrect its Tasks. */
   closedBy?: 'stop' | 'abandon' | 'pause'
+  /** Whether the end of the process behind this Dispatch was seen (universal agents Task 14, cancelTask.ts): false until
+   *  it is (an account worker's session exit reaching handleExit, an external agent's or reviewer's process exit seen by
+   *  its run), then true. Set by `tasks cancel` on each attempt it stops and on a latest attempt closed with its end
+   *  unseen (abandoned or lost); and by an external agent's or reviewer's run on the Dispatch it closes itself as
+   *  unproven: true when it saw the process end or started none, false otherwise. Never from a kill sent or a timeout. A
+   *  Task's cancel is confirmed when every one of its Dispatches that carries it reads true. Absent otherwise. */
+  exitObserved?: boolean
   /** The agent profile this worker was started as (Agent Profiles design §6): its Task's, or for a lifecycle Task the
    *  one borrowed with the accounts (`workerProfileOf`). A reviewer's Dispatch has none. */
   agentProfileId?: string
@@ -708,7 +774,10 @@ export interface Dispatch {
   review?: boolean
   /** The head a lifecycle Task's review reads: the Run's pushed head when the review opened, the one its spec's diff
    *  names (GitHub lifecycle G5b). Merge-ready needs it to be the PR's head; the Host records `git.head` only after the
-   *  Dispatch ended, too late for the verdict. */
+   *  Dispatch ended, too late for the verdict. For another Task (universal agents Task 13, fix round 1), the head its
+   *  current revision's last attempt recorded, when the Host had recorded one and the review judges it: always when the
+   *  Task's own reviewer (Task.reviewer) took the review, and for the automatic one once the folder moved past it. The
+   *  reviewer is shown the range from the Task's own base to it (exec/review.ts `judged`). */
   reviewHead?: string
   /** Who really reviewed, when this review Dispatch was an external reviewer's (a third-party agent over ACP) and
    *  not the built-in Claude/Codex cross-review: a snapshot of the registered reviewer's id and name when it opened,
@@ -719,6 +788,18 @@ export interface Dispatch {
   /** Phase 5 A1: the external agent working this Dispatch's Task over ACP (its session id starts `acp:`, its account is
    *  empty, its provider a placeholder). Its name is filled when the run reads the registry. */
   externalAgent?: { id: string; name: string }
+  /** What the external agent of this Dispatch (`externalAgent` or `externalReviewer`) reported about its own usage over
+   *  ACP, in the units it reported (universal agents Task 21c): kept apart from every account's tokens and never priced
+   *  by Astera. Absent when the agent reported none; never zeros. */
+  externalUsage?: { agentId: string } & AcpUsage
+  /** How far the reviewer of this review Dispatch stands from the agent that did the work (universal agents Task 13,
+   *  reviewer.ts independenceOf): recorded when the Task's own reviewer (Task.reviewer) took the review, absent for the
+   *  automatic choice. It says nothing of the models behind either. */
+  independence?: ReviewIndependence
+  /** The revision of the Task this attempt worked on; absent means 1. */
+  revision?: number
+  /** The worker_done body of this attempt, at most REPORT_MAX characters, the tail kept (`capReport`). */
+  report?: string
   /** 이 Dispatch 가 구현이 아니라 수리인가, 그리고 왜. review 와 배타적이다. 직전 시도는 retryOf 가
    *  가리킨다 — attempt = Dispatch 라는 기존 모델 그대로다(설계 D4) */
   repair?: RepairReason
@@ -777,6 +858,10 @@ export interface Gate {
   /** Who answered it: a person, the coordinator, Astera itself, or a caller the Host cannot tell. Stamped by the Host's
    *  commit path (`stampActedBy`); the journal holds the full actor. */
   resolvedBy?: ActorGroup
+  /** The review could not start because the Task's own reviewer (Task.reviewer) cannot run: this names it, as `tasks
+   *  review` took it (universal agents Task 13, fix round 1). `tasks review` may choose a reviewer again over such a
+   *  Gate, which it closes as superseded. Absent on every other Gate. Not public. */
+  chosenReviewer?: string
 }
 
 /** Who acted on a Gate or forced a completion, as a group. No session id, address or pairing name rides on it. */
@@ -784,6 +869,28 @@ export type ActorGroup = 'person' | 'coordinator' | 'astera' | 'unknown'
 
 /** Maximum messages in one Delivery batch */
 export const DELIVERY_MAX = 50
+/** A Task's acceptance criteria (Task.acceptanceCriteria): at most this many, each at most ACCEPTANCE_ITEM_MAX characters.
+ *  `tasks delegate`, its MCP tool and a load of orchestration.json hold them to it. */
+export const ACCEPTANCE_MAX = 20
+export const ACCEPTANCE_ITEM_MAX = 500
+/** A title made from the first line of a Task's spec, when none is given, is cut to this (task-create, tasks delegate). */
+export const DEFAULT_TITLE_MAX = 80
+/** A delegation key (Task.delegation.key) is at most this long, from the CLI, the SDK or MCP. A revision's key
+ *  (`tasks revise --key`) is held to the same bound. */
+export const DELEGATION_KEY_MAX = 200
+/** `tasks revise` (universal agents Task 12, revise.ts): a Task is revised at most MAX_REVISIONS times (revisions 2 to
+ *  6), with an instruction of at most REVISION_INSTRUCTION_MAX characters, and its brief quotes the previous attempt's
+ *  report to its last REVISION_REPORT_MAX characters. Here rather than in revise.ts so MCP's tool bounds read them
+ *  without the state machine. */
+export const MAX_REVISIONS = 5
+export const REVISION_INSTRUCTION_MAX = 20_000
+export const REVISION_REPORT_MAX = 4_000
+/** `tasks cancel --reason` (universal agents Task 14) is at most this long. Here for MCP's tool bounds, as the above. */
+export const CANCEL_REASON_MAX = 2_000
+/** How a reviewer stands to the agent that did the work (universal agents Task 13): another agent, or the same agent in
+ *  a separate session. Neither claims the models behind them differ. */
+export const REVIEW_INDEPENDENCE = ['cross-agent', 'same-agent-separate-session'] as const
+export type ReviewIndependence = (typeof REVIEW_INDEPENDENCE)[number]
 /** Consecutive failure ceiling. On reaching it, the Task is left in the failed terminal state */
 export const FAILURE_LIMIT = 3
 
@@ -869,3 +976,19 @@ export function newId(prefix: string): string {
       .padStart(4, '0')
   return `${prefix}_${quarter()}${quarter()}${quarter()}${quarter()}`
 }
+
+/** The revision a Task is on: absent means 1. */
+export const revisionOf = (t: Pick<Task, 'revision'>): number => t.revision ?? 1
+
+/** What a delegated Task's revision came to, as its result message names it (universal agents Task 15): the statuses
+ *  `tasks result` ends on, and `unknown` for a cancel not confirmed yet. */
+export const RESULT_OUTCOMES = ['succeeded', 'failed', 'blocked', 'cancelled', 'unknown'] as const
+export type ResultOutcome = (typeof RESULT_OUTCOMES)[number]
+/** One told outcome as Task.resultsDelivered keeps it. */
+export const resultKeyOf = (revision: number, outcome: ResultOutcome): string => `${revision}:${outcome}`
+const RESULT_KEY = new RegExp(`^[1-9]\\d*:(${RESULT_OUTCOMES.join('|')})$`)
+export const isResultKey = (v: unknown): v is string => typeof v === 'string' && RESULT_KEY.test(v)
+
+export const REPORT_MAX = 20_000
+/** A Dispatch's `report` is held to its last REPORT_MAX characters: the end of a report is where its verdict is. */
+export const capReport = (text: string): string => (text.length > REPORT_MAX ? text.slice(-REPORT_MAX) : text)

@@ -1842,7 +1842,7 @@ describe('MCP against the Host', { timeout: 60_000 }, () => {
   const cliBuilt = existsSync(cliBundle)
   if (!cliBuilt) console.warn(`skipping "over HTTP" (MCP against the Host): ${cliBundle} is missing; run npm run build first`)
   it.runIf(cliBuilt)(
-    'over HTTP: the Host runs the entrance, a client with the token lists 42 tools and acts, the journal names its address, and off stops it',
+    'over HTTP: the Host runs the entrance, a client with the token lists 45 tools and acts, the journal names its address, and off stops it',
     async () => {
       const cli: HostCliPaths = {
         exec: createRequire(import.meta.url)('electron') as string,
@@ -1871,10 +1871,13 @@ describe('MCP against the Host', { timeout: 60_000 }, () => {
       cleanups.push(() => client.close())
       // 39 since G5c's reconverge_run (44371e05): this test runs only where out/main/cli.js is built, so a stale build
       // kept the old count passing (found in G7a). 40 since list_agent_profiles (Agent Profiles Task 7, 22a03402), 42 since
-      // list_plugin_tools and call_plugin_tool (plugin agent tools design §2)
+      // list_plugin_tools and call_plugin_tool (plugin agent tools design §2), 44 since list_agents and list_eligible_agents (universal agents Tasks 6 and 9),
+      // 45 since delegate_task (universal agents Task 10), 46 since get_task_result (Task 11), 47 since request_revision (Task 12),
+      // 48 since request_review (Task 13), 49 since cancel_task (Task 14)
       const listed = (await client.listTools()).tools
-      expect(listed).toHaveLength(42)
+      expect(listed).toHaveLength(49)
       expect(listed.map((t) => t.name)).toContain('list_agent_profiles')
+      expect(listed.map((t) => t.name)).toContain('list_agents')
       const projects = (await client.callTool({ name: 'list_projects', arguments: {} })) as ToolResult
       expect(projects.isError).toBeFalsy()
       expect(projects.structuredContent).toEqual({ projects: [expect.objectContaining({ id: projectId, path: projectPath })] })
@@ -2177,7 +2180,7 @@ describe('MCP against the Host', { timeout: 60_000 }, () => {
   it('astera mcp status is 0 with a Host that speaks mcp and 3 without one', async () => {
     const h = await hostRig({ repo: false })
     const up = okData(await astera(['mcp', 'status'], h.env), 'mcp status')
-    expect(up).toMatchObject({ transport: 'stdio', host: { running: true, version: '9.9.9', protocol: HOST_PROTOCOL, mcp: true }, access: 'control', tools: 44 })
+    expect(up).toMatchObject({ transport: 'stdio', host: { running: true, version: '9.9.9', protocol: HOST_PROTOCOL, mcp: true }, access: 'control', tools: 51 })
     await h.stop()
     const down = await astera(['mcp', 'status'], h.env)
     expect(down.code).toBe(3)

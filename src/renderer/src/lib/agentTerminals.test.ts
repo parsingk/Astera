@@ -1,0 +1,557 @@
+// The app's side of the Host's agent terminal sessions (S5b Task 9): which registrations open as a terminal, the tab a
+// row or a held pty opens in, what each push does to it, the start and resume through the Host, and the words a refusal
+// is given from its code.
+import { afterEach, describe, it, expect, vi } from 'vitest'
+import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
+import { t as translate, type Message } from '../../../core/i18n'
+import { acpRowsOf, acpTabOf, acpTabTitle, localAcpCall, type AcpCall } from './acpSessions'
+import {
+  agentBodyFocusesOnMount,
+  agentEndErrorsOf,
+  agentRenameValue,
+  agentTabAfterSync,
+  agentTabDraw,
+  agentTabLabel,
+  agentTitleAfterClear,
+  agentTerminalRefusalMessage,
+  agentTerminalRowsOf,
+  agentTerminalTabOf,
+  agentTerminalTabOfHeld,
+  closeAgentTerminal,
+  createAgentTerminalArgs,
+  limitResumeFields,
+  endAgentTerminal,
+  openAgentTab,
+  renameAgentSession,
+  resumeAgentTerminal,
+  startAgentTerminal,
+  stopAgentTerminal,
+  terminalAgentChoices,
+  withAgentHeld,
+  withAgentName,
+  withAgentRow,
+  withAgentState,
+  type AgentTerminalRow,
+  type AgentTerminalTab
+} from './agentTerminals'
+
+const AGT = 'agt_0123456789ab'
+const reg = (id: string, name: string, command: string, args: string[], preset?: ExternalReviewer['preset']): ExternalReviewer => ({
+  id,
+  name,
+  command,
+  args,
+  ...(preset ? { preset } : {})
+})
+const REGS: ExternalReviewer[] = [
+  reg('ext_0000000a', 'Antigravity (work)', 'agy', ['acp'], 'antigravity'),
+  reg('ext_0000000b', 'Copilot', 'copilot', ['--acp'], 'copilot'),
+  reg('ext_0000000c', 'OpenCode', 'opencode', ['acp']),
+  reg('ext_0000000d', 'Gemini', 'gemini', ['--acp'], 'gemini'),
+  reg('ext_0000000e', 'Mine', 'C:\\tools\\agent.exe', []),
+  // A preset kept whose command is another program: presetOf does not read it as that preset
+  reg('ext_0000000f', 'Not really', 'node', ['x.js'], 'opencode')
+]
+
+const row = (over: Partial<AgentTerminalRow> = {}): AgentTerminalRow => ({
+  id: AGT,
+  kind: 'terminal',
+  title: 'Fix the login',
+  cwd: 'D:/work/app',
+  alive: true,
+  state: 'working',
+  agent: { id: 'google-antigravity', instanceId: 'ext_0000000a', name: 'Antigravity (work)', adapter: 'pty' },
+  ...over
+})
+
+const tabOf = (over: Partial<AgentTerminalTab> = {}): AgentTerminalTab => ({ ...agentTerminalTabOf(row(), AGT, 'D:/work'), ...over })
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('terminalAgentChoices', () => {
+  it('terminalAgentChoices keeps antigravity and opencode registrations only', () => {
+    expect(terminalAgentChoices(REGS)).toEqual([
+      { id: 'ext_0000000a', name: 'Antigravity (work)', preset: 'antigravity' },
+      // Read from its command and args, as presetOf does for a registration saved before the key was kept
+      { id: 'ext_0000000c', name: 'OpenCode', preset: 'opencode' }
+    ])
+    expect(terminalAgentChoices([])).toEqual([])
+  })
+})
+
+describe('the rows of an agent terminal session', () => {
+  const body = [
+    row(),
+    row({ id: 'agt_00000000000b', alive: false, state: 'unknown', title: null, agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' } }),
+    // An ACP chat row, a Claude terminal and junk: none is an agent terminal
+    { id: 'acp_0123456789ab', kind: 'chat', title: null, cwd: 'D:/w', alive: true, state: 'waiting', agent: { id: 'x', instanceId: 'ext_0000000b', name: 'Copilot', adapter: 'acp' } },
+    { id: 'c1f0b9a2-0000-4000-8000-000000000000', kind: 'terminal', title: 'Claude', cwd: 'D:/w', alive: true, state: 'working', accountId: 'a1' },
+    { id: 'agt_0123', kind: 'terminal', alive: true, agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' } },
+    { id: 'agt_00000000000c', kind: 'terminal', title: null, cwd: null, alive: 'yes', state: 'working', agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' } },
+    { id: 'agt_00000000000d', kind: 'terminal', title: null, cwd: null, alive: true, state: 'working', agent: { id: 'custom.ext_0000000e', instanceId: 'ext_0000000e', name: 'Mine', adapter: 'pty' } },
+    null,
+    'agt_0123456789ab'
+  ]
+
+  it('keeps the agt_ terminal rows of a known preset, and the ACP list keeps ignoring them', () => {
+    expect(agentTerminalRowsOf(body).map((r) => r.id)).toEqual([AGT, 'agt_00000000000b'])
+    expect(agentTerminalRowsOf({ rows: body })).toEqual([])
+    // Carried from Task 7's review: acpRowsOf reads acp_ ids only, so an agent terminal never becomes an ACP tab
+    expect(acpRowsOf(body).map((r) => r.id)).toEqual(['acp_0123456789ab'])
+  })
+
+  // F5: New Session lists no agent terminal session to open again, so nothing here picks the ones to list
+  it('has no list of sessions to open again', async () => {
+    expect(Object.keys(await import('./agentTerminals'))).not.toContain('reopenableAgentRows')
+  })
+})
+
+describe('agentTerminalTabOf', () => {
+  it('agentTerminalTabOf builds the tab from a row', () => {
+    expect(agentTerminalTabOf(row(), AGT)).toEqual({
+      key: `session:${AGT}`,
+      sessionId: AGT,
+      termId: AGT,
+      name: 'Antigravity (work)',
+      preset: 'antigravity',
+      cwd: 'D:/work/app',
+      title: 'Fix the login',
+      alive: true,
+      state: 'working',
+      prompt: null,
+      // Its calls go through the folder it was started in unless another is given
+      route: 'D:/work/app'
+    })
+    const ended = agentTerminalTabOf(row({ alive: false, state: 'zzz', cwd: null, agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' } }), AGT, 'D:/listed')
+    expect(ended).toMatchObject({ preset: 'opencode', alive: false, state: 'unknown', cwd: 'D:/listed', route: 'D:/listed' })
+  })
+
+  it('builds the tab of a pty main took back from its note and the registration', () => {
+    const info = { id: AGT, agentId: 'ext_0000000c', cwd: 'D:/work/app', title: null }
+    expect(agentTerminalTabOfHeld(info, REGS, 'D:/project')).toEqual({
+      key: `session:${AGT}`,
+      sessionId: AGT,
+      termId: AGT,
+      name: 'OpenCode',
+      preset: 'opencode',
+      cwd: 'D:/work/app',
+      title: null,
+      alive: true,
+      state: 'unknown',
+      prompt: null,
+      route: 'D:/project'
+    })
+    // A registration that is gone, or no longer a terminal agent, names nothing to open it as
+    expect(agentTerminalTabOfHeld({ ...info, agentId: 'ext_0000000b' }, REGS, 'D:/p')).toBeNull()
+    expect(agentTerminalTabOfHeld({ ...info, agentId: 'ext_99999999' }, REGS, 'D:/p')).toBeNull()
+  })
+})
+
+describe('what a push and a row do to a tab', () => {
+  it('takes the state, the prompt and the end of a push, and keeps a title the push does not carry', () => {
+    const t = tabOf()
+    expect(withAgentState(t, { id: AGT, state: 'waiting', prompt: 'permission', alive: true })).toMatchObject({ state: 'waiting', prompt: 'permission', alive: true, title: 'Fix the login' })
+    expect(withAgentState(t, { id: AGT, state: 'working', prompt: null, alive: true, title: 'Renamed' })).toMatchObject({ title: 'Renamed' })
+    expect(withAgentState(t, { id: AGT, state: 'unknown', prompt: null, alive: false })).toMatchObject({ alive: false, state: 'unknown', prompt: null })
+    // A push for another session, and one that changes nothing, return the tab itself
+    expect(withAgentState(t, { id: 'agt_00000000000b', state: 'unknown', prompt: null, alive: false })).toBe(t)
+    expect(withAgentState(t, { id: AGT, state: 'working', prompt: null, alive: true })).toBe(t)
+  })
+
+  it('takes a row’s facts and keeps the folder its calls go through', () => {
+    const t = tabOf()
+    const next = withAgentRow(t, row({ alive: false, state: 'unknown', title: null, cwd: 'D:/other' }))
+    expect(next).toMatchObject({ alive: false, state: 'unknown', title: null, cwd: 'D:/other', route: 'D:/work', prompt: null })
+  })
+
+  it('opens a tab once, an open one keeping its route', () => {
+    const t = tabOf()
+    const opened = openAgentTab([], t)
+    expect(opened).toEqual([t])
+    const again = openAgentTab(opened, { ...t, route: 'D:/elsewhere', state: 'waiting' })
+    expect(again).toHaveLength(1)
+    expect(again[0]).toMatchObject({ route: 'D:/work', state: 'waiting' })
+  })
+})
+
+describe('agentTabDraw', () => {
+  it('labels the tab with the agent’s name, the title as its second text, a spinner while working and a mark while a prompt waits', () => {
+    expect(agentTabDraw(tabOf())).toEqual({ title: 'Antigravity (work)', hint: 'Fix the login', busy: true, exited: false, needsYou: null })
+    expect(agentTabDraw(tabOf({ state: 'waiting', prompt: 'permission' }))).toMatchObject({ busy: false, needsYou: 'permission' })
+    expect(agentTabDraw(tabOf({ state: 'waiting', prompt: 'question', title: null }))).toMatchObject({ hint: null, needsYou: 'question' })
+    // A turn's end waits on nobody in particular: no mark
+    expect(agentTabDraw(tabOf({ state: 'waiting', prompt: null }))).toMatchObject({ busy: false, needsYou: null })
+    // Ended: struck through, nothing spins and nothing waits
+    expect(agentTabDraw(tabOf({ alive: false, state: 'working', prompt: 'permission' }))).toMatchObject({ busy: false, exited: true, needsYou: null })
+  })
+})
+
+describe('the Host’s commands of an agent terminal', () => {
+  const stubHost = (reply: (cmd: string, args: Record<string, unknown>) => { status: number; body: unknown }) => {
+    const command = vi.fn(async (_route: string, cmd: string, args: Record<string, unknown>) => reply(cmd, args))
+    vi.stubGlobal('window', { api: { orch: { command } } })
+    return command
+  }
+
+  it('limitResumeFields sends the choice only where the row is offered and ticked', () => {
+    expect(limitResumeFields(true, true, 'go on')).toEqual({ limitResume: { prompt: 'go on' } })
+    expect(limitResumeFields(true, false, 'go on')).toEqual({})
+    // ticked before an OpenCode pick: nothing goes
+    expect(limitResumeFields(false, true, 'go on')).toEqual({})
+  })
+
+  it('createAgentTerminalArgs passes limitResume only when set, and a blank prompt as {}', () => {
+    const base = { agentId: 'ext_0000000a', cwd: 'D:/w', title: '' }
+    expect(createAgentTerminalArgs(base)).not.toHaveProperty('limitResume')
+    expect(createAgentTerminalArgs({ ...base, limitResume: { prompt: ' go on ' } })).toMatchObject({ limitResume: { prompt: 'go on' } })
+    expect(createAgentTerminalArgs({ ...base, limitResume: { prompt: '   ' } })).toMatchObject({ limitResume: {} })
+    expect(createAgentTerminalArgs({ ...base, limitResume: {} })).toMatchObject({ limitResume: {} })
+    expect(createAgentTerminalArgs({ ...base, limitResume: { prompt: '   ' } }).limitResume).not.toHaveProperty('prompt')
+  })
+
+  it('starts with the agent, kind terminal, the folder and a title only when given', async () => {
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '  ' })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w' })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: ' Fix ' })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', title: 'Fix' })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', slack: true })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', slack: true })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', slack: false })).not.toHaveProperty('slack')
+    // Release step 5, Task 7a: the form's "권한 확인 없이 실행" is sent either way, since unticked asks under the app-wide bypass
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', bypassPermissions: true })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', bypassPermissions: true })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', bypassPermissions: false })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', bypassPermissions: false })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '' })).not.toHaveProperty('bypassPermissions')
+    // A start on a past conversation carries its id and store, both or neither
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', conversation: 'ses_x', conversationStore: 'opencode-v2' })).toEqual({ agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', conversation: 'ses_x', conversationStore: 'opencode-v2' })
+    expect(createAgentTerminalArgs({ agentId: 'ext_0000000a', cwd: 'D:/w', title: '', conversation: 'ses_x' })).not.toHaveProperty('conversation')
+    const command = stubHost(() => ({ status: 200, body: row({ state: 'unknown' }) }))
+    const r = await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'Antigravity (work)' })
+    expect(command.mock.calls).toEqual([['D:/w', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w' }]])
+    expect(r).toEqual({ tab: { ...agentTerminalTabOf(row({ state: 'unknown' }), AGT, 'D:/w') } })
+    await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'Antigravity (work)', bypassPermissions: false })
+    expect(command.mock.calls[1]).toEqual(['D:/w', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', bypassPermissions: false }])
+  })
+
+  it('words a refused start from its code, never the Host’s sentence', async () => {
+    stubHost(() => ({ status: 400, body: { error: 'Copilot does not open in a terminal: only …', code: 'UNSUPPORTED_AGENT' } }))
+    expect(await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000b', cwd: 'D:/w', title: '', agentName: 'Copilot' })).toEqual({
+      refusal: { key: 'agentTerminal.unsupportedAgent', params: { agent: 'Copilot' } }
+    })
+    stubHost(() => ({ status: 409, body: { error: 'ENFORCE_UNAVAILABLE: agent-terminal', code: 'ENFORCE_UNAVAILABLE' } }))
+    expect(await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'A' })).toEqual({
+      refusal: { key: 'session.spawn.enforce.agentTerminal' }
+    })
+  })
+
+  it('resume refused with NO_CONVERSATION says so with the agent’s name', async () => {
+    const command = stubHost(() => ({ status: 409, body: { error: 'Antigravity reported no conversation for session …', code: 'NO_CONVERSATION' } }))
+    const r = await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }))
+    expect(command.mock.calls).toEqual([['D:/work', 'sessions-resume', { id: AGT }]])
+    expect(r).toEqual({ refusal: { key: 'agentTerminal.noConversation', params: { agent: 'Antigravity (work)' } } })
+  })
+
+  it('a resume that worked hands back the session’s row', async () => {
+    stubHost(() => ({ status: 200, body: row({ state: 'unknown' }) }))
+    expect(await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }))).toEqual({ row: row({ state: 'unknown' }) })
+  })
+
+  it('stops through sessions-stop, and says a refusal in the app’s words', async () => {
+    const command = stubHost(() => ({ status: 200, body: { stopped: true, via: 'killed' } }))
+    expect(await stopAgentTerminal(localAcpCall('D:/work'), tabOf())).toBeNull()
+    expect(command.mock.calls).toEqual([['D:/work', 'sessions-stop', { id: AGT }]])
+    stubHost(() => ({ status: 409, body: { error: 'session is being resumed', code: 'BUSY' } }))
+    expect(await stopAgentTerminal(localAcpCall('D:/work'), tabOf())).toEqual({ key: 'agentTerminal.busy' })
+  })
+
+  // Final review, Important 1: End session ends the session through endAgentTerminal (a tab's close since round 3, G5,
+  // through closeAgentTerminal). Its tab stays unless that says nothing: the session stopped, or had already ended.
+  // Anything else is what its head row says, and the agent still runs: a refusal in the app's words (main refusing the
+  // folder the tab's calls go through included), or a call that failed before any Host answered, in its own.
+  it('ends a session, saying nothing once it stopped or had ended, and what refused it otherwise', async () => {
+    const words = (m: Message): string => translate('en', m.key, m.params)
+    stubHost(() => ({ status: 200, body: { stopped: true, via: 'killed' } }))
+    expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBeNull()
+    stubHost(() => ({ status: 409, body: { error: `session ${AGT} has ended` } }))
+    expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBeNull()
+    stubHost(() => ({ status: 409, body: { error: 'session is being resumed', code: 'BUSY' } }))
+    expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBe(translate('en', 'agentTerminal.busy'))
+    const throwing = (err: Error) => vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => Promise.reject(err)) } } })
+    throwing(new Error(`Error invoking remote method 'orch.command': Error: ${translate('en', 'files.error.pathNotAllowed')}`))
+    expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBe(translate('en', 'acp.session.folderUnknown'))
+    throwing(new Error("Error invoking remote method 'orch.command': Error: the pipe broke"))
+    expect(await endAgentTerminal(localAcpCall('D:/work'), tabOf(), words)).toBe('the pipe broke')
+  })
+
+  // Round 3, G5: a tab's close ends the session in the background once its tab went, as a Claude/Codex terminal tab's close
+  // kills its session at c102087c and as a chat tab's close (closeAcpSession, G1): nothing to log once it stopped or had
+  // ended, else what refused it or the call that failed, for the log alone. It never throws.
+  it('a tab’s close stops the session through sessions-stop and says only for the log what refused it', async () => {
+    const command = stubHost(() => ({ status: 200, body: { stopped: true, via: 'killed' } }))
+    expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf())).toBeNull()
+    expect(command.mock.calls).toEqual([['D:/work', 'sessions-stop', { id: AGT }]])
+    stubHost(() => ({ status: 409, body: { error: `session ${AGT} has ended` } }))
+    expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf())).toBeNull()
+    stubHost(() => ({ status: 409, body: { error: 'session is being resumed', code: 'BUSY' } }))
+    expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf())).toBe(`${AGT}: 409 BUSY session is being resumed`)
+    vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => Promise.reject(new Error('the pipe broke'))) } } })
+    expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf())).toContain('the pipe broke')
+    // Round 3 fix round, H8: a tab whose session ended is closed with a stop too, and a Host that no longer holds the
+    // session has nothing to end: neither is a failure to log
+    stubHost(() => ({ status: 404, body: { error: `no session ${AGT} on this Runtime` } }))
+    expect(await closeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }))).toBeNull()
+  })
+
+  it('keeps what an end was refused for only while its tab is open and its session runs', () => {
+    const errors = { [AGT]: 'refused', agt_00000000000b: 'refused too', agt_00000000000c: 'gone' }
+    const tabs = [tabOf(), tabOf({ sessionId: 'agt_00000000000b', alive: false })]
+    expect(agentEndErrorsOf(errors, tabs)).toEqual({ [AGT]: 'refused' })
+    const kept = { [AGT]: 'refused' }
+    expect(agentEndErrorsOf(kept, tabs)).toBe(kept)
+  })
+
+  // Task 9 review, minor 2: a session that had already ended is what a stop asks for, so closing its tab says nothing
+  it('reads a stop of a session that had already ended as done', async () => {
+    stubHost(() => ({ status: 409, body: { error: `session ${AGT} has ended` } }))
+    expect(await stopAgentTerminal(localAcpCall('D:/work'), tabOf())).toBeNull()
+    // Another 409 with no code is still a refusal
+    stubHost(() => ({ status: 409, body: { error: 'something else' } }))
+    expect(await stopAgentTerminal(localAcpCall('D:/work'), tabOf())).toEqual({ key: 'acp.session.failed', params: { status: 409 } })
+  })
+})
+
+// Task 9 review, Important 1: an agent tab's terminal is mounted again on events the person did not cause (a reconnect's
+// sweep, a resume from the CLI or another window). Only a terminal the person is looking at, in the pane they are in,
+// takes the keyboard as it mounts: the first one of a tab, or the one a Resume they pressed in that pane brought.
+describe('agentBodyFocusesOnMount', () => {
+  it('the first terminal of a tab takes the keyboard only in the active pane, and not while the app holds it back', () => {
+    expect(agentBodyFocusesOnMount({ active: true, held: false, gen: 0, resumedHere: false })).toBe(true)
+    expect(agentBodyFocusesOnMount({ active: false, held: false, gen: 0, resumedHere: false })).toBe(false)
+    expect(agentBodyFocusesOnMount({ active: true, held: true, gen: 0, resumedHere: false })).toBe(false)
+  })
+
+  it('a terminal mounted again on a new pty never does, unless the person pressed Resume in that pane', () => {
+    expect(agentBodyFocusesOnMount({ active: true, held: false, gen: 1, resumedHere: false })).toBe(false)
+    expect(agentBodyFocusesOnMount({ active: false, held: false, gen: 1, resumedHere: false })).toBe(false)
+    expect(agentBodyFocusesOnMount({ active: true, held: false, gen: 2, resumedHere: true })).toBe(true)
+    expect(agentBodyFocusesOnMount({ active: false, held: false, gen: 2, resumedHere: true })).toBe(false)
+  })
+})
+
+// Task 9 review, minor 2: a restored tab is taken as live until main's list and the Host's row say. When the Host's list
+// could not be read and main does not hold it, nothing says so: it shows as ended, with Resume (whose refusal says why),
+// rather than as a live session with no terminal. main taking its pty back (agentTerminal:created) makes it live again.
+describe('agentTabAfterSync and withAgentHeld', () => {
+  it('takes the Host’s row when the list was read', () => {
+    const t = tabOf()
+    expect(agentTabAfterSync(t, false, [row({ alive: false, state: 'unknown' })])).toMatchObject({ alive: false, state: 'unknown' })
+    // Listed alive (main has not taken its pty back yet): it stays live
+    expect(agentTabAfterSync(t, false, [row()])).toMatchObject({ alive: true })
+    // Not in the list: as it was
+    expect(agentTabAfterSync(t, false, [])).toBe(t)
+  })
+
+  it('shows a tab neither main holds nor the Host listed as ended; one main holds stays live', () => {
+    const t = tabOf({ state: 'waiting', prompt: 'permission' })
+    expect(agentTabAfterSync(t, false, null)).toEqual({ ...t, alive: false, state: 'unknown', prompt: null })
+    expect(agentTabAfterSync(t, true, null)).toBe(t)
+    const ended = tabOf({ alive: false })
+    expect(agentTabAfterSync(ended, false, null)).toBe(ended)
+  })
+
+  it('makes a tab live once main took its session’s pty back, and leaves others alone', () => {
+    const ended = tabOf({ alive: false, state: 'unknown' })
+    expect(withAgentHeld(ended, AGT)).toEqual({ ...ended, alive: true })
+    expect(withAgentHeld(ended, 'agt_00000000000b')).toBe(ended)
+    const live = tabOf()
+    expect(withAgentHeld(live, AGT)).toBe(live)
+  })
+})
+
+describe('agentTerminalRefusalMessage', () => {
+  const r = (status: number, body: unknown) => ({ status, body })
+  it('words the agent terminal codes, and the rest as an agent session’s refusal', () => {
+    expect(agentTerminalRefusalMessage(r(409, { code: 'NO_CONVERSATION' }), { agent: 'OpenCode' })).toEqual({ key: 'agentTerminal.noConversation', params: { agent: 'OpenCode' } })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'BUSY' }), { agent: 'OpenCode' })).toEqual({ key: 'agentTerminal.busy' })
+    expect(agentTerminalRefusalMessage(r(400, { code: 'UNSUPPORTED_AGENT' }), { agent: 'Copilot' })).toEqual({ key: 'agentTerminal.unsupportedAgent', params: { agent: 'Copilot' } })
+    // A resume refused UNSUPPORTED_AGENT (its registration changed) answers 409 with the same code
+    expect(agentTerminalRefusalMessage(r(409, { code: 'UNSUPPORTED_AGENT' }), { agent: 'X' })).toEqual({ key: 'agentTerminal.unsupportedAgent', params: { agent: 'X' } })
+    // History's 이어서 열기 (release step 6): a conversation the registered agent cannot open
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v1', agentMajor: 2 } }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.storeMismatch', params: { store: '1.x', major: '2' } })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v2', agentMajor: 1 } }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.storeMismatch', params: { store: '2.x', major: '1' } })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_STORE_MISMATCH', details: { store: 'opencode-v1' } }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.storeMismatchNoMajor', params: { store: '1.x' } })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_STORE_MISMATCH' }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.storeMismatchNoMajor', params: { store: '2.x' } })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_VERSION_UNKNOWN' }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.versionUnknown' })
+    expect(agentTerminalRefusalMessage(r(400, { code: 'CONVERSATION_AGENT_MISMATCH' }), { agent: 'OpenCode' })).toEqual({ key: 'history.agent.otherAgent', params: { agent: 'OpenCode' } })
+    // A conversation a running session already continues: 이어서 열기's start and a resume alike
+    expect(agentTerminalRefusalMessage(r(409, { code: 'CONVERSATION_OPEN', details: { sessionId: 'agt_0123456789ab' } }), { agent: 'OpenCode' })).toEqual({ key: 'agentTerminal.conversationOpen' })
+    expect(agentTerminalRefusalMessage(r(409, { error: 'SANDBOX_UNAVAILABLE: agent-terminal', code: 'SANDBOX_UNAVAILABLE' }), {})).toEqual({ key: 'session.spawn.sandbox.agentTerminal' })
+    expect(agentTerminalRefusalMessage(r(424, { code: 'COMMAND_REFUSED', agent: 'OpenCode' }), {})).toEqual({ key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'COMMAND_REFUSED' } })
+    expect(agentTerminalRefusalMessage(r(424, { code: 'PROVIDER_CRASH', agent: 'OpenCode' }), {})).toEqual({ key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'PROVIDER_CRASH' } })
+    expect(agentTerminalRefusalMessage(r(404, { error: 'no session' }), {})).toEqual({ key: 'acp.session.notFound' })
+    expect(agentTerminalRefusalMessage(r(409, { code: 'HOST_NOT_RUNNING' }), {})).toEqual({ key: 'acp.session.hostDown' })
+    expect(agentTerminalRefusalMessage(r(500, {}), {})).toEqual({ key: 'acp.session.failed', params: { status: 500 } })
+  })
+})
+
+// Release step 7, Task 2: an Antigravity or OpenCode tab is renamed as a Claude tab is. The Host keeps the name
+// (`customTitle`, Task 1); the tab reads it from its rows and main's pushes, shows it as its label alone, starts its editor
+// from the session's own name (never the agent's label) and asks the Host through the folder its calls go through.
+describe('a name the person gives an agent session', () => {
+  const words = (key: string, params?: Record<string, unknown>): string => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`
+
+  it('agentTabLabel shows the name alone, and else the agent’s label with the session’s title after it', () => {
+    expect(agentTabLabel({ customTitle: 'README 정리', title: 'Fix the login', name: 'OpenCode' }, words)).toEqual({ title: 'README 정리', hint: null })
+    expect(agentTabLabel({ title: 'Fix the login', name: 'OpenCode' }, words)).toEqual({ title: 'session.pick.agentAccount {"name":"OpenCode"}', hint: 'Fix the login' })
+    expect(agentTabLabel({ customTitle: null, title: null, name: 'OpenCode' }, words)).toEqual({ title: 'session.pick.agentAccount {"name":"OpenCode"}', hint: null })
+    expect(agentTabLabel({ customTitle: '', title: '', name: 'OpenCode' }, words)).toEqual({ title: 'session.pick.agentAccount {"name":"OpenCode"}', hint: null })
+    // In the app's own words
+    expect(agentTabLabel({ title: 'Fix', name: 'OpenCode' }, (k, p) => translate('ko', k, p))).toEqual({ title: 'OpenCode 계정', hint: 'Fix' })
+  })
+
+  it('the editor starts from the name, else the session’s title, else nothing', () => {
+    expect(agentRenameValue({ customTitle: 'README 정리', title: 'Fix the login' })).toBe('README 정리')
+    expect(agentRenameValue({ customTitle: null, title: 'Fix the login' })).toBe('Fix the login')
+    expect(agentRenameValue({ title: 'Fix the login' })).toBe('Fix the login')
+    expect(agentRenameValue({ customTitle: null, title: null })).toBe('')
+  })
+
+  it('a row carries the name, and a row without one has none', () => {
+    expect(agentTerminalTabOf(row({ title: 'README 정리', customTitle: 'README 정리' }), AGT)).toMatchObject({ customTitle: 'README 정리' })
+    expect(agentTerminalTabOf(row(), AGT).customTitle ?? null).toBeNull()
+    // Anything but a name is none
+    expect(agentTerminalTabOf(row({ customTitle: '' }), AGT).customTitle ?? null).toBeNull()
+    expect(agentTerminalTabOf(row({ customTitle: 7 as never }), AGT).customTitle ?? null).toBeNull()
+  })
+
+  it('a row with a name keeps the tab’s own title, so a cleared name shows it again; a row without one takes the row’s', () => {
+    const t = tabOf({ title: 'Fix the login' })
+    const named = withAgentRow(t, row({ title: 'README 정리', customTitle: 'README 정리' }))
+    expect(named).toMatchObject({ customTitle: 'README 정리', title: 'Fix the login' })
+    const cleared = withAgentRow(named, row({ title: 'Fix the login' }))
+    expect(cleared.customTitle ?? null).toBeNull()
+    expect(cleared.title).toBe('Fix the login')
+    // The same facts: the same tab
+    expect(withAgentRow(named, row({ title: 'README 정리', customTitle: 'README 정리' }))).toBe(named)
+  })
+
+  it('a push sets or clears the name, and one without the key (an older Host) keeps it', () => {
+    const t = tabOf()
+    const named = withAgentState(t, { id: AGT, state: 'working', prompt: null, alive: true, customTitle: 'README 정리' })
+    expect(named).toMatchObject({ customTitle: 'README 정리', title: 'Fix the login' })
+    expect(withAgentState(named, { id: AGT, state: 'working', prompt: null, alive: true })).toBe(named)
+    expect(withAgentState(named, { id: AGT, state: 'working', prompt: null, alive: true, customTitle: 'README 정리' })).toBe(named)
+    expect(withAgentState(named, { id: AGT, state: 'working', prompt: null, alive: true, customTitle: null }).customTitle).toBeNull()
+  })
+
+  it('opening a tab that is open takes its name', () => {
+    const t = tabOf()
+    const [again] = openAgentTab([t], { ...t, customTitle: 'README 정리' })
+    expect(again.customTitle).toBe('README 정리')
+  })
+
+  it('renames through agent-rename on the folder the tab’s calls go through, and says a refusal in the app’s words', async () => {
+    let reply: { status: number; body: unknown } = { status: 200, body: { ok: true, title: 'README 정리' } }
+    const command = vi.fn(async (..._a: unknown[]) => reply)
+    vi.stubGlobal('window', { api: { orch: { command } } })
+    const say = (m: Message): string => translate('en', m.key, m.params)
+    expect(await renameAgentSession(localAcpCall('D:/work'), AGT, ' README 정리 ', { agent: 'OpenCode', words: say })).toEqual({ customTitle: 'README 정리' })
+    expect(command).toHaveBeenLastCalledWith('D:/work', 'agent-rename', { id: AGT, title: ' README 정리 ' })
+    // A chat session's tab goes the same way
+    expect(await renameAgentSession(localAcpCall('D:/p'), 'acp_0123456789ab', 'Chat', { agent: null, words: say })).toEqual({ customTitle: 'README 정리' })
+    expect(command).toHaveBeenLastCalledWith('D:/p', 'agent-rename', { id: 'acp_0123456789ab', title: 'Chat' })
+    // Blank clears it: the Host answers null
+    reply = { status: 200, body: { ok: true, title: null } }
+    expect(await renameAgentSession(localAcpCall('D:/work'), AGT, '', { agent: 'OpenCode', words: say })).toEqual({ customTitle: null })
+    reply = { status: 404, body: { code: 'NOT_FOUND', error: 'no agent session agt_0123456789ab' } }
+    expect(await renameAgentSession(localAcpCall('D:/work'), AGT, 'x', { agent: 'OpenCode', words: say })).toEqual({ error: translate('en', 'acp.session.notFound') })
+    reply = { status: 409, body: { code: 'HOST_NOT_RUNNING' } }
+    expect(await renameAgentSession(localAcpCall('D:/work'), AGT, 'x', { agent: 'OpenCode', words: say })).toEqual({ error: translate('en', 'acp.session.hostDown') })
+    // A call that failed before any Host answered is its own words
+    command.mockRejectedValueOnce(new Error("Error invoking remote method 'orch.command': Error: orchestration router failed"))
+    expect(await renameAgentSession(localAcpCall('D:/work'), AGT, 'x', { agent: 'OpenCode', words: say })).toEqual({ error: 'orchestration router failed' })
+  })
+})
+
+// Release step 7, Task 2 fix round 1: a tab opened from a row that already carried a name (a resume from 세션 이어하기, a
+// tab adopted after the rename) holds that name as its title too, since a named row's title is the name. Clearing the name
+// must leave the tab as a never-named tab of that session shows, so a clear reads the session's own title from its row
+// once, and only for such a tab.
+describe('clearing the name of a tab opened from a named row', () => {
+  const words = (key: string, params?: Record<string, unknown>): string => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`
+  const ACP = 'acp_0123456789ab'
+  const acpRow = (over: Record<string, unknown> = {}) => ({
+    id: ACP,
+    kind: 'chat',
+    title: 'Fix the login',
+    cwd: 'D:/work/app',
+    alive: true,
+    state: 'unknown',
+    agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'acp' },
+    lifecycle: 'ready',
+    ...over
+  })
+  const lister = (rows: unknown[] | null) => {
+    const asked: Array<[string, Record<string, unknown>]> = []
+    const call: AcpCall = async (cmd, args) => {
+      asked.push([cmd, args])
+      return rows === null ? { status: 409, body: { code: 'HOST_NOT_RUNNING' } } : { status: 200, body: rows }
+    }
+    return { call, asked }
+  }
+
+  it('a terminal tab shows what a never-named tab of the session shows', async () => {
+    const named = agentTerminalTabOf(row({ title: 'README 정리', customTitle: 'README 정리' }), AGT, 'D:/work')
+    expect(named.title).toBe('README 정리')
+    const h = lister([row()])
+    const own = await agentTitleAfterClear(h.call, AGT, named)
+    expect(h.asked).toEqual([['sessions-list', { acp: true }]])
+    expect(own).toBe('Fix the login')
+    const cleared = withAgentName(named, null, own)
+    const never = agentTerminalTabOf(row(), AGT, 'D:/work')
+    expect(agentTabLabel(cleared, words)).toEqual(agentTabLabel(never, words))
+    expect(agentTabLabel(cleared, words)).toEqual({ title: 'session.pick.agentAccount {"name":"Antigravity (work)"}', hint: 'Fix the login' })
+  })
+
+  it('a chat tab shows what a never-named tab of the session shows', async () => {
+    const [namedRow] = acpRowsOf([acpRow({ title: '정리', customTitle: '정리' })])
+    const named = acpTabOf(namedRow, 'D:/work')
+    const h = lister([acpRow()])
+    const own = await agentTitleAfterClear(h.call, ACP, named)
+    expect(own).toBe('Fix the login')
+    const [plain] = acpRowsOf([acpRow()])
+    expect(acpTabTitle(withAgentName(named, null, own))).toBe(acpTabTitle(acpTabOf(plain, 'D:/work')))
+    expect(acpTabTitle(withAgentName(named, null, own))).toBe('Fix the login · OpenCode')
+  })
+
+  it('a session with no title of its own shows none', async () => {
+    const named = agentTerminalTabOf(row({ title: 'README 정리', customTitle: 'README 정리' }), AGT, 'D:/work')
+    expect(await agentTitleAfterClear(lister([row({ title: null })]).call, AGT, named)).toBeNull()
+  })
+
+  it('reads nothing for a tab whose title is its own, and keeps it when the row cannot say', async () => {
+    // Its title is not the name: a tab open before the rename (withAgentRow kept its own title)
+    const own = lister([row()])
+    expect(await agentTitleAfterClear(own.call, AGT, { title: 'Fix the login', customTitle: 'README 정리' })).toBeUndefined()
+    expect(await agentTitleAfterClear(own.call, AGT, { title: null, customTitle: null })).toBeUndefined()
+    expect(own.asked).toEqual([])
+    const named = { title: 'README 정리', customTitle: 'README 정리' }
+    // The list failed, the session is not in it, or it carries a name again: nothing known, the title stays
+    expect(await agentTitleAfterClear(lister(null).call, AGT, named)).toBeUndefined()
+    expect(await agentTitleAfterClear(lister([row({ id: 'agt_00000000000b' })]).call, AGT, named)).toBeUndefined()
+    expect(await agentTitleAfterClear(lister([row({ title: 'Other', customTitle: 'Other' })]).call, AGT, named)).toBeUndefined()
+    const throws: AcpCall = async () => {
+      throw new Error('router failed')
+    }
+    expect(await agentTitleAfterClear(throws, AGT, named)).toBeUndefined()
+  })
+
+  it('withAgentName sets the name and the title read, and is the tab itself when nothing changes', () => {
+    const t = tabOf({ customTitle: 'README 정리', title: 'README 정리' })
+    expect(withAgentName(t, null, 'Fix the login')).toMatchObject({ customTitle: null, title: 'Fix the login' })
+    expect(withAgentName(t, null, undefined)).toMatchObject({ customTitle: null, title: 'README 정리' })
+    expect(withAgentName(t, 'New', undefined)).toMatchObject({ customTitle: 'New', title: 'README 정리' })
+    expect(withAgentName(t, 'README 정리', undefined)).toBe(t)
+    expect(withAgentName(t, 'README 정리', 'README 정리')).toBe(t)
+    const none = tabOf()
+    expect(withAgentName(none, null, undefined)).toBe(none)
+  })
+})

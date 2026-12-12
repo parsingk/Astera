@@ -446,3 +446,80 @@ describe('chat sessions', () => {
     expect(h.deleted).toEqual([])
   })
 })
+
+describe('agent sessions', () => {
+  const codeError = (code: string): Error => Object.assign(new Error(`refused: ${code}`), { code })
+
+  const agentHarness = (rejectWith: { codes: string[]; typed?: true } = { codes: [] }) => {
+    const logs: string[] = []
+    const h = harness({
+      log: (m) => logs.push(m),
+      deliver: async (id, text) => {
+        const code = rejectWith.codes.shift()
+        if (code) throw Object.assign(codeError(code), rejectWith.typed ? { typed: true } : {})
+        h.delivered.push({ id, text })
+      }
+    })
+    return { ...h, logs }
+  }
+
+  it('an agent entry starts busy and fires only after an idle push', async () => {
+    const h = agentHarness()
+    h.coord.registerAgent('agt_1', everyMin('go'), 'terminal')
+    await vi.advanceTimersByTimeAsync(60_000 + 15_000)
+    expect(h.delivered).toEqual([])
+    h.coord.handleBusy('agt_1', false)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(h.delivered).toEqual([{ id: 'agt_1', text: 'go' }])
+  })
+
+  it('registerAgent persists under the id itself', () => {
+    const h = agentHarness()
+    const cfg = everyMin('go')
+    h.coord.registerAgent('agt_1', cfg, 'terminal')
+    expect(h.persisted).toEqual([{ key: 'agt_1', config: cfg }])
+  })
+
+  it.each(['NOT_FOUND', 'SESSION_ENDED'])('a gone agent session (%s) drops the entry but keeps its saved schedule', async (code) => {
+    const h = agentHarness({ codes: [code] })
+    h.coord.registerAgent('agt_1', everyMin('go'), 'terminal')
+    h.coord.handleBusy('agt_1', false)
+    await vi.advanceTimersByTimeAsync(60_000 + 15_000)
+    expect(h.coord.stateOf('agt_1')).toBeNull()
+    expect(h.deleted).toEqual([])
+    expect(h.logs.some((l) => l.includes('schedule dropped session=agt_1'))).toBe(true)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(h.delivered).toEqual([])
+  })
+
+  it('AGENT_BUSY is retried like any refusal', async () => {
+    const h = agentHarness({ codes: ['AGENT_BUSY'] })
+    h.coord.registerAgent('agt_1', everyMin('go'), 'terminal')
+    h.coord.handleBusy('agt_1', false)
+    await vi.advanceTimersByTimeAsync(60_000 + 15_000) // the round comes due, is refused, stays pending
+    expect(h.coord.stateOf('agt_1')).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(15_000) // the next tick sends it again
+    expect(h.delivered).toEqual([{ id: 'agt_1', text: 'go' }])
+  })
+
+  it('a Claude entry whose deliver says NOT_FOUND is not dropped, and a rekey keeps it', async () => {
+    const h = agentHarness({ codes: ['NOT_FOUND'] })
+    h.coord.register(info('s1', everyMin('go')))
+    await vi.advanceTimersByTimeAsync(60_000 + 15_000)
+    expect(h.coord.stateOf('s1')).not.toBeNull()
+    h.coord.rekey('s1', 's2')
+    expect(h.coord.stateOf('s2')).not.toBeNull()
+    expect(h.logs.some((l) => l.includes('schedule dropped'))).toBe(false)
+  })
+
+  it('a rejection that says the text was typed ends the round without a retry', async () => {
+    const h = agentHarness({ codes: ['AGENT_BUSY'], typed: true })
+    h.coord.registerAgent('agt_1', everyMin('go'), 'terminal')
+    h.coord.handleBusy('agt_1', false)
+    await vi.advanceTimersByTimeAsync(60_000 + 15_000)
+    expect(h.logs.some((l) => l.includes('schedule round dropped session=agt_1: typed, Enter withheld'))).toBe(true)
+    await vi.advanceTimersByTimeAsync(30_000) // the next ticks must not send it again
+    expect(h.delivered).toEqual([])
+    expect(h.coord.stateOf('agt_1')).not.toBeNull() // the schedule itself stays
+  })
+})

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { LOCATED, installCommandFor, locateCommandFor, parseLocated } from './cliInstall'
+import { LOCATED, installCommandFor, locateCommandFor, locateLineFor, parseLocated } from './cliInstall'
 
 describe('installCommandFor', () => {
   it('runs the vendors own Windows installers through PowerShell', () => {
@@ -104,5 +104,19 @@ describe('locateCommandFor', () => {
 
   it('answers null where no installer has been measured', () => {
     expect(locateCommandFor('claude', 'freebsd', '/bin/sh')).toBeNull()
+  })
+})
+
+describe('locateLineFor', () => {
+  it('builds the same line for any program name and refuses one that is not', () => {
+    for (const platform of ['win32', 'darwin', 'linux'] as const)
+      for (const cli of ['claude', 'codex'] as const) {
+        const { source, ...rest } = locateCommandFor(cli, platform, '/bin/sh')!
+        expect(rest).toEqual(locateLineFor(cli, platform, '/bin/sh'))
+        expect(source).toBeTruthy()
+      }
+    expect(locateLineFor('agy', 'win32', '/bin/sh')!.args[4]).toMatch(/\(Get-Command agy -ErrorAction SilentlyContinue\)\.Source$/)
+    expect(locateLineFor('opencode', 'linux', '/bin/sh')!.display).toContain('command -v opencode')
+    expect(() => locateLineFor('a b', 'linux', '/bin/sh')).toThrow()
   })
 })

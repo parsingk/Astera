@@ -55,6 +55,8 @@ import { liveAppPid } from '../core/host/pidFile'
 import { APP_LEFT_GRACE_MS, createAppLeftGrace } from './appGone'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../core/sessions/pty'
 import type { HostDriverReport } from '../core/types'
+import { agentTerminalBusy } from '../core/agentTerminals/busy'
+import type { SessionState } from '../core/hooks/sessionState'
 import type { HostChecks } from './checks'
 import type { HostOrch } from './orch'
 import type { PtyRegistry } from './registry'
@@ -115,6 +117,8 @@ export function createHostDriving(d: {
    *  fallback when app.pid names no live app. Optional for the test fakes. */
   server: { hasApp(): boolean; appsKeep(duty: string): boolean; lastAppPid?(): number | null }
   spawner: Pick<HostSpawner, 'sessionBusy' | 'typeInto' | 'isRetiring' | 'inFlight'>
+  /** The agent terminal manager's turn: what the spawner cannot say of an `agt_` session (it answers null). Optional for the test fakes. */
+  agentTurn?: (id: string) => { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
   worktrees: Pick<HostWorktrees, 'fork' | 'integrate' | 'reap' | 'isRegistered'>
   /** B3: the loop's accounts, login and sync lang come from the checks. */
   checks: Pick<HostChecks, 'resumeSweep' | 'stopForeignValidations' | 'closeOrphanedExternalReviews' | 'checking' | 'accounts' | 'loginStatus' | 'langNow' | 'lang'>
@@ -410,7 +414,7 @@ export function createHostDriving(d: {
       const ended = d.registry.sessionExitCode?.(id) ?? null
       return ended !== null && ended.code !== PTY_LOST_SIGHT_EXIT_CODE
     },
-    sessionBusy: (id) => d.spawner.sessionBusy(id),
+    sessionBusy: (id) => d.spawner.sessionBusy(id) ?? agentTerminalBusy(d.agentTurn?.(id) ?? null),
     typeInto: (id, text) => {
       d.spawner.typeInto(id, text)
     },
@@ -510,7 +514,7 @@ export function createHostDriving(d: {
   /** The live session ids this Host's registry holds — the spec sweep's live set. */
   const liveSessions = (): Set<string> => {
     const ids = new Set<string>()
-    for (const e of d.registry.list()) if (e.alive && e.meta?.kind === 'session') ids.add(e.meta.id)
+    for (const e of d.registry.list()) if (e.alive && (e.meta?.kind === 'session' || e.meta?.kind === 'agent')) ids.add(e.meta.id)
     return ids
   }
 

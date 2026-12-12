@@ -126,7 +126,10 @@ export function inventedNames(doc: string, allow: ReadonlySet<string>, sdkMethod
   const context = interfaceMembers(SDK_INDEX, 'PluginContext')
   const client = interfaceMembers('packages/client/src/client.ts', 'AsteraClient')
   const namespaces = new Set(sdkMethods.map((m) => m.split('.')[0]))
-  const closed = new Set(sdkMethods.filter((m) => SDK_COMMANDS_CLOSED_TO_PLUGINS.has(commandOf(m))).map((m) => m.split('.')[0]))
+  // A method no permission opens, and a namespace whose every method is one (`agents`); `tasks.delegate` is closed in an
+  // open namespace
+  const closedMethods = new Set(sdkMethods.filter((m) => SDK_COMMANDS_CLOSED_TO_PLUGINS.has(commandOf(m))))
+  const closed = new Set([...namespaces].filter((n) => sdkMethods.filter((m) => m.startsWith(`${n}.`)).every((m) => closedMethods.has(m))))
   const ownMembers: Record<string, string[]> = {
     log: interfaceMembers(SDK_INDEX, 'PluginLog'),
     secrets: interfaceMembers(SDK_INDEX, 'PluginSecrets'),
@@ -164,7 +167,7 @@ export function inventedNames(doc: string, allow: ReadonlySet<string>, sdkMethod
     if (a === 'astera') {
       if (namespaces.has(b)) {
         if (closed.has(b)) flag(`ctx.astera.${b}`)
-        else if (c !== undefined && !sdkMethods.includes(`${b}.${c}`)) flag(whole)
+        else if (c !== undefined && (!sdkMethods.includes(`${b}.${c}`) || closedMethods.has(`${b}.${c}`))) flag(whole)
       } else if (!client.includes(b)) flag(`ctx.astera.${b}`)
     } else if (a in ownMembers && !ownMembers[a].includes(b)) flag(`ctx.${a}.${b}`)
   }

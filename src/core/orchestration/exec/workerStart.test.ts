@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { startWorkerWithChain, startCoordinatorSession, preTrustWorkspace } from './workerStart'
+import { startWorkerWithChain, startCoordinatorSession, preTrustWorkspace, writeCoordinatorBrief, accountCoordinatorStart } from './workerStart'
 import { WorkerTails, TAIL_EMPTY } from './tail'
 import { createJob, createTask, emptyState, startJobRun, type OrchState } from '../state'
 import { makeDescriptors } from '../../providers/descriptor'
@@ -126,6 +126,30 @@ describe('startCoordinatorSession', () => {
     await startCoordinatorSession({ specsDir: dir, preTrust: async () => {}, bypassPermissions: async () => true, spawn, log: () => {} },
       { runId: 'run_abcdefghijklmnop', cwd: 'D:/p', accountId: 'a1', brief: 'BRIEF', sandbox: true })
     expect(spawn.mock.calls[0][0]).toMatchObject({ accountId: 'a1', sandbox: true })
+  })
+})
+
+// Release step 2, Task 3: the brief write, shared by an account coordinator's start and an agent coordinator's
+describe('writeCoordinatorBrief', () => {
+  let dir: string
+  beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-brief-')) })
+  afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }) })
+  it('writes the brief under the Run\'s brief name and answers its path with forward slashes', async () => {
+    const p = await writeCoordinatorBrief(dir, 'run_1', 'BRIEF')
+    expect(p).toBe(path.join(dir, 'coordinator-run_1.md').replace(/\\/g, '/'))
+    expect(p).not.toContain('\\')
+    expect(await fs.readFile(path.join(dir, 'coordinator-run_1.md'), 'utf8')).toBe('BRIEF')
+  })
+})
+
+// Release step 2, Task 3: the app's own driving path has no agent terminals; only the Host opens one (plan ruling)
+describe('accountCoordinatorStart', () => {
+  it('the app refuses to start an agent coordinator', () => {
+    expect(() => accountCoordinatorStart({ runId: 'r', cwd: 'D:/p', agentId: 'ext_0000a9a9', brief: 'b' })).toThrow(
+      'an Antigravity or OpenCode coordinator is started by the Astera Host'
+    )
+    const account = { runId: 'r', cwd: 'D:/p', accountId: 'a1', brief: 'b', sandbox: true as const }
+    expect(accountCoordinatorStart(account)).toBe(account)
   })
 })
 

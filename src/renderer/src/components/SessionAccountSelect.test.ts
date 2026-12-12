@@ -1,0 +1,116 @@
+import { describe, it, expect, vi } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import { t as translate } from '../../../core/i18n'
+import { sessionPickGroups } from '../lib/sessionPick'
+import { SessionAccountSelect, accountsOnly, sessionPickOptions } from './SessionAccountSelect'
+import { AccountSelect } from './AccountSelect'
+
+vi.mock('../i18n/I18nProvider', () => ({
+  useI18n: () => ({ lang: 'ko', t: (k: never, p?: never) => translate('ko', k, p), tm: (m: unknown) => String(m) })
+}))
+
+const tko = (k: never, p?: never): string => translate('ko', k, p)
+const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8')
+
+const regs = [
+  { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const },
+  { id: 'ext_0000000b', name: 'Antigravity (work)', command: 'agy', args: ['acp'] },
+  { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const },
+  { id: 'ext_0000000d', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' as const }
+]
+const usage = { ext_0000000a: { buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T12:00:00Z' } }, checkedAt: '2026-12-11T03:00:00.000Z' } }
+const groups = sessionPickGroups({
+  sessionKind: 'chat',
+  accounts: [{ id: 'a1', label: 'Work', provider: 'claude' }, { id: 'a2', label: 'Codex main', provider: 'codex' }],
+  regs, commandExists: { ext_0000000c: false }, usage, now: Date.parse('2026-12-11T03:05:00Z'),
+  terminalAgents: true, chatAccounts: true, chatAgents: true
+})
+
+describe('SessionAccountSelect', () => {
+  it('labels agent items as accounts under their kind, with usage or the missing marker', () => {
+    expect(sessionPickOptions(groups, tko as never).map(({ value, label, group, meta, disabled }) => ({ value, label, group, meta, disabled }))).toEqual([
+      { value: 'account:a1', label: 'Work', group: 'Claude', meta: undefined, disabled: undefined },
+      { value: 'account:a2', label: 'Codex main', group: 'Codex', meta: undefined, disabled: undefined },
+      { value: 'agent:ext_0000000a', label: 'Antigravity 계정', group: 'Antigravity(Gemini)', meta: 'gemini-weekly 86% 남음 · 12/17 리셋', disabled: false },
+      { value: 'agent:ext_0000000b', label: 'Antigravity (work) 계정', group: 'Antigravity(Gemini)', meta: undefined, disabled: false },
+      { value: 'agent:ext_0000000c', label: 'OpenCode 계정', group: 'OpenCode', meta: '못 찾음', disabled: true },
+      { value: 'agent:ext_0000000d', label: 'Copilot 계정', group: '직접 등록한 에이전트', meta: undefined, disabled: false }])
+  })
+  it('shows the picked agent with its kind beside it, and no CLI anywhere', () => {
+    const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups, value: { kind: 'agent', id: 'ext_0000000a' }, onChange: () => {} }))
+    expect(html).toContain('Antigravity 계정')
+    expect(html).toContain('<span class="sel-trigger-meta">이 PC의 Google 로그인</span>')
+    expect(html).not.toContain('session-pick-kind')
+    expect(html).not.toMatch(/\bCLI\b/)
+  })
+  it('puts the sign-in text inside the box for Antigravity, OpenCode and a custom agent, and none for an account', () => {
+    const by = Object.fromEntries(sessionPickOptions(groups, tko as never).map((o) => [o.value, o.triggerMeta]))
+    expect(by['agent:ext_0000000a']).toBe('이 PC의 Google 로그인')
+    expect(by['agent:ext_0000000c']).toBe('이 PC의 OpenCode 로그인')
+    expect(by['agent:ext_0000000d']).toBe('직접 등록한 에이전트')
+    expect(by['account:a1']).toBeUndefined()
+    expect(by['account:a2']).toBeUndefined()
+  })
+  it('a picked Claude account shows no text inside the box and no chip outside it', () => {
+    const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups, value: { kind: 'account', id: 'a1' }, onChange: () => {} }))
+    expect(html).not.toContain('sel-trigger-meta')
+    expect(html).not.toContain('session-pick-kind')
+    expect(css).not.toContain('.session-pick-kind')
+  })
+  it('the sign-in text is dim, 12px, shrinks first (before the account name) and sits right before the caret', () => {
+    expect(css).toMatch(/\.sel-trigger-meta \{[^}]*flex: 0 1000 auto;[^}]*white-space: nowrap;[^}]*font-size: 12px;[^}]*color: var\(--text-faint\)/)
+  })
+  it("the picker's group headings keep their case", () => {
+    expect(css).toMatch(/\.session-pick-select \.sel-group \{ text-transform: none;/)
+  })
+  // Task 7a fix round 1: in New Session's slot 0 the picker is the flex item of the account row, so it grows as the roll
+  // slots' AccountSelect does, and the primary account control keeps its width
+  it('fills slot 0 of the account row as the roll slots do', () => {
+    expect(css).toContain('.account-slot > .session-pick { flex: 1; min-width: 0; }')
+  })
+})
+
+// The person's rule (2026-12-12): with only Claude/Codex accounts New Session's picker is the one that was there before the
+// agents came, the dialog's accounts in their order
+describe('SessionAccountSelect with no agent in the list', () => {
+  const accounts = [
+    { id: 'a1', label: 'Work', provider: 'claude' as const, configDir: '', color: '', createdAt: '' },
+    { id: 'a2', label: 'Codex main', provider: 'codex' as const, configDir: '', color: '', createdAt: '' },
+    { id: 'a3', label: 'Old', configDir: '', color: '', createdAt: '' }
+  ]
+  const accountsOnlyGroups = sessionPickGroups({
+    sessionKind: 'terminal', accounts, regs: [], commandExists: {}, usage: {}, now: 0, terminalAgents: true, chatAccounts: true, chatAgents: true
+  })
+  const asBefore = (value: string): string => renderToStaticMarkup(React.createElement(AccountSelect, { accounts, value, onChange: () => {} }))
+  it('renders as the AccountSelect of c102087c: no group headers and no wrapper', () => {
+    expect(accountsOnlyGroups.map((g) => g.kind)).toEqual(['claude', 'codex'])
+    expect(accountsOnly(accountsOnlyGroups)).toBe(true)
+    for (const [pick, id] of [[{ kind: 'account', id: 'a1' }, 'a1'], [{ kind: 'account', id: 'a2' }, 'a2'], [null, '']] as const) {
+      const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups: accountsOnlyGroups, value: pick, onChange: () => {}, plainAccounts: accounts }))
+      expect(html).toBe(asBefore(id))
+      expect(html).not.toContain('session-pick')
+    }
+    // A chat list the Host has not answered for yet lists no account: the plain list still shows the dialog's accounts
+    const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups: [], value: { kind: 'account', id: 'a1' }, onChange: () => {}, plainAccounts: accounts }))
+    expect(html).toBe(asBefore('a1'))
+  })
+  it('keeps the grouped list once an agent is in it', () => {
+    expect(accountsOnly(groups)).toBe(false)
+    const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups, value: { kind: 'account', id: 'a1' }, onChange: () => {}, plainAccounts: accounts }))
+    expect(html).toContain('<div class="session-pick">')
+  })
+  it('New Session hands its slot 0 accounts to the plain list', () => {
+    const dialog = readFileSync(new URL('./NewSessionDialog.tsx', import.meta.url), 'utf8')
+    expect(dialog).toContain('<SessionAccountSelect groups={groups} plainAccounts={options(0)} ')
+  })
+})
+
+describe('an unverified agent row', () => {
+  it('an unverified agent row shows 미검증, and missing wins', () => {
+    const g = (over: object): never => [{ kind: 'opencode', items: [{ pick: { kind: 'agent', id: 'ext_1' }, kind: 'opencode', name: 'OpenCode', disabled: false, missing: false, usage: null, unverified: true, ...over }] }] as never
+    expect(sessionPickOptions(g({}), tko as never)[0].meta).toBe('미검증')
+    expect(sessionPickOptions(g({ missing: true, disabled: true }), tko as never)[0].meta).toBe('못 찾음')
+  })
+})

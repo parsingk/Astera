@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { ptyDriver, chatDriver, routedDriver, ENTER_DELAY_MS, ENTER_QUIET_MS, ENTER_MAX_WAIT_MS } from './sessionDriver'
+import { ptyDriver, chatDriver, routedDriver, agentRoutedDriver, ENTER_DELAY_MS, ENTER_QUIET_MS, ENTER_MAX_WAIT_MS } from './sessionDriver'
 
 describe('ptyDriver', () => {
   it('writes the text, then Enter after ENTER_DELAY_MS, and resolves after the Enter', async () => {
@@ -148,5 +148,17 @@ describe('a delivery made for a person', () => {
       ['hello', { person: true }],
       ['scheduled', undefined]
     ])
+  })
+})
+
+describe('agentRoutedDriver', () => {
+  it('sends agt_ and acp_ ids to the agent driver, anything else to the rest', async () => {
+    const seen: string[] = []
+    const mk = (name: string) => ({ deliver: async (id: string) => void seen.push(`${name}:${id}`) })
+    const d = agentRoutedDriver((id) => id.startsWith('agt_') || id.startsWith('acp_'), mk('agent'), mk('rest'))
+    await d.deliver('agt_x', 't')
+    await d.deliver('acp_x', 't')
+    await d.deliver('sess_1', 't')
+    expect(seen).toEqual(['agent:agt_x', 'agent:acp_x', 'rest:sess_1'])
   })
 })

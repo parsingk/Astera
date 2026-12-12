@@ -292,6 +292,14 @@ export interface TabResumeDeps {
    *  it (nothing is wrong there). A reader that throws is logged and treated the same way; the
    *  briefing is never withheld because of the memo (spec §13). */
   readHandoff?(sessionId: string): HandoffLookup
+  /** Release step 7, Task 5: the material already read, for a conversation that has no transcript file to parse (an
+   *  Antigravity or OpenCode conversation, read from its history preview: main/continueBrief.ts). Given, it is the
+   *  'handover' material and neither `transcriptPath` nor `readTranscript` is read. Its editedFiles empty, the files
+   *  come from git as they do for a transcript without file records. */
+  material?: TranscriptResumeMaterial
+  /** Release step 7, Task 5: the 'handover' memo's SOURCE CONVERSATION line (TabResumeInput.source). Absent, the memo is
+   *  the tab-resume one, to the byte. */
+  source?: string
 }
 
 /**
@@ -353,7 +361,7 @@ export interface TabResumeDeps {
 /** 재개 프롬프트 자리에 실을 한 줄. resumeLine(Job 쪽, 위)과 같은 어투이되, 가리킬 taskId·
  *  dispatchId 가 없으므로(탭 세션에는 Dispatch 가 없다) 대신 방금 쓴 파일 경로를 담는다. 보고
  *  명령이 없는 이유도 같다 — worker_done 을 기다리는 Task 가 탭 세션에는 없다. */
-function tabResumeLine(filePath: string): string {
+export function tabResumeLine(filePath: string): string {
   return (
     'Continue this session: re-read the resume briefing the app just wrote to ' +
     `${filePath}, then carry on from where the work already stands.`
@@ -365,6 +373,28 @@ export async function buildTabResumeText(
   form: 'handover' | 'update',
   deps: TabResumeDeps
 ): Promise<string | null> {
+  const r = await tabResume(sessionId, form, deps)
+  if (r === null) return null
+  return r.path === undefined ? r.text : tabResumeLine(r.path)
+}
+
+/** Release step 7, Task 5: the 'handover' memo as buildTabResumeText writes it, to `<dir>/<name>.md`, answered as the
+ *  file's path and its text rather than the pointer line (tabResumeLine makes that from the path). `name` is the file's
+ *  name and the logs' session, and readHandoff is asked with it: a caller that briefs a session from another
+ *  conversation passes a fresh name and a readHandoff that asks by the conversation's own id. Null as
+ *  buildTabResumeText. */
+export async function buildTabResumeBriefing(name: string, deps: TabResumeDeps): Promise<{ path: string; text: string } | null> {
+  const r = await tabResume(name, 'handover', deps)
+  return r === null || r.path === undefined ? null : { path: r.path, text: r.text }
+}
+
+/** buildTabResumeText's work: the 'update' line as `text`, or the 'handover' memo as `text` with the file it was
+ *  written to as `path`. Null on every failure, logged. */
+async function tabResume(
+  sessionId: string,
+  form: 'handover' | 'update',
+  deps: TabResumeDeps
+): Promise<{ text: string; path?: string } | null> {
   try {
     const git = await readGitSummary(deps.cwd, deps.git ? { git: deps.git } : undefined).catch(() => null)
 
@@ -373,11 +403,12 @@ export async function buildTabResumeText(
     let editedFiles: string[] = []
     let tail: TranscriptMessage[] = []
     let lastCommand: LastCommand | null = null
-    if (form === 'handover' && deps.transcriptPath) {
+    if (form === 'handover' && (deps.material !== undefined || deps.transcriptPath)) {
       const read =
         deps.readTranscript ??
         (deps.provider === 'codex' ? parseCodexForResume : parseTranscriptForResume)
-      const material = await read(deps.transcriptPath)
+      // Release step 7, Task 5: material already read (an agent's conversation) is taken as it is
+      const material = deps.material ?? (await read(deps.transcriptPath!))
       title = material.title
       requests = material.requests
       editedFiles = material.editedFiles
@@ -411,7 +442,18 @@ export async function buildTabResumeText(
     }
 
     const text = formatTabResume(
-      { cwd: deps.cwd, title, requests, editedFiles, editedFilesSource, git, tail, lastCommand, handoff },
+      {
+        cwd: deps.cwd,
+        title,
+        requests,
+        editedFiles,
+        editedFilesSource,
+        git,
+        tail,
+        lastCommand,
+        handoff,
+        ...(form === 'handover' && deps.source !== undefined ? { source: deps.source } : {})
+      },
       form
     )
     if (text === null) {
@@ -420,7 +462,7 @@ export async function buildTabResumeText(
       deps.log?.(`tab resume skipped session=${sessionId} form=${form}: nothing to report`)
       return null
     }
-    if (form === 'update') return text // 살아 있는 세션에 얹는 한 줄 — 파일을 건드리지 않는다
+    if (form === 'update') return { text } // 살아 있는 세션에 얹는 한 줄 — 파일을 건드리지 않는다
 
     // 'handover': 조립된 브리핑을 세션당 파일 하나(<sessionId>.md)에 통째로 갈아 끼우고(재개마다
     // 덮어쓴다 — 이력을 쌓지 않는다), 프롬프트 자리에는 그 파일을 가리키는 한 줄만 싣는다(위
@@ -429,7 +471,7 @@ export async function buildTabResumeText(
     const filePath = path.join(deps.dir, `${sessionId}.md`)
     const writeFile = deps.writeFile ?? ((p: string, c: string) => fs.writeFile(p, c, 'utf8'))
     await writeAtomic(filePath, text, writeFile)
-    return tabResumeLine(filePath)
+    return { text, path: filePath }
   } catch (err) {
     deps.log?.(`tab resume failed session=${sessionId} form=${form}: ${String(err)}`)
     return null

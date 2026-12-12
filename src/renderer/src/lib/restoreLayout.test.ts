@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import type { SavedLayout } from '../../../core/panes/savedLayout'
 import { gitDiffTab, kubeTab } from '../../../core/panes/tabId'
-import { CHECK_WAIT_MS, checkSavedTabs, keepSavedTab } from './restoreLayout'
+import { CHECK_WAIT_MS, checkSavedTabs, keepSavedTab, restoredAcpTabs, restoredAgentTerminalTabs, savedAcpTabs, savedAgentTerminalTabs } from './restoreLayout'
 
 const kube = kubeTab({ context: 'c', namespace: 'ns', resource: 'pods', kind: 'Pod', name: 'web' })
 
@@ -130,6 +130,152 @@ describe('plugin panel tabs in a saved layout', () => {
     const keep = keepSavedTab(layout([]), new Set(['plugin:hello-panel:hello']), new Set())
     expect(keep('plugin:hello-panel:hello')).toBe(true)
     expect(keep('plugin:gone:main')).toBe(false)
+  })
+})
+
+// S5 fix round 1, finding 1: an ACP agent session's tab comes back while the Host still lists the session, asked once per
+// folder its calls go through; a tab saved without its record does not
+describe('ACP agent session tabs in a saved layout', () => {
+  const A = 'acp_0123456789ab'
+  const B = 'acp_00000000000b'
+  const C = 'acp_00000000000c'
+  const D = 'acp_00000000000d'
+  const info = (route: string, over: Record<string, string> = {}) => ({ route, cwd: route, title: '', agentName: 'Gemini CLI', ...over })
+  const withAcp = (tabs: string[]): SavedLayout => {
+    const s = layout(tabs)
+    return { ...s, tabs: { ...s.tabs, acp: { [`session:${A}`]: info('D:/p'), [`session:${B}`]: info('D:/p'), [`session:${C}`]: info('D:/q', { cwd: 'D:/elsewhere', title: 'Fix' }) } } }
+  }
+  const stubHost = (lists: Record<string, string[]>) => {
+    const command = vi.fn(async (route: string) => (route in lists ? { status: 200, body: lists[route].map((id) => ({ id, kind: 'chat', alive: true })) } : { status: 409, body: { code: 'HOST_NOT_RUNNING' } }))
+    vi.stubGlobal('window', { api: { files: { exists: vi.fn(), resolveLink: vi.fn() }, orch: { command } } })
+    return command
+  }
+
+  it('keeps the tabs whose session the Host lists, asking once per folder', async () => {
+    const command = stubHost({ 'D:/p': [A], 'D:/q': [C] })
+    const checked = await checkSavedTabs(withAcp([`session:${A}`, `session:${B}`, `session:${C}`, `session:${D}`, 'session:s1']))
+    expect([...checked].sort()).toEqual([`session:${A}`, `session:${C}`].sort())
+    expect(command.mock.calls).toEqual([
+      ['D:/p', 'sessions-list', { acp: true }],
+      ['D:/q', 'sessions-list', { acp: true }]
+    ])
+    const keep = keepSavedTab(withAcp([]), checked, new Set(['s1']))
+    expect([`session:${A}`, `session:${C}`, 'session:s1'].every(keep)).toBe(true)
+    expect([`session:${B}`, `session:${D}`].some(keep)).toBe(false)
+  })
+
+  it('drops them while the Host does not hold agent sessions', async () => {
+    stubHost({})
+    expect([...(await checkSavedTabs(withAcp([`session:${A}`])))]).toEqual([])
+  })
+
+  it('makes each kept tab again from its record, and records the open tabs the same way', () => {
+    const tabs = restoredAcpTabs(withAcp([]), [`session:${C}`, 'session:s1', `session:${D}`, 'file:/p/a.ts'])
+    expect(tabs).toEqual([{ id: C, route: 'D:/q', cwd: 'D:/elsewhere', title: 'Fix', agentName: 'Gemini CLI', alive: true, lifecycle: null }])
+    expect(savedAcpTabs([...tabs, { id: A, route: 'D:/p', cwd: 'D:/p', title: null, agentName: null, alive: false, lifecycle: 'closed' }])).toEqual({
+      [`session:${C}`]: info('D:/q', { cwd: 'D:/elsewhere', title: 'Fix' }),
+      [`session:${A}`]: { route: 'D:/p', cwd: 'D:/p', title: '', agentName: '' }
+    })
+  })
+})
+
+// S5b Task 9: an agent terminal session's tab comes back while the Host still lists the session, alive or ended (it can
+// be resumed from its tab), asked through the same one list per folder as the ACP tabs; a tab saved without its record
+// does not
+describe('agent terminal tabs in a saved layout', () => {
+  const A = 'agt_0123456789ab'
+  const B = 'agt_00000000000b'
+  const C = 'agt_00000000000c'
+  const ACP = 'acp_0123456789ab'
+  const info = (route: string, over: Record<string, string> = {}) => ({ route, cwd: route, title: '', name: 'OpenCode', preset: 'opencode', ...over })
+  const withAgents = (tabs: string[]): SavedLayout => {
+    const s = layout(tabs)
+    return {
+      ...s,
+      tabs: {
+        ...s.tabs,
+        acp: { [`session:${ACP}`]: { route: 'D:/p', cwd: 'D:/p', title: '', agentName: 'Copilot' } },
+        agentTerminals: { [`session:${A}`]: info('D:/p'), [`session:${B}`]: info('D:/p', { name: 'Antigravity (work)', preset: 'antigravity', title: 'Fix' }) }
+      }
+    }
+  }
+  const stubHost = (lists: Record<string, Array<{ id: string; alive: boolean }>>) => {
+    const agent = { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' }
+    const command = vi.fn(async (route: string) =>
+      route in lists
+        ? {
+            status: 200,
+            body: lists[route].map((r) => (r.id.startsWith('acp_') ? { id: r.id, kind: 'chat', alive: r.alive } : { id: r.id, kind: 'terminal', title: null, cwd: route, alive: r.alive, state: 'unknown', agent }))
+          }
+        : { status: 409, body: { code: 'HOST_NOT_RUNNING' } }
+    )
+    vi.stubGlobal('window', { api: { files: { exists: vi.fn(), resolveLink: vi.fn() }, orch: { command } } })
+    return command
+  }
+
+  it('keeps the tabs whose session the Host lists, ended ones too, with one list per folder shared with the ACP tabs', async () => {
+    const command = stubHost({ 'D:/p': [{ id: A, alive: false }, { id: ACP, alive: true }] })
+    const checked = await checkSavedTabs(withAgents([`session:${A}`, `session:${B}`, `session:${C}`, `session:${ACP}`]))
+    expect([...checked].sort()).toEqual([`session:${A}`, `session:${ACP}`].sort())
+    expect(command.mock.calls).toEqual([['D:/p', 'sessions-list', { acp: true }]])
+    const keep = keepSavedTab(withAgents([]), checked, new Set())
+    expect([`session:${A}`, `session:${ACP}`].every(keep)).toBe(true)
+    expect([`session:${B}`, `session:${C}`].some(keep)).toBe(false)
+  })
+
+  it('makes each kept tab again from its record, and records the open tabs the same way', () => {
+    const tabs = restoredAgentTerminalTabs(withAgents([]), [`session:${B}`, 'session:s1', `session:${C}`, `session:${ACP}`])
+    expect(tabs).toEqual([
+      {
+        key: `session:${B}`,
+        sessionId: B,
+        termId: B,
+        name: 'Antigravity (work)',
+        preset: 'antigravity',
+        cwd: 'D:/p',
+        title: 'Fix',
+        alive: true,
+        state: 'unknown',
+        prompt: null,
+        route: 'D:/p'
+      }
+    ])
+    expect(savedAgentTerminalTabs([...tabs, { ...tabs[0], key: `session:${A}`, sessionId: A, termId: A, title: null, alive: false }])).toEqual({
+      [`session:${B}`]: info('D:/p', { name: 'Antigravity (work)', preset: 'antigravity', title: 'Fix' }),
+      [`session:${A}`]: info('D:/p', { name: 'Antigravity (work)', preset: 'antigravity' })
+    })
+  })
+
+  it('does not bring back a record whose preset is not one that opens a terminal', () => {
+    const s = withAgents([])
+    const bad = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { preset: 'copilot' }) } } }
+    expect(restoredAgentTerminalTabs(bad, [`session:${A}`])).toEqual([])
+  })
+
+  // Release step 7, Task 2 fix round 1: a renamed agent tab comes back under its name from its first draw, as a renamed
+  // Claude tab does, never under its agent's label until the Host answers. A record written before has no name and comes
+  // back as it always did
+  it('brings a renamed tab back under its name, terminal and chat, and records the name it has', () => {
+    const s = withAgents([])
+    const named = {
+      ...s,
+      tabs: {
+        ...s.tabs,
+        acp: { [`session:${ACP}`]: { route: 'D:/p', cwd: 'D:/p', title: 'Fix', agentName: 'OpenCode', customTitle: '정리' } },
+        agentTerminals: { [`session:${B}`]: info('D:/p', { title: 'Fix', customTitle: 'README 정리' }) }
+      }
+    }
+    const [term] = restoredAgentTerminalTabs(named, [`session:${B}`])
+    expect(term).toMatchObject({ title: 'Fix', customTitle: 'README 정리' })
+    const [chat] = restoredAcpTabs(named, [`session:${ACP}`])
+    expect(chat).toMatchObject({ title: 'Fix', customTitle: '정리' })
+    expect(savedAgentTerminalTabs([term])).toEqual({ [`session:${B}`]: info('D:/p', { title: 'Fix', customTitle: 'README 정리' }) })
+    expect(savedAcpTabs([chat])).toEqual({ [`session:${ACP}`]: { route: 'D:/p', cwd: 'D:/p', title: 'Fix', agentName: 'OpenCode', customTitle: '정리' } })
+    // No name: none recorded, and none brought back
+    expect(savedAgentTerminalTabs([{ ...term, customTitle: null }])[`session:${B}`]).not.toHaveProperty('customTitle')
+    expect(savedAcpTabs([{ ...chat, customTitle: null }])[`session:${ACP}`]).not.toHaveProperty('customTitle')
+    expect(restoredAgentTerminalTabs(withAgents([]), [`session:${B}`])[0].customTitle ?? null).toBeNull()
+    expect(restoredAcpTabs(withAgents([]), [`session:${ACP}`])[0].customTitle ?? null).toBeNull()
   })
 })
 

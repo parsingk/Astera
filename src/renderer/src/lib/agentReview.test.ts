@@ -24,6 +24,16 @@ describe('agentReview words', () => {
     expect(attemptLabel(en, dispatch({ retryOf: 'd0' }), 3)).toContain(en('agentReview.attempt.retry'))
   })
 
+  it('names an external agent, never Claude, for an attempt it worked', () => {
+    const ext = { externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }
+    const label = attemptLabel(en, dispatch({ provider: 'claude', accountId: '', ...ext }), 1)
+    expect(label).toContain('Antigravity')
+    expect(label).not.toContain('Claude')
+    const e = { dispatchId: 'd1', taskId: 't1', sessionId: 'acp:work-1', cwd: 'F:\\p', base: 'aaaaaaa1111', head: 'bbbbbbb2222', ...ext }
+    expect(attributionBadge(en, { kind: 'agent', level: 'recorded-range', evidence: [e] })).toEqual({ text: en('agentReview.attr.agent', { provider: 'Antigravity' }), tone: 'agent' })
+    expect(attributionTitle(en, { kind: 'agent', level: 'recorded-range', evidence: [e] })).toContain('Antigravity')
+  })
+
   it('names a recorded range and a range up to the working tree', () => {
     expect(rangeLabel(en, { base: 'aaaaaaa1111', head: 'bbbbbbb2222' })).toBe(en('agentReview.range', { base: 'aaaaaaa', head: 'bbbbbbb' }))
     expect(rangeLabel(en, { base: 'aaaaaaa1111', head: null })).toBe(en('agentReview.range.live', { base: 'aaaaaaa' }))

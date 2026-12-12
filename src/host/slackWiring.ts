@@ -1,9 +1,9 @@
 // The one composition of the Host's Slack (Slack in the Host, spec §3, plan rulings P4, P7, P9, P16): a
 // read-only config reader over `<profile>/slack.json`, one SlackNotifier, one SlackInboxController, the
 // registration that follows the Host's registries (slackSessions.ts), the sources that feed it and the
-// app's forwarded events (slackSources.ts, Task 6), where a reply goes (slackRoutes.ts, Task 7), and the
-// owner gate that holds the socket and the transport only while no attached app keeps Slack (the hello
-// yield `slack`, P4).
+// app's forwarded events (slackSources.ts, Task 6), where a reply goes (slackRoutes.ts, Task 7), the
+// Antigravity and OpenCode sessions with Slack (slackAgentSessions.ts, release step 5), and the owner gate that
+// holds the socket and the transport only while no attached app keeps Slack (the hello yield `slack`, P4).
 //
 // **Exactly one socket per profile.** The Host opens its socket only when it has the SDK and every
 // attached app yields `slack` (or no app is attached), and an app that keeps Slack attaching closes it
@@ -43,7 +43,10 @@ import { ROLLING_TICK_MS } from './rollingWiring'
 import { createHostSlackSessions } from './slackSessions'
 import { createHostSlackSources } from './slackSources'
 import { hostInboxRoutes } from './slackRoutes'
+import { createHostSlackAgentSessions, type HostSlackAgentSessions, type SlackAcpSessions, type SlackAgentTerminals } from './slackAgentSessions'
 import { rolloutOwnerReader } from '../core/rolling/rolloutOwner'
+import { notedThreadOf } from '../core/slack/threadNote'
+import type { AgentInput } from '../core/sessions/agentInput'
 
 /** How long a fresh Host with no app attached waits before it takes Slack (final review I1). An app that
  *  spawned the Host connects and says hello within milliseconds of the spawn; ten seconds is far beyond
@@ -105,6 +108,12 @@ export function composeHostSlack(a: {
   rolling: Pick<HostRolling, 'has' | 'account'> | null
   server(): Pick<HostServer, 'appsKeep' | 'hasApp' | 'act'>
   lang(): Lang
+  /** Release step 5: the agent sessions and the one input path into them. index.ts builds them after this composition, so
+   *  each is a getter, read at `start()` (the managers) or at a reply (the input path). Absent: no agent session is
+   *  followed, and a reply cannot reach one. */
+  agentTerminals?(): SlackAgentTerminals | null
+  acp?(): SlackAcpSessions | null
+  agentInput?(): AgentInput | null
   /** Test seams. */
   log?(m: string): void
   readConfig?(): Promise<SlackConfig>
@@ -144,8 +153,12 @@ export function composeHostSlack(a: {
   /** Settles and held-back forwards still in the queue: a forward waits behind them (see `forwarded`). */
   let pending = 0
 
-  // P9: the thread keys go into whichever entry carries the session, straight through the registry.
+  /** The agent sessions followed, built at `start()`, once their managers exist. */
+  let agentSessions: HostSlackAgentSessions | null = null
+  // P9: the thread keys go into whichever entry carries the session, straight through the registry. An agent session's
+  // go into its own record instead (release step 5): its pty's note is not what a Host restart reads.
   const noteThread = (sid: string, patch: Record<string, unknown>): void => {
+    if (agentSessions?.noteThread(sid, notedThreadOf(patch))) return
     const pty = a.registry.sessionPty(sid)
     if (pty !== null) return a.registry.note(pty, patch)
     const proc = a.procs.list().find((e) => e.alive && e.meta?.kind === 'chat' && e.meta.id === sid)
@@ -184,7 +197,8 @@ export function composeHostSlack(a: {
       isOwnMessage: (ts) => notifier.isOwnMessage(ts),
       pendingChoiceShape: (sid) => notifier.pendingChoiceShape(sid),
       // Task 7: a terminal reply into its pty, a chat reply and a card answer by the writer rule.
-      ...hostInboxRoutes({ registry: a.registry, procs: a.procs, chats: a.chats, notifier, server: a.server })
+      // Release step 5: and an agent session's reply through the Host's agentInput only.
+      ...hostInboxRoutes({ registry: a.registry, procs: a.procs, chats: a.chats, notifier, server: a.server, agentInput: () => a.agentInput?.() ?? null })
     }),
     // A constructor that throws would reject the controller's queue, and every later apply and stop
     // behind it would never run: the throw becomes a start that fails, which SlackInbox logs.
@@ -305,7 +319,9 @@ export function composeHostSlack(a: {
     cancelGrace = null
   }
   const stopTick = (a.every ?? defaultEvery)(ROLLING_TICK_MS, () => {
-    if (!disposed) sessions.reconcile()
+    if (disposed) return
+    sessions.reconcile()
+    agentSessions?.reconcile()
   })
   return {
     notifier,
@@ -313,6 +329,15 @@ export function composeHostSlack(a: {
     start: () => {
       if (started || disposed) return
       started = true
+      // The agent sessions' managers exist by now (index.ts starts this once the server listens). Followed whether or not
+      // this Host holds Slack: with no transport nothing is posted, and the first post after it takes Slack opens the root.
+      if (a.agentTerminals || a.acp)
+        agentSessions = createHostSlackAgentSessions({
+          notifier,
+          agentTerminals: () => a.agentTerminals?.() ?? null,
+          acp: () => a.acp?.() ?? null,
+          log
+        })
       let appThere = false
       try {
         appThere = a.server().hasApp()
@@ -389,6 +414,7 @@ export function composeHostSlack(a: {
       cancelGrace = null
       stopTick()
       sessions.dispose()
+      agentSessions?.dispose()
       sources.dispose()
       codex.stop()
       isActive = false

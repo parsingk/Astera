@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { canTransition, recomputeReady, newId, type Task } from './types'
+import { canTransition, recomputeReady, newId, revisionOf, capReport, REPORT_MAX, type Task } from './types'
 
 const task = (id: string, status: Task['status'], deps: string[] = []): Task => ({
   id,
@@ -121,5 +121,20 @@ describe('newId', () => {
   it('연속 호출이 충돌하지 않는다', () => {
     const ids = new Set(Array.from({ length: 200 }, () => newId('msg')))
     expect(ids.size).toBe(200)
+  })
+})
+
+describe('revisionOf', () => {
+  it('is 1 when absent and the number when set', () => {
+    expect(revisionOf(task('t', 'ready'))).toBe(1)
+    expect(revisionOf({ ...task('t', 'ready'), revision: 3 })).toBe(3)
+  })
+})
+
+describe('capReport', () => {
+  it('keeps a short report and the tail of a long one', () => {
+    expect(capReport('abc')).toBe('abc')
+    expect(capReport('a'.repeat(REPORT_MAX))).toHaveLength(REPORT_MAX)
+    expect(capReport('z' + 'a'.repeat(REPORT_MAX))).toBe('a'.repeat(REPORT_MAX))
   })
 })

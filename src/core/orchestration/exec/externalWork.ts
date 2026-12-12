@@ -7,19 +7,37 @@
 // - A Dispatch closed under the run (a Run stopped, a worker-stop, a reset) and a dispose end it silently: the process is
 //   killed and nothing is recorded.
 // - A failure is a Gate: the Dispatch ends unproven and the Task is put to a person, who answers to have it worked again.
+// - A repair (universal agents Task 17) is one more attempt: exec/repair.ts performRepair hands over the repair Dispatch
+//   an automatic repair or a person's retry opened, and its brief says what failed (buildExternalWorkSpec). It waits for
+//   its folder first (folderTakenFor). One that fails ends unproven like any attempt, which uses up no repair round
+//   (convergence.ts repairCountOf counts a repair only once it reports).
 // - The turn's end is the report: `worker_done` through the same command a worker uses, so validation, review and the
 //   completion checks run as they do for any Task.
+// - A Dispatch a cancel closed (`tasks cancel`, universal agents Task 14) is reported back once the run is over: the
+//   agent's exit, when it is seen, or at once when no process was started, confirms the cancel (cancelTask.ts
+//   observeStopEnd). An exit never reported confirms nothing.
+// - A failure that closes the Dispatch records whether the agent's end was seen (`exitObserved`, fix round 2): true when
+//   its exit was seen or no process was started, false otherwise, and the exit seen later marks it true the same way. A
+//   kill sent or a timeout is never a seen end.
 import path from 'node:path'
-import { AcpFailure, killOnce, openAcpSession, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
+import { codeSuffix } from '../../agents/errors'
+import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
+import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
+import { redactAgentText } from '../../acp/shared'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
 import type { ProcLike } from '../../sessions/proc'
 import type { AgentPermissionMode } from '../../types'
-import { endedUnproven, gateOrFail, type OrchState } from '../state'
+import { endedUnproven, gateOrFail, workSandboxed, type OrchState } from '../state'
 import type { Dispatch } from '../types'
-import { specFileName } from './coordinator'
-import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX } from './externalReview'
+import { commitDuty, externalRepairSection, revisionSection, specFileName, type RepairSection } from './coordinator'
+import { revisionSectionOf, type RevisionSection } from '../revise'
+import { repairSectionOf } from './repair'
+import { recordExternalUsage } from './externalUsage'
+import { observeStopEnd } from '../cancelTask'
+import { dispatchesWorkingIn } from '../integrate'
+import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX, transcriptFileOf } from './externalReview'
 import type { ExternalReviewDeps } from './review'
 
 /** The budget of one external agent's work, counted while it works: a permission question a person has not answered yet
@@ -76,12 +94,28 @@ const errorText = (body: unknown): string => {
   return typeof e === 'string' ? e : JSON.stringify(body)
 }
 
-/** What the external agent reads: the Task, the commit obligation when it works in a worktree, and how its work ends. In
- *  English, as the worker brief is (buildSpecFile): an agent reads it. It has no `astera` command to report with, so its
- *  turn's end is the report. */
-export function buildExternalWorkSpec(a: { title: string; spec: string; committing: boolean }): string {
+/** What the external agent reads: the Task, a revision's request on a revision past the first (universal agents Task 12,
+ *  the worker brief's own section), the commit obligation when it works in a worktree, on a repair what failed (universal
+ *  agents Task 17, the worker brief's own section in this agent's voice: coordinator.ts externalRepairSection), and how
+ *  its work ends. In English, as the worker brief is (buildSpecFile): an agent reads it. It has no `astera` command to
+ *  report with, so its turn's end is the report. */
+export function buildExternalWorkSpec(a: { title: string; spec: string; committing: boolean; inProjectFolder?: boolean; revision?: RevisionSection; repair?: RepairSection }): string {
   const commit = a.committing
-    ? `
+    ? a.inProjectFolder
+      ? `
+---
+## Commit obligation (assembled by Astera, do not delete)
+
+You are working in the project folder itself, and this task was delegated to you. When the work is finished you must
+commit it here: Astera and the reviewer read the commit you make, so an uncommitted change is invisible to both, and each
+revision of this task is read as the commit you leave. Stage only the files this task changed.
+
+  git add <the files you changed>
+  git commit -m "<one-line summary of the change>" -- <the files you changed>
+
+Commit before you end your turn.
+`
+      : `
 ---
 ## Commit obligation (assembled by Astera, do not delete)
 
@@ -97,7 +131,7 @@ Commit before you end your turn.
   return `# ${a.title}
 
 ${a.spec}
-${commit}
+${a.revision ? revisionSection(a.revision, 'assembled by Astera, do not delete') : ''}${commit}${a.repair ? externalRepairSection(a.repair) : ''}
 ---
 ## How this task ends (assembled by Astera, do not delete)
 
@@ -127,6 +161,16 @@ export function optionForAnswer(req: AcpPermissionRequest, answer: string): stri
   const hit = req.options.find((o) => labelOf(o) === a) ?? req.options.find((o) => o.optionId === a)
   if (hit) return hit.optionId
   return req.options.find((o) => o.kind === 'reject_once')?.optionId ?? req.options.find((o) => o.kind === 'reject_always')?.optionId ?? null
+}
+
+/** What an external agent's repair Dispatch `d` waits for before it starts (universal agents Task 17, fix round 1): another
+ *  Task's attempt open in its folder, since the agent works in that folder itself, as a first attempt does, which the loop
+ *  places only once nobody works there (dispatchLoop placeExternal). A repair not started yet (no brief or spec, so no
+ *  agent or worker running it) holds back only a repair opened after it, in `startedAt` then id order: two repairs waiting
+ *  on one folder start one after the other and never wait on each other. Undefined when the folder is free. */
+export function folderTakenFor(s: OrchState, d: Dispatch): Dispatch | undefined {
+  const before = (x: Dispatch): boolean => x.startedAt < d.startedAt || (x.startedAt === d.startedAt && x.id < d.id)
+  return dispatchesWorkingIn(s, d.cwd).find((x) => x.taskId !== d.taskId && (x.repair === undefined || x.specPath !== '' || before(x)))
 }
 
 export function createExternalWorks(c: {
@@ -159,10 +203,11 @@ export function createExternalWorks(c: {
     let name = agentId
     let command = agentId
     const specPath = path.join(c.specsDir, specFileName(taskId, d.id))
-    const logFile = path.join(reviewLogsDir(c.specsDir), `${taskId}-${d.id}.log`)
+    const logFile = transcriptFileOf(c.specsDir, taskId, d.id)
     const log = (line: string): void => {
       try {
-        ext.appendLog(logFile, `${new Date().toISOString()} ${line}`)
+        // Redacted once, here, for every line: a tool title or a message of the agent may carry a secret (S5 Task 12 follow-up)
+        ext.appendLog(logFile, `${new Date().toISOString()} ${redactAgentText(line, Number.MAX_SAFE_INTEGER)}`)
       } catch {
         // a transcript that cannot be written is not a reason to end the work
       }
@@ -171,14 +216,21 @@ export function createExternalWorks(c: {
     let left = budgetMs
     let clockFrom = 0
     let proc: ProcLike | undefined
+    /** Settles when the agent's process is seen to end; absent while none was started. */
+    let exited: Promise<void> | undefined
+    /** Whether that end was seen yet, read with no await before a record; absent while no process was started. */
+    let hasExited: (() => boolean) | undefined
     let session: AcpSession | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let poll: ReturnType<typeof setInterval> | undefined
     let stopped = false
     let timedOut = false
+    /** Ends a wait for the folder at once (folderFree) */
+    let wake: (() => void) | undefined
 
     const stop = (): void => {
       stopped = true
+      wake?.()
       if (timer !== undefined) clearTimeout(timer)
       if (poll !== undefined) clearInterval(poll)
       timer = poll = undefined
@@ -238,7 +290,16 @@ export function createExternalWorks(c: {
       const s = c.getState()
       const x = s.dispatches.find((y) => y.id === d.id)
       if (!x || x.outcome || x.endedAt) return void c.log(`external work of task=${taskId} dispatch=${d.id} failed after its Dispatch was closed: ${reason}`)
-      const closed: OrchState = { ...s, dispatches: s.dispatches.map((y) => (y.id === d.id ? endedUnproven(y, c.now()) : y)) }
+      // Whether the end was seen: a cancel of the blocked Task reads it (cancelTask.ts), and endSeen marks a false one
+      const ended = hasExited === undefined || hasExited()
+      // What the agent had reported before it failed (a timeout, a crash) is kept in the same commit that closes the Dispatch
+      const used = session?.lastTurnUsage()
+      const closed: OrchState = {
+        ...s,
+        dispatches: s.dispatches.map((y) =>
+          y.id === d.id ? { ...endedUnproven(y, c.now()), exitObserved: ended, ...(used !== undefined ? { externalUsage: { agentId, ...used } } : {}) } : y
+        )
+      }
       // A Gate that cannot be opened marks the Task failed instead (final review M7)
       await c.setState(
         gateOrFail(
@@ -252,18 +313,46 @@ export function createExternalWorks(c: {
     const reasonOf = (e: unknown): string => {
       if (timedOut) return `the external agent ${name} did not finish in ${Math.max(1, Math.round(budgetMs / 60_000))} minutes.`
       if (e instanceof AcpFailure) {
-        switch (e.kind) {
-          case 'sign-in':
-            return `the external agent ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. Sign in with that agent's own CLI in a terminal first.`
-          case 'exited':
-            if (proc !== undefined && proc.pid === 0)
-              return `the external agent ${name} could not be started: ${command} was not found. Install it or correct the command in Settings.`
-            return `the external agent ${name} stopped before it finished (exit ${/exited with code (-?\d+)/.exec(e.message)?.[1] ?? '?'}): ${(e.stderrTail ?? '').slice(-STDERR_IN_REASON)}`
-          default:
-            return `the external agent ${name} could not be used: ${agentWords(e.message)}`
-        }
+        return acpReason(e) + codeSuffix(e.kind === 'exited' && proc !== undefined && proc.pid === 0 ? { kind: 'not-found' } : e)
       }
       return `the external agent ${name} could not be used: ${agentWords(e instanceof Error ? e.message : String(e))}`
+    }
+    const acpReason = (e: AcpFailure): string => {
+      switch (e.kind) {
+        case 'sign-in':
+          return `the external agent ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. Sign in with that agent's own CLI in a terminal first.`
+        case 'exited':
+          if (proc !== undefined && proc.pid === 0)
+            return `the external agent ${name} could not be started: ${command} was not found. Install it or correct the command in Settings.`
+          return `the external agent ${name} stopped before it finished (exit ${/exited with code (-?\d+)/.exec(e.message)?.[1] ?? '?'}): ${(e.stderrTail ?? '').slice(-STDERR_IN_REASON)}`
+        default:
+          return `the external agent ${name} could not be used: ${agentWords(e.message)}`
+      }
+    }
+
+    /** A repair waits here until its folder is free (folderTakenFor), polled as often as its Dispatch is; the work clock
+     *  has not started, and starts only once the agent is spawned. False when the Dispatch closes meanwhile (a cancel, a
+     *  Run stopped) or the driver stops it: nothing was started, so nothing is recorded. */
+    const folderFree = async (): Promise<boolean> => {
+      let told = false
+      for (;;) {
+        if (stopped || dropped()) return false
+        const other = folderTakenFor(c.getState(), d)
+        if (other === undefined) return true
+        if (!told) {
+          told = true
+          c.log(`external work: task=${taskId} waits — a worker is still working in ${d.cwd}`)
+          log(`waiting: task ${other.taskId} is still working in ${d.cwd}`)
+        }
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, ext.pollMs ?? EXTERNAL_OPEN_POLL_MS)
+          wake = () => {
+            clearTimeout(t)
+            resolve()
+          }
+        })
+        wake = undefined
+      }
     }
 
     /** Requests are decided one at a time (final review I6): a person is asked one question at a time, which the app
@@ -330,6 +419,9 @@ export function createExternalWorks(c: {
       } catch (e) {
         c.log(`external agent transcripts could not be pruned: ${String(e)}`)
       }
+      // A repair works where another Task's attempt may still be working: it waits for that folder before its brief is
+      // written, so the brief says what failed as it stands when the agent starts (fix round 1)
+      if (d.repair !== undefined && !(await folderFree())) return
       let settings
       try {
         settings = await ext.settings()
@@ -349,7 +441,21 @@ export function createExternalWorks(c: {
       const run0 = task ? s0.runs.find((r) => r.id === task.runId) : undefined
       const job = run0 ? s0.jobs.find((j) => j.id === run0.jobId) : undefined
       if (!task) return
-      const prompt = buildExternalWorkSpec({ title: task.title, spec: task.spec, committing: !isSamePath(d.cwd, job?.cwd ?? '') })
+      // Work that must run in a sandbox never reaches an agent that runs outside it (final review C2): external-work-start
+      // refuses a first attempt, and a repair opened on a verdict (universal agents Task 17) is refused here
+      if (workSandboxed(s0, task))
+        return await fail(`the external agent ${name} cannot work this Task: its work must run in a sandbox, and an external agent cannot be sandboxed.`)
+      const revision = revisionSectionOf(s0, task)
+      // A repair is told what failed, read from the same state as an account worker's repair spec is (repairSectionOf)
+      const attempt = s0.dispatches.find((x) => x.id === d.id)
+      const repair = attempt?.repair !== undefined ? repairSectionOf(s0, task, attempt) : undefined
+      const prompt = buildExternalWorkSpec({
+        title: task.title,
+        spec: task.spec,
+        ...commitDuty(task.delegation !== undefined, d.cwd, job?.cwd ?? ''),
+        ...(revision ? { revision } : {}),
+        ...(repair ? { repair } : {})
+      })
       await ext.writeFile(specPath, prompt)
       if (dropped()) return
       const s1 = c.getState()
@@ -365,10 +471,16 @@ export function createExternalWorks(c: {
       // agent gets in that folder
       const gate = await (ext.versionCheck ?? checkAgentVersion)(agent, { platform: ext.platform, env: baseEnv })
       if (dropped()) return
-      if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}`)
+      if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
       try {
-        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
+        const watched = watchExit(
+          // The protocol line cap on the process too: a line that never ends is cut at it, not held (S5 Task 12 follow-up)
+          ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
+        )
+        exited = watched.exited
+        hasExited = watched.hasExited
+        proc = killOnce(watched.proc)
       } catch (e) {
         return await fail(`the external agent ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`)
       }
@@ -392,6 +504,7 @@ export function createExternalWorks(c: {
       const turn = await session.prompt(prompt)
       checkpoint()
       logTurn(turn)
+      await recordExternalUsage(c, d.id, agentId, turn.usage)
       if (turn.stopReason !== 'end_turn') return await fail(`the external agent ${name} ended its turn with ${agentWords(turn.stopReason)}.`)
       // The turn is the work: the process has nothing more to do and is ended before the report
       stop()
@@ -424,6 +537,26 @@ export function createExternalWorks(c: {
       await fail(reasonOf(e))
     } finally {
       stop()
+      // A turn that never answered (a cancel closes the Dispatch first) still used what it reported: written onto the closed record
+      if (!disposed)
+        await recordExternalUsage(c, d.id, agentId, session?.lastTurnUsage(), { closed: true }).catch((e) => c.log(`external work dispatch=${d.id}: its usage could not be recorded: ${String(e)}`))
+      void endSeen(d.id, exited)
+    }
+  }
+
+  /** Reports the end of a run back to a cancel that closed its Dispatch (universal agents Task 14), or to a failure's
+   *  close that did not see it yet (fix round 2): once the process is seen to end, or at once when none was started, the
+   *  Dispatch's stop is seen, which confirms the cancel when it was the last one. Waits as long as that takes and no longer
+   *  than the process lives: an exit never reported records nothing. A Dispatch neither marked is left as it is
+   *  (observeStopEnd), and a disposed driver records nothing. */
+  async function endSeen(dispatchId: string, exit: Promise<void> | undefined): Promise<void> {
+    try {
+      if (exit !== undefined) await exit
+      if (disposed) return
+      const next = observeStopEnd(c.getState(), (x) => x.id === dispatchId)
+      if (next !== null) await c.setState(next)
+    } catch (e) {
+      c.log(`external work dispatch=${dispatchId}: the end of its stop could not be recorded: ${String(e)}`)
     }
   }
 

@@ -5,23 +5,28 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { externalUsageOf } from '../publicViews'
 import { fileURLToPath } from 'node:url'
 import { createReviewStarter, type ExternalReviewDeps, type ReviewContext } from './review'
 import { specFileName } from './coordinator'
 import { handleCommand, type OrchServerDeps } from '../command'
 import { APP_CALLER } from '../../host/driver'
 import { applyWorkerDone, createJob, createTask, emptyState, openDispatch, startJobRun, type OrchState } from '../state'
+import { planCancel } from '../cancelTask'
+import { repairCountOf, reviewRoundOf } from '../convergence'
 import { nodeProcFactory } from '../../sessions/nodeProcFactory'
 import { removeFixture, waitPidsGone } from '../../testFixtures'
 import { resolveAgentCommand } from '../../acp/spawn'
 import { VERDICT_RETRY_PROMPT } from './externalVerdict'
 import type { ExternalReviewer, ReviewerSettings } from '../../settings/externalReviewers'
 import type { Account } from '../../types'
+import type { Task } from '../types'
 import type { ProcLike } from '../../sessions/proc'
 import { readRangeDiff, trackedTreeState } from '../../git/changes'
 import { gitSync } from '../../worktrees/testRepo'
 import { externalReviewIo } from './externalReviewIo'
 import { sweepStaleSpecFiles } from './specFiles'
+import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const AGENT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -107,6 +112,17 @@ interface RigOpts {
   /** The drivers' own file writes (externalReviewIo) instead of the rig's capture */
   realIo?: boolean
   versionCheck?: ExternalReviewDeps['versionCheck']
+  /** The Task's own reviewer (universal agents Task 13: `tasks review`, `tasks delegate --reviewer`) */
+  taskReviewer?: Task['reviewer']
+  /** The implementer's recorded git range */
+  implGit?: { base: string; head: string }
+  /** More registrations in Settings beside the rig's reviewer */
+  extraReviewers?: ExternalReviewer[]
+  /** How the folder's HEAD is read (ReviewContext.headOf) */
+  headOf?: ReviewContext['headOf']
+  /** How the reviewer's exit reaches the driver: this many ms late, or as a kill that could not be delivered (the process
+   *  runs on; nodeProcFactory reports it with endNotSeen) */
+  exitReport?: 'kill-error' | number
 }
 
 function rig(o: RigOpts = {}) {
@@ -130,6 +146,14 @@ function rig(o: RigOpts = {}) {
   if (o.implSandboxKind) {
     const sandboxKind = o.implSandboxKind
     state = { ...state, dispatches: state.dispatches.map((x) => (x.id === d.value.id ? { ...x, sandboxKind } : x)) }
+  }
+  if (o.taskReviewer) {
+    const chosen = o.taskReviewer
+    state = { ...state, tasks: state.tasks.map((x) => (x.id === taskId ? { ...x, reviewer: chosen } : x)) }
+  }
+  if (o.implGit) {
+    const git = o.implGit
+    state = { ...state, dispatches: state.dispatches.map((x) => (x.id === d.value.id ? { ...x, git } : x)) }
   }
   if (o.other)
     state = {
@@ -163,14 +187,16 @@ function rig(o: RigOpts = {}) {
     startRepair: (a: { dispatchId: string }) => void repairs.push(a.dispatchId),
     startReview: () => {},
     startValidation: () => {},
-    lang: () => 'en' as const
+    lang: () => 'en' as const,
+    // How long `tasks cancel` waits for its stop to be seen
+    cancelWaitMs: 100
   } as unknown as OrchServerDeps
 
   const trees = o.trees ?? ['same']
   let treeCalls = 0
   const reviewer: ExternalReviewer = { ...REVIEWER, ...o.reviewer }
   const reviewBy = o.reviewBy === undefined ? reviewer.id : o.reviewBy
-  const settings: ReviewerSettings = { reviewers: [reviewer], reviewBy }
+  const settings: ReviewerSettings = { reviewers: [reviewer, ...(o.extraReviewers ?? [])], reviewBy }
   let release: () => void = () => {}
   const held = new Promise<void>((r) => (release = r))
   const holdAt = (at: NonNullable<RigOpts['hold']>): Promise<void> => (o.hold === at ? held : Promise.resolve())
@@ -198,7 +224,20 @@ function rig(o: RigOpts = {}) {
         kills.push(proc.pid)
         kill()
       }
-      return proc
+      const late = o.exitReport
+      if (late === undefined) return proc
+      let heard: (e: { exitCode: number; stderrTail?: string; endNotSeen?: true }) => void = () => {}
+      if (late !== 'kill-error') proc.onExit((e) => void setTimeout(() => heard(e), late))
+      return {
+        get pid() {
+          return proc.pid
+        },
+        onLine: (cb) => proc.onLine(cb),
+        write: (line, by) => proc.write(line, by),
+        onExit: (cb) => void (heard = cb),
+        // A kill that could not be delivered: the end is reported as not seen, and the real exit never
+        kill: () => (late === 'kill-error' ? void setImmediate(() => heard({ exitCode: 1, endNotSeen: true })) : proc.kill())
+      }
     },
     env: o.env ?? (() => ({ PATH: process.env.PATH, ASTERA_HOST_PIPE: 'p', KEEP_ME: '1' })),
     platform: process.platform,
@@ -241,11 +280,13 @@ function rig(o: RigOpts = {}) {
     startWorker,
     specsDir,
     ...(o.rangeDiff ? { rangeDiff: o.rangeDiff } : {}),
+    ...(o.headOf ? { headOf: o.headOf } : {}),
     external
   }
   const start = createReviewStarter(ctx)
   const h = {
     start,
+    deps,
     taskId,
     implCwd,
     specsDir,
@@ -314,6 +355,12 @@ describe('createReviewStarter with an external reviewer', () => {
     }
     // the old transcripts are pruned when a review starts
     expect(h.pruned).toEqual([path.join(path.dirname(h.specsDir), 'review-logs')])
+  })
+
+  it('records the usage the reviewer reported on its Dispatch, with its agent id (Task 21c)', async () => {
+    const h = rig()
+    await h.run()
+    expect(h.review()!.externalUsage).toEqual({ agentId: REVIEWER.id, tokens: { input: 1, output: 1 } })
   })
 
   // Final fix wave C1: the Host's tick removes every file of an ended Dispatch beside its spec
@@ -439,6 +486,7 @@ describe('createReviewStarter with an external reviewer', () => {
       // Final fix wave C3: one period, and no promise of "then review again"
       "the external reviewer Fake Agent needs a sign-in: Gemini API key is missing or not configured. Sign in with that agent's own CLI in a terminal first."
     )
+    expect(h.gateText()).toContain('(code AUTH_REQUIRED)')
     expect(h.gateText()).not.toMatch(/review again/)
     await gone(h.pid())
   })
@@ -459,6 +507,33 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.prompts()).toContain('env REVIEW_MARK=for tree')
     expect(h.spawned[0].env).toMatchObject({ REVIEW_MARK: 'for tree', NO_BROWSER: 'true' })
     expect(h.spawned[0].env).not.toHaveProperty('ASTERA_HOST_PIPE')
+  })
+
+  // Universal agents Task 12 (the controller's rulings round, C2): the external reviewer of a revised Task reads the change
+  // asked for beside the spec, as the account reviewer does
+  it('the prompt of a revised Task’s review carries its revision requests and acceptance criteria', async () => {
+    const h = rig()
+    const requests = [
+      { revision: 2, instruction: 'Rename the flag.', by: 'person', at: NOW },
+      { revision: 3, instruction: 'Now the docs.', by: 'person', at: NOW }
+    ]
+    h.setState({
+      ...h.state(),
+      tasks: h.state().tasks.map((t) => (t.id === h.taskId ? { ...t, revision: 3, revisionRequests: requests, acceptanceCriteria: ['the docs name the flag'] } : t))
+    })
+    await h.run()
+    const prompt = h.prompts()[0]
+    expect(prompt).toContain('This is revision 3 of the task.')
+    expect(prompt).toContain('Revision 2 asked:\n\nRename the flag.')
+    expect(prompt).toContain('Revision 3 asked (the latest):\n\nNow the docs.')
+    expect(prompt).toContain('- the docs name the flag')
+    expect(prompt.indexOf('## Revision request')).toBeLessThan(prompt.indexOf('## What the implementer reported'))
+  })
+
+  it('the prompt of revision 1’s review has no revision request', async () => {
+    const h = rig()
+    await h.run()
+    expect(h.prompts()[0]).not.toContain('Revision request')
   })
 
   // Final fix wave B2: the implementer's head is recorded after it ends, later than the review builds its prompt
@@ -510,6 +585,7 @@ describe('createReviewStarter with an external reviewer', () => {
     await h.run()
     expect(h.task().status).toBe('blocked')
     expect(h.gateText()).toContain('the external reviewer Fake Agent could not be started: astera-no-such-agent-cmd was not found. Install it or correct the command in Settings.')
+    expect(h.gateText()).toContain('(code NOT_INSTALLED)')
     expect(h.state().dispatches.filter((d) => d.review)).toEqual([])
   })
 
@@ -528,6 +604,7 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.task().status).toBe('blocked')
     expect(h.gateText()).toContain('the external reviewer Fake Agent stopped before giving a verdict (exit 3): ')
     expect(h.gateText()).toContain('agent crashed: out of memory')
+    expect(h.gateText()).toContain('(code PROVIDER_CRASH)')
     await gone(h.pid())
   })
 
@@ -537,6 +614,38 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.task().status).toBe('blocked')
     expect(h.gateText()).toContain('the external reviewer Fake Agent changed a file without asking (Edit b.txt). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.')
     expect(h.handled).toEqual([])
+    await gone(h.pid())
+  })
+
+  // S5 Task 12 follow-up: the agent is spawned with the protocol line cap, so a line that never ends is not held until the budget
+  it('a newline-less line past the line cap ends the review as a protocol failure at once, the agent killed', async () => {
+    const h = rig({ mode: 'endless-line', timeoutMs: 120_000 })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    expect(h.gateText()).toContain(`is over the limit of ${JSONRPC_LINE_MAX_CHARS}`)
+    expect(h.gateText()).toContain('(code PROTOCOL_ERROR)')
+    await gone(h.pid())
+  })
+
+  // S5 Task 12 follow-up: every transcript line is redacted once in the driver's sink, and the violation title in the Gate too
+  it('a secret in a tool title reaches the transcript and the Gate masked', async () => {
+    const h = rig({ mode: 'edits-without-asking', agentArgs: ['--title', 'Edit b.txt Authorization: Bearer tok.abc123 FOO_API_KEY=sk-live-4242'] })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    const lines = h.acpLines.map((x) => x.line).join('\n')
+    expect(lines).toContain('edit in_progress Edit b.txt Authorization: Bearer [redacted] FOO_API_KEY=[redacted]')
+    expect(h.gateText()).toContain('changed a file without asking (Edit b.txt Authorization: Bearer [redacted] FOO_API_KEY=[redacted])')
+    expect(`${lines}\n${h.gateText()}`).not.toMatch(/tok\.abc123|sk-live-4242/)
+    await gone(h.pid())
+  })
+
+  it('a secret in the agent message reaches the transcript masked', async () => {
+    const h = rig({ message: `Note: FOO_API_KEY=sk-live-4242, Authorization: Bearer tok.abc123\n${APPROVED}` })
+    await h.run()
+    expect(h.task().status).toBe('completed')
+    const lines = h.acpLines.map((x) => x.line).join('\n')
+    expect(lines).toContain('Note: FOO_API_KEY=[redacted], Authorization: Bearer [redacted]')
+    expect(lines).not.toMatch(/tok\.abc123|sk-live-4242/)
     await gone(h.pid())
   })
 
@@ -659,6 +768,8 @@ describe('createReviewStarter with an external reviewer', () => {
     h.setState({ ...h.state(), tasks: h.state().tasks.map((t) => (t.id === h.taskId ? { ...t, status: 'pending' as const } : t)) })
     await Promise.race([h.start.externalIdle(), sleep(20_000).then(() => Promise.reject(new Error('not idle')))])
     await gone(pid)
+    // Fix round 2: closed before its exit was seen, and marked seen once it is
+    await until(() => h.review()?.exitObserved === true, 'the exit to be recorded')
     const d = h.review()!
     expect(d.endedAt).toBeDefined()
     expect(d.workerState).toBe('outcome_unknown')
@@ -688,9 +799,13 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.state().gates).toEqual([])
     expect(h.task().status).toBe('pending')
     const d = h.review()!
-    expect(d).toMatchObject({ workerState: 'outcome_unknown' })
+    // Fix round 2: the exit was seen before the close, which records it, so a cancel of the moved Task is confirmed
+    expect(d).toMatchObject({ workerState: 'outcome_unknown', exitObserved: true })
     expect(d.endedAt).toBeDefined()
     expect(d.outcome).toBeUndefined()
+    const plan = planCancel(h.state(), h.taskId, 'person', undefined, NOW)
+    if (!plan.ok) throw new Error(plan.error)
+    expect(plan.record.confirmed).toBe(true)
   })
 
   it('a settle refused after the Task left reviewing is dropped and logged, not gated', async () => {
@@ -730,6 +845,54 @@ describe('createReviewStarter with an external reviewer', () => {
     await Promise.race([h.start.externalIdle(), sleep(20_000).then(() => Promise.reject(new Error('not idle')))])
     await gone(pid)
     expect(h.state()).toBe(before)
+    expect(h.state().gates).toEqual([])
+    expect(h.handled).toEqual([])
+  })
+
+  // Fix round 2: the Dispatch of a review that fails into a question is removed; its usage moves to the Run's carry
+  it.each([
+    // The budget runs from the spawn, and the usage must be reported inside it: 3 s, not 600 ms (the full local suite)
+    ['times out', { mode: 'hang-prompt', timeoutMs: 3_000, agentArgs: ['--usage-update'] }],
+    ['crashes', { mode: 'exit-mid-turn', agentArgs: ['--usage-update'] }]
+  ] as const)('a review that %s into a question keeps its usage in the Run (attempt counted, cost not doubled)', async (_name, o) => {
+    const h = rig({ ...o, agentArgs: [...o.agentArgs] })
+    await h.start({ taskId: h.taskId })
+    await until(() => h.state().gates.some((g) => g.status === 'open'), 'the Gate')
+    await h.start.externalIdle()
+    expect(h.state().dispatches.some((d) => d.review)).toBe(false)
+    const run = h.state().runs[0]
+    expect(run.externalUsageCarried).toEqual([{ agentId: REVIEWER.id, attempts: 1, costs: [{ currency: 'USD', amount: 0.42 }] }])
+    expect(externalUsageOf(h.state(), run.id)).toEqual([{ agentId: REVIEWER.id, attempts: 1, costs: [{ currency: 'USD', amount: 0.42 }] }])
+  })
+
+  it('a review closed under a running turn keeps the usage its agent had reported (Task 21c, fix round 1)', async () => {
+    const h = rig({ mode: 'hang-prompt', agentArgs: ['--usage-update'] })
+    await h.start({ taskId: h.taskId })
+    await until(() => h.prompts().length === 1, 'the agent to be mid-turn')
+    await until(() => h.acpLines.some((l) => l.line.includes('usage_update')), 'the usage to arrive')
+    const pid = h.pid()
+    h.setState({ ...h.state(), dispatches: h.state().dispatches.map((d) => (d.review ? { ...d, endedAt: NOW, outcome: 'failed' as const, workerState: 'stopped' as const, closedBy: 'stop' as const } : d)) })
+    await Promise.race([h.start.externalIdle(), sleep(20_000).then(() => Promise.reject(new Error('not idle')))])
+    await gone(pid)
+    expect(h.review()!.externalUsage).toEqual({ agentId: REVIEWER.id, context: { used: 500, size: 1000 }, cost: { amount: 0.42, currency: 'USD' } })
+  })
+
+  // Universal agents Task 14: a review Dispatch `tasks cancel` closed is reported back once its process is seen to end
+  it('a review Dispatch a cancel closed is marked seen once its process ends, which confirms the cancel', async () => {
+    const h = rig({ mode: 'hang-prompt' })
+    await h.start({ taskId: h.taskId })
+    await until(() => h.prompts().length === 1, 'the agent to be mid-turn')
+    const pid = h.pid()
+    // What tasks cancel commits: the review closed unseen, the Task failed with its record
+    const plan = planCancel(h.state(), h.taskId, 'person', undefined, NOW)
+    if (!plan.ok) throw new Error(plan.error)
+    expect(plan.record.confirmed).toBe(false)
+    h.setState(plan.next)
+    await gone(pid)
+    await until(() => h.state().tasks.find((t) => t.id === h.taskId)?.cancelled?.confirmed === true, 'the cancel to be confirmed')
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ exitObserved: true, closedBy: 'stop', endedAt: NOW })
+    // The implementation attempt, closed before the cancel, is not one of its stops
+    expect(h.state().dispatches.find((d) => !d.review)?.exitObserved).toBeUndefined()
     expect(h.state().gates).toEqual([])
     expect(h.handled).toEqual([])
   })
@@ -921,5 +1084,195 @@ describe('createReviewStarter with an external reviewer', () => {
     const logged = long.acpLines.map((l) => l.line)
     expect(logged.some((l) => l.includes('x'.repeat(20_000)) && !l.includes('x'.repeat(20_001)))).toBe(true)
     expect(logged.join('\n')).toMatch(/cut at 20000 characters/)
+  })
+
+  // Universal agents Task 13: a Task's own reviewer decides who reviews it, whatever Settings' reviewBy says
+  describe("a Task's own reviewer", () => {
+    it('an ext_ reviewer opens an external review Dispatch with that registration even when reviewBy is null', async () => {
+      const h = rig({ reviewBy: null, taskReviewer: { agentId: REVIEWER.id }, implGit: { base: 'b0', head: 'h1' } })
+      await h.start({ taskId: h.taskId })
+      expect(h.startWorker).not.toHaveBeenCalled()
+      // The Dispatch it opened: that registration, the implementer (an account) is another agent, and the head it judges
+      expect(h.history.flatMap((s) => s.dispatches).find((x) => x.review)).toMatchObject({
+        review: true,
+        externalReviewer: { id: REVIEWER.id, name: REVIEWER.name },
+        independence: 'cross-agent',
+        reviewHead: 'h1'
+      })
+      await h.start.externalIdle()
+      expect(h.task().status).toBe('completed')
+    })
+
+    it('wins over reviewBy naming another registration', async () => {
+      const other: ExternalReviewer = { id: 'ext_99999999', name: 'Other', command: 'other-agent', args: [] }
+      // Settings choose `other`; the Task chose REVIEWER
+      const h = rig({ taskReviewer: { agentId: REVIEWER.id }, extraReviewers: [other], reviewBy: other.id })
+      await h.run()
+      expect(h.review()).toMatchObject({ externalReviewer: { id: REVIEWER.id } })
+      expect(h.task().status).toBe('completed')
+    })
+
+    it('chosen accounts take the account path though Settings chose an external reviewer, and nothing is spawned', async () => {
+      const h = rig({ taskReviewer: { accountIds: ['x1'] } })
+      await h.start({ taskId: h.taskId })
+      expect(h.spawned).toEqual([])
+      expect(h.startWorker).toHaveBeenCalledTimes(1)
+      expect(h.startWorker.mock.calls[0][0]).toMatchObject({ provider: 'codex', accountId: 'x1' })
+      expect(h.review()).toMatchObject({ accountId: 'x1', provider: 'codex', independence: 'cross-agent' })
+      expect(h.review()).not.toHaveProperty('externalReviewer')
+    })
+
+    // Fix round 1, Important 1: the range ends at the head the work recorded, whatever landed in the folder since
+    it('a completed Task reviewed after a sibling commit landed in its folder is shown its own range, ending at its head', async () => {
+      const h = rig({
+        taskReviewer: { agentId: REVIEWER.id },
+        rangeDiff: (cwd, base, head, o) => readRangeDiff(cwd, base, head, o),
+        headOf: async (cwd) => gitSync(cwd, ['rev-parse', 'HEAD'])
+      })
+      const g = (args: string[]): string => gitSync(h.implCwd, args)
+      g(['init', '-q'])
+      g(['config', 'user.email', 't@t'])
+      g(['config', 'user.name', 't'])
+      g(['config', 'core.autocrlf', 'false'])
+      fs.writeFileSync(path.join(h.implCwd, 'a.txt'), 'one\n')
+      g(['add', '-A'])
+      g(['commit', '-q', '-m', 'base'])
+      const base = g(['rev-parse', 'HEAD'])
+      fs.writeFileSync(path.join(h.implCwd, 'a.txt'), 'the changed line\n')
+      g(['commit', '-q', '-am', 'work'])
+      const head = g(['rev-parse', 'HEAD'])
+      // A sibling Task's commit lands in the same folder after the work ended
+      fs.writeFileSync(path.join(h.implCwd, 'sibling.txt'), 'the sibling line\n')
+      g(['add', '-A'])
+      g(['commit', '-q', '-m', 'sibling'])
+      const moved = g(['rev-parse', 'HEAD'])
+      h.setState({ ...h.state(), dispatches: h.state().dispatches.map((d) => (d.taskId === h.taskId && !d.review ? { ...d, git: { base, head } } : d)) })
+      await h.run()
+      expect(h.review()).toMatchObject({ reviewHead: head })
+      const prompt = h.prompts()[0]
+      expect(prompt).toContain('+the changed line')
+      expect(prompt).not.toContain('the sibling line')
+      // The folder's move is said, so a file read there is not taken for this work
+      expect(prompt).toContain(moved)
+      expect(prompt).toContain(head)
+    }, 30_000)
+
+    // Fix round 1, Important 2: the reviewer is read again just before the review opens
+    it('a reviewer changed while the external start began is started over with: the new one reviews, never the old', async () => {
+      const h = rig({ taskReviewer: { agentId: REVIEWER.id }, hold: 'path' })
+      const starting = h.start({ taskId: h.taskId })
+      await sleep(30)
+      h.setState({ ...h.state(), tasks: h.state().tasks.map((t) => (t.id === h.taskId ? { ...t, reviewer: { accountIds: ['x1'] } } : t)) })
+      h.release()
+      await starting
+      await h.start.externalIdle()
+      expect(h.spawned).toEqual([])
+      expect(h.history.flatMap((s) => s.dispatches).some((d) => d.review && d.externalReviewer !== undefined)).toBe(false)
+      expect(h.startWorker).toHaveBeenCalledTimes(1)
+      expect(h.review()).toMatchObject({ accountId: 'x1', provider: 'codex' })
+    })
+
+    it('a reviewer chosen while Settings’ external reviewer was starting takes the review from it', async () => {
+      const h = rig({ hold: 'path' })
+      const starting = h.start({ taskId: h.taskId })
+      await sleep(30)
+      h.setState({ ...h.state(), tasks: h.state().tasks.map((t) => (t.id === h.taskId ? { ...t, reviewer: { accountIds: ['x1'] } } : t)) })
+      h.release()
+      await starting
+      await h.start.externalIdle()
+      expect(h.spawned).toEqual([])
+      expect(h.review()).toMatchObject({ accountId: 'x1' })
+    })
+
+    it('a sandbox refusal of a chosen external reviewer is marked as one `tasks review` may choose again over', async () => {
+      const h = rig({ implSandboxKind: 'sandbox', reviewBy: null, taskReviewer: { agentId: REVIEWER.id } })
+      await h.run()
+      expect(h.task().status).toBe('blocked')
+      expect(h.gateText()).toContain('Choose another reviewer for it with `tasks review`')
+      expect(h.state().gates[0]).toMatchObject({ chosenReviewer: REVIEWER.id })
+    })
+
+    it('a chosen registration that is gone opens a question naming it, and no other reviewer stands in', async () => {
+      const h = rig({ taskReviewer: { agentId: 'ext_deadbeef' } })
+      await h.run()
+      expect(h.spawned).toEqual([])
+      expect(h.startWorker).not.toHaveBeenCalled()
+      expect(h.task().status).toBe('blocked')
+      expect(h.gateText()).toContain('ext_deadbeef')
+      expect(h.review()).toBeUndefined()
+    })
+  })
+})
+
+// Universal agents Task 14, fix round 3: a failed external review's Dispatch is removed as its Gate opens, and a cancel of
+// the blocked Task waits on the reviewer's end all the same (Task.reviewEndsUnseen); nothing else about the failure changes
+describe('a failed external review and a cancel of its Task', () => {
+  const person = { sessionId: '', role: 'cli' as const }
+  type Answer = { cancelled: { confirmed: boolean } }
+  const cancel = (h: ReturnType<typeof rig>) => handleCommand(h.deps, person, 'tasks-cancel', { task: h.taskId })
+  const result = async (h: ReturnType<typeof rig>) => (await handleCommand(h.deps, person, 'tasks-result', { task: h.taskId })).body
+  const without = (s: OrchState): OrchState => ({ ...s, tasks: s.tasks.map(({ reviewEndsUnseen: _gone, ...t }) => t) })
+
+  it('a reviewer whose end was not seen keeps the cancel unconfirmed, and tasks result says unknown', async () => {
+    const h = rig({ mode: 'no-verdict-twice', message: 'I am not sure yet.', exitReport: 'kill-error' })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    const id = h.history.flatMap((s) => s.dispatches).find((x) => x.review)!.id
+    expect(h.state().dispatches.some((x) => x.review)).toBe(false)
+    expect(h.task().reviewEndsUnseen).toEqual([{ dispatchId: id }])
+    const answered = await cancel(h)
+    expect(answered.status, JSON.stringify(answered.body)).toBe(200)
+    expect((answered.body as Answer).cancelled.confirmed).toBe(false)
+    await sleep(300)
+    expect(h.task().cancelled?.confirmed).toBe(false)
+    expect(await result(h)).toMatchObject({ status: 'unknown' })
+  })
+
+  it('the reviewer’s end seen after the cancel confirms it, and tasks result reads cancelled', async () => {
+    const h = rig({ mode: 'no-verdict-twice', message: 'I am not sure yet.', exitReport: 1_500 })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    expect(h.task().reviewEndsUnseen).toHaveLength(1)
+    expect((((await cancel(h)).body) as Answer).cancelled.confirmed).toBe(false)
+    await until(() => h.task().cancelled?.confirmed === true, 'the late exit to confirm the cancel')
+    expect(h.task()).not.toHaveProperty('reviewEndsUnseen')
+    expect(await result(h)).toMatchObject({ status: 'cancelled' })
+  })
+
+  it('a reviewer whose exit was seen before the Gate leaves nothing unseen: the cancel is confirmed at once', async () => {
+    const h = rig({ mode: 'exit-mid-turn' })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    expect(h.task()).not.toHaveProperty('reviewEndsUnseen')
+    expect((((await cancel(h)).body) as Answer).cancelled.confirmed).toBe(true)
+    expect(await result(h)).toMatchObject({ status: 'cancelled' })
+  })
+
+  it('changes nothing else: the Dispatches, the review rounds and repairs, the Gate, tasks result, and the retry its answer makes', async () => {
+    const h = rig({ mode: 'no-verdict-twice', message: 'I am not sure yet.', exitReport: 'kill-error' })
+    const before = h.state()
+    await h.run()
+    const failed = h.state()
+    expect(failed.tasks.find((t) => t.id === h.taskId)?.reviewEndsUnseen).toHaveLength(1)
+    // The review Dispatch is gone as it always was, and counts no round
+    expect(failed.dispatches).toEqual(before.dispatches)
+    expect([reviewRoundOf(failed, h.taskId), repairCountOf(failed, h.taskId)]).toEqual([reviewRoundOf(before, h.taskId), repairCountOf(before, h.taskId)])
+    const gate = failed.gates.find((g) => g.taskId === h.taskId && g.status === 'open')!
+    expect(gate.question).toMatch(/^검토를 실행할 수 없습니다: the external reviewer Fake Agent ended without a readable verdict: /)
+    // tasks result reads the same with the record and without it
+    const withRecord = await result(h)
+    h.setState(without(failed))
+    expect(withRecord).toEqual(await result(h))
+    // The Gate answered: the same answer and the same state, the record apart, as with no record
+    h.setState(failed)
+    const answeredWith = await handleCommand(h.deps, { sessionId: APP_CALLER }, 'gate-resolve', { id: gate.id, resolution: 'retry' })
+    const afterWith = h.state()
+    h.setState(without(failed))
+    const answeredWithout = await handleCommand(h.deps, { sessionId: APP_CALLER }, 'gate-resolve', { id: gate.id, resolution: 'retry' })
+    expect(answeredWith).toEqual(answeredWithout)
+    expect(answeredWith.status).toBe(200)
+    expect(without(afterWith)).toEqual(h.state())
+    // The record stays through the retry: the reviewer may still run
+    expect(afterWith.tasks.find((t) => t.id === h.taskId)?.reviewEndsUnseen).toHaveLength(1)
   })
 })

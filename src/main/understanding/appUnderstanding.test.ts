@@ -126,6 +126,12 @@ async function make(
 }
 
 const onDisk = async (): Promise<WorkRecord[]> => (await readUnderstandingFile(file)).projects[root]?.records ?? []
+/** The record saved as generating before the agent runs, once its save lands. A fixed 30 ms was not always enough on
+ *  the full local suite (2026-12-12). */
+const generatingOnDisk = async (): Promise<WorkRecord> => {
+  await vi.waitFor(async () => expect((await onDisk())[0]?.status).toBe('generating'), { timeout: 10_000 })
+  return (await onDisk())[0]
+}
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-appunderstanding-'))
@@ -254,9 +260,7 @@ describe('createAppUnderstanding: the switch', () => {
     const m = await make({}, { hold: hold.promise })
     const first = m.u.onUnitClosed(root, unit())
     // The record is saved as generating before the agent runs.
-    await new Promise((r) => setTimeout(r, 30))
-    const local = (await onDisk())[0]
-    expect(local.status).toBe('generating')
+    const local = await generatingOnDisk()
 
     await m.greet(true)
     expect(m.calls).toEqual([{ cmd: 'understanding-regenerate', args: { projectPath: root, recordId: local.id } }])
@@ -316,8 +320,7 @@ describe('createAppUnderstanding: the switch', () => {
     const m = await make({}, { hold: hold.promise })
     void m.u.onUnitClosed(root, unit())
     const second = m.u.onUnitClosed(root, unit({ id: 'wu-2', objective: 'the second one' }))
-    await new Promise((r) => setTimeout(r, 30))
-    const local = (await onDisk())[0]
+    const local = await generatingOnDisk()
     await m.greet(true)
     await second
     expect(m.calls).toEqual([
@@ -367,7 +370,8 @@ describe('createAppUnderstanding: the switch', () => {
     const m = await make({}, { hold: hold.promise })
     void m.u.onUnitClosed(root, unit())
     const run = m.u.onRunFinished(runInput())
-    await new Promise((r) => setTimeout(r, 30))
+    // The unit's record is in flight (generating in the file) when the app greets
+    await generatingOnDisk()
     await m.greet(true)
     await run
     hold.resolve()

@@ -7,6 +7,7 @@
 //
 // Pure, and type-only imports from the state: state.ts imports this module.
 import { clip, webUrl } from '../sources/answers'
+import { GITHUB_CI_CHECK } from '../github/lifecycle'
 import type { OrchState } from './state'
 import type { CheckDiagnostic, CheckResult, Task } from './types'
 
@@ -20,6 +21,19 @@ export function pluginIdOfCheck(configId: string): string | null {
   if (!configId.startsWith(PLUGIN_CHECK_PREFIX)) return null
   const id = configId.slice(PLUGIN_CHECK_PREFIX.length)
   return id === '' ? null : id
+}
+
+/** `--validate`'s value as tasks add and tasks delegate read it: the check ids a Task names, separated by commas, trimmed,
+ *  in the order they run (run configuration ids or `plugin:<id>`), or why the value is none. Whether each id is one the
+ *  Task's Job may name is the caller's to check. */
+export function parseCheckIds(raw: unknown): { ok: true; ids: string[] } | { ok: false; error: string } {
+  if (typeof raw !== 'string' || raw.trim() === '')
+    return { ok: false, error: '--validate needs a value: run configuration ids (from `run-configs list`) or plugin:<id> checks' }
+  const ids = raw.split(',').map((x) => x.trim())
+  if (ids.some((x) => x === '')) return { ok: false, error: '--validate must not contain an empty entry' }
+  // Refused before the configurations are looked up, as task-create refuses it (G3a final review M5)
+  if (ids.includes(GITHUB_CI_CHECK)) return { ok: false, error: "github:ci is the GitHub lifecycle's own check; Astera adds it" }
+  return { ok: true, ids }
 }
 
 /** What a check's ask that follows a `pending` answer carries (PE-B part 2): how many times it answered pending in this

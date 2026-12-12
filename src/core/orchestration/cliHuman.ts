@@ -1150,6 +1150,72 @@ export function humanFor(
         return `${off.length > 0 ? `turned off: ${off.join(', ')}` : 'nothing was on'} (with no Host running; the Host reads it when it starts)`
       }
       return fields(data)
+    // Universal agents Task 10: the Task, as `tasks add` prints one, then who places it or that its key made it before
+    case 'tasks-delegate': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      return `${fields(task)}
+${data.deduplicated === true ? 'delegated before with this key: nothing was started' : 'Astera places it'}`
+    }
+    // Universal agents Task 12: the Task, then the revision it is on now, or that its key made it before
+    case 'tasks-revise': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      return `${fields(task)}
+${data.deduplicated === true ? `revised before with this key: still revision ${String(data.revision)}, nothing changed` : `sent back as revision ${String(data.revision)}`}${typeof data.note === 'string' ? `\n${data.note}` : ''}`
+    }
+    // Universal agents Task 13: the Task, then who reviews it, how that reviewer stands to the agent that did the work, and
+    // whether the review starts now or waits for the one still to come
+    case 'tasks-review': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      const review = data.review !== null && typeof data.review === 'object' ? (data.review as Record<string, unknown>) : {}
+      const independence = review.independence !== null && typeof review.independence === 'object' ? (review.independence as Record<string, unknown>) : {}
+      // A Run a person drives by hand: the note says what a verdict sends back is theirs to start
+      const note = typeof data.note === 'string' && data.note !== '' ? `\n${data.note}` : ''
+      return `${fields(task)}
+reviewer ${String(review.reviewer)} (${String(independence.label)}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}${note}`
+    }
+    // Universal agents Task 19: a header, then a row per directed pair with its status, the kinds of record that show it
+    // ran (`ran`, so real-account reads as a kind of run, not as an account it runs on) and why it is blocked. Then the
+    // pair tallies, contract and real-account counted apart, and each role's over its eligible agents. A pair with no
+    // record reads unverified: nothing here says verified or supported without one. The triples are counted; the JSON
+    // output lists them
+    case 'agents-matrix': {
+      const pairs = asList(data, 'pairs')
+      const ran = (p: Record<string, unknown>): string => {
+        const kinds = Array.isArray(p.records) ? (p.records as unknown[]).map(str) : p.verified === 'real-account' || p.verified === 'contract' ? [str(p.verified)] : []
+        return kinds.length > 0 ? kinds.join(', ') : 'unverified'
+      }
+      const counts = data.counts !== null && typeof data.counts === 'object' ? (data.counts as Record<string, unknown>) : {}
+      const roles = data.roles !== null && typeof data.roles === 'object' ? (data.roles as Record<string, Record<string, unknown> | undefined>) : {}
+      const blocked = pairs.filter((p) => p.status !== 'eligible').length
+      const roleLines = (['coordinator', 'worker', 'reviewer'] as const).flatMap((role) => {
+        const r = roles[role]
+        return r === undefined || r === null ? [] : [`eligible ${role}s: ${str(r.eligible)} (real-account ${str(r.realAccount)}, contract ${str(r.contract)}, unverified ${str(r.unverified)})`]
+      })
+      return [
+        pairs.length === 0
+          ? '(no agents)'
+          : columns([['coordinator', 'worker', 'status', 'ran', 'reason'], ...pairs.map((p) => [str(p.coordinator), str(p.worker), str(p.status), ran(p), str(p.reason)])]),
+        '',
+        `eligible pairs: ${str(counts.eligiblePairs)} (real-account ${str(counts.realPassed)}, contract ${str(counts.contractPassed)}, unverified ${str(counts.unverified)}; a pair may count as both kinds); blocked: ${blocked}`,
+        ...roleLines,
+        `triples with a reviewer: ${asList(data, 'triples').length} (in the JSON output)`
+      ].join('\n')
+    }
+    // Universal agents Task 14: the Task, then whether its stop was seen, and the Tasks left waiting on it
+    case 'tasks-cancel': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      const record = data.cancelled !== null && typeof data.cancelled === 'object' ? (data.cancelled as Record<string, unknown>) : {}
+      const dependents = Array.isArray(data.dependents) ? (data.dependents as unknown[]).map(String) : []
+      const stop =
+        record.confirmed === true
+          ? 'cancelled: the stop was seen'
+          : 'cancelled: the stop is not confirmed yet, so its work may still be running (tasks result says unknown until it is)'
+      return `${fields(task)}
+${data.repeated === true ? `cancelled before, by ${String(record.by)} at ${String(record.at)}; ` : ''}${stop}${
+        dependents.length > 0 ? `
+left pending: ${dependents.join(', ')}` : ''
+      }`
+    }
     case 'projects-find':
     case 'runs-get':
     case 'questions-get':
@@ -1262,17 +1328,29 @@ export function humanFor(
  *  없는 것을 지어내는 것보다 빈 줄이 정직하다.
  *
  *  `cmd`: the findings (lifecycle design §7) are named by their `key`, the id `audit-ignore` takes, so `agent-profiles
- *  audit` prints each finding's key, the ignored ones too under `--all`, as the Host left them in. */
+ *  audit` prints each finding's key, the ignored ones too under `--all`, as the Host left them in, and `agents list`
+ *  each agent's agentId. */
 export function quietFor(data: Record<string, unknown>, cmd?: string): string {
   if (cmd === 'agent-profiles-audit')
     return asList(data, 'findings')
       .flatMap((f) => (typeof f.key === 'string' ? [f.key] : []))
+      .join('\n')
+  // An agent is named by its agentId (universal agents Task 6), the id `agents inspect --agent` takes
+  if (cmd === 'agents-list')
+    return asList(data, 'agents')
+      .flatMap((a) => (typeof a.agentId === 'string' ? [a.agentId] : []))
       .join('\n')
   const ids: string[] = []
   const take = (v: unknown): void => {
     if (v === null || typeof v !== 'object') return
     const id = (v as { id?: unknown }).id
     if (typeof id === 'string') ids.push(id)
+  }
+  // The Task it made or found again (universal agents Task 10), sent back (Task 12), put before a reviewer (Task 13) or
+  // cancelled (Task 14)
+  if (cmd === 'tasks-delegate' || cmd === 'tasks-revise' || cmd === 'tasks-review' || cmd === 'tasks-cancel') {
+    take(data.task)
+    return ids.join('\n')
   }
   for (const v of Object.values(data)) {
     if (Array.isArray(v)) v.forEach(take)

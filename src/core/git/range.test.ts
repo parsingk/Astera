@@ -18,7 +18,8 @@ const MISSING_HASH = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'
 
 // Every test here runs real git: a loaded Windows runner took 12.7 s for one (CI 2026-10-08), past the 10 s default.
 
-describe('readRange', { timeout: 30_000 }, () => {
+// Real clones, pushes and pulls: a pull case took 32 s on the full local suite (2026-12-12), past the 30 s these had
+describe('readRange', { timeout: 60_000 }, () => {
   it('fast-forward 구간의 커밋과 파일이 들어 있다', async () => {
     const repo = await makeRepo()
     const before = headHash(repo)
@@ -117,7 +118,7 @@ describe('readRange', { timeout: 30_000 }, () => {
   })
 })
 
-describe('readRangeFiles', { timeout: 30_000 }, () => {
+describe('readRangeFiles', { timeout: 60_000 }, () => {
   it('gives the files of the range, unquoted, and null when git cannot answer', async () => {
     const repo = await makeRepo()
     const before = headHash(repo)
@@ -133,7 +134,7 @@ describe('readRangeFiles', { timeout: 30_000 }, () => {
   })
 })
 
-describe('readHeadSteps', { timeout: 30_000 }, () => {
+describe('readHeadSteps', { timeout: 60_000 }, () => {
   const commit = async (repo: string, name: string): Promise<void> => {
     await fs.writeFile(path.join(repo, name), name, 'utf8')
     run(repo, ['add', name])

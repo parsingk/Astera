@@ -106,7 +106,7 @@ describe('plugin panel tabs across a restart', () => {
 
   it('saves each plugin tab’s title, plugin name and project', () => {
     expect(app).toMatch(/plugins: Object\.fromEntries\(pluginTabs\.map\(\(p\) => \[p\.id, \{ title: p\.title, pluginName: p\.pluginName, projectRoot: p\.projectRoot \}\]\)\)/)
-    expect(app).toMatch(/\}, \[[^\]]*browserTabs, pluginTabs\]\)/)
+    expect(app).toMatch(/\}, \[[^\]]*browserTabs, pluginTabs, savedAgentKey\]\)/)
   })
 
   it('takes a plugin tab’s project as the current one while it is active', () => {

@@ -11,12 +11,17 @@ export interface ProcLike {
   onLine(cb: (line: string) => void): void | (() => void)
   /** The exit, and the process's last words on stderr when anyone collected them. `stderrTail` is
    *  absent when nothing was collected — an older Host does not send it (design S4) — and that is
-   *  different from a process that simply printed nothing. */
-  onExit(cb: (e: { exitCode: number; stderrTail?: string }) => void): void | (() => void)
+   *  different from a process that simply printed nothing. `endNotSeen` marks an end reported for an error after the
+   *  process started (a kill that could not be delivered, nodeProcFactory): it is treated as over, but it may still be
+   *  running, so nothing reads it as an observed end (universal agents Task 14, acp/client.ts watchExit). */
+  onExit(cb: (e: { exitCode: number; stderrTail?: string; endNotSeen?: true }) => void): void | (() => void)
   /** One line to stdin; the newline is added. `by.person`: the turn a person sent, which only a process behind the Host
    *  reads (it tells a person's prompt by it, observe deferred fix round 2); never a handshake or control line. */
   write(line: string, by?: { person: true }): void
   kill(): void
+  /** Called once for each stdout line dropped for passing `maxLineChars`, with the characters held when the limit was
+   *  passed. Only nodeProcFactory implements it; a Host-backed handle has no such report. */
+  onOversize?(cb: (chars: number) => void): void
   /** Merges keys into the note this process was spawned with. Absent on the fallback for the reason
    *  PtyLike.remember is: only a Host-owned process has anywhere to keep a note. */
   remember?(patch: Record<string, unknown>): void
@@ -37,6 +42,8 @@ export interface ProcSpawnOptions {
   /** An ACP agent (batch C 9): on macOS and Linux the process leads its own process group and a kill ends the whole
    *  group, so what the agent started goes too. Windows already ends the tree. Only nodeProcFactory reads it. */
   group?: boolean
+  /** A stdout line longer than this is dropped and reported by onOversize; unset means no limit. Only nodeProcFactory reads it. */
+  maxLineChars?: number
 }
 
 export type ProcFactory = (file: string, args: string[], opts: ProcSpawnOptions) => ProcLike

@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { nodeProcFactory } from './nodeProcFactory'
 
 const ECHO = 'process.stdin.setEncoding("utf8"); let buf=""; process.stdin.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\\n")) !== -1) { process.stdout.write("echo:" + buf.slice(0, i) + "\\n"); buf = buf.slice(i + 1) } })'
@@ -158,5 +159,61 @@ describe('nodeProcFactory — 마지막 말', () => {
     // 단언이 반복해서 빨개진 이력이 있다 — 여유가 곧 이 테스트가 말하는 것을 지키는 방법이다.
     expect(Date.now() - t0).toBeLessThan(5000)
     expect(exit.exitCode).toBe(6)
+  })
+})
+
+// Universal agents Task 14, fix round 1: Node emits `error` for a kill it could not deliver as well as for a spawn that
+// failed. The first still ends the handle, as before, but is marked as an end not seen: the child may be running.
+describe('nodeProcFactory — an error after the start', () => {
+  /** A child that starts, or fails to start, and whose kill cannot be delivered; every other spawn (taskkill) fails. */
+  const fakeChild = (start: boolean): EventEmitter => {
+    const stream = (): EventEmitter => Object.assign(new EventEmitter(), { setEncoding: () => {}, write: () => true })
+    const child = Object.assign(new EventEmitter(), {
+      pid: start ? 4242 : undefined,
+      stdout: stream(),
+      stderr: stream(),
+      stdin: stream(),
+      kill: () => {
+        setImmediate(() => child.emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM' })))
+        return false
+      }
+    })
+    setImmediate(() => (start ? child.emit('spawn') : child.emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }))))
+    return child
+  }
+  const withFake = async (start: boolean): Promise<typeof nodeProcFactory> => {
+    vi.resetModules()
+    let first = true
+    vi.doMock('node:child_process', () => ({
+      spawn: () => {
+        if (first) {
+          first = false
+          return fakeChild(start)
+        }
+        const taskkill = new EventEmitter()
+        setImmediate(() => taskkill.emit('error', new Error('taskkill ENOENT')))
+        return taskkill
+      }
+    }))
+    return (await import('../../core/sessions/nodeProcFactory')).nodeProcFactory
+  }
+  afterEach(() => {
+    vi.doUnmock('node:child_process')
+    vi.resetModules()
+  })
+
+  it('a kill that cannot be delivered ends the handle with endNotSeen', async () => {
+    const factory = await withFake(true)
+    const p = factory('agent', [], { cwd: process.cwd(), env: {} })
+    const exit = new Promise<{ exitCode: number; endNotSeen?: true }>((r) => p.onExit(r))
+    await new Promise((r) => setImmediate(r))
+    p.kill()
+    expect(await exit).toEqual({ exitCode: 1, endNotSeen: true })
+  })
+
+  it('a spawn that failed is an end: nothing ran', async () => {
+    const factory = await withFake(false)
+    const p = factory('agent', [], { cwd: process.cwd(), env: {} })
+    expect(await new Promise((r) => p.onExit(r))).toEqual({ exitCode: 1 })
   })
 })

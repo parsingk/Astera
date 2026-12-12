@@ -96,6 +96,10 @@ interface RigOpts {
   /** Run_1 has a live coordinator (`coord-1`, a pty in the registry) with unread upward mail older than
    *  COORDINATOR_NUDGE_MS. */
   sleepingCoordinator?: boolean
+  /** The sleeping coordinator's session id when it is not `coord-1` (an agt_ terminal session). */
+  coordinatorId?: string
+  /** The loop's `agentTurn` dep: what the agent terminal manager says of a session. */
+  agentTurn?: (id: string) => { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 'permission' | 'question' | null } | null
   /** The registry answers the coordinator's pty's last output: it draws for this many ms after the nudge is typed. */
   coordinatorDrawsFor?: number
   /** Every restart Gate the tick asks for is refused (interruptStalledTask answers not interrupted). */
@@ -142,7 +146,7 @@ function fixture(o: RigOpts): OrchState {
     dispatches.push(dispatch({ id: 'dsp_live', taskId: 'tsk_live', sessionId: 'ses_live', workerState: 'ready' }))
   }
   const runs: OrchState['runs'] = [
-    { id: 'run_1', jobId: 'job_1', ordinal: 1, createdAt: NOW, worktree: wt, ...(o.sleepingCoordinator ? { coordinatorSessionId: 'coord-1' } : {}) }
+    { id: 'run_1', jobId: 'job_1', ordinal: 1, createdAt: NOW, worktree: wt, ...(o.sleepingCoordinator ? { coordinatorSessionId: o.coordinatorId ?? 'coord-1' } : {}) }
   ]
   const messages: OrchState['messages'] = o.sleepingCoordinator
     ? [{ id: 'msg_up', runId: 'run_1', type: 'status', subject: 's', body: 'b', answered: false, createdAt: new Date(NOW_MS - 120_000).toISOString() }]
@@ -234,7 +238,7 @@ async function rig(o: RigOpts = {}) {
     runningSessions: () => 0,
     // The repair's placeholder is kept open through the load, as if its start were still to come.
     aliveSessionIds: () =>
-      new Set([...(o.openRepairWithoutSpec ? ['pending:rep'] : []), ...(o.openDispatchSpec ? ['ses_live'] : []), ...(o.sleepingCoordinator ? ['coord-1'] : [])]),
+      new Set([...(o.openRepairWithoutSpec ? ['pending:rep'] : []), ...(o.openDispatchSpec ? ['ses_live'] : []), ...(o.sleepingCoordinator ? [o.coordinatorId ?? 'coord-1'] : [])]),
     act: async () => ({}),
     hasApp: () => server.app,
     onState: () => {},
@@ -298,7 +302,8 @@ async function rig(o: RigOpts = {}) {
       server.pidAsks++
       return server.lastPid
     } },
-    spawner: { sessionBusy: (id) => (id === 'coord-1' ? coordinator.busy : null), typeInto, isRetiring: () => spawner.retiring, inFlight: () => spawner.inFlightCount },
+    ...(o.agentTurn ? { agentTurn: o.agentTurn } : {}),
+    spawner: { sessionBusy: (id) => (id === (o.coordinatorId ?? 'coord-1') && o.coordinatorId === undefined ? coordinator.busy : null), typeInto, isRetiring: () => spawner.retiring, inFlight: () => spawner.inFlightCount },
     worktrees: {
       fork: async () => wt,
       integrate: async () => ({ kind: 'merged', uncommitted: 0 }),
@@ -313,7 +318,7 @@ async function rig(o: RigOpts = {}) {
     startRepair,
     registry: {
       ...lastOutput,
-      sessionPty: (id) => (o.sleepingCoordinator && id === 'coord-1' ? 'pty-coord' : null),
+      sessionPty: (id) => (o.sleepingCoordinator && id === (o.coordinatorId ?? 'coord-1') ? 'pty-coord' : null),
       list: () =>
         o.openDispatchSpec ? [{ id: 'pty-live', pid: 1, alive: true, meta: { kind: 'session', id: 'ses_live', restore: {} } }] : []
     },
@@ -1023,6 +1028,38 @@ describe('createHostDriving — review round 1', () => {
     await h.tickNow()
     expect(h.typed().map(([id]) => id)).toEqual(['coord-1', 'coord-1'])
     expect(h.typed()[0][1]).toMatch(/unread message/)
+  })
+  const agtId = 'agt_000000000001'
+  it('does not nudge an agent terminal coordinator that is at a prompt or busy', async () => {
+    for (const turn of [
+      { alive: true, state: 'waiting' as const, prompt: 'permission' as const },
+      { alive: true, state: 'waiting' as const, prompt: 'question' as const },
+      { alive: true, state: 'working' as const, prompt: null },
+      { alive: true, state: 'unknown' as const, prompt: null }
+    ]) {
+      const h = await rig({ sleepingCoordinator: true, coordinatorId: agtId, agentTurn: () => turn })
+      await h.load()
+      await h.tickNow()
+      expect(h.typed()).toEqual([])
+    }
+  })
+  it('nudges an agent terminal coordinator that waits with no prompt', async () => {
+    const h = await rig({ sleepingCoordinator: true, coordinatorId: agtId, agentTurn: () => ({ alive: true, state: 'waiting', prompt: null }) })
+    await h.load()
+    await h.tickNow()
+    expect(h.typed().map(([id]) => id)).toEqual([agtId, agtId])
+    expect(h.typed()[0][1]).toMatch(/unread message/)
+  })
+  it('never asks the agent fallback for a Claude session', async () => {
+    const agentTurn = vi.fn((): never => {
+      throw new Error('asked')
+    })
+    const h = await rig({ sleepingCoordinator: true, agentTurn })
+    await h.load()
+    h.coordinator.busy = false
+    await h.tickNow()
+    expect(h.typed().map(([id]) => id)).toEqual(['coord-1', 'coord-1'])
+    expect(agentTurn).not.toHaveBeenCalled()
   })
   // Codex swallows an Enter that comes right after a long text (openai/codex#56982): the Host's nudge reads the pty's
   // last output from its registry, so the Enter waits until the coordinator has drawn the nudge and gone quiet

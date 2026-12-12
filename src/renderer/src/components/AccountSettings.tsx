@@ -4,9 +4,69 @@ import { providerOf } from '../../../core/providers/meta'
 import { useAccountStatus } from '../hooks/useAccountStatus'
 import { useAccountUsage } from '../hooks/useAccountUsage'
 import { AccountRow } from './AccountRow'
+import { AgentAccountRows, type AgentRemoveTarget } from './AgentAccountRows'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { backdropProps } from '../lib/backdrop'
+
+/** The 등록 해제 window a row's × opens, as c102087c drew it: a Claude/Codex account's with its log-out box (`logout`), and a
+ *  found Antigravity or OpenCode's (review I2, the person's answer "확인 후 숨기기") the same with the agent's name, and no
+ *  log-out box, since Astera signs no agent in or out. The backdrop and 취소 close it unless a removal is under way.
+ *  Exported for the tests. */
+export function RemoveAccountConfirm({
+  label,
+  removing,
+  logout,
+  onCancel,
+  onConfirm
+}: {
+  label: string
+  removing: boolean
+  logout?: { checked: boolean; onChange: (v: boolean) => void }
+  onCancel: () => void
+  onConfirm: () => void
+}): React.JSX.Element {
+  const { t } = useI18n()
+  const logoutToo = logout?.checked === true
+  return (
+    <div className="modal-backdrop" {...backdropProps(() => !removing && onCancel())}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h2>{t('account.remove.title')}</h2>
+        <p className="confirm-text">
+          {t('account.remove.confirm', { label })}
+        </p>
+        {logout && (
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={logout.checked}
+              onChange={(e) => logout.onChange(e.target.checked)}
+            />
+            <span>{t('account.remove.logoutToo')}</span>
+          </label>
+        )}
+        {logoutToo && <p className="warn-text">{t('account.remove.logoutWarning')}</p>}
+        <div className="row right">
+          <button type="button" disabled={removing} onClick={onCancel}>
+            {t('common.cancel')}
+          </button>
+          <button
+            className="primary"
+            type="button"
+            disabled={removing}
+            onClick={onConfirm}
+          >
+            {removing
+              ? t('account.remove.processing')
+              : logoutToo
+                ? t('account.remove.confirmWithLogout')
+                : t('account.remove.button')}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 /** The Accounts tab of the settings modal. It holds the delete and import-settings flows moved over from
  *  the sidebar. The sidebar (AccountPanel) is left with only listing and adding accounts. */
@@ -19,6 +79,8 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
   const [removeTarget, setRemoveTarget] = useState<Account | null>(null)
   const [logoutToo, setLogoutToo] = useState(false)
   const [removing, setRemoving] = useState(false)
+  // A found Antigravity or OpenCode whose × was pressed: the row's name and the hide its 등록 해제 confirms
+  const [agentRemoveTarget, setAgentRemoveTarget] = useState<AgentRemoveTarget | null>(null)
   const [syncTarget, setSyncTarget] = useState<Account | null>(null)
   const [syncing, setSyncing] = useState(false)
 
@@ -115,42 +177,27 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
           )
         })}
         {accounts.length === 0 && <li className="empty">{t('account.panel.empty')}</li>}
+        <AgentAccountRows expandedId={expandedId} onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))} onRemove={setAgentRemoveTarget} />
       </ul>
       {removeTarget && (
-        <div className="modal-backdrop" {...backdropProps(() => !removing && setRemoveTarget(null))}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>{t('account.remove.title')}</h2>
-            <p className="confirm-text">
-              {t('account.remove.confirm', { label: removeTarget.label })}
-            </p>
-            <label className="toggle-row">
-              <input
-                type="checkbox"
-                checked={logoutToo}
-                onChange={(e) => setLogoutToo(e.target.checked)}
-              />
-              <span>{t('account.remove.logoutToo')}</span>
-            </label>
-            {logoutToo && <p className="warn-text">{t('account.remove.logoutWarning')}</p>}
-            <div className="row right">
-              <button type="button" disabled={removing} onClick={() => setRemoveTarget(null)}>
-                {t('common.cancel')}
-              </button>
-              <button
-                className="primary"
-                type="button"
-                disabled={removing}
-                onClick={() => void confirmRemove()}
-              >
-                {removing
-                  ? t('account.remove.processing')
-                  : logoutToo
-                    ? t('account.remove.confirmWithLogout')
-                    : t('account.remove.button')}
-              </button>
-            </div>
-          </div>
-        </div>
+        <RemoveAccountConfirm
+          label={removeTarget.label}
+          removing={removing}
+          logout={{ checked: logoutToo, onChange: setLogoutToo }}
+          onCancel={() => setRemoveTarget(null)}
+          onConfirm={() => void confirmRemove()}
+        />
+      )}
+      {agentRemoveTarget && (
+        <RemoveAccountConfirm
+          label={agentRemoveTarget.label}
+          removing={false}
+          onCancel={() => setAgentRemoveTarget(null)}
+          onConfirm={() => {
+            agentRemoveTarget.hide()
+            setAgentRemoveTarget(null)
+          }}
+        />
       )}
       {syncTarget && (
         <div className="modal-backdrop" {...backdropProps(() => !syncing && setSyncTarget(null))}>

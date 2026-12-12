@@ -11,6 +11,8 @@ import { attachConsoleLinks } from '../terminalLinks'
 import { activationFocusHeld } from '../lib/focusHold'
 import { selectionCopy } from '../lib/terminalCopy'
 import { attachFilePaste, isFilePasteKey } from '../lib/terminalFilePaste'
+import * as sessionBus from '../lib/sessionBus'
+import { stripControls } from '../../../core/context/contextRef'
 
 /**
  * Project terminal body. Subscribes to terminal:data, and input goes to the PTY via terminal.write.
@@ -27,6 +29,11 @@ import { attachFilePaste, isFilePasteKey } from '../lib/terminalFilePaste'
  * a direct reference to term.
  * active: whether this tab is currently active — used for the focus wiring, following TerminalView's
  * precedent.
+ * focusOnMount: whether it takes the keyboard as it mounts (default true, the bottom panel's shells). An agent terminal's
+ * tab (S5b) mounts it again on events the person did not cause, a reconnect or a resume from elsewhere, and passes false
+ * then: it takes the keyboard only when its tab is activated later.
+ * pasteId: an agent terminal's session id (release step 7): text the editor or the problems list sends to that session is
+ * pasted here, as a Claude terminal's is (TerminalView). Absent for the bottom panel's shells, which take no such send.
  */
 export function TerminalBody({
   id,
@@ -36,7 +43,9 @@ export function TerminalBody({
   cwd,
   onOpenUrl,
   onOpenFile,
-  onOpenFolder
+  onOpenFolder,
+  focusOnMount = true,
+  pasteId
 }: {
   id: string
   initialBuffer?: string
@@ -50,6 +59,10 @@ export function TerminalBody({
   onOpenFile: (path: string, at: { line?: number; col?: number }) => void
   /** A folder link's click (D2, 2026-10-14), as in a session terminal. */
   onOpenFolder?: (path: string) => void
+  /** Whether it takes the keyboard as it mounts; absent is yes. */
+  focusOnMount?: boolean
+  /** The agent session whose sends paste here (release step 7); absent for a shell. */
+  pasteId?: string
 }): React.JSX.Element {
   const { family } = useTerminalFont()
   const { theme } = useTheme()
@@ -109,7 +122,8 @@ export function TerminalBody({
     fit.fit()
     termRef.current = term
     fitRef.current = fit
-    term.focus() // so typing works immediately once the terminal opens — follows TerminalView's precedent
+    // so typing works immediately once the terminal opens — follows TerminalView's precedent; unless told not to
+    if (focusOnMount) term.focus()
     if (initialBuffer) term.write(initialBuffer) // replay the previous output on re-entry
     const off = window.api.on('terminal:data', (e) => {
       if (e.id === id) term.write(e.data)
@@ -140,6 +154,24 @@ export function TerminalBody({
     }
   }, [id])
 
+  // An agent session's text from the editor or the problems list (release step 7) comes in through xterm's own paste, as a
+  // Claude terminal's does (TerminalView): bracketed and unsubmitted, with its line breaks. Never a control character (an
+  // ESC[201~ in a pasted file would end bracketed paste early and the next line break would be an Enter), never several
+  // lines while bracketed paste is off, when each line break is an Enter, and never an Enter of its own (`submits: false`:
+  // the browser's send submits through the Host instead). After the effect above, so the terminal is there.
+  useEffect(() => {
+    if (pasteId === undefined) return
+    return sessionBus.registerPaste(
+      pasteId,
+      (text) => {
+        const term = termRef.current
+        if (!term) return false
+        term.paste(stripControls(text).text)
+      },
+      { accepts: (text) => !/[\r\n]/.test(text) || termRef.current?.modes.bracketedPasteMode === true, submits: false }
+    )
+  }, [pasteId, id])
+
   // Same rationale as TerminalView's font effect: mutate options rather than widen the construction
   // effect's deps, then refit. This file has no onResize wiring — the ResizeObserver above sends the
   // resize directly, so the same call is made here.
@@ -164,7 +196,12 @@ export function TerminalBody({
 
   // Focus when this tab becomes active (a tab click) — the same shape as TerminalView's active effect.
   // Unlike a session, a terminal has no state such as 'exited', so active is all that has to be checked
+  // Told not to take the keyboard as it mounts, it starts from the `active` it mounted with, so only a later change takes
+  // it (and StrictMode's second run of this effect is no change either).
+  const lastActive = useRef<boolean | null>(focusOnMount ? null : active)
   useEffect(() => {
+    if (lastActive.current === active) return
+    lastActive.current = active
     if (active && !activationFocusHeld()) termRef.current?.focus()
   }, [active])
 

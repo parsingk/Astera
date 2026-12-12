@@ -17,6 +17,9 @@ import {
   HOST_FEATURE_ROLL_JOURNAL,
   HOST_FEATURE_SLACK_OWNER,
   HOST_FEATURE_SPAWN,
+  HOST_FEATURE_TASK_REVIEWER,
+  HOST_FEATURE_ACP_SESSIONS,
+  HOST_FEATURE_AGENT_COORDINATOR,
   HOST_FEATURE_UNDERSTANDING,
   HOST_FEATURE_WORKSPACE,
   HOST_FEATURE_WORKSPACE_SIZE,
@@ -33,7 +36,7 @@ import {
  *  (`slack`, absent means false), since a Host that could not load it cannot hold a socket or post.
  *  `driver` (limits L3) rides it too: the driving that computes the report exists exactly then. So does
  *  `recovery` (remote runtime design §2.6): recovering a lost worker is starting one. */
-export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: boolean }): string[] {
+export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: boolean; agentCoordinator?: boolean }): string[] {
   const spawning = a.spawns ? [HOST_FEATURE_SPAWN, HOST_FEATURE_WORKTREES, HOST_FEATURE_DISPATCH, HOST_FEATURE_DRIVER, HOST_FEATURE_ROLLING, HOST_FEATURE_BLOCKS, HOST_FEATURE_ROLL_JOURNAL, HOST_FEATURE_CHAT_TAKEOVER, HOST_FEATURE_WORK_UNITS, HOST_FEATURE_RECOVERY, HOST_FEATURE_SESSION_SIGNALS] : []
   if (a.spawns && a.slack === true) spawning.push(HOST_FEATURE_SLACK_OWNER)
   // `coordinator-idle` (final round 3) does not ride that fact: every Host serves the CLI's
@@ -58,6 +61,12 @@ export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: 
     HOST_FEATURE_LSP,
     // Every Host's command layer takes an external agent (Phase 5 A1), like the language servers every Host runs
     HOST_FEATURE_EXTERNAL_AGENTS,
+    // Every Host's task-create takes a Task's own reviewer (universal agents Task 18), as it takes an external agent
+    HOST_FEATURE_TASK_REVIEWER,
+    // Every Host holds ACP agent sessions (S5 Task 9): its own process factory starts them, with or without a spawner
+    HOST_FEATURE_ACP_SESSIONS,
+    // Only a Host that can start an agent coordinator (agent terminals and a specs folder, as orchDeps asks) takes one (release step 2)
+    ...(a.agentCoordinator === true ? [HOST_FEATURE_AGENT_COORDINATOR] : []),
     ...(a.workspace === true ? [HOST_FEATURE_WORKSPACE, HOST_FEATURE_WORKSPACE_SIZE] : [])
   ]
 }

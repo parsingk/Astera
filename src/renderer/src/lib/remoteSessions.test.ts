@@ -1,7 +1,7 @@
 // A remote session as the renderer holds it (remote runtime design Phase 9b): its ref from a Runtime's row, the roll it
 // follows, when its facts call for a notification, the pages of its conversation, and its input batched for the link.
 import { describe, it, expect, vi } from 'vitest'
-import { refOf, followRolls, factsTransition, mergeTurns, InputCoalescer, createSessionArgs, goneOutcome, factsStatus, createFactsReader, pruneBaseline, followAction, remoteChatState, createRemoteAnswer, canStartSession, pollEvery, sameOrNext, type RemoteFacts } from './remoteSessions'
+import { refOf, followRolls, factsTransition, mergeTurns, InputCoalescer, createSessionArgs, goneOutcome, factsStatus, createFactsReader, pruneBaseline, followAction, remoteChatState, createRemoteAnswer, canStartSession, pollEvery, sameOrNext, callErrorText, answerFailedMessage, type RemoteFacts } from './remoteSessions'
 import { SESSION_INPUT_MAX } from '../../../core/remote/sessions'
 
 const row = (over: Record<string, unknown> = {}) => ({
@@ -30,6 +30,34 @@ describe('refOf', () => {
     const plain = refOf('rt_1', row())
     expect(plain).not.toHaveProperty('sandboxed')
     expect(plain).not.toHaveProperty('sandboxKind')
+  })
+  // S5 fix round 1, minor 5: a Runtime's ACP agent session keeps its lifecycle, so its tab's End reads it as a local
+  // one's does; a row with none (any other session, an older Runtime) carries none
+  it('carries an ACP session’s lifecycle, and none for a row without one', () => {
+    expect(refOf('rt_1', row({ id: 'acp_0123456789ab', kind: 'chat', lifecycle: 'disconnected' }))).toMatchObject({ lifecycle: 'disconnected' })
+    expect(refOf('rt_1', row())).not.toHaveProperty('lifecycle')
+    expect(refOf('rt_1', row({ lifecycle: 'nonsense' }))).not.toHaveProperty('lifecycle')
+  })
+})
+
+// A call that failed before any Host answered: Electron's wrapping off, the error's own words left
+describe('callErrorText', () => {
+  it('takes the IPC prefix off and keeps the rest', () => {
+    expect(callErrorText(new Error("Error invoking remote method 'orch.command': Error: router failed"))).toBe('router failed')
+    expect(callErrorText(new Error("Error invoking remote method 'orch.command': router failed"))).toBe('router failed')
+    expect(callErrorText(new Error('plain'))).toBe('plain')
+    expect(callErrorText('a string')).toBe('a string')
+  })
+})
+
+// S5 fix round 1, minor 6: a card's answer that was not taken is said as such, never as a failed turn
+describe('answerFailedMessage', () => {
+  it('words an answer refused, with what refused it', () => {
+    expect(answerFailedMessage(new Error('This request is no longer open, so the answer was not sent.'))).toEqual({
+      key: 'chat.answer.failed',
+      params: { message: 'This request is no longer open, so the answer was not sent.' }
+    })
+    expect(answerFailedMessage(new Error("Error invoking remote method 'chat.answer': Error: gone"))).toEqual({ key: 'chat.answer.failed', params: { message: 'gone' } })
   })
 })
 

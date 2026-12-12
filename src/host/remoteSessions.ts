@@ -13,11 +13,36 @@
 // - `sessions-stop { id }`: ends the session's pty or chat process.
 // - `sessions-answer { id, request, answer }`: a chat's approval or question, answered as Slack answers it: by the Host
 //   when it writes the chat, else by the Runtime's own app (review I2), which is the usual case under N17.
+// - An ACP agent session (S5 Task 9, `acp_` ids): the four above answer it from the Host's ACP session manager and its
+//   permission gate, and `sessions-cancel { id }` (its turn) and `sessions-option { id, config, value }` (one of its config
+//   options) are changes of it alone, and so is `sessions-resume { id, checkpoint? }` (S5 Task 10: the session again, or
+//   with --checkpoint a new one briefed from its record; a sandboxed caller is refused there, as at a start). The CLI's
+//   `sessions stop` ends only an ACP session; another id from a caller that is not a controller is refused. An agent
+//   caller reaches only the ACP sessions it started (ADR-UA-11, preflight finding 33), and an answer is a person's
+//   (answerRefusal) whoever asks.
+// - An agent terminal session (S5b Task 6, `agt_` ids): `sessions-stop` and `sessions-resume` go to the Host's agent
+//   terminal manager, answered as an ACP session's are: a stop kills its pty, a resume starts the agent again on its own
+//   conversation in the same session (no --checkpoint), each refusal a 409 with its code. Held to the same agent rule: an
+//   agent caller reaches only the agent sessions it started.
 import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostSessions } from './sessions'
 import type { HostChats } from './hostChats'
-import { agentCaller, answerRefusal, promptRefusal, type HostSession } from '../core/orchestration/command'
+import {
+  acpScopeRefusal,
+  acpStartRefusal,
+  agentCaller,
+  answerRefusal,
+  outsideSandbox,
+  promptRefusal,
+  type AgentTerminalsPort,
+  type HostSession,
+  type RuleCaller
+} from '../core/orchestration/command'
+import { isAgentTerminalId } from '../core/agentTerminals/ids'
+import type { AcpSessionManager } from './acpSessions'
+import type { AcpPermissionGate } from './acpPermissions'
+import { ACP_COMMAND_DESCRIPTION_MAX, ACP_COMMAND_HINT_MAX, ACP_COMMAND_NAME_MAX, type AcpConfigOption } from '../core/acp/connection'
 import type { ControllerPrincipal } from '../core/host/orchProtocol'
 import type { ChatAnswer } from '../core/chat/types'
 import { HOST_ACT_SLACK_ANSWER } from '../core/host/protocol'
@@ -30,10 +55,40 @@ import { extractStatusLineSession } from '../core/usage/statusline'
 import { findClaudeTranscript } from '../core/history/strategies/claude'
 
 import { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX } from '../core/remote/sessions'
+import { redactAgentText } from '../core/acp/shared'
 export { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX }
 
-export const REMOTE_SESSION_READS: ReadonlySet<string> = new Set(['sessions-facts', 'sessions-conversation'])
-export const REMOTE_SESSION_CHANGES: ReadonlySet<string> = new Set(['sessions-input', 'sessions-resize', 'sessions-stop', 'sessions-answer'])
+export const REMOTE_SESSION_READS: ReadonlySet<string> = new Set(['sessions-facts', 'sessions-conversation', 'sessions-commands'])
+export const REMOTE_SESSION_CHANGES: ReadonlySet<string> = new Set([
+  'sessions-input',
+  'sessions-resize',
+  'sessions-stop',
+  'sessions-answer',
+  // S5 Task 9: an ACP agent session's turn cancelled, and one of its config options set
+  'sessions-cancel',
+  'sessions-option',
+  // S5 Task 10: an ACP agent session resumed, or restarted from its record
+  'sessions-resume'
+])
+
+/** Who asks, from orch.ts: the agent rules' caller (its session dropped for a controller and a plugin there) and whether
+ *  its session runs in the sandbox. */
+export interface RemoteSessionCaller {
+  rule: RuleCaller
+  boxed: boolean
+}
+
+/** The Host's ACP session manager as these reads and changes use it (host/acpSessions.ts). */
+export type RemoteAcpSessions = Pick<AcpSessionManager, 'has' | 'rows' | 'facts' | 'commands' | 'turnOf' | 'conversation' | 'cancel' | 'stop' | 'setOption' | 'resume'> & {
+  record(id: string): { createdBy?: string; configOptions?: AcpConfigOption[] } | undefined
+  gate: Pick<AcpPermissionGate, 'open' | 'answer'>
+}
+
+/** The Host's agent terminal manager as these reads and changes use it (host/agentTerminals.ts, S5b). */
+export type RemoteAgentTerminals = Pick<AgentTerminalsPort, 'has' | 'record' | 'stop' | 'resume' | 'usageOf' | 'modelOf'>
+
+/** What refuses an agent terminal's resume before it starts, each answered 409 with its code (S5b Task 6). */
+const AGENT_TERMINAL_RESUME_REFUSALS: ReadonlySet<string> = new Set(['NO_CONVERSATION', 'BUSY', 'NOT_FOUND', 'UNSUPPORTED_AGENT', 'CONVERSATION_OPEN'])
 
 type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
@@ -55,16 +110,30 @@ export interface RemoteSessionDeps {
   accounts(): Promise<Account[]>
   chats: (Pick<HostChats, 'turnOf' | 'requests' | 'chosenModelOf' | 'subscribe' | 'kill' | 'answerCard' | 'has' | 'isWriter'>) | null
   readTail?: SessionFactsDeps['readTail']
+  /** The Host's ACP agent sessions (S5 Task 9). Null or absent: an `acp_` id is no session here. */
+  acp?: RemoteAcpSessions | null
+  /** The Host's agent terminal sessions (S5b): agy's usage and model in their facts (Task 5), their stop and resume
+   *  (Task 6). Null or absent (a Host built without them), an `agt_` id is answered as any other id is, through
+   *  `sessions`: its facts carry no usage or model, and its stop and resume are not an agent terminal's. */
+  agentTerminals?: RemoteAgentTerminals | null
 }
 
 export interface RemoteSessions {
-  /** A read, or null when `cmd` is not one of REMOTE_SESSION_READS. */
-  read(cmd: string, args: Record<string, unknown>): Promise<Reply> | null
+  /** A read, or null when `cmd` is not one of REMOTE_SESSION_READS. `caller` is who asks (orch.ts); absent, no agent
+   *  rule binds the read. */
+  read(cmd: string, args: Record<string, unknown>, caller?: RemoteSessionCaller): Promise<Reply> | null
   /** A change, marking an effect through `marked` when it acted; null when `cmd` is not one of REMOTE_SESSION_CHANGES. */
   /** `side` is the caller's side for the pty's size (`controller:<clientId>`, registry `sizeOwner`). `principal` is the
    *  controller the Host bound the call to: the agent rules read its kind (remote governance design §7.3). Absent for a
    *  local caller, which they leave alone. */
-  change(cmd: string, args: Record<string, unknown>, marked: () => void, side?: string, principal?: ControllerPrincipal): Promise<Reply> | null
+  change(
+    cmd: string,
+    args: Record<string, unknown>,
+    marked: () => void,
+    side?: string,
+    principal?: ControllerPrincipal,
+    caller?: RemoteSessionCaller
+  ): Promise<Reply> | null
   dispose(): void
 }
 
@@ -82,6 +151,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     },
     lastWrite: (ptyId) => d.ptys.lastWrite(ptyId),
     chats: d.chats,
+    agentTerminals: d.agentTerminals ?? null,
     ...(d.readTail ? { readTail: d.readTail } : {})
   })
   const find = async (id: unknown): Promise<HostSession | null> => (typeof id === 'string' && id !== '' ? byId(id) : null)
@@ -116,8 +186,91 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     return file ? { path: file, format: 'claude' } : null
   }
 
-  const reads = async (cmd: string, args: Record<string, unknown>): Promise<Reply> => {
+  /** The longest model name an ACP session's facts carry. */
+  const ACP_MODEL_MAX = 200
+  /** ACP_SOURCES: what an ACP session's row says when the manager has no row for it any more. */
+  const ACP_SOURCES = { status: 'chat', prompt: 'chat', usage: 'none', conversation: 'chat' } as const
+
+  /** An ACP session's facts and conversation (S5 Task 9), from its manager: the facts a chat's are, with `acp` beside
+   *  them (lifecycle, uncertainty, what the agent offers, what the journal knows), and the conversation page as its
+   *  journal holds it. */
+  /** The agent's own text in an option (names, descriptions, values, the current value) redacted and capped; `id`,
+   *  `category` and `type` are left as they are. */
+  const ACP_OPTION_TEXT_MAX = 200
+  const redactedOptions = (options: AcpConfigOption[]): AcpConfigOption[] =>
+    options.map((o) => ({
+      ...o,
+      name: redactAgentText(o.name, ACP_OPTION_TEXT_MAX),
+      ...(o.description !== undefined ? { description: redactAgentText(o.description, ACP_OPTION_TEXT_MAX) } : {}),
+      ...(typeof o.currentValue === 'string' ? { currentValue: redactAgentText(o.currentValue, ACP_OPTION_TEXT_MAX) } : {}),
+      ...(o.options !== undefined
+        ? {
+            options: o.options.map((v) => ({
+              ...v,
+              value: redactAgentText(v.value, ACP_OPTION_TEXT_MAX),
+              name: redactAgentText(v.name, ACP_OPTION_TEXT_MAX),
+              ...(v.description !== undefined ? { description: redactAgentText(v.description, ACP_OPTION_TEXT_MAX) } : {})
+            }))
+          }
+        : {})
+    }))
+  const acpFactsOf = (acp: RemoteAcpSessions, id: string): ReturnType<RemoteAcpSessions['facts']> => {
+    const f = acp.facts(id)
+    return f === undefined ? undefined : { ...f, configOptions: redactedOptions(f.configOptions) }
+  }
+
+  const acpReads = async (acp: RemoteAcpSessions, cmd: string, id: string, args: Record<string, unknown>): Promise<Reply> => {
+    if (cmd === 'sessions-facts') {
+      const row = acp.rows().find((r) => r.id === id)
+      const turn = acp.turnOf(id)
+      const requests = acp.gate.open(id)
+      const model = (acp.record(id)?.configOptions ?? []).find((o) => o.category === 'model' && typeof o.currentValue === 'string')?.currentValue
+      return {
+        status: 200,
+        body: {
+          id,
+          alive: row?.alive ?? false,
+          status: turn ? turn.status : 'unknown',
+          prompt: requests.length > 0 ? 'permission' : null,
+          usage: null,
+          // The agent's own text, redacted as every agent text shown is
+          model: typeof model === 'string' ? redactAgentText(model, ACP_MODEL_MAX) : null,
+          sources: row?.sources ?? { ...ACP_SOURCES },
+          requests,
+          // The agent's own text, redacted as every agent text shown is
+          acp: acpFactsOf(acp, id)
+        }
+      }
+    }
+    if (cmd === 'sessions-commands') {
+      const list = acp.commands(id)
+      if (list === undefined) return notFound(id)
+      // The agent's own text, redacted as every agent text shown is
+      return {
+        status: 200,
+        body: {
+          commands: list.map((c) => ({
+            name: redactAgentText(c.name, ACP_COMMAND_NAME_MAX),
+            description: redactAgentText(c.description, ACP_COMMAND_DESCRIPTION_MAX),
+            ...(c.hint !== undefined ? { hint: redactAgentText(c.hint, ACP_COMMAND_HINT_MAX) } : {})
+          }))
+        }
+      }
+    }
+    if (args.before !== undefined && (typeof args.before !== 'number' || !Number.isInteger(args.before) || args.before < 0))
+      return bad('--before is a whole number from 0: an earlier page’s from')
+    const page = await acp.conversation(id, args.before as number | undefined)
+    return page ? { status: 200, body: page } : notFound(id)
+  }
+
+  const reads = async (cmd: string, args: Record<string, unknown>, caller: RemoteSessionCaller | undefined): Promise<Reply> => {
     if (typeof args.id !== 'string' || args.id === '') return bad(`${cmd} needs --id`)
+    const acp = d.acp
+    if (acp?.has(args.id)) {
+      const refused = caller ? acpScopeRefusal(acp, caller.rule, args.id) : null
+      return refused ?? acpReads(acp, cmd, args.id, args)
+    }
+    if (cmd === 'sessions-commands') return notFound(args.id)
     if (cmd === 'sessions-facts') {
       const f = await facts.factsOf(args.id)
       return f ? { status: 200, body: f } : notFound(args.id)
@@ -191,12 +344,168 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     return { status: 200, body: { answered: true } }
   }
 
-  const changes = async (cmd: string, args: Record<string, unknown>, marked: () => void, side: string | undefined, principal: ControllerPrincipal | undefined): Promise<Reply> => {
+  /** A boolean option takes true or false as the CLI types them; a select option takes its value as given. */
+  const optionValueOf = (acp: RemoteAcpSessions, id: string, config: string, value: unknown): string | boolean | null => {
+    if (typeof value === 'boolean') return value
+    if (typeof value !== 'string' || value === '') return null
+    const option = (acp.record(id)?.configOptions ?? []).find((o) => o.id === config)
+    if (option?.type === 'boolean') return value === 'true' ? true : value === 'false' ? false : null
+    return value
+  }
+  /** What a session offers, for a refusal that names it: `mode (ask, code), think (true, false)`. */
+  const offeredOf = (acp: RemoteAcpSessions, id: string): string => {
+    const options = acp.record(id)?.configOptions ?? []
+    if (options.length === 0) return 'it offers no options'
+    return `it offers ${options.map((o) => `${o.id} (${o.type === 'boolean' ? 'true, false' : (o.options ?? []).map((x) => x.value).join(', ')})`).join(', ')}`
+  }
+  const codeOf = (e: unknown): unknown => (e as { code?: unknown } | null)?.code
+  const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+  /** An ACP session's changes (S5 Task 9), each marked only when it acted. */
+  const acpChanges = async (acp: RemoteAcpSessions, cmd: string, id: string, args: Record<string, unknown>, marked: () => void, caller: RemoteSessionCaller | undefined): Promise<Reply> => {
+    try {
+      if (cmd === 'sessions-cancel') {
+        const r = await acp.cancel(id)
+        if (r.outcome !== 'not-running') marked()
+        return { status: 200, body: { outcome: r.outcome } }
+      }
+      if (cmd === 'sessions-option') {
+        if (typeof args.config !== 'string' || args.config === '') return bad('sessions-option needs --config: the option to set')
+        if (args.value === undefined || args.value === '') return bad('sessions-option needs --value: its new value')
+        // An option changes how the agent works (its mode, its model): from a sandboxed session that is work handed
+        // outside its sandbox, as a send to the session is
+        if (caller?.boxed) return outsideSandbox(`session ${id}`)
+        const value = optionValueOf(acp, id, args.config, args.value)
+        if (value === null) return bad(`${args.config} takes true or false`)
+        try {
+          const configOptions = await acp.setOption(id, args.config, value)
+          marked()
+          // The agent's own option text crosses the pairing link as the facts read does: redacted
+          return { status: 200, body: { configOptions: redactedOptions(configOptions) } }
+        } catch (e) {
+          if (e instanceof RangeError) return bad(`${e.message}; ${offeredOf(acp, id)}`)
+          // A session that is not ready: the app holds the pick and sends it then (told from the agent's own refusal below)
+          if (codeOf(e) === 'BUSY') return { status: 409, body: { error: messageOf(e), code: 'BUSY' } }
+          throw e
+        }
+      }
+      if (cmd === 'sessions-resume') {
+        if (args.checkpoint !== undefined && typeof args.checkpoint !== 'boolean') return bad('sessions-resume takes --checkpoint as a switch, with no value')
+        try {
+          // The manager refuses a sandboxed caller, as a start does: ACP is no sandbox (UA-18)
+          const row = await acp.resume(id, { checkpoint: args.checkpoint === true }, { callerBoxed: caller?.boxed === true })
+          marked()
+          return { status: 200, body: row }
+        } catch (e) {
+          // A refusal keeps its code: the binding's field, a resume the agent cannot do, the lifecycle, a conversation held
+          // elsewhere; the spawn path's
+          // own (Enforce, the sandbox, the registration, the folder, the agent's start) are a start's
+          const code = codeOf(e)
+          if (code === 'BINDING_MISMATCH') return { status: 409, body: { error: messageOf(e), code, field: (e as { field?: unknown }).field } }
+          if (code === 'UNSUPPORTED_CAPABILITY') return { status: 409, body: { error: messageOf(e), code } }
+          if (code === 'BUSY') return { status: 409, body: { error: messageOf(e) } }
+          // Another session holds its conversation (round 3 fix round, H1): named, as an agent terminal's resume names it
+          if (code === 'CONVERSATION_OPEN') return { status: 409, body: { error: messageOf(e), code, details: (e as { details?: unknown }).details } }
+          return acpStartRefusal(e)
+        }
+      }
+      if (cmd === 'sessions-stop') {
+        const r = await acp.stop(id)
+        if (r.via === 'already-closed') return ended(id)
+        marked()
+        return { status: 200, body: { stopped: true, via: r.via } }
+      }
+      if (cmd === 'sessions-answer') {
+        const request = args.request as string
+        const answer = args.answer as ChatAnswer
+        const card = acp.gate.open(id).find((r) => r.id === request)
+        if (!card) return { status: 409, body: { error: `no open card ${request} on session ${id}` } }
+        if (card.kind !== answer.kind) return bad(`card ${request} is ${card.kind === 'approval' ? 'an approval' : 'a question'}`)
+        if (card.kind === 'approval' && answer.kind === 'approval' && !card.decisions.includes(answer.decision))
+          return bad(`card ${request} offers ${card.decisions.join(', ')}`)
+        // A person's answer (the app, a paired person's computer); a shell's raw call answers as the CLI does, once only.
+        // A refusal says why in a word (`reason`): the app words it itself, and the gate's sentence is the CLI's
+        const r = acp.gate.answer(id, request, answer, caller?.rule.role === 'cli' ? 'cli' : 'person')
+        if (!r.answered) return { status: 409, body: { error: `card ${request} on session ${id} was not answered`, reason: r.reason } }
+        marked()
+        return { status: 200, body: { answered: true } }
+      }
+      return bad(`${cmd} is for terminal sessions; a chat takes sessions-send`)
+    } catch (e) {
+      if (codeOf(e) === 'NOT_FOUND') return notFound(id)
+      // BUSY (a turn running, a card open, a stop under way) names the lifecycle; an agent that offers no option, or
+      // refused one, says so
+      return { status: 409, body: { error: messageOf(e) } }
+    }
+  }
+
+  /** An agent terminal session's stop and resume (S5b Task 6), from its manager, answered as an ACP session's are; each
+   *  marked only when it acted. */
+  const agentTerminalChanges = async (
+    at: RemoteAgentTerminals,
+    cmd: 'sessions-stop' | 'sessions-resume',
+    id: string,
+    args: Record<string, unknown>,
+    marked: () => void,
+    caller: RemoteSessionCaller | undefined
+  ): Promise<Reply> => {
+    const refusal = (e: unknown): Reply => {
+      const code = codeOf(e)
+      const agent = (e as { agent?: unknown } | null)?.agent
+      // CONVERSATION_OPEN names the session that holds the conversation
+      const details = (e as { details?: unknown } | null)?.details
+      return {
+        status: 409,
+        body: {
+          error: messageOf(e),
+          ...(typeof code === 'string' ? { code } : {}),
+          ...(typeof agent === 'string' ? { agent } : {}),
+          ...(details !== null && typeof details === 'object' ? { details } : {})
+        }
+      }
+    }
+    if (cmd === 'sessions-stop') {
+      try {
+        const r = await at.stop(id)
+        // `wait-ended` (an ended session whose limit wait the stop ended) answers success below, as `killed` does
+        if (r.via === 'already-closed') return ended(id)
+        marked()
+        return { status: 200, body: { stopped: true, via: r.via } }
+      } catch (e) {
+        // A resume under way (BUSY)
+        return refusal(e)
+      }
+    }
+    // Its own conversation is what it resumes on: there is no new session briefed from its record
+    if (args.checkpoint !== undefined && args.checkpoint !== false)
+      return bad(`${id} is an agent's own terminal, which resumes on its own conversation: --checkpoint is for an agent session in a chat`)
+    try {
+      // The manager refuses a sandboxed caller, as a start does
+      const row = await at.resume(id, { callerBoxed: caller?.boxed === true })
+      marked()
+      return { status: 200, body: row }
+    } catch (e) {
+      // The session's own refusals, and Enforce and the sandbox, keep their code; the rest are a start's (the folder, the
+      // agent's version and command, its pty)
+      const code = codeOf(e)
+      if (typeof code === 'string' && AGENT_TERMINAL_RESUME_REFUSALS.has(code)) return refusal(e)
+      return acpStartRefusal(e)
+    }
+  }
+
+  const changes = async (
+    cmd: string,
+    args: Record<string, unknown>,
+    marked: () => void,
+    side: string | undefined,
+    principal: ControllerPrincipal | undefined,
+    from: RemoteSessionCaller | undefined
+  ): Promise<Reply> => {
     // Every local agent rule applies to a controller that is an agent (remote governance design §7.3), through the
     // command layer's own checks: an answer is chats answer's, refused before anything is read as there.
-    const caller = principal ? { sessionId: '', role: 'controller', principal } : null
-    if (cmd === 'sessions-answer' && caller) {
-      const refused = answerRefusal(caller)
+    const controller: RuleCaller | null = principal ? { sessionId: '', role: 'controller', principal } : null
+    if (cmd === 'sessions-answer' && controller) {
+      const refused = answerRefusal(controller)
       if (refused) return refused
     }
     // The id is checked before the sessions are read (review M2).
@@ -206,6 +515,35 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       const problem = answerProblem(args.answer)
       if (problem) return bad(problem)
     }
+    // An ACP agent session, before any registry is read (S5 Task 9). With who asks given (orch.ts), every caller is held
+    // to the agent rules: an agent session answers no card (chats answer's rule) and reaches only the sessions it started
+    const acp = d.acp
+    if (acp?.has(args.id)) {
+      const caller = from?.rule ?? controller
+      const refused = !caller ? null : (cmd === 'sessions-answer' ? answerRefusal(caller) : null) ?? acpScopeRefusal(acp, caller, args.id)
+      return refused ?? acpChanges(acp, cmd, args.id, args, marked, from)
+    }
+    // An agent terminal session's stop and resume (S5b Task 6), before the CLI's rule below: it is an agent session too,
+    // and held to the same agent rule (an agent reaches only the agent sessions it started)
+    const at = d.agentTerminals
+    if ((cmd === 'sessions-stop' || cmd === 'sessions-resume') && at && isAgentTerminalId(args.id)) {
+      if (!at.has(args.id)) return notFound(args.id)
+      const caller = from?.rule ?? controller
+      const refused = caller ? acpScopeRefusal(at, caller, args.id) : null
+      return refused ?? agentTerminalChanges(at, cmd, args.id, args, marked, from)
+    }
+    if (cmd === 'sessions-cancel' || cmd === 'sessions-option' || cmd === 'sessions-resume') {
+      if (!(await find(args.id))) return notFound(args.id)
+      // An agent terminal session is an agent session, whose own screen takes what is typed: no turn to cancel through
+      // a protocol and no options an agent offers over one (S5b Task 7)
+      if (at?.has(args.id))
+        return bad(`${cmd} does not apply to ${args.id}, a terminal agent session: it is for an agent session in a chat, started with --agent without --kind terminal`)
+      return bad(`${cmd} is for an agent session started with --agent; ${args.id} is not one`)
+    }
+    // The CLI's `sessions stop` ends an agent session only: a terminal or chat session is the person's, in the app. A
+    // controller stops either, as before, and so does a caller with no role (the Host's own)
+    if (cmd === 'sessions-stop' && from?.rule.role !== undefined && from.rule.role !== 'controller')
+      return bad('sessions stop ends an agent session started with --agent; end a terminal or chat session in the app')
     const s = await find(args.id)
     if (!s) return notFound(args.id)
     if (cmd === 'sessions-answer') {
@@ -229,9 +567,9 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       if (typeof args.data !== 'string' || args.data === '') return bad('sessions-input needs --data')
       if (args.data.length > SESSION_INPUT_MAX) return bad(`sessions-input takes at most ${SESSION_INPUT_MAX} characters at a time`)
       // Raw input is sessions send's text: an agent's into a terminal at a prompt would answer it, and nothing is typed
-      const fromAgent = caller !== null && agentCaller(caller)
-      if (caller && fromAgent && d.sessions.sessionTurn) {
-        const refused = await promptRefusal(d.sessions.sessionTurn, caller, s.id)
+      const fromAgent = controller !== null && agentCaller(controller)
+      if (controller && fromAgent && d.sessions.sessionTurn) {
+        const refused = await promptRefusal(d.sessions.sessionTurn, controller, s.id)
         if (refused) return refused
       }
       // Typing takes the size for this controller (registry `sizeOwner`); its terminal's own reports do not. An agent's
@@ -261,8 +599,9 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
   }
 
   return {
-    read: (cmd, args) => (REMOTE_SESSION_READS.has(cmd) ? reads(cmd, args) : null),
-    change: (cmd, args, marked, side, principal) => (REMOTE_SESSION_CHANGES.has(cmd) ? changes(cmd, args, marked, side, principal) : null),
+    read: (cmd, args, caller) => (REMOTE_SESSION_READS.has(cmd) ? reads(cmd, args, caller) : null),
+    change: (cmd, args, marked, side, principal, caller) =>
+      REMOTE_SESSION_CHANGES.has(cmd) ? changes(cmd, args, marked, side, principal, caller) : null,
     dispose: () => facts.dispose()
   }
 }

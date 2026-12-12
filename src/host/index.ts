@@ -67,11 +67,20 @@ import { controllerRecordsFile, createControllerRegistry } from './controllers'
 import { openSecretStore, type SecretStore } from '../core/secrets/secretStore'
 import { randomBytes } from 'node:crypto'
 import { ensureAppKey, ensureHostKey, readAppKeySync } from '../core/host/hostKey'
-import { pruneSandboxTwins } from '../core/sessions/statusline'
+import { pruneSandboxTwins, resolveNodePath } from '../core/sessions/statusline'
 import { completeWindowsPath } from '../core/sessions/windowsPath'
 import { PtyRegistry } from './registry'
 import { createConhostReaper, reapWindowsConsoleHosts } from './conhostReaper'
 import { createRemoteSessions, type RemoteSessions } from './remoteSessions'
+import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
+import { createAgentTerminals } from './agentTerminals'
+import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
+import { createAgentInput } from './agentInput'
+import { createAgentLimitResume } from './agentLimitResume'
+import { readAgentUsage } from '../core/agentTerminals/usageFile'
+import { attachAgentTerminalPush } from './agentTerminalPush'
+import { attachAcpSessionPush } from './acpSessionPush'
+import { readPolicyMode } from '../core/audit/policy'
 import { attachPtyHost } from './ptyHost'
 import { attachProcHost } from './procHost'
 import { sessionHeldIn, sessionSandboxedIn } from './sandboxedSession'
@@ -98,6 +107,9 @@ import { hostFeatures } from './features'
 import { loadSlackSdk } from './slackSdk'
 import { composeHostSlack, type HostSlackWiring } from './slackWiring'
 import { createHostSpawner } from './spawner'
+import { createHostAgents } from './agents'
+import { readReviewerSettings } from '../core/settings/externalReviewersFile'
+import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import type { Account } from '../core/types'
 import { isLoggedIn } from '../core/accounts/loginCheck'
 import { shellCodexOf } from '../core/sandbox/claudeStart'
@@ -293,7 +305,7 @@ async function main(): Promise<void> {
   const useRecorder = createUseRecorder({ profileDir, log: (m) => log.write(m) })
   const sessionOfOwner = (ownerId: string): string | undefined => {
     const meta = registry.metaOf(ownerId) ?? procs.list().find((e) => e.id === ownerId)?.meta ?? null
-    return meta && (meta.kind === 'session' || meta.kind === 'chat') ? meta.id : undefined
+    return meta && (meta.kind === 'session' || meta.kind === 'chat' || meta.kind === 'agent') ? meta.id : undefined
   }
   const mcpGateway = createGatewayHub({
     profileDir,
@@ -331,6 +343,9 @@ async function main(): Promise<void> {
   /** A Runtime's sessions as controllers read and drive them (remote runtime Phase 9a); built with the orch below and
    *  let go with the Host (its chat subscription, review M5). */
   let remoteSessions: RemoteSessions | null = null
+  /** The Host's ACP agent sessions (S5 Task 9): built beside the session registries below, started before the server
+   *  answers and disposed on the way out. Declared here so the way out reads it even if it comes first. */
+  let acpSessions: AcpSessionManager | null = null
   /** Every way out goes through here, and it ends the process whatever happened on the way. An earlier
    *  version put `process.exit(0)` after `killAll()` inside a `.then()` that nothing caught, and on
    *  win32 that was not theoretical: node-pty's ConPTY kill runs a helper process to enumerate the
@@ -359,6 +374,8 @@ async function main(): Promise<void> {
     // from here on, and every chain is quieted. No roll waits: `killAll` below ends every session, a roll
     // in flight included, and the spawner refuses new respawns from `closeAndSettle` on. Never throws.
     rollingWiring?.dispose()
+    // So do the Antigravity limit waits: their timers stop, and their records keep them for the next Host. Never throws.
+    agentLimitResume.dispose()
     // The session events stop with the rolling that feeds them. Never throws.
     sessionEvents?.dispose()
     // So do observe mode's sources; what they handed over is flushed below. Never throws.
@@ -409,6 +426,15 @@ async function main(): Promise<void> {
       const pluginsStopped = disposeWithin(pluginRuntime.stopAll(), PLUGIN_STOP_CAP_MS, () =>
         log.write(`the plugins were still stopping after ${PLUGIN_STOP_CAP_MS / 1000} s; leaving anyway`)
       )
+      // The ACP agent sessions end with it (S5 Task 9): each connection disposed (its agent's process tree killed) and
+      // each journal flushed; the records stay for the next Host, which spawns nothing for them. Capped like the rest.
+      const acpStopped = acpSessions
+        ? disposeWithin(
+            acpSessions.dispose().catch((err) => log.write(`the ACP agent sessions could not be ended cleanly: ${String(err)}`)),
+            DISPOSE_CAP_MS,
+            () => log.write(`the ACP agent sessions were still ending after ${DISPOSE_CAP_MS / 1000} s; leaving anyway`)
+          )
+        : Promise.resolve()
       // A Host that leaves on its own settles its start, so it never counts toward a crash loop (PE-D part 3). Never rejects.
       const startSettled = plugins.leaving()
       // The workspaces first (spec, Lifecycle: "when the Host leaves"): each launched tree killed, each
@@ -430,6 +456,7 @@ async function main(): Promise<void> {
       await pluginsStopped
       await startSettled
       await lspStopped
+      await acpStopped
       // A run report's comment already on its way finishes first, while the orch still answers its record. Capped. Never rejects.
       if (runReportPoster)
         await disposeWithin(runReportPoster.idle().catch(() => {}), RUN_REPORT_IDLE_CAP_MS, () =>
@@ -503,6 +530,7 @@ async function main(): Promise<void> {
     homeDir: os.homedir(),
     ptys: registry,
     procs,
+    acp: () => acpSessions,
     getState: () => orch.state(),
     // E2 §4: a merge this Host runs is its own git operation for its work units too, registered before
     // the merge starts (the `begin` is told right before `git merge`).
@@ -563,6 +591,9 @@ async function main(): Promise<void> {
   //
   // It writes nothing until its first spawn (R6). `server` and `orch` are assigned below; its
   // closures only run inside a command, long after both exist.
+  // The Host runtime's node.exe runs the capture scripts (spawner.ts); Electron run as node cannot,
+  // since it needs ELECTRON_RUN_AS_NODE, which no agent may inherit (HOST_ONLY_ENV).
+  const captureNode = process.versions.electron ? undefined : process.execPath
   const spawner = createHostSpawner({
     profileDir,
     // Synced first, so a spawn right after an import finds the listener open
@@ -575,9 +606,7 @@ async function main(): Promise<void> {
     getState: () => orch.state(),
     log: (m) => log.write(m),
     worktrees,
-    // The Host runtime's node.exe runs the capture scripts (spawner.ts); Electron run as node cannot,
-    // since it needs ELECTRON_RUN_AS_NODE, which no agent may inherit (HOST_ONLY_ENV).
-    captureNode: process.versions.electron ? undefined : process.execPath,
+    captureNode,
     // R4: an app old enough to have no S3 worktree module of its own still keeps doing this work
     // itself, and says so in its `hello.yields` (HOST_YIELD_WORKTREES).
     appKeepsWorktrees: () => server.appKeeps(HOST_YIELD_WORKTREES),
@@ -604,7 +633,13 @@ async function main(): Promise<void> {
   const slackSdk = spawner ? await loadSlackSdk({ env: process.env, log: (m) => log.write(m) }) : null
   /** What this Host announces beyond the core flags: in every hello, and to a plugin's client (plugin runtime design P10). */
   const announcedFeatures = (): string[] =>
-    hostFeatures({ spawns: spawner !== null, slack: slackSdk !== null, workspace: workspaceSupported(process.platform) })
+    hostFeatures({
+      spawns: spawner !== null,
+      slack: slackSdk !== null,
+      workspace: workspaceSupported(process.platform),
+      // The specs folder rides the spawner (below), and agentTerminals is built for every Host: orchDeps' own condition
+      agentCoordinator: spawner !== null
+    })
 
   // **The Host drives Jobs** (S4+S5 §4, §5.1): its own checks, the dispatch loop and its triggers, and
   // the hooks they hand `createHostOrch` and `startHostServer` — one composition, which the integration
@@ -619,6 +654,7 @@ async function main(): Promise<void> {
         registry,
         procs,
         spawner,
+        agentTurn: (id) => agentTerminals.turnOf(id),
         worktrees,
         orch: () => orch,
         server: () => server,
@@ -757,7 +793,12 @@ async function main(): Promise<void> {
           chats: rollingWiring.chats,
           rolling: rollingWiring.rolling,
           server: () => server,
-          lang: () => wiring.checks.langNow()
+          lang: () => wiring.checks.langNow(),
+          // Release step 5: the Antigravity and OpenCode sessions with Slack, and the one input path a reply goes through.
+          // All three are built below; read at `start()` and at a reply, long after.
+          agentTerminals: () => agentTerminals,
+          acp: () => acpView,
+          agentInput: () => agentInput
         })
       : null
 
@@ -772,26 +813,127 @@ async function main(): Promise<void> {
   //
   // `server` is assigned a few lines down; every one of these closures runs long after that, because
   // nothing can call them before a client has connected.
-  /** `astera sessions`' registries: answered here and read back by `sessions create` for its answer. */
+
+  // **The Host's agent terminal sessions** (S5b): a registered Antigravity or OpenCode agent's own TUI in a pty of this
+  // registry, on no account, held here whether or not an app is attached. The registry itself, not a pty factory: their
+  // `pty-opened` goes out from ptyHost.ts, to the apps that hold agent terminals only (S5b Task 8). Asking follows the
+  // app-wide permission mode, the read a Claude terminal's bypass takes; the environment is a review agent's, as the ACP
+  // sessions' below. agy's statusLine capture runs under the node
+  // the spawner's Claude captures run under (its StatusLineManager's rule), looked up once, and under the bare `node` on a
+  // Host with no spawner.
+  let agentCaptureNode: string | null = null
+  const agentCaptureNodeOf = (): string => {
+    if (agentCaptureNode !== null) return agentCaptureNode
+    if (spawner === null) agentCaptureNode = 'node'
+    else if (process.platform === 'win32') agentCaptureNode = captureNode ?? 'node'
+    else agentCaptureNode = resolveNodePath(process.env as { PATH?: string }, existsSync, process.platform)
+    return agentCaptureNode
+  }
+  const agentTerminals = createAgentTerminals({
+    profileDir,
+    platform: process.platform,
+    ptys: registry,
+    agents: async () => (await readReviewerSettings(path.join(profileDir, 'app-settings.json'))).reviewers,
+    bypass: async () => (await readAgentPermissionMode(path.join(profileDir, 'app-settings.json'))) === 'yolo',
+    policyMode: () => readPolicyMode(profileDir),
+    env: (cwd) => {
+      const base = hostWorkerBaseEnv(process.env)
+      return spawner?.checkEnv ? spawner.checkEnv(base, cwd).env : base
+    },
+    nodePath: agentCaptureNodeOf,
+    orchEnv: () => spawner?.orchEnvNow(),
+    // A past conversation an agent chat session holds is continued there (round 3, R10); `acpSessions` is made below
+    conversationHolder: (c) => acpSessions?.conversationHolder(c),
+    log: (m) => log.write(m)
+  })
+  // Their last answers are read from a copy of the agent's store in the temp folder; copies an earlier Host left there (it
+  // ended between a copy and its removal) are swept once, in the background. It never rejects; what fails is logged
+  void sweepSnapshotCopies({ log: (m) => log.write(m) })
+  // S5b Task 8: and their state, to the apps that hold them (those whose hello yields `agent-terminals`): each change, and
+  // where each stands right after such an app's hello (`onAppGreeted` below). Their ptys reach only those apps too
+  // (ptyHost.ts). `server` is assigned below; nothing is told before a session exists, which takes a command.
+  const agentTerminalPush = attachAgentTerminalPush({
+    terminals: agentTerminals,
+    broadcast: (m, to) => server.broadcast(m, to),
+    log: (m) => log.write(m)
+  })
+  /** `astera sessions`' registries: answered here and read back by `sessions create` for its answer. The agent terminal
+   *  sessions are rows too, from their manager. */
   const hostSessions = registrySessions({
     ptys: registry,
     procs,
     hookEventsDir: hookEventsDirIn(profileDir),
-    accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json'))
+    accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
+    agentTerminals
+  })
+  // **The Host's ACP agent sessions** (S5 Task 9): conversations with the registered ACP agents, started by this
+  // process's own factory (spawner or not) and held here whether or not an app is attached. Their permission cards follow
+  // the app-wide mode and each session's unattended policy; the Host is their writer while no app is attached, so the
+  // policy is reviewed when an app attaches or leaves (`onAppsChanged` below, preflight finding 20) and when an app's
+  // hold on a chat proc changes (the signal the Host's chats hear). Nothing runs until `start()`, before the server.
+  const acpAppChanges = new Set<() => void>()
+  acpSessions = createAcpSessionManager({
+    profileDir,
+    clientVersion: hostVersion,
+    platform: process.platform,
+    agents: async () => (await readReviewerSettings(path.join(profileDir, 'app-settings.json'))).reviewers,
+    spawn: nodeProcFactory,
+    // A review's agent's environment, with the Credentials list's hiding applied in the session's folder when it can
+    env: (cwd) => {
+      const base = hostWorkerBaseEnv(process.env)
+      return spawner?.checkEnv ? spawner.checkEnv(base, cwd).env : base
+    },
+    permissionMode: () => readAgentPermissionMode(path.join(profileDir, 'app-settings.json')),
+    policyMode: () => readPolicyMode(profileDir),
+    // `server` is assigned below; a card asks this only once a command, which needs the server, started a session
+    appAttached: () => (server as typeof server | undefined)?.hasApp() === true,
+    onAppChange: (cb) => {
+      acpAppChanges.add(cb)
+      const offHolds = procHolders.onChange(cb)
+      return () => {
+        acpAppChanges.delete(cb)
+        offHolds()
+      }
+    },
+    // A past conversation an agent terminal session holds is continued there (round 3, R10)
+    conversationHolder: (c) => agentTerminals.conversationHolder(c),
+    log: (m) => log.write(m)
+  })
+  const acp = acpSessions
+  /** Release step 5: the agent chat sessions as the app's push and the Host's Slack read them. */
+  const acpView = {
+    subscribe: (cb: Parameters<typeof acp.subscribe>[0]) => acp.subscribe(cb),
+    live: () => acp.live(),
+    stateOf: (id: string) => {
+      const t = acp.turnOf(id)
+      return t === undefined ? null : { status: t.status, prompt: t.prompt === null ? null : ('permission' as const) }
+    },
+    recordOf: (id: string) => acp.record(id) ?? null,
+    chatTurns: (id: string, last: number) => acp.chatTurns(id, last),
+    setSlackThread: (id: string, t: Parameters<typeof acp.setSlackThread>[1]) => acp.setSlackThread(id, t)
+  }
+  // Release step 5: the app's scheduler hears where each agent chat session stands (each change, and right after a hello).
+  const acpSessionPush = attachAcpSessionPush({
+    acp: acpView,
+    broadcast: (m, to) => server.broadcast(m, to),
+    log: (m) => log.write(m)
   })
   // Plugin Phase 3 (N2, N3): a session waiting on a person, stopped at a limit or moved to another account, recorded in
-  // the public event log. Only with the rolling: without a spawner there is no hook tap and no chain to hear.
-  sessionEvents = rollingWiring
-    ? createHostSessionEvents({
-        record: (drafts) => eventLog.recorded(drafts),
-        sessionById: async (id) => (await hostSessions.sessionById?.(id)) ?? null,
-        registry,
-        procs,
-        chats: rollingWiring.chats,
-        rolling: rollingWiring.rolling,
-        log: (m) => log.write(`session events: ${m}`)
-      })
-    : null
+  // the public event log. On every Host, since every Host holds ACP sessions (S5 Task 9): their signals come from the
+  // manager, and their rows from it when the registries do not hold them. The chats and the chains are the rolling's,
+  // so without a spawner (no hook tap, no chain to hear) only the ACP sessions and the registries are heard.
+  sessionEvents = createHostSessionEvents({
+    record: (drafts) => eventLog.recorded(drafts),
+    sessionById: async (id) => (await hostSessions.sessionById?.(id)) ?? acp.rows().find((r) => r.id === id) ?? null,
+    registry,
+    procs,
+    chats: rollingWiring?.chats ?? null,
+    rolling: rollingWiring?.rolling ?? null,
+    acp,
+    // The agent terminal sessions' turns into waiting, as their manager judges them (S5b Task 5)
+    agentTerminals,
+    log: (m) => log.write(`session events: ${m}`)
+  })
   const projectRoots = createHostProjectRoots({ profileDir, repoPaths: () => worktrees.repoPaths() })
 
   // The agent app workspace (agent workspace design): answered here whether or not an app is open (W2).
@@ -1148,6 +1290,32 @@ async function main(): Promise<void> {
       findings: () => findings.current(),
       log: (m) => log.write(m)
     })
+  // The one input path into agent sessions for the scheduler and Slack (release step 5): typed only when the agent is
+  // free. An agent terminal's pty is the live `kind: 'agent'` one of that id, never a shell tab's or a session's.
+  const agentInput = createAgentInput({
+    agentTurn: (id) => agentTerminals.turnOf(id),
+    agentPty: (id) => {
+      const pty = registry.sessionPty(id)
+      return pty !== null && registry.metaOf(pty)?.kind === 'agent' ? pty : null
+    },
+    write: (pty, data, by) => registry.write(pty, data, by),
+    lastOutput: (pty) => registry.lastOutput(pty),
+    acp: () => acpSessions
+  })
+  // **An Antigravity terminal waits out its spent quota and goes on** (release step 9), when its person chose it: Claude's own
+  // roll state through the rolling's fan-out (the banner, Slack and the desktop notice), and at the retry time the continue
+  // text through the one input path above, as the limit. A Host with no rolling tells the apps alone. Its waits an earlier
+  // Host left are armed again once the server exists (`boot` below). `server` is assigned below; nothing is told before a
+  // session exists, which takes a command, or before that boot.
+  const agentLimitResume = createAgentLimitResume({
+    terminals: agentTerminals,
+    deliver: (id, text) => agentInput.deliver(id, text, 'limit'),
+    storedBuckets: async (agentId) => (await readAgentUsage(profileDir))[agentId]?.buckets ?? null,
+    publish: (e) => (rollingWiring ? rollingWiring.publishRollState(e) : server.broadcast({ t: 'roll-state', event: e })),
+    defaultText: () => t(wiring ? wiring.checks.langNow() : 'en', 'rolling.continuePrompt'),
+    now: () => Date.now(),
+    log: (m) => log.write(m)
+  })
   const orch = createHostOrch({
     profileDir,
     runReports: { finished: (id) => runReportPoster?.finished(id) },
@@ -1185,6 +1353,26 @@ async function main(): Promise<void> {
     completionChecks: hostCompletionChecks({ manager: plugins, runtime: pluginRuntime }),
     // What the sessions spent, for `runs get` and `tasks-get` (observe mode design §10)
     spentTokens: () => tokenStore.spent(),
+    // The agents Astera knows (universal agents Task 6): the catalog and this profile's registrations. A version check
+    // and a probe start from the environment a review's agent gets, the Credentials list's hiding applied in the probe's
+    // folder when the spawner can; the probe's agent is this process's own child, as a review's is.
+    agents: createHostAgents({
+      registrations: async () => (await readReviewerSettings(path.join(profileDir, 'app-settings.json'))).reviewers,
+      platform: process.platform,
+      env: (cwd) => {
+        const base = hostWorkerBaseEnv(process.env)
+        return cwd !== undefined && spawner?.checkEnv ? spawner.checkEnv(base, cwd).env : base
+      },
+      spawn: nodeProcFactory,
+      clientVersion: hostVersion
+    }),
+    // The ACP agent sessions and their permission cards (S5 Task 9): `sessions create --agent`, and the sessions and chats
+    // commands of an `acp_` id
+    acpSessions: acp,
+    // The agent terminal sessions (S5b Task 7): `sessions create --agent --kind terminal`, and `sessions list --acp`. Their
+    // read, send and turn go through `sessions`, which joins their rows
+    agentTerminals,
+    agentInput,
     now: () => new Date().toISOString(),
     // The handshake's own string, not a second one taken here: `requests show` answers with it so a
     // caller can tell "this Host never saw my request" from "it never arrived" (request receipts
@@ -1197,8 +1385,7 @@ async function main(): Promise<void> {
     // have to ask this Host for and could be told nothing about (design §6). A worker session is a
     // pty, so only `registry` is read: a line process is a chat session, and no `Dispatch.sessionId`
     // ever names one. `meta.id` is the app's own id for the session, which is what a Dispatch holds.
-    aliveSessionIds: () =>
-      new Set(registry.list().filter((e) => e.alive && e.meta?.kind === 'session').map((e) => e.meta!.id)),
+    aliveSessionIds: () => registry.aliveSessionIds(),
     act: (name, args) => server.act(name, args),
     hasApp: () => server.hasApp(),
     // Every commit goes to the clients, so the app can swap its mirror (design §5). Greeted sockets
@@ -1233,7 +1420,12 @@ async function main(): Promise<void> {
       askApp: (act, args) => server.act(act, args),
       statusLinePayload: (sid) => (spawner ? spawner.statusLinePayload(sid) : Promise.resolve(null)),
       accounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),
-      chats: rollingWiring?.chats ?? null
+      chats: rollingWiring?.chats ?? null,
+      // An ACP agent session's facts, conversation, cancel, option, stop and card (S5 Task 9)
+      acp,
+      // An agent terminal session's usage and model in its facts (S5b Task 5), and its stop and resume (Task 6); its status
+      // comes through `sessions`
+      agentTerminals
     })),
     // Whether a caller's session runs in the sandbox, from its pty's or chat proc's note: what it starts then starts in
     // the sandbox too (final fix pass, C3)
@@ -1315,6 +1507,8 @@ async function main(): Promise<void> {
     // The rolling's hooks (rolling, rolledInto, rekeyRolled): absent with no spawner, and then
     // `unregisterRolling` only forwards to the app and a rolled-from exit closes as before.
     ...(rollingWiring?.orchHooks ?? {}),
+    // An Antigravity terminal's limit wait, for `roll-state` (release step 9)
+    agentLimitResume,
     // After the driver's own after-load pass: what the profile already held, so work under way when this Host started
     // is recorded before anything changes (Phase 11). The load stays lazy; this only hears that it happened.
     onLoaded: () => {
@@ -1496,6 +1690,12 @@ async function main(): Promise<void> {
   // file that is there (a deny of a path that does not exist yet holds for nothing on Windows). Not fatal: without it
   // no socket can be the app, and each is told so.
   await ensureAppKey(profileDir).catch((err) => log.write(`could not make the app key: ${String(err)} — no app can prove it is the app`))
+  // S5 Task 9: the ACP sessions' records, read and mapped before any client can ask for one (nothing is spawned or
+  // prompted again: restartMapping). A registry that cannot be read is logged; new sessions still start.
+  await acp.start().catch((err) => log.write(`the ACP agent sessions could not be read: ${String(err)}`))
+  // S5b Task 6: the agent terminal sessions an earlier Host left, listed as ended (their ptys went with it) before any
+  // client can ask for one, so each can be resumed. Never rejects: a registry that cannot be read is logged.
+  await agentTerminals.boot()
   try {
     server = await startHostServer({
       sessionOfToken: (t) => mcpGateway.sessionOfToken(t),
@@ -1607,12 +1807,20 @@ async function main(): Promise<void> {
         void hostUnderstanding.writerMayHaveChanged()
         // E2: the same for the work units: the collector starts or stops with it.
         void hostWorkUnits?.writerMayHaveChanged()
+        // S5 Task 9: the ACP sessions' unattended policy, armed while no app is attached (preflight finding 20)
+        for (const cb of [...acpAppChanges]) {
+          try {
+            cb()
+          } catch (err) {
+            log.write(`the ACP sessions' unattended policy failed on an app change: ${String(err)}`)
+          }
+        }
       },
       // S6 D4: a newly greeted app gets the Host's whole block registry once, after its hello. Limits L3:
       // and who drives, so its Jobs sidebar can say why a parked Host starts nothing. Each isolates itself.
       // Final review I1: and the journal reads app-settings.json again, since a journal-reload the app sent
       // while its socket was down never arrived. Never a load: before one, the state is null.
-      onAppGreeted: (send) => {
+      onAppGreeted: (send, yields) => {
         rollingWiring?.appGreeted(send)
         wiring?.appGreeted(send)
         void hostJournal.appGreeted(() => (orch.loaded() ? orch.state() : null))
@@ -1622,6 +1830,10 @@ async function main(): Promise<void> {
         void mcpHttp.reload()
         // Remote runtime §2.3: and the Gateway, for a runtime-reload that never arrived.
         void gateway.reload()
+        // S5b Task 8: and, to an app that holds agent terminals, where each of them stands now.
+        agentTerminalPush.greeted(send, yields)
+        // Release step 5: and, to an app that reads them, where each agent chat session stands.
+        acpSessionPush.greeted(send, yields)
       },
       log
     })
@@ -1646,6 +1858,9 @@ async function main(): Promise<void> {
 
   // The Host's Slack starts once the server exists: who keeps Slack is the server's to say.
   slackWiring?.start()
+  // And the Antigravity limit waits an earlier Host left (release step 9), after the agent terminals' own boot listed their
+  // sessions, and once the server exists to tell the apps. Never rejects.
+  void agentLimitResume.boot()
   // And How It Works: with no app attached yet this Host is the writer now (E1 §2).
   void hostUnderstanding.writerMayHaveChanged()
   // And the work units (E2 §3).
@@ -1676,7 +1891,8 @@ async function main(): Promise<void> {
   // to read.
   keepPruning(profileDir, { log: (m) => log.write(m) })
 
-  handlePty = attachPtyHost({ registry, broadcast: (m, to) => server.broadcast(m, to) })
+  // An older app is not shown the agent terminals' ptys: its hello leaves HOST_YIELD_AGENT_TERMINALS out (S5b Task 8)
+  handlePty = attachPtyHost({ registry, broadcast: (m, to) => server.broadcast(m, to), yieldsOf: (socket) => server.yieldsOf(socket) })
   // An older app marks no person's chat line: its hello leaves HOST_YIELD_PERSON_WRITES out
   handleProc = attachProcHost({ registry: procs, broadcast: (m) => server.broadcast(m), marksWrites: (socket) => server.yieldsOf(socket)?.has(HOST_YIELD_PERSON_WRITES) === true })
   // The leftovers of a Host that died with workspaces open (spec, Lifecycle): killed when their start

@@ -4,9 +4,6 @@ import { useState, type ReactNode } from "react";
 import { Loader2Icon } from "lucide-react";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { useI18n } from "../../i18n/I18nProvider";
-import type { MessageKey } from "../../../../core/i18n";
-import type { PermissionMode, PermissionModeChoice, UnattendedPermission } from "../../../../core/chat/types";
-import { unattendedRows } from "./unattendedMenu";
 
 /** One row of the model menu. `key` is whatever the pane needs to act on it — an alias for Claude, a
  *  position in the CLI's own picker for codex — and this component never looks inside it. */
@@ -22,8 +19,8 @@ export interface ModelControlProps {
   line: string | null;
   /** Which CLI this session runs. The caller draws nothing at all when this is null (the account is
    *  gone, or a chat session's manager has not said yet), because the two CLIs' menus are not
-   *  interchangeable — see ComposerModelSlot. */
-  cli: 'claude' | 'codex' | null;
+   *  interchangeable — see ComposerModelSlot. `acp` is an agent chat, whose menus are its agent's own options. */
+  cli: 'claude' | 'codex' | 'acp' | null;
   /** The models this session can be switched to, in the CLI's own order. Empty draws no rows. */
   choices: readonly ModelChoice[];
   onPickModel: (key: string) => void;
@@ -45,24 +42,25 @@ export interface ModelControlProps {
    *  press. */
   busy?: boolean;
   /** The mode this session is in right now, named for the button. */
-  permissionMode?: PermissionMode;
+  permissionMode?: string;
   /** The rows the mode menu draws. Empty leaves the button drawn but unpressable — the same rule the
    *  model menu follows when its own list has not answered. */
-  permissionModes?: readonly PermissionModeChoice[];
+  permissionModes?: readonly ModelChoice[];
   /** A small mode button is drawn beside the line when this is given. Absent for a caller with no mode
    *  to offer, and then the button is not drawn at all. */
-  onPickPermissionMode?: (mode: PermissionMode) => void;
-  /** chat takeover P8: this session's policy for a permission prompt nobody can answer — hold, or
-   *  deny after 60 s. Present only for a chat session that is not already running with permissions
-   *  bypassed. When given, the mode menu adds a heading row and the two rows below a separator; the
-   *  mode button stays the only button (unattendedMenu.ts). */
-  unattended?: { value: UnattendedPermission; onPick(v: UnattendedPermission): void };
+  onPickPermissionMode?: (mode: string) => void;
+  /** Whether the mode button is lit, where the caller knows better than "any mode but `default`" (an agent's first mode is
+   *  its baseline, and it is not called `default`). Absent: that rule. */
+  modeLit?: boolean;
+  /** The model/effort button is left out, for an agent chat that offers a mode and neither a model nor a thought level:
+   *  what an agent does not offer is absent, with no explanatory text. Claude's and Codex's never pass it. */
+  hideModel?: boolean;
 }
 
 /** What to write on the mode button: the same word its own row carries, so the two never disagree. A
  *  mode with no row — the moment before the list answers, or one the CLI reports but does not offer —
  *  falls back to the key, which is the only thing known about it. */
-function labelOf(choices: readonly PermissionModeChoice[], mode: PermissionMode): string {
+function labelOf(choices: readonly ModelChoice[], mode: string): string {
   const label = choices.find((c) => c.key === mode)?.label;
   return label === undefined || label === "" ? mode : label;
 }
@@ -80,7 +78,8 @@ export function ModelControl({
   permissionMode = "default",
   permissionModes = [],
   onPickPermissionMode,
-  unattended
+  modeLit,
+  hideModel = false
 }: ModelControlProps): ReactNode {
   const { t } = useI18n();
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
@@ -114,7 +113,7 @@ export function ModelControl({
   return (
     <>
       <div className="flex min-w-0 items-center gap-1">
-        <button
+        {!hideModel && <button
           type="button"
           className="text-muted-foreground hover:text-foreground flex max-w-56 items-center gap-1 px-1.5 py-0.5 text-xs disabled:hover:text-muted-foreground"
           aria-label={t("conversation.model.aria")}
@@ -128,7 +127,7 @@ export function ModelControl({
         >
           {busy && <Loader2Icon className="size-3 shrink-0 animate-spin" aria-hidden="true" />}
           <span className="truncate">{line ?? t("conversation.model.unknown")}</span>
-        </button>
+        </button>}
         {onPickPermissionMode && (
           <button
             type="button"
@@ -136,10 +135,10 @@ export function ModelControl({
             // muted there and lit for the two that widen what it may do on its own. Keyed on
             // aria-pressed because this project has no Tailwind colour tokens (bg-foreground and
             // friends compile to nothing — measured), so .plan-pill in styles.css does the work.
-            aria-pressed={permissionMode !== "default"}
+            aria-pressed={modeLit ?? permissionMode !== "default"}
             aria-label={t("chat.mode.aria")}
             title={t("chat.mode.aria")}
-            disabled={permissionModes.length === 0 && !unattended}
+            disabled={permissionModes.length === 0}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               setModeAt({ x: Math.round(r.left), y: Math.round(r.top) });
@@ -151,30 +150,14 @@ export function ModelControl({
         )}
       </div>
       {at && openable && <ContextMenu x={at.x} y={at.y} items={items} onClose={() => setAt(null)} />}
-      {modeAt && onPickPermissionMode && (permissionModes.length > 0 || unattended) && (
+      {modeAt && onPickPermissionMode && permissionModes.length > 0 && (
         <ContextMenu
           x={modeAt.x}
           y={modeAt.y}
-          items={[
-            ...permissionModes.map((choice): MenuItem => ({
-              label: choice.key === permissionMode ? `✓ ${choice.label}` : choice.label,
-              onSelect: () => onPickPermissionMode(choice.key)
-            })),
-            // chat takeover P8: the unattended-policy section, under a separator and a disabled
-            // heading row — the same ✓ prefix the mode rows above use for the one already picked.
-            ...(unattended
-              ? ([
-                  "separator",
-                  { label: t("chat.unattended.heading"), disabled: true, onSelect: () => {} },
-                  ...unattendedRows(unattended.value, (key) => t(key as MessageKey)).map(
-                    (row): MenuItem => ({
-                      label: row.checked ? `✓ ${row.label}` : row.label,
-                      onSelect: () => unattended.onPick(row.key)
-                    })
-                  )
-                ] as MenuItem[])
-              : [])
-          ]}
+          items={permissionModes.map((choice): MenuItem => ({
+            label: choice.key === permissionMode ? `✓ ${choice.label}` : choice.label,
+            onSelect: () => onPickPermissionMode(choice.key)
+          }))}
           onClose={() => setModeAt(null)}
         />
       )}

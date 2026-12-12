@@ -3,6 +3,7 @@ import * as hiddenProjects from '../lib/hiddenProjects'
 import { viewOf } from '../lib/hiddenProjectsView'
 import { confirmModal } from '../lib/confirm'
 import { toast } from '../lib/toast'
+import { historySkipMessages } from '../lib/historyDeleteSkips'
 import { useI18n } from '../i18n/I18nProvider'
 
 /** 한 페이지에 그릴 줄 수. 설정 모달 본문 높이에 맞춘 값으로, 이보다 적으면 검색도 페이지 이동도
@@ -80,18 +81,13 @@ export function HistorySettings(): React.JSX.Element {
         toast.success(t('settings.history.deleteDone', { count: r.deleted.length }))
       }
       setPicked(new Set())
-      // 이유는 태그로 온다(SESSION:<제목> / RUN:<이름> / FAILED) — 문장은 여기서 만든다
-      const busy = r.skipped.filter((s) => s.reason !== 'FAILED')
-      const failed = r.skipped.filter((s) => s.reason === 'FAILED')
-      if (busy.length > 0)
-        toast.error(
-          t('settings.history.deleteBusy', {
-            count: busy.length,
-            name: busy[0].reason.slice(busy[0].reason.indexOf(':') + 1)
-          })
-        )
-      if (failed.length > 0)
-        toast.error(t('settings.history.deleteFailed', { count: failed.length }))
+      // 이유는 태그로 온다(SESSION:<제목> / RUN:<이름> / UNKNOWN / FAILED / AGENT_HISTORY / AGENT_HISTORY_UNCHECKED) —
+      // 문장은 여기서 만든다. AGENT_HISTORY(_UNCHECKED) 는 실패가 아니다: 에이전트 대화는 원래 지우지 않으므로, 있거나
+      // 있는지 확인하지 못한 그 폴더를 숨긴 채로 둔다는 안내다. Claude·Codex 기록은 지웠다
+      for (const m of historySkipMessages(r.skipped)) {
+        if (m.key === 'settings.history.deleteAgentKept' || m.key === 'settings.history.deleteAgentUnchecked') toast.info(t(m.key, m.params))
+        else toast.error(t(m.key, m.params))
+      }
     } catch {
       toast.error(t('settings.history.deleteFailed', { count: targets.length }))
     } finally {

@@ -71,6 +71,8 @@ const EVENT_CHANNELS = [
   'terminal:data',
   'terminal:exit',
   'terminal:created',
+  'agentTerminal:created',
+  'agentTerminal:state',
   'orch:state',
   'orch:host',
   'host:driver',
@@ -117,12 +119,15 @@ const api = {
     page: invoke('history.page'),
     projectsPage: invoke('history.projectsPage'),
     preview: invoke('history.preview'),
+    continueBrief: invoke('history.continueBrief'),
     refresh: invoke('history.refresh'),
     deleteProjects: invoke('history.deleteProjects')
   },
   projects: {
     getDefaultAccount: invoke('projects.getDefaultAccount'),
-    setDefaultAccount: invoke('projects.setDefaultAccount')
+    setDefaultAccount: invoke('projects.setDefaultAccount'),
+    getDefaultAgent: invoke('projects.getDefaultAgent'),
+    setDefaultAgent: invoke('projects.setDefaultAgent')
   },
   worktrees: {
     list: invoke('worktrees.list'),
@@ -228,6 +233,7 @@ const api = {
     restore: invoke('localHistory.restore')
   },
   scheduler: {
+    registerAgent: invoke('scheduler.registerAgent'),
     disable: invoke('scheduler.disable'),
     state: invoke('scheduler.state')
   },
@@ -449,6 +455,14 @@ const api = {
     write: fire('terminal.write'),
     resize: fire('terminal.resize'),
     close: invoke('terminal.close')
+  },
+  agentTerminal: {
+    list: invoke('agentTerminal.list')
+  },
+  agentAccounts: {
+    state: invoke('agentAccounts.state'),
+    refresh: invoke('agentAccounts.refresh'),
+    usage: invoke('agentAccounts.usage')
   },
   system: {
     pickFolder: invoke('system.pickFolder'),
@@ -721,6 +735,7 @@ const api = {
     setUnattendedPermission: invoke('chat.setUnattendedPermission'),
     listPermissionModes: invoke('chat.listPermissionModes'),
     listModels: invoke('chat.listModels'),
+    listCommands: invoke('chat.listCommands'),
     configuredModel: invoke('chat.configuredModel'),
     state: invoke('chat.state'),
     retryWithBypass: invoke('chat.retryWithBypass')

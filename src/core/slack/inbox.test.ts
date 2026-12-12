@@ -13,6 +13,7 @@ import {
 import { MAX_INJECT_CHARS } from './inbound'
 import { ENTER_QUIET_MS } from '../sessions/sessionDriver'
 import type { ChatRequest } from '../chat/types'
+import type { AgentInputResult } from '../sessions/agentInput'
 
 const CH = 'C-target'
 const ME = 'U-owner' // 허용된 Member ID — Slack은 메시지 이벤트의 user 필드로 보낸다
@@ -1015,5 +1016,116 @@ describe('SlackInbox reconnects itself (final review C1)', () => {
     await flush()
     await flush()
     expect(f.built[0].disconnects).toBe(2)
+  })
+})
+
+// Release step 5: a reply in an Antigravity or OpenCode session's thread goes only through the Host's agentInput, which
+// types it only while the agent is free. An Enter at the agent's prompt would approve it (spec §2), so the reply never
+// takes the pty, choice-key or card-answer routes, whatever they would offer.
+describe('agent sessions (release step 5)', () => {
+  function agentDeps(answer: AgentInputResult | (() => Promise<AgentInputResult>), over: Partial<SlackInboxDeps> = {}) {
+    const delivered: Array<[string, string]> = []
+    const answered: unknown[] = []
+    const chatTurns: string[] = []
+    const h = setup({
+      isAgent: (id) => id === 's-1',
+      deliverAgent: async (id, text) => {
+        delivered.push([id, text])
+        return typeof answer === 'function' ? answer() : answer
+      },
+      // What the other routes would offer this session: an open card, a choice screen, a chat turn
+      isChat: () => true,
+      pendingRequest: () => ({ id: 'a1', kind: 'approval', about: { tool: 'Bash', lines: ['rm -rf x'] }, decisions: ['accept', 'decline'] }),
+      answerChat: async (_id, requestId, a) => {
+        answered.push({ requestId, a })
+      },
+      deliverChat: async (_id, text) => {
+        chatTurns.push(text)
+      },
+      pendingChoiceShape: () => [{ multiSelect: false, optionCount: 2 }],
+      ...over
+    })
+    return { ...h, delivered, answered, chatTurns }
+  }
+  const NOT_TYPED = '입력하지 않았습니다: 세션이 일하는 중이거나 확인을 기다리고 있습니다. 확인은 앱에서 해 주세요.'
+  const TYPED_NOT_SENT = '입력칸에 넣었지만 보내지 않았습니다: 그사이 확인 창이 떴거나 세션이 바빠졌습니다. 앱에서 확인해 주세요.'
+  const ENDED = '⚠️ 이 세션은 종료되어 입력을 전달하지 못했습니다'
+
+  it('a reply is typed only through deliverAgent: no pty write, no Enter, no key, no card answer, no chat turn, no note', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = agentDeps({ ok: true })
+      const c = fakeClient()
+      await h.inbox.start(c.client)
+      c.emit('message', { ack: async () => {}, event: message({ text: 'run the tests' }) })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(h.delivered).toEqual([['s-1', 'run the tests']])
+      expect(h.writes).toEqual([])
+      expect(h.answered).toEqual([])
+      expect(h.chatTurns).toEqual([])
+      expect(h.notes).toEqual([])
+      expect(h.logs.join('\n')).not.toContain('run the tests')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Review Focus 3.
+  it('a reply the agent is not free for is not typed and the thread is told: 1, y and allow answer nothing, an empty line is dropped', async () => {
+    const h = agentDeps({ ok: false, code: 'BUSY', reason: 'prompt' })
+    const c = fakeClient()
+    await h.inbox.start(c.client)
+    for (const [i, text] of ['1', 'y', 'allow', '', '   '].entries()) c.emit('message', { ack: async () => {}, event: message({ text, ts: `9.${i}` }) })
+    await flush()
+    expect(h.delivered.map(([, t]) => t)).toEqual(['1', 'y', 'allow'])
+    expect(h.answered).toEqual([])
+    expect(h.chatTurns).toEqual([])
+    expect(h.writes).toEqual([])
+    expect(h.notes).toEqual([1, 2, 3].map(() => ({ threadTs: 'T-live', text: NOT_TYPED })))
+  })
+
+  // Task 1's `typed: true`: the text sits in the agent's input box with its Enter withheld, so "not typed" would be false.
+  it('typed but not sent says so, not "not typed"', async () => {
+    const answers: AgentInputResult[] = [
+      { ok: false, code: 'BUSY', reason: 'prompt', typed: true },
+      { ok: false, code: 'ENDED', typed: true }
+    ]
+    const h = agentDeps(async () => answers.shift()!)
+    const c = fakeClient()
+    await h.inbox.start(c.client)
+    c.emit('message', { ack: async () => {}, event: message({ text: 'a', ts: '9.1' }) })
+    c.emit('message', { ack: async () => {}, event: message({ text: 'b', ts: '9.2' }) })
+    await flush()
+    expect(h.notes.map((n) => n.text)).toEqual([TYPED_NOT_SENT, TYPED_NOT_SENT])
+  })
+
+  it('a reply to an ended or unknown agent session gets the session-ended note', async () => {
+    const answers: AgentInputResult[] = [{ ok: false, code: 'ENDED' }, { ok: false, code: 'NOT_FOUND' }]
+    const h = agentDeps(async () => answers.shift()!)
+    const c = fakeClient()
+    await h.inbox.start(c.client)
+    c.emit('message', { ack: async () => {}, event: message({ text: 'a', ts: '9.1' }) })
+    c.emit('message', { ack: async () => {}, event: message({ text: 'b', ts: '9.2' }) })
+    await flush()
+    expect(h.notes.map((n) => n.text)).toEqual([ENDED, ENDED])
+  })
+
+  it('a route that throws, finds nothing to type, or is missing is told as not delivered, never typed some other way', async () => {
+    const thrown = agentDeps(async () => {
+      throw new Error('the Host went away')
+    })
+    const empty = agentDeps({ ok: false, code: 'EMPTY' })
+    const missing = agentDeps({ ok: true }, { deliverAgent: undefined })
+    for (const h of [thrown, empty, missing]) {
+      const c = fakeClient()
+      await h.inbox.start(c.client)
+      c.emit('message', { ack: async () => {}, event: message({ text: 'go on' }) })
+      await flush()
+      expect(h.notes.map((n) => n.text)).toEqual(['⚠️ 입력을 전달하지 못했습니다'])
+      expect(h.writes).toEqual([])
+      expect(h.answered).toEqual([])
+      expect(h.chatTurns).toEqual([])
+    }
+    expect(thrown.logs.join('\n')).toMatch(/slack agent reply failed\(Error\) session=s-1/)
   })
 })

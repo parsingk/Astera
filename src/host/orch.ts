@@ -1,7 +1,7 @@
 // The Host's orchestration: the real command layer over the real store (host control plane design
 // §5, §6). This is what replaces the wire slice's `version`-only stub — `server.ts` calls
 // `OrchCall.call` and did not change when it did.
-import { REMOTE_SESSION_CHANGES, REMOTE_SESSION_READS, type RemoteSessions } from './remoteSessions'
+import { REMOTE_SESSION_CHANGES, REMOTE_SESSION_READS, type RemoteSessionCaller, type RemoteSessions } from './remoteSessions'
 import { PLUGIN_COMMANDS, pluginsCommand } from './plugins/commands'
 import { EXTENSION_COMMANDS, type HostExtensions } from './extensions/commands'
 import { LSP_COMMANDS, lspCommand } from './lsp/commands'
@@ -15,7 +15,7 @@ import { readAgentPermissionMode } from '../core/settings/agentPermissionMode'
 import type { PluginManager } from './plugins/manager'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { jobsViewOf, runsTimelineOf, type RuntimeFacts } from './remoteReads'
 import { archivedProfilesOfJob, profileIdsOfJob } from '../core/orchestration/archivedProfiles'
 import { createPresence } from './presence'
@@ -28,6 +28,8 @@ import { writeOffDispatch, type OrchState } from '../core/orchestration/state'
 import { runningRunCount } from '../core/orchestration/running'
 import { CHECK_TIMEOUT_MS, isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
+import { transcriptFileOf } from '../core/orchestration/exec/externalReview'
+import { readExternalLogTail } from '../core/orchestration/exec/externalLogTail'
 import { coordinatorReleaseOf } from '../core/orchestration/exec/releaseDefer'
 import type { ControllerKind, OrchCall, OrchCaller } from '../core/host/orchProtocol'
 import { mcpRefusal } from '../core/host/mcpGate'
@@ -56,6 +58,8 @@ import type { HostChecks } from './checks'
 import type { HostSessions } from './sessions'
 import type { HostLocal } from './spawner'
 import type { HostRolling } from './rolling'
+import type { AgentLimitResume } from './agentLimitResume'
+import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import type { HostChats } from './hostChats'
 import type { RollJournal } from './rollJournal'
 import type { HostSlackWiring } from './slackWiring'
@@ -73,6 +77,7 @@ import { justFinished, runRecordInputOf, stampRunEnds } from '../core/orchestrat
 import { stampFindings } from '../core/problems/findingStates'
 import { stampRunReports } from '../core/runReport/stamp'
 import { actorGroupOf, stampActedBy } from '../core/orchestration/actedBy'
+import { stampResultMessages } from '../core/orchestration/inbox'
 import type { WorkspaceManager } from './workspace/manager'
 import { DESKTOP_ACTOR, HOST_ACTOR, actorOf, type JournalActor } from '../core/continuity/actor'
 import { recordingGhRunner, recordingGitRunner, workOfSession, type UseCaller, type UseRecorder } from './credentials/recordUses'
@@ -529,6 +534,9 @@ export function createHostOrch(a: {
    *  `forceRoll` answer `roll-state`/`roll-force`, and `has` is `roll-force`'s 404 check for a session
    *  this Host holds no chain for. Absent: `unregisterRolling` only forwards to the app, as before. */
   rolling?: Pick<HostRolling, 'unregister' | 'stateOf' | 'forceRoll' | 'has'> | null
+  /** The Host's limit resume of its Antigravity terminals (release step 9, agentLimitResume.ts): `roll-state` answers an
+   *  `agt_` id from it, on a Host that rolls or not. Absent: an `agt_` id is asked of the rolling, as before. */
+  agentLimitResume?: Pick<AgentLimitResume, 'stateOf'> | null
   /** The Host's own recovery (remote runtime design §2.6), passed through to `hostOrchDeps` (HOST_RECOVERS). Absent:
    *  `onDispatchLost` only forwards to the app, as before. */
   recovery?: { owns(): boolean; lost(dispatchId: string): void } | null
@@ -599,6 +607,17 @@ export function createHostOrch(a: {
   /** What this Host's sessions spent (observe mode design §10), from its token store (host/tokens/store.ts), passed
    *  through to `hostOrchDeps`. Absent: `runs get` and `tasks-get` carry no tokens. */
   spentTokens?: OrchServerDeps['spentTokens']
+  /** The agents Astera knows (universal agents Task 6, host/agents.ts), passed through to `hostOrchDeps`. Absent: the
+   *  three `agents-*` commands answer 409. */
+  agents?: OrchServerDeps['agents']
+  /** This Host's ACP agent sessions and their permission gate (S5 Task 9, host/acpSessions.ts), passed through to
+   *  `hostOrchDeps`. Absent: `sessions create --agent` answers 409. */
+  acpSessions?: OrchServerDeps['acpSessions']
+  /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts), passed through to `hostOrchDeps`. Absent:
+   *  `sessions create --agent --kind terminal` answers 409. */
+  agentTerminals?: OrchServerDeps['agentTerminals']
+  /** The one input path into agent sessions (release step 5, host/agentInput.ts), passed through to `hostOrchDeps`. */
+  agentInput?: OrchServerDeps['agentInput']
   /** How It Works records (MCP P2-C), passed through to `hostOrchDeps`. Absent: the `understanding-*`
    *  commands answer 409. */
   readUnderstanding?: OrchServerDeps['readUnderstanding']
@@ -895,9 +914,10 @@ export function createHostOrch(a: {
         const prev = store.get()
         // A Run this commit finishes is stamped with when (observe deferred minor b), and every later commit keeps it.
         // The findings a person acted on move with what the commit moved (Phase 3 Part 1b).
-        const next = stampRunReports(prev, stampRunEnds(prev, stampFindings(prev, stampActedBy(prev, sent, group), group, a.now()), a.now()), {
-          spent: a.spentTokens
-        })
+        const found = stampFindings(prev, stampActedBy(prev, sent, group), group, a.now())
+        // A delegated Task's outcome this commit reached is told to its Run's coordinator, once (universal agents Task 15)
+        const told = stampResultMessages(prev, found, a.now())
+        const next = stampRunReports(prev, stampRunEnds(prev, told, a.now()), { spent: a.spentTokens })
         // Reserved before the write, for `reserveVersion`'s reason and for one that is this path's
         // own: a `state-put` arriving while this commit is still writing would otherwise read the
         // pre-commit number, pass the check, and land a whole state that does not contain this
@@ -957,11 +977,25 @@ export function createHostOrch(a: {
       // starts work as a profile that runs without permission checks (Agent Profiles final review)
       appWideYolo: async () => (await readAgentPermissionMode(path.join(a.profileDir, 'app-settings.json'))) === 'yolo',
       ...(a.changes ? { changes: a.changes } : {}),
+      // An external agent's turn log is a file this Host's driver writes in its own profile (exec/externalWork.ts), so
+      // `tasks-output` reads it here, with no app. A log that is not there is null; any other failure throws.
+      readExternalLog: async ({ taskId, dispatchId }) => {
+        // Its last 64 KB, as a terminal's tail is (universal agents Task 21c), never the whole file
+        return await readExternalLogTail(transcriptFileOf(path.join(a.profileDir, 'orch', 'specs'), taskId, dispatchId))
+      },
       ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
       ...(a.jobSources ? { jobSources: a.jobSources } : {}),
       ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),
       ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
       ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
+      ...(a.agents ? { agents: a.agents } : {}),
+      ...(a.acpSessions ? { acpSessions: a.acpSessions } : {}),
+      ...(a.agentTerminals ? { agentTerminals: a.agentTerminals } : {}),
+      ...(a.agentInput ? { agentInput: a.agentInput } : {}),
+      // Where an Antigravity or OpenCode coordinator's brief is written (release step 2): this Host's spec folder, given
+      // with its spawner, whose load sweep then keeps the brief while its session lives
+      ...(a.specsDir ? { specsDir: a.specsDir } : {}),
+      attachmentsDir: path.join(a.profileDir, 'attachments'),
       workUnits: a.workUnits?.() ?? null,
       ...(a.journal ? { journalTimeline: (runId: string, st: OrchState) => a.journal!.timeline(runId, st) } : {}),
       onEffect: () => {
@@ -1143,7 +1177,10 @@ export function createHostOrch(a: {
     // The findings a person acted on move with what the put moved, from the Host's own records: the app changes them only
     // through the Host's commands, so a mirror that lacks or alters them changes nothing (Phase 3 Part 1b).
     const found = hadState ? stampFindings(prev, acted, 'person', a.now(), { fromApp: true }) : acted
-    const ended = stampRunEnds(prev, found, a.now(), { standsInForLoad: !hadState })
+    // A delegated Task's outcome the put reached is told to its coordinator once (universal agents Task 15): what the Host
+    // told before is kept over a mirror that lacks it, and a put that stands in for the load keeps what it carries.
+    const told = stampResultMessages(prev, found, a.now())
+    const ended = stampRunEnds(prev, told, a.now(), { standsInForLoad: !hadState })
     // The report of a Run this put finishes is built here, in the same commit; one the Host stored is kept over the mirror.
     const landed = stampRunReports(prev, ended, { spent: a.spentTokens, standsInForLoad: !hadState })
     // Taken here, not after the write lands — the whole of `reserveVersion`'s note.
@@ -1496,6 +1533,13 @@ export function createHostOrch(a: {
     })
     return reply
   }
+
+  /** Who asks a remote session read or change, as the agent rules read it (S5 Task 9): the role, a controller's principal,
+   *  the session (dropped for a controller and a plugin above), and whether that session runs in the sandbox. */
+  const remoteCallerOf = async (sessionId: string, from: OrchCaller | undefined): Promise<RemoteSessionCaller> => ({
+    rule: { sessionId, ...(from?.role !== undefined ? { role: from.role } : {}), ...(from?.role === 'controller' && from.principal ? { principal: from.principal } : {}) },
+    boxed: await sandboxedCaller({ sessionSandboxed: a.sessionSandboxed }, { sessionId })
+  })
 
   /** `astera app js` (agent workspace design). Answered by the Host, never by `handleCommand`: the
    *  workspace lives here whether or not an app is open (W2). A 200 marks one effect, so a retried
@@ -1933,8 +1977,9 @@ export function createHostOrch(a: {
         // **A remote Jobs view's two reads** (remote runtime design Phase 6, X1-05): folded and paged here, with this
         // Runtime's own path rules and facts, so a controller never folds with its own. Read only; anyone may ask.
         // **A remote session's reads** (Phase 9a): read only, beside the Jobs view's.
+        // The caller goes with it: an agent reads only the ACP sessions it started (S5 Task 9, ADR-UA-11).
         if (REMOTE_SESSION_READS.has(cmd)) {
-          const read = a.remoteSessions?.read(cmd, args)
+          const read = a.remoteSessions?.read(cmd, args, await remoteCallerOf(sessionId, from))
           return read ? await read : { status: 501, body: { error: `${cmd} is not answered by this Host` } }
         }
         if (cmd === 'jobs-view' || cmd === 'runs-timeline') {
@@ -2025,8 +2070,11 @@ export function createHostOrch(a: {
         // 501, exactly as a Host with no checks answers validation-stop.
         if (cmd === 'roll-state' || cmd === 'roll-force') {
           if (from?.role !== 'app') return { status: 403, body: { error: `${cmd} is the app’s to send` } }
-          if (!a.rolling) return { status: 501, body: { error: 'this Host does not roll sessions' } }
           const sessionId = args.sessionId
+          // An Antigravity terminal's limit wait (release step 9) is no coordinator's chain: the limit resume holds it
+          if (cmd === 'roll-state' && a.agentLimitResume && typeof sessionId === 'string' && isAgentTerminalId(sessionId))
+            return { status: 200, body: { state: a.agentLimitResume.stateOf(sessionId) } }
+          if (!a.rolling) return { status: 501, body: { error: 'this Host does not roll sessions' } }
           if (typeof sessionId !== 'string' || sessionId === '') return { status: 400, body: { error: `${cmd} needs a sessionId` } }
           if (cmd === 'roll-state') return { status: 200, body: { state: a.rolling.stateOf(sessionId) } }
           if (!a.rolling.has(sessionId)) return { status: 404, body: { error: `no Host rolling chain for session ${sessionId}` } }
@@ -2065,6 +2113,13 @@ export function createHostOrch(a: {
             return { status: 400, body: { error: 'roll-journal takes an ack that is a whole number, 0 or more' } }
           return { status: 200, body: await a.rollJournal.take(ack as number | undefined) }
         }
+        // **`agent-send` types into an agent session, so it is the app's alone.** The CLI passes any command name through, and an
+        // agent's shell would otherwise reach another session's input (or call its own text a person's with `by: 'slack'`).
+        // The Host's own Slack calls `agentInput.deliver` in this process, not this command. The command layer answers the rest.
+        if (cmd === 'agent-send' && from?.role !== 'app') return { status: 403, body: { error: 'agent-send is the app’s to send' } }
+        // **`agent-rename` names an agent session, so it is the app's alone too** (release step 7): the name is a person's, and
+        // an agent's shell would otherwise rename another session. The command layer answers the rest, and refuses it again.
+        if (cmd === 'agent-rename' && from?.role !== 'app') return { status: 403, body: { error: 'agent-rename is the app’s to send' } }
         // **Beside roll-journal, for its reason (Slack in the Host, P17).** The app, after its settings screen
         // wrote slack.json, has the Host read it again. Never a command layer command, never a receipt.
         if (cmd === 'slack-reload') {
@@ -2244,7 +2299,14 @@ export function createHostOrch(a: {
         // its answer instead of acting twice. Each marks an effect only when it acted.
         if (REMOTE_SESSION_CHANGES.has(cmd)) {
           const principal = from?.role === 'controller' ? from.principal : undefined
-          const changed = a.remoteSessions?.change(cmd, args, () => void (marks.effects += 1), principal ? `controller:${principal.clientId}` : undefined, principal)
+          const changed = a.remoteSessions?.change(
+            cmd,
+            args,
+            () => void (marks.effects += 1),
+            principal ? `controller:${principal.clientId}` : undefined,
+            principal,
+            await remoteCallerOf(sessionId, from)
+          )
           const answered = changed ? await changed : { status: 501, body: { error: `${cmd} is not answered by this Host` } }
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
         }

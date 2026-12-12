@@ -39,7 +39,7 @@ type LoadError =
 const RETRY_MS = 1000
 const RETRY_CAP_MS = 60_000
 
-export type SessionChoice = { id: string; title: string; busy: boolean }
+export type SessionChoice = { id: string; title: string; busy: boolean; prompt?: boolean }
 
 /** `allowpopups` on the `<webview>`, spread rather than written as a JSX attribute.
  *
@@ -154,11 +154,13 @@ export function BrowserPane({
    *  reports the webview's focus event and App focuses the pane from that. */
   onFocusPane: () => void
   onOpenExternal: (url: string) => void
-  /** The project's live sessions, for Send. Empty disables it. */
+  /** The project's live sessions, for Send. Empty disables it. An Antigravity or OpenCode session's (release step 7) comes
+   *  after them, `prompt` while it shows a confirmation prompt. */
   sessions: SessionChoice[]
   /** Pastes into that session's terminal and brings its tab forward. false when the terminal is gone. */
-  /** 'waiting' when the session is holding a dialog open — nothing was written. */
-  onSendToSession: (sessionId: string, text: string) => 'sent' | 'waiting' | 'no-terminal'
+  /** 'waiting' when the session is holding a dialog open — nothing was written. 'handed' for an agent session's: the app's
+   *  hold submits it now or once the agent is free, and says which. */
+  onSendToSession: (sessionId: string, text: string) => 'sent' | 'waiting' | 'no-terminal' | 'handed'
 }): React.JSX.Element {
   const { t } = useI18n()
   const viewRef = useRef<WebviewTag | null>(null)
@@ -785,14 +787,20 @@ export function BrowserPane({
     // `### 4.` with no 1 to 3 in it, which reads to an agent like sections that were left out.
     nextSeq.current = 1
     setDesignMode(false)
-    toast.info(t('preview.design.sent', { name }))
+    // An agent session's send ('handed') is the hold's to speak of: it went in now, or waits for the agent to be free
+    if (result === 'sent') toast.info(t('preview.design.sent', { name }))
   }
   const onSendClick = (anchor: DOMRect): void => {
     if (sessions.length === 0) return
     if (sessions.length === 1) { sendTo(sessions[0].id); return }
     setSendMenu({ x: anchor.left, y: anchor.bottom + 2 })
   }
-  const sendItems: MenuItem[] = sessions.map((s) => ({ label: `${s.busy ? '● ' : ''}${s.title}`, onSelect: () => sendTo(s.id) }))
+  const sendItems: MenuItem[] = sessions.map((s) => ({
+    label: `${s.busy ? '● ' : ''}${s.title}`,
+    onSelect: () => sendTo(s.id),
+    // An agent session showing a confirmation prompt (release step 7): a send there would answer it
+    ...(s.prompt ? { disabled: true, title: t('context.preview.promptOpen') } : {})
+  }))
 
   const waiting = error?.kind === 'unreachable' && serverPending && !gaveUp
 

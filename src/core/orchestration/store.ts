@@ -22,7 +22,9 @@ import {
   type OrchState
 } from './state'
 import { latestImplDispatch } from './convergence'
+import { stampResultMessages } from './inbox'
 import { isLifecycleTask } from './lifecycleTask'
+import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, REVIEW_INDEPENDENCE, capReport, isResultKey } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
 
 /** Cutoff for discarding a finished Run. The same 30 days as SchedulerConfigStore's ENTRY_TTL_MS */
@@ -164,6 +166,76 @@ export function interruptedResumes(
   return { revalidate, rereview, stuck }
 }
 
+const isStr = (v: unknown): v is string => typeof v === 'string' && v !== ''
+const isRev = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min
+
+/** Narrows the delegation, revision, reviewer, cancel and told-result fields of one Task record in place. **Only the bad
+ *  field is dropped, never the Task**: an old or damaged file must still load. */
+function narrowTaskExtras(t: Record<string, unknown>): void {
+  const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+  const c = t.acceptanceCriteria
+  if (c !== undefined && !(Array.isArray(c) && c.length >= 1 && c.length <= ACCEPTANCE_MAX && c.every((x) => isStr(x) && x.length <= ACCEPTANCE_ITEM_MAX))) delete t.acceptanceCriteria
+  if (t.delegation !== undefined) {
+    const d = obj(t.delegation)
+    if (!d || !isStr(d.by) || !isStr(d.at) || (d.key !== undefined && !isStr(d.key))) delete t.delegation
+  }
+  if (t.revision !== undefined && !isRev(t.revision, 1)) delete t.revision
+  if (t.revisionRequests !== undefined) {
+    const kept = Array.isArray(t.revisionRequests)
+      ? t.revisionRequests.filter((r) => {
+          const o = obj(r)
+          if (!o || !isRev(o.revision, 2) || !isStr(o.instruction) || !isStr(o.by) || !isStr(o.at)) return false
+          // A bad key loses only the key: the request is still the revision it asked for
+          if (o.key !== undefined && !(isStr(o.key) && o.key.length <= DELEGATION_KEY_MAX)) delete o.key
+          return true
+        })
+      : []
+    if (kept.length > 0) t.revisionRequests = kept
+    else delete t.revisionRequests
+  }
+  if (t.hostPlaced !== undefined && t.hostPlaced !== true) delete t.hostPlaced
+  if (t.reviewer !== undefined) {
+    const r = obj(t.reviewer)
+    if (r && isStr(r.agentId)) t.reviewer = { agentId: r.agentId }
+    else if (r && Array.isArray(r.accountIds) && r.accountIds.length > 0 && r.accountIds.every(isStr)) t.reviewer = { accountIds: r.accountIds }
+    else delete t.reviewer
+  }
+  if (t.cancelled !== undefined) {
+    const x = obj(t.cancelled)
+    if (!x || typeof x.by !== 'string' || typeof x.at !== 'string' || typeof x.confirmed !== 'boolean' || (x.reason !== undefined && typeof x.reason !== 'string')) delete t.cancelled
+  }
+  // Removed review Dispatches whose process end was not seen (universal agents Task 14, fix round 3): a bad entry is lost
+  if (t.reviewEndsUnseen !== undefined) {
+    const kept = Array.isArray(t.reviewEndsUnseen)
+      ? t.reviewEndsUnseen.flatMap((e) => {
+          const o = obj(e)
+          if (!o || !isStr(o.dispatchId) || (o.sessionId !== undefined && !isStr(o.sessionId))) return []
+          return [{ dispatchId: o.dispatchId, ...(o.sessionId !== undefined ? { sessionId: o.sessionId } : {}) }]
+        })
+      : []
+    if (kept.length > 0) t.reviewEndsUnseen = kept
+    else delete t.reviewEndsUnseen
+  }
+  // The outcomes already told to a delegated Task's coordinator (universal agents Task 15): a bad key is lost alone
+  if (t.resultsDelivered !== undefined) {
+    const kept = Array.isArray(t.resultsDelivered) ? [...new Set(t.resultsDelivered.filter(isResultKey))] : []
+    if (kept.length > 0) t.resultsDelivered = kept
+    else delete t.resultsDelivered
+  }
+}
+
+/** Narrows a Dispatch record's `revision`, `report` and `independence` in place. */
+function narrowDispatchExtras(d: Record<string, unknown>): void {
+  if (d.revision !== undefined && !isRev(d.revision, 1)) delete d.revision
+  if (d.independence !== undefined && !(REVIEW_INDEPENDENCE as readonly unknown[]).includes(d.independence)) delete d.independence
+  // Whether a cancel's stop was seen (universal agents Task 14): a boolean or nothing
+  if (d.exitObserved !== undefined && typeof d.exitObserved !== 'boolean') delete d.exitObserved
+  if (d.report !== undefined) {
+    if (typeof d.report === 'string') d.report = capReport(d.report)
+    else delete d.report
+  }
+}
+
 /**
  * 파일에서 읽은 상태에 필드 이행을 적용한다 — `load()` 가 재시작 정리에 들어가기 전에 하던 일
  * 그대로다. 제자리에서 고쳐 같은 객체를 돌려준다(`load` 는 그 객체를 그대로 `before` 로 잡는다).
@@ -200,7 +272,12 @@ export function migrateLoadedState(st: OrchState): OrchState {
       }
     }
     delete t.accountId
+    narrowTaskExtras(t)
   }
+  for (const d of (Array.isArray(st.dispatches) ? st.dispatches : []) as unknown as Record<string, unknown>[]) narrowDispatchExtras(d)
+  // A Gate's chosen reviewer (Gate.chosenReviewer) is a reviewer's id or nothing: a hand-edited other value is dropped
+  for (const g of (Array.isArray(st.gates) ? st.gates : []) as unknown as Record<string, unknown>[])
+    if (g.chosenReviewer !== undefined && (typeof g.chosenReviewer !== 'string' || g.chosenReviewer === '')) delete g.chosenReviewer
 
   // **provider 가 Run 에서 Task 로 내려간 뒤 남는 칸을 지운다.** 이제 provider 는 Task 의 계정이
   // 정하고(orchestration/types.ts 의 Task.accountIds), 한 Run 에 두 provider 의 Task 가 섞일 수
@@ -211,7 +288,11 @@ export function migrateLoadedState(st: OrchState): OrchState {
   // 그 기본 계정은 지금 무엇인지 이 자리에서 알 수 없고(계정 목록은 core 도 store 도 보지 않는다)
   // 사람이 아끼려던 계정에 일을 보내는 쪽으로 틀릴 수 있다. 계정 없는 Task 는 자동 배치에서
   // 빠지고 디스패치 시점에 Gate 를 연다 — 조용히 멈추지 않으므로 사람이 계정을 넣으면 곧바로 돈다.
-  for (const r of st.runs as unknown as Record<string, unknown>[]) delete r.provider
+  for (const r of st.runs as unknown as Record<string, unknown>[]) {
+    delete r.provider
+    // A merge's stamp (universal agents Task 12) is a time or nothing
+    if (r.mergedAt !== undefined && !isStr(r.mergedAt)) delete r.mergedAt
+  }
 
   // **Job 과 회차를 가른다** (docs/2026-09-21-job-run-split-and-projects-design.md §5).
   //
@@ -456,14 +537,23 @@ export class OrchestrationStore {
       swept = detached.state
       coordinatorsLost++
     }
-    this.state = deleteRuns({ ...swept, dispatches }, doomed)
+    const cleaned = deleteRuns({ ...swept, dispatches }, doomed)
+    // **A delegated Task's outcome the cleanup made is told here, as a commit tells one** (universal agents Task 15, fix
+    // round 1): the same stamp the Host runs on every commit (inbox.ts stampResultMessages), from the file to what the
+    // cleanup made of it, so a coordinator does not wait for the next commit to hear that its Task was blocked here (an
+    // external agent's work cut off, a check or review the restart interrupted). It also tells an outcome the file held
+    // untold. What it tells is written below with the rest: told only in memory, a message read before a crash would be
+    // told again after it, with another id.
+    this.state = stampResultMessages(before, cleaned, now)
+    const told = this.state !== cleaned
 
     if (
       unknownOutcomes > 0 ||
       doomed.size > 0 ||
       staleValidations > 0 ||
       staleReviews > 0 ||
-      coordinatorsLost > 0
+      coordinatorsLost > 0 ||
+      told
     ) {
       if (doomed.size > 0) await fs.copyFile(this.filePath, this.filePath + '.bak').catch(() => {})
       // Unguarded save — the same rewrite convention as RunConfigStore and SchedulerConfigStore

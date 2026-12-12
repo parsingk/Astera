@@ -52,6 +52,12 @@ export interface TabResumeInput {
    *  this caller has none) renders nothing — an unknown is never dressed up as "none was left".
    *  Read by resumePacket.ts and handed in here like everything else. */
   handoff: HandoffLookup
+  /** Where the conversation came from, when this memo briefs a new session from another agent's conversation (release
+   *  step 7, Task 5; spec §10.2's journal reference): `"<Claude|Codex> transcript <filePath>"` or
+   *  `"<Antigravity|OpenCode> conversation <id> (<store>)"`. A value the app builds, so it is not sanitized, as the git
+   *  summary is not. 'handover' only, under the header; absent, the memo is the tab-resume one, to the byte. It is not
+   *  conversation evidence: a source alone still gives null. */
+  source?: string
 }
 
 /** 꼬리에 실을 최근 메시지 수 상한. §9.3(Packet 은 작아야 한다 — diff 본문·소스 내용을 담지 않는
@@ -125,6 +131,12 @@ function truncateExcerpt(text: string): string {
 }
 
 const HEADER = 'You are continuing an existing Astera session.\n\nDo not start over from scratch.'
+
+// First after the header, so a memo cut to its budget keeps it: it says where the evidence below was read from.
+function sourceSection(input: TabResumeInput): string | null {
+  if (input.source === undefined) return null
+  return `SOURCE CONVERSATION\n${input.source}`
+}
 
 function titleSection(input: TabResumeInput): string | null {
   if (!input.title) return null
@@ -243,6 +255,7 @@ function formatHandover(input: TabResumeInput): string | null {
   return assemble(
     [
       HEADER,
+      sourceSection(input),
       titleSection(input),
       requestsSection(input),
       stateSection(input),

@@ -1,0 +1,93 @@
+import { describe, it, expect } from 'vitest'
+import {
+  sessionPickGroups, pickValue, pickOfValue, pickAfterKindSwitch, defaultAgentPick, pickUsageSummary, loadAgentPickData,
+  type PickGroup
+} from './sessionPick'
+
+const CLAUDE = { id: 'a1', label: 'Work', provider: 'claude' as const }
+const CODEX = { id: 'a2', label: 'Codex main', provider: 'codex' as const }
+const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
+const AGY2 = { id: 'ext_0000000b', name: 'Antigravity (work)', command: 'agy', args: ['acp'] }
+const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
+const COPILOT = { id: 'ext_0000000d', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' as const }
+const HIDDEN = { ...OC, id: 'ext_0000000e', hidden: true }
+const DET = { presets: { antigravity: { found: true, path: 'x' }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: null }
+
+const base = {
+  accounts: [CLAUDE, CODEX], regs: [AGY, AGY2, OC, COPILOT, HIDDEN], commandExists: {}, usage: {},
+  now: Date.parse('2026-12-11T03:05:00Z'), terminalAgents: true, chatAccounts: true, chatAgents: true
+}
+const ids = (gs: PickGroup[]) => gs.map((g) => [g.kind, g.items.map((i) => i.pick.id)])
+
+describe('sessionPick', () => {
+  it('terminal lists Claude, Codex, Antigravity(Gemini) and OpenCode in that order', () => {
+    expect(ids(sessionPickGroups({ ...base, sessionKind: 'terminal' }))).toEqual([['claude', ['a1']], ['codex', ['a2']], ['antigravity', ['ext_0000000a', 'ext_0000000b']], ['opencode', ['ext_0000000c']]])
+    expect(sessionPickGroups({ ...base, sessionKind: 'terminal' })[2].items.map((i) => i.name)).toEqual(['Antigravity', 'Antigravity (work)'])
+  })
+  it('chat lists every registration, the others under custom; a custom agent is chat only; hidden is never listed', () => {
+    expect(ids(sessionPickGroups({ ...base, sessionKind: 'chat' }))).toEqual([['claude', ['a1']], ['codex', ['a2']], ['antigravity', ['ext_0000000a', 'ext_0000000b']], ['opencode', ['ext_0000000c']], ['custom', ['ext_0000000d']]])
+  })
+  it('a registration whose command is missing is listed disabled with the missing marker', () => {
+    const item = sessionPickGroups({ ...base, sessionKind: 'terminal', commandExists: { ext_0000000a: false } })[2].items[0]
+    expect(item).toMatchObject({ disabled: true, missing: true })
+  })
+  it("with the Host's acp-sessions off no agent item is listed and the account groups are unchanged", () => {
+    const off = { ...base, terminalAgents: false, chatAgents: false }
+    expect(ids(sessionPickGroups({ ...off, sessionKind: 'terminal' }))).toEqual([['claude', ['a1']], ['codex', ['a2']]])
+    expect(ids(sessionPickGroups({ ...off, sessionKind: 'chat' }))).toEqual([['claude', ['a1']], ['codex', ['a2']]])
+  })
+  it('chat without the proc family lists agents only', () => {
+    expect(ids(sessionPickGroups({ ...base, sessionKind: 'chat', chatAccounts: false })).map(([k]) => k)).toEqual(['antigravity', 'opencode', 'custom'])
+  })
+  it('an Antigravity item carries its usage view; another agent none', () => {
+    const usage = { ext_0000000a: { buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T01:34:40Z' } }, checkedAt: '2026-12-11T03:00:00.000Z' } }
+    const gs = sessionPickGroups({ ...base, sessionKind: 'terminal', usage })
+    expect(gs[2].items[0].usage).toEqual({ checkedAt: '2026-12-11T03:00:00.000Z', buckets: [{ name: 'gemini-weekly', reset: false, remainingPercent: 86, resetTime: '2026-12-17T01:34:40Z' }] })
+    expect(gs[3].items[0].usage).toBeNull()
+  })
+  it('pickValue and pickOfValue round-trip; anything else is null', () => {
+    expect(pickOfValue(pickValue({ kind: 'agent', id: 'ext_0000000a' }))).toEqual({ kind: 'agent', id: 'ext_0000000a' })
+    expect(pickValue({ kind: 'account', id: 'a1' })).toBe('account:a1')
+    for (const v of ['', 'x', 'agent:', 'other:a1']) expect(pickOfValue(v)).toBeNull()
+  })
+  it('switching to terminal with a custom agent picked falls back to the first account', () => {
+    const term = sessionPickGroups({ ...base, sessionKind: 'terminal' })
+    expect(pickAfterKindSwitch({ kind: 'agent', id: 'ext_0000000d' }, term)).toEqual({ kind: 'account', id: 'a1' })
+    expect(pickAfterKindSwitch({ kind: 'agent', id: 'ext_0000000a' }, term)).toEqual({ kind: 'agent', id: 'ext_0000000a' })
+    const noAccounts = sessionPickGroups({ ...base, sessionKind: 'chat', chatAccounts: false })
+    expect(pickAfterKindSwitch({ kind: 'account', id: 'a1' }, noAccounts)).toEqual({ kind: 'agent', id: 'ext_0000000a' })
+    expect(pickAfterKindSwitch({ kind: 'agent', id: 'ext_0000000a' }, sessionPickGroups({ ...base, sessionKind: 'terminal', commandExists: { ext_0000000a: false } }))).toEqual({ kind: 'account', id: 'a1' })
+    expect(pickAfterKindSwitch(null, [])).toBeNull()
+  })
+  it("defaultAgentPick uses the folder's agent only for its kind and while it is listed and can start", () => {
+    const term = sessionPickGroups({ ...base, sessionKind: 'terminal' })
+    expect(defaultAgentPick({ id: 'ext_0000000a', kind: 'terminal' }, 'terminal', term)).toEqual({ kind: 'agent', id: 'ext_0000000a' })
+    expect(defaultAgentPick({ id: 'ext_0000000a', kind: 'chat' }, 'terminal', term)).toBeNull()
+    expect(defaultAgentPick({ id: 'ext_000000ff', kind: 'terminal' }, 'terminal', term)).toBeNull()
+    expect(defaultAgentPick({ id: 'ext_0000000e', kind: 'terminal' }, 'terminal', term)).toBeNull()
+    expect(defaultAgentPick(null, 'terminal', term)).toBeNull()
+  })
+  it('pickUsageSummary prefers the weekly bucket and says reset for a passed one', () => {
+    const v = { checkedAt: 'x', buckets: [{ name: 'gemini-daily', reset: false as const, remainingPercent: 40, resetTime: '2026-12-12T12:00:00Z' }, { name: 'gemini-weekly', reset: false as const, remainingPercent: 86, resetTime: '2026-12-17T12:00:00Z' }] }
+    expect(pickUsageSummary(v)).toEqual({ key: 'session.pick.usage', params: { bucket: 'gemini-weekly', percent: 86, date: '12/17' } })
+    expect(pickUsageSummary({ checkedAt: 'x', buckets: [{ name: 'gemini-weekly', reset: true }] })).toEqual({ key: 'session.pick.usageReset', params: { bucket: 'gemini-weekly' } })
+    expect(pickUsageSummary(null)).toBeNull()
+  })
+  it('loadAgentPickData reads the registrations only after the search under way ended', async () => {
+    const order: string[] = []
+    const api = { agentAccounts: { state: async () => (order.push('state'), DET), refresh: async () => DET, usage: async () => (order.push('usage'), {}) }, settings: { getReviewerSettings: async () => (order.push('regs'), { reviewers: [AGY], reviewBy: null }) } }
+    const d = await loadAgentPickData(api as never)
+    expect(d.regs).toEqual([AGY])
+    // The whole settings, for a screen that saves them back (final review I1): read after the search too
+    expect(d.settings).toEqual({ reviewers: [AGY], reviewBy: null })
+    expect(order[0]).toBe('state')
+  })
+  it('loadAgentPickData gives an empty value for a read that fails and does not reject', async () => {
+    const boom = async (): Promise<never> => { throw new Error('no host') }
+    const r = await loadAgentPickData({ agentAccounts: { state: boom, refresh: boom, usage: boom }, settings: { getReviewerSettings: boom } } as never)
+    expect(r.regs).toEqual([])
+    expect(r.settings).toBeNull()
+    expect(r.usage).toEqual({})
+    expect(r.detection.commandExists).toEqual({})
+  })
+})

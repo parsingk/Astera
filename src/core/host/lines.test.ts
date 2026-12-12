@@ -40,4 +40,21 @@ describe('createLineSplitter', () => {
     s.flush()
     expect(lines).toEqual(['a'])
   })
+  it('a line past maxChars is dropped up to its newline, reported once, and the next line arrives whole', () => {
+    const lines: string[] = []
+    const over: number[] = []
+    const s = createLineSplitter((l) => lines.push(l), { maxChars: 10, onOversize: (n) => over.push(n) })
+    s.push('x'.repeat(8))
+    s.push('y'.repeat(8))
+    s.push('zz\nok\n')
+    expect(lines).toEqual(['ok'])
+    expect(over).toEqual([16])
+  })
+  it('without maxChars a long line arrives whole', () => {
+    const { lines, s } = collect()
+    s.push('q'.repeat(100_000))
+    s.push('\n')
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toHaveLength(100_000)
+  })
 })

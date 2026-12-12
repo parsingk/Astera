@@ -84,6 +84,19 @@ describe('createHostExits', () => {
     expect(exited).toEqual([])
   })
 
+  it("an agent pty's exit reaches sessionExited after the defer, held or not", async () => {
+    const exited: Array<{ sessionId: string; exitCode: number }> = []
+    const h = rig({ sessionExited: async (e) => { exited.push(e) } })
+    h.open('p1', { kind: 'agent', id: 'agt_0123456789ab', restore: {} })
+    h.open('p2', { kind: 'agent', id: 'agt_ba9876543210', restore: {} })
+    h.exits.heldBy('p2', 7)
+    h.exit('p1', 0)
+    h.exit('p2', 3)
+    expect(exited).toEqual([])
+    await vi.advanceTimersByTimeAsync(EXIT_DEFER_MS)
+    expect(exited).toEqual([{ sessionId: 'agt_0123456789ab', exitCode: 0 }, { sessionId: 'agt_ba9876543210', exitCode: 3 }])
+  })
+
   it('ignores ptys that are not agent sessions', async () => {
     const exited: unknown[] = []
     const h = rig({ sessionExited: async (e) => { exited.push(e) } })

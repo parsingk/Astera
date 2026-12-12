@@ -15,6 +15,8 @@ import { emptyState } from '../core/orchestration/state'
 import type { ControllerPrincipal, OrchCaller } from '../core/host/orchProtocol'
 import { UNSAID_CLI_NOTE } from '../core/host/controllerGate'
 import type { Account } from '../core/types'
+import type { ExternalReviewer } from '../core/settings/externalReviewers'
+import { createAgentTerminals } from './agentTerminals'
 
 const NOW = '2026-10-08T00:00:00.000Z'
 let dir: string
@@ -354,6 +356,264 @@ describe('remote sessions through the Host (Phase 9a)', () => {
     // Phase 9a review M7: not readable yet says so, apart from an empty conversation.
     expect(await h.ask('sessions-conversation', { id: 'ses-1' }, 'read-only')).toEqual({ status: 200, body: { turns: [], from: 0, more: false, available: false } })
     expect((await h.ask('sessions-conversation', { id: 'nope' }, 'read-only')).status).toBe(404)
+  })
+})
+
+// S5b Task 6: an agent terminal session (`agt_`) is stopped and resumed by its manager, answered as an ACP session's
+// stop and resume are: a stop `{ stopped, via }` or 409 ended, a resume the row or 409 with the refusal's code. The
+// manager is the real one over fake ptys, its sessions those an earlier Host left in the registry.
+describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
+  const AGY: ExternalReviewer = { id: 'ext_0000a9a9', name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+  const MINE = 'agt_00000000000a'
+  const NO_CONV = 'agt_00000000000b'
+  const GONE = 'agt_00000000000c'
+  const THEIRS = 'agt_00000000000d'
+  const BOXED = 'agt_00000000000e'
+  /** Every rig's ptys are ended after its test, so no resumed session's status poll outlives it. */
+  const ends: Array<() => void> = []
+  afterEach(() => {
+    for (const end of ends.splice(0)) end()
+  })
+
+  const agentRig = async (o: { sandboxed?: string } = {}) => {
+    const cwd = path.join(dir, 'work')
+    await fs.mkdir(cwd, { recursive: true })
+    const record = (id: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      agentId: AGY.id,
+      name: 'Google Antigravity',
+      preset: 'antigravity',
+      command: 'agy',
+      cwd,
+      title: null,
+      createdAt: NOW,
+      ask: false,
+      status: 'osc7501',
+      ...extra
+    })
+    await fs.mkdir(path.join(dir, 'agent-terminals'), { recursive: true })
+    await fs.writeFile(
+      path.join(dir, 'agent-terminals', 'registry.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        sessions: [
+          record(MINE, { conversationId: 'conv-1', createdBy: 'controller:c1' }),
+          record(NO_CONV),
+          record(GONE, { agentId: 'ext_0000dead', name: 'Old Agy', conversationId: 'conv-3' }),
+          record(THEIRS, { conversationId: 'conv-4', createdBy: 'controller:c2' }),
+          record(BOXED, { conversationId: 'conv-5', createdBy: 'ses-box' })
+        ]
+      })
+    )
+    const opened: Array<{ id: string; args: string[] | string }> = []
+    const killed: string[] = []
+    const exits = new Set<(id: string, code: number) => void>()
+    let policy: 'compatibility' | 'enforce' = 'compatibility'
+    const agentTerminals = createAgentTerminals({
+      profileDir: dir,
+      platform: process.platform,
+      ptys: {
+        open: (a) => (opened.push(a), { ok: true as const, pid: 7 }),
+        onExit: (cb) => (exits.add(cb), () => void exits.delete(cb)),
+        onData: () => () => {},
+        note: () => {},
+        kill: (id) => void killed.push(id)
+      },
+      agents: async () => [AGY],
+      bypass: async () => false,
+      policyMode: async () => policy,
+      env: () => ({ PATH: '/usr/bin' }),
+      nodePath: () => 'node',
+      orchEnv: () => undefined,
+      mintGateway: () => ({}),
+      checkVersion: async () => null,
+      resolveCommand: async (r) => ({ ok: true, file: r.command, args: r.args }),
+      // No status reads here: the records already hold what a resume needs
+      statusPollMs: 60_000,
+      watch: () => ({ close: () => {}, on: () => undefined }),
+      log: () => {}
+    })
+    await agentTerminals.boot()
+    const pty = fakePty()
+    const ptys = new PtyRegistry({ spawn: () => pty as unknown as RegistryPty, log: () => {}, bootId: 'b' })
+    const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
+    const sessions = registrySessions({ ptys, procs, hookEventsDir: path.join(dir, 'hooks'), accounts: async () => accounts, agentTerminals })
+    const remote = createRemoteSessions({
+      ptys,
+      procs,
+      sessions,
+      holdersOf: () => [],
+      hasApp: () => false,
+      askApp: async () => ({}),
+      statusLinePayload: async () => null,
+      accounts: async () => accounts,
+      chats: null,
+      agentTerminals
+    })
+    const orch = createHostOrch({
+      profileDir: dir,
+      version: '9.9.9',
+      now: () => NOW,
+      hostStartedAt: () => NOW,
+      runningSessions: () => 0,
+      aliveSessionIds: () => new Set(),
+      act: async () => ({}),
+      hasApp: () => false,
+      onState: () => {},
+      log: () => {},
+      sessions: { ...sessions, sendChat: async () => {}, serial: (_id, run) => run() },
+      remoteSessions: remote,
+      ...(o.sandboxed !== undefined ? { sessionSandboxed: (id: string) => id === o.sandboxed } : {})
+    })
+    const controller = (clientId: string, kind: ControllerPrincipal['kind']): OrchCaller =>
+      ({ role: 'controller', principal: { clientId, name: 'laptop', permission: 'full-control', kind, surface: 'desktop' }, toOthers: () => {} }) as OrchCaller
+    const cli = { role: 'cli', toOthers: () => {} } as unknown as OrchCaller
+    const call = (cmd: string, args: Record<string, unknown>, from: OrchCaller, sessionId = '') => orch.call({ cmd, args, sessionId, from })
+    const exit = (id: string) => exits.forEach((cb) => cb(id, 0))
+    ends.push(() => opened.forEach((o) => exit(o.id)))
+    return {
+      remote,
+      agentTerminals,
+      opened,
+      killed,
+      exit,
+      enforce: (on: boolean) => void (policy = on ? 'enforce' : 'compatibility'),
+      call,
+      controller,
+      cli
+    }
+  }
+  const error = (r: { body: unknown }): string => (r.body as { error: string }).error
+
+  it('sessions-resume answers the row on the same id, and sessions-stop kills its pty: then the session has ended', async () => {
+    const h = await agentRig()
+    let marks = 0
+    const marked = () => void (marks += 1)
+    const resumed = (await h.remote.change('sessions-resume', { id: MINE }, marked))!
+    expect(resumed.status).toBe(200)
+    expect(resumed.body).toMatchObject({ id: MINE, kind: 'terminal', alive: true, ptyId: h.opened[0].id, agent: { adapter: 'pty', instanceId: AGY.id } })
+    expect(h.opened[0].args).toEqual(['--settings', path.join(dir, 'agent-terminals', MINE, 'agy-settings.json'), '--conversation', 'conv-1'])
+    expect(marks).toBe(1)
+    // From a person's own shell, as an ACP session's stop is
+    const stopped = await h.call('sessions-stop', { id: MINE }, h.cli)
+    expect(stopped).toMatchObject({ status: 200, body: { stopped: true, via: 'killed' } })
+    expect(h.killed).toEqual([h.opened[0].id])
+    h.exit(h.opened[0].id)
+    expect(await h.remote.change('sessions-stop', { id: MINE }, marked)).toEqual({ status: 409, body: { error: `session ${MINE} has ended` } })
+    expect(marks).toBe(1)
+    // An id the Host does not hold
+    expect((await h.remote.change('sessions-stop', { id: 'agt_0000000000ff' }, marked))!.status).toBe(404)
+    expect((await h.remote.change('sessions-resume', { id: 'agt_0000000000ff' }, marked))!.status).toBe(404)
+  })
+
+  it('sessions-stop of an ended session that held a limit wait is 200 wait-ended and marked; with no wait it is 409 ended', async () => {
+    const h = await agentRig()
+    let marks = 0
+    const marked = () => void (marks += 1)
+    await h.agentTerminals.setLimitWait(NO_CONV, { resetTime: null, weekly: false, retryAt: '2026-12-13T00:00:00.000Z', outputAtArm: 5 })
+    expect(await h.remote.change('sessions-stop', { id: NO_CONV }, marked)).toEqual({ status: 200, body: { stopped: true, via: 'wait-ended' } })
+    expect(marks).toBe(1)
+    expect(await h.remote.change('sessions-stop', { id: GONE }, marked)).toEqual({ status: 409, body: { error: `session ${GONE} has ended` } })
+    expect(marks).toBe(1)
+  })
+
+  it('a resume refused is 409 with its code: NO_CONVERSATION, BUSY, NOT_FOUND, Enforce and a sandboxed caller', async () => {
+    const h = await agentRig({ sandboxed: 'ses-box' })
+    const marked = () => {}
+    const noConv = (await h.remote.change('sessions-resume', { id: NO_CONV }, marked))!
+    expect(noConv.status).toBe(409)
+    expect(noConv.body).toMatchObject({ code: 'NO_CONVERSATION' })
+    expect(error(noConv)).toContain('start a new session')
+    const gone = (await h.remote.change('sessions-resume', { id: GONE }, marked))!
+    expect(gone.status).toBe(409)
+    expect(gone.body).toMatchObject({ code: 'NOT_FOUND' })
+    expect(error(gone)).toContain('Old Agy')
+    h.enforce(true)
+    expect(await h.remote.change('sessions-resume', { id: MINE }, marked)).toEqual({
+      status: 409,
+      body: { error: 'ENFORCE_UNAVAILABLE: agent-terminal', code: 'ENFORCE_UNAVAILABLE' }
+    })
+    h.enforce(false)
+    // The shell of the sandboxed session that started it: the agent rules let it through, its sandbox does not
+    expect(await h.call('sessions-resume', { id: BOXED }, h.cli, 'ses-box')).toEqual({
+      status: 409,
+      body: { error: 'SANDBOX_UNAVAILABLE: agent-terminal', code: 'SANDBOX_UNAVAILABLE' }
+    })
+    expect(h.opened).toEqual([])
+    expect((await h.remote.change('sessions-resume', { id: MINE }, marked))!.status).toBe(200)
+    const busy = (await h.remote.change('sessions-resume', { id: MINE }, marked))!
+    expect(busy.status).toBe(409)
+    expect(busy.body).toMatchObject({ code: 'BUSY' })
+    // An agent terminal resumes on its own conversation: there is no checkpoint restart of one
+    const checkpoint = (await h.remote.change('sessions-resume', { id: NO_CONV, checkpoint: true }, marked))!
+    expect(checkpoint.status).toBe(400)
+    expect(error(checkpoint)).toContain('--checkpoint')
+    expect(h.opened).toHaveLength(1)
+  })
+
+  // Release step 6: 이어서 열기 from History may have continued the conversation in a session of its own meanwhile
+  it('a resume onto a conversation another running session continues is 409 CONVERSATION_OPEN naming that session', async () => {
+    const h = await agentRig()
+    const cwd = h.agentTerminals.list().find((r) => r.id === MINE)!.cwd!
+    const other = await h.agentTerminals.create({ agentId: AGY.id, cwd, conversation: { id: 'conv-1', store: 'agy' } }, { callerBoxed: false })
+    const r = (await h.remote.change('sessions-resume', { id: MINE }, () => {}))!
+    expect(r).toEqual({ status: 409, body: { error: expect.stringContaining(other.id), code: 'CONVERSATION_OPEN', details: { sessionId: other.id } } })
+    expect(h.opened).toHaveLength(1)
+  })
+
+  // S5b Task 7: cancel and option are an ACP conversation's; a terminal agent session is told so, not that it is no
+  // agent session
+  it('sessions-cancel and sessions-option say they do not apply to a terminal agent session', async () => {
+    const h = await agentRig()
+    let marks = 0
+    for (const cmd of ['sessions-cancel', 'sessions-option']) {
+      const r = (await h.remote.change(cmd, { id: MINE, config: 'mode', value: 'code' }, () => void (marks += 1)))!
+      expect(r.status, cmd).toBe(400)
+      expect(error(r), cmd).toBe(`${cmd} does not apply to ${MINE}, a terminal agent session: it is for an agent session in a chat, started with --agent without --kind terminal`)
+      // From a person's own shell, the same
+      expect(await h.call(cmd, { id: MINE, config: 'mode', value: 'code' }, h.cli)).toEqual(r)
+    }
+    expect(marks).toBe(0)
+    expect(h.opened).toEqual([])
+    // An agt_ id this Host does not hold is no session here
+    expect((await h.remote.change('sessions-cancel', { id: 'agt_0000000000ff' }, () => {}))!.status).toBe(404)
+  })
+
+  it('an agent caller reaches only the agent terminal sessions it started', async () => {
+    const h = await agentRig()
+    const agent = h.controller('c1', 'agent')
+    for (const cmd of ['sessions-stop', 'sessions-resume']) {
+      const r = await h.call(cmd, { id: THEIRS }, agent)
+      expect(r.status, cmd).toBe(403)
+      expect(error(r), cmd).toContain(THEIRS)
+    }
+    expect(h.opened).toEqual([])
+    // Its own, and a person's controller on another's, are answered
+    expect((await h.call('sessions-resume', { id: MINE }, agent)).status).toBe(200)
+    expect((await h.call('sessions-resume', { id: THEIRS }, h.controller('c3', 'person'))).status).toBe(200)
+    expect(h.opened).toHaveLength(2)
+  })
+
+  // Final review, Task 6 minor: ADR-UA-11 at the layer an agent actually calls. A shell inside another agent session (a
+  // Claude terminal, another agent terminal) is an agent caller: it neither stops nor resumes an agent terminal session
+  // it did not start, while the session that started one reaches it, and a person's own shell reaches any
+  it("an agent's shell neither stops nor resumes an agent terminal session it did not start", async () => {
+    const h = await agentRig()
+    for (const from of ['ses-other', 'agt_00000000000f']) {
+      for (const cmd of ['sessions-stop', 'sessions-resume']) {
+        const r = await h.call(cmd, { id: THEIRS }, h.cli, from)
+        expect(r.status, `${cmd} from ${from}`).toBe(403)
+        expect(error(r), `${cmd} from ${from}`).toContain(THEIRS)
+      }
+    }
+    expect(h.opened).toEqual([])
+    expect(h.killed).toEqual([])
+    // The shell of the session that started it resumes and stops it
+    expect((await h.call('sessions-resume', { id: BOXED }, h.cli, 'ses-box')).status).toBe(200)
+    expect(await h.call('sessions-stop', { id: BOXED }, h.cli, 'ses-box')).toMatchObject({ status: 200, body: { stopped: true, via: 'killed' } })
+    // A person's own shell (no session) reaches another's
+    expect((await h.call('sessions-resume', { id: THEIRS }, h.cli)).status).toBe(200)
+    expect(h.opened).toHaveLength(2)
   })
 })
 

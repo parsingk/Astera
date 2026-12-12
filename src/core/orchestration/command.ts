@@ -9,10 +9,12 @@
 // knows whether a dependency is answered locally or across a socket, which is what lets the same
 // command layer run in both places.
 import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type StopResult, type WaitEnding, type WaitTimeout } from '../publicContract'
-import { briefTask, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
+import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { ACP_IMAGE_MAX_BYTES } from '../acp/attachmentLimits'
+import { promises as fsp, statSync } from 'node:fs'
+import nodePath from 'node:path'
 import {
   ackDelivery,
   applyReply,
@@ -58,8 +60,10 @@ import {
   recordDispatchGit,
   recordFindingAnchors,
   placedByApp,
+  rootFromAstera,
   coordinatorStarting,
   workSandboxed,
+  leavingFailed,
   type OrchState,
   type RepairTarget,
   type Res
@@ -80,9 +84,17 @@ import { TAIL_UNTRACKED, TAIL_EMPTY, EXTERNAL_REVIEW_NO_OUTPUT, EXTERNAL_WORK_NO
 import { eventCountFor, timelineWith } from './timeline'
 import { workerDoneFieldError } from './sendArgs'
 import type { SessionState } from '../hooks/sessionState'
+import type { AcpAttachment } from '../acp/connection'
+import type { AcpLifecycle } from '../acpSessions/lifecycle'
+import { isAcpSessionId } from '../acpSessions/ids'
+import { isUnder } from '../context/contextRef'
+import { isAgentTerminalId } from '../agentTerminals/ids'
+import { agentSessionTitle, type AgentLimitChoice } from '../agentTerminals/registry'
+import type { ChatAnswer, ChatRequest } from '../chat/types'
 import {
   CHAT_TURNS_DEFAULT,
   CHAT_TURNS_MAX,
+  chatPendingOf,
   type ChatAnswerResult,
   type ChatPending,
   type ChatPrompt,
@@ -99,6 +111,7 @@ import {
   canTransition,
   isGitHubGateKind,
   isPlaceholderSessionId,
+  revisionOf,
   recomputeReady,
   type AskedFinding,
   type CheckResult,
@@ -112,6 +125,7 @@ import {
   type Project,
   type Task,
   type TaskStatus,
+  DEFAULT_TITLE_MAX,
   EXTERNAL_REVIEW_SESSION_PREFIX
 } from './types'
 import { runRootOf, runWorktrees } from './integrate'
@@ -129,7 +143,7 @@ import { isTerminal as taskFinished, outcomeOf, progressOf } from './view'
 import { runningRunCount, withoutSupersededLifecycle } from './running'
 import { FINISHED_RUN_GRACE_MS } from './exec/dispatchLoop'
 import { appDriven } from './schedule'
-import type { JobEvent, SandboxKind, WorktreeInfo } from '../types'
+import type { JobEvent, SandboxKind, SessionUsage, WorktreeInfo } from '../types'
 import { ghFailureSentence, type GhFailed, type GhRunner } from '../github/gh'
 import { ciRunHead, failedLogTail, readPrChecks, rerunFailed } from '../github/checks'
 import { ghRepoArg, repoOfBinding, type GitHubRepo } from '../github/remote'
@@ -139,12 +153,14 @@ import { ISSUE_JOB_ASSOCIATIONS, readIssue } from '../github/issue'
 import { GITHUB_SOURCE_ID, issueContext } from '../github/issueSource'
 import { fillFromCommits, type CommitSummary } from '../github/fill'
 import type { PrCreateDeps, PrCreateRequest, PrCreateResult } from '../github/prCreate'
-import { GITHUB_CI_CHECK, GITHUB_LIFECYCLE_DEFAULTS, LIFECYCLE_CHECKS_MAX, LIFECYCLE_CHECK_NAME_MAX, type GitHubLifecyclePolicy } from '../github/lifecycle'
+import { GITHUB_LIFECYCLE_DEFAULTS, LIFECYCLE_CHECKS_MAX, LIFECYCLE_CHECK_NAME_MAX, type GitHubLifecyclePolicy } from '../github/lifecycle'
 import { lifecyclePreflight } from '../github/preflight'
 import type { GitHubLifecycleDefaults } from '../github/lifecycleDefaults'
 import { RepairNeeded } from '../settings/repairNeeded'
+import { EXTERNAL_AGENT_ID, type ExternalReviewer } from '../settings/externalReviewers'
 import { findProfile, liveAccounts } from '../agentProfiles/store'
 import type { AgentProfile, AgentProfileStore } from '../agentProfiles/types'
+import type { AgentHistoryStore } from '../agentHistory/types'
 import { archivedProfilesOfJob, profileIdsOfJob } from './archivedProfiles'
 import { parseRunGitHubPatch, type RunGitHubPatch } from '../github/runState'
 import { sanitize } from './checkpoint'
@@ -163,9 +179,27 @@ import { UNREADABLE, recordDetail, recordSummary, recordsFor, type StoreShape } 
 import { JOB_SOURCE, SOURCE_COMMANDS, capturedIssue, createFromContext, sourcesCommand, type JobSourcesDeps } from './commandSources'
 import { PLUGIN_TOOL_COMMANDS, pluginToolsCommand, type PluginToolsDeps } from './commandPluginTools'
 export { JOB_SOURCE } from './commandSources'
-import { pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } from './pluginChecks'
+import { parseCheckIds, pluginIdOfCheck, type CompletionCheckInput, type PluginCheckAnswer } from './pluginChecks'
 import { checkIdsOf, pluginCheckRefusal, tasksOfNextRun } from './commandChecks'
 import { startedSandboxKind } from './exec/checkSandbox'
+import type { AgentCommands, AgentRow } from '../agents/view'
+import { eligibleAgents } from '../agents/eligible'
+import { collaborationMatrix, matrixEntries } from '../agents/matrix'
+import { EVIDENCE } from '../agents/evidence'
+import { delegateTask } from './delegate'
+import { reviseTask, revisionSectionOf, type RevisionSection } from './revise'
+import { eligibleReviewer, requestReview, reviewerNamed } from './reviewRequest'
+import { cancelSeen, cancelTask, observeStopEnd } from './cancelTask'
+import { EXTERNAL_OPEN_POLL_MS } from './exec/externalReview'
+import { CANCEL_WAIT_MS } from '../acp/client'
+import { GROUP_KILL_GRACE_MS } from '../sessions/nodeProcFactory'
+import { collaborationResultOf, reportedAttemptOf, type ChangedPathsReading } from './collabResult'
+import { dispatchView } from './dispatchView'
+import type { Role as AgentRole } from '../agents/types'
+import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
+import { appCoordinatorOf, type AppCoordinator } from './appCoordinator'
+import type { AgentInput } from '../sessions/agentInput'
+import type { NotedThread } from '../slack/threadNote'
 
 /** One row of `listAccounts`. Named only because the declaration below is a union and repeating the
  *  shape on both sides invites the two halves to drift. */
@@ -200,7 +234,11 @@ export interface HostSession {
   id: string
   /** `terminal` is an agent CLI in a pty; `chat` is a chat session's line process. */
   kind: 'terminal' | 'chat'
+  /** An agent session's (`agt_`, `acp_`) is the name a person gave it while it has one (`customTitle`), else the one it was
+   *  started with. */
   title: string | null
+  /** The name a person gave an agent session (release step 7, `agent-rename`); absent for none, and for every other row. */
+  customTitle?: string
   accountId: string | null
   cwd: string | null
   alive: boolean
@@ -215,6 +253,9 @@ export interface HostSession {
   procId?: string
   /** The session's account's provider; absent when the account is gone. */
   provider?: 'claude' | 'codex'
+  /** An agent session's own choice of a Slack thread (release step 5), and the thread it owns; absent for every other row. */
+  slack?: boolean
+  slackThread?: NotedThread | null
   /** The session this one replaced in an account roll (the note's `restore.rolledFrom`). */
   rolledFrom?: string
   /** The agent profile it was started from, by its id (the note's `restore.agentProfileId`, Agent Profiles design §6). */
@@ -227,13 +268,201 @@ export interface HostSession {
   /** Where the Host reads each fact of this session from (X1-06); `none` means the Host cannot say, and the fact is
    *  shown as unknown, never as idle. */
   sources?: SessionSources
+  /** A registered agent's session: its catalog id, the `ext_` registration it was started from, and the name it was
+   *  started with; `acp` for an ACP conversation (S5, a `chat` row), `pty` for an agent's own terminal screen in a Host pty
+   *  (S5b, a `terminal` row on no account). Absent for every other session. */
+  agent?: { id: string; instanceId: string; name: string; adapter: 'acp' | 'pty' }
+  /** An ACP agent session's lifecycle (spec 3.3); `state` reads it coarsely, this is the truth. */
+  lifecycle?: AcpLifecycle
+  /** The ACP session this one was restarted from by checkpoint (S5 Task 10); never shown as that session resumed. */
+  restartOf?: string
 }
 
-/** The Host's source for each fact of a session, by provider and kind (remote runtime design Phase 9, X1-06). */
+/** What `sessions create --agent` hands the Host's ACP session manager (S5 Task 7). `agentId` is the registration's
+ *  `ext_` id; `briefing` is a checkpoint restart's first prompt, sent when no `prompt` is given. */
+export interface AcpSessionCreate {
+  agentId: string
+  cwd: string
+  title?: string
+  prompt?: string
+  unattended?: 'hold' | 'deny-after-60s'
+  startedBy?: 'agent'
+  createdBy?: string
+  restartOf?: string
+  briefing?: string
+  /** The session posts its progress to Slack (release step 5). */
+  slack?: boolean
+  /** The Slack thread it owns: a checkpoint restart carries the old session's, so the thread goes on. */
+  slackThread?: NotedThread | null
+  /** The session's own choice of running without permission checks (release step 5, Task 7a: the start form's box): its
+   *  requests within a turn are answered allow_once at once (true) or put to a card (false), whatever the app-wide mode
+   *  says. Absent, the app-wide mode is read at each request, as before. A checkpoint restart carries the old session's. */
+  bypassPermissions?: boolean
+  /** A past conversation of the agent's the session opens instead of a new one (round 3, R10: History's 세션 이어하기 ›
+   *  대화): its id and the history store it was read from, checked as an agent terminal's start on it is checked. */
+  conversation?: { id: string; store: AgentHistoryStore }
+}
+
+/** The members of the Host's ACP session manager (host/acpSessions.ts) the command layer and orchDeps call, as a
+ *  structural port, so nothing in core imports the Host. */
+export interface AcpSessionsPort {
+  rows(): HostSession[]
+  has(id: string): boolean
+  record(id: string): { createdBy?: string } | undefined
+  /** Rejects, before anything is written or spawned: `ENFORCE_UNAVAILABLE: acp-agent` / `SANDBOX_UNAVAILABLE:
+   *  acp-agent`; `code: 'NOT_FOUND'` for an unknown registration; `CWD_MISSING: …` for a folder that is not there;
+   *  `code: 'UNSUPPORTED_VERSION'` (and `agent`) below the preset's minimum; `code: 'COMMAND_REFUSED'` (and `agent`) for a
+   *  command that cannot be run as registered (a relative path, cmd.exe syntax in an argument). After the spawn, a start
+   *  failure leaves a `failed` session and rejects with an AgentErrorCode `code` and `agent`. With a `conversation` (round 3,
+   *  R10) it is refused as AgentTerminalsPort.create refuses one (CONVERSATION_OPEN, CONVERSATION_AGENT_MISMATCH,
+   *  CONVERSATION_VERSION_UNKNOWN, CONVERSATION_STORE_MISMATCH), an agent that offers neither session/load nor
+   *  session/resume rejects with `code: 'UNSUPPORTED_CAPABILITY'` and `agent`, and one that answers its session/load or
+   *  session/resume with an error with `code: 'CONVERSATION_REFUSED'` and `agent`: such a start, and any other that does
+   *  not open, leaves no session at all. */
+  create(o: AcpSessionCreate, c: { callerBoxed: boolean }): Promise<HostSession>
+  /** Rejects `code: 'BUSY'`, naming the lifecycle, unless the session is ready; nothing is sent then. */
+  send(id: string, text: string, by?: { person: true }, attachments?: readonly AcpAttachment[]): Promise<ChatSendResult>
+  /** What the agent's prompt accepts besides text; null before its initialize answered, undefined for an unknown id. */
+  promptCapabilities?(id: string): { image: boolean; embeddedContext: boolean } | null | undefined
+  turnOf(id: string): ChatTurnState | undefined
+  chatTurns(id: string, last: number): Promise<ChatTurn[]>
+  /** Gives the session the name a person chose (release step 7), as agentSessionTitle leaves it; null or a blank name clears
+   *  it. Its record is written once, then a session whose agent runs is told again in the status it stands in, which the
+   *  app's push carries the name on. False for an id this manager does not hold, with nothing written or told. Never
+   *  rejects for a record it cannot write: that is logged, and the name holds until the Host restarts. */
+  rename(id: string, title: string | null): Promise<boolean>
+}
+
+/** What a terminal session of a registered agent is started with (S5b): `agentId` is the registration's `ext_` id, whose
+ *  preset must be one that opens in a terminal (Antigravity, OpenCode). */
+export interface AgentTerminalCreate {
+  agentId: string
+  cwd: string
+  title?: string
+  createdBy?: string
+  startedBy?: 'agent'
+  /** The session posts its progress to Slack (release step 5). */
+  slack?: boolean
+  /** The session's own choice of running without permission checks (release step 5, Task 7a: the start form's box): the
+   *  agent's own flag that approves without asking (true), or its asking launch (false), at the start and at every resume,
+   *  whatever the app-wide mode says. Absent, the app-wide mode is read at each start, as before. */
+  bypassPermissions?: boolean
+  /** The app's choice to ask a session that hit its quota limit to go on once it lifts (release step 9). Antigravity only:
+   *  the manager refuses it for any other preset, before anything is written, with `code: 'LIMIT_RESUME_UNSUPPORTED'`. */
+  limitResume?: AgentLimitChoice
+  /** The session's first prompt, on the agent's command line (release step 2: an agent coordinator's one-line launch
+   *  prompt, coordinatorLaunchPrompt; release step 7: the app's `firstPrompt`, the continue memo's pointer). Never given
+   *  again on a resume. */
+  initialPrompt?: string
+  /** A Run's coordinator (release step 2): a hidden registration is refused, as a deleted one is. Any other start of a
+   *  hidden one goes on, since hidden takes it out of the account list only. */
+  coordinator?: true
+  /** A past conversation the terminal opens on instead of a new one (release step 6): its id and the history store it was
+   *  read from. The Host checks the store against the agent and its version. Never with `initialPrompt`. */
+  conversation?: { id: string; store: AgentHistoryStore }
+}
+
+/** The Host's agent terminal sessions (host/agentTerminals.ts, S5b) as a structural port, so nothing in core imports the
+ *  Host. */
+export interface AgentTerminalsPort {
+  /** Rejects, before anything is written or started: `ENFORCE_UNAVAILABLE: agent-terminal` / `SANDBOX_UNAVAILABLE:
+   *  agent-terminal`; `code: 'NOT_FOUND'` for an unknown registration, and for a hidden one a `coordinator` start names;
+   *  `code: 'UNSUPPORTED_AGENT'` for one whose preset does not open in a terminal; `CWD_MISSING: …` for a folder that is
+   *  not there; the settings file's own error when it cannot be read; `code: 'UNSUPPORTED_VERSION'` (and `agent`) below
+   *  the preset's minimum, and for a `coordinator` start of an OpenCode whose version cannot be read, which would start
+   *  without Astera's commands; `code: 'COMMAND_REFUSED'` (and `agent`) for a command that cannot be run as registered;
+   *  `code: 'CONVERSATION_OPEN'` (`details.sessionId`) for a `conversation` a running session of this Host holds, or one
+   *  being resumed or started on it. A program that is not there, and a pty that cannot be
+   *  opened, reject with `code: 'PROVIDER_CRASH'` (and `agent`), and no session is recorded: on Windows the pty's own open
+   *  refuses a missing program (`File not found`); on macOS and Linux it is looked up on PATH before the pty is opened,
+   *  where node-pty would start a pty that ends at once. */
+  create(o: AgentTerminalCreate, c: { callerBoxed: boolean }): Promise<HostSession>
+  /** Every session this Host started, and every one an earlier Host left in the registry (ended), as `terminal` rows,
+   *  each with the state it last reported. */
+  list(): HostSession[]
+  has(id: string): boolean
+  /** Who started the session (`createdBy`), as its record says: the agent rules read it (ADR-UA-11). `preset` and
+   *  `conversationId` (once the agent has one) tell which agent's history its conversation is in. `customTitle` is the
+   *  name a person gave it (release step 7). */
+  record(id: string): { createdBy?: string; preset?: string; conversationId?: string; customTitle?: string } | undefined
+  /** Gives the session the name a person chose (release step 7), as agentSessionTitle leaves it; null or a blank name clears
+   *  it. Its record is written once, then a running session is told again as the state it is in (notify false), which the
+   *  app's push carries the name on; an ended one is told nothing. False for an id this Host does not hold, with nothing
+   *  written or told. Never rejects for a record it cannot write: that is logged, and the name holds until the Host
+   *  restarts. */
+  rename(id: string, title: string | null): Promise<boolean>
+  /** The session's last answer, trimmed, read from its agent's own history (agy's files, OpenCode's database) by its
+   *  conversation; null for a session this Host does not hold, one with no conversation yet (nothing is read), an empty
+   *  answer, a conversation the store does not hold, and a store that cannot be read (told in the Host's log): it never
+   *  rejects. */
+  lastAnswer(id: string): Promise<string | null>
+  /** Remembers the Slack thread the session owns (null: none), in its record, so a Host restart finds it. An unknown id is ignored. */
+  setSlackThread(id: string, t: NotedThread | null): void
+  /** Ends the session's pty: `killed` once it is sent its kill (the end itself comes through the pty's exit, as any end
+   *  does), `already-closed` for a session that is not running, `wait-ended` for one that is not running and whose record held a
+   *  usage-limit wait, which the stop ended. The record and the folder stay: a resume needs them.
+   *  Rejects `code: 'BUSY'` while the session is being resumed, `code: 'NOT_FOUND'` for an id this Host does not hold. */
+  stop(id: string): Promise<{ via: 'killed' | 'already-closed' | 'wait-ended' }>
+  /** Starts the agent again in the same session (id, folder, cwd, title and record) on the conversation it last
+   *  reported: agy with `--conversation`, OpenCode with `--session`. Asking, the version gate and the session's files are
+   *  read and written again, as at a start, and the last run's status is cleared first. Rejects, before anything is
+   *  started: `code: 'BUSY'` while it runs or is being resumed; `code: 'NO_CONVERSATION'` when it never reported a
+   *  conversation (a new session is the way on); `code: 'CONVERSATION_OPEN'` (`details.sessionId`) when another
+   *  session of this Host holds that conversation now; create's Enforce and sandbox refusals; `code: 'NOT_FOUND'` (and
+   *  `agent`) when its registration is gone; `code: 'UNSUPPORTED_AGENT'` when the registration no longer opens this
+   *  conversation in a terminal; then create's own folder, settings, version and command refusals. A program that is not
+   *  there, and a pty that cannot be opened, reject with `code: 'PROVIDER_CRASH'` as at a start, and the session stays
+   *  ended. */
+  resume(id: string, c: { callerBoxed: boolean }): Promise<HostSession>
+  /** Reads the registry once, at the Host's start: every record an earlier Host left is listed, ended (its pty died with
+   *  that Host), and can be resumed. Never rejects: a registry that cannot be read is logged and lists nothing. */
+  boot(): Promise<void>
+  /** Where the session stands, as `sessions send --wait` and the facts read it; null for an id this Host does not hold.
+   *  An ended one is `unknown` and not alive. `since` (epoch ms) is when a send began: a state the agent moved to before
+   *  then is the turn before's, and reads `unknown`. A state is timed when it changes, the same state said again is not
+   *  a new one: by the status file's own time when the file gave it, else when the Host received it. OpenCode's file is
+   *  written only on a change, so one newer than the state it gave times that state anew: a turn whose middle the Host
+   *  did not see. */
+  turnOf(id: string, since?: number): { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
+  /** agy's context and weekly quota from its statusLine, as last reported; null before it has, and always for OpenCode. */
+  usageOf(id: string): SessionUsage | null
+  /** The model agy's statusLine last named; null before it has, and always for OpenCode. */
+  modelOf(id: string): string | null
+  /** Each change of a session's state or prompt, and its end: one signal with `alive: false`, whatever came before it.
+   *  A resume is told as one signal with `alive: true` and state `unknown`. Returns the unsubscribe. */
+  subscribe(cb: (id: string, s: AgentTerminalSignal) => void): () => void
+}
+
+/** One agent terminal session's state as its manager tells it (S5b). */
+export interface AgentTerminalSignal {
+  state: SessionState
+  prompt: 'permission' | 'question' | null
+  /** False once, for its pty's end: the state is then `unknown`. True again from its resume on. */
+  alive: boolean
+  /** The agent's own title, when the OSC 7501 record that moved the state carried one. */
+  title?: string
+  /** A person is to be told (`session.input_needed`, the desktop notification): a move from `working` to `waiting`, or
+   *  into a waiting with a prompt from any other state or prompt. Never the first state after the start, which the
+   *  person who opened the session is looking at (agy's sign-in screen), and never a repeat. */
+  notify: boolean
+}
+
+/** The members of the ACP sessions' permission gate (host/acpPermissions.ts) the command layer and orchDeps call, as a
+ *  structural port beside AcpSessionsPort: the open cards of one session, every open card as `chats pending` lists it,
+ *  and one answer. `by` is who answered: the app is a person, a shell's CLI is `cli`. */
+export interface AcpGatePort {
+  open(sessionId: string): ChatRequest[]
+  prompts(sessionId?: string): ChatPrompt[]
+  answer(sessionId: string, requestId: string, a: ChatAnswer, by: 'person' | 'cli'): ChatAnswerResult
+}
+
+/** The Host's source for each fact of a session, by provider and kind (remote runtime design Phase 9, X1-06). An agent
+ *  terminal session (S5b) reads its status and prompt from agy's OSC 7501 records (`osc7501`) or OpenCode's status plugin
+ *  (`plugin`), and agy's usage from its statusLine (`agent-statusline`). */
 export interface SessionSources {
-  status: 'hooks' | 'rollout' | 'chat' | 'none'
-  prompt: 'hooks' | 'chat' | 'none'
-  usage: 'statusline' | 'rollout' | 'chat' | 'none'
+  status: 'hooks' | 'rollout' | 'chat' | 'osc7501' | 'plugin' | 'none'
+  prompt: 'hooks' | 'chat' | 'osc7501' | 'plugin' | 'none'
+  usage: 'statusline' | 'rollout' | 'chat' | 'agent-statusline' | 'none'
   conversation: 'transcript' | 'rollout' | 'chat' | 'none'
 }
 
@@ -290,8 +519,22 @@ export interface StartedWorker {
   sandboxKind?: SandboxKind
 }
 
+/** What `startCoordinator` is handed: one Run's coordinator, started on a Claude or Codex account, or as a registered
+ *  Antigravity or OpenCode agent (`ext_` id, release step 2), which the Host opens as an agent terminal session.
+ *  `brief` is the hand-over brief's **body**: the wiring writes it to a file and gives the session one line pointing at it
+ *  (handover.ts's coordinatorLaunchPrompt), since several lines cannot pass through argv. `sandbox`: the Job was made by
+ *  a sandboxed session (Job.sandboxed), and its coordinator starts in its CLI's sandbox (final fix pass, C3); never sent
+ *  with an agent. */
+export type CoordinatorStart = { runId: string; cwd: string; brief: string } & (
+  | { accountId: string; agentId?: never; sandbox?: true }
+  | { agentId: string; accountId?: never; sandbox?: never; limitResume?: AgentLimitChoice }
+)
+
 export interface OrchServerDeps {
   getState(): OrchState
+  /** The folder the app keeps pasted images in (`<profile>/attachments`); an image attachment to an agent chat session must
+   *  lie under it. Absent: no image is sent. */
+  attachmentsDir?: string
   /** `rollsBack`: this commit undoes an earlier commit of **the same command**, and the command left
    *  nothing else behind either (Host S3 follow-up A36). Only worker-start's failure rollback says
    *  so, after its own `openDispatch`, and only when `startWorker`'s error says the start left
@@ -344,6 +587,11 @@ export interface OrchServerDeps {
      *  asks for it (Task K fix rounds 1 and 2, the controller's rulings after E2); a worker, and a reviewer of a
      *  sandboxed session's work, never do (C3 refuses). */
     sandboxDenyOnly?: true
+    /** A revised Task's request (universal agents Task 12, revise.ts revisionSectionOf), forwarded to
+     *  OrchCoordinator.startWorker for the brief it writes. worker-start sets it on a revision past the first. */
+    revision?: RevisionSection
+    /** The Task was made by `tasks delegate`: its worker commits wherever it works, the project folder too (commitDuty). */
+    delegated?: true
   }): Promise<StartedWorker>
   releaseWorker(a: { dispatchId: string }): Promise<void>
   /** 그 세션의 롤링 체인을 버린다 — **세션은 죽이지 않는다**(releaseWorker 와 그 점이 다르다).
@@ -427,24 +675,18 @@ export interface OrchServerDeps {
    *
    *  주입되지 않으면 코디네이터를 띄우지 않는다 — `probeLimit`·`removeWorktrees` 와 같은 관례이고,
    *  그때 Run 은 앱이 돌린다(옛 동작). */
-  startCoordinator?(a: {
-    runId: string
-    cwd: string
-    accountId: string
-    /** 인계 브리핑의 **본문**. 배선이 이것을 파일로 쓰고, 세션에는 그 파일을 가리키는 한 줄만
-     *  넣는다(handover.ts 의 coordinatorLaunchPrompt) — 여러 줄은 argv 를 지나갈 수 없다. */
-    brief: string
-    /** The Job was made by a sandboxed session (Job.sandboxed): its coordinator starts in its CLI's sandbox (final fix
-     *  pass, C3). */
-    sandbox?: true
-  }): Promise<{ sessionId: string }>
+  startCoordinator?(a: CoordinatorStart): Promise<{ sessionId: string }>
   /** Stops a coordinator session `startCoordinator` opened, when the hand-over finds another one
    *  already in the Run's slot (Task 1 fix round 1, I2). Optional: without it that session is left
-   *  running and the command says so in the log. `reason` is why, for the log line of whoever stops it. */
+   *  running and the command says so in the log. `reason` is why, for the log line of whoever stops it.
+   *  An agent coordinator's `agt_` id is stopped by the Host's agent terminals (release step 2). */
   stopCoordinator?(sessionId: string, reason?: string): Promise<void>
   /** How long `runs resume` waits for a stopped coordinator's slot to empty before it refuses (review
    *  fix round 1, I2). Absent means RESUME_STOP_WAIT_MS; tests shorten it. */
   resumeStopWaitMs?: number
+  /** How long `tasks cancel` waits for the end of what it stopped to be seen before it answers (universal agents Task
+   *  14). Absent means CANCEL_SEEN_WAIT_MS; tests shorten it. */
+  cancelWaitMs?: number
   /** Records a `check --wait` long-poll entering, for this Run and caller session; the returned
    *  function records its exit (final round 2, I-A; checkWaits.ts). Optional: the Host's command server,
    *  where every CLI call is served, wires it; the app serves no session's `check` and does not. */
@@ -698,6 +940,23 @@ export interface OrchServerDeps {
    *  when it holds one, the app's otherwise), its last turn's error, and the prompt it is waiting on.
    *  `undefined` when nobody can say. */
   chatTurn?(id: string): Promise<ChatTurnState | undefined>
+  /** The Host's ACP agent sessions (S5 Task 9, host/acpSessions.ts) and their permission gate: `sessions create --agent`
+   *  starts one, and the sessions and chats commands reach one by its `acp_` id, before any chat name would forward it
+   *  to an attached app. **Only the Host injects it**; absent, `--agent` answers 409 and no `acp_` id is known. */
+  acpSessions?: AcpSessionsPort & { gate: AcpGatePort }
+  /** The Host's agent terminal sessions (S5b, host/agentTerminals.ts): `sessions create --agent --kind terminal` starts
+   *  one, and `sessions list --acp` lists them beside the ACP sessions, as the agent sessions started with --agent. Their
+   *  read, send and turn are a terminal's, through `listSessions`, `readSession`, `sendSession` and `sessionTurn`, which
+   *  the Host joins them into. **Only the Host injects it**; absent, `--agent --kind terminal` answers 409. `stop` ends an
+   *  agent coordinator (release step 2): the Host's `stopCoordinator` sends it an `agt_` id. `rename` is `agent-rename`'s
+   *  (release step 7). */
+  agentTerminals?: Pick<AgentTerminalsPort, 'create' | 'list' | 'stop' | 'rename'>
+  /** The Host's one input path into agent sessions (release step 5, host/agentInput.ts): the scheduler's and Slack's text,
+   *  typed only when the agent is free. **Only the Host injects it**; absent, `agent-send` answers 409. */
+  agentInput?: AgentInput
+  /** Whether this Host can start an Antigravity or OpenCode coordinator (agent terminals and a specs folder). False: run-create
+   *  refuses `--coordinator-agent` before anything is written. Absent is as before: only `agentTerminals` decides. */
+  canStartAgentCoordinator?: boolean
   /** GitHub through the user's gh (MCP P2-B): the runner, and the worktree registry's entry for a
    *  Run's worktree (its branch, base and repository), or null when the registry does not hold it.
    *  `worktreeOf` is absent on a Host that never loaded its registry (one with no spawner).
@@ -705,6 +964,10 @@ export interface OrchServerDeps {
    *  over a base, and the worktree's uncommitted change count (throws when git cannot read it).
    *  **Only the Host injects it**: gh runs on the Host's PATH and login. Absent, the `github-*`
    *  commands answer 409. */
+  /** The turn log of an external agent's attempt, a file the Host writes itself (exec/externalWork.ts, `<profile>/orch/review-logs`), or null
+   *  when none was written. `tasks-output` answers an external attempt from it, so it needs no app and no terminal tail. Absent,
+   *  such an attempt reads as recorded nothing. */
+  readExternalLog?(a: { taskId: string; dispatchId: string }): Promise<string | null>
   /** A Run's changed files and one file's diff from this machine's git (remote runtime design Phase 10):
    *  `core/git/changes.ts` over a repo and a range. The Host and the app both inject it. Absent, `runs-changed-files`
    *  and `runs-diff` answer 409. */
@@ -746,8 +1009,9 @@ export interface OrchServerDeps {
   readAgentProfiles?(): Promise<AgentProfileStore>
   /** Whether the app-wide permission mode skips permission checks (app-settings.json's agentPermissionMode is 'yolo'),
    *  read per call when an agent's shell, an MCP client or a plugin starts work as a profile that runs without them
-   *  (`profileBypassRefusal`). Rejects with RepairNeeded when the file cannot be read. **Only the Host injects it**: the
-   *  app answers only its own UI, a person. Absent, such a caller is refused. */
+   *  (`profileBypassRefusal`), or an agent session that does (`agentSessionBypassRefusal`). Rejects with RepairNeeded when
+   *  the file cannot be read. **Only the Host injects it**: the app answers only its own UI, a person. Absent, such a
+   *  caller is refused. */
   appWideYolo?(): Promise<boolean>
   /** The job-source plugins (plugin Phase 4 J10): which there are and a question to one. **Only the Host injects it**,
    *  from its plugin manager and runtime; absent, the sources are GitHub's alone. */
@@ -765,6 +1029,10 @@ export interface OrchServerDeps {
    *  `tasks-get` total. **Only the Host injects it**, from its token store (host/tokens/store.ts): it reads the sessions.
    *  Absent, the two leave their token fields out. */
   spentTokens?(): readonly SpentTokens[]
+  /** The agents Astera knows (universal agents Task 6): `agents-list`, `agents-inspect` and `agents-doctor`, over the
+   *  catalog and the registrations in app-settings.json. **Only the Host injects it** (host/agents.ts); absent, the three
+   *  answer 409. */
+  agents?: AgentCommands
 }
 
 /** A plugin as the early refusal reads it (plugin Phase 5 C7). */
@@ -851,6 +1119,11 @@ const refused = (r: { error: string; missing?: true }): Reply =>
   r.missing ? notFound(r.error) : bad(r.error)
 const denied = (msg: string): Reply => ({ status: 403, body: { error: msg } })
 const conflict = (msg: string): Reply => ({ status: 409, body: { error: msg } })
+/** An answer that names its failure by `code` (and what else the caller needs to tell it apart, `details`). */
+const coded = (status: number, msg: string, code: string, details?: Record<string, unknown>): Reply => ({
+  status,
+  body: { error: msg, code, ...(details ? { details } : {}) }
+})
 
 /** A lifecycle Task is carried by Astera (GitHub lifecycle §3.3): no worker is started on it by request. */
 const LIFECYCLE_NO_WORKER = 'Astera carries this Task through GitHub itself; it has no worker'
@@ -1134,7 +1407,15 @@ const COORDINATOR_ONLY = new Set([
   'check',
   'inbox',
   // A worker placing another Task is nested orchestration, refused for worker-start's reason.
-  'tasks-dispatch'
+  'tasks-dispatch',
+  // A worker handing work on is nested orchestration too, as its task-create is (universal agents Task 10).
+  'tasks-delegate',
+  // A worker sending a Task back to be done again is too (universal agents Task 12).
+  'tasks-revise',
+  // So is a worker putting a Task before a reviewer of its choosing (universal agents Task 13).
+  'tasks-review',
+  // And a worker stopping a Task's work, as its worker-stop is (universal agents Task 14).
+  'tasks-cancel'
 ])
 
 /** Session-task commands answer to the work-unit tracking toggle, not the orchestration one. They
@@ -1294,6 +1575,12 @@ export { FOLLOW_WINDOW_MS }
  *  waits EXIT_DEFER_MS (3 s) after the process exits, so a stop that landed has emptied the slot well
  *  within this. */
 export const RESUME_STOP_WAIT_MS = 10_000
+/** How long `tasks cancel` waits for the end of what it stopped to be seen (universal agents Task 14): the stop and kill
+ *  graces the code already has, added up along the slowest path, an external agent's. Its run sees the closed Dispatch at
+ *  its next poll (EXTERNAL_OPEN_POLL_MS), lets the agent end its turn (CANCEL_WAIT_MS), then kills its process group,
+ *  which has GROUP_KILL_GRACE_MS before SIGKILL. An account worker's session end reaches handleExit EXIT_DEFER_MS (3 s)
+ *  after the exit, within it. Past it the answer says unconfirmed, and an end seen later still confirms the cancel. */
+export const CANCEL_SEEN_WAIT_MS = EXTERNAL_OPEN_POLL_MS + CANCEL_WAIT_MS + GROUP_KILL_GRACE_MS
 export const FOLLOW_WINDOW_MAX_MS = 60_000
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -1379,7 +1666,7 @@ const profileRefused = (reason: 'agent-profile-unavailable' | 'agent-profile-no-
 
 /** Who asks, as the agent rules read it: the Host connection's role, and on a remote controller the principal the Host
  *  bound it to (OrchCaller.principal). */
-type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal }
+export type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal }
 
 /** A caller that is an agent rather than a person: an agent session's shell (the CLI with a session id), an MCP client
  *  or a plugin. The app and a person's own shell (the CLI with none) are a person's. A remote controller is a person's
@@ -1391,6 +1678,277 @@ export const agentCaller = (caller: RuleCaller): boolean =>
   caller.role === 'plugin' ||
   (caller.role === 'cli' && caller.sessionId !== '') ||
   (caller.role === 'controller' && caller.principal?.kind !== 'person')
+
+/** Who an ACP agent session belongs to, as its record's `createdBy` names it (S5 Task 9, ADR-UA-11): the agent session
+ *  that started it, or a remote controller's client, which has no session (orch.ts drops it). Undefined for a caller
+ *  with neither: a person, an MCP client, a plugin. */
+export function acpCreatorOf(caller: RuleCaller): string | undefined {
+  if (caller.role === 'controller') return caller.principal ? `controller:${caller.principal.clientId}` : undefined
+  if (caller.sessionId === '' || caller.sessionId === APP_CALLER || caller.sessionId === HOST_CALLER) return undefined
+  return caller.sessionId
+}
+
+/** **An agent reaches only the ACP sessions it started** (S5 Task 9, ADR-UA-11): an agent caller reading, sending to,
+ *  answering or changing an ACP session is refused with a 403 that names the id unless the session's record names it
+ *  as its creator. A person is not bound, and an agent with no identity to be named by (an MCP client, a plugin) reaches
+ *  none. Null for a caller the rule lets through and for an id the sessions do not hold, which keeps its own answer. */
+export function acpScopeRefusal(acp: Pick<AcpSessionsPort, 'has' | 'record'>, caller: RuleCaller, id: string): Reply | null {
+  if (!agentCaller(caller) || !acp.has(id)) return null
+  const creator = acpCreatorOf(caller)
+  if (creator !== undefined && acp.record(id)?.createdBy === creator) return null
+  return denied(withUnsaidNote(caller, `agent session ${id} was not started by this caller: an agent reaches only the agent sessions it started`))
+}
+
+/** What `sessions create --agent` answers when the Host's ACP session manager refused or the agent did not start (S5
+ *  Task 9), and `sessions resume` for the same refusals (Task 10, host/remoteSessions.ts). Enforce and a sandboxed caller
+ *  are 409 with their code (ACP is no sandbox, UA-18); an unknown registration is 404; a start failure is 424 with the
+ *  agent's error code and name, and a sign-in is said as what to do (the app words the code itself). */
+export function acpStartRefusal(e: unknown): Reply {
+  const message = e instanceof Error ? e.message : String(e)
+  const code = (e as { code?: unknown } | null)?.code
+  const agent = (e as { agent?: unknown } | null)?.agent
+  for (const prefix of ['ENFORCE_UNAVAILABLE', 'SANDBOX_UNAVAILABLE'])
+    if (message.startsWith(`${prefix}:`)) return { status: 409, body: { error: message, code: prefix } }
+  if (code === 'NOT_FOUND') return notFound(message)
+  if (message.startsWith('CWD_MISSING')) return { status: 400, body: { error: message, code: 'CWD_MISSING' } }
+  if (typeof code === 'string' && typeof agent === 'string')
+    return {
+      status: 424,
+      body: { error: code === 'AUTH_REQUIRED' ? `${agent} needs you to sign in. Run its command in a terminal, sign in, then try again.` : message, code, agent }
+    }
+  // The Host is leaving: nothing was started
+  if (code === 'CANCELED') return { status: 409, body: { error: message, code } }
+  return bad(`could not start the session: ${message}`)
+}
+
+const AGY_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// OpenCode 1.x and 2.x name a session alike: `ses_` and 26 base62 characters (a range, so a longer one is not turned away)
+const OPENCODE_CONVERSATION_ID = /^ses_[0-9A-Za-z]{20,40}$/
+const HISTORY_STORES: readonly AgentHistoryStore[] = ['agy', 'opencode-v1', 'opencode-v2']
+
+/** The most a terminal agent's first prompt may hold (release step 7, Task 5): the continue memo's pointer is one line
+ *  naming a file, far shorter. */
+const FIRST_PROMPT_MAX = 1000
+/** What a first prompt on a command line may not hold: a control character (C0, DEL, C1), whose line break would end the
+ *  line, and the Unicode line and paragraph separators. */
+// eslint-disable-next-line no-control-regex
+const FIRST_PROMPT_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
+
+/** The longest prompt a limit-resume choice carries, in characters. */
+const LIMIT_RESUME_PROMPT_MAX = 500
+
+/** `sessions-create`'s app-only `limitResume` read: an object whose optional `prompt` is a string of at most 500
+ *  characters, trimmed; a blank one is dropped. */
+function limitChoiceOf(v: unknown): { value: AgentLimitChoice } | { error: string } {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return { error: 'limitResume is an object: { prompt? }' }
+  const prompt = (v as { prompt?: unknown }).prompt
+  if (prompt === undefined) return { value: {} }
+  if (typeof prompt !== 'string') return { error: 'limitResume.prompt is text' }
+  if (prompt.length > LIMIT_RESUME_PROMPT_MAX) return { error: `limitResume.prompt is at most ${LIMIT_RESUME_PROMPT_MAX} characters` }
+  const trimmed = prompt.trim()
+  return { value: trimmed === '' ? {} : { prompt: trimmed } }
+}
+
+/** `sessions-create`'s app-only `firstPrompt` (release step 7, Task 5) read: one line of 1 to FIRST_PROMPT_MAX characters,
+ *  not blank, with no control character; else what is wrong with it. */
+function firstPromptOf(v: unknown): string | { error: string } {
+  if (typeof v !== 'string' || v.trim() === '') return { error: 'firstPrompt needs a value: one line, the first thing the session is asked' }
+  if (v.length > FIRST_PROMPT_MAX) return { error: `firstPrompt is at most ${FIRST_PROMPT_MAX} characters: it is passed on the command line` }
+  if (FIRST_PROMPT_UNSAFE.test(v)) return { error: 'firstPrompt is one line with no control characters: it is passed on the command line' }
+  return v
+}
+
+/** `sessions create --conversation <id> --conversation-store <store>` read: null when none is asked, else the conversation
+ *  with its id in its store's shape, or what is wrong with it. Both being given is checked by the caller. */
+function conversationOf(args: Record<string, unknown>): { id: string; store: AgentHistoryStore } | { error: string } | null {
+  if (args.conversation === undefined && args.conversationStore === undefined) return null
+  const store = HISTORY_STORES.find((x) => x === args.conversationStore)
+  if (store === undefined) return { error: `--conversation-store is one of ${HISTORY_STORES.join(', ')}` }
+  const id = str(args.conversation)
+  if (id === null || !(store === 'agy' ? AGY_CONVERSATION_ID : OPENCODE_CONVERSATION_ID).test(id)) return { error: `--conversation is not a conversation id of the ${store} store: ${store === 'agy' ? 'a UUID' : '`ses_` and its letters and digits'}` }
+  // agy keeps its ids lower-case (its folders are named by them), so an upper-case one is the same conversation; an
+  // OpenCode id is case-sensitive and passed as given
+  return { id: store === 'agy' ? id.toLowerCase() : id, store }
+}
+
+/** What `sessions create --agent --kind terminal` answers when the Host's agent terminal manager refused or the agent did
+ *  not start (S5b Task 7): an ACP start's answers (acpStartRefusal), and a registration whose preset opens no terminal is
+ *  a 400 with its code, whose sentence names the presets that do. */
+function agentTerminalStartRefusal(e: unknown): Reply {
+  const code = (e as { code?: unknown } | null)?.code
+  const message = e instanceof Error ? e.message : String(e)
+  if (code === 'UNSUPPORTED_AGENT') return { status: 400, body: { error: message, code } }
+  if (code === 'LIMIT_RESUME_UNSUPPORTED') return coded(409, message, code)
+  return conversationStartRefusal(e) ?? acpStartRefusal(e)
+}
+
+/** What a start on a past conversation answers for the conversation's own refusals, a terminal's (release step 6) and a
+ *  chat's (round 3, R10) alike; null for any other. */
+function conversationStartRefusal(e: unknown): Reply | null {
+  const code = (e as { code?: unknown } | null)?.code
+  const message = e instanceof Error ? e.message : String(e)
+  // A conversation of another agent is a wrong request; one the agent's version cannot open (or whose version is unknown) is
+  // a state the person can change
+  if (code === 'CONVERSATION_AGENT_MISMATCH') return { status: 400, body: { error: message, code } }
+  if (code === 'CONVERSATION_VERSION_UNKNOWN') return coded(409, message, code)
+  // CONVERSATION_OPEN: a running session of the Host continues it, named in `details.sessionId`
+  if (code === 'CONVERSATION_STORE_MISMATCH' || code === 'CONVERSATION_OPEN') {
+    const details = (e as { details?: unknown }).details
+    return coded(409, message, code, details !== null && typeof details === 'object' ? (details as Record<string, unknown>) : undefined)
+  }
+  return null
+}
+
+/** Whether a `sessions send` comes from an agent rather than a person: an agent session's shell, an MCP client (it calls
+ *  with an empty session id, as a shell does) or a remote controller that is an agent (remote governance design §7.3). */
+function sendFromAgent(caller: RuleCaller): boolean {
+  const fromMcp = caller.role === 'mcp'
+  const fromController = caller.role === 'controller' && agentCaller(caller)
+  return (caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) || fromMcp || fromController
+}
+/** A person's send (a shell, the app) is a person's prompt, written marked down to the pty or process: it ends what a
+ *  finished Run's or an ended attempt's session still holds, and an agent's or the Host's does not (observe deferred fix
+ *  round 2, Minor b). */
+const personSendOf = (caller: RuleCaller): { person: true } | undefined =>
+  !sendFromAgent(caller) && caller.sessionId !== HOST_CALLER ? { person: true } : undefined
+
+/** The most attachments one send to an agent chat session carries. */
+const ATTACHMENTS_MAX = 20
+const ACP_IMAGE_MIMES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
+/** `sessions send`'s app-only `attachments` read and checked, before any file is touched: links by location only, images
+ *  only from the app's attachments folder, within the size cap, of a type an agent takes, and only for an agent whose
+ *  prompt accepts images. Each failure is a reply; nothing is sent then. */
+async function acpAttachmentsOf(
+  v: unknown,
+  acp: NonNullable<OrchServerDeps['acpSessions']>,
+  id: string,
+  attachmentsDir: string | undefined
+): Promise<AcpAttachment[] | Reply> {
+  if (!Array.isArray(v) || v.length === 0) return bad('attachments is a list of {kind, path} to attach, at least one')
+  if (v.length > ATTACHMENTS_MAX) return bad(`at most ${ATTACHMENTS_MAX} attachments go with one message`)
+  const out: AcpAttachment[] = []
+  for (const raw of v as unknown[]) {
+    const a = raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+    if (typeof a.path !== 'string' || !nodePath.isAbsolute(a.path)) return bad('every attachment names an absolute path')
+    if (a.kind === 'link') out.push({ kind: 'link', path: a.path })
+    else if (a.kind === 'image') {
+      if (typeof a.mime !== 'string' || !ACP_IMAGE_MIMES.has(a.mime)) return bad('an image attachment is image/png, image/jpeg, image/gif or image/webp')
+      out.push({ kind: 'image', path: a.path, mime: a.mime })
+    } else return bad("an attachment's kind is link or image")
+  }
+  const images = out.filter((a) => a.kind === 'image')
+  if (images.length === 0) return out
+  const dir = attachmentsDir
+  if (dir === undefined) return conflict('image attachments are not available here')
+  for (const a of images) {
+    const resolved = nodePath.resolve(a.path)
+    if (!isUnder(dir, resolved)) return bad('an image attachment lies in the app’s attachments folder')
+  }
+  if (acp.promptCapabilities?.(id)?.image !== true)
+    return { status: 409, body: { error: `session ${id}'s agent does not take images`, code: 'ATTACHMENT_UNSUPPORTED' } }
+  for (const a of images) {
+    let size: number
+    try {
+      const st = await fsp.stat(a.path)
+      if (!st.isFile()) return bad('an image attachment is a file')
+      size = st.size
+    } catch {
+      return bad('an image attachment could not be found')
+    }
+    if (size > ACP_IMAGE_MAX_BYTES) return bad(`an image attachment is at most ${ACP_IMAGE_MAX_BYTES / 1024 / 1024} MiB`)
+  }
+  return out
+}
+
+/** `sessions send` to an ACP agent session (S5 Task 9): one prompt through the Host's manager, which refuses it (BUSY,
+ *  naming the lifecycle) unless the session is ready; nothing is queued. `--wait` reads the manager's turn as a chat's
+ *  adapter is read: `idle` ends the wait once `working` was seen, a card (`waiting`) at once. An agent caller reaches
+ *  only a session it started (ADR-UA-11); a sandboxed caller does not send to it (`inSandbox`: an ACP session is never
+ *  sandboxed). */
+async function sendToAcp(
+  acp: NonNullable<OrchServerDeps['acpSessions']>,
+  caller: RuleCaller,
+  id: string,
+  text: string,
+  args: Record<string, unknown>,
+  inSandbox: (() => boolean | Promise<boolean>) | null,
+  attachmentsDir?: string
+): Promise<Reply> {
+  const refused = acpScopeRefusal(acp, caller, id)
+  if (refused) return refused
+  let attachments: AcpAttachment[] | undefined
+  if (args.attachments !== undefined) {
+    const checked = await acpAttachmentsOf(args.attachments, acp, id, attachmentsDir)
+    if (!Array.isArray(checked)) return checked
+    attachments = checked
+  }
+  if (args.noEnter !== undefined) return bad(`--no-enter is for terminal sessions; ${id} is a chat session, where a send is one turn`)
+  if (inSandbox && !(await inSandbox())) return outsideSandbox(`session ${id}`)
+  const wait = args.wait === true
+  // An observed replay (host/orch.ts OBSERVED) waits again for the turn the first call sent; it sends nothing again
+  const resuming = wait && args.resumeWait === true
+  const timeoutMs = typeof args.timeoutMs === 'number' && args.timeoutMs >= 0 ? args.timeoutMs : DEFAULT_WAIT_TIMEOUT_MS
+  let sawWorking = resuming
+  const waitFor = async (): Promise<TurnEnding | null> => {
+    const t = acp.turnOf(id)
+    if (t === undefined || !t.alive) return { state: 'exited' }
+    if (t.status === 'working') sawWorking = true
+    if (t.status === 'waiting') {
+      const p = t.prompt
+      return { state: 'prompt', ...(p ? { promptId: p.id } : {}), prompt: p ? { kind: p.kind, tool: p.tool, summary: p.summary } : { kind: 'approval' } }
+    }
+    if (t.status === 'idle' && sawWorking) return t.error ? { state: 'ended', error: t.error } : { state: 'ended' }
+    return null
+  }
+  if (resuming) return okBody({ id, sent: true, turn: await pollTurn(waitFor, timeoutMs) })
+  try {
+    await (attachments ? acp.send(id, text, personSendOf(caller), attachments) : acp.send(id, text, personSendOf(caller)))
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
+    const code = (e as { code?: unknown } | null)?.code
+    if (code === 'NOT_FOUND') return notFound(`unknown session: ${id}`)
+    return conflict(code === 'BUSY' ? message : `could not send to ${id}: ${message}`)
+  }
+  return okBody(wait ? { id, sent: true, turn: await pollTurn(waitFor, timeoutMs) } : { id, sent: true })
+}
+
+/** `sessions create`'s folder. An MCP client starts a session only in a registered project's root, never an arbitrary
+ *  folder (MCP P1 design §2, Q5), and a remote controller only on the Runtime's own registered paths (remote runtime
+ *  design §4.8); each gets the registered root, not its own spelling. */
+function sessionCwdOf(s: OrchState, caller: RuleCaller, asked: string): { cwd: string } | { refused: Reply } {
+  if (caller.role !== 'mcp' && caller.role !== 'controller') return { cwd: asked }
+  const project = findProjectByPath(s, asked)
+  if (!project) return { refused: denied(`${caller.role === 'mcp' ? 'MCP clients' : 'Remote controllers'} start sessions only in a registered project`) }
+  return { cwd: project.path }
+}
+
+/** A worker's read of another Run's Task or Run (collaboration reads, ADR-UA-11): refused with a 403 that names the id
+ *  and carries none of what it addressed. Null for every caller the rule does not bind (a person, a coordinator, a plain
+ *  agent session, MCP) and for an id that names nothing, which keeps its own not-found answer. */
+function taskScopeRefusal(s: OrchState, caller: RuleCaller, taskId: string): Reply | null {
+  const scope = callerScopeOf(s, { sessionId: caller.sessionId, agent: agentCaller(caller) })
+  if (!scopeBinds(scope) || !s.tasks.some((t) => t.id === taskId) || taskInScope(s, scope, taskId)) return null
+  return denied(`task ${taskId} is not in a Run this session works on`)
+}
+function runScopeRefusal(s: OrchState, caller: RuleCaller, runId: string): Reply | null {
+  const scope = callerScopeOf(s, { sessionId: caller.sessionId, agent: agentCaller(caller) })
+  if (!scopeBinds(scope) || !s.runs.some((r) => r.id === runId) || runInScope(scope, runId)) return null
+  return denied(`run ${runId} is not a Run this session works on`)
+}
+
+/** The Run `--run` names for the agents reads (agents-eligible, agents-matrix), or none without it. A Job id reads its
+ *  latest Run, as the other run reads do, and a Job not run yet is read by its own sandbox (eligible.ts runJobSandboxed),
+ *  so a Task of its plan can name its reviewer (universal agents Task 18). An unknown one is 404; a worker session may
+ *  name only a Run it works on. */
+function agentsRunOf(s: OrchState, caller: RuleCaller, args: Record<string, unknown>): { runId?: string } | { refused: Reply } {
+  const asked = str(args.run) ?? str(args.runId)
+  if (!asked) return {}
+  const runId = resolveRunId(s, asked) ?? asked
+  if (!s.runs.some((r) => r.id === runId) && !s.jobs.some((j) => j.id === runId)) return { refused: notFound(`unknown run: ${asked}`) }
+  const outOfScope = runScopeRefusal(s, caller, runId)
+  return outOfScope ? { refused: outOfScope } : { runId }
+}
 
 /** How a refusal of an agent names a remote controller (remote governance design §7.3). */
 const REMOTE_AGENT = 'an agent on another computer (an MCP client or a CLI inside an agent session)'
@@ -1441,8 +1999,9 @@ export async function promptRefusal(
 }
 
 /** The commands whose work starts in the sandbox when a sandboxed session asks (final fix pass, C3): a session, a Job
- *  (its coordinator and workers), a Task (its workers), a worker. `tasks add` is `task-create` under another name. */
-const STARTS_WORK: ReadonlySet<string> = new Set(['sessions-create', 'run-create', 'task-create', 'worker-start'])
+ *  (its coordinator and workers), a Task (its workers), a worker. `tasks add` is `task-create` under another name;
+ *  `tasks delegate` makes a Task as task-create does, and Astera starts its worker (universal agents Task 10). */
+const STARTS_WORK: ReadonlySet<string> = new Set(['sessions-create', 'run-create', 'task-create', 'tasks-delegate', 'worker-start'])
 
 /** Whether a session the Host holds runs in its CLI's sandbox (OrchServerDeps.sessionSandboxed), answered in the same
  *  turn when the dep answers so; a session it does not hold, or a caller with no such dep, reads as outside it. */
@@ -1490,6 +2049,8 @@ const HANDS_WORK: ReadonlySet<string> = new Set([
   'runs-reconverge',
   'tasks-dispatch',
   'task-update',
+  'tasks-revise',
+  'tasks-review',
   'gate-resolve',
   'worker-start',
   'reply',
@@ -1563,6 +2124,10 @@ function outsideSandboxTarget(
     }
     case 'tasks-dispatch':
       return ofTask(s.tasks.find((t) => t.id === str(args.id)))
+    // Back to ready, where it is placed again; or before a reviewer, whose verdict may open a repair
+    case 'tasks-revise':
+    case 'tasks-review':
+      return ofTask(s.tasks.find((t) => t.id === str(args.task ?? args.taskId ?? args.id)))
     case 'task-update': {
       // `--convergence off` stops the Task's repairs, and the two stopping statuses stop the Task
       const status = str(args.status)
@@ -1677,14 +2242,9 @@ function revokedPauseRefusal(s: OrchState, caller: RuleCaller, cmd: string, args
  *  Null when the caller may. */
 async function profileBypassRefusal(deps: OrchServerDeps, caller: RuleCaller, profile: AgentProfile): Promise<Reply | null> {
   if (profile.permission !== 'bypass' || !agentCaller(caller)) return null
-  let yolo: boolean
-  try {
-    yolo = (await deps.appWideYolo?.()) === true
-  } catch (e) {
-    const refused = conflict(`Astera's permission setting could not be read: ${e instanceof Error ? e.message : String(e)}`)
-    return e instanceof RepairNeeded ? { ...refused, body: { ...(refused.body as object), repair: e.file } } : refused
-  }
-  if (yolo) return null
+  const yolo = await appWideYoloOrRefusal(deps)
+  if (yolo === true) return null
+  if (yolo !== false) return yolo
   return {
     status: 403,
     body: {
@@ -1695,6 +2255,41 @@ async function profileBypassRefusal(deps: OrchServerDeps, caller: RuleCaller, pr
           `from the app or your own shell`
       ),
       reason: 'agent-profile-bypass-refused'
+    }
+  }
+}
+
+/** Whether the app-wide mode skips permission checks, for the refusals of an agent's start without them; absent (a caller
+ *  that is not the Host), false. A settings file that cannot be read is the reply that refuses and names the file: it may
+ *  have said manual. */
+async function appWideYoloOrRefusal(deps: OrchServerDeps): Promise<boolean | Reply> {
+  try {
+    return (await deps.appWideYolo?.()) === true
+  } catch (e) {
+    const refused = conflict(`Astera's permission setting could not be read: ${e instanceof Error ? e.message : String(e)}`)
+    return e instanceof RepairNeeded ? { ...refused, body: { ...(refused.body as object), repair: e.file } } : refused
+  }
+}
+
+/** The same decision for an agent session's own choice (release step 5, Task 7a): an agent (`agentCaller`) may start an
+ *  Antigravity, OpenCode or other external agent's session that runs without permission checks only while the app-wide
+ *  mode already skips them, so the start form's box is never an agent's way around the app's own setting. A person is not
+ *  asked, and neither is a start that keeps the checks. Null when the caller may. */
+async function agentSessionBypassRefusal(deps: OrchServerDeps, caller: RuleCaller): Promise<Reply | null> {
+  if (!agentCaller(caller)) return null
+  const yolo = await appWideYoloOrRefusal(deps)
+  if (yolo === true) return null
+  if (yolo !== false) return yolo
+  return {
+    status: 403,
+    body: {
+      error: withUnsaidNote(
+        caller,
+        `${caller.role === 'controller' ? REMOTE_AGENT : 'an agent or a plugin'} may start an agent session that runs without permission checks ` +
+          `only while Astera's own setting "Run agents without permission checks" is on. Turn that on in Settings, start the session ` +
+          `with its checks, or start it yourself from the app or your own shell`
+      ),
+      reason: 'agent-session-bypass-refused'
     }
   }
 }
@@ -1732,6 +2327,45 @@ async function profileFor(
 function drivesRun(s: OrchState, caller: { sessionId: string }, runId: string): boolean {
   const run = s.runs.find((r) => r.id === runId)
   return run !== undefined && run.coordinatorSessionId === caller.sessionId && outcomeOf(s, run.id) === 'running'
+}
+
+/** Release step 2: the caller holds the coordinator slot of a Run whose Job has an Antigravity or OpenCode coordinator,
+ *  whatever the Run's outcome (a finished Run's coordinator is still that agent: it may not use another account to bring
+ *  the Run back). Not `drivesRun`, which asks the Run is running. */
+function holdsAgentCoordinatorSlot(s: OrchState, caller: { sessionId: string }, runId: string): boolean {
+  if (!caller.sessionId) return false
+  const run = s.runs.find((r) => r.id === runId)
+  if (!run || run.coordinatorSessionId !== caller.sessionId) return false
+  return appCoordinatorOf(s.jobs.find((j) => j.id === run.jobId))?.kind === 'agent'
+}
+
+/** The Job whose agent coordinator this caller is: it holds the slot of a Run (`holdsAgentCoordinatorSlot`, any outcome) of a Job that has an Antigravity
+ *  or OpenCode coordinator. The rule is the caller's, whatever Run or Job a command names (final review I1). */
+function agentCoordinatorJobOfCaller(s: OrchState, caller: { sessionId: string }): Job | undefined {
+  if (!caller.sessionId) return undefined
+  for (const run of s.runs) {
+    if (run.coordinatorSessionId !== caller.sessionId) continue
+    const job = s.jobs.find((j) => j.id === run.jobId)
+    if (appCoordinatorOf(job)?.kind === 'agent') return job
+  }
+  return undefined
+}
+
+/** The same rule asked of the caller alone: any account it names (a reviewer, a session, a coordinator) is its Job's
+ *  worker account. Null for anyone who is not an agent coordinator. */
+function agentCoordinatorCallerRefusal(s: OrchState, caller: { sessionId: string }, accountIds: readonly string[]): Reply | null {
+  return workerAccountRefusal(agentCoordinatorJobOfCaller(s, caller), accountIds, [])
+}
+
+function workerAccountRefusal(job: Job | undefined, accountIds: readonly string[], ownAccountIds: readonly string[]): Reply | null {
+  if (appCoordinatorOf(job)?.kind !== 'agent') return null
+  const worker = job?.workerAccountId || undefined
+  if (accountIds.every((id) => id === worker || ownAccountIds.includes(id))) return null
+  return conflict(
+    worker !== undefined
+      ? `this Run's coordinator may start Claude or Codex work only on its worker account ${worker}; hand other work to a registered agent with tasks delegate`
+      : `this Run's coordinator has no worker account: hand the Task to a registered agent with tasks delegate`
+  )
 }
 
 /** The agent profile store, or the reply that refuses: a caller with no reader, or a store that cannot be read, which
@@ -1793,6 +2427,226 @@ async function archivedNamesOf(deps: OrchServerDeps, s: OrchState, jobs: readonl
  *  a person (design §5), so it is null here, while a store that cannot be read refuses, since it may hold one. */
 async function inheritedBypassRefusal(deps: OrchServerDeps, caller: RuleCaller, id: string): Promise<Reply | null> {
   return startRefusal(deps, caller, [id])
+}
+
+/** Who works a new Task, and as which agent profile: task-create's checks of its worker, shared with tasks-delegate
+ *  (universal agents Task 10) so the two cannot drift. `externalAgent` and `account` are the raw values; `flags` names
+ *  them in the refusals (`--external-agent` and `--account` for task-create, `--agent` for tasks-delegate).
+ *
+ *  `hostPlaced`: Astera places the Task itself (Task.hostPlaced), so a Job its coordinator drives may take an external
+ *  agent's Task; without it that is refused, since a coordinator places its own Tasks with worker-start and an external
+ *  agent's never starts there. Every other rule holds for both: a sandboxed caller does not hand work to an external
+ *  agent, a sandboxed Job's work never goes to one, accounts are checked as `run-create --coordinator-account`'s are, and
+ *  the Job's agent profile is inherited and asked about as before. */
+async function newTaskTarget(
+  deps: OrchServerDeps,
+  caller: RuleCaller,
+  s: OrchState,
+  a: {
+    runId: string
+    externalAgent: string | null
+    account: string | null
+    agentProfile: string | null
+    callerBoxed: boolean
+    hostPlaced: boolean
+    flags: { externalAgent: string; account: string }
+  }
+): Promise<{ ok: true; accountIds?: string[]; externalAgentId?: string; agentProfileId?: string } | { ok: false; reply: Reply }> {
+  const no = (reply: Reply) => ({ ok: false as const, reply })
+  const { runId, agentProfile: profileArg, callerBoxed } = a
+  let accountArg = a.account
+  // Phase 5 A1: an external agent (an ACP agent registered in Settings, Agents) works the Task instead of accounts.
+  // Its id is checked here by shape; whether it is still registered is the run's to find out when it starts.
+  const externalAgentArg = a.externalAgent
+  if (externalAgentArg !== null) {
+    if (accountArg !== null || profileArg !== null) return no(bad(`${a.flags.externalAgent} works the Task instead of accounts: give one or the other`))
+    if (!EXTERNAL_AGENT_ID.test(externalAgentArg)) return no(bad(`${a.flags.externalAgent} must be an external agent id (ext_ and 8 hex, from Settings, Agents)`))
+    // The agent runs outside any sandbox with the person's rights (final review C2): a sandboxed session does not
+    // hand work to it
+    if (callerBoxed) return no(denied('a sandboxed session cannot hand a Task to an external agent: the agent runs outside any sandbox'))
+  }
+  // The agent profile the Task runs as (Agent Profiles design §6), by id or name, else its Job's. Given one and no
+  // `--account`, the Task's accounts are the profile's live ones, copied now and fixed from then on; given both,
+  // the accounts are the ones given and the profile is still recorded. The Job's own is read only when its accounts
+  // are needed, and may be archived since (the Job holds it); a profile the caller names now must be usable. An
+  // agent's Task given accounts still runs as the Job's profile, so that one is asked about its permission alone
+  // (inheritedBypassRefusal). The coordinator Astera started for this Run is not asked about the Job's profile, with
+  // or without accounts (drivesRun); one it names itself is asked like any agent's, and so is an outside driver.
+  const ownerJob = s.jobs.find((j) => j.id === runId) ?? s.jobs.find((j) => j.id === s.runs.find((r) => r.id === runId)?.jobId)
+  // Only Astera's own placing starts an external agent (final review I3): a Job its coordinator drives places its own
+  // Tasks with worker-start, which an external agent's Task refuses, so such a Task would never start there. A Task
+  // Astera places itself (hostPlaced) is the exception that rule leaves room for.
+  if (externalAgentArg !== null && ownerJob && !a.hostPlaced) {
+    const ownerRun = s.runs.find((r) => r.id === runId)
+    const coordinated = ownerRun
+      ? ownerRun.coordinatorSessionId !== undefined || (appCoordinatorOf(ownerJob) !== undefined && !placedByApp(ownerJob, ownerRun))
+      : appCoordinatorOf(ownerJob) !== undefined && ownerJob.autoDispatch !== true
+    if (coordinated)
+      return no(conflict('a coordinator places this Job’s tasks, and only Astera itself starts an external agent: put the Task in a Job without a coordinator'))
+  }
+  // An Antigravity or OpenCode coordinator starts Claude/Codex work only on its worker account (release step 2): with no
+  // account, agent or profile it is that account; a profile brings accounts of its own, so it is refused
+  // The rule is the caller's, whatever Run or Job id it names (final review I1)
+  if (externalAgentArg === null && profileArg !== null) {
+    const refused = agentCoordinatorCallerRefusal(s, caller, [''])
+    if (refused) return no(refused)
+  }
+  if (externalAgentArg === null && accountArg === null && profileArg === null) {
+    const worker = agentCoordinatorJobOfCaller(s, caller)?.workerAccountId || undefined
+    if (worker) accountArg = worker
+    else {
+      const refused = agentCoordinatorCallerRefusal(s, caller, [''])
+      if (refused) return no(refused)
+    }
+  }
+  // Nor does a sandboxed Job's work go to one (final review C2)
+  if (externalAgentArg !== null && ownerJob?.sandboxed === true)
+    return no(conflict('this Job runs its work in a sandbox, and an external agent cannot be sandboxed: give the Task an account'))
+  let agentProfileId = profileArg === null && externalAgentArg === null ? ownerJob?.agentProfileId : undefined
+  if (externalAgentArg === null && accountArg === null && profileArg === null && agentProfileId === undefined) return no(bad(`${a.flags.account} is required`))
+  const inheritsForItsCoordinator = profileArg === null && drivesRun(s, caller, runId)
+  let profile: AgentProfile | undefined
+  if (externalAgentArg === null && (profileArg !== null || accountArg === null)) {
+    const found = await profileFor(deps, caller, profileArg ?? agentProfileId!, { held: profileArg === null, bypassOk: inheritsForItsCoordinator })
+    if (!found.ok) return found
+    profile = found.profile
+    agentProfileId = found.profile.id
+  } else if (agentProfileId !== undefined && agentCaller(caller) && !inheritsForItsCoordinator) {
+    const refused = await inheritedBypassRefusal(deps, caller, agentProfileId)
+    if (refused) return no(refused)
+  }
+  const known = await deps.listAccounts()
+  if (externalAgentArg !== null) return { ok: true, externalAgentId: externalAgentArg, ...(agentProfileId !== undefined ? { agentProfileId } : {}) }
+  let accountIds: string[]
+  if (accountArg !== null) {
+    // 검증은 parseAccountList 가 한다 — `run-create --coordinator-account` 와 **같은 규칙**이고,
+    // 두 번 적으면 한쪽만 고쳐지는 날이 온다(그 함수의 주석).
+    const parsedAccounts = parseAccountList(accountArg, known, a.flags.account)
+    if (!parsedAccounts.ok) return no(parsedAccounts.missing ? notFound(parsedAccounts.reason) : bad(parsedAccounts.reason))
+    accountIds = parsedAccounts.ids
+    const refusedAccounts = agentCoordinatorCallerRefusal(s, caller, accountIds)
+    if (refusedAccounts) return no(refusedAccounts)
+  } else {
+    accountIds = liveAccounts(profile!, known)
+    if (accountIds.length === 0)
+      return no(profileRefused('agent-profile-no-account', `agent profile ${profile!.name} has no account left; add one to it, or name one with --account`))
+  }
+  return { ok: true, accountIds, ...(agentProfileId !== undefined ? { agentProfileId } : {}) }
+}
+
+/** While its lifecycle Task is open the Run is being carried through GitHub, and the PR head is what the Tasks made:
+ *  nothing is added but the integration Task the dispatch loop makes for the lifecycle Task (GitHub lifecycle L20).
+ *  task-create's refusal, shared with tasks-delegate; `parent` is the Task the new one is split out of. */
+function carriedRefusal(latest: OrchState, caller: { sessionId: string }, runId: string, parent: string | null): Reply | null {
+  const carrying = openLifecycleTaskOf(latest, runId)
+  const loopsOwn = caller.sessionId === APP_CALLER || caller.sessionId === HOST_CALLER
+  if (carrying && !(loopsOwn && parent === carrying.id))
+    return conflict('This Run is carried through GitHub now (its lifecycle Task is open): no Task can be added until it ends')
+  return null
+}
+
+/** Whether a session runs, by the Host's session registry, for whether a Run's driver would place what `tasks revise` and
+ *  `tasks review` set going (revise.ts placementOf; fix round 1, Important 1). Read before the state the command plans
+ *  on, so nothing awaits between that read and its commit. A process without the Host's session registry, or one whose
+ *  registry did not answer, guesses nobody gone: a stop is never taken as confirmed on a guess either
+ *  (dispatchLoop.ts sessionGone). */
+async function sessionAliveOf(deps: OrchServerDeps, cmd: string): Promise<(sessionId: string) => boolean> {
+  const sessions = deps.listSessions
+    ? await deps.listSessions().catch((e: unknown) => {
+        deps.log?.(`${cmd}: the session list could not be read, so no driver is taken to be gone: ${e instanceof Error ? e.message : String(e)}`)
+        return null
+      })
+    : null
+  const running = sessions === null ? null : new Set(sessions.filter((x) => x.alive).map((x) => x.id))
+  return (id) => running === null || running.has(id)
+}
+
+/** Why `--validate`'s ids cannot be the checks of a Task of Job `owner`, or null when each can (tasks add, and tasks delegate
+ *  through its port). A plugin's check (plugin Phase 5 C7): its plugin must be here, offer checks and be enabled; it is no
+ *  run configuration, so the configuration list neither knows it nor is needed for it. Every other id is one of the run
+ *  configurations of the Job's project folder. */
+async function checksRefusal(deps: OrchServerDeps, owner: Job, ids: string[]): Promise<Reply | null> {
+  const pluginRefusal = await pluginCheckRefusal(deps, ids)
+  if (pluginRefusal) return pluginRefusal
+  const configIds = ids.filter((x) => pluginIdOfCheck(x) === null)
+  if (configIds.length > 0 && !deps.listRunConfigs) return conflict('run configurations cannot be listed here')
+  const known = new Set(configIds.length > 0 ? (await deps.listRunConfigs!(owner.cwd)).map((c) => c.id) : [])
+  const unknown = configIds.filter((x) => !known.has(x))
+  if (unknown.length > 0)
+    return {
+      status: 404,
+      body: { error: `unknown run configuration: ${unknown.join(', ')} (not one of job ${owner.id}'s)`, jobId: owner.id }
+    }
+  return null
+}
+
+/** The agents' rows as `agents list` answers them (universal agents Task 6), or the refusal when this caller has no
+ *  agents: only the Host injects them. Read by `agents eligible`, `tasks delegate` and `tasks review`. */
+async function agentRows(deps: OrchServerDeps): Promise<AgentRow[] | Reply> {
+  if (!deps.agents) return conflict('the agents are answered by the Astera Host')
+  const listed = await deps.agents.command({ cmd: 'agents-list', args: {}, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
+  return listed.status === 200 ? (listed.body as AgentRow[]) : listed
+}
+
+/** A Job-making command's agent coordinator (release step 2): `coordinatorAgent`, a registered Antigravity or OpenCode
+ *  agent that coordinates the Job instead of an account, and `workerAccount`, the one Claude or Codex account the work it
+ *  hands to Claude or Codex starts on. Both absent is `{}`. Nothing is started here: the Host starts the agent once the Job
+ *  runs. An account coordinates through `--coordinator-account`, so only a registered agent's entry is looked at. */
+async function coordinatorAgentArgs(
+  deps: OrchServerDeps,
+  s: OrchState,
+  caller: RuleCaller,
+  args: Record<string, unknown>
+): Promise<{ coordinatorAgentId?: string; workerAccountId?: string; coordinatorLimitResume?: AgentLimitChoice } | Reply> {
+  // Given with no value is refused, not read as absent: a Job made without the coordinator asked for runs another way
+  if (args.coordinatorAgent !== undefined && str(args.coordinatorAgent) === null)
+    return bad("--coordinator-agent needs a value: a registered agent's ext_ id (from `agents list`)")
+  if (args.workerAccount !== undefined && str(args.workerAccount) === null)
+    return bad('--worker-account needs a value: an account id (from `accounts list`)')
+  const agentId = str(args.coordinatorAgent)
+  const workerAccountId = str(args.workerAccount)
+  // Release step 9: the app's limit-resume choice for an Antigravity coordinator, held to the app as sessions-create's is
+  let limitResume: AgentLimitChoice | undefined
+  if (args.coordinatorLimitResume !== undefined) {
+    if (caller.role !== 'app' || caller.sessionId !== '')
+      return denied('coordinatorLimitResume is the app’s own argument: a coordinator started elsewhere does not ask to go on when its limit lifts')
+    if (agentId === null) return bad('coordinatorLimitResume goes with a coordinator agent')
+    const choice = limitChoiceOf(args.coordinatorLimitResume)
+    if ('error' in choice) return bad(choice.error.replace('limitResume', 'coordinatorLimitResume'))
+    limitResume = choice.value
+  }
+  if (agentId === null) return workerAccountId === null ? {} : bad('--worker-account goes with --coordinator-agent')
+  // An agent coordinator makes no second agent coordinator on another account (final review I1)
+  if (workerAccountId !== null) {
+    const refusedWorker = agentCoordinatorCallerRefusal(s, caller, [workerAccountId])
+    if (refusedWorker) return refusedWorker
+  }
+  if (args.coordinatorAccount !== undefined || args.coordinatorProvider !== undefined)
+    return bad('--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider')
+  // A profile brings its own accounts, which the worker-account rule would refuse (plan ruling)
+  if (args.agentProfileId !== undefined) return bad('an Antigravity or OpenCode coordinator takes --worker-account, not --agent-profile')
+  if (!deps.agentTerminals || deps.canStartAgentCoordinator === false) return conflict('an Antigravity or OpenCode coordinator is started by the Astera Host')
+  // eligibleAgents keeps a sandboxed caller out of the worker role only, and the agent runs outside any sandbox (Ruling P1)
+  const callerSandboxed = await sandboxedCaller(deps, caller)
+  if (callerSandboxed) return conflict('a sandboxed session cannot start an Antigravity or OpenCode coordinator')
+  const rows = await agentRows(deps)
+  if (!Array.isArray(rows)) return rows
+  const entry = eligibleAgents(s, { role: 'coordinator', rows, callerSandboxed }).find((e) => e.ref === agentId && e.instance.kind === 'external')
+  // A hidden registration is refused as an unknown one is: its start would be (host/agentTerminals.ts), so no Job is made
+  // with an agent that could never start
+  if (entry === undefined || (await deps.agents?.registrationHidden?.(agentId)) === true)
+    return bad(`${agentId} is not a registered agent that can coordinate`)
+  if (!entry.eligible) return conflict(`${agentId} cannot coordinate: ${entry.reason ?? 'not eligible'}`)
+  if (workerAccountId !== null) {
+    const account = (await deps.listAccounts()).find((a) => a.id === workerAccountId)
+    if (account === undefined || (account.provider !== 'claude' && account.provider !== 'codex'))
+      return bad(`${workerAccountId} is not a Claude or Codex account`)
+  }
+  return {
+    coordinatorAgentId: agentId,
+    ...(workerAccountId !== null ? { workerAccountId } : {}),
+    ...(limitResume !== undefined ? { coordinatorLimitResume: limitResume } : {})
+  }
 }
 
 /** The person's decision on the third and fourth follow-ups: work an agent sets going is asked about every profile it
@@ -1874,6 +2728,11 @@ function startingProfileIds(s: OrchState, caller: { sessionId: string }, cmd: st
     // fresh round (lifecycleToStart)
     case 'task-update':
       return args.status === 'ready' || args.status === 'pending' ? ofTask(str(args.id)) : []
+    // A revision goes back to ready, its failures cleared, as task-update's re-arm does; a review's blocking finding opens
+    // a repair, which runs as the Task's worker does
+    case 'tasks-revise':
+    case 'tasks-review':
+      return ofTask(str(args.task ?? args.taskId ?? args.id))
     // An answer that opens a new attempt restarts the Task (the person's decisions, sixth to eighth follow-ups), asked
     // about the profile its worker or repair runs as (workerProfileOf): on the exhausted Gate any answer but mark-failed
     // (retry-once opens a repair Dispatch, repairOnce; any other text unblocks the Task to ready, where the loop places it
@@ -1917,12 +2776,13 @@ const PROFILE_NEEDS_VALUE = '--agent-profile needs a value: a profile id or name
 const PLUGIN_CHECKS_PASSED: unique symbol = Symbol('plugin-checks-passed')
 
 /** Whether `run-start` of a Run id would start a coordinator for it: the one case it does anything. A finished Run, a
- *  paused one, one with a coordinator, or one whose Job names no coordinator account is answered as it is. */
+ *  paused one, one with a coordinator, or one whose Job names no coordinator Astera starts (an account or an agent,
+ *  `appCoordinatorOf`) is answered as it is. */
 function coordinatorWanted(deps: OrchServerDeps, s: OrchState, run: JobRun, job: Job): boolean {
   return (
     !run.coordinatorSessionId &&
     run.paused !== true &&
-    !!job.coordinatorAccountId &&
+    appCoordinatorOf(job) !== undefined &&
     !!deps.startCoordinator &&
     outcomeOf(s, run.id) === 'running'
   )
@@ -1968,6 +2828,29 @@ const checkNamesOf = (v: unknown): string[] | null => {
   if (raw === null || raw.some((x) => typeof x !== 'string')) return null
   const names = (raw as string[]).map((x) => x.trim())
   return names.some((x) => x === '') ? null : [...new Set(names)]
+}
+
+/** The paths the Host's own git says the attempt `tasks result` reports changed over its recorded base..head, for that
+ *  answer's `observed.changedPaths`: the same read `runs-changed-files --dispatch` makes, never what the worker said it changed.
+ *  Undefined when there is no attempt to read; otherwise either the paths or why there are none. */
+async function changedPathsOf(deps: OrchServerDeps, s: OrchState, task: Task, revision: number | undefined): Promise<ChangedPathsReading | undefined> {
+  const last = reportedAttemptOf(s, task.id, revision)
+  if (last === undefined || task.runId === undefined) return undefined
+  // Its range is only read once it has ended: until then it is not that none was recorded
+  if (last.endedAt === undefined) return { unavailable: 'changed paths are unknown: the attempt has not ended yet' }
+  const range = last.git?.base !== undefined && last.git.head !== undefined ? last.git : undefined
+  if (range === undefined) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
+  const one = attemptRanges(s, task.runId, last.id)
+  if (one === null || one.parts.length === 0) return { unavailable: 'changed paths are unknown: the attempt recorded no commit range' }
+  if (!deps.changes) return { unavailable: 'changed paths could not be read: this caller cannot read git where the run lives' }
+  try {
+    const got = await collectChanges(one.parts, deps.changes.read)
+    if (!got.read) return { unavailable: `changed paths could not be read: git could not read ${range.base}..${range.head}` }
+    const paths = got.files.map((f) => f.file.path)
+    return got.total > paths.length ? { paths, total: got.total } : { paths }
+  } catch (e) {
+    return { unavailable: `changed paths could not be read: ${e instanceof Error ? e.message : String(e)}` }
+  }
 }
 
 /** The range a changed-files list or a diff is read over: a Run's, a Task's (`taskId`), or one attempt's own
@@ -2024,6 +2907,52 @@ export async function handleCommand(
     // A sandboxed session's page lives in a partition of its own, empty of the person's logins
     const outcome = await deps.browserRun(caller.sessionId, script, await sandboxedCaller(deps, caller))
     return outcome.ok ? okBody(outcome.result) : { status: outcome.status, body: { error: outcome.error } }
+  }
+  // 스케줄러와 Slack, 앱의 브라우저 보내기(release step 7, `person`)가 에이전트 세션(`agt_`·`acp_`)에 글을 넣는 하나뿐인 길 —
+  // 내부 명령이다(앱과 Host 의 Slack 이 부르고, CLI 사용법에는 없다: 스키마 밖이라 아래 switch 가 아니라 여기서 답한다).
+  // 에이전트가 일하는 중이거나 확인 창이 떠 있거나 상태를 모르면 치지 않는다: 확인 창의 Enter 는 승인이다. 막힌 이유는
+  // `AGENT_BUSY` 의 details.reason 이다.
+  if (cmd === 'agent-send') {
+    const id = str(args.id)
+    if (id === null) return bad('--id is required: an agent session id')
+    const text = str(args.text)
+    if (text === null) return bad('--text is required: what to type')
+    if (args.by !== 'schedule' && args.by !== 'slack' && args.by !== 'person') return bad("--by must be 'schedule', 'slack' or 'person'")
+    if (!deps.agentInput) return conflict('agent sessions are answered by the Astera Host, and this caller is not one')
+    let r
+    try {
+      r = await deps.agentInput.deliver(id, text, args.by)
+    } catch (e) {
+      return conflict(`could not send to ${id}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    if (r.ok) return okBody({ ok: true })
+    if (r.code === 'BUSY')
+      return coded(409, `session ${id} is not free (${r.reason})`, 'AGENT_BUSY', { reason: r.reason, ...(r.typed ? { typed: true } : {}) })
+    if (r.code === 'NOT_FOUND') return coded(404, `unknown session: ${id}`, 'NOT_FOUND')
+    if (r.code === 'ENDED') return coded(409, `session ${id} has ended`, 'SESSION_ENDED', r.typed ? { typed: true } : undefined)
+    return coded(400, 'there is no text to type', 'EMPTY_TEXT')
+  }
+  // 앱이 에이전트 세션(`agt_`·`acp_`)에 사람이 붙인 이름을 주는 길 (release step 7) — agent-send 처럼 내부 명령이다(CLI 사용법에
+  // 없고, 스키마 밖이라 아래 switch 가 아니라 여기서 답한다). 앱만 보낸다: Host 의 문(orch.ts)이 먼저 막고, 여기서도 막는다.
+  // 이름은 agentSessionTitle 로 다듬어 기록에 남고, 빈 이름이나 null 은 지운다. 답은 다듬은 이름이다.
+  if (cmd === 'agent-rename') {
+    if (caller.role !== 'app') return denied('agent-rename is the app’s to send')
+    const id = str(args.id)
+    if (id === null) return bad('--id is required: an agent session id')
+    if (args.title !== null && typeof args.title !== 'string') return bad('--title is required: the name, or null to clear it')
+    const terminal = isAgentTerminalId(id)
+    if (!terminal && !isAcpSessionId(id)) return coded(404, `unknown session: ${id}`, 'NOT_FOUND')
+    const sessions = terminal ? deps.agentTerminals : deps.acpSessions
+    if (!sessions) return conflict('agent sessions are named by the Astera Host, and this caller is not one')
+    const title = agentSessionTitle(args.title)
+    let held: boolean
+    try {
+      held = await sessions.rename(id, title)
+    } catch (e) {
+      return conflict(`could not rename ${id}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    if (!held) return coded(404, `unknown session: ${id}`, 'NOT_FOUND')
+    return okBody({ ok: true, title })
   }
   if (cmd === 'handoff') {
     // Its own toggle and none of the orchestration state below — the same footing as browser-js
@@ -2149,9 +3078,10 @@ export async function handleCommand(
   }
 
   /**
-   * Hands `target` to a coordinator started on `accountId` (U1): the Run worktree first, then the
-   * session, then **one** commit of `base` with the worktree recorded, the Job's `autoDispatch` dropped
-   * and the slot attached.
+   * Hands `target` to the coordinator `coord` names (U1): one started on a Claude or Codex account, or a registered
+   * Antigravity or OpenCode agent the Host opens as an agent terminal session (release step 2). The Run worktree first,
+   * then the session, then **one** commit of `base` with the worktree recorded, the Job's `autoDispatch` dropped and the
+   * slot attached.
    *
    * **The one way a Run gets its coordinator.** `run-start` calls it for the sidebar's '실행' and for
    * the ▶ on a Run row; `run-spawn` calls it for a fire and a later `jobs run`. A fire used to start no
@@ -2186,11 +3116,11 @@ export async function handleCommand(
     base: OrchState,
     job: Job,
     target: JobRun,
-    accountId: string,
+    coord: AppCoordinator,
     rebase = false,
     marked = false
   ): Promise<Reply> => {
-    if (!rebase) return startAndAttach(base, job, target, accountId, false)
+    if (!rebase) return startAndAttach(base, job, target, coord, false)
     if (!marked) {
       const current = deps.getState()
       const run = current.runs.find((r) => r.id === target.id)
@@ -2201,7 +3131,7 @@ export async function handleCommand(
         runs: current.runs.map((r) => (r.id === target.id ? { ...r, coordinatorStartingAt: now } : r))
       })
     }
-    const reply = await startAndAttach(deps.getState(), job, target, accountId, true)
+    const reply = await startAndAttach(deps.getState(), job, target, coord, true)
     if (reply.status < 200 || reply.status >= 300) await dropStartMark(target.id, now)
     return reply
   }
@@ -2300,11 +3230,15 @@ export async function handleCommand(
     base: OrchState,
     job: Job,
     target: JobRun,
-    accountId: string,
+    coord: AppCoordinator,
     rebase: boolean
   ): Promise<Reply> => {
     // Both callers ask first and take their own no-coordinator path; this is for the compiler.
     if (!deps.startCoordinator) return bad('starting a coordinator is not available in this build')
+    // An agent runs outside any sandbox, so a sandboxed Job never starts one (run-create refuses to make such a Job; only a
+    // hand-edited file holds one). Refused before the worktree, so there is nothing to clean up.
+    if (coord.kind === 'agent' && job.sandboxed === true)
+      return conflict('a sandboxed Job cannot be coordinated by an Antigravity or OpenCode agent')
     // **워크트리를 먼저 만든다.** 코디네이터를 띄운 뒤에 만들면 그 세션이 첫 명령을 부르는 사이에
     // 워크트리 없는 Run 을 보게 된다. 실패하면 아래 spawn 실패와 같은 처리다 — 아무것도 바꾸지
     // 않고 거절한다(run-start 라면 `pendingStart` 가 남는다).
@@ -2329,32 +3263,42 @@ export async function handleCommand(
     }
     let sessionId: string
     try {
-      const spawned = await deps.startCoordinator({
+      const brief = buildHandoverPrompt({
         runId: target.id,
-        cwd: job.cwd,
-        accountId,
-        // A Job a sandboxed session made: its coordinator starts in the sandbox too (final fix pass, C3)
-        ...(job.sandboxed === true ? { sandbox: true as const } : {}),
-        brief: buildHandoverPrompt({
-          runId: target.id,
-          objective: job.objective,
-          concurrency: job.concurrency ?? DEFAULT_CONCURRENCY,
-          // 같은 이유로 `s` 가 아니다 — '실행' 이 방금 베껴 넣은 Task 들이 그 스냅샷에는 없다.
-          taskCount: base.tasks.filter((t) => t.runId === target.id).length,
-          // policyOf 로 판정한다, target.convergence !== undefined 가 아니다 — 손으로 고친
-          // "convergence": null 은 !== undefined 로는 정책이 있다고 잘못 읽혀 코디네이터 브리핑이
-          // "수렴 중인 Task 는 건드리지 말라"는 문단을 얻는데, 다른 모든 관문(reconciler.ts,
-          // core/orchestration/exec/validation.ts 의 startValidation)은 이미 이 실수를 policyOf 로 고쳐 두었다 — 여기만 남아
-          // 있었다(전체 브랜치 리뷰, Finding 2).
-          // **`s` 가 아니라 방금 만든 회차가 들어 있는 상태로 묻는다.** `s` 는 명령 진입 시점의
-          // 스냅샷이라 이 회차가 없고, 그러면 policyOf 가 회차를 찾지 못해 정책이 걸린 Job 도
-          // "정책 없음" 으로 읽힌다 — 코디네이터가 수렴 절 없는 브리핑을 받는다.
-          convergence: policyOf(base, { runId: target.id }) !== null,
-          githubLifecycle: job.github !== undefined,
-          jobId: job.id,
-          accountId
-        })
+        objective: job.objective,
+        concurrency: job.concurrency ?? DEFAULT_CONCURRENCY,
+        // 같은 이유로 `s` 가 아니다 — '실행' 이 방금 베껴 넣은 Task 들이 그 스냅샷에는 없다.
+        taskCount: base.tasks.filter((t) => t.runId === target.id).length,
+        // policyOf 로 판정한다, target.convergence !== undefined 가 아니다 — 손으로 고친
+        // "convergence": null 은 !== undefined 로는 정책이 있다고 잘못 읽혀 코디네이터 브리핑이
+        // "수렴 중인 Task 는 건드리지 말라"는 문단을 얻는데, 다른 모든 관문(reconciler.ts,
+        // core/orchestration/exec/validation.ts 의 startValidation)은 이미 이 실수를 policyOf 로 고쳐 두었다 — 여기만 남아
+        // 있었다(전체 브랜치 리뷰, Finding 2).
+        // **`s` 가 아니라 방금 만든 회차가 들어 있는 상태로 묻는다.** `s` 는 명령 진입 시점의
+        // 스냅샷이라 이 회차가 없고, 그러면 policyOf 가 회차를 찾지 못해 정책이 걸린 Job 도
+        // "정책 없음" 으로 읽힌다 — 코디네이터가 수렴 절 없는 브리핑을 받는다.
+        convergence: policyOf(base, { runId: target.id }) !== null,
+        githubLifecycle: job.github !== undefined,
+        jobId: job.id,
+        // An agent runs on no account: its planning section names the worker account it may use instead (release step 2)
+        ...(coord.kind === 'account'
+          ? { accountId: coord.id }
+          : // An empty worker account is none, as appCoordinatorOf reads an empty id
+            { coordinator: 'agent' as const, ...(job.workerAccountId ? { workerAccountId: job.workerAccountId } : {}) })
       })
+      const spawned = await deps.startCoordinator(
+        coord.kind === 'account'
+          ? {
+              runId: target.id,
+              cwd: job.cwd,
+              accountId: coord.id,
+              // A Job a sandboxed session made: its coordinator starts in the sandbox too (final fix pass, C3)
+              ...(job.sandboxed === true ? { sandbox: true as const } : {}),
+              brief
+            }
+          : // The Host opens the agent as an agent terminal session (agt_), with no sandbox: a sandboxed Job was refused above
+            { runId: target.id, cwd: job.cwd, agentId: coord.id, brief, ...(job.coordinatorLimitResume !== undefined ? { limitResume: job.coordinatorLimitResume } : {}) }
+      )
       sessionId = spawned.sessionId
     } catch (e) {
       // **`pendingStart` 를 그대로 둔다.** 걷어 버리면 실행 버튼이 사라져 사람이 다시 누를 수
@@ -2518,6 +3462,11 @@ export async function handleCommand(
         // Its repair budget written in as numbers, a snapshot like the rest of its policy (acceptance fixes Task 6)
         convergence = resolvedConvergence(convergence ?? {})
       }
+      // An Antigravity or OpenCode agent coordinates instead of an account (release step 2), its work on one worker
+      // account. Read before the account below: given, it refuses an account or a provider beside it, so none is read.
+      const agentCoordinator = await coordinatorAgentArgs(deps, s, caller, args)
+      if ('status' in agentCoordinator) return agentCoordinator
+      const { coordinatorAgentId, workerAccountId, coordinatorLimitResume } = agentCoordinator
       // 이 Run 을 관리할 코디네이터 세션의 계정. **하나다** — 목록이 아닌 이유는 Run.coordinatorAccountId
       // 의 주석에 있다(갈아타는 대신 같은 세션에서 기다린다). 없으면 코디네이터를 띄우지 않는다:
       // `--auto` 면 앱이 돌리고, 아니면 이 명령을 부른 세션이 몬다(아래 끝의 externalCoordinatorSessionId).
@@ -2551,6 +3500,11 @@ export async function handleCommand(
           )
         coordinatorAccountId = chosen.id
       }
+      // An agent coordinator makes a Job coordinated on its worker account alone (an agent coordinator or none passes)
+      if (coordinatorAccountId !== undefined) {
+        const refused = agentCoordinatorCallerRefusal(s, caller, [coordinatorAccountId])
+        if (refused) return refused
+      }
       // The agent profile the Job runs as (Agent Profiles design §6), by id or name, stored as its real id: only its
       // Tasks' default. It never picks the coordinator: who drives the Job (a coordinator account, `--auto`, or the
       // calling session) is decided above and below exactly as without a profile, and a coordinator starts without
@@ -2558,6 +3512,9 @@ export async function handleCommand(
       const profileArg = str(args.agentProfileId)
       let agentProfileId: string | undefined
       if (profileArg !== null) {
+        // A profile brings accounts of its own: an agent coordinator makes no Job with one (final review I1)
+        const refusedProfile = agentCoordinatorCallerRefusal(s, caller, [''])
+        if (refusedProfile) return refusedProfile
         const found = await profileFor(deps, caller, profileArg)
         if (!found.ok) return found.reply
         agentProfileId = found.profile.id
@@ -2642,6 +3599,9 @@ export async function handleCommand(
             ...(project ? { projectId: project.id } : {}),
             ...(concurrency !== null ? { concurrency } : {}),
             ...(coordinatorAccountId ? { coordinatorAccountId } : {}),
+            ...(coordinatorAgentId ? { coordinatorAgentId } : {}),
+            ...(workerAccountId ? { workerAccountId } : {}),
+            ...(coordinatorLimitResume !== undefined ? { coordinatorLimitResume } : {}),
             ...(agentProfileId ? { agentProfileId } : {}),
             // Made by a sandboxed session: its coordinator and workers start in the sandbox (final fix pass, C3)
             ...(callerBoxed ? { sandboxed: true } : {}),
@@ -2684,10 +3644,11 @@ export async function handleCommand(
       // 여기서 하나 만들면 예약 시각이 되기도 전에 1회차가 도는 일이 된다.
       if (args.auto === true || schedule !== undefined) return commit(jobResForCaller(caller, created))
       const started = startJobRun(created.state, created.value.id, now)
-      if (!started.ok || !fromAgentSession || coordinatorAccountId !== undefined) return commit(started)
+      if (!started.ok || !fromAgentSession || coordinatorAccountId !== undefined || coordinatorAgentId !== undefined) return commit(started)
       // **부른 세션이 이 회차를 몬다**(spec E3) — 스킬의 `run-create` → `check --wait` 고리다. 적지 않으면
       // 받은편지함 그물이 이 회차를 답할 사람 없는 회차로 읽고, 그 세션보다 먼저 워커에게 답한다.
-      // 코디네이터 계정이 있으면 적지 않는다(최종 리뷰 M3): 그 회차는 Astera 가 띄울 코디네이터가 몬다.
+      // 코디네이터 계정이 있으면 적지 않는다(최종 리뷰 M3): 그 회차는 Astera 가 띄울 코디네이터가 몬다. An agent
+      // coordinator the same: Astera starts it (release step 2).
       const driven = recordExternalCoordinator(started.state, { runId: started.value.id, sessionId: caller.sessionId })
       if (!driven.ok || driven.value === null) return commit(started)
       return commit(driven)
@@ -2862,27 +3823,13 @@ export async function handleCommand(
       if (job !== null && !s.jobs.some((j) => j.id === job)) return notFound(`unknown job: ${job}`)
       if (run !== null && !s.runs.some((r) => r.id === run)) return notFound(`unknown run: ${run}`)
       if (args.validate !== undefined) {
-        const validate = str(args.validate)
-        if (validate === null) return bad('--validate needs a value: run configuration ids')
-        const ids = validate.split(',').map((x) => x.trim())
-        if (ids.some((x) => x === '')) return bad('--validate must not contain an empty entry')
-        // Refused before the configurations are looked up, as task-create refuses it (G3a final review M5)
-        if (ids.includes(GITHUB_CI_CHECK)) return bad("github:ci is the GitHub lifecycle's own check; Astera adds it")
+        const parsed = parseCheckIds(args.validate)
+        if (!parsed.ok) return bad(parsed.error)
+        const ids = parsed.ids
         const owner = job !== null ? s.jobs.find((j) => j.id === job) : jobOf(s, s.runs.find((r) => r.id === run)!)
         if (!owner) return notFound(`unknown job for run: ${String(run)}`)
-        // A plugin's check (plugin Phase 5 C7): its plugin must be here, offer checks and be enabled. It is no run
-        // configuration, so the configuration list neither knows it nor is needed for it.
-        const pluginRefusal = await pluginCheckRefusal(deps, ids)
-        if (pluginRefusal) return pluginRefusal
-        const configIds = ids.filter((x) => pluginIdOfCheck(x) === null)
-        if (configIds.length > 0 && !deps.listRunConfigs) return conflict('run configurations cannot be listed here')
-        const known = new Set(configIds.length > 0 ? (await deps.listRunConfigs!(owner.cwd)).map((c) => c.id) : [])
-        const unknown = configIds.filter((x) => !known.has(x))
-        if (unknown.length > 0)
-          return {
-            status: 404,
-            body: { error: `unknown run configuration: ${unknown.join(', ')} (not one of job ${owner.id}'s)`, jobId: owner.id }
-          }
+        const refused = await checksRefusal(deps, owner, ids)
+        if (refused) return refused
       }
       const profiled = publicProfileArgs(args)
       if ('error' in profiled) return bad(profiled.error)
@@ -3009,7 +3956,7 @@ export async function handleCommand(
         entry?.paused === true &&
         entry.coordinatorStopPending !== undefined &&
         entry.coordinatorSessionId !== undefined &&
-        jobOf(base, entry)?.coordinatorAccountId !== undefined &&
+        appCoordinatorOf(jobOf(base, entry)) !== undefined &&
         deps.startCoordinator
       ) {
         const stopping = entry.coordinatorSessionId
@@ -3029,21 +3976,23 @@ export async function handleCommand(
       // stop ended it, and without one nothing drives a coordinator Job's Run. The same guard and the
       // same hand-over as the ▶ on a Run row (`run-start` given a run id); the new coordinator's TAKE
       // STOCK section covers joining part-way. A slot that still names a coordinator whose stop is not
-      // pending (a hand-edited file) is left as it is. A Job with no coordinator account,
-      // or a Run that was not paused, resumes as it always did.
+      // pending (a hand-edited file) is left as it is. A Job with no coordinator Astera starts (an account
+      // or an agent), or a Run that was not paused, resumes as it always did.
       const after = deps.getState()
       const run = after.runs.find((r) => r.id === id)
       const job = run && jobOf(after, run)
+      const coord = appCoordinatorOf(job)
       if (
         base.runs.find((r) => r.id === id)?.paused === true &&
         run &&
-        job?.coordinatorAccountId &&
+        job &&
+        coord &&
         deps.startCoordinator &&
         run.coordinatorSessionId === undefined &&
         run.paused !== true &&
         outcomeOf(after, id) === 'running'
       ) {
-        const handed = await handToCoordinator(after, job, run, job.coordinatorAccountId, true)
+        const handed = await handToCoordinator(after, job, run, coord, true)
         if (handed.status < 200 || handed.status >= 300)
           return { status: handed.status, body: { ...(handed.body as object), runId: id } }
         const handedState = deps.getState()
@@ -3064,7 +4013,9 @@ export async function handleCommand(
       const waitingTasks = new Set(mine.filter((d) => waiting.has(d.id)).map((d) => d.taskId)).size
       // The tokens its Tasks' sessions spent, and its coordinator's apart (observe mode design §10); left out when unknown
       const tokens = deps.spentTokens ? runTokensOf(s, run.id, deps.spentTokens()) : {}
-      return okBody({ ...runView(s, run), ...(waitingTasks > 0 ? { waitingForApproval: waitingTasks } : {}), ...tokens })
+      // What its external agents reported, apart from both (universal agents Task 21c); left out when none did
+      const external = externalUsageOf(s, run.id)
+      return okBody({ ...runView(s, run), ...(waitingTasks > 0 ? { waitingForApproval: waitingTasks } : {}), ...tokens, ...(external ? { externalUsage: external } : {}) })
     }
     // A finished Run's report, the Host's snapshot stored on the Run (run report design C9, C12). Null for one that
     // finished before reports. For a person in the app or at their own shell: an agent is refused, as it is for the other
@@ -3159,6 +4110,8 @@ export async function handleCommand(
       if (!asked) return bad('--id is required: the run whose changed files to read')
       // A Job id reads its latest Run, as runs-completion does: the Run detail names a Run by its Job.
       const runId = resolveRunId(s, asked) ?? asked
+      const outOfScope = runScopeRefusal(s, caller, runId)
+      if (outOfScope) return outOfScope
       const scoped = changesScope(s, runId, args)
       if ('status' in scoped) return scoped
       const { found, taskId, dispatchId } = scoped
@@ -3188,6 +4141,8 @@ export async function handleCommand(
       const runId = resolveRunId(s, asked) ?? asked
       const fileId = str(args.fileId) ?? str(args.file)
       if (!fileId) return bad('--file is required: a file id from runs-changed-files')
+      const outOfScope = runScopeRefusal(s, caller, runId)
+      if (outOfScope) return outOfScope
       const scoped = changesScope(s, runId, args)
       if ('status' in scoped) return scoped
       const { found, taskId: scopeTask } = scoped
@@ -3438,7 +4393,7 @@ export async function handleCommand(
         // handToCoordinator (I1). **So does a paused Run**: `runs resume` takes it back, not ▶, and a Run
         // a fire replaced (U4) is paused with its coordinator stopped on purpose. The view shows no ▶ on it.
         if (!coordinatorWanted(deps, s, namedRun, runJob)) return okBody(namedRun)
-        return handToCoordinator(s, runJob, namedRun, runJob.coordinatorAccountId!, true)
+        return handToCoordinator(s, runJob, namedRun, appCoordinatorOf(runJob)!, true)
       }
       // **그 밖의 id 는 Job 이다.** '실행' 은 계획을 푸는 일이고, 회차는 그 결과로 생긴다.
       const job = s.jobs.find((j) => j.id === id)
@@ -3475,11 +4430,12 @@ export async function handleCommand(
       if (target.coordinatorSessionId) return commit(jobResForCaller(caller, started))
       // A Run that was already there and has finished: the same as its own row's ▶ (I3).
       if (s.runs.some((r) => r.id === target.id) && outcomeOf(s, target.id) !== 'running') return commit(jobResForCaller(caller, started))
-      const accountId = job.schedule ? undefined : job.coordinatorAccountId
-      if (!accountId || !deps.startCoordinator) return commit(jobResForCaller(caller, started))
+      // An account or a registered agent (release step 2), the same way
+      const coord = job.schedule ? undefined : appCoordinatorOf(job)
+      if (!coord || !deps.startCoordinator) return commit(jobResForCaller(caller, started))
       // Rebased when this call changes nothing on its own (no gate to release, no first Run): the ▶
       // on a Job row restarting its latest Run's coordinator (handToCoordinator's `rebase`).
-      return handToCoordinator(started.state, job, target, accountId, started.state === s)
+      return handToCoordinator(started.state, job, target, coord, started.state === s)
     }
     case 'run-pause': {
       const id = str(args.run)
@@ -3774,6 +4730,17 @@ export async function handleCommand(
       if (mergeCwd === undefined) return bad(`no project folder for ${id}`)
       const merged = await deps.mergeWorktrees(mergeCwd, worktrees)
       if (!merged.ok) return conflict(merged.reason)
+      // Its work has moved on into the project folder: a completed Task of it is not revised (universal agents Task 12,
+      // revise.ts). Stamped on the state as it is after the merge's await, and only when something was merged
+      // **Best effort** (fix round 1, Minor 4): the merge is done in git whatever happens here, so a stamp that cannot
+      // be committed is logged and the reply is the merge's, as it was before the stamp
+      if (merged.merged.length > 0) {
+        const latest = deps.getState()
+        if (latest.runs.some((r) => r.id === id))
+          await deps
+            .setState({ ...latest, runs: latest.runs.map((r) => (r.id === id ? { ...r, mergedAt: now } : r)) })
+            .catch((e: unknown) => deps.log?.(`run-merge: run ${id} was merged, but its merge could not be recorded: ${e instanceof Error ? e.message : String(e)}`))
+      }
       // **워크트리를 걷지 않는다.** 사람이 결과를 보고 다시 합칠 수도 있고, 폴더 정리는 삭제
       // 모달의 체크박스가 이미 하는 일이다 — 이 명령이 그것까지 하면 "합치기" 가 "합치고 지우기" 가
       // 되고, 그 둘을 따로 고를 수 있게 만든 결정이 무의미해진다.
@@ -3876,7 +4843,7 @@ export async function handleCommand(
       const made = startJobRun(base, id, now)
       // **The Run is committed already marked "coordinator starting"** when it will get one (I1): there
       // is no moment in which a ▶ sees it with neither a coordinator nor a start in flight.
-      const willHandOver = made.ok && base.jobs.find((j) => j.id === id)?.coordinatorAccountId !== undefined && deps.startCoordinator !== undefined
+      const willHandOver = made.ok && appCoordinatorOf(base.jobs.find((j) => j.id === id)) !== undefined && deps.startCoordinator !== undefined
       const spawned: typeof made =
         made.ok && willHandOver
           ? (() => {
@@ -3889,8 +4856,9 @@ export async function handleCommand(
       const after = deps.getState()
       const job = after.jobs.find((j) => j.id === id)
       const run = after.runs.find((r) => r.id === spawned.value.id)
-      if (!willHandOver || !job?.coordinatorAccountId || !run) return reply
-      const handed = await handToCoordinator(after, job, run, job.coordinatorAccountId, true, true)
+      const coord = appCoordinatorOf(job)
+      if (!willHandOver || !job || !coord || !run) return reply
+      const handed = await handToCoordinator(after, job, run, coord, true, true)
       if (handed.status >= 200 && handed.status < 300) {
         const withCoordinator = deps.getState().runs.find((r) => r.id === run.id)
         return withCoordinator ? okBody(withCoordinator) : reply
@@ -4009,6 +4977,20 @@ export async function handleCommand(
       const spec = str(args.spec)
       if (!runId) return bad('--run is required (no run exists)')
       if (!spec) return bad('--spec is required')
+      // **Its own reviewer** (universal agents Task 18): one account id or one external agent id, read as `tasks review
+      // --reviewer` reads it (reviewRequest.ts), and kept as Task.reviewer, which every review of the Task reads first
+      // (exec/review.ts). Without it nothing below asks the agents, and the Task is made as it always was.
+      let reviewerArg: ReturnType<typeof reviewerNamed> | undefined
+      if (args.reviewer !== undefined) {
+        const raw = str(args.reviewer)
+        if (raw === null) return bad('--reviewer needs a value: an account id or an external agent id, from `agents eligible --role reviewer`')
+        reviewerArg = reviewerNamed(raw.trim())
+        if (!reviewerArg.ok) return reviewerArg.reply
+        if ('accountIds' in reviewerArg.stored) {
+          const refused = agentCoordinatorCallerRefusal(s, caller, reviewerArg.stored.accountIds)
+          if (refused) return refused
+        }
+      }
       // `--account` 는 이 Task 를 띄울 계정들이다 — **쉼표로 순서 있는 목록**을 받는다(`a,b,c`).
       // 첫 계정으로 띄우고 나머지는 한도에 걸렸을 때 갈아탈 순서다.
       // **필수다.** 이 목록이 provider 의 유일한 출처이므로(Task.accountIds), 없으면 어느 CLI 로
@@ -4024,76 +5006,38 @@ export async function handleCommand(
       // **쉼표인 이유**: parseArgs 는 같은 플래그를 두 번 주면 뒤가 앞을 덮고, 배열은 JSON_ARRAY 로만
       // 받는다. `ask --options` 가 이미 CSV 이므로 그 관례를 쓴다 — 계정 하나만 주는 기존 호출은
       // 쉼표가 없으므로 그대로 흐른다.
-      const accountArg = str(args.account)
-      // Phase 5 A1: an external agent (an ACP agent registered in Settings, Agents) works the Task instead of accounts.
-      // Its id is checked here by shape; whether it is still registered is the run's to find out when it starts.
-      const externalAgentArg = str(args.externalAgent)
-      if (externalAgentArg !== null) {
-        if (accountArg !== null || str(args.agentProfileId) !== null) return bad('--external-agent works the Task instead of accounts: give one or the other')
-        if (!/^ext_[0-9a-f]{8}$/.test(externalAgentArg)) return bad('--external-agent must be an external agent id (ext_ and 8 hex, from Settings, Agents)')
-        // The agent runs outside any sandbox with the person's rights (final review C2): a sandboxed session does not
-        // hand work to it
-        if (callerBoxed) return denied('a sandboxed session cannot hand a Task to an external agent: the agent runs outside any sandbox')
-      }
-      // The agent profile the Task runs as (Agent Profiles design §6), by id or name, else its Job's. Given one and no
-      // `--account`, the Task's accounts are the profile's live ones, copied now and fixed from then on; given both,
-      // the accounts are the ones given and the profile is still recorded. The Job's own is read only when its accounts
-      // are needed, and may be archived since (the Job holds it); a profile the caller names now must be usable. An
-      // agent's Task given accounts still runs as the Job's profile, so that one is asked about its permission alone
-      // (inheritedBypassRefusal). The coordinator Astera started for this Run is not asked about the Job's profile, with
-      // or without accounts (drivesRun); one it names itself is asked like any agent's, and so is an outside driver.
-      const profileArg = str(args.agentProfileId)
-      const ownerJob = s.jobs.find((j) => j.id === runId) ?? s.jobs.find((j) => j.id === s.runs.find((r) => r.id === runId)?.jobId)
-      // Only Astera's own placing starts an external agent (final review I3): a Job its coordinator drives places its own
-      // Tasks with worker-start, which an external agent's Task refuses, so such a Task would never start there
-      if (externalAgentArg !== null && ownerJob) {
-        const ownerRun = s.runs.find((r) => r.id === runId)
-        const coordinated = ownerRun
-          ? ownerRun.coordinatorSessionId !== undefined || (ownerJob.coordinatorAccountId !== undefined && !placedByApp(ownerJob, ownerRun))
-          : ownerJob.coordinatorAccountId !== undefined && ownerJob.autoDispatch !== true
-        if (coordinated)
-          return conflict('a coordinator places this Job’s tasks, and only Astera itself starts an external agent: put the Task in a Job without a coordinator')
-      }
-      // Nor does a sandboxed Job's work go to one (final review C2)
-      if (externalAgentArg !== null && ownerJob?.sandboxed === true)
-        return conflict('this Job runs its work in a sandbox, and an external agent cannot be sandboxed: give the Task an account')
-      let agentProfileId = profileArg === null && externalAgentArg === null ? ownerJob?.agentProfileId : undefined
-      if (externalAgentArg === null && accountArg === null && profileArg === null && agentProfileId === undefined) return bad('--account is required')
-      const inheritsForItsCoordinator = profileArg === null && drivesRun(s, caller, runId)
-      let profile: AgentProfile | undefined
-      if (externalAgentArg === null && (profileArg !== null || accountArg === null)) {
-        const found = await profileFor(deps, caller, profileArg ?? agentProfileId!, { held: profileArg === null, bypassOk: inheritsForItsCoordinator })
-        if (!found.ok) return found.reply
-        profile = found.profile
-        agentProfileId = found.profile.id
-      } else if (agentProfileId !== undefined && agentCaller(caller) && !inheritsForItsCoordinator) {
-        const refused = await inheritedBypassRefusal(deps, caller, agentProfileId)
-        if (refused) return refused
-      }
-      const known = await deps.listAccounts()
-      let accountIds: string[] | undefined
-      if (externalAgentArg !== null) accountIds = undefined
-      else if (accountArg !== null) {
-        // 검증은 parseAccountList 가 한다 — `run-create --coordinator-account` 와 **같은 규칙**이고,
-        // 두 번 적으면 한쪽만 고쳐지는 날이 온다(그 함수의 주석).
-        const parsedAccounts = parseAccountList(accountArg, known, '--account')
-        if (!parsedAccounts.ok)
-          return parsedAccounts.missing ? notFound(parsedAccounts.reason) : bad(parsedAccounts.reason)
-        accountIds = parsedAccounts.ids
-      } else {
-        accountIds = liveAccounts(profile!, known)
-        if (accountIds.length === 0)
-          return profileRefused('agent-profile-no-account', `agent profile ${profile!.name} has no account left; add one to it, or name one with --account`)
+      const target = await newTaskTarget(deps, caller, s, {
+        runId,
+        externalAgent: str(args.externalAgent),
+        account: str(args.account),
+        agentProfile: str(args.agentProfileId),
+        callerBoxed,
+        hostPlaced: false,
+        flags: { externalAgent: '--external-agent', account: '--account' }
+      })
+      if (!target.ok) return target.reply
+      const { accountIds, externalAgentId: externalAgentArg, agentProfileId } = target
+      // Checked as `tasks review` checks its reviewer: eligible for this Run by `agents eligible --role reviewer` (a Job
+      // id is read by its Job's sandbox, a Task of its plan having no Run yet), and no external agent for work that runs
+      // in a sandbox, which the review start would refuse (exec/externalReview.ts)
+      let reviewer: NonNullable<Task['reviewer']> | undefined
+      if (reviewerArg?.ok) {
+        const rows = await agentRows(deps)
+        if (!Array.isArray(rows)) return rows
+        const chosen = eligibleReviewer(eligibleAgents(deps.getState(), { runId, role: 'reviewer', rows, callerSandboxed: callerBoxed }), reviewerArg.ref)
+        if (!chosen.ok) return chosen.reply
+        if (chosen.entry.instance.kind === 'external' && callerBoxed)
+          return bad(`${reviewerArg.ref} cannot be the reviewer here: this task's work runs in a sandbox, and an external agent cannot be sandboxed`)
+        reviewer = reviewerArg.stored
       }
       // `--validate` 는 쉼표 목록이다(설계 D8) — `--account` 와 같은 규약. 옛 단일 값도 한 칸짜리
       // 목록으로 저장한다; validateConfigId 는 더 쓰지 않는다(읽기는 checkConfigIdsOf 가 합친다).
       const validateArg = str(args.validate)
       let validateIds: string[] | undefined
       if (validateArg !== null) {
-        const parts = validateArg.split(',').map((x) => x.trim())
-        if (parts.some((x) => x === '')) return bad('--validate must not contain an empty entry')
-        if (parts.includes(GITHUB_CI_CHECK)) return bad("github:ci is the GitHub lifecycle's own check; Astera adds it")
-        validateIds = parts
+        const parsed = parseCheckIds(validateArg)
+        if (!parsed.ok) return bad(parsed.error)
+        validateIds = parsed.ids
       }
       // **getState is read again here, not the entry snapshot `s`.** `listAccounts` above is now
       // awaited (it may be answered across a socket), and this command commits after it — building
@@ -4101,12 +5045,8 @@ export async function handleCommand(
       // `run-create`'s re-read documents at length a few hundred lines up, arriving here for the
       // same reason: a dependency that used to be a function call became a round trip.
       const latest = deps.getState()
-      // While its lifecycle Task is open the Run is being carried through GitHub, and the PR head is what the Tasks made:
-      // nothing is added but the integration Task the dispatch loop makes for the lifecycle Task (GitHub lifecycle L20).
-      const carrying = openLifecycleTaskOf(latest, runId)
-      const loopsOwn = caller.sessionId === APP_CALLER || caller.sessionId === HOST_CALLER
-      if (carrying && !(loopsOwn && str(args.parent) === carrying.id))
-        return conflict('This Run is carried through GitHub now (its lifecycle Task is open): no Task can be added until it ends')
+      const carried = carriedRefusal(latest, caller, runId, str(args.parent))
+      if (carried) return carried
       return commit(
         createTask(
           latest,
@@ -4114,22 +5054,68 @@ export async function handleCommand(
             // **Job 을 지목하면 정의 Task 다.** 화면은 아직 돌지 않은 Job 에 Task 를 짜 넣고('실행'
             // 전), 코디네이터는 자기가 받은 회차에 붙인다. 두 id 는 접두사가 달라 섞이지 않는다.
             ...(latest.jobs.some((j) => j.id === runId) ? { jobId: runId } : { runId }),
-            title: str(args.title) ?? spec.split('\n')[0].slice(0, 80),
+            title: str(args.title) ?? spec.split('\n')[0].slice(0, DEFAULT_TITLE_MAX),
             spec,
             deps: Array.isArray(args.deps) ? (args.deps as string[]) : [],
             parentId: str(args.parent) ?? undefined,
             ...(accountIds ? { accountIds } : {}),
-            ...(externalAgentArg !== null ? { externalAgentId: externalAgentArg } : {}),
+            ...(externalAgentArg !== undefined ? { externalAgentId: externalAgentArg } : {}),
             ...(agentProfileId !== undefined ? { agentProfileId } : {}),
             // Added by a sandboxed session: its workers start in the sandbox, in whichever Job (final fix pass, C3)
             ...(callerBoxed ? { sandboxed: true } : {}),
             ...(validateIds ? { validateConfigIds: validateIds } : {}),
             // `--review` 는 값이 없는 플래그다(task-list --ready 와 같은 모양). 어느 provider 가
             // 읽을지는 앱이 고른다 — 계정 풀을 아는 것은 앱이다.
-            reviewRequested: args.review === true ? true : undefined
+            reviewRequested: args.review === true ? true : undefined,
+            ...(reviewer !== undefined ? { reviewer } : {})
           },
           now
         )
+      )
+    }
+    case 'tasks-delegate': {
+      // Universal agents Task 10 (the plan's task-delegate): a Task for any eligible agent, with its criteria and a durable
+      // key, that Astera places itself. delegate.ts has the command; this lends it task-create's own checks. The agents
+      // are listed once for the worker and the reviewer both.
+      let rows: Promise<AgentRow[] | Reply> | undefined
+      return delegateTask(
+        {
+          state: () => deps.getState(),
+          now,
+          caller: { sessionId: caller.sessionId, agent: agentCaller(caller) },
+          callerBoxed,
+          target: (runId, t) =>
+            newTaskTarget(deps, caller, deps.getState(), {
+              runId,
+              externalAgent: 'externalAgentId' in t ? t.externalAgentId : null,
+              account: 'accounts' in t ? t.accounts : null,
+              agentProfile: null,
+              callerBoxed,
+              hostPlaced: true,
+              flags: { externalAgent: '--agent', account: '--agent' }
+            }),
+          checks: async (runId, ids) => {
+            const run = deps.getState().runs.find((r) => r.id === runId)
+            const owner = run && jobOf(deps.getState(), run)
+            return owner ? checksRefusal(deps, owner, ids) : notFound(`unknown job for run: ${runId}`)
+          },
+          accounts: async (raw, flag) => {
+            const parsed = parseAccountList(raw, await deps.listAccounts(), flag)
+            if (parsed.ok && flag === '--reviewer') {
+              const refused = agentCoordinatorCallerRefusal(deps.getState(), caller, parsed.ids)
+              if (refused) return { ok: false, reply: refused }
+            }
+            return parsed.ok ? parsed : { ok: false, reply: parsed.missing ? notFound(parsed.reason) : bad(parsed.reason) }
+          },
+          eligible: async (runId, role) => {
+            rows ??= agentRows(deps)
+            const listed = await rows
+            return Array.isArray(listed) ? eligibleAgents(deps.getState(), { runId, role, rows: listed, callerSandboxed: callerBoxed }) : listed
+          },
+          carried: (latest, runId) => carriedRefusal(latest, caller, runId, null),
+          commit
+        },
+        args
       )
     }
     /**
@@ -4196,6 +5182,8 @@ export async function handleCommand(
     case 'tasks-get': {
       const id = str(args.id)
       if (!id) return bad('--id is required')
+      const outOfScope = taskScopeRefusal(s, caller, id)
+      if (outOfScope) return outOfScope
       const detail = taskDetailOf(s, id, await waitingForApprovalIn(deps, s.dispatches.filter((d) => d.taskId === id)))
       if (!detail) return notFound(`unknown task: ${id}`)
       // The tokens its attempts' sessions spent (observe mode design §10); left out when unknown
@@ -4218,14 +5206,26 @@ export async function handleCommand(
       const id = str(args.id)
       if (!id) return bad('--id is required')
       if (!s.tasks.some((t) => t.id === id)) return notFound(`unknown task: ${id}`)
+      const outOfScope = taskScopeRefusal(s, caller, id)
+      if (outOfScope) return outOfScope
       const skipLines = boundedInt(args.skipLines, 'skip-lines', 0, Number.MAX_SAFE_INTEGER, 0)
       const lines = boundedInt(args.lines, 'lines', 1, 500, 200)
       if (typeof skipLines === 'string') return bad(skipLines)
       if (typeof lines === 'string') return bad(lines)
+      // `tasks result --revision n` names this call with the same revision (universal agents Task 21c)
+      const revision = boundedInt(args.revision, 'revision', 1, Number.MAX_SAFE_INTEGER, 0)
+      if (typeof revision === 'string') return bad(revision)
       const latest = s.dispatches
-        .filter((d) => d.taskId === id && !d.review)
+        .filter((d) => d.taskId === id && !d.review && (revision === 0 || (d.revision ?? 1) === revision))
         .reduce<(typeof s.dispatches)[number] | undefined>((a, d) => (!a || d.startedAt > a.startedAt ? d : a), undefined)
-      if (!latest) return conflict('no worker has run this task yet')
+      if (!latest) return conflict(revision === 0 ? 'no worker has run this task yet' : `no worker has run revision ${revision} of this task`)
+      // An external agent has no terminal: what it said is its turn log, a file the Host wrote, read with no app (PoC-A finding 1).
+      // The same window as a terminal tail's, so `refs.transcript` of `tasks result` names a call that answers.
+      if (latest.externalAgent) {
+        const log = (await deps.readExternalLog?.({ taskId: id, dispatchId: latest.id })) ?? null
+        if (log === null) return okBody({ taskId: id, dispatchId: latest.id, recorded: false, totalLines: 0, more: false, lines: [] })
+        return okBody({ taskId: id, dispatchId: latest.id, recorded: true, ...tailWindow(log, skipLines, lines) })
+      }
       const raw = await deps.readWorker({ dispatchId: latest.id, limit: 100000 })
       if (raw === TAIL_UNTRACKED)
         return okBody({ taskId: id, dispatchId: latest.id, recorded: false, totalLines: 0, more: false, lines: [] })
@@ -4297,7 +5297,8 @@ export async function handleCommand(
       // A lifecycle round handed to the Host is its validating stretch's alone, past the table too (G3a final review I1)
       const { ciWait: _handedOver, ...kept } = task
       const nextTask: Task = {
-        ...(status === 'validating' ? task : kept),
+        // A cancelled Task set going again is no longer cancelled (universal agents Task 14, rulings round C5)
+        ...leavingFailed(status === 'validating' ? task : kept, status),
         status,
         updatedAt: now,
         ...(override && reason ? { completionOverride: { reason, at: now } } : {}),
@@ -4377,7 +5378,9 @@ export async function handleCommand(
     case 'dispatch-show': {
       const taskId = str(args.task)
       if (!taskId) return bad('--task is required')
-      return okBody(s.dispatches.filter((d) => d.taskId === taskId))
+      const outOfScope = taskScopeRefusal(s, caller, taskId)
+      if (outOfScope) return outOfScope
+      return okBody(s.dispatches.filter((d) => d.taskId === taskId).map(dispatchView))
     }
     case 'worker-start': {
       const taskId = str(args.taskId ?? args.task)
@@ -4403,6 +5406,11 @@ export async function handleCommand(
       // An external agent works it, and only Astera starts one (final review I3): an account worker would override the choice
       if (task.externalAgentId !== undefined)
         return conflict(`task ${taskId} is worked by the external agent ${task.externalAgentId}, which Astera starts itself; it takes no worker-start`)
+      // A delegated Task is Astera's to place (`tasks delegate`, Task.hostPlaced): the dispatch loop starts its worker through
+      // this command, as the app (its loop, and a person's manual Start) or the Host, and nobody else does, or a coordinator's start
+      // would race the loop's for it
+      if (task.hostPlaced === true && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER)
+        return conflict(`task ${taskId} was delegated, and Astera starts its worker itself; it takes no worker-start`)
       if (task.status === 'blocked') return bad('task is blocked by an open gate')
       // openDispatch(state.ts) 도 이것을 거절한다 — 여기서 앞질러 보는 이유는 이 함수의 다른 앞선
       // 검사들과 같다: 코디네이터에게 더 뚜렷한 에러를 준다("전이 거절" 문구가 아니라). validating·
@@ -4417,6 +5425,14 @@ export async function handleCommand(
 
       const run = s.runs.find((r) => r.id === task.runId)
       const runJob = run && jobOf(s, run)
+      // An Antigravity or OpenCode coordinator starts work only on its worker account, whatever Task it names; the one
+      // exception is an account the person set on a Task of the Run whose slot it holds (final review I1)
+      const callerJob = agentCoordinatorJobOfCaller(s, caller)
+      if (callerJob) {
+        const own = task.runId !== undefined && holdsAgentCoordinatorSlot(s, caller, task.runId) ? (task.accountIds ?? []) : []
+        const refusedAccount = workerAccountRefusal(callerJob, [account], own)
+        if (refusedAccount) return refusedAccount
+      }
       // **400, not 404.** The id this command was given is the Task's, and the Task is there; what is
       // missing is the Run it points at (a definition Task has none). `send` answers the same fact 400
       // (applyWorkerDone's refusal carries no `missing`), and one fact must not exit 4 from one
@@ -4478,18 +5494,14 @@ export async function handleCommand(
       // 넘기는 방식이 그 깃발을 끄는 것이므로(run-start), 넘긴 뒤에는 "앱이 돌리는 Run" 검사가
       // 거짓이 된다 — 그런데 그 Run 의 워크트리를 만들어 주던 것도 앱이었다. 그래서 넘긴 Run 에서
       // `--worktree` 를 생략하면 조용히 `'current'` 로 떨어져 워커가 프로젝트 폴더에서 돈다. 사람이
-      // 사이드바에서 짠 Run 임을 말하는 칸은 `coordinatorAccountId` 이므로 그것으로 함께 묻는다.
+      // 사이드바에서 짠 Run 임을 말하는 것은 앱이 띄우는 코디네이터(`appCoordinatorOf`: 계정이든 에이전트든)이므로 rootFromAstera 가 그것으로 함께 묻는다.
       //
       // **이것은 완전한 답이 아니다.** 넘긴 Run 에서는 앱이 첫 슬롯을 채우지 않으므로 Run 워크트리가
       // 아예 만들어지지 않고, 한도 1 인 Run 의 코디네이터는 "생략하라"는 배치 규칙을 따를 자리가
       // 없다(handover.ts 가 그렇게 말한다). 그때 이 거절이 그 사실을 **소리 내어** 말해 주므로
       // 코디네이터는 `--worktree new --name` 으로 갈 수 있다. 제대로 된 답은 인계 시점에 Run
       // 워크트리를 미리 만들어 두는 것이고, 그것은 별개 작업이다.
-      if (
-        str(args.worktree) === null &&
-        (placedByApp(runJob, run) || runJob?.coordinatorAccountId !== undefined) &&
-        !run.worktree
-      )
+      if (str(args.worktree) === null && rootFromAstera(runJob, run) && !run.worktree)
         return conflict(
           `run ${run.id} has no worktree yet, so there is nowhere to run a worker without writing ` +
             `into the project folder; pass --worktree new --name <name>`
@@ -4527,6 +5539,11 @@ export async function handleCommand(
             `terminal ${terminal} is a session of ${prevRunId ? `run ${prevRunId}` : 'no known run'}, ` +
               `not of run ${run.id}. --terminal reuses only a session of the same run; start a fresh worker instead`
           )
+        // An external agent's attempt (acp:...) has no terminal: said so here, not as the provider mismatch its placeholder would be
+        if (prev.externalAgent !== undefined || prev.externalReviewer !== undefined || prev.sessionId.startsWith('acp:'))
+          return conflict(
+            `terminal ${terminal} is the session of the external agent ${(prev.externalAgent ?? prev.externalReviewer)?.name || (prev.externalAgent ?? prev.externalReviewer)?.id || 'an external agent'}, not a terminal; an external agent's attempt cannot be reused with --terminal, start a fresh worker instead`
+          )
         terminalCwd = prev.cwd
         terminalProvider = prev.provider
         terminalAccountId = prev.accountId
@@ -4559,6 +5576,7 @@ export async function handleCommand(
       await deps.setState(opened.state)
       const dispatchId = opened.value.id
       const previousStatus = task.status // value to restore on rollback — the status before openDispatch moved it
+      const revisionNow = revisionSectionOf(opened.state, task)
 
       let started: StartedWorker
       try {
@@ -4581,7 +5599,12 @@ export async function handleCommand(
           ...(opened.value.agentProfileId !== undefined ? { agentProfileId: opened.value.agentProfileId } : {}),
           // A sandboxed caller's worker starts in the sandbox (final fix pass, C3); the Task's or Job's own mark is the
           // wiring's (startWorkerWithChain)
-          ...(callerBoxed ? { sandbox: true as const } : {})
+          ...(callerBoxed ? { sandbox: true as const } : {}),
+          // A revision past the first: its brief says what changes and quotes what the last one said (universal agents
+          // Task 12)
+          ...(revisionNow ? { revision: revisionNow } : {}),
+          // A delegated Task's worker commits in the project folder too (a commit per revision for `tasks review`)
+          ...(task.delegation !== undefined ? { delegated: true as const } : {})
         })
       } catch (e) {
         // Failure rollback — this is the server's transaction handling, not a pure-layer transition
@@ -4606,12 +5629,17 @@ export async function handleCommand(
         // fixed. Any other failure stays an ordinary commit and keeps its receipt, which is what the
         // receipts design pinned for a start refused for want of the app (host/orch.test.ts).
         const latest = deps.getState()
+        const kept = latest.dispatches.filter((d) => d.id !== dispatchId)
+        // A cancelled Task's record comes back with its status, since the start left nothing (universal agents Task 14),
+        // confirmed as the stops it waits on read now: an end seen while the record was off still counts (fix round 1)
+        const record =
+          previousStatus === 'failed' && task.cancelled !== undefined
+            ? { cancelled: { ...task.cancelled, confirmed: cancelSeen({ ...latest, dispatches: kept }, task) } }
+            : {}
         const rolledBack: OrchState = {
           ...latest,
-          dispatches: latest.dispatches.filter((d) => d.id !== dispatchId),
-          tasks: latest.tasks.map((t) =>
-            t.id === taskId ? { ...t, status: previousStatus, updatedAt: now } : t
-          )
+          dispatches: kept,
+          tasks: latest.tasks.map((t) => (t.id === taskId ? { ...t, status: previousStatus, updatedAt: now, ...record } : t))
         }
         if (leftNothingBehind(e)) await deps.setState(rolledBack, { rollsBack: true })
         else await deps.setState(rolledBack)
@@ -4646,7 +5674,7 @@ export async function handleCommand(
     case 'worker-show': {
       const id = str(args.dispatch)
       const d = s.dispatches.find((x) => x.id === id)
-      return d ? okBody(d) : notFound(`unknown dispatch: ${String(id)}`)
+      return d ? okBody(dispatchView(d)) : notFound(`unknown dispatch: ${String(id)}`)
     }
     case 'worker-read': {
       const id = str(args.dispatch)
@@ -4656,6 +5684,8 @@ export async function handleCommand(
       // kind, saying where its transcript is instead (final fix wave E4).
       // An external agent's work (Phase 5 A1) the same
       const ext = s.dispatches.find((x) => x.id === id)
+      const outOfScope = ext ? taskScopeRefusal(s, caller, ext.taskId) : null
+      if (outOfScope) return outOfScope
       if (ext?.externalReviewer) return okBody({ output: EXTERNAL_REVIEW_NO_OUTPUT })
       if (ext?.externalAgent) return okBody({ output: EXTERNAL_WORK_NO_OUTPUT })
       return okBody({
@@ -5530,6 +6560,146 @@ export async function handleCommand(
     // CLI 는 자기 버전을 빌드에서 받아 알고 있다(§4) — 여기서 답하는 것은 앱 쪽 값이다.
     case 'version':
       return okBody({ version: deps.appVersion?.() ?? null, protocol: CLI_PROTOCOL })
+    /**
+     * The agents Astera knows (universal agents Task 6), answered by the Host's agents (host/agents.ts). list and
+     * inspect start nothing; doctor asks a program its version. `--probe` starts the agent and opens a session with it,
+     * which is a person's to do, so it is refused to an agent's shell, an MCP client and a plugin by the same check
+     * `tasks dismiss` makes, before anything is read or started.
+     */
+    case 'agents-list':
+    case 'agents-inspect':
+    case 'agents-doctor': {
+      if (routed === 'agents-doctor' && args.probe !== undefined && agentCaller(caller))
+        return denied(
+          withUnsaidNote(caller, 'agents doctor --probe is for a person: it starts the agent and opens a session with it. Run it from the app or your own shell, not from inside an agent session')
+        )
+      if (!deps.agents) return conflict('the agents are answered by the Astera Host')
+      return deps.agents.command({ cmd: routed, args, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
+    }
+    case 'tasks-revise':
+      // A finished Task back to its agent with an instruction, as a bounded new revision (universal agents Task 12, the
+      // plan's task-revise). revise.ts has the command; the state machine, the dispatch loop and the placement are the
+      // ones every Task has.
+      return reviseTask(
+        {
+          state: () => deps.getState(),
+          now,
+          caller: { sessionId: caller.sessionId, agent: agentCaller(caller) },
+          folderExists: isFolder,
+          sessionAlive: await sessionAliveOf(deps, routed),
+          commit: (n) => deps.setState(n)
+        },
+        args
+      )
+    case 'tasks-review': {
+      // A Task's current revision before a reviewer the caller chose (universal agents Task 13, the plan's task-review).
+      // reviewRequest.ts has the command; the review start, the verdict and the state machine are the ones every review
+      // has. The agents are listed for the reviewer's eligibility, as tasks-delegate lists them for its --reviewer.
+      const sessionAlive = await sessionAliveOf(deps, routed)
+      // An agent coordinator's reviewer on a Claude/Codex account is its worker account alone; an ext_ agent passes
+      const namedReviewer = str(args.reviewer) === null ? undefined : reviewerNamed(str(args.reviewer)!.trim())
+      if (namedReviewer?.ok && 'accountIds' in namedReviewer.stored) {
+        const refused = agentCoordinatorCallerRefusal(s, caller, namedReviewer.stored.accountIds)
+        if (refused) return refused
+      }
+      return requestReview(
+        {
+          state: () => deps.getState(),
+          now,
+          caller: { sessionId: caller.sessionId, agent: agentCaller(caller) },
+          folderExists: isFolder,
+          sessionAlive,
+          eligible: async (runId) => {
+            const rows = await agentRows(deps)
+            return Array.isArray(rows) ? eligibleAgents(deps.getState(), { runId, role: 'reviewer', rows, callerSandboxed: callerBoxed }) : rows
+          },
+          canReview: deps.startReview !== undefined,
+          commit: (n) => deps.setState(n),
+          startReview: (taskId) => deps.startReview?.({ taskId })
+        },
+        args
+      )
+    }
+    case 'tasks-cancel':
+      // A Task's work stopped, and whether the stop was seen (universal agents Task 14, the plan's task-cancel).
+      // cancelTask.ts has the command; the close is worker-stop's, and so is the kill of an account worker's session
+      // (an external agent's or reviewer's run ends on its own once it sees its Dispatch closed). Both refusals of
+      // worker-stop hold: a retained session, and a start still in flight.
+      return cancelTask(
+        {
+          state: () => deps.getState(),
+          now,
+          caller: { sessionId: caller.sessionId, agent: agentCaller(caller) },
+          stillStarting: (open) => stillStarting(open, now),
+          release: async (d) => {
+            if (releases(d)) await deps.releaseWorker({ dispatchId: d.id })
+          },
+          commit: (n) => deps.setState(n),
+          waitMs: deps.cancelWaitMs ?? CANCEL_SEEN_WAIT_MS
+        },
+        args
+      )
+    case 'tasks-result': {
+      // What a Task came to, the worker's words apart from the Host's own evidence (universal agents Task 11). A read.
+      const id = str(args.task) ?? str(args.taskId) ?? str(args.id)
+      if (!id) return bad('--task is required')
+      const task = s.tasks.find((t) => t.id === id)
+      if (!task) return notFound(`unknown task: ${id}`)
+      const outOfScope = taskScopeRefusal(s, caller, id)
+      if (outOfScope) return outOfScope
+      let revision: number | undefined
+      if (args.revision !== undefined && args.revision !== null && args.revision !== '') {
+        const n = typeof args.revision === 'number' ? args.revision : /^\d+$/.test(String(args.revision)) ? Number(args.revision) : NaN
+        if (!Number.isInteger(n) || n < 1) return bad('--revision must be a whole number from 1')
+        if (n > revisionOf(task)) return bad(`task ${id} is on revision ${revisionOf(task)}; there is no revision ${n}`)
+        revision = n
+      }
+      // An external agent's catalog id comes from its registration, which the Host's agents hold: their rows carry it
+      const registrations: ExternalReviewer[] = []
+      if (deps.agents) {
+        const listed = await deps.agents.command({ cmd: 'agents-list', args: {}, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
+        if (listed.status === 200 && Array.isArray(listed.body))
+          for (const row of listed.body as AgentRow[])
+            for (const i of row.instances)
+              if (i.kind === 'external') registrations.push({ id: i.id, name: i.name, command: i.command, args: i.args, ...(i.preset !== undefined ? { preset: i.preset } : {}) })
+      }
+      const result = collaborationResultOf(s, id, revision, registrations, await changedPathsOf(deps, s, task, revision))
+      if (!result) return notFound(`task ${id} has no attempt for revision ${revision ?? revisionOf(task)}`)
+      return okBody(result)
+    }
+    case 'agents-eligible': {
+      // Who may take which role in a Run (universal agents Task 9). A read like agents-list: nothing is started.
+      const role = str(args.role)
+      const collab = ['worker', 'reviewer', 'coordinator']
+      if (role !== null && !collab.includes(role)) return bad(`--role must be one of ${collab.join(', ')}`)
+      const run = agentsRunOf(s, caller, args)
+      if ('refused' in run) return run.refused
+      const { runId } = run
+      const rows = await agentRows(deps)
+      if (!Array.isArray(rows)) return rows
+      // A sandboxed session's work stays in its sandbox (OrchServerDeps.sessionSandboxed, the source the refusals use)
+      const callerSandboxed = await sandboxedCaller(deps, caller)
+      return okBody(
+        eligibleAgents(deps.getState(), {
+          ...(runId !== undefined ? { runId } : {}),
+          ...(role !== null ? { role: role as AgentRole } : {}),
+          rows,
+          callerSandboxed
+        })
+      )
+    }
+    case 'agents-matrix': {
+      // Every agent as a coordinator against every agent as a worker, and every reviewer over each eligible pair, with the
+      // records that show a pair ran (universal agents Task 19, matrix.ts). A read like agents-eligible, over the same
+      // entries and the same Run: nothing is started.
+      const run = agentsRunOf(s, caller, args)
+      if ('refused' in run) return run.refused
+      const rows = await agentRows(deps)
+      if (!Array.isArray(rows)) return rows
+      const callerSandboxed = await sandboxedCaller(deps, caller)
+      const entries = matrixEntries(deps.getState(), { ...(run.runId !== undefined ? { runId: run.runId } : {}), rows, callerSandboxed })
+      return okBody(collaborationMatrix(entries, EVIDENCE))
+    }
     // 공개 이름(phase C). 같은 목록이고, 공개 표면의 칸은 publicFor(packages/client/src/shape.ts)가 가린다.
     case 'accounts':
     case 'accounts-list': {
@@ -5562,7 +6732,14 @@ export async function handleCommand(
         if ('error' in provider) return bad(provider.error)
         const inProject = projectFilter(s, args.project)
         if ('error' in inProject) return inProject.error
-        let rows = await deps.listSessions()
+        if (args.acp !== undefined && args.acp !== true) return bad('--acp takes no value')
+        // The Host's ACP agent sessions are rows too (S5 Task 9), after the registries'; `--acp` lists only the agent
+        // sessions started with --agent, those and the agent terminal sessions (S5b), which the registries' rows already
+        // hold otherwise. An agent caller sees the ACP sessions it started (ADR-UA-11), and every terminal agent session,
+        // as every terminal (S5b ruling R9).
+        const acp = deps.acpSessions
+        let rows = args.acp === true ? [...(deps.agentTerminals?.list() ?? [])] : await deps.listSessions()
+        if (acp) rows = [...rows, ...acp.rows().filter((x) => acpScopeRefusal(acp, caller, x.id) === null)]
         // `--project`: a session whose folder is inside the project, or one a Run of the project's Jobs
         // started, a worker (its Dispatch) or a coordinator (the Run's slot), wherever its worktree is.
         if (inProject.project) {
@@ -5600,6 +6777,16 @@ export async function handleCommand(
       const turns = args.turns !== undefined ? posInt(args.turns) : CHAT_TURNS_DEFAULT
       if (turns === null) return bad('--turns must be a whole number, 1 or more')
       if (turns > CHAT_TURNS_MAX) return bad(`--turns is at most ${CHAT_TURNS_MAX}`)
+      // An ACP agent session (S5 Task 9) reads as a chat does: its turns from the journal the Host keeps, and the card it
+      // waits on from its permission gate, which always knows.
+      const acp = deps.acpSessions
+      if (acp?.has(id)) {
+        const refused = acpScopeRefusal(acp, caller, id)
+        if (refused) return refused
+        if (args.lines !== undefined) return bad(`--lines is for terminal sessions; ${id} is a chat session, which reads in turns (--turns)`)
+        const alive = acp.rows().find((x) => x.id === id)?.alive ?? false
+        return okBody({ id, kind: 'chat', alive, turns: await acp.chatTurns(id, turns), pending: chatPendingOf(acp.gate.open(id)[0] ?? null) })
+      }
       const session = (await deps.listSessions()).find((x) => x.id === id)
       if (!session) return notFound(`unknown session: ${id}`)
       // **한 명령에 두 모양이다.** 터미널은 화면의 줄(--lines), 대화는 턴(--turns)이다. 맞지 않는
@@ -5640,6 +6827,15 @@ export async function handleCommand(
       if (wait && args.wait !== true) return bad('--wait takes no value')
       if (wait && args.noEnter !== undefined)
         return bad('--no-enter starts no turn, so there is nothing to --wait for; press Enter or leave out --wait')
+      // An ACP agent session (S5 Task 9) takes one prompt at a time, through the Host's manager, never forwarded to an app
+      // `attachments` are the app's own argument (release step 8), the test `firstPrompt` is held to: a shell or an agent
+      // never hands the Host a path to read
+      if (args.attachments !== undefined && (caller.role !== 'app' || caller.sessionId !== ''))
+        return denied('attachments are the app’s own argument: a shell sends a message with `sessions send --text`')
+      const acpSessions = deps.acpSessions
+      if (acpSessions?.has(id))
+        return sendToAcp(acpSessions, caller, id, text, args, callerBoxed ? () => sessionInSandbox(deps, id) : null, deps.attachmentsDir)
+      if (args.attachments !== undefined) return bad('attachments are for an agent chat session (an ACP agent)')
       const session = (await deps.listSessions()).find((x) => x.id === id)
       if (!session) return notFound(`unknown session: ${id}`)
       if (session.kind === 'chat' && args.noEnter !== undefined)
@@ -5673,14 +6869,8 @@ export async function handleCommand(
        * session id, which reads as a shell, but its text comes from an agent all the same.
        */
       // **So is a remote controller that is an agent** (remote governance design §7.3): it has no session either.
-      const fromMcp = caller.role === 'mcp'
-      const fromController = caller.role === 'controller' && agentCaller(caller)
-      const fromAgent =
-        (caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) || fromMcp || fromController
-      // A person's send (a shell, the app) is a person's prompt, written marked down to the pty or process: it ends what a
-      // finished Run's or an ended attempt's session still holds, and an agent's or the Host's does not (observe deferred
-      // fix round 2, Minor b)
-      const by = !fromAgent && caller.sessionId !== HOST_CALLER ? ({ person: true } as const) : undefined
+      const fromAgent = sendFromAgent(caller)
+      const by = personSendOf(caller)
       if (session.kind === 'terminal' && fromAgent && !resuming && deps.sessionTurn) {
         const refused = await promptRefusal(deps.sessionTurn, caller, id)
         if (refused) return refused
@@ -5693,6 +6883,10 @@ export async function handleCommand(
           const provider = session.accountId === null ? undefined : (await deps.listAccounts()).find((a) => a.id === session.accountId)?.provider
           if (provider === 'codex')
             return conflict(`${id} is a Codex terminal session, which writes no hook events, so the end of its turn cannot be seen; ${timeoutWord}`)
+          // An agent terminal session (S5b) whose launch could not wire its status (a person's own OpenCode config folder)
+          // reports no state at all, so a wait on it could only run to its deadline
+          if (session.agent?.adapter === 'pty' && session.sources?.status === 'none')
+            return conflict(`${id} is a terminal session of ${session.agent.name} started with no status source, so the end of its turn cannot be seen; ${timeoutWord}`)
           const turnOf = deps.sessionTurn
           /**
            * **A session still in a turn is refused** (review 3, I2). Claude Code queues text typed during a
@@ -5784,12 +6978,134 @@ export async function handleCommand(
       // coordinator, a plain session, the shell and the app may create; `sessions send` stays open.
       if (myDispatch !== undefined)
         return denied('a worker session cannot start sessions; ask your coordinator, or run it from a shell')
+      /**
+       * **`--agent`: a conversation with a registered ACP agent** (S5 Task 9), held by the Host's ACP session manager, or
+       * **with `--kind terminal`, the agent's own TUI in a Host terminal** (S5b: Antigravity and OpenCode), held by the
+       * Host's agent terminal manager. Refused, in order: an id that is no `ext_` registration's, a flag of an account's
+       * session beside it, a flag the kind does not take (a terminal starts without a prompt in this version, and asks in
+       * its own screen), then whatever the manager refuses (Enforce, a sandboxed caller, an unknown registration, one that
+       * opens no terminal, a start that failed: acpStartRefusal, agentTerminalStartRefusal). The folder rule is the one
+       * below. From an agent the session is that agent's (ADR-UA-11): only it reaches an ACP one, and only it stops or
+       * resumes a terminal one. `bypassPermissions` (release step 5, Task 7a: the start form's box) is the session's own
+       * choice, true or false, for both kinds; from an agent, true only while the app-wide mode skips the checks.
+       */
+      if (args.agent !== undefined) {
+        const agentId = str(args.agent)
+        if (agentId === null || !EXTERNAL_AGENT_ID.test(agentId)) return bad("--agent takes a registered external agent's id (ext_ and 8 hex)")
+        for (const [key, flag] of [
+          ['account', '--account'],
+          ['agentProfile', '--agent-profile'],
+          ['rollAccounts', '--roll-accounts']
+        ] as const)
+          if (args[key] !== undefined)
+            return bad(`${flag} is not for an agent session: --agent talks to a registered agent, which runs on no account of Astera's`)
+        const agentKind = enumFilter('kind', args.kind, ['chat', 'terminal'] as const)
+        if ('error' in agentKind) return bad(agentKind.error)
+        const inTerminal = agentKind.value === 'terminal'
+        if (inTerminal && args.prompt !== undefined)
+          return bad('--prompt is not for a terminal agent session: it starts without a prompt in this version. Start it, then type the first one with `sessions send`')
+        if (inTerminal && args.unattended !== undefined)
+          return bad('--unattended is for a chat session: a terminal agent session asks in its own screen, where a person answers it')
+        // Release step 7, Task 5 (ruling 8): the app's own first prompt for a new terminal agent session, the continue
+        // memo's one-line pointer, on the agent's command line (agy -i, OpenCode --prompt). The app's argument, as the
+        // conversation below is, and held to it: any other caller is refused, the CLI's --prompt above stays refused
+        let firstPrompt: string | undefined
+        if (args.firstPrompt !== undefined) {
+          if (caller.role !== 'app' || caller.sessionId !== '')
+            return denied('firstPrompt is the app’s own argument: a terminal agent session started elsewhere starts without a prompt. Start it, then type the first one with `sessions send`')
+          if (!inTerminal) return bad('firstPrompt is for a terminal agent session (--kind terminal): a chat session takes --prompt')
+          if (args.conversation !== undefined || args.conversationStore !== undefined)
+            return bad('firstPrompt is for a new conversation: a session on a past conversation goes back into it')
+          const line = firstPromptOf(args.firstPrompt)
+          if (typeof line !== 'string') return bad(line.error)
+          firstPrompt = line
+        }
+        // Release step 9: the app's limit-resume choice for an Antigravity terminal, held to the app as firstPrompt is
+        let limitResume: AgentLimitChoice | undefined
+        if (args.limitResume !== undefined) {
+          if (caller.role !== 'app' || caller.sessionId !== '')
+            return denied('limitResume is the app’s own argument: a session started elsewhere does not ask to go on when its limit lifts')
+          if (!inTerminal) return bad('limitResume is for a terminal agent session (--kind terminal)')
+          const choice = limitChoiceOf(args.limitResume)
+          if ('error' in choice) return bad(choice.error)
+          limitResume = choice.value
+        }
+        // The S5 ruling: MCP reaches no ACP session, so it starts none either; held here, not only by the tool's schema
+        if (caller.role === 'mcp') return denied('MCP clients do not start agent sessions (--agent): start one with the astera CLI or in Astera')
+        // A past conversation (release step 6, Task 3; a chat's too since round 3, R10): both flags or neither, in the shape
+        // of its store. The app's arguments: the CLI has no such flags
+        if (args.conversation !== undefined || args.conversationStore !== undefined) {
+          if (args.conversation === undefined || args.conversationStore === undefined)
+            return bad('--conversation and --conversation-store go together: the conversation to open and the store it was read from')
+        }
+        const conversation = conversationOf(args)
+        if (conversation !== null && 'error' in conversation) return bad(conversation.error)
+        const terminals = inTerminal ? deps.agentTerminals : undefined
+        if (inTerminal ? !terminals : !deps.acpSessions) return conflict('agent sessions are started by the Astera Host, and this caller is not one')
+        if (args.cwd === undefined) return bad('--cwd is required: the folder the session starts in')
+        const askedCwd = str(args.cwd)
+        if (askedCwd === null) return bad('--cwd needs a value: a folder')
+        const where = sessionCwdOf(s, caller, askedCwd)
+        if ('refused' in where) return where.refused
+        const unattendedAcp = enumFilter('unattended', args.unattended, ['hold', 'deny-after-60s'] as const)
+        if ('error' in unattendedAcp) return bad(unattendedAcp.error)
+        if (args.title !== undefined && str(args.title) === null) return bad('--title needs a value')
+        if (args.prompt !== undefined && str(args.prompt) === null) return bad('--prompt needs a value: the first thing the session is asked')
+        if (args.slack !== undefined && typeof args.slack !== 'boolean') return bad('--slack is a flag: the session posts its progress to Slack')
+        // Release step 5, Task 7a: the start form's "권한 확인 없이 실행", the session's own choice either way
+        if (args.bypassPermissions !== undefined && typeof args.bypassPermissions !== 'boolean')
+          return bad('bypassPermissions is true or false: whether the session runs without permission checks')
+        if (args.bypassPermissions === true) {
+          const refused = await agentSessionBypassRefusal(deps, caller)
+          if (refused) return refused
+        }
+        const fromAgent = agentCaller(caller)
+        const creator = fromAgent ? acpCreatorOf(caller) : undefined
+        const started = {
+          agentId,
+          cwd: where.cwd,
+          ...(args.slack === true ? { slack: true as const } : {}),
+          ...(typeof args.bypassPermissions === 'boolean' ? { bypassPermissions: args.bypassPermissions } : {}),
+          ...(args.title !== undefined ? { title: str(args.title)! } : {}),
+          ...(creator !== undefined ? { createdBy: creator } : {}),
+          ...(fromAgent ? { startedBy: 'agent' as const } : {}),
+          ...(conversation !== null ? { conversation } : {}),
+          // A chat session never has one: it is refused above
+          ...(limitResume !== undefined ? { limitResume } : {})
+        }
+        if (terminals) {
+          try {
+            return okBody(await terminals.create(firstPrompt !== undefined ? { ...started, initialPrompt: firstPrompt } : started, { callerBoxed }))
+          } catch (e) {
+            return agentTerminalStartRefusal(e)
+          }
+        }
+        try {
+          return okBody(
+            await deps.acpSessions!.create(
+              {
+                ...started,
+                ...(args.prompt !== undefined ? { prompt: str(args.prompt)! } : {}),
+                ...(unattendedAcp.value !== undefined ? { unattended: unattendedAcp.value } : {})
+              },
+              { callerBoxed }
+            )
+          )
+        } catch (e) {
+          return conversationStartRefusal(e) ?? acpStartRefusal(e)
+        }
+      }
       if (!deps.createSession) return conflict('sessions are started by the Astera Host, and this caller is not one')
       if (args.agentProfile !== undefined && str(args.agentProfile) === null) return bad(PROFILE_NEEDS_VALUE)
       if (args.account === undefined && args.agentProfile === undefined)
         return bad('--account is required: the account the session runs on (from `accounts list`)')
       const accountArg = args.account === undefined ? undefined : str(args.account)
       if (accountArg === null) return bad('--account needs a value: an account id (from `accounts list`)')
+      // An agent coordinator starts sessions only on its worker account; a profile brings accounts of its own
+      {
+        const refused = agentCoordinatorCallerRefusal(s, caller, accountArg !== undefined ? [accountArg] : [''])
+        if (refused && (accountArg !== undefined || args.agentProfile !== undefined)) return refused
+      }
       if (args.cwd === undefined) return bad('--cwd is required: the folder the session starts in')
       const asked = str(args.cwd)
       if (asked === null) return bad('--cwd needs a value: a folder')
@@ -5799,15 +7115,11 @@ export async function handleCommand(
       // root, not the caller's spelling**: the match resolves `..` as text, while on POSIX the kernel
       // follows a symlink before the `..` (`<root>/link/..` lands outside), and a relative spelling
       // resolves against the Host's own folder.
-      let cwd = asked
       // A remote controller is held to the same rule (remote runtime design §4.8): it spawns only on the Runtime's
       // own registered paths.
-      if (caller.role === 'mcp' || caller.role === 'controller') {
-        const project = findProjectByPath(s, asked)
-        if (!project)
-          return denied(`${caller.role === 'mcp' ? 'MCP clients' : 'Remote controllers'} start sessions only in a registered project`)
-        cwd = project.path
-      }
+      const placed = sessionCwdOf(s, caller, asked)
+      if ('refused' in placed) return placed.refused
+      const cwd = placed.cwd
       const kind = enumFilter('kind', args.kind, ['terminal', 'chat'] as const)
       if ('error' in kind) return bad(kind.error)
       const sessionKind = kind.value ?? 'terminal'
@@ -5856,6 +7168,11 @@ export async function handleCommand(
         if (odd !== undefined)
           return bad(`--roll-accounts must not mix providers: ${account} is ${mine.provider}, ${odd} is not`)
       }
+      // An agent coordinator's roll chain is its worker account too: a session that rolls over leaves it otherwise
+      {
+        const refusedChain = agentCoordinatorCallerRefusal(s, caller, chain)
+        if (refusedChain) return refusedChain
+      }
       // A sandboxed caller's session starts in the sandbox, whatever its profile (final fix pass, C3)
       const sandbox = callerBoxed
       try {
@@ -5898,7 +7215,19 @@ export async function handleCommand(
         return conflict('chat prompts are answered by the Astera Host, and this caller is not one')
       const session = args.session === undefined ? undefined : str(args.session)
       if (session === null) return bad('--session needs a session id (from `sessions list`)')
-      const list = await deps.chatPrompts(session)
+      // An ACP agent session's cards are its permission gate's (S5 Task 9): asked here, never forwarded to an app, and
+      // an agent caller sees only the cards of the sessions it started (ADR-UA-11).
+      const acp = deps.acpSessions
+      let list: ChatPromptList
+      if (session !== undefined && acp?.has(session)) {
+        const refused = acpScopeRefusal(acp, caller, session)
+        if (refused) return refused
+        list = { prompts: acp.gate.prompts(session), complete: true }
+      } else {
+        const theirs = await deps.chatPrompts(session)
+        list = acp && session === undefined ? { prompts: [...theirs.prompts.filter((p) => !acp.has(p.sessionId)), ...acp.gate.prompts()], complete: theirs.complete } : theirs
+      }
+      if (acp) list = { ...list, prompts: list.prompts.filter((p) => acpScopeRefusal(acp, caller, p.sessionId) === null) }
       if (routed === 'chats-pending') return okBody(list)
       const id = str(args.id)
       if (id === null) return bad('--id is required: a prompt id from `chats pending`')
@@ -5916,7 +7245,10 @@ export async function handleCommand(
         )
       if (target.kind === 'question') return conflict(`${id} is a question, not a permission prompt; answer it in Astera`)
       const decision = allow ? 'allow' : 'deny'
-      const r = await deps.chatAnswer(target.sessionId, id, decision)
+      // An ACP card is answered by its gate, the app as a person and a shell as the CLI (which allows once only)
+      const r = acp?.has(target.sessionId)
+        ? acp.gate.answer(target.sessionId, id, { kind: 'approval', decision: allow ? 'accept' : 'decline' }, caller.role === 'app' ? 'person' : 'cli')
+        : await deps.chatAnswer(target.sessionId, id, decision)
       if (!r.answered)
         return conflict(
           r.detail !== undefined
@@ -6253,6 +7585,10 @@ export async function handleExit(
     return
   }
   const now = deps.now?.() ?? new Date().toISOString()
+  // A session a cancel stopped (`tasks cancel`, universal agents Task 14): its end is seen now, which confirms the
+  // cancel once it was the last of its stops. The Dispatch is closed already, so nothing below acts on it.
+  const seen = observeStopEnd(deps.getState(), (d) => d.sessionId === e.sessionId)
+  if (seen !== null) await deps.setState(seen)
   // The probe needs the provider and sessionId, and those are only on the Dispatch before it closes.
   const open = deps.getState().dispatches.find((d) => d.sessionId === e.sessionId && !d.endedAt)
   let limitResetsAt: number | null = null

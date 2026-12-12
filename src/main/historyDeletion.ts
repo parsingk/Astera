@@ -12,6 +12,9 @@ export interface DeletionDeps {
   targetsOf: (projectPath: string) => Promise<{ files: string[]; dirs: string[]; scanRoots: string[] }>
   trash: (p: string) => Promise<void>
   isEmptyDir: (p: string) => Promise<boolean>
+  /** 그 폴더에 Antigravity·OpenCode 대화가 아직 있는가. 그 대화는 에이전트의 것이라 지우지 않는다. 에이전트 저장소를
+   *  읽지 못해 알 수 없으면 거절한다 */
+  hasAgentHistory: (projectPath: string) => Promise<boolean>
 }
 
 export interface DeletionResult {
@@ -58,6 +61,18 @@ export async function deleteProjectHistory(
       } catch {
         // 빈 디렉터리가 남는 것은 목록에 아무것도 만들지 않는다. 기록은 이미 지워졌으므로 성공이다
       }
+    }
+
+    // Antigravity·OpenCode 대화는 지우지 않으므로 그 폴더는 목록에 남는다. "지웠다"로 보고하면 부르는 쪽이
+    // 숨김을 풀어, 방금 치우라고 한 폴더가 그 대화들과 함께 다시 나타난다. 확인하지 못했을 때도 숨긴 채로 두고,
+    // 그 사실을 따로 알린다: 읽지 못한 저장소는 "대화 없음"이 아니다
+    const agentKept = await deps.hasAgentHistory(projectPath).then(
+      (has) => (has ? 'AGENT_HISTORY' : null),
+      () => 'AGENT_HISTORY_UNCHECKED'
+    )
+    if (agentKept !== null) {
+      skipped.push({ projectPath, reason: agentKept })
+      continue
     }
 
     // 지울 기록이 없었던 경우도 여기로 온다. 부르는 쪽은 이 목록을 숨김 목록에서 빼는데, 기록이

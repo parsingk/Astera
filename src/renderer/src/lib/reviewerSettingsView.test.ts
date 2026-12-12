@@ -11,6 +11,7 @@ import {
   withReviewerAdded,
   withReviewerEdited,
   withReviewerRemoved,
+  withSearchJoined,
   withoutKey
 } from './reviewerSettingsView'
 import { MAX_EXTERNAL_REVIEWERS, reviewerSettingsOf, type ExternalReviewer, type ReviewerSettings } from '../../../core/settings/externalReviewers'
@@ -83,6 +84,42 @@ describe('withReviewerAdded', () => {
   })
 })
 
+// G3 (fix round 2): adding an agent again over a hidden registration of the same agent (Settings > 계정's ×) shows that
+// one again; no second row of the same name. The form's name is taken. Its command line stays the registration's own when
+// the form says the preset's own line (what picking the preset fills); a command line the person typed replaces it, as an
+// edit would, so one the start-up search found becomes the person's. It takes no room, so the limit does not refuse it.
+describe('withReviewerAdded over a hidden registration of the same agent', () => {
+  const AGY: ExternalReviewer = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity', source: 'detected', hidden: true }
+  it('shows the hidden one again, its own command line kept, from the preset’s line', () => {
+    const r = withReviewerAdded({ reviewers: [rv(1), AGY], reviewBy: null }, { name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' })
+    if ('error' in r) throw new Error(r.error)
+    expect(r.reviewers).toEqual([rv(1), { id: AGY.id, name: 'Google Antigravity', command: AGY.command, args: ['acp'], preset: 'antigravity', source: 'detected' }])
+    expect(narrowed(r)).toEqual(r)
+  })
+  it('takes a command line the person typed, as an edit would', () => {
+    const r = withReviewerAdded({ reviewers: [AGY], reviewBy: null }, { name: 'Antigravity', command: 'D:\\tools\\agy.exe', args: ['acp', '--x'], preset: 'antigravity' })
+    if ('error' in r) throw new Error(r.error)
+    expect(r.reviewers).toEqual([{ id: AGY.id, name: 'Antigravity', command: 'D:\\tools\\agy.exe', args: ['acp', '--x'], preset: 'antigravity', source: 'manual' }])
+  })
+  it('reads the agent from the command line too, the custom form included, and takes no room', () => {
+    const full: ReviewerSettings = { reviewers: [...Array.from({ length: MAX_EXTERNAL_REVIEWERS - 1 }, (_, i) => rv(i)), AGY], reviewBy: null }
+    const r = withReviewerAdded(full, { name: 'Antigravity', command: 'agy', args: ['acp'] })
+    if ('error' in r) throw new Error(r.error)
+    expect(r.reviewers).toHaveLength(MAX_EXTERNAL_REVIEWERS)
+    expect(r.reviewers.filter((x) => x.hidden === true)).toEqual([])
+  })
+  it('adds a new one for another agent, or when none of that agent is hidden', () => {
+    const shown = { ...AGY, hidden: undefined }
+    const r = withReviewerAdded({ reviewers: [AGY], reviewBy: null }, { name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    if ('error' in r) throw new Error(r.error)
+    expect(r.reviewers.map((x) => x.name)).toEqual(['Antigravity', 'OpenCode'])
+    expect(r.reviewers[0].hidden).toBe(true)
+    const again = withReviewerAdded({ reviewers: [shown], reviewBy: null }, { name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' })
+    if ('error' in again) throw new Error(again.error)
+    expect(again.reviewers).toHaveLength(2)
+  })
+})
+
 // Final fix wave E3: a saved edit drops the reviewer's shown Test result
 describe('withoutKey', () => {
   it('drops one entry and keeps the rest, leaving the input as it was', () => {
@@ -109,6 +146,20 @@ describe('withReviewerRemoved', () => {
 })
 
 describe('withReviewerEdited', () => {
+  it('keeps where the agent came from and whether it is hidden through an edit', () => {
+    const agy = rv(1, { name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity', source: 'detected', hidden: true })
+    expect(withReviewerEdited({ reviewers: [agy], reviewBy: null }, { id: agy.id, name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'] })).toEqual({ reviewers: [agy], reviewBy: null })
+  })
+  // F3: the start-up search follows a program it registered that moved, and never one the person typed. A program typed
+  // here over a found one is the person's from then on; a name or arguments edited leave it the search's.
+  it('makes a found agent the person’s once its program is typed here, and keeps it found for a name or arguments', () => {
+    const agy = rv(1, { name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity', source: 'detected' })
+    const typed = withReviewerEdited({ reviewers: [agy], reviewBy: null }, { id: agy.id, name: 'Antigravity', command: 'D:\\agy.exe', args: ['acp'] })
+    expect(typed).toEqual({ reviewers: [{ ...agy, command: 'D:\\agy.exe', source: 'manual' }], reviewBy: null })
+    expect(narrowed(typed as ReviewerSettings)).toEqual(typed)
+    const renamed = withReviewerEdited({ reviewers: [agy], reviewBy: null }, { id: agy.id, name: 'Agy', command: 'C:\\agy\\agy.exe', args: ['acp', '-v'] })
+    expect(renamed).toEqual({ reviewers: [{ ...agy, name: 'Agy', args: ['acp', '-v'] }], reviewBy: null })
+  })
   it('replaces the reviewer by id, trimmed, keeping the choice', () => {
     const s: ReviewerSettings = { reviewers: [rv(1), rv(2)], reviewBy: rv(2).id }
     const r = withReviewerEdited(s, { ...rv(2), name: ' New ', command: ' cmd ', args: ['a b'] })
@@ -248,5 +299,29 @@ describe('the command line', () => {
     for (const r of [rv(1), rv(2, { command: WIN, args: ['a b', 'c'] })]) {
       expect(fieldsOfLine(r.name, lineOfReviewer(r))).toEqual({ name: r.name, command: r.command, args: r.args })
     }
+  })
+})
+
+// Settings > 검토자 shows the list at once and the start-up agent search's registrations join it when the search ends: a save
+// writes the whole list back, so what the search registered must not be dropped by a list read before it
+describe('withSearchJoined', () => {
+  const agy = rv(9, { name: 'Antigravity', preset: 'antigravity', source: 'detected' })
+  const before: ReviewerSettings = { reviewers: [rv(1), rv(2)], reviewBy: rv(1).id }
+  const after: ReviewerSettings = { reviewers: [rv(1), rv(2), agy], reviewBy: rv(1).id }
+  it('adds the registrations the search made to the list on screen, after its rows', () => {
+    expect(withSearchJoined(before, before, after)).toEqual(after)
+  })
+  it('keeps the edits made on screen meanwhile: a removal stays removed, a rename stays, the choice stays', () => {
+    const edited: ReviewerSettings = { reviewers: [{ ...rv(2), name: 'Mine' }], reviewBy: null }
+    expect(withSearchJoined(edited, before, after)).toEqual({ reviewers: [{ ...rv(2), name: 'Mine' }, agy], reviewBy: null })
+  })
+  it('adds nothing twice, and gives the same list back when nothing joins', () => {
+    expect(withSearchJoined(after, before, after)).toBe(after)
+    expect(withSearchJoined(before, before, before)).toBe(before)
+  })
+  it('takes the whole list after a first read that failed, keeping a choice made on screen', () => {
+    const empty: ReviewerSettings = { reviewers: [], reviewBy: null }
+    expect(withSearchJoined(empty, null, after)).toEqual(after)
+    expect(withSearchJoined({ reviewers: [rv(3)], reviewBy: rv(3).id }, null, after)).toEqual({ reviewers: [rv(3), rv(1), rv(2), agy], reviewBy: rv(3).id })
   })
 })

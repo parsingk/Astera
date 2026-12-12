@@ -3,8 +3,9 @@
 // **The command layer never learns which is which.** That is the whole point of the split (host
 // control plane design §5) — S2 made startWorker local (HOST_LOCAL), and this file changed while
 // `handleCommand` did not.
+import type { AgentInputBy } from '../core/sessions/agentInput'
 import type { CheckWaits } from '../core/orchestration/checkWaits'
-import { keptBecause, keptPhrase, type OrchAccount, type OrchRunConfig, type OrchServerDeps } from '../core/orchestration/command'
+import { keptBecause, keptPhrase, type CoordinatorStart, type OrchAccount, type OrchRunConfig, type OrchServerDeps } from '../core/orchestration/command'
 import type { JobEvent, Provider } from '../core/types'
 import type { OrchState } from '../core/orchestration/state'
 import { AppUnreachable, leftNothingBehind, wasRefusedBeforeActing } from '../core/host/orchProtocol'
@@ -17,6 +18,8 @@ import type { HostRolling } from './rolling'
 import type { HostChats } from './hostChats'
 import type { HostWorkUnits } from './hostWorkUnits'
 import { chatPendingOf, type ChatPrompt, type ChatPromptList } from '../core/sessions/chatRead'
+import { isAgentTerminalId } from '../core/agentTerminals/ids'
+import { startAgentCoordinator } from './agentCoordinator'
 
 /** What the Host answers out of itself. `runningSessions` and `appVersion` look like app questions
  *  and are not: the Host knows its own version and its own session registry, and `status` and
@@ -29,8 +32,8 @@ import { chatPendingOf, type ChatPrompt, type ChatPromptList } from '../core/ses
  *  which is the one thing a safety net must not be. Here it goes through the store's own write queue,
  *  so the copy is of the state the command that asked for it just saw. */
 // `resumeStopWaitMs` is a number, not a call: the Host leaves it unset (RESUME_STOP_WAIT_MS) and only
-// tests set it, so it is never forwarded.
-const OWNED = ['getState', 'setState', 'now', 'log', 'runningSessions', 'appVersion', 'backup', 'resumeStopWaitMs'] as const
+// tests set it, so it is never forwarded. `cancelWaitMs` (universal agents Task 14) is the same, for CANCEL_SEEN_WAIT_MS.
+const OWNED = ['getState', 'setState', 'now', 'log', 'runningSessions', 'appVersion', 'backup', 'resumeStopWaitMs', 'cancelWaitMs', 'canStartAgentCoordinator', 'attachmentsDir'] as const
 
 /**
  * **Forwarded, and a refusal reaches the caller.** `handleCommand` either awaits these and lets the
@@ -456,11 +459,16 @@ const NOT_FORWARDED = [
   'readAgentProfiles',
   'appWideYolo',
   'changes',
+  'readExternalLog',
   'auditWrites',
   'jobSources',
   'pluginTools',
   'completionChecks',
-  'spentTokens'
+  'spentTokens',
+  'agents',
+  'acpSessions',
+  'agentTerminals',
+  'agentInput'
 ] as const
 
 /** Every name the groups above classify between them. Nothing is unsupplied any more: the four
@@ -511,6 +519,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   appVersion: false,
   backup: true,
   resumeStopWaitMs: false,
+  cancelWaitMs: false,
+  canStartAgentCoordinator: false,
+  attachmentsDir: false,
   // HOST_LOCAL — the same values these names had in PROPAGATES and SWALLOWED before S2 (the six), and
   // in PROPAGATES before S3 (the three worktree names).
   startWorker: true,
@@ -609,6 +620,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (remote runtime design Phase 10): git reads on this Host's machine, never the app's. It
   // runs `git diff` and leaves nothing outside the call.
   changes: false,
+  // NOT_FORWARDED as well (PoC-A finding 1): a read of a transcript file this Host's external drivers wrote, never the app's.
+  // It leaves nothing outside the call.
+  readExternalLog: false,
   // NOT_FORWARDED as well (Phase 3 Part 4): a read of this Host's observe audit, never the app's. It leaves nothing
   // outside the call.
   auditWrites: false,
@@ -623,7 +637,20 @@ const EFFECTFUL: Record<Classified, boolean> = {
   completionChecks: false,
   // NOT_FORWARDED as well (observe mode design §10): a read of this Host's token store, never the app's. It leaves
   // nothing outside the call.
-  spentTokens: false
+  spentTokens: false,
+  // NOT_FORWARDED as well (universal agents Task 6): this Host's agents, never the app's. list and inspect read; doctor
+  // runs a program's version flag and its probe a session it ends, in a folder it removes. None leaves anything behind.
+  agents: false,
+  // NOT_FORWARDED as well (S5 Task 9): this Host's ACP agent sessions, never the app's. A create starts an agent, a send
+  // a turn and an answer lets a tool run or not; each marks its own effect once it acted (the wrapper in hostOrchDeps),
+  // and the reads (rows, a turn, the cards) leave nothing.
+  acpSessions: true,
+  // NOT_FORWARDED as well (S5b Task 7): this Host's agent terminal sessions, never the app's. A create starts an agent in a
+  // pty, marked once it runs (the wrapper in hostOrchDeps); the list leaves nothing.
+  agentTerminals: true,
+  // NOT_FORWARDED as well (release step 5): this Host's one input path into agent sessions, never the app's. A delivery types
+  // into a session, marked once it went (the wrapper in hostOrchDeps).
+  agentInput: true
 }
 
 /** The names an action really travels under, narrowed to the effectful ones — the NESTED groups
@@ -750,6 +777,8 @@ export function hostOrchDeps(a: {
   appWideYolo?: OrchServerDeps['appWideYolo']
   /** A Run's changed files and diffs from this Host's git (Phase 10). Absent: the two commands answer 409. */
   changes?: OrchServerDeps['changes']
+  /** An external attempt's turn log, for `tasks-output` (the file `exec/externalWork.ts` writes). Absent: such an attempt reads as recorded nothing. */
+  readExternalLog?: OrchServerDeps['readExternalLog']
   /** The files this Host's observe audit saw a Task write (Phase 3 Part 4). Absent: no attribution is confirmed by it. */
   auditWrites?: OrchServerDeps['auditWrites']
   /** This Host's job-source plugins (plugin Phase 4 J10). Absent: the sources are GitHub's alone. */
@@ -760,6 +789,21 @@ export function hostOrchDeps(a: {
   /** What this Host's sessions spent (observe mode design §10), its token store's. Absent: `runs-get` and `tasks-get`
    *  leave their token fields out. */
   spentTokens?: OrchServerDeps['spentTokens']
+  /** This Host's agents (universal agents Task 6, host/agents.ts). Absent: the three `agents-*` commands answer 409. */
+  agents?: OrchServerDeps['agents']
+  /** This Host's ACP agent sessions and their permission gate (S5 Task 9, host/acpSessions.ts). Absent: `--agent`
+   *  answers 409, and an `acp_` id goes the way any session id goes. */
+  acpSessions?: OrchServerDeps['acpSessions']
+  /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts). Absent: `--agent --kind terminal` answers
+   *  409, and no Antigravity or OpenCode coordinator is started. */
+  agentTerminals?: OrchServerDeps['agentTerminals']
+  /** This Host's one input path into agent sessions (release step 5, host/agentInput.ts). Absent: `agent-send` answers 409. */
+  agentInput?: OrchServerDeps['agentInput']
+  /** The spec folder this Host writes into (`<profile>/orch/specs`), given with its spawner as `createHostOrch`'s is: an
+   *  agent coordinator's brief goes there (release step 2). Absent: no agent coordinator is started. */
+  specsDir?: string
+  /** `<profile>/attachments`: where the app keeps pasted images, the only place an image sent to an agent chat may lie. */
+  attachmentsDir?: string
   /** The Host's own session work units (HOST_TRACKS, E2 §5), asked whether it is their writer at every
    *  call. Null or absent (no spawner): `trackingEnabled` and `sessionTasks.*` only forward, as before. */
   workUnits?: (Pick<HostWorkUnits, 'isWriter' | 'trackingEnabled'> & {
@@ -909,11 +953,87 @@ export function hostOrchDeps(a: {
     }
   }
 
+  /**
+   * **The Host's ACP agent sessions, with their effects marked** (S5 Task 9; NOT_FORWARDED). A create marks once a
+   * session exists, a start that failed included (it leaves a failed session), and never for a refusal before any (Enforce,
+   * a sandboxed caller, an unknown registration). A send marks once the prompt went, or when it failed for anything but
+   * the manager's refusal (BUSY) or an unknown id, since it may have gone. An answer marks when the gate answered, and a
+   * rename (release step 7) when the session was held. So a keyed retry replays what acted and runs again what was refused.
+   */
+  const acpSessions: OrchServerDeps['acpSessions'] = a.acpSessions && {
+    rows: () => a.acpSessions!.rows(),
+    has: (id) => a.acpSessions!.has(id),
+    record: (id) => a.acpSessions!.record(id),
+    turnOf: (id) => a.acpSessions!.turnOf(id),
+    chatTurns: (id, last) => a.acpSessions!.chatTurns(id, last),
+    create: async (o, c) => {
+      const before = new Set(a.acpSessions!.rows().map((r) => r.id))
+      try {
+        const row = await a.acpSessions!.create(o, c)
+        a.onEffect?.()
+        return row
+      } catch (err) {
+        if (a.acpSessions!.rows().some((r) => !before.has(r.id))) a.onEffect?.()
+        throw err
+      }
+    },
+    promptCapabilities: (id) => a.acpSessions!.promptCapabilities?.(id),
+    send: async (id, text, by, attachments) => {
+      try {
+        const r = await (attachments ? a.acpSessions!.send(id, text, by, attachments) : a.acpSessions!.send(id, text, by))
+        a.onEffect?.()
+        return r
+      } catch (err) {
+        const code = (err as { code?: unknown } | null)?.code
+        if (code !== 'BUSY' && code !== 'NOT_FOUND') a.onEffect?.()
+        throw err
+      }
+    },
+    rename: async (id, title) => {
+      const held = await a.acpSessions!.rename(id, title)
+      if (held) a.onEffect?.()
+      return held
+    },
+    gate: {
+      open: (sid) => a.acpSessions!.gate.open(sid),
+      prompts: (sid) => a.acpSessions!.gate.prompts(sid),
+      answer: (sid, rid, answer, by) => {
+        const r = a.acpSessions!.gate.answer(sid, rid, answer, by)
+        if (r.answered) a.onEffect?.()
+        return r
+      }
+    }
+  }
+  /**
+   * **The Host's agent terminal sessions, a start marked** (S5b Task 7; NOT_FORWARDED): once a session runs. A refusal
+   * before any (Enforce, a sandboxed caller, a registration that opens no terminal) marks none, and neither does a start
+   * that failed, which leaves no session behind (no pty, or one ended with no record), so a keyed retry starts again.
+   * A stop is not marked, as `stopCoordinator`, its one caller, is not: it ends a session a start already marked.
+   */
+  const agentTerminals: OrchServerDeps['agentTerminals'] = a.agentTerminals && {
+    list: () => a.agentTerminals!.list(),
+    create: async (o, c) => {
+      const row = await a.agentTerminals!.create(o, c)
+      a.onEffect?.()
+      return row
+    },
+    stop: (id) => a.agentTerminals!.stop(id),
+    // A name given is marked, as a delivery is (release step 7); an unknown id is not
+    rename: async (id, title) => {
+      const held = await a.agentTerminals!.rename(id, title)
+      if (held) a.onEffect?.()
+      return held
+    }
+  }
+  /** An `acp_` id the Host's ACP sessions hold: answered by them before any chat name forwards it to an app. */
+  const acpHolds = (id: string | undefined): boolean => id !== undefined && acpSessions !== undefined && acpSessions.has(id)
+
   /** HOST_WHEN_ABSENT: to the app when one is attached, else the Host's own write — see that group
    *  for why an app that fails mid-flight is refused rather than written for. */
   const askPending = degrading('chatPending', DEGRADES.chatPending)
   /** P10: `chatPending` for a session the Host writes to is the Host adapter's own card; else DEGRADES. */
   const hostPending = (id: string): Promise<unknown> => {
+    if (acpHolds(id)) return Promise.resolve(chatPendingOf(acpSessions!.gate.open(id)[0] ?? null))
     const chats = a.chats
     if (chats && chats.isWriter(id)) return Promise.resolve(chatPendingOf(chats.requests(id)[0] ?? null))
     return askPending(id)
@@ -921,7 +1041,8 @@ export function hostOrchDeps(a: {
   // `by.person`: a person's `sessions send`, carried to whichever writes the line (observe deferred fix round 2, Minor b)
   const hostWhenAbsent = (name: (typeof HOST_WHEN_ABSENT)[number]) =>
     (id: string, text: string, by?: { person: true }): Promise<unknown> =>
-      a.sessions.serial(id, async () => {
+      // An ACP session's turn is its manager's, which refuses a second one itself (BUSY)
+      acpHolds(id) ? acpSessions!.send(id, text, by) : a.sessions.serial(id, async () => {
         // P10: a session the Host writes to goes through the Host adapter, so a turn never lands around
         // a card the adapter holds and the adapter's turn state moves with the write. An open card
         // refuses before anything is marked, as the app route does, and the mark is made only once a
@@ -979,8 +1100,10 @@ export function hostOrchDeps(a: {
 
   /** HOST_CHATS: the Host's own writer sessions, then the app for the rest (see that group). */
   const chatPrompts = async (sessionId?: string): Promise<ChatPromptList> => {
+    if (acpHolds(sessionId)) return { prompts: acpSessions!.gate.prompts(sessionId), complete: true }
     const chats = a.chats
-    const own: ChatPrompt[] = chats?.prompts(sessionId) ?? []
+    // Every session's: the Host's ACP cards beside its own chats' (S5 Task 9)
+    const own: ChatPrompt[] = [...(chats?.prompts(sessionId) ?? []), ...(sessionId === undefined && acpSessions ? acpSessions.gate.prompts() : [])]
     if (!a.hasApp()) return { prompts: own, complete: true }
     try {
       const theirs = (await act('chatPrompts', [sessionId])) as Partial<ChatPromptList> | null
@@ -994,6 +1117,8 @@ export function hostOrchDeps(a: {
   }
   const forwardAnswer = forward('chatAnswer', true)
   const chatAnswer = async (sessionId: string, requestId: string, decision: 'allow' | 'deny'): Promise<unknown> => {
+    // A shell's answer to an ACP card: the CLI allows once only (acpPermissions.ts)
+    if (acpHolds(sessionId)) return acpSessions!.gate.answer(sessionId, requestId, { kind: 'approval', decision: decision === 'allow' ? 'accept' : 'decline' }, 'cli')
     const chats = a.chats
     if (chats && chats.isWriter(sessionId))
       return chats.answer(sessionId, requestId, decision, () => {
@@ -1015,6 +1140,7 @@ export function hostOrchDeps(a: {
    *  reader stays `idle` until the turn's output arrives, and read then it would end a wait at once. */
   const askTurn = degrading('chatTurn', DEGRADES.chatTurn)
   const hostTurn = (id: string): Promise<unknown> => {
+    if (acpHolds(id)) return Promise.resolve(acpSessions!.turnOf(id))
     const mine = a.chats?.isWriter(id) ? (a.chats.turnOf?.(id) ?? null) : null
     if (mine !== null) return Promise.resolve({ ...mine, prompt: a.chats?.prompts(id)[0] ?? null })
     // An app that answered and failed (one too old to know the name) is nobody able to say too, as
@@ -1124,6 +1250,17 @@ export function hostOrchDeps(a: {
    * already decided its answer (the slot it kept), and this only tidies up.
    */
   const stopCoordinator = async (sessionId: string, reason?: string): Promise<void> => {
+    // An Antigravity or OpenCode coordinator is an agent terminal session: its manager ends it (release step 2). Its end
+    // comes through the pty's exit, as any end does; a refusal (BUSY while it is being resumed, NOT_FOUND) is logged
+    if (isAgentTerminalId(sessionId) && a.agentTerminals) {
+      try {
+        const { via } = await a.agentTerminals.stop(sessionId)
+        a.log(`coordinator ${sessionId} ${via === 'killed' ? 'stopped' : via === 'wait-ended' ? 'had ended, and its limit wait ended' : 'had already ended'}${reason === undefined ? '' : `: ${reason}`}`)
+      } catch (err) {
+        a.log(`coordinator ${sessionId} could not be stopped: ${err instanceof Error ? err.message : String(err)}`)
+      }
+      return
+    }
     if (a.local?.stopSession?.(sessionId, reason)) return
     if (!a.hasApp()) {
       a.log(`coordinator ${sessionId} could not be stopped: this Host does not hold it and no app is attached`)
@@ -1326,6 +1463,24 @@ export function hostOrchDeps(a: {
       )
     ])
   )
+  /** HOST_LOCAL's `startCoordinator`, built above with the rest: an account coordinator's start, as before. */
+  const startAccountCoordinator = remote.startCoordinator as (s: CoordinatorStart) => Promise<{ sessionId: string }>
+  /**
+   * **A Run's coordinator** (release step 2): an account's goes the way it always did (HOST_LOCAL, the spawner, marked
+   * once by `hostLocal`), and a registered Antigravity or OpenCode agent's is opened by this Host's agent terminals, never
+   * asked of an app, which has none. Its start is marked once a session runs, by the `agentTerminals` wrapper above: one
+   * mark per start, as the account's. A Host with no agent terminals, or no specs folder (one started without the astera
+   * command, whose coordinator could run nothing), refuses it before anything is written.
+   */
+  const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string }> => {
+    if (s.agentId === undefined) return startAccountCoordinator(s)
+    // An agent runs outside any sandbox: a start that asks for one is refused, never run without it
+    if ((s as { sandbox?: unknown }).sandbox !== undefined) throw new Error('an Antigravity or OpenCode coordinator never starts in a sandbox')
+    if (!agentTerminals || a.specsDir === undefined)
+      throw new Error('this Astera Host cannot start an Antigravity or OpenCode coordinator: it was started without the astera command')
+    return startAgentCoordinator({ specsDir: a.specsDir, terminals: agentTerminals, log: a.log }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief, ...(s.limitResume !== undefined ? { limitResume: s.limitResume } : {}) })
+  }
+
   return {
     getState: a.getState,
     setState: a.setState,
@@ -1350,11 +1505,28 @@ export function hostOrchDeps(a: {
     ...(a.readAgentProfiles ? { readAgentProfiles: a.readAgentProfiles } : {}),
     ...(a.appWideYolo ? { appWideYolo: a.appWideYolo } : {}),
     ...(a.changes ? { changes: a.changes } : {}),
+    ...(a.readExternalLog ? { readExternalLog: a.readExternalLog } : {}),
     ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
     ...(a.jobSources ? { jobSources: a.jobSources } : {}),
     ...(a.pluginTools ? { pluginTools: a.pluginTools } : {}),
     ...(a.completionChecks ? { completionChecks: a.completionChecks } : {}),
     ...(a.spentTokens ? { spentTokens: a.spentTokens } : {}),
+    ...(a.agents ? { agents: a.agents } : {}),
+    ...(acpSessions ? { acpSessions } : {}),
+    ...(agentTerminals ? { agentTerminals } : {}),
+    ...(a.agentInput
+      ? {
+          agentInput: {
+            deliver: async (id: string, text: string, by: AgentInputBy) => {
+              const r = await a.agentInput!.deliver(id, text, by)
+              if (r.ok) a.onEffect?.()
+              return r
+            }
+          }
+        }
+      : {}),
+    ...(a.attachmentsDir ? { attachmentsDir: a.attachmentsDir } : {}),
+    canStartAgentCoordinator: agentTerminals !== undefined && a.specsDir !== undefined,
     ...(a.checkWaits
       ? {
           enterCheckWait: (runId: string, sessionId: string) => a.checkWaits!.enter(runId, sessionId),
@@ -1362,6 +1534,7 @@ export function hostOrchDeps(a: {
         }
       : {}),
     ...remote,
+    startCoordinator,
     ...nested
   } as unknown as OrchServerDeps
 }

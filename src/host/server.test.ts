@@ -1823,6 +1823,20 @@ describe('onAppGreeted', () => {
     expect(onAppGreeted).not.toHaveBeenCalled()
   })
 
+  // S5b Task 8: what the Host tells a greeted app can depend on what its hello yielded (the agent terminals' states go only
+  // to an app that yields `agent-terminals`), so the hook is handed that app's yields.
+  it("is handed the yields of the app's own hello", async () => {
+    const seen: string[][] = []
+    const h = await server({ onAppGreeted: (_send, yields) => void seen.push([...yields].sort()) })
+    const sock = net.connect(h.address)
+    await new Promise((r) => sock.once('connect', r))
+    const ch = messageChannel(sock)
+    ch.send({ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0', role: 'app', yields: ['rolling', 'agent-terminals', 7] } as unknown as ClientMessage)
+    expect(await ch.next()).toMatchObject({ t: 'hello' })
+    expect(seen).toEqual([['agent-terminals', 'rolling']])
+    sock.end()
+  })
+
   it('a throwing onAppGreeted is logged and costs the handshake nothing', async () => {
     const h = await server({ onAppGreeted: () => { throw new Error('greet boom') } })
     const app = await hello(h.address, 'app')

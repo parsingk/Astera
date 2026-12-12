@@ -1,0 +1,136 @@
+import { describe, it, expect } from 'vitest'
+import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
+import { agentAccountRows, agentAccountUsage, foundAgentRows, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
+import { loadAgentPickData, sessionPickGroups } from './sessionPick'
+import { agentChoices } from './agentHistory'
+import { withReviewerAdded } from './reviewerSettingsView'
+import { REVIEWER_PRESETS } from '../../../core/settings/externalReviewers'
+import { commandExistsOf } from '../../../core/agents/detect'
+import type { HistoryEntry } from '../../../core/types'
+
+const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
+const AGY2 = { id: 'ext_0000000b', name: 'Antigravity (work)', command: 'agy', args: ['acp'] }
+const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
+const COPILOT = { id: 'ext_0000000d', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' as const }
+const HIDDEN = { ...OC, id: 'ext_0000000e', hidden: true }
+const DET = {
+  presets: { antigravity: { found: true, path: 'C:\\agy\\agy.exe' }, opencode: { found: false, path: null } },
+  commandExists: { ext_0000000c: false },
+  searchedAt: '2026-12-11T03:00:00.000Z'
+}
+const same = (r: ReviewerSettings | { error: string }): void => {
+  if ('error' in r) throw new Error(r.error)
+  expect(r).toEqual(reviewerSettingsOf({ externalReviewers: r.reviewers, reviewBy: r.reviewBy }))
+}
+
+describe('agentAccounts', () => {
+  it('both presets always have a row, a registered one per registration', () => {
+    expect(agentAccountRows([AGY, AGY2, COPILOT], DET).map((r) => [r.key, r.status, r.source])).toEqual([
+      ['ext_0000000a', 'found', 'detected'], ['ext_0000000b', 'found', 'manual'], ['preset:opencode', 'missing', null]
+    ])
+  })
+  it('a registered command that is gone reads missing, and a hidden one is listed as hidden', () => {
+    const rows = agentAccountRows([OC, HIDDEN], DET).filter((r) => r.preset === 'opencode')
+    expect(rows.map((r) => r.status)).toEqual(['missing', 'found'])
+    expect(rows.map((r) => r.hidden)).toEqual([false, true])
+  })
+  it('a bare program name that is the preset’s own shows the found program’s full path; an absolute command shows itself', () => {
+    const full = 'C:\\Users\\x\\AppData\\Local\\agy\\bin\\agy.exe'
+    const found = { ...DET, presets: { ...DET.presets, antigravity: { found: true, path: full } } }
+    const bare = { id: 'ext_0000000f', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' as const }
+    expect(agentAccountRows([bare], found)[0].path).toBe(full)
+    expect(agentAccountRows([bare], { ...found, presets: { ...found.presets, antigravity: { found: false, path: null } } })[0].path).toBe('agy')
+    expect(agentAccountRows([AGY], found)[0].path).toBe('C:\\agy\\agy.exe')
+  })
+  // R9 (2026-12-12): Settings > 계정 lists an Antigravity or OpenCode as a row only once it is found on this PC; with none
+  // found the list is as it was before the agents came
+  it('the account list has a row per registration found on this PC and not taken out of the list, and none else', () => {
+    expect(foundAgentRows([], DET)).toEqual([])
+    expect(foundAgentRows([], null)).toEqual([])
+    expect(foundAgentRows([OC, HIDDEN, COPILOT], DET)).toEqual([])
+    expect(foundAgentRows([AGY, OC, AGY2], DET).map((r) => r.key)).toEqual(['ext_0000000a', 'ext_0000000b'])
+    const ocFound = { ...DET, commandExists: {} }
+    expect(foundAgentRows([OC, AGY], ocFound).map((r) => [r.key, r.preset])).toEqual([['ext_0000000a', 'antigravity'], ['ext_0000000c', 'opencode']])
+  })
+  // Its usage goes in the Claude/Codex row's usage slot: the weekly window, as an Antigravity terminal's status reads it
+  // (core/agentTerminals/status.ts), a remembered reading with the time it was taken
+  it('Antigravity’s usage is the weekly window of its last reading, nothing once that window reset or with none', () => {
+    const NOW = Date.parse('2026-12-12T00:00:00.000Z')
+    const rec = { checkedAt: '2026-12-11T03:00:00.000Z', buckets: { 'gemini-daily': { remainingFraction: 0.5, resetTime: '2026-12-13T00:00:00Z' }, 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T01:34:40Z' } } }
+    expect(agentAccountUsage(rec, NOW)).toEqual({ session: null, weekly: { usedPercent: 14, resetsAt: '2026-12-17T01:34:40Z' }, readAt: '2026-12-11T03:00:00.000Z', remembered: true })
+    expect(agentAccountUsage({ ...rec, buckets: { weekly: { remainingFraction: 0.86, resetTime: '2026-12-11T00:00:00Z' } } }, NOW)).toBeUndefined()
+    expect(agentAccountUsage({ ...rec, buckets: { 'gemini-daily': rec.buckets['gemini-daily'] } }, NOW)).toBeUndefined()
+    expect(agentAccountUsage(undefined, NOW)).toBeUndefined()
+  })
+  it('remove from list hides and show again brings it back, the registration kept', () => {
+    const s = { reviewers: [AGY, OC], reviewBy: null }
+    const h = withAgentHidden(s, 'ext_0000000a', true)
+    expect(h.reviewers[0]).toMatchObject({ hidden: true })
+    same(h)
+    const back = withAgentHidden(h, 'ext_0000000a', false)
+    expect(back).toEqual(s)
+    same(back)
+  })
+})
+
+describe('writeAgentSettings', () => {
+  const prev = { reviewers: [], reviewBy: null }
+  const next = { reviewers: [OC], reviewBy: null }
+  it('shows the new list at once, then the saved one', async () => {
+    const seen: number[] = []
+    expect(await writeAgentSettings(next, prev, async (s) => s, (s) => seen.push(s.reviewers.length))).toBe(true)
+    expect(seen).toEqual([1, 1])
+  })
+  it('puts the old list back when the write fails', async () => {
+    const seen: number[] = []
+    const ok = await writeAgentSettings(next, prev, () => Promise.reject(new Error('x')), (s) => seen.push(s.reviewers.length))
+    expect(ok).toBe(false)
+    expect(seen).toEqual([1, 0])
+  })
+})
+
+describe('a failed settings load', () => {
+  const failing = {
+    agentAccounts: { state: () => Promise.resolve(DET), usage: () => Promise.resolve({}) },
+    settings: { getReviewerSettings: () => Promise.reject(new Error('read failed')) }
+  } as unknown as Parameters<typeof loadAgentPickData>[0]
+  const before = reviewerSettingsOf({ reviewers: [AGY] })
+
+  it('is reported and keeps the settings from before, so the rows stay as they were', async () => {
+    const out = agentLoadOutcome(await loadAgentPickData(failing), before)
+    expect(out).toEqual({ failed: true, settings: before })
+  })
+  it('a successful load clears it and takes the new settings', () => {
+    const next = reviewerSettingsOf({ reviewers: [AGY, OC] })
+    expect(agentLoadOutcome({ settings: next }, null)).toEqual({ failed: false, settings: next })
+  })
+})
+
+// F2, then G3 (fix round 2): an agent taken out of Settings > 계정 comes back when it is added again in Settings > 검토자,
+// from its preset as the add form does: the hidden registration is shown again, everywhere, and no second one is added.
+describe('adding an agent again after it was taken out of the list', () => {
+  it('shows the hidden registration again in Settings > 계정, New Session and the resume window', () => {
+    const hidden = { ...AGY, hidden: true }
+    const p = REVIEWER_PRESETS.find((x) => x.key === 'antigravity')!
+    const added = withReviewerAdded({ reviewers: [hidden], reviewBy: null }, { name: p.name, command: p.command, args: [...p.args], preset: 'antigravity' })
+    if ('error' in added) throw new Error(added.error)
+    same(added)
+    expect(added.reviewers).toHaveLength(1)
+    const fresh = added.reviewers[0]
+    expect(fresh.id).toBe(AGY.id)
+    expect(fresh.hidden).toBeUndefined()
+    // main's snapshot computes each registration's presence at each read: the bare `agy` by the search that found it
+    const presets = { antigravity: { found: true, path: AGY.command }, opencode: { found: false, path: null } }
+    const det = { presets, commandExists: Object.fromEntries(added.reviewers.map((r) => [r.id, commandExistsOf(r, presets, (f) => f === AGY.command, 'win32')])), searchedAt: '2026-12-12T00:00:00.000Z' }
+    // Settings > 계정
+    expect(foundAgentRows(added.reviewers, det).map((r) => r.reg.id)).toEqual([fresh.id])
+    // New Session
+    const groups = sessionPickGroups({ sessionKind: 'terminal', accounts: [], regs: added.reviewers, commandExists: det.commandExists, usage: {}, now: 0, terminalAgents: true, chatAccounts: false, chatAgents: false })
+    expect(groups.flatMap((g) => g.items).map((i) => [i.pick.id, i.disabled])).toEqual([[fresh.id, false]])
+    // The resume window (ResumeDialog's read: hidden left out, then the conversation's agent)
+    const entry = { id: 'agent:antigravity:c', accountId: 'agent:antigravity', sessionId: 'c', projectPath: 'D:/w', title: 't', updatedAt: '', filePath: '', awaitingReply: false, rootUuid: null, agent: { kind: 'antigravity', store: 'agy' } } as HistoryEntry
+    const regs = added.reviewers.filter((r) => r.hidden !== true).map((r) => ({ id: r.id, name: r.name, preset: r.preset }))
+    expect(agentChoices(entry, regs).map((r) => r.id)).toEqual([fresh.id])
+  })
+})
+

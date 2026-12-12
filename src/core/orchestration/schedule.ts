@@ -75,7 +75,8 @@ export function slotsToFill(s: OrchState): Slot[] {
   const slots: Slot[] = []
   for (const run of s.runs) {
     // 앱이 모는 회차가 아니어도 **lifecycle Task 의 통합 Task 는 낸다**(GitHub lifecycle §3.3) — lifecycle Task 를
-    // Astera 가 띄우듯 그 앞의 병합도 Astera 의 일이고, 코디네이터는 그 회차에서 할 일이 없다고 들었다.
+    // Astera 가 띄우듯 그 앞의 병합도 Astera 의 일이고, 코디네이터는 그 회차에서 할 일이 없다고 들었다. A delegated
+    // Task (hostPlaced) is put out the same way.
     const driven = appDriven(s, run)
     if (!driven && !mayCarry(s, run)) continue
     const open = s.dispatches.filter((d) => !d.outcome && !d.endedAt)
@@ -98,7 +99,9 @@ export function slotsToFill(s: OrchState): Slot[] {
         // ready 인데 열린 Dispatch 가 있는 조합은 만들어질 수 없지만, 판정이 그 사실에 기대지
         // 않는다. 기대면 그 불변식이 깨지는 날 두 워커가 같은 Task 를 잡는다
         !open.some((d) => d.taskId === t.id) &&
-        (driven || isLifecycleIntegration(s, t))
+        // A delegated Task (`tasks delegate`, universal agents Task 10) is Astera's to place whoever drives its Run, as
+        // the lifecycle's integration Task is: the coordinator that delegated it was told Astera places it
+        (driven || isLifecycleIntegration(s, t) || t.hostPlaced === true)
     )
     for (const t of candidates.slice(0, room)) {
       // accountIds 는 위 필터가 비어 있지 않음을 보장한다(Slot.accountIds 의 주석)

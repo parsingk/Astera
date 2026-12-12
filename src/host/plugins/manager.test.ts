@@ -16,6 +16,11 @@ import type { PluginCallCounts } from '../../core/plugins/pluginCalls'
 import { tgzOf } from './tarballFixture'
 import { copyPluginFolder } from './copyFolder'
 
+// A rollback copies and restores real folders: on the full local suite one outlasted vi.waitFor's 1 s default
+// (2026-12-12). Every wait here gets 10 s unless it says otherwise; a wait that holds returns at once.
+const waitFor = <T>(fn: () => T | Promise<T>, opts?: { timeout?: number; interval?: number }): Promise<T> =>
+  vi.waitFor(fn, { timeout: 10_000, ...opts })
+
 /** A Host from before plugin Phase 5, which serves every capability but completion-check: what an unserved one does. */
 const WITHOUT_CHECKS = ['event', 'notification', 'job-source'] as const
 let dir: string
@@ -619,7 +624,7 @@ describe('what a Host that stopped half way left behind', () => {
     await m.startAll()
     expect(rt.calls).toContain('start @acme/astera-jira')
     m.runtimeChanged('@acme/astera-jira', 'failed', 'boom')
-    await vi.waitFor(async () => expect((await readRegistry(pluginsRoot(profile)))[0].version).toBe('1.0.0'))
+    await waitFor(async () => expect((await readRegistry(pluginsRoot(profile)))[0].version).toBe('1.0.0'))
     expect(await versionIn(JIRA)).toBe('1.0.0')
   })
 
@@ -633,7 +638,7 @@ describe('what a Host that stopped half way left behind', () => {
     const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', runtime: rt.runtime, checkMs: 50 })
     await m.startAll()
     m.runtimeChanged('@acme/astera-jira', 'failed', 'boom again')
-    await vi.waitFor(async () => expect((await readRegistry(pluginsRoot(profile)))[0].activation).toBeUndefined())
+    await waitFor(async () => expect((await readRegistry(pluginsRoot(profile)))[0].activation).toBeUndefined())
     expect((await readRegistry(pluginsRoot(profile)))[0].version).toBe('1.0.0')
     expect(await versionIn(JIRA)).toBe('1.0.0')
   })
@@ -1431,7 +1436,7 @@ describe('installing from npm', () => {
       const slow = slowNpm(fakeNpm([{ json: JIRA }]))
       const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: slow.run })
       const first = m.install(npmInstall)
-      await vi.waitFor(() => expect(slow.packing()).toBe(true))
+      await waitFor(() => expect(slow.packing()).toBe(true))
       const second = await m.install(npmInstall)
       slow.open()
       const done = await first
@@ -1445,7 +1450,7 @@ describe('installing from npm', () => {
       const slow = slowNpm(fakeNpm([{ json: JIRA }]))
       const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: slow.run })
       const first = m.install(npmInstall)
-      await vi.waitFor(() => expect(slow.packing()).toBe(true))
+      await waitFor(() => expect(slow.packing()).toBe(true))
       const other = await m.install({ path: await plugin('other plugin', { name: 'other-plugin' }), grant: [] })
       expect(other.status).toBe(200)
       expect(slow.packing()).toBe(true)
@@ -1459,7 +1464,7 @@ describe('installing from npm', () => {
       const slow = slowNpm(npm)
       const m = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', npm: slow.run })
       const update = m.install({ npm: ID, grant: ['jobs.read'], expect: { name: ID, version: '1.1.0' } })
-      await vi.waitFor(() => expect(slow.packing()).toBe(true))
+      await waitFor(() => expect(slow.packing()).toBe(true))
       const disable = m.setEnabled(ID, false)
       let disabled = false
       void disable.then(() => (disabled = true))
@@ -1481,7 +1486,7 @@ describe('installing from npm', () => {
       await m.startAll()
       m.runtimeChanged(ID, 'running')
       const update = m.install({ npm: ID, grant: ['jobs.read'], expect: { name: ID, version: '1.1.0' } })
-      await vi.waitFor(() => expect(slow.packing()).toBe(true))
+      await waitFor(() => expect(slow.packing()).toBe(true))
       await new Promise((r) => setTimeout(r, 120))
       slow.open()
       expect((await update).status).toBe(200)
@@ -2235,7 +2240,7 @@ describe('the health check', () => {
   const installPassed = async (m: PluginManager): Promise<void> => {
     await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
   }
 
   it('a new copy that runs through the window is active: no activation, no previous, no .previous folder, audit activated', async () => {
@@ -2244,7 +2249,7 @@ describe('the health check', () => {
     await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
     expect(existsSync(previousDir())).toBe(true)
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await recordOf())?.previous).toBeUndefined()
     expect(existsSync(previousDir())).toBe(false)
     expect(events().filter((e) => e === 'activated')).toHaveLength(2)
@@ -2260,7 +2265,7 @@ describe('the health check', () => {
     await sleep(CHECK_MS)
     expect((await recordOf())?.activation).toBeDefined()
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect(events()).toContain('activated')
     expect(events()).not.toContain('activation-failed')
   })
@@ -2269,10 +2274,10 @@ describe('the health check', () => {
     const { m, audits } = setup()
     await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
     m.runtimeChanged(ID, 'failed', 'activate threw: boom')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await recordOf())?.version).toBe('1.0.0')
     // The record changes before the audit line is written
-    await vi.waitFor(() => expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('activate threw: boom'))
+    await waitFor(() => expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('activate threw: boom'))
   })
 
   it('an install this Astera cannot run fails its check at once', async () => {
@@ -2294,7 +2299,7 @@ describe('the health check', () => {
     expect(existsSync(previousDir())).toBe(true)
     await m.setEnabled(ID, true)
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect(existsSync(previousDir())).toBe(false)
   })
 
@@ -2310,7 +2315,7 @@ describe('the health check', () => {
     await m.safeMode({ on: false })
     expect(rt.calls).toContain(`start ${ID}`)
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
   })
 
   it('a check waits for a required setting, and runs once it is set', async () => {
@@ -2323,7 +2328,7 @@ describe('the health check', () => {
     expect(existsSync(previousDir())).toBe(true)
     await m.configure(ID, { token: 't' }, undefined)
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
   })
 
   it('remove during a check removes .previous and the activation', async () => {
@@ -2345,7 +2350,7 @@ describe('the health check', () => {
     m.runtimeChanged(ID, 'running')
     await sleep(CHECK_MS * 0.75)
     expect((await recordOf())?.activation).toBeDefined()
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
   })
 
   it('a verdict for an older operation is ignored', async () => {
@@ -2379,7 +2384,7 @@ describe('rolling back', () => {
     const v1 = await plugin('v1', { version: '1.0.0' })
     await m.install({ path: v1, grant })
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     await m.install({ path: await plugin('v1', { version: '1.1.0', astera: v2 }), grant: grant2 })
     return v1
   }
@@ -2390,9 +2395,9 @@ describe('rolling back', () => {
     const op = (await recordOf())?.activation?.operationId
     rt.calls.length = 0
     m.runtimeChanged(ID, 'failed', 'activate threw: boom')
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     // The record names the old copy before the failed one's files are discarded and the old one starts: wait for the start
-    await vi.waitFor(() => expect(rt.calls).toContain(`start ${ID}`))
+    await waitFor(() => expect(rt.calls).toContain(`start ${ID}`))
     const rec = await recordOf()
     expect(rec).toMatchObject({ version: '1.0.0', source: { kind: 'folder', path: v1 }, granted: ['jobs.read'], installedAt: 1_000 })
     expect(rec?.rolledBack).toEqual({ from: '1.1.0', to: '1.0.0', reason: expect.stringContaining('activate threw: boom'), at: 1_000 })
@@ -2411,13 +2416,13 @@ describe('rolling back', () => {
     const v1 = await plugin('v1', { version: '1.0.0', astera: { settingsSchema: schema } })
     await m.install({ path: v1, grant: ['jobs.read'] })
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     await m.configure(ID, { baseUrl: 'https://a.example' }, undefined)
     await pluginSecrets(profile, FOLDER_NAME).secret.set('token', 'tok-1')
     await pluginStorage(profile, FOLDER_NAME).set('k', { v: 1 })
     await m.install({ path: await plugin('v1', { version: '1.1.0', astera: { settingsSchema: schema } }), grant: ['jobs.read'] })
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     expect(body(await m.settings(ID))).toMatchObject({ values: { baseUrl: 'https://a.example' } })
     expect(await pluginSecrets(profile, FOLDER_NAME).secret.get('token')).toBe('tok-1')
     expect(await pluginStorage(profile, FOLDER_NAME).get('k')).toEqual({ v: 1 })
@@ -2427,13 +2432,13 @@ describe('rolling back', () => {
     const { m, audits } = setup()
     await updated(m)
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     m.runtimeChanged(ID, 'failed', 'boom again')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await recordOf())?.version).toBe('1.0.0')
     expect(audits.filter((a) => a.event === 'rolled-back')).toHaveLength(1)
     // The record changes before the audit line is written
-    await vi.waitFor(() => expect(audits.at(-1)).toMatchObject({ event: 'activation-failed', version: '1.0.0' }))
+    await waitFor(() => expect(audits.at(-1)).toMatchObject({ event: 'activation-failed', version: '1.0.0' }))
   })
 
   it('a previous copy this Astera no longer runs is not restored', async () => {
@@ -2444,17 +2449,17 @@ describe('rolling back', () => {
     pkg.astera.minAsteraVersion = '9.0.0'
     await fs.writeFile(pj, JSON.stringify(pkg))
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await recordOf())?.version).toBe('1.1.0')
     expect(existsSync(previousDir())).toBe(false)
     // The record changes before the audit line is written
-    await vi.waitFor(() => expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('this Astera does not run the previous version 1.0.0'))
+    await waitFor(() => expect(audits.find((a) => a.event === 'activation-failed')?.detail).toContain('this Astera does not run the previous version 1.0.0'))
   })
 
   it('an update this Astera cannot run rolls back at once', async () => {
     const { m, audits } = setup()
     await updated(m, ['jobs.read'], ['jobs.read'], { minAsteraVersion: '9.0.0' })
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     expect(audits.find((a) => a.event === 'rolled-back')?.detail).toContain('this Astera does not run it')
   })
 
@@ -2466,10 +2471,10 @@ describe('rolling back', () => {
     expect(await row()).toMatchObject({ version: '1.1.0', status: 'running', checking: true })
     expect((await row())?.rolledBack).toBeUndefined()
     m.runtimeChanged(ID, 'failed', 'activate threw: boom')
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     expect(await row()).toMatchObject({ version: '1.0.0', checking: true, rolledBack: { from: '1.1.0', to: '1.0.0', reason: expect.stringContaining('activate threw: boom') } })
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await row())?.checking).toBeUndefined()
     expect((await row())?.rolledBack).toMatchObject({ from: '1.1.0', to: '1.0.0' })
     await m.install({ path: await plugin('v1', { version: '1.2.0' }), grant: ['jobs.read'] })
@@ -2575,7 +2580,7 @@ describe('the PE-D part 1 final review', () => {
   const updated = async (m: PluginManager, v2: Record<string, unknown> = {}, grant2 = ['jobs.read']): Promise<PluginsAnswerLike> => {
     await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     return m.install({ path: await plugin('v1', { version: '1.1.0', astera: v2 }), grant: grant2 })
   }
   type PluginsAnswerLike = { status: number; body: unknown }
@@ -2603,7 +2608,7 @@ describe('the PE-D part 1 final review', () => {
     expect(await versionIn(previousDir())).toBe('1.0.0')
     expect((await recordOf())?.previous?.version).toBe('1.0.0')
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     expect(await versionIn(activeDir())).toBe('1.0.0')
   })
 
@@ -2620,7 +2625,7 @@ describe('the PE-D part 1 final review', () => {
     await updated(m)
     refuse = true
     m.runtimeChanged(ID, 'failed', 'activate threw: boom')
-    await vi.waitFor(() => expect(audits.map((a) => a.event)).toContain('activation-failed'))
+    await waitFor(() => expect(audits.map((a) => a.event)).toContain('activation-failed'))
     const rec = await recordOf()
     expect(rec).toMatchObject({ version: '1.1.0', previous: { version: '1.0.0' } })
     expect(rec?.activation).toBeDefined()
@@ -2635,7 +2640,7 @@ describe('the PE-D part 1 final review', () => {
     expect(body(await m.setEnabled(ID, true))).toMatchObject({ changed: true, restarted: true })
     expect(rt.calls).toContain(`restart ${ID}`)
     m.runtimeChanged(ID, 'failed', 'activate threw: boom')
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     expect((await recordOf())?.checkFailed).toBeUndefined()
   })
 
@@ -2651,14 +2656,14 @@ describe('the PE-D part 1 final review', () => {
     refuse = false
     await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     refuse = true
     const r = await m.install({ path: await plugin('v1', { version: '1.1.0', astera: { minAsteraVersion: '9.0.0' } }), grant: ['jobs.read'] })
     expect(r.status).toBe(200)
     expect((await recordOf())?.checkFailed?.reason).toContain('could not be put back')
     refuse = false
     await m.setEnabled(ID, true)
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
   })
 
   it('a Host started with a copy under check it cannot run rolls back at once', async () => {
@@ -2679,7 +2684,7 @@ describe('the PE-D part 1 final review', () => {
     ])
     const { m } = setup()
     await m.startAll()
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     expect(await versionIn(activeDir())).toBe('1.0.0')
   })
 
@@ -2699,7 +2704,7 @@ describe('the PE-D part 1 final review', () => {
     const { m } = setup()
     await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.checkFailed).toBeDefined())
+    await waitFor(async () => expect((await recordOf())?.checkFailed).toBeDefined())
     await m.setEnabled(ID, false)
     await m.install({ path: await plugin('v1', { version: '1.0.1' }), grant: ['jobs.read'] })
     expect((await recordOf())?.previous).toBeUndefined()
@@ -2710,12 +2715,12 @@ describe('the PE-D part 1 final review', () => {
     const { m, rt } = setup()
     await m.install({ path: await plugin('v1', { version: '1.0.0' }), grant: ['jobs.read'] })
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.checkFailed).toBeDefined())
+    await waitFor(async () => expect((await recordOf())?.checkFailed).toBeDefined())
     rt.statuses.set(ID, { status: 'failed', reason: 'boom' })
     expect(body(await m.setEnabled(ID, true))).toMatchObject({ restarted: true })
     expect((await recordOf())?.activation).toBeDefined()
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await recordOf())?.checkFailed).toBeUndefined()
     await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
     expect((await recordOf())?.previous?.version).toBe('1.0.0')
@@ -2726,7 +2731,7 @@ describe('the PE-D part 1 final review', () => {
     const { m } = setup()
     await updated(m)
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     expect((await recordOf())?.activation?.recheck).toBe(true)
     await m.install({ path: await plugin('v1', { version: '1.2.0' }), grant: ['jobs.read'] })
     expect((await recordOf())?.previous?.version).toBe('1.0.0')
@@ -2745,13 +2750,13 @@ describe('the PE-D part 1 final review', () => {
     }
     expect((await m.install({ path: await withPanel('1.0.0'), grant: permissions })).status).toBe(200)
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await m.grantOrigin({ id: ID, origin: 'https://kept.example.com', access: 'read', private: false })).status).toBe(200)
     expect((await m.grantOrigin({ id: ID, origin: 'https://revoked.example.com', access: 'read', private: false })).status).toBe(200)
     await m.install({ path: await withPanel('1.1.0'), grant: permissions })
     expect((await m.revoke({ id: ID, origin: 'https://revoked.example.com' })).status).toBe(200)
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
     expect((await recordOf())?.origins?.map((o) => o.origin)).toEqual(['https://kept.example.com'])
   })
 
@@ -2796,7 +2801,7 @@ describe('the PE-D part 1 final review', () => {
     const src = await plugin('v1', { version: '1.0.0' })
     await m.install({ path: src, grant: ['jobs.read'], dev: true })
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'] })
     expect((await recordOf())?.previous).toBeUndefined()
     expect(existsSync(previousDir())).toBe(false)
@@ -2809,11 +2814,11 @@ describe('the PE-D part 1 final review', () => {
     expect(body(r).operationId).toBe('req-install-1')
     expect((await recordOf())?.activation?.operationId).toBe('req-install-1')
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(() => expect(audits.map((a) => a.event)).toContain('activated'))
+    await waitFor(() => expect(audits.map((a) => a.event)).toContain('activated'))
     expect(audits.find((a) => a.event === 'activated')?.detail).toBe('operation req-install-1')
     await m.install({ path: await plugin('v1', { version: '1.1.0' }), grant: ['jobs.read'], operationId: 'req-install-2' })
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(() => expect(audits.map((a) => a.event)).toContain('rolled-back'))
+    await waitFor(() => expect(audits.map((a) => a.event)).toContain('rolled-back'))
     expect(audits.find((a) => a.event === 'rolled-back')?.detail).toBe('from 1.1.0 to 1.0.0: boom; operation req-install-2')
   })
 
@@ -2823,7 +2828,7 @@ describe('the PE-D part 1 final review', () => {
     await fs.mkdir(pluginsRoot(profile), { recursive: true })
     await fs.writeFile(path.join(pluginsRoot(profile), 'plugins.json'), 'not json')
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(() => expect(logs.some((l) => l.includes(`what the runtime said of ${ID} was not heard`))).toBe(true))
+    await waitFor(() => expect(logs.some((l) => l.includes(`what the runtime said of ${ID} was not heard`))).toBe(true))
   })
 
   // Minor 10
@@ -2839,7 +2844,7 @@ describe('the PE-D part 1 final review', () => {
     // 1.1.0 passes, but the previous version's folder will not go: the record keeps naming it
     stuck = true
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect(await versionIn(previousDir())).toBe('1.0.0')
     expect((await recordOf())?.previous?.version).toBe('1.0.0')
     rt.calls.length = 0
@@ -3131,7 +3136,7 @@ describe('the crash loop', () => {
     await h.m.startAll()
     expect(h.rt.calls).toEqual(['start @acme/astera-jira'])
     expect(await starts()).toEqual([clock])
-    await vi.waitFor(async () => expect(await starts()).toEqual([]), { timeout: 3000 })
+    await waitFor(async () => expect(await starts()).toEqual([]), { timeout: 3000 })
     const leaving = host({ startSettleMs: 60_000 })
     await leaving.m.startAll()
     expect(await starts()).toEqual([clock])

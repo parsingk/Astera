@@ -2,6 +2,7 @@ import { dialog, app, shell, session, webContents, clipboard, type BrowserWindow
 // Every handler here answers only the app's own window (ipcGuard.ts)
 import { ipcMain, trustPluginGuest, untrustPluginGuest } from './ipcGuard'
 import { randomBytes } from 'node:crypto'
+import { readAgentUsage } from '../core/agentTerminals/usageFile'
 import { createPanelGuests, type PanelGuests } from './plugins/panelGuests'
 import { panelFontsDir } from './plugins/panelFonts'
 import { pageKeys } from './pageKeys'
@@ -14,6 +15,8 @@ import { cachedByStamp } from '../core/stampCache'
 import fsSync, { promises as fs, existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
+import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
 import { createThisMachineControl } from './remote/thisMachineControl'
 import { readRemoteSettings, writeRemoteSettings } from '../core/remote/settings'
 import { loadIdentity, loadOrCreateIdentity } from '../core/remote/identity'
@@ -54,6 +57,7 @@ import { executableProbe, parseExecutablePath, hostKillPlan, killHostCommand } f
 import { hostPidFilePath, parseHostPidFile } from '../core/host/pidFile'
 import { ensureAppKey, readHostKey } from '../core/host/hostKey'
 import { hostAddress, retireOlderHosts } from '../host/address'
+import { folderHead } from '../host/folderCommit'
 import { createHostPtyFactory } from './host/ptyFactory'
 import { createHostProcFactory } from './host/procFactory'
 import { APP_CALLER } from '../core/host/driver'
@@ -76,6 +80,9 @@ import { findHostHeld, hostHeldLive, nativeOfForwardedRekey } from './host/hostN
 import { applyAdoptRolling } from './host/adoptRolling'
 import { chatAdoptPlan, hostCarryOnIsOurs, hostStartingDefers } from './chatAdopt'
 import { reattachSessions, type ReattachResult } from './host/reattach'
+import { adoptAgentTerminal, agentTerminalNameOf, agentTerminalStateOf, createAgentTerminalStates, type AgentTerminalStates } from './agentTerminals'
+import { createSlackAgentFeed } from './slackAgentFeed'
+import { agentScheduleTap, createAcpScheduleFeed, registerAgentSchedule } from './agentSend'
 import { createWorktreeRoute, NO_HOST_CONNECTION, hostDeadlineMessage } from './host/worktreeRoute'
 import { createPluginsRoute, hostSender } from './host/pluginsRoute'
 import { createPanelAsker } from './plugins/panelAsk'
@@ -92,11 +99,17 @@ import { createSourcesRoute } from './host/sourcesRoute'
 import { createHostGitHubRoute } from './host/hostGitHubRoute'
 import { createHostRoute } from './host/hostRoute'
 import { hostWritesFinding, stampFindings } from '../core/problems/findingStates'
+import { stampResultMessages } from '../core/orchestration/inbox'
 import { createTestResults, resultOfRun, type TestRunResult } from './testResults'
 import { readTestReport } from '../core/tests/read'
 import { rerunArgs, type RerunPlan } from '../core/tests/rerun'
 import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
+import { needsHostAgents } from '../core/orchestration/hostAgents'
+import { needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordinator'
+import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
+import { isAgentTerminalId } from '../core/agentTerminals/ids'
+import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation } from '../core/orchestration/hostAcpSessions'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
 import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
 import { createAppCompletionChecks } from './host/pluginChecksRoute'
@@ -113,7 +126,7 @@ import { orchAccountsFor } from '../core/accounts/accountsFile'
 import { descriptorOf } from '../core/providers/descriptor'
 import { readGeneratorSettings } from '../core/understanding/generatorSettings'
 import type { ModelListResult } from '../core/models/types'
-import { attachmentNameOf } from '../core/files/attachmentName'
+import { attachmentNameOf, isAttachmentSessionId } from '../core/files/attachmentName'
 import { installCommandFor } from '../core/install/cliInstall'
 import { addToProfile, findAfterInstall, locateCli, runInstallCommand } from './cliLocate'
 import { mcpClientsStatus, registerMcpClientNow } from './mcpClients'
@@ -122,7 +135,7 @@ import { prependToPath } from '../core/sessions/manager'
 import { listClaudeModels, listCodexModels } from './models/discover'
 import { UnderstandingPipeline } from '../core/understanding/pipeline'
 import { copyTranscript, samePath } from '../core/rolling/transcript'
-import { sanitizeResumePrompt } from '../core/sessions/commands'
+import { argvSafePointer } from '../core/sessions/commands'
 import type { OrchLoadResult } from '../core/orchestration/store'
 import { createMirrorStore, OrchStateConflict } from './orchestration/mirrorStore'
 import { createResumeSweep, type ResumeSweep } from '../core/orchestration/exec/resumeSweep'
@@ -130,6 +143,8 @@ import { createOrchCommitHook } from './orchestration/commitHook'
 import { createReviewStarter } from '../core/orchestration/exec/review'
 import { createExternalWorks } from '../core/orchestration/exec/externalWork'
 import { externalReviewIo } from '../core/orchestration/exec/externalReviewIo'
+import { transcriptFileOf } from '../core/orchestration/exec/externalReview'
+import { readExternalLogTail } from '../core/orchestration/exec/externalLogTail'
 import { probeReviewer, type ReviewerProbe } from '../core/acp/probe'
 import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import {
@@ -235,6 +250,7 @@ import { addToUserPath, removeFromUserPath, takeOffUserPathIfItBreaks, userPathS
 import { WorkerTails } from '../core/orchestration/exec/tail'
 import { releaseArgsFor } from '../core/orchestration/exec/release'
 import {
+  accountCoordinatorStart,
   preTrustWorkspace as preTrustWorkspaceFor,
   startCoordinatorSession,
   startWorkerWithChain
@@ -257,6 +273,7 @@ import { previewShotsDir } from './preview/shots'
 import { PREVIEW_PARTITION } from '../core/preview/guards'
 import { guardPartition } from './preview/guest'
 import { buildResumeNote, buildResumePacket, buildTabResumeText } from '../core/orchestration/exec/resumePacket'
+import { continueBriefOf, continueSpawn } from './continueBrief'
 import { extractStatusLineModel, extractStatusLineSession } from '../core/usage/statusline'
 import { listCodexMentions } from './codexMentions'
 import { createFileIndex } from './fileIndex'
@@ -267,6 +284,7 @@ import { createHostLspView, createInterpreterLookup, venvInterpreterFor } from '
 import { interpreterPathProblem, languageServerPathProblem, type LanguageServerSettings } from '../core/settings/languageServers'
 import type { LspOpenFile } from '../core/lsp/model'
 import { filterFilePaths } from '../core/files/fileMatch'
+import { pathInUseVerdict, acpSessionsForInUse, reapBeforeRemove } from './pathInUse'
 import { sortEntries, isPathWithin, isSamePath, renamePlan, resolveProjectRootFrom } from '../core/files/tree'
 import { OUTSIDE_ROOT, writeWithinRoot } from '../core/files/atomicWrite'
 import { warmWindowsExecutable, windowsSpawn } from '../core/sessions/windowsExecutable'
@@ -417,6 +435,9 @@ export interface OrchWiring {
    *  "a rejection means not sent" contract to drift. `by.person`: a person sent it (a Slack reply the Host relays, a
    *  person's `sessions send`), written marked as a person's (observe deferred fix round 2). */
   deliverChat: (sessionId: string, text: string, by?: { person: true }) => Promise<void>
+  /** Hands index.ts the app's route to the Host for `agent-send` (`hostAcpSessions`), once registerIpc has built it: the
+   *  scheduler's driver for an `agt_`/`acp_` session sends through it. Called before any schedule can fire. */
+  onAgentSendReady?: (call: (cmd: 'agent-send', args: { id: string; text: string; by: 'schedule' | 'slack' }) => Promise<{ status: number; body: unknown }>) => void
 }
 
 /** The index.ts side of the Astera Host (design §4). Its own wiring rather than a member of
@@ -446,6 +467,10 @@ export interface HostWiring {
    *  sessionSignals.ts): handed the Host client below, and every chat event of this app's adapters. Optional so a
    *  test wiring can omit it. */
   sessionSignals?: SessionSignalForwarder
+  /** Hands index.ts the Host's agent terminal states as main last heard them (release step 7), once and unconditionally from
+   *  inside `registerIpc`, which builds them: its desktop notifier titles an agent terminal by the name a person gave it
+   *  (`agentTerminalNameOf`'s `customTitleOf`). Optional so a test wiring can omit it. */
+  onAgentTerminalStates?: (states: Pick<AgentTerminalStates, 'stateOf'>) => void
   /** Hands over the shutdown handle once the client is built. Called from inside `registerIpc`, not
    *  from a boot path — the same shape as `OrchWiring.onTabResumeReady` — and read from will-quit.
    *  Not called at all when there is no Host bundle to talk to: there is then nothing to stop. */
@@ -690,7 +715,8 @@ export function hostHoldings(entries: PtyEntry[], procEntries: PtyEntry[]): Host
   let chats = 0
   for (const e of entries) {
     if (!e.alive || !e.meta) continue
-    if (e.meta.kind === 'session') sessions += 1
+    // An agent terminal session the Host started (S5b) is a session to the person, and outlives the app as one does
+    if (e.meta.kind === 'session' || e.meta.kind === 'agent') sessions += 1
     else if (e.meta.kind === 'terminal') terminals += 1
     else if (e.meta.kind === 'run') runs += 1
   }
@@ -841,8 +867,8 @@ export function historyResumePlan(a: {
 }): { blankSlate: boolean; initialPrompt?: string; mangled: boolean } {
   if (a.strategy !== 'smart' || a.briefing === null) return { blankSlate: false, mangled: false }
   if (a.provider !== 'codex') return { blankSlate: true, initialPrompt: a.briefing, mangled: false }
-  const safe = sanitizeResumePrompt(a.briefing)
-  if (safe !== a.briefing) return { blankSlate: false, mangled: true }
+  const safe = argvSafePointer(a.briefing)
+  if (safe === null) return { blankSlate: false, mangled: true }
   return { blankSlate: true, initialPrompt: safe, mangled: false }
 }
 
@@ -1060,6 +1086,23 @@ export function registerIpc(
   // Every attention change, for every session — unlike conversation:append this is not gated on an
   // open conversation. It is the same per-session verdict the desktop notifier already reads.
   attention.subscribe((sessionId, value) => send('conversation:attention', { sessionId, value }))
+  // S5b Task 8: the Host's agent terminal sessions' state, as it pushes it (`agent-terminal-state`), to the renderer and
+  // to the attention verdict above, whose move into waiting is the desktop notification. Fed by the Host wiring below.
+  const agentTerminalStates = createAgentTerminalStates({ attention, send, log: (m) => hostWiring?.log(`host: ${m}`) })
+  // Release step 7: index.ts's desktop notifier titles an agent terminal by the name a person gave it, as main last heard it
+  hostWiring?.onAgentTerminalStates?.(agentTerminalStates)
+  // Release step 5: where the Host last said each agent chat session (`acp_`) stands, and the scheduler's feed from it. Built
+  // below, with the scheduler; the schedule IPC reads its `stateOf`.
+  let acpScheduleFeed: ReturnType<typeof createAcpScheduleFeed> | null = null
+  /** The agent terminals as the in-use verdict reads them: with the registration's name, which an untitled one is told by. */
+  const agentTerminalUsers = () =>
+    core.terminal.agentList().map((a) => ({
+      ...a,
+      name: agentTerminalNameOf(a.id, {
+        agentOf: (x) => core.terminal.agentOf(x),
+        reviewers: () => core.appSettings.getReviewerSettings().reviewers
+      })
+    }))
   pendingPrompt.subscribe((sessionId, prompt) => send('conversation:pendingPrompt', { sessionId, prompt }))
   // A renderer reload leaves every open conversation with nobody watching it — the same kind of gap
   // the preview.registerAgentGuest handler's own 'destroyed' listener exists for below, just with a
@@ -1351,16 +1394,26 @@ export function registerIpc(
         reject(new Error(NO_HOST_CONNECTION))
       }
     })
+  // A Job's Antigravity or OpenCode coordinator: made, started and stopped by the Host (release step 2,
+  // `needsHostAgentCoordinator`), whose agent terminals it is; this process's copy of the command layer has none and
+  // answered New Run with one 409. The window's commands (orchLocalCommand) and the dispatch loop's fire (bootOrch) both
+  // take it, so it is built here, before either.
+  const hostAgentCoordinator = createAgentCoordinatorRoute({ call: (m) => orchCall(m) })
   /** The app's copy of the orchestration state — the Host owns the file, this holds the last thing it
    *  said was in it (design §5, §6). One per app: `bootOrch` reads and writes it through the
    *  store-shaped facade it builds over this, and `startHostClient` fills it from every `orch-state`
    *  push. Constructed unconditionally, because the pushes arrive whether or not the Jobs feature is
    *  switched on in this app, and an empty mirror costs nothing. */
   // The Host's finding stamp run over main's own writes too (Phase 3 Part 1b): a repair asked here marks its findings at
-  // once, without waiting for the Host's next push
+  // once, without waiting for the Host's next push. So is its result stamp (universal agents Task 15): the Host does not
+  // push this app's put back, so a result message only the Host stamped would be missing here, and this app's next put
+  // would erase it. Stamped here, the put carries it and its record, and the Host tells it nothing more.
   const orchMirror = createMirrorStore({
     call: orchCall,
-    stamp: (prev, next) => stampFindings(prev, next, 'person', new Date().toISOString(), { fromApp: true })
+    stamp: (prev, next) => {
+      const now = new Date().toISOString()
+      return stampResultMessages(prev, stampFindings(prev, next, 'person', now, { fromApp: true }), now)
+    }
   })
   /** Refills the mirror from the Host after a handshake, so a commit pushed while the socket was down
    *  is not simply missed. Null until `bootOrch` has run — the first handshake needs no refill,
@@ -2250,7 +2303,38 @@ export function registerIpc(
   const touchAgentProfile = (id: string): void => {
     void orchCall({ cmd: 'agent-profiles-touch', args: { id }, sessionId: '' }).catch(() => {})
   }
+  /** Release step 7, Task 5: the continue memo of a history row (main/continueBrief.ts), in the tab-resume folder, for a
+   *  new session in `cwd`: `history.continueBrief` answers it and a spawn's `continueFrom` starts from it. A Claude or
+   *  Codex row is read with its account's provider and the handoff memo its session left, as a history resume reads it.
+   *  The accounts are the history index's (core.ts): the registered ones and the ghosts of deleted ones, so a deleted
+   *  account's row is read with its folder's provider (fix round 2); every one of their folders is named to it, so no
+   *  path into one reaches the memo (fix round 1). */
+  const continueBriefFor = (entryId: string, cwd: string): ReturnType<typeof continueBriefOf> =>
+    continueBriefOf(entryId, cwd, {
+      dir: tabResumeDir,
+      entry: (id) => core.history.entry(id),
+      accounts: [...core.accounts.list(), ...core.ghostAccounts()],
+      preview: (id) => core.history.preview(id),
+      homedir: os.homedir(),
+      log: orchLog,
+      readHandoff: (id) => handoffs.lookup(id)
+    })
   async function spawnSession(opts: any): Promise<SessionInfo> {
+    // Release step 7, Task 5 (ruling 8): a new session briefed by a conversation of any agent (History's 세션 이어하기
+    // to another agent), taken first (continueSpawn, main/continueBrief.ts). It is a new conversation: no resume id of any
+    // kind reaches the guards, the copy or the spawns below, and the memo is its first prompt (a terminal the pointer, a
+    // chat the text). No memo, or a Codex pointer the argv sanitizer would garble, refuses the spawn (`NO_CONVERSATION:
+    // …`, `NOT_FOUND: …`, `POINTER_MANGLED: …`), logged, before anything is recorded, copied, prepared or started.
+    let continuePrompt: string | undefined
+    if (opts.continueFrom !== undefined) {
+      const continued = await continueSpawn(opts, {
+        provider: providerOf(core.accounts.get(opts.accountId)),
+        brief: continueBriefFor,
+        log: orchLog
+      })
+      opts = continued.opts
+      continuePrompt = continued.prompt
+    }
     // First, so the guards below look for a live tab on the conversation that will actually be resumed.
     opts = await claudeResumeOpts(opts)
     // Reopening the conversation of an active rolling chain from history returns the existing tab info
@@ -2515,6 +2599,8 @@ export function registerIpc(
         // Chat takeover: what a Host does with a prompt nobody is there to answer. Hold unless asked.
         unattendedPermission: isUnattendedPermission(opts.unattendedPermission) ? opts.unattendedPermission : 'hold',
         bypassSignal,
+        // Release step 7, Task 5: the continue memo's text, sent as its first message
+        ...(continuePrompt !== undefined ? { initialPrompt: continuePrompt } : {}),
         ...(opts.agentProfileId !== undefined ? { agentProfileId: opts.agentProfileId } : {}),
         ...(opts.sandbox === true ? { sandbox: true } : {}),
         ...(sandboxRequired ? { sandboxRequired: true } : {})
@@ -2581,7 +2667,9 @@ export function registerIpc(
       // 다룬다 — `roll()` 의 백지 재개가 체인의 신원 필드를 비우는 것과 같은 상태다.
       ...(blankSlatePrompt !== undefined
         ? { resumeSessionId: undefined, initialPrompt: blankSlatePrompt }
-        : {})
+        : {}),
+      // Release step 7, Task 5: the continue memo's pointer, a blank start's first prompt as above (no resume id is left)
+      ...(continuePrompt !== undefined ? { initialPrompt: continuePrompt } : {})
     })
     if (opts.agentProfileId !== undefined) touchAgentProfile(opts.agentProfileId)
     // 이어받은 세션이라고 Work Unit 수집기에 알린다 (스펙 §16.1). **추측할 자리가 아니다** — 이
@@ -3457,6 +3545,9 @@ export function registerIpc(
       startWorker: (w) => deps.startWorker(w),
       specsDir,
       rangeDiff: (cwd, base, head, o) => readRangeDiff(cwd, base, head, o),
+      // Whether the folder moved past the head a review judges, and the paths that range changes (universal agents Task 13)
+      headOf: (cwd) => folderHead(cwd),
+      rangeFiles: (cwd, base, head) => readRangeFiles(cwd, base, head),
       // A reviewer registered in Settings runs as this process's own child (design 3.5): nodeProcFactory, never the Host's
       // registry, so it dies with the app. `handle` is the in-process door, bound late like startWorker above.
       external: {
@@ -3506,6 +3597,11 @@ export function registerIpc(
       },
       dispatches: () => orch?.deps.getState().dispatches ?? [],
       isPathInUse: (p) => isPathInUse(p),
+      // An agent session is held by the Host alone; ask it before the folder goes (hostAcpSessions is declared further down)
+      beforeRemove: reapBeforeRemove(
+        () => hostAcpSessions('sessions-list', { acp: true }),
+        () => ({ sessions: allSessions(), runs: core.run.listActive(), agentTerminals: agentTerminalUsers() })
+      ),
       log: orchLog
     }
     const reapWorktree = (p: string): Promise<boolean> => reapWorktreeIn(p, reapCtx)
@@ -3529,7 +3625,14 @@ export function registerIpc(
     // 생긴다. `deps` 는 아래에서 정의되지만 이 화살표들은 부를 때 읽으므로 순서 문제는 없다
     // (startReview 의 `(w) => deps.startWorker(w)` 와 같은 모양).
     const loop = createDispatchLoop({
-      handle: (cmd, args) => orchHandleCommand(deps, { sessionId: UI_CALLER }, cmd, args),
+      // A scheduled fire of a Job with an Antigravity or OpenCode coordinator goes to the Host, as the window's ▶ does
+      // (release step 2, loopHandle): this process cannot start one. A Host that is not running answers 409, the fire's
+      // failure log records it, and the arming has moved on. Every other command, a Claude or Codex Job's fire too, stays here.
+      handle: loopHandle({
+        state: () => deps.getState(),
+        host: hostAgentCoordinator,
+        local: (cmd, args) => orchHandleCommand(deps, { sessionId: UI_CALLER }, cmd, args)
+      }),
       getState: () => deps.getState(),
       accounts: () => core.accounts.list(),
       loginStatus: (accountId) => core.accounts.loginStatus(accountId),
@@ -3551,6 +3654,10 @@ export function registerIpc(
           .some((x) => x.id === id && x.status === 'exited' && x.exitCode !== undefined && x.exitCode !== PTY_LOST_SIGHT_EXIT_CODE),
       sessionBusy: (id) => busyState.get(id) ?? null,
       typeInto: (id, text) => core.sessions.write(id, text),
+      // An Antigravity or OpenCode coordinator (release step 2) is an agent terminal session the Host holds: its pty is the
+      // terminal manager's here, never core.sessions', so busyState never reads it, the write above and the stop
+      // (killWorkerSession, which asks the Host for a `session` pty) never reach it. The loop leaves it to the Host.
+      coordinatorOutOfReach: (id) => isAgentTerminalId(id),
       lastOutputAt: (id) => core.sessions.lastOutput(id),
       lastPersonInputAt: (id) => personInputAt.get(id) ?? null,
       // 앱에서 "운전해도 되는가" 는 서버가 서 있고, dispatch 를 알리는 Host 가 몰지 않는가다(§4.2, N8).
@@ -3606,6 +3713,10 @@ export function registerIpc(
       // The completion check plugins are the Host's (plugin Phase 5 C7, C8): this copy's early refusals and the app's
       // own checks ask it, as the app.
       completionChecks: createAppCompletionChecks({ call: (m) => orchCall(m) }),
+      // An external agent's turn log, read from this profile's own review-logs folder, as the Host reads it (`tasks-output`)
+      readExternalLog: async ({ taskId, dispatchId }) => {
+        return await readExternalLogTail(transcriptFileOf(path.join(app.getPath('userData'), 'orch', 'specs'), taskId, dispatchId))
+      },
       // A local Run's changed files and diffs (remote runtime design Phase 10), from this machine's git, as the Host
       // reads them for a remote one.
       changes: {
@@ -3661,8 +3772,9 @@ export function registerIpc(
         forkWorktree({ repoPath: a.repoPath, name: a.name }, { registry: core.worktrees, log: orchLog }),
       /** 이 Run 을 관리할 코디네이터 세션을 띄운다 — the body, and the reasoning for its brief file,
        *  its one-account chain and its permission mode, is startCoordinatorSession in
-       *  core/orchestration/exec/workerStart.ts. What stays here is the app's spawn adapter. */
-      startCoordinator: (a) =>
+       *  core/orchestration/exec/workerStart.ts. What stays here is the app's spawn adapter.
+       *  An Antigravity or OpenCode coordinator is refused: only the Host opens agent terminals (release step 2). */
+      startCoordinator: async (a) =>
         startCoordinatorSession(
           {
             specsDir,
@@ -3689,7 +3801,7 @@ export function registerIpc(
             },
             log: orchLog
           },
-          a
+          accountCoordinatorStart(a)
         ),
       // A coordinator a hand-over started and cannot use: another one already holds the Run's slot
       // (Task 1 fix round 1, I2). Killed the way worker-stop kills a worker, the app's or the Host's pty.
@@ -3976,6 +4088,8 @@ export function registerIpc(
       getState: () => store.get(),
       setState: (n) => deps.setState(n),
       startWorker: (a) => deps.startWorker(a),
+      // An external agent's repair runs on the driver that runs its every attempt (universal agents Task 17)
+      startExternalWork: (a) => externalWorks.start(a),
       isAlive: (id) => core.sessions.list().some((s) => s.id === id && s.status === 'running'),
       knowledge: (cwd) => knowledgeIn(cwd, orchLog),
       lang: () => core.lang,
@@ -4469,6 +4583,14 @@ export function registerIpc(
     agentProfileId: await core.profileConversations.profileOf(sessionId)
   }))
 
+  // An Antigravity or OpenCode session's schedule, keyed by the session's own id. False for a config that is not valid or an
+  // id that is not that kind's (`agt_` for a terminal, `acp_` for a chat). The entry starts from the state main last heard of
+  // the agent (registerAgentSchedule); with none known the scheduler holds it busy until the Host says free.
+  ipcMain.handle('scheduler.registerAgent', (_e, id: unknown, schedule: unknown, kind: unknown): boolean =>
+    scheduler
+      ? registerAgentSchedule({ scheduler, lastState: (sid, k) => (k === 'terminal' ? agentTerminalStates.stateOf(sid) : (acpScheduleFeed?.stateOf(sid) ?? null)) }, id, schedule, kind)
+      : false
+  )
   // Turning a schedule off — the banner button
   ipcMain.handle('scheduler.disable', (_e, sessionId: string) => scheduler?.disable(sessionId))
   // The banner's snapshot, read once per session as the renderer adopts it: session:schedState is
@@ -4484,8 +4606,9 @@ export function registerIpc(
     const known = rolling?.stateOf(sessionId) ?? codexRolling?.stateOf(sessionId) ?? hostRollView.stateOf(sessionId)
     if (known) return known
     // Only a session the Host owns by this app's knowledge (fix round 1, 4): a plain app session is
-    // answered here, with no round trip to a Host that may not be answering.
-    if (!hostOwned.has(sessionId) && !hostRollView.knows(sessionId)) return null
+    // answered here, with no round trip to a Host that may not be answering. An agent terminal is always the Host's, and
+    // its limit wait (release step 9) may be one an earlier Host left, which this app never heard told.
+    if (!hostOwned.has(sessionId) && !hostRollView.knows(sessionId) && !isAgentTerminalId(sessionId)) return null
     if (!hostSpeaksRolling(hostClient?.status() ?? { connected: false, features: [] })) return null
     try {
       const r = await orchCall({ cmd: 'roll-state', args: { sessionId }, sessionId: '' })
@@ -4523,6 +4646,14 @@ export function registerIpc(
     )
   })
   ipcMain.handle('history.preview', (_e, entryId) => core.history.preview(entryId))
+  // Release step 7, Task 5: the continue memo of a history row for a new session of another agent in `cwd` (History's
+  // 세션 이어하기): its one-line pointer (a terminal agent's firstPrompt) and its text (a chat's first prompt). The path
+  // stays here; the pointer names it
+  ipcMain.handle('history.continueBrief', async (_e, entryId: unknown, cwd: unknown) => {
+    if (typeof entryId !== 'string' || typeof cwd !== 'string' || cwd === '') throw new Error('history.continueBrief takes a history entry id and a folder')
+    const r = await continueBriefFor(entryId, cwd)
+    return 'error' in r ? { error: r.error } : { pointer: r.pointer, text: r.text }
+  })
   ipcMain.handle('history.refresh', () => core.history.refresh())
   // 숨긴 프로젝트의 **기록을 지운다** — 설정 화면의 정리. 지우는 것은 세션 트랜스크립트뿐이고
   // 사용자의 프로젝트 폴더에는 어떤 경로로도 닿지 않는다.
@@ -4535,32 +4666,42 @@ export function registerIpc(
   // isPathInUse 는 아래 worktrees 절에서 선언되지만, 이 콜백이 도는 것은 앱이 뜬 뒤라 초기화가 끝나 있다.
   ipcMain.handle('history.deleteProjects', async (_e, projectPaths: string[]) => {
     const result = await deleteProjectHistory(projectPaths ?? [], {
-      inUse: isPathInUse,
+      inUse: await inUseCheck(),
       targetsOf: (p) => core.history.deletionTargets(p),
       trash: (p) => shell.trashItem(p),
-      isEmptyDir: async (p) => (await fs.readdir(p)).length === 0
+      isEmptyDir: async (p) => (await fs.readdir(p)).length === 0,
+      hasAgentHistory: (p) => core.history.hasAgentHistory(p)
     })
-    // 목록이 지운 기록을 계속 들고 있지 않게. 아무것도 못 지웠으면 훑을 이유도 없다
-    if (result.deleted.length > 0) await core.history.refresh()
+    // 목록이 지운 기록을 계속 들고 있지 않게. 아무것도 못 지웠으면 훑을 이유도 없다. AGENT_HISTORY 로 남은
+    // 폴더도 그 Claude·Codex 파일은 이미 치워졌다
+    if (result.deleted.length > 0 || result.skipped.some((s) => s.reason === 'AGENT_HISTORY')) await core.history.refresh()
     return result
   })
 
   // projects
   ipcMain.handle('projects.getDefaultAccount', (_e, p) => core.projects.getDefaultAccount(p))
   ipcMain.handle('projects.setDefaultAccount', (_e, p, id) => core.projects.setDefaultAccount(p, id))
+  ipcMain.handle('projects.getDefaultAgent', (_e, p) => core.projects.getDefaultAgent(p))
+  ipcMain.handle('projects.setDefaultAgent', (_e, p, v) => core.projects.setDefaultAgent(p, v))
 
   // The in-use verdict before a delete — settled from the sessions and run processes the app owns.
   // Used for worktrees and, in the history tab, for the project whose transcripts are being removed.
   // The reason travels as a tag plus values rather than a sentence — the renderer translates it into
   // the current language.
-  const isPathInUse = (p: string): string | null => {
-    const s = allSessions().find((x) => x.status === 'running' && isPathWithin(p, x.cwd))
-    if (s) return `SESSION:${s.title}`
-    // listActive already excludes finished runs. A stopping run still holds the path — its process tree
-    // is being torn down — so it is not filtered out here.
-    const r = core.run.listActive().find((x) => isPathWithin(p, x.projectPath))
-    if (r) return `RUN:${r.configName}`
-    return null
+  // The Host's agent sessions are asked for first: only it holds them, and a Host that did not answer makes the verdict
+  // UNKNOWN (kept), not "free". Agent terminals are mirrored in main.
+  // The reap in main (sync) has no way to ask the Host; it sees what main holds. The Host's own reap sees its sessions.
+  const isPathInUse = (p: string): string | null =>
+    pathInUseVerdict(p, { sessions: allSessions(), runs: core.run.listActive(), agentTerminals: agentTerminalUsers(), acpSessions: [] })
+  const inUseCheck = async (): Promise<(p: string) => string | null> => {
+    const acpSessions = await acpSessionsForInUse(() => hostAcpSessions('sessions-list', { acp: true }))
+    return (p) =>
+      pathInUseVerdict(p, {
+        sessions: allSessions(),
+        runs: core.run.listActive(),
+        agentTerminals: agentTerminalUsers(),
+        acpSessions
+      })
   }
   ipcMain.handle('worktrees.list', () => listWithStatus(core.worktrees, (p) => worktreePresence.refresh(p)))
   // Creation the new-session dialog watches: with an opId, the stage and copy progress go to the
@@ -4593,8 +4734,8 @@ export function registerIpc(
     branches: await listBranches(repoPath),
     detected: await detectBaseRef(repoPath)
   }))
-  ipcMain.handle('worktrees.remove', (_e, id: string, opts?: { force?: boolean }) =>
-    removeWorktree({ id, force: opts?.force === true, registry: core.worktrees, isPathInUse })
+  ipcMain.handle('worktrees.remove', async (_e, id: string, opts?: { force?: boolean }) =>
+    removeWorktree({ id, force: opts?.force === true, registry: core.worktrees, isPathInUse: await inUseCheck() })
   )
   // Short deadline, and `unknown` rather than "not a repo" when git does not answer in time (a UNC or
   // \\wsl$ folder): the dialog keeps Start open then and only holds back the worktree option.
@@ -4767,7 +4908,10 @@ export function registerIpc(
   // root as the projectPath of the Local History snapshot. The throwing conditions and messages are
   // unchanged, so the 21 existing call sites behave identically while ignoring the return value.
   const assertAllowedPath = async (p: string): Promise<string> => {
-    const roots = allSessions().map((s) => s.cwd)
+    // An agent terminal session whose pty main holds (S5b) is a session too, shown in a tab as a Claude terminal is: its
+    // folder is allowed while main holds it, so its tab's stop and resume, and a file its terminal links to, are not
+    // refused there (final review, Important 1)
+    const roots = [...allSessions().map((s) => s.cwd), ...core.terminal.agentCwds()]
     const sessionRoot = roots.find((r) => isPathWithin(r, p))
     if (sessionRoot) return sessionRoot
     const worktree = core.worktrees.list().find((w) => isPathWithin(w.path, p)) // a registered worktree
@@ -5132,6 +5276,30 @@ export function registerIpc(
     call: (m) => orchCall(m),
     notRunning: "The Astera Host is not running, and it keeps the findings' states. Start it and try again."
   })
+  // Who may review a Task, and a Task made with its own reviewer (universal agents Task 18, `needsHostAgents`): the agents
+  // are the Host's, and this process's copy of the command layer answered both 409.
+  const hostAgents = createHostRoute({
+    call: (m) => orchCall(m),
+    notRunning: 'The Astera Host is not running, and it knows the agents that may review. Start it and try again.'
+  })
+  // The ACP agent sessions (S5 Task 9, `needsHostAcpSessions`): the Host holds them, and this process's copy of the
+  // command layer knows none. A start (`sessions-create --agent`) waits as long as an agent's start may take (its
+  // initialize and session/new, 120 s and 60 s in core/acp/connection.ts), with room for the Host to answer; a resume
+  // (S5 Task 11), native or `--checkpoint`, as long as an initialize and a session/load; every other command keeps the
+  // default deadline.
+  const ACP_NOT_RUNNING = 'The Astera Host is not running, and it holds the agent sessions. Start it and try again.'
+  const hostAcpStart = createHostRoute({
+    call: (m) => orchCall(m),
+    timeoutMs: ACP_START_ROUTE_MS,
+    notRunning: ACP_NOT_RUNNING
+  })
+  const hostAcpResume = createHostRoute({
+    call: (m) => orchCall(m),
+    timeoutMs: ACP_RESUME_ROUTE_MS,
+    notRunning: ACP_NOT_RUNNING
+  })
+  const hostAcpSessions = createHostRoute({ call: (m) => orchCall(m), notRunning: ACP_NOT_RUNNING })
+  orchWiring?.onAgentSendReady?.((cmd, args) => hostAcpSessions(cmd, args))
   const orchLocalCommand = async (projectPath: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
       await assertAllowedPath(projectPath)
       // The server is not up — a boot that failed, or one still in flight. Not 'orchestration is
@@ -5162,6 +5330,10 @@ export function registerIpc(
       }
       // After the ownership check, which holds for the Host's commands as for this process's own
       if (needsHostGitHub(orch.deps.getState(), cmd, args ?? {})) return hostGitHub(cmd, args ?? {})
+      if (needsHostAgents(cmd, args ?? {})) return hostAgents(cmd, args ?? {})
+      if (needsHostAgentCoordinator(orch.deps.getState(), cmd, args ?? {})) return hostAgentCoordinator(cmd, args ?? {})
+      // A start on a past conversation waits as long as a resume: it may open it by session/load (round 3, R10)
+      if (needsHostAcpSessions(cmd, args ?? {})) return (cmd === 'sessions-resume' || opensPastConversation(cmd, args ?? {}) ? hostAcpResume : cmd === 'sessions-create' ? hostAcpStart : hostAcpSessions)(cmd, args ?? {})
       // A person's dismissals are the Host's records: written there, then pushed here (Phase 3 Part 1b)
       if (hostWritesFinding(cmd)) return hostFindings(cmd, args ?? {})
       try {
@@ -6140,6 +6312,16 @@ export function registerIpc(
     core.terminal.resize(id, cols, rows)
   )
   ipcMain.handle('terminal.close', (_e, id: string) => core.terminal.close(id))
+  // S5c: where agy and opencode are. `state` answers main's memory of the last search and starts none; `refresh` searches again.
+  ipcMain.handle('agentAccounts.state', () => core.agentAccounts.state())
+  ipcMain.handle('agentAccounts.refresh', () => core.agentAccounts.refresh())
+  ipcMain.handle('agentAccounts.usage', () => readAgentUsage(app.getPath('userData')))
+  // S5b Task 8: the Host's agent terminal sessions held here, with their replay buffers and last state, for a window that
+  // mounts after their `agentTerminal:created` went out. Takes no path; nothing in it opens anything.
+  ipcMain.handle('agentTerminal.list', () => {
+    terminalBatcher.flush()
+    return core.terminal.agentList().map((a) => ({ ...a, state: agentTerminalStates.stateOf(a.id) }))
+  })
 
   // The live-update watcher: watches the explorer root and refreshes the tree and viewer through
   // files:changedBatch — one message per batching window, not one per event. The path guard is reused —
@@ -7735,6 +7917,63 @@ export function registerIpc(
     takeBackRolledProc = (procId) => takeSessionsBack('the Host rolled a chat session', undefined, procId)
     // The two roll pushes. `pushed` never throws.
     client.onMessage((m) => hostRollView.pushed(m))
+    // S5b Task 8: an agent terminal session's state. `pushed` never throws.
+    client.onMessage((m) => agentTerminalStates.pushed(m))
+    // The app's own Slack follows the agent sessions the same way the Host's does, while this app holds Slack: from the same two
+    // pushes. `owns` is read per push, so a hand-over either way takes effect at the next one.
+    if (slack) {
+      const slackFeed = createSlackAgentFeed({
+        notifier: slack.notifier,
+        owns: () => slack.ownership.local(),
+        lastAnswer: async (id) => {
+          const r = await hostAcpSessions('sessions-read', { id, turns: 1 })
+          const turns = (r.body as { turns?: unknown } | null)?.turns
+          const last = Array.isArray(turns) ? (turns.at(-1) as { role?: unknown; text?: unknown } | undefined) : undefined
+          return r.status === 200 && last?.role === 'assistant' && typeof last.text === 'string' && last.text.trim() !== '' ? last.text.trim() : null
+        },
+        // main's own environment: the one an agent terminal of this app's own Host inherits. A store that cannot be read
+        // answers null and is told in the same log as the feed
+        terminalAnswer: (_id, c) => {
+          const o = { log: (m: string) => hostWiring?.log(`host: ${m}`) }
+          return c.agentKind === 'antigravity'
+            ? agyLastAnswer(agyHome(os.homedir()), c.conversationId, o)
+            : opencodeLastAnswer(opencodeDbPath(process.env, os.homedir()), c.conversationId, o)
+        },
+        log: (m) => hostWiring?.log(`host: ${m}`)
+      })
+      client.onMessage((m) => {
+        slackFeed.agentTerminal(m)
+        slackFeed.acpSession(m)
+      })
+    }
+    // The same push is the scheduler's busy signal for an `agt_` session, its end, and its re-arm of a saved schedule.
+    if (scheduler) {
+      const tap = agentScheduleTap({ scheduler, savedConfig: (id) => core.schedulerConfig.get(id) })
+      client.onMessage((m) => {
+        const s = agentTerminalStateOf(m)
+        if (s === null) return
+        try {
+          tap(s, 'terminal')
+        } catch (err) {
+          hostWiring?.log(`host: the scheduler could not take the state of ${s.id}: ${String(err)}`)
+        }
+      })
+      // And an `acp_` chat session's, as a chat: busy and free, its end, a schedule moved to its checkpoint restart.
+      const feed = createAcpScheduleFeed({
+        scheduler,
+        savedConfig: (id) => core.schedulerConfig.get(id),
+        saveConfig: (id, c) => void core.schedulerConfig.set(id, c).catch(() => {}),
+        deleteConfig: (id) => void core.schedulerConfig.delete(id).catch(() => {})
+      })
+      acpScheduleFeed = feed
+      client.onMessage((m) => {
+        try {
+          feed.pushed(m)
+        } catch (err) {
+          hostWiring?.log(`host: the scheduler could not take an agent chat state: ${String(err)}`)
+        }
+      })
+    }
     /** `only`: the Host id of the one pty a `pty-opened` named. Every other entry is left alone, and
      *  line processes are not asked for (`ReattachDeps.only`). `onlyProc`: the Host id of the one line
      *  process a chat roll's `session-rolled` named; the pty list is then not asked for
@@ -7780,6 +8019,8 @@ export function registerIpc(
           if (a.kind === 'session') return core.sessions.list().some((s) => s.id === a.id && s.status === 'running')
           if (a.kind === 'run') return core.run.get(a.id)?.status === 'running'
           if (a.kind === 'terminal') return core.terminal.holds(a.id)
+          // An agent terminal session is held in the terminal manager under its session id (S5b Task 8), as a terminal is
+          if (a.kind === 'agent') return core.terminal.agentOf(a.id) !== null
           if (a.kind === 'chat') return core.chat.info(a.id)?.status === 'running'
           return false
         },
@@ -7979,6 +8220,11 @@ export function registerIpc(
             }
             return true
           },
+          // S5b Task 8: an Antigravity or OpenCode session the Host started (note kind `agent`). Never a SessionManager
+          // session (no SessionInfo, no account): the terminal manager holds its pty under the `agt_` session id (R6),
+          // and the renderer hears `agentTerminal:created`, never `terminal:created`, which would put it in the bottom
+          // panel. Without this adopter the sweep killed it as a note this build cannot read.
+          agent: (a) => adoptAgentTerminal(a, { terminals: core.terminal, send, log: hostLog }),
           // A chat session comes back the same way a pty session does: the manager rebuilds its record
           // from the note, and `session:created` puts the tab back on screen — reattaching can land
           // well after the renderer has mounted, so without that event a session taken back
@@ -8497,8 +8743,8 @@ export function registerIpc(
       if (bytes.byteLength === 0) throw new Error('EMPTY_ATTACHMENT')
       if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new Error('ATTACHMENT_TOO_LARGE')
       // The session id comes from the renderer and is a folder name here, so it is checked rather
-      // than trusted — every id this app makes is a uuid, and nothing else may name a directory.
-      if (!/^[0-9a-fA-F-]{36}$/.test(sessionId)) throw new Error('INVALID_SESSION_ID')
+      // than trusted — every id this app makes is a uuid or an `acp_` id, and nothing else may name a directory.
+      if (!isAttachmentSessionId(sessionId)) throw new Error('INVALID_SESSION_ID')
       const dir = path.join(app.getPath('userData'), 'attachments', sessionId)
       await fs.mkdir(dir, { recursive: true })
       const file = path.join(dir, attachmentNameOf(name, mime, new Date(), ++attachmentNonce))
@@ -8518,10 +8764,8 @@ export function registerIpc(
     if (!info) return { models: [], error: 'SESSION_GONE' }
     return modelsForAccount(info.accountId, false)
   })
-  // What `/` offers in the composer. Read on demand rather than watched: the folders change when a
-  // person installs something, which is not while they are typing, and the pane asks once when it
-  // opens. Answers an empty list rather than throwing for a session whose account has gone.
-  // What `@` offers. The walk behind it is cached per project (main/fileIndex.ts), so this is one
+  // What `@` offers in a Claude or Codex chat's composer (useComposerCompletion, which an agent chat shares and fills from
+  // `files.quickOpen` instead). The walk behind it is cached per project (main/fileIndex.ts), so this is one
   // in-memory filter per keystroke rather than one tree walk. While the first walk of a project is
   // still under way this answers at once with what it has found, and says it is still indexing.
   ipcMain.handle('conversation.files', async (_e, sessionId: string, query: string) => {
@@ -8586,6 +8830,7 @@ export function registerIpc(
     core.chat.listPermissionModes(sessionId)
   )
   ipcMain.handle('chat.listModels', (_e, sessionId: string) => core.chat.listModels(sessionId))
+  ipcMain.handle('chat.listCommands', (_e, sessionId: string) => core.chat.listCommands(sessionId))
   // What the composer names before the first turn. A chat session is launched without `--model`, so
   // Claude runs whatever its settings say, and nothing in the handshake reports which model that is:
   // the model list carries no marker for the one in use and the initialize response carries no model at

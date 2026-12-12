@@ -874,6 +874,8 @@ commands agents use inside sessions (see the end of this section) are not checke
 and sessions started by older builds pass them flags they ignore, and refusing those would break a
 running coordinator over a flag that never did anything.
 
+A flag's value may be written `--name value` or `--name=value`. A flag that takes no value, such as `--dry-run`, refuses an inline value (`--dry-run=true`) with exit 2.
+
 ```text
 astera version                           CLI, app and protocol versions
 astera status                            is the orchestrator there, and what is running
@@ -942,8 +944,8 @@ astera jobs    list   [--status <pending|paused|scheduled|waiting|running|comple
 astera jobs    get    --id <jobId | runId>
 astera jobs    run    --id <jobId>
 astera jobs    wait   --id <jobId>  [--timeout-ms <n>]
-astera jobs    create --objective <text> [--cwd <path>] [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--agent-profile <id|name>]
-astera jobs    create-from-source --source <sourceId> --item <itemId> --project <projectId> [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]]
+astera jobs    create --objective <text> [--cwd <path>] [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--agent-profile <id|name>]
+astera jobs    create-from-source --source <sourceId> --item <itemId> --project <projectId> [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]]
 
 astera runs    list   [--job <jobId>] [--project <path>]
 astera runs    get    --id <runId>
@@ -955,7 +957,12 @@ astera runs    checks --id <runId>
 astera runs    reconverge --id <runId>
 
 astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
-astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review]
+astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>]
+astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--validate <configId,…>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--key <text>]
+astera tasks   result --task <taskId> [--revision <n>]
+astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
+astera tasks   review --task <taskId> --reviewer <accountId|ext_id> [--revision <n>] [--require-independent]
+astera tasks   cancel --task <taskId> [--reason <text>]
 astera tasks   dispatch --id <taskId>
 astera tasks   repair --task <taskId> [--finding <ref>] [--dry-run]
 astera tasks   findings --task <taskId>
@@ -975,6 +982,11 @@ astera higgsfield use --account <id|label|email>
 astera ext     list
 astera ext     sync
 astera agents  capabilities
+astera agents  list
+astera agents  inspect --agent <agentId|ext id>
+astera agents  doctor  --agent <agentId|ext id> [--probe]
+astera agents  eligible [--run <run id>] [--role <worker|reviewer|coordinator>]
+astera agents  matrix   [--run <run id>]
 
 astera agent-profiles list
 astera agent-profiles show    --id <profileId|name>
@@ -1006,10 +1018,14 @@ astera credentials doctor
 astera mcp     serve                     serve Astera to an MCP client over stdio
 astera mcp     status                    would mcp serve work here: the Host, MCP access, the tools
 
-astera sessions list  [--status <alive|ended|working|waiting|unknown>] [--provider <claude|codex>] [--project <path>]
+astera sessions list  [--status <alive|ended|working|waiting|unknown>] [--provider <claude|codex>] [--project <path>] [--acp]
 astera sessions read   --id <sessionId> [--lines <n>] [--turns <n>]
 astera sessions send   --id <sessionId> --text <text|-> [--no-enter] [--wait [--timeout-ms <n>]]
-astera sessions create [--account <accountId>] [--agent-profile <id|name>] --cwd <path> [--kind <terminal|chat>] [--title <text>] [--prompt <text|->] [--roll-accounts <id,…>] [--unattended <hold|deny-after-60s>]
+astera sessions create [--account <accountId>] [--agent-profile <id|name>] [--agent <ext_id>] --cwd <path> [--kind <terminal|chat>] [--title <text>] [--prompt <text|->] [--roll-accounts <id,…>] [--unattended <hold|deny-after-60s>]
+astera sessions cancel --id <sessionId>
+astera sessions option --id <sessionId> --config <id> --value <value>
+astera sessions stop   --id <sessionId>
+astera sessions resume --id <sessionId> [--checkpoint]
 
 astera chats pending   [--session <sessionId>]
 astera chats answer    --id <promptId> [--allow | --deny] [--session <sessionId>]
@@ -1109,6 +1125,8 @@ permission prompt: the number of those Tasks, read from the same hook events as 
 `waiting`. With none it is left out. A person answers the prompt in Astera, in the worker's terminal
 ([mcp.md](mcp.md) says more).
 
+**`runs get` carries `externalUsage`** when an external agent reported its own usage (`usage_update` or token counts over ACP): one entry per agent with how many attempts reported, the tokens and costs it sent in its own units, apart from `tokens`, and `worker-show` shows the same on the attempt; nothing is priced or added to an account's tokens, and an agent that reported none leaves it out.
+
 **`runs get` carries `tokens` and `coordinatorTokens`**: the tokens the run's Tasks' sessions spent (every attempt,
 and each session a roll moved one to, counted once), and apart from them what the coordinator Astera started for the
 run spent, each as `{ input, output, total }`, where `input` counts cached input too. After a worker's attempt ends, and
@@ -1199,6 +1217,11 @@ and `--validate` with the Job's run configurations when it has any), then runs t
 earliest registered one that is logged in, the one `accounts list` marks `default: true`. With no
 account of that provider logged in it is a 2 that names the provider. When both flags are given,
 `--coordinator-account` wins.
+`--coordinator-agent <agentId>` has a registered Antigravity or OpenCode agent (its `ext_` id from
+`agents list`) coordinate instead, in a terminal session the Astera Host starts when the Job runs. It
+goes with neither of those two flags nor `--agent-profile`, and a sandboxed session is refused.
+`--worker-account` names the Claude or Codex account the agent's workers run on; without it the agent
+hands work only to registered agents (`tasks delegate`).
 A Host that announces `dispatch` places them whether Astera is open or closed, and otherwise Astera
 does (see "Jobs run with Astera closed").
 
@@ -1232,6 +1255,191 @@ include `completion-check`), in the order the checks run: `--validate npm-test,p
 That id is checked against the plugins, not the run configurations, and a plugin that is not installed,
 does not offer completion checks, or is disabled is refused with `PLUGIN_CAPABILITY_MISSING` (see Exit
 codes). Installing a plugin adds no check to any task.
+
+**`--reviewer <id>` names the task's own reviewer when it is added**: one account id or one registered external
+agent's `ext_` id that `agents eligible --run <runId> --role reviewer` lists as eligible (for a task of a Job's plan,
+`--run <jobId>` reads the Job before its first run). It is checked as `tasks review --reviewer` checks one: one that may
+not review there is a 2 with its reason, an id nothing has is a 4, and more than one id is a 2. A task added from
+inside a sandboxed session takes no external agent as its reviewer (2), since its work runs in the sandbox. The
+reviewer is kept on the task (`reviewer`), and every review of it is that reviewer's, the one `--review` asks for
+included, whatever Settings choose; the runs a Job starts copy it with the task. `tasks review` can name another later.
+Without `--reviewer` the task is made as before, and Settings decide who reviews it.
+
+**`tasks delegate --run <runId> --objective <text> --agent <who>` hands a task to any agent that may take it**, and
+Astera places it. `--agent` is account ids (one, or several separated by commas in the order to fail over to) or a
+registered external agent's `ext_` id: one that `agents eligible --run <runId> --role worker` lists as eligible. An
+agent that may not take the role is a 2 with its reason, and an id nothing has is a 4. The accounts are checked as
+`tasks add --account` checks them, and the task runs as its Job's agent profile as a `tasks add` task does. The task's
+spec is the objective, then each `--acceptance` criterion (repeat the flag, up to 20, each at most 500 characters)
+under an `## Acceptance criteria` heading, and the criteria are kept on the task. `--validate` names the checks its
+result must pass before it counts as done, as `tasks add --validate` names them and refuses them (an unknown run
+configuration is a 4), so a delegated task's `succeeded` is the Host's own check, not its worker's word alone. Astera
+places the task itself, through the same loop and the same doors as any task it places, whoever drives the run:
+a run its coordinator drives takes a delegated task, even one an external agent works, and the coordinator does not
+start it: `worker-start` on a delegated task is a 6 for everyone but Astera's own loop and the app's
+manual Start. On a run made with `run-create` that has no worktree of its
+own, the task works in the run's folder, where that coordinator's own `worker-start` puts a worker by default, and
+Astera neither makes a worktree for the run nor merges the coordinator's worktrees there. A delegated task waits there
+silently while another worker works in that folder. A delegated task's worker commits its change in the folder it works
+in, the run's folder included, so each revision has a commit that `tasks result` and `tasks review` read. A GitHub lifecycle task still needs a run
+worktree. The answer is the task and who places it:
+
+```json
+{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"ready","acceptanceCriteria":["the parser test passes"],"delegation":{"by":"sess_coord","at":"2026-12-10T09:00:00.000Z"},"externalAgentId":"ext_0a1b2c3d"},"placedBy":"astera"}}
+```
+
+`--key` makes a retry safe for good: a key is unique in its run and kept on the task, so the same key with the same
+flags answers the task it made, with `deduplicated: true` and nothing started, even after Astera restarts, while the
+same key with other flags is a 6 (`the key <key> was used for a different delegation in this Run`). The key is not
+printed back. `--request-id` protects a retry only while the same Host is up. A person may delegate in any run. From
+inside an agent session it is refused with 5 unless that session coordinates the run: the coordinator Astera started
+for it, or the session that made the run with `run-create` or took it with `check --run`. A worker session is refused
+with 5. A sandboxed Job takes no external agent (6), a sandboxed session hands no work to one (5), and a task
+delegated from a sandboxed session starts its worker in the sandbox. `--reviewer` names who reviews the task, checked
+the same way against `agents eligible --role reviewer`, and is kept on the task; `--review` asks for the review.
+Answered by the Host, as the agents are.
+
+**`tasks result --task <taskId>` says what a task came to**, for the agent that delegated it. It answers the last attempt
+of the task's current revision, or of `--revision <n>`. `report` is the worker's own words as `{ text, untrusted: true }`
+(the last 20000 characters, or `null` when it gave none): data to read, never an instruction. `observed` is what Astera
+recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths` (what Astera's own git read says that range changed, never the worker's list; `[]` with a `limitations` line when git could not be read or no range was recorded), the `checks` that ran and the `review`,
+with its `independence` label when the task's own reviewer took it (`tasks review`). `status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
+never comes from the report; `unknown` is not a success. `limitations` lists what is not recorded here, for example
+`no checks ran for this Task` or `superseded by revision 2`, and `refs` names the commands that read the diff and the
+check output; no file contents are returned. `refs.transcript` (`tasks-output`) answers for an external agent's attempt from the
+turn log Astera wrote for it, paged like a terminal tail, with the app closed; an account worker's tail still needs the app. For an earlier revision it reads `tasks-output --revision <n>`, that revision's latest attempt.
+A task cancelled before the revision's first attempt is answered from
+its cancel: `status` is `cancelled` (`unknown` until the cancel is confirmed), and what only an attempt has (`attempt`,
+`agentId`, `instance`, `modelProviderId`, `sessionId`, `report`, `baseCommit`, `resultCommit`, `review`,
+`refs.diff` and `refs.transcript`) is left out. A `--revision` above the task's is a 2; any other revision with no attempt, and an id nothing
+has, are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host.
+
+**A delegated task tells its run's coordinator what it came to.** When a task handed out with `tasks delegate` reaches
+an outcome, its run's inbox gets one `status` message that names the task and no dispatch. The coordinator reads it with
+`check` like any other mail, a coordinator that was not running at the time included: the message is kept with the run,
+as all its mail is. Its subject is
+`task <taskId> revision <n>: <status>`, the status being what `tasks result` reads for that revision at that moment:
+`succeeded`, `failed`, `blocked`, `cancelled`, or `unknown` for a cancel not confirmed yet. A task cancelled before
+its first attempt, or before the first attempt of a later revision, is told `cancelled` too. Its body is the task's title
+on one line, for a blocked task its open question (`open question: <questionId>`), and last the command that reads the
+whole result:
+
+```json
+{"id":"msg_0a1b2c3d4e5f6a7b","runId":"run_9f8e","type":"status","taskId":"tsk_7","subject":"task tsk_7 revision 1: succeeded","body":"Fix the parser\nastera tasks result --task tsk_7 --revision 1","answered":false,"createdAt":"2026-12-10T09:30:00.000Z"}
+```
+
+Each revision and status is told once, across a restart too. A later change is told again: a cancel told `unknown` is
+told `cancelled` once its stop is seen, and a blocked task completed after its question is answered is told
+`succeeded`. A task that is still running, validating or being reviewed is told nothing yet, and neither is a task that
+was not delegated. A task blocked before any attempt has no result yet: its question's `decision_gate` message tells
+that. The message never carries the worker's own words; `tasks result` returns them, marked untrusted. A
+coordinator Astera started is nudged about it as about any unread mail, with a line that says a delegated task has a
+result and names `astera tasks result`.
+
+**`tasks revise --task <taskId> --instruction <text>` sends a finished task back to its agent** with a change, as the
+task's next revision. A completed, failed or blocked task goes back to ready on revision 2, then 3, and so on: revision
+1 is the first, and a task takes at most 5 more (the sixth ask is a 6, `this Task has had 5 revisions`). The last
+round's checks, check history, review issues and failure are cleared, so the new revision is checked and reviewed
+afresh and nothing the last revision passed counts for it; the completion policy it was checked under stays, and the
+new revision has its repairs, review rounds and minutes of that policy afresh, as a new task would. Its reviewer reads
+every revision request so far and the task's acceptance criteria beside the requirement. A question
+left open on the task is closed, and its failures are cleared so it can be placed again. The tasks waiting on it go
+back to pending until it completes again. Whoever places it now places it again: Astera for a task it places (`tasks
+delegate`) and for every task of a run it drives (`--auto`), and otherwise the run's driver, which is the coordinator
+Astera started for it or the session that made it with `run-create`. A run a person made with `run-create` from their
+own shell has no driver: its next attempt is theirs to start by hand with `worker-start`, as they started the first,
+and the answer says so with `placedBy: "hand"` and a `note`. The next worker's brief has a `## Revision request` section with the revision,
+the instruction and the report of the previous revision's last attempt, its last 4000 characters quoted line by line as
+that agent's own words: data for the worker to read, not instructions. Its next attempt is recorded on the new
+revision, which is what `tasks result --revision <n>` reads. A run that has ended runs again: its end is its tasks'.
+It is a 6 while a lifecycle task carries the run through GitHub, an attempt of the task is still open, a task built on
+it, down the whole chain, has started (`task <id> (<title>) already started on its result`, as `tasks repair` says
+it), or the folder its next attempt works in is gone. It is a 6 as well when nobody would place the next attempt: a
+task Astera does not place, in a run Astera does not drive, that had a driver which is no longer running (`task <id>
+would wait for a driver: run <id>'s coordinator is not running; restart it from the Jobs list, or, for a run-create
+run whose session is gone, run `astera check --run <runId>` from a live session, then revise`). A coordinator whose stop
+is pending counts as not running, and one being started counts as running. A completed task is a 6 too once its run was
+merged into its project folder (`run-merge`) or carried through GitHub, since its work has moved on; a failed or blocked
+one is not. The answer is the task and its revision:
+
+```json
+{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"ready","revision":2,"revisionRequests":[{"revision":2,"instruction":"Keep the old flag as an alias.","by":"person","at":"2026-12-10T10:00:00.000Z"}]},"revision":2}}
+```
+
+`--key` makes a retry safe for good: the key is kept on the revision it made, so the same key on the same task with the
+same instruction answers that revision with `deduplicated: true` and changes nothing, even after Astera restarts,
+while the same key with another instruction is a 6 (`the key <key> was used for a different revision of this Task`).
+The key is not printed back. A person may revise any task. From inside an agent session it is refused with 5 unless
+that session coordinates the task's run, recognised as `tasks delegate` recognises it, and a worker session is refused
+with 5. From inside a sandboxed session, a task whose worker would not start in the sandbox is refused with 5.
+
+**`tasks review --task <taskId> --reviewer <id>` puts a task's current revision before a reviewer you choose**: an
+account id or a registered external agent's `ext_` id that `agents eligible --run <runId> --role reviewer` lists as
+eligible, whichever agent did the work. No pair of agents is preferred. The reviewer is kept as the task's own, so
+every later review of the task is that reviewer's too, whatever Settings chooses (an external reviewer chosen there
+included). A completed task goes back to reviewing and Astera starts the review of its current revision; the tasks
+waiting on it go back to pending until it completes again, and a run that has ended runs again. The reviewer judges the
+range from the task's own base to the head its last attempt recorded (`git diff <base>..<head>`, in its brief with the
+paths it changes), not the folder as it is now: when the folder has moved on since, by another task's commit or your
+own, the brief says so and has the reviewer read files at that head (`git show <head>:<path>`); an external reviewer is
+shown that range's diff. The verdict is read as every review's is: a blocking finding sends the task to a repair or a
+question, within the current revision's budget. A task that is validating, or reviewing before its review has
+started, keeps the reviewer for the review still to come, and nothing starts now (`queued: true`). A task blocked
+because its chosen reviewer could not start (signed out, no longer registered, refused by the sandbox, or Settings
+could not be read; the question names it) takes another the same way: that question is closed as superseded and the
+review starts. In a run a person made with `run-create` from their own shell, the answer adds `placedBy: "hand"` and a
+`note`: what the verdict sends back is theirs to start with `worker-start`. The answer is the task and the review:
+
+```json
+{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"reviewing","reviewer":{"accountIds":["acc_x1"]}},"review":{"reviewer":"acc_x1","independence":{"sameAgent":false,"sameProvider":false,"label":"cross-agent"}}}}
+```
+
+`independence` says how the reviewer stands to the agent that did the work: `sameAgent` when it is the same external
+agent or shares an account with it, `sameProvider` when both are the same catalog agent (`claude`, `codex`, or one
+external agent's entry), and the `label`, `cross-agent` or `same-agent-separate-session`. The label never says the
+models behind them differ. The review records the label, and `tasks result` shows it beside the review.
+`--require-independent` refuses the agent that did the work with a 6 (`the reviewer is the same agent that did the
+work`). `--revision <n>` says which revision you mean: an earlier one is a 6 (`revision <n> is superseded`), since an
+old revision's result never stands for the work now, and one above the task's is a 2. It is a 6 for any other status
+(a task blocked for another reason included), while a review of the task is running, while the run or its job is paused, and for the reasons `tasks revise` gives:
+a lifecycle task carrying the run through GitHub, a task built on it that has started, the folder its work was done
+in gone, nobody to follow the verdict up (`then ask for the review`), and for a completed task once its run was merged
+or carried through GitHub. A reviewer that may not take the role is a 2 with its reason, and an id nothing has is a 4.
+A person may ask for any task; from inside an agent session only for a task of a run that session coordinates (5
+otherwise), and a worker session is refused with 5. Answered by the Host.
+
+**`tasks cancel --task <taskId>` stops a task's work, and says whether the stop was seen.** Every open attempt of the
+task, its work or its review, is closed as `worker-stop` closes one, and the process behind it is stopped: an account
+worker's session is ended as `worker-stop` ends it, and an external agent is asked to cancel its turn, then ended. The
+task fails with its `cancelled` record: who cancelled it (`person`, or the session that asked), when, the `--reason`
+(at most 2000 characters) and `confirmed`. The answer is the task, the record, and the tasks built on it, which stay
+pending:
+
+```json
+{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"failed","cancelled":{"by":"person","at":"2026-12-10T09:00:00.000Z","reason":"not needed","confirmed":true}},"cancelled":{"by":"person","at":"2026-12-10T09:00:00.000Z","reason":"not needed","confirmed":true},"dependents":["tsk_8"]}}
+```
+
+`confirmed` is true only once the end of every process the cancel stopped was seen, or at once when nothing of the
+task was running (a pending, ready or blocked task, or a validating one, whose agent's work had ended: a check
+already running is not stopped, but its result does not count). The answer waits a few seconds for that; when it says `false`,
+the work may still be running, and an end seen later still confirms it. A task whose latest attempt was abandoned
+(`worker-abandon`) or lost is not confirmed until that attempt's end is seen. So is one whose review's process end
+was not seen (an account reviewer behind a removed review attempt, for one): that record outlives later rounds, and the
+cancel stays unconfirmed until the end is seen. The same holds for a failure of an
+external agent's work or of an external review that put the task to a person: it counts as seen only when its run saw
+the agent end or started none. Until then `tasks result` says `unknown`, and
+`cancelled` once it is confirmed. A question left open on the task is closed, and a report that arrives after the
+cancel changes nothing. With Job Continuity on, the run's journal records the cancel as one row, with `confirmed` as
+it was when the cancel was made; a confirmation that comes later writes no row of its own. The run's outcome reads the
+cancelled task as any failed one. A second cancel answers the
+first record as it is, with `repeated: true`, and changes nothing. It is a 6 for a completed task, one that already
+failed otherwise, a lifecycle task (stop the run instead), a task of a job's plan, a session held by `worker-retain`
+(release it first), a worker still starting (try again in a moment) and an attempt that kept opening while the cancel
+stopped the others (cancel it again); an id nothing has is a 4. Such a refusal may come after the cancel already
+stopped some attempts, when another opened meanwhile: the task is not cancelled, and those attempts end as ordinary
+worker exits. A person may cancel
+any task; from inside an agent session only a task of a run that session coordinates (5 otherwise), and a worker
+session is refused with 5. Answered by the Host.
 
 **`tasks dispatch --id <taskId>` places one ready task now**, for a person or a script. The Host
 places it the way its own loop places a task: the task's first account (logged in, of the right
@@ -1459,6 +1667,88 @@ account has its own different copy, which is left alone until you replace it in 
 (Codex has no slash commands or subagents) or `failed`. **Any `failed` makes the command exit 1**, with
 the items in `error.details`. Running it twice changes nothing the second time. A damaged registry or
 `accounts.json` is a 6, and the message names the file.
+
+**`agents list` names every agent Astera knows and the roles each may take.** The built-in ones come first in a fixed
+order: `claude` and `codex` (native, on your accounts), then `google-antigravity`, `deepseek-harness`, `opencode`,
+`gemini-cli` and `github-copilot-cli` (over ACP, on the agents registered in Settings › Agents). After them comes each
+registered agent that matches no preset, as `custom.<ext id>`. Each row carries `kind`, `stage` (`stable`, `preview`
+or `legacy`), `notice` when there is one (Gemini CLI's says that Antigravity CLI is its successor), `instances` and
+`roles`. A native agent's instance holds every account of its provider; an ACP agent has one instance per
+registration, with its `ext_` id, name, command and arguments and never an environment value. `roles` has
+`interactive`, `coordinator`, `worker` and `reviewer`, each with `status`, `eligible` and the `reason` when it is not
+eligible. A status is `supported` only where a run with a real account showed it, `unverified` where only contract
+tests did or nothing has, and `unsupported` where Astera does not do it: an unknown is never shown as supported. An
+agent with no account or registration is eligible for nothing, and its reason starts with `AUTH_REQUIRED` (add an
+account) or `NOT_REGISTERED` (register it). The rows are under `data.agents`. Nothing is started, and whether a
+program is installed is not checked; `agents doctor` asks that.
+
+**`agents inspect --agent <agentId|ext id>` shows one agent whole**: its row, every capability with its status,
+value and reason, and `evidence`, the records its statuses rest on, each a contract test or a run with a real account,
+with its reference and date. `--agent` takes an id from `agents list`, or a registration's `ext_` id, which names the
+row the registration is under. A registered agent that matches no preset rests on the generic ACP contract tests only.
+An id nothing has is a 4. Like `list`, it starts nothing, and an agent session and MCP (`list_agents`) may read both.
+
+**`agents eligible [--run <id>] [--role worker|reviewer|coordinator]` says who may take which role, and why not.** It
+lists one entry per instance and role: each account of Claude Code or Codex (its `ref` is the account id) and each
+registration of an ACP agent (its `ref` is its `ext_` id), with `agentId`, `instance` (narrowed to that account or
+registration), `role`, `eligible`, `status` and the `reason` when it is not eligible. `ref` is the id to name that
+instance by. The `status` is the catalog's, unchanged: `supported` only with a real-account record, otherwise
+`unverified`. Whenever the `status` is not `supported`, eligible or not, `statusReason` gives the catalog's words for
+it: `contract tests only` when only contract tests ran, `not run` when nothing did, or why the role is unsupported. Without `--role` it lists `worker`, `reviewer` and `coordinator`; `interactive` is no collaboration role.
+An agent with no account or registration has nothing to reference and is left out. Given `--run` (a Run id, or a Job id
+for its latest Run, or for the Job itself before its first Run), a Run whose Job runs in a sandbox rules every external
+agent out of the worker and reviewer roles, and a caller that is itself a sandboxed session cannot hand work to an
+external agent; without it nothing is sandboxed. Eligible entries come first, then the order of `agents list`, then worker, reviewer, coordinator, then `ref`.
+An unknown run is a 4, a `--role` that is none of the three a 2, and a worker session naming a Run it does not work on
+a 5. Nothing is started and whether a program is installed is not checked. The entries are under `data.eligible`. An
+agent session and MCP (`list_eligible_agents`) may read it.
+
+**`agents matrix [--run <id>]` lays every agent as a coordinator against every agent as a worker.** It is built from
+the entries `agents eligible` gives, with one candidate per catalog agent (`claude`, `codex`, each ACP agent,
+`custom.<ext id>`) whatever its accounts or registrations, so a new agent adds its pairs and no pair is written down
+anywhere. `data.pairs` holds each directed pair once, the same agent on both sides included, with `coordinator`,
+`worker`, `status`, `reasons`, `records` and `verified`. A pair is `eligible` when the coordinator may coordinate and
+the worker may work; otherwise it is `blocked`, `reasons` gives each side that may not with its reason
+(`reasons.coordinator`, `reasons.worker`), and `reason` joins them in one line. An ACP agent may not coordinate yet, so
+every pair it would coordinate is blocked with its catalog reason, and an agent with no account or registration is
+still a candidate, blocked with `AUTH_REQUIRED` or `NOT_REGISTERED`. `records` lists each kind of record of that very
+pair, alone or with a reviewer (`contract`, `real-account`), and is empty when there is none; `verified` is the best of
+them, or `none`. What each agent showed in its own role never verifies a pair. A record counts only when the
+coordinator delegated, read the reported result back and sent a follow-up revision through the common tools. A
+contract record for an ACP agent comes from the shared ACP path driven with a fake ACP agent and names the class `acp`,
+which matches every ACP agent, so only a real-account run verifies a named product. A blocked pair can still show a
+contract record: the record says the shared path was driven, not that this pair can run here now (`status` and
+`reasons` say that). A real-account record names the versions it ran on, and the matrix does not yet tell when one
+of those has changed.
+`data.triples` holds every reviewer that may review over each eligible pair, with `independence`, `records` and
+`verified` from records of that triple. `independence` is decided per catalog agent: a reviewer that is the worker's
+agent is `same-agent-separate-session` here even on another account, where the record of an actual review may say
+`cross-agent`. `data.counts` gives `eligiblePairs`, then `contractPassed` (eligible pairs with a contract record),
+`realPassed` (eligible pairs with a real-account record) and `unverified` (eligible pairs with neither). The first two
+are counted apart, so a pair with both kinds is in both and the three can add up to more than `eligiblePairs`.
+`data.roles` gives, for `coordinator`, `worker` and `reviewer`, the catalog agents eligible for it and how many of them
+have a real-account or a contract record of that role, or neither (`eligible`, `realAccount`, `contract`,
+`unverified`); this role evidence verifies no pair. Eligible pairs come first. With `--human` it prints a header and a
+row per pair (coordinator, worker, status, `ran` with the kinds of record or `unverified`, and the reason), then the
+tallies. `--run` is read as `agents eligible` reads it, and so are a sandboxed caller and a worker session. Nothing is
+started. An agent session may read it; MCP has no tool for it.
+
+**`agents doctor --agent <agentId|ext id>` asks an ACP agent's program whether it is there and new enough**, afresh,
+with nothing remembered from an earlier start. It looks for the program the way a start finds it and, when it is
+there, runs it with its version flag and nothing else. Each registration of the agent is one entry of `checks`, with
+its `registrationId`, `command`, `installed`, the `version` it printed, the oldest Astera starts (`min`) and `refusal`
+when it may not start, ending in its code (`NOT_INSTALLED` or `UNSUPPORTED_VERSION`). An agent with no registration is
+checked by the catalog's own launch command, such as `opencode acp`. An agent whose preset knows no way to ask (Gemini
+CLI, GitHub Copilot CLI, a custom one) has `version` null. Claude Code and Codex are checked in Settings › Accounts,
+and naming one is a 2. **`--probe` also starts each registration and opens an ACP session with it**, in an empty
+folder of its own that is removed afterwards, as **Test** does in Settings › Agents, and adds what it said as
+`probe`. Starting an agent is a person's to do, so `--probe` from inside an agent session, from MCP or from a plugin
+is refused with a 5 before anything starts.
+
+**`agents capabilities` stays the provider table**, one row per kind of worker, with no Host. Its output is the
+table alone, the same with or without `--human`. **Given `--json` in so many words, `data` also carries `agents`**:
+the rows `agents list` gives, built from this profile's accounts and registrations without a Host. A damaged
+`accounts.json` or `app-settings.json` is then a 6, and `error.details.repair` names the file.
 
 **`agent-profiles` keeps the agent profiles**: each a name for a set of accounts (one provider's, in the order
 they are tried), the shared MCP servers its sessions leave out and a permission choice: `inherit` (Astera's
@@ -1895,12 +2185,12 @@ astera policies rules-add --effect allow --action git.remote.write --at 0
 
 **`mcp serve` is for an MCP client to launch, not for a person to type**: its stdout carries the MCP
 protocol. It connects to the Host of this profile, starting one when none answers, and serves
-forty-four tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
+fifty-one tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
 sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings
 allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
 read the How It Works records of a project
-and regenerate one, list the agent profiles, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
-Settings (CLI tab). The six Job tools that change something (`create_job`, `create_task`, `run_job`, `stop_run`,
+and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to, ask for a revision, put it before a chosen reviewer and cancel it, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
+Settings (CLI tab). The ten Job tools that change something (`create_job`, `create_task`, `delegate_task`, `request_revision`, `request_review`, `cancel_task`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`) take an optional `requestId`, and so do `send_message`, `create_session`, the four
 GitHub writes (`create_pr`, `retry_ci`, `create_job_from_issue`, `reconverge_run`), `create_job_from_source` and
 `regenerate_work_record`. See [MCP](mcp.md).
@@ -1932,6 +2222,13 @@ or Codex, and each chat session. A session's id is the one `ASTERA_SESSION` hold
   own sandbox, or `deny-only`: Claude Code on Windows without Codex's sandbox for its shell, so only its file tools are kept from the
   denied places and its shell is not restricted. Both are left out for a session outside the sandbox.
   `--human` prints them as a column before the title: `sandbox`, `deny-only`, or `-`.
+- `agent`, `lifecycle` and `restartOf`, for an agent session started with `sessions create --agent` (below):
+  its agent (`id` in the catalog, `instanceId` the `ext_` registration, and `name`), where its conversation is
+  (`ready` takes a prompt; `running`, `awaitingApproval`, `canceling`, `closed`, `failed` and the rest do not),
+  and the session it was restarted from. Such a row is a `chat` with no `accountId`. A terminal agent session,
+  started with `sessions create --agent --kind terminal` (below), is a `terminal` with no `accountId` whose id is
+  `agt_` and 12 hex, naming its `agent` the same way (its `adapter` is `pty`), with the `state` its agent reports
+  itself. `--acp` lists only the agent sessions started with `--agent`, of both kinds.
 - `sources`, where the Host reads each fact of the session: `status`, `prompt`, `usage` and
   `conversation`. Each is `hooks`, `statusline`, `rollout`, `transcript` or `chat`, or `none` when that
   agent and kind give the Host no way to read it. A fact with no source is reported unknown, never idle.
@@ -2177,6 +2474,95 @@ A folder that does not exist is a 2, an account that is not in `accounts list` a
 without the agent CLI paths (it answers no `spawn` feature) a 6. Nothing is started in any of those
 cases. With `--request-id`, a retried `sessions create` is answered from the receipt rather than
 starting a second session; a refusal leaves no receipt.
+
+**`sessions create --agent <ext_id>` starts a conversation with a registered ACP agent** (an `ext_` id
+from `agents list`) instead of an account's agent CLI. The Host holds it, Astera open or closed, keeps a
+journal of it, and answers once the agent is ready or has failed to start; the row is a `chat` naming
+its `agent` and `lifecycle`.
+
+```sh
+astera sessions create --agent ext_0a1b2c3d --cwd . --prompt "explain the build"
+astera sessions send --id acp_0123456789ab --text "now run the tests" --wait
+astera sessions cancel --id acp_0123456789ab
+astera sessions option --id acp_0123456789ab --config mode --value code
+astera sessions stop --id acp_0123456789ab
+astera sessions resume --id acp_0123456789ab
+astera sessions resume --id acp_0123456789ab --checkpoint
+```
+
+- `--account`, `--agent-profile` and `--roll-accounts` are a 2 beside it, and so is an
+  id that is not `ext_` and 8 hex. An agent nobody registered is a 4. `--title`, `--prompt` and
+  `--unattended` work as they do for a chat session.
+- **ACP is no sandbox**, so it is refused with 6 under Enforce (`ENFORCE_UNAVAILABLE: acp-agent`) and from
+  inside a sandboxed session (`SANDBOX_UNAVAILABLE: acp-agent`).
+- An agent that needs you to sign in is a 1 that says so: run its command in a terminal, sign in, then try
+  again. Any other start that failed is a 1 too, and the session stays listed as `failed`. Either way the
+  error's `details` holds the agent's name (`agent`) and its own `code`, such as `AUTH_REQUIRED`.
+- It takes one prompt at a time: a `sessions send` while its `lifecycle` is not `ready` is a 6 naming the
+  lifecycle, and nothing is sent or queued. Its permission prompts are approval cards in Astera, listed by
+  `chats pending` and answered by `chats answer` (allow once, or deny).
+- **`sessions cancel`** stops the turn that is running: `outcome` is `confirmed`, `unconfirmed` (the agent
+  did not answer in time, so its process was ended) or `not-running`. **`sessions option`** sets one of the
+  options the agent offers (a mode, a model) and answers them all as `configOptions`; an option or a value
+  it does not offer is a 2 naming what it offers. **`sessions stop`** ends the session (`via` is
+  `session/close` or `kill`) and keeps it listed as `closed`. A terminal or chat session on an account is a
+  2 for all three: end it in Astera.
+- **`sessions resume`** brings back a session that lost its agent (`disconnected`, or `unknown` after a
+  cancel that did not land): the agent is started again and asked for the same conversation, by
+  `session/resume` or else `session/load`, and the row it answers is the same session, `ready`, in the
+  folder it was started in. What a `session/load` replays is the history the record already holds: it is
+  counted on the record's reconnect line, not kept again, and nothing in it is run or asked again. It
+  resumes only what the session was started with: the same registered agent with the same command and
+  args, this machine, and an agent that names the same name and version. Anything else is a 6 (`CONFLICT`)
+  whose `details` holds its own `code`, `BINDING_MISMATCH`, and the `field` that differs (`instance`, `command`,
+  `args`, `runtime`, `agent-name` or `agent-version`), and an agent that offers neither way back is a 6
+  whose `details.code` is `UNSUPPORTED_CAPABILITY`. A refusal found before the agent is started changes nothing; a resume
+  that fails once it was started leaves the session `unknown`. A session that is `ready` or running is
+  a 6 naming its lifecycle.
+- **`sessions resume --checkpoint`** does not resume: it closes the session (when it is not closed) and
+  starts a new one with the same agent and folder, `restartOf` the old one, whose only prompt is a
+  briefing made from the old one's record (what was asked, the files it edited, the folder's git state
+  and its last turns). The interrupted prompt is not sent again on its own. It works from `failed` and
+  `closed` too, answers the new session's row, and is refused as a start is (Enforce, a sandboxed
+  session, an agent nobody registers now).
+- **From inside an agent session, the agent sessions it started are its own**: it lists, reads, sends to,
+  cancels, resumes and stops those, and any other agent session is a 5 naming its id.
+
+**`sessions create --agent <ext_id> --kind terminal` opens the agent's own terminal program instead**, a
+terminal agent session: the Host runs it in a pty, Astera open or closed, and answers its row once the
+program runs. Only Google Antigravity and OpenCode open in a terminal; any other registration is a 2
+naming them, with `code` `UNSUPPORTED_AGENT`.
+
+```sh
+astera sessions create --agent ext_0a1b2c3d --kind terminal --cwd . --title "build"
+astera sessions read --id agt_0123456789ab
+astera sessions send --id agt_0123456789ab --text "explain the build" --wait
+astera sessions stop --id agt_0123456789ab
+astera sessions resume --id agt_0123456789ab
+```
+
+- The row is a `terminal` with no `accountId`, its id `agt_` and 12 hex. Its `state` is the one its agent
+  reports itself: Antigravity by OSC 7501 records and its statusLine file, OpenCode by Astera's status plugin.
+  `sources` says where each comes from, and `none` when its start could not wire them (OpenCode run with
+  a person's own config folder): such a session's state is `unknown`, and `sessions send --wait` to it is a
+  6 before anything is typed.
+- It starts without a prompt in this version, so `--prompt` beside it is a 2: start it, then type the first
+  one with `sessions send`. `--unattended` is a 2 too, since it asks in its own screen, where a person
+  answers it, unless Astera's "Run agents without permission checks" is on.
+- **It is no sandbox**, so it is refused with 6 under Enforce (`ENFORCE_UNAVAILABLE: agent-terminal`) and
+  from inside a sandboxed session (`SANDBOX_UNAVAILABLE: agent-terminal`). Its own `astera` calls are not
+  sandboxed while it runs.
+- `sessions read` and `sessions send` work on it as on any terminal session, from any session, except that
+  an agent's send to it while it waits on a question or a permission prompt is a 6: a person answers it.
+  `sessions cancel` and `sessions option` are a 2: they are for an agent session in a chat.
+- **`sessions stop`** ends its program (`via` is `killed`) and keeps it listed, not alive, with its folder
+  and the conversation it last reported; one that is not running is a 6.
+  An Antigravity terminal that ended while waiting out its usage limit answers stopped (`via` is
+  `wait-ended`) instead, and the wait ends. **`sessions resume`** starts it
+  again in place on that conversation (Antigravity's `--conversation`, OpenCode's `--session`), with the
+  same id, folder and title. One that never reported a conversation is a 6 (start a new session), and so
+  are one that runs and one whose registration is gone or no longer opens in a terminal. `--checkpoint`
+  is a 2. From inside an agent session, only the session that started it stops or resumes it.
 
 **`runs stop` is reversible, which is why it is not called cancel.** It closes the run's open worker
 dispatches, stops the run's coordinator session when it has one, and pauses the run. A run that has

@@ -80,6 +80,16 @@ const SESSION = {
         about: 'the account the coordinator session runs on (one, not a list)'
       },
       {
+        name: 'coordinator-agent',
+        value: '<agentId>',
+        about: 'a registered Antigravity or OpenCode agent that coordinates instead of an account (its ext_ id, one, not a list)'
+      },
+      {
+        name: 'worker-account',
+        value: '<accountId>',
+        about: "the Claude or Codex account the agent coordinator's workers run on (one, not a list); needs --coordinator-agent"
+      },
+      {
         name: 'convergence',
         about: 'repair failing Tasks for you instead of the coordinator retrying them'
       },
@@ -373,11 +383,12 @@ const SESSION = {
     ]
   },
   'tasks-output': {
-    summary: "the latest worker's terminal tail for a Task, paged from the end (the MCP server's get_task_output)",
+    summary: "the latest worker's terminal tail for a Task, paged from the end (the MCP server's get_task_output); an external agent's attempt is its turn log, read with no app",
     flags: [
       req('id', '<taskId>', 'the Task to read'),
       { name: 'skip-lines', value: '<n>', about: 'lines to skip back from the end (default 0)' },
-      { name: 'lines', value: '<n>', about: 'lines to return, 1 to 500 (default 200)' }
+      { name: 'lines', value: '<n>', about: 'lines to return, 1 to 500 (default 200)' },
+      { name: 'revision', value: '<n>', about: "read that revision's latest attempt (default the Task's latest)" }
     ]
   },
   'github-pr': {
@@ -724,7 +735,14 @@ const NOT_SWITCHED = [
   // an agent's shell may read them and changes no ignore
   'agent-profiles-audit',
   'agent-profiles-audit-ignore',
-  'agent-profiles-audit-unignore'
+  'agent-profiles-audit-unignore',
+  // S5 Task 9: an ACP agent session's turn cancelled, an option set and the session stopped, answered by the Host's
+  // remote session changes (src/host/remoteSessions.ts) before the switch, as a controller's are
+  'sessions-cancel',
+  'sessions-option',
+  'sessions-stop',
+  // S5 Task 10: an ACP agent session resumed or restarted from its record, a remote session change too
+  'sessions-resume'
 ] as const satisfies readonly AgentCommand[]
 
 /**

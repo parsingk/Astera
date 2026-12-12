@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "../ui/button";
 import { useI18n } from "../../i18n/I18nProvider";
 import { toast } from "../../lib/toast";
+import { answerFailedMessage } from "../../lib/remoteSessions";
 import type { MessageKey } from "../../../../core/i18n";
 import { PROVIDER_META, type Provider } from "../../../../core/providers/meta";
 import type { ApprovalDecision, ChatAnswer, ChatRequest } from "../../../../core/chat/types";
@@ -20,6 +21,9 @@ export interface ChatRequestCardProps {
   /** Where the answer goes. A local chat's goes to this app's chat manager; a remote session's to its Runtime's
    *  `sessions-answer` (Phase 9b). Rejects with what to tell the person. */
   answer?: (requestId: string, answer: ChatAnswer) => Promise<void>;
+  /** An ACP agent session's agent, by the name it was started with (S5 Task 11): the card names it, not a CLI of
+   *  `provider`'s. */
+  agentName?: string;
 }
 
 type AnswerFn = (requestId: string, answer: ChatAnswer) => Promise<void>;
@@ -34,8 +38,6 @@ const DECISION_LABEL: Record<ApprovalDecision, MessageKey> = {
   decline: "chat.approval.decline"
 };
 
-const errorMessageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-
 /**
  * The chat pane's one banner slot while the CLI is waiting on an answer only a person can give: an
  * AskUserQuestion form, drawn through the same QuestionCard the terminal sessions use, or a
@@ -43,11 +45,11 @@ const errorMessageOf = (err: unknown): string => (err instanceof Error ? err.mes
  * disappears the moment the pane's own state drops the request (Task 10 unmounts it), so nothing here
  * has to notice that on its own.
  */
-export function ChatRequestCard({ sessionId, request, provider, answer }: ChatRequestCardProps): ReactNode {
+export function ChatRequestCard({ sessionId, request, provider, answer, agentName }: ChatRequestCardProps): ReactNode {
   const send: AnswerFn = answer ?? ((requestId, a) => window.api.chat.answer(sessionId, requestId, a).then(() => undefined));
   // The one place this card's CLI name is read off the provider — PROVIDER_META is the single source
-  // of truth for it (AccountPanel.tsx reads the same field the same way).
-  const who = PROVIDER_META[provider].displayName;
+  // of truth for it (AccountPanel.tsx reads the same field the same way). An agent session names its agent.
+  const who = agentName || PROVIDER_META[provider].displayName;
   if (request.kind === "question")
     return <QuestionRequestCard sessionId={sessionId} request={request} who={who} send={send} />;
   return <ApprovalRequestCard sessionId={sessionId} request={request} who={who} send={send} />;
@@ -64,7 +66,7 @@ function QuestionRequestCard({
   who: string;
   send: AnswerFn;
 }): ReactNode {
-  const { t } = useI18n();
+  const { t, tm } = useI18n();
   const key = `${sessionId}|${request.id}`;
   const [draft, setDraft] = useState<{ key: string; answers: Answer[] }>(() => ({
     key,
@@ -97,7 +99,7 @@ function QuestionRequestCard({
       await send(request.id, { kind: "question", answers });
     } catch (err) {
       setSubmitting(false);
-      toast.error(t("chat.notice.error", { message: errorMessageOf(err) }));
+      toast.error(tm(answerFailedMessage(err)) ?? "");
     }
   };
 
@@ -127,7 +129,7 @@ function ApprovalRequestCard({
   who: string;
   send: AnswerFn;
 }): ReactNode {
-  const { t } = useI18n();
+  const { t, tm } = useI18n();
   const [busy, setBusy] = useState(false);
 
   const decide = async (decision: ApprovalDecision): Promise<void> => {
@@ -136,7 +138,7 @@ function ApprovalRequestCard({
       await send(request.id, { kind: "approval", decision });
     } catch (err) {
       setBusy(false);
-      toast.error(t("chat.notice.error", { message: errorMessageOf(err) }));
+      toast.error(tm(answerFailedMessage(err)) ?? "");
     }
   };
 

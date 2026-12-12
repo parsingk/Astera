@@ -4,16 +4,24 @@
 // Node-free (the renderer's settings pane and AppApi in types.ts use it): the Host's file read is in
 // externalReviewersFile.ts.
 
-export type PresetKey = 'gemini' | 'copilot' | 'opencode'
+export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness'
 /** `preset`: the preset the agent was added from (batch C 9), absent on a custom agent and on one saved before the key was
  *  kept; presetOf reads it. */
-export interface ExternalReviewer { id: string; name: string; command: string; args: string[]; preset?: PresetKey }
+export interface ExternalReviewer {
+  id: string; name: string; command: string; args: string[]; preset?: PresetKey
+  /** `detected`: Astera found the program and registered it; `manual`: the person registered it or set its path. Absent on
+   *  a registration saved before the key existed. */
+  source?: 'detected' | 'manual'
+  /** True: out of the account list (only the list reads it). Only true is kept; false reads as absent. */
+  hidden?: boolean
+}
 export interface ReviewerSettings { reviewers: ExternalReviewer[]; reviewBy: string | null }
 
 export const MAX_EXTERNAL_REVIEWERS = 10
 const MAX_NAME_LENGTH = 40
 const MAX_ARGS = 20
-const ID_PATTERN = /^ext_[0-9a-f]{8}$/
+/** An external agent's id as Settings, Agents makes it: `ext_` and 8 hex. What reads one from a caller checks it with this. */
+export const EXTERNAL_AGENT_ID = /^ext_[0-9a-f]{8}$/
 const LINE_BREAK = /[\r\n]/
 
 export const EMPTY_REVIEWER_SETTINGS: ReviewerSettings = { reviewers: [], reviewBy: null }
@@ -28,7 +36,10 @@ export interface ReviewerPreset { key: PresetKey; name: string; command: string;
 export const REVIEWER_PRESETS: readonly ReviewerPreset[] = [
   { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
   { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'] },
-  { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } }
+  { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
+  // No minimum version for either: not measured yet (agy --version prints the bare version, 1.5.27 measured).
+  { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
+  { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } }
 ]
 
 const PRESET_KEYS: ReadonlySet<string> = new Set(REVIEWER_PRESETS.map((p) => p.key))
@@ -38,12 +49,12 @@ const programOf = (command: string): string =>
   (command.split(/[\\/]/).pop() ?? '').replace(/\.(exe|cmd|bat|com|ps1)$/i, '').toLowerCase()
 
 /** The preset an agent is: the stored key while its command is still that preset's program, else the preset whose program
- *  and first argument its command line starts with (a record saved before the key was kept), else null. */
+ *  and arguments its command line starts with (a record saved before the key was kept), else null. */
 export function presetOf(r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): PresetKey | null {
   const program = programOf(r.command)
   const stored = REVIEWER_PRESETS.find((p) => p.key === r.preset)
   if (stored !== undefined && stored.command === program) return stored.key
-  return REVIEWER_PRESETS.find((p) => p.command === program && r.args[0] === p.args[0])?.key ?? null
+  return REVIEWER_PRESETS.find((p) => p.command === program && p.args.every((a, i) => r.args[i] === a))?.key ?? null
 }
 
 /** A command that names a path relative to where it runs (`./agent`, `bin\agent`): the agent runs in the reviewed folder,
@@ -57,7 +68,7 @@ export function isRelativeCommandPath(command: string): boolean {
 function reviewerOf(raw: unknown): ExternalReviewer | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
   const o = raw as Record<string, unknown>
-  if (typeof o.id !== 'string' || !ID_PATTERN.test(o.id)) return null
+  if (typeof o.id !== 'string' || !EXTERNAL_AGENT_ID.test(o.id)) return null
   if (typeof o.name !== 'string' || typeof o.command !== 'string') return null
   const name = o.name.trim()
   const command = o.command.trim()
@@ -65,7 +76,9 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
   if (!command || LINE_BREAK.test(command) || isRelativeCommandPath(command)) return null
   if (!Array.isArray(o.args) || o.args.length > MAX_ARGS || !o.args.every((a) => typeof a === 'string')) return null
   const preset = typeof o.preset === 'string' && PRESET_KEYS.has(o.preset) ? { preset: o.preset as PresetKey } : {}
-  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset }
+  const source = o.source === 'detected' || o.source === 'manual' ? { source: o.source as 'detected' | 'manual' } : {}
+  const hidden = o.hidden === true ? { hidden: true } : {}
+  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset, ...source, ...hidden }
 }
 
 /** Narrowing over the parsed app-settings.json object (fields `externalReviewers`, `reviewBy`). Never

@@ -67,6 +67,26 @@ describe('createSourcesRoute', () => {
     expect(sent.filter((s) => s.cmd === 'jobs-create-from-source').map((s) => s.timeoutMs)).toEqual([JOB_SOURCE_TIMEOUT_MS + HOST_GITHUB_DEADLINE_MS, SOURCES_DEADLINE_MS])
   })
 
+  // Release step 2, Task 3b: the source-Job screen's Antigravity or OpenCode coordinator reaches the Host's run-create
+  // (through jobs-create-from-source and jobs-create), which checks it, with its worker account when one was picked
+  it('makes a Job coordinated by an agent: the agent and its worker account go, and no coordinator account', async () => {
+    const { route, sent } = host({ ...found, 'jobs-create-from-source': { status: 200, body: { id: 'job_1' } } })
+    await route.create({ source: 'github', item: '12', projectPath: 'D:/p', coordinatorAgent: 'ext_ag', workerAccount: 'acc_w' })
+    await route.create({ source: 'github', item: '12', projectPath: 'D:/p', coordinatorAgent: 'ext_ag' })
+    expect(sent.filter((s) => s.cmd === 'jobs-create-from-source')).toEqual([
+      { cmd: 'jobs-create-from-source', args: { source: 'github', item: '12', project: 'proj_1', coordinatorAgent: 'ext_ag', workerAccount: 'acc_w' }, timeoutMs: SOURCES_DEADLINE_MS },
+      { cmd: 'jobs-create-from-source', args: { source: 'github', item: '12', project: 'proj_1', coordinatorAgent: 'ext_ag' }, timeoutMs: SOURCES_DEADLINE_MS }
+    ])
+  })
+
+  it('sends the coordinator agent\'s limit-resume choice as the window gave it', async () => {
+    const { route, sent } = host({ ...found, 'jobs-create-from-source': { status: 200, body: { id: 'job_1' } } })
+    await route.create({ source: 'github', item: '12', projectPath: 'D:/p', coordinatorAgent: 'ext_ag', coordinatorLimitResume: { prompt: 'go on' } })
+    expect(sent.filter((s) => s.cmd === 'jobs-create-from-source').map((s) => s.args)).toEqual([
+      { source: 'github', item: '12', project: 'proj_1', coordinatorAgent: 'ext_ag', coordinatorLimitResume: { prompt: 'go on' } }
+    ])
+  })
+
   it('makes a Job in the project, convergence only when asked for, and none for a folder the Host does not know', async () => {
     const { route, sent } = host({ ...found, 'jobs-create-from-source': { status: 200, body: { id: 'job_1' } } })
     expect(await route.create({ source: 'github', item: '12', projectPath: 'D:/p', coordinatorAccount: 'acc_1', convergence: true })).toEqual({ ok: true, body: { id: 'job_1' } })

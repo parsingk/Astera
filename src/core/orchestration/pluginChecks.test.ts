@@ -14,6 +14,7 @@ import {
   CHECK_DIAGNOSTICS_MAX,
   CHECK_SUMMARY_MAX,
   judgeRevision,
+  parseCheckIds,
   revisionMatches,
   spokenLimit,
   SKIPPED_PREFIX,
@@ -50,6 +51,19 @@ describe('a plugin check id', () => {
     expect(pluginIdOfCheck('plugin:astera-debug')).toBe('astera-debug')
     expect(pluginIdOfCheck('npm-test')).toBeNull()
     expect(pluginIdOfCheck('plugin:')).toBeNull()
+  })
+})
+
+// Universal agents Task 20 (fix round 1): tasks add and tasks delegate read `--validate` with this one parser
+describe('a --validate list', () => {
+  it('is the comma separated check ids, trimmed, in order', () => {
+    expect(parseCheckIds('unit, plugin:lint ,e2e')).toEqual({ ok: true, ids: ['unit', 'plugin:lint', 'e2e'] })
+    expect(parseCheckIds('unit')).toEqual({ ok: true, ids: ['unit'] })
+  })
+  it('refuses no value, an empty entry and github:ci, which the GitHub lifecycle adds itself', () => {
+    for (const raw of [undefined, true, '', '   ', 3]) expect(parseCheckIds(raw), String(raw)).toEqual({ ok: false, error: expect.stringMatching(/^--validate needs a value: /) })
+    for (const raw of ['unit,', ',unit', 'unit,,lint', 'unit, ,lint']) expect(parseCheckIds(raw), raw).toEqual({ ok: false, error: '--validate must not contain an empty entry' })
+    for (const raw of ['github:ci', 'unit,github:ci']) expect(parseCheckIds(raw), raw).toEqual({ ok: false, error: "github:ci is the GitHub lifecycle's own check; Astera adds it" })
   })
 })
 

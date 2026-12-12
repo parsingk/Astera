@@ -131,6 +131,9 @@ describe('createHostUnderstanding', () => {
     await u.load()
     await u.onRunFinished(runInput())
     await vi.waitFor(async () => expect((await recordsOnDisk(project))[0]?.status).toBe('ready'))
+    // The file shows `ready` once the rename lands; the push comes after the save's promise resolves, a few hops
+    // later. Under a loaded machine the read above can fall between the two (full suite, 2026-12-12)
+    await u.settled()
     const [r] = await recordsOnDisk(project)
     expect(r.source).toEqual({ kind: 'job', runId: 'run-1', jobName: 'Tidy shortcuts', taskIds: ['t1'] })
     expect(r.explanation?.overview).toBe('Made the limit dialog the signal.')

@@ -43,7 +43,9 @@ export interface CliError {
  *  later `jobs run` whose coordinator did not start: the run it left behind, host S4+S5 Task 15; and the
  *  Run a `check --ack` of no such batch was checked against, for its `check --run <runId>` step), and
  *  `reason` (a refusal that says why in a word: an agent profile's `agent-profile-bypass-refused`, `in-use`,
- *  `name-taken`, …). Undefined rather than an empty object so a failure that names none prints `details: {}`
+ *  `name-taken`, …), and `agent` with its `code` (an ACP agent that did not start, S5 Task 9), and the `code` and `field`
+ *  of a refused `sessions resume` (BINDING_MISMATCH, UNSUPPORTED_CAPABILITY, S5 Task 10). Undefined rather than an empty
+ *  object so a failure that names none prints `details: {}`
  *  exactly as it did before.
  *  Here rather than in run.ts because `astera mcp serve` builds the same details (cli/mcp/server.ts). */
 export function refusalDetailsOf(body: unknown): Record<string, unknown> | undefined {
@@ -55,6 +57,21 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
   }
   // PE-E part 1: an install a person cancelled, which has no next step to take
   if ((body as Record<string, unknown>).cancelled === true) out.cancelled = true
+  // S5 Task 9: an ACP agent that did not start (`sessions create --agent`, a 424) names the agent and its own code, so a
+  // script tells AUTH_REQUIRED from a crash without reading the sentence. Only a body that names an agent: no other
+  // refusal's `code` becomes a detail
+  const { agent, code } = body as Record<string, unknown>
+  if (typeof agent === 'string' && agent !== '' && typeof code === 'string' && code !== '') {
+    out.agent = agent
+    out.code = code
+  }
+  // S5 Task 10: a refused `sessions resume` names its own code (the envelope's is CONFLICT), and a binding refusal the
+  // part of it that differs (`field`), as the docs and the usage text say. Only these two codes
+  if (code === 'BINDING_MISMATCH' || code === 'UNSUPPORTED_CAPABILITY') {
+    out.code = code
+    const field = (body as Record<string, unknown>).field
+    if (typeof field === 'string' && field !== '') out.field = field
+  }
   return Object.keys(out).length > 0 ? out : undefined
 }
 
@@ -79,6 +96,8 @@ const LIST_FIELD: Record<string, string> = {
   'run-configs-list': 'runConfigs',
   'sessions-list': 'sessions',
   'understanding-list': 'records',
+  'agents-list': 'agents',
+  'agents-eligible': 'eligible',
   // 아래 셋은 공개 표면이 아니지만 코디네이터가 읽는다. "약속 밖" 은 무엇을 돌려줄지
   // 고칠 수 있다는 뜻이지, 읽는 쪽에게 일부러 불친절해도 된다는 뜻이 아니다 — 세을 한 이름으로
   // 묶으면 가이드가 그 자리마다 "어떤 items 인가" 를 다시 설명해야 한다.
@@ -206,6 +225,19 @@ const LISTING: Record<string, readonly string[]> = {
   // `--account` 의 계정. task-create 와 달리 `jobs list` 를 권해도 된다 — 이 명령은 플래그가 종류를
   // 정하므로 `--run` 에 넣은 계획 id 는 정의 Task 가 되지 않고 404 로 돌아온다(command.ts).
   'tasks-add': ['astera jobs list', 'astera runs list', 'astera tasks list', 'astera accounts list'],
+  // `--run` 의 회차, `--deps` 의 Task, `--agent`·`--reviewer` 의 계정이나 외부 에이전트: 그 둘의 id 는 `agents eligible`
+  // 의 `ref` 다 (universal agents Task 10).
+  // The Task `--task` names (universal agents Task 11)
+  'tasks-result': ['astera tasks list'],
+  'tasks-delegate': ['astera runs list', 'astera tasks list', 'astera agents eligible'],
+  // The Task `--task` names (universal agents Task 12)
+  'tasks-revise': ['astera tasks list'],
+  // The Task `--task` names, and the reviewer `--reviewer` names, an `agents eligible` ref (universal agents Task 13)
+  'tasks-review': ['astera tasks list', 'astera agents eligible'],
+  // The Task `--task` names (universal agents Task 14)
+  'tasks-cancel': ['astera tasks list'],
+  // The Run `--run` names (universal agents Task 19); the noun rule would offer `agents list`
+  'agents-matrix': ['astera runs list'],
   // 못 찾는 것은 `--job` 의 계획이다. 명사 규칙은 첫 대시에서 잘라 `run` 을 명사로 읽는다.
   'run-configs-list': ['astera jobs list'],
   'task-update': ['astera tasks list'],

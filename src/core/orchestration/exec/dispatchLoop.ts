@@ -24,7 +24,7 @@ import { providerOf } from '../../providers/meta'
 import type { Account } from '../../types'
 import { nameForRun, nameForTask } from '../../worktrees/naming'
 import { firesDue } from '../fire'
-import { NO_COORDINATOR_ANSWER, nudgeKey, planNudges, type NudgeMemo, unattendedQuestions, unreadUpwardMail } from '../inbox'
+import { NO_COORDINATOR_ANSWER, nudgeKey, nudgeTextOf, planNudges, type NudgeMemo, unattendedQuestions, unreadUpwardMail } from '../inbox'
 import {
   buildIntegrationSpec,
   integrationTaskFor,
@@ -32,6 +32,7 @@ import {
   pendingMerges,
   runRootOf,
   workingInRunRoot,
+  worksInCurrentRoot,
   worktreeDepsOf
 } from '../integrate'
 import { reapableChildRuns } from '../reap'
@@ -157,6 +158,11 @@ export interface DispatchLoopContext {
    *  prompt a spawn or a roll types, or a terminal's own reports. In memory, so a restart forgets it.
    *  Optional: without it the grace counts from the Run's finish alone. */
   lastPersonInputAt?(sessionId: string): number | null
+  /** A Run's coordinator session this process can neither tell busy, type into nor stop (release step 2): for the app,
+   *  an Antigravity or OpenCode coordinator, an `agt_` agent terminal session only the Host holds. The loop leaves it
+   *  alone, no nudge and no stop, and says so once: a nudge into a state nobody read is worse than none, and a stop that
+   *  reaches nothing would mark the slot pending for nothing. Optional: the Host gives none, and every coordinator is its own. */
+  coordinatorOutOfReach?(sessionId: string): boolean
   /** Asked on entry and again before each slot (§4.3). */
   mayStart(): boolean
   log(m: string): void
@@ -264,6 +270,19 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
    *  its session is no longer alive. In memory: a restart or a new driver asks again. */
   const releaseRetry = new Map<string, Retry>()
 
+  /** The coordinators already said to be left alone (`coordinatorOutOfReach`), by session id: one line each, not one a
+   *  pass. In memory: a restart says it once more. */
+  const outOfReachSaid = new Set<string>()
+  /** Whether this process leaves the Run's coordinator alone; the first time, says so. */
+  const outOfReach = (runId: string, sessionId: string): boolean => {
+    const out = c.coordinatorOutOfReach?.(sessionId) === true
+    if (out && !outOfReachSaid.has(sessionId)) {
+      outOfReachSaid.add(sessionId)
+      log(`run=${runId}: its coordinator ${sessionId} is an Antigravity or OpenCode terminal this app does not nudge or stop; the person can stop it from its tab or with astera runs stop`)
+    }
+    return out
+  }
+
   /** Whether a finished Run's session may be ended now (FINISHED_RUN_GRACE_MS): at once for a scheduled
    *  Job's Run, otherwise once the grace has passed since the later of the Run's finish and the last time
    *  a person typed into that session. The finish is the latest `updatedAt` of the Run's Tasks: the
@@ -306,6 +325,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     for (const run of s.runs) if (run.coordinatorSessionId !== undefined) slots.add(run.coordinatorSessionId)
     // A session no slot names any more is gone (the exit release emptied it): its backoff goes with it.
     for (const id of [...stopRetry.keys()]) if (!slots.has(id)) stopRetry.delete(id)
+    for (const id of [...outOfReachSaid]) if (!slots.has(id)) outOfReachSaid.delete(id)
     for (const run of s.runs) {
       const sessionId = run.coordinatorSessionId
       if (sessionId === undefined) continue
@@ -314,6 +334,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         if (outcomeOf(s, run.id) === 'running') continue
         if (!graceOver(s, run, sessionId, c.nowMs())) continue
       }
+      // A stop due, a fresh one or a pending one, to a coordinator this process cannot reach: left to the Host (release step 2)
+      if (outOfReach(run.id, sessionId)) continue
       // **A session this process knows has ended is the stop confirmed** (L1): its exit was never heard
       // (no exit release came), so nothing else would ever empty the slot, and a stop sent to it goes
       // nowhere for good. The command empties the slot the way the exit release does.
@@ -690,8 +712,13 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
    *  dependencies that ran in their own worktrees are merged in first, as for any Task; a conflict's integration Task runs on
    *  the accounts of the latest completed dependency that had any, and with none the conflict is put to a person. */
   const placeExternal = async (slot: Slot): Promise<SlotEnd> => {
-    const unmade = await ensureRunWorktree(slot)
-    if (unmade) return unmade
+    // A delegated Task on a Run driven from outside with no worktree works where that Run's coordinator works: no fork,
+    // and no merge of that coordinator's worktrees, as its own worker-start does neither (worksInCurrentRoot)
+    const inCurrentRoot = worksInCurrentRoot(c.getState(), slot.taskId)
+    if (!inCurrentRoot) {
+      const unmade = await ensureRunWorktree(slot)
+      if (unmade) return unmade
+    }
     const state = c.getState()
     const run = state.runs.find((r) => r.id === slot.runId)!
     const task = state.tasks.find((t) => t.id === slot.taskId)!
@@ -703,15 +730,17 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         why: `task ${slot.taskId} must run in a sandbox, and an external agent cannot be sandboxed`
       }
     const runRoot = runRootOf(run, jobOf(state, run))
-    // A conflict's integration Task runs on the accounts of the latest completed Task it folds in, as the lifecycle
-    // Task's does (startLifecycle); with none, integrateBefore puts the conflict to a person (final review M12)
-    const latestDone = task.deps
-      .map((id) => state.tasks.find((t) => t.id === id))
-      .filter((t): t is Task => t !== undefined && t.status === 'completed' && (t.accountIds?.length ?? 0) > 0)
-      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-      .at(-1)
-    const waiting = await integrateBefore(slot, state, task, runRoot, latestDone?.accountIds ?? [])
-    if (waiting) return waiting
+    if (!inCurrentRoot) {
+      // A conflict's integration Task runs on the accounts of the latest completed Task it folds in, as the lifecycle
+      // Task's does (startLifecycle); with none, integrateBefore puts the conflict to a person (final review M12)
+      const latestDone = task.deps
+        .map((id) => state.tasks.find((t) => t.id === id))
+        .filter((t): t is Task => t !== undefined && t.status === 'completed' && (t.accountIds?.length ?? 0) > 0)
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+        .at(-1)
+      const waiting = await integrateBefore(slot, state, task, runRoot, latestDone?.accountIds ?? [])
+      if (waiting) return waiting
+    }
     if (workingInRunRoot(c.getState(), slot.runId)) {
       log(`scheduler: task=${slot.taskId} waits — a worker is still working in ${runRoot}`)
       return { kind: 'wait', why: `an external agent works in ${runRoot} itself, and a worker is still working there` }
@@ -785,8 +814,13 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     // 있는 Task 만 후보로 냈으므로 — schedule.ts). **이 루프의 동시성 논증은 모두 이
     // 전제(스냅숏이 아니라 슬롯마다 새로 읽는다) 위에 서 있다** — 여기를 "같은 스냅숏"
     // 이라고 잘못 적으면 다음에 이 루프의 레이스를 따지는 사람이 틀린 전제에서 시작한다.
-    const unmade = await ensureRunWorktree(slot)
-    if (unmade) return unmade
+    // A delegated Task on a Run driven from outside with no worktree goes where that Run's coordinator's own worker-start
+    // goes ('current'): no Run worktree is forked under the coordinator, and its worktrees are its to merge (worksInCurrentRoot)
+    const inCurrentRoot = worksInCurrentRoot(c.getState(), slot.taskId)
+    if (!inCurrentRoot) {
+      const unmade = await ensureRunWorktree(slot)
+      if (unmade) return unmade
+    }
     const state = c.getState()
     const run = state.runs.find((r) => r.id === slot.runId)!
     // Task 는 **워크트리 확보 블록 뒤에** 읽는다. 반드시 있는 것은 run 과 같은 이유이고
@@ -799,8 +833,18 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     const runRoot = runRootOf(run, jobOf(state, run))
 
     // **통합 단계 — worker-start 앞이다.** integrateBefore 의 주석에 이유가 있다.
-    const waiting = await integrateBefore(slot, state, task, runRoot, slot.accountIds)
-    if (waiting) return waiting
+    // Not in a current root a coordinator works in: what is merged there, and when, is that coordinator's (worksInCurrentRoot)
+    if (!inCurrentRoot) {
+      const waiting = await integrateBefore(slot, state, task, runRoot, slot.accountIds)
+      if (waiting) return waiting
+    }
+
+    // A delegated Task in the current root shares that folder with nobody, as an external agent's Task does (placeExternal):
+    // two workers in one folder overwrite each other's files and index.lock. The next state change looks again.
+    if (inCurrentRoot && workingInRunRoot(state, slot.runId)) {
+      log(`scheduler: task=${slot.taskId} waits — a worker is still working in ${runRoot}`)
+      return { kind: 'wait', why: `it works in ${runRoot} itself, and a worker is still working there` }
+    }
 
     // 통합 Task 는 동시 실행 손잡이와 상관없이 Run 뿌리에 놓이므로(아래 배치 예외), 그
     // 자리에 이미 도는 워커와 **겹치지 않게 한다.** 접합점이 둘이면 통합 Task 도 둘이
@@ -832,8 +876,11 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     // `--worktree current` 를 직접 쓸 수 있다. 상세 창의 수동 띄우기 버튼은 셋째였는데
     // 이제 아무 배치도 보내지 않는다 — 그 결정은 worker-start 의 기본값이 Run 에게 묻는다
     // (server.ts).
-    const placement =
-      isIntegrationTask(task) || limit <= 1
+    // A delegated Task in the current root names no worktree: worker-start's own default places it, which on such a Run is
+    // 'current', exactly where its coordinator's worker-start with no --worktree lands
+    const placement = inCurrentRoot
+      ? {}
+      : isIntegrationTask(task) || limit <= 1
         ? { worktree: runRoot }
         : {
             // nameForTask 는 이미 slugify 를 거친 값(또는 그것이 던질 때의 Task id)을 낸다 —
@@ -1226,6 +1273,11 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       else nudgeMemo.delete(key)
     }
     for (const m of planned.due) {
+      // Its busy state is not this process's to read, so nothing is typed into it (release step 2)
+      if (outOfReach(m.runId, m.sessionId)) {
+        notTyped(m)
+        continue
+      }
       if (c.sessionBusy(m.sessionId) === true) {
         notTyped(m)
         continue
@@ -1238,10 +1290,10 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // **영어다.** 코디네이터는 영어로 인계받았다(handover.ts) — 롤링이 워커의 재개 문구를
       // 앱의 UI 언어로 타이핑하다 같은 어긋남을 겪었고, 그 주석이 이유를 적어 두었다.
       // The nudge and its Enter go the way `sessions send` types into a session (core/sessions/sessionDriver.ts)
+      // A delegated Task's result among them is said, with the command that reads it (universal agents Task 15, nudgeTextOf)
       await ptyDriver({ write: (id, text) => c.typeInto(id, text), lastOutputAt: c.lastOutputAt?.bind(c) }).deliver(
         m.sessionId,
-        `Your Run has ${m.messageIds.length} unread message(s). Run \`astera check --json\`, ` +
-          'handle them, ack the batch, then go back to `astera check --wait`.'
+        nudgeTextOf(c.getState(), m.messageIds)
       )
       log(`coordinator nudged run=${m.runId} session=${m.sessionId} unread=${m.messageIds.length}`)
     }

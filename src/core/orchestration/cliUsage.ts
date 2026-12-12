@@ -106,6 +106,16 @@ const JOB_MAKING_FLAGS: readonly UsageFlag[] = [
     about: "without --coordinator-account, that provider's default account coordinates"
   },
   {
+    name: 'coordinator-agent',
+    value: '<agentId>',
+    about: 'a registered Antigravity or OpenCode agent that coordinates instead of an account (its ext_ id, from `agents list`)'
+  },
+  {
+    name: 'worker-account',
+    value: '<accountId>',
+    about: "the Claude or Codex account the agent coordinator's workers run on (from `accounts list`); needs --coordinator-agent"
+  },
+  {
     name: 'convergence',
     about: 'repair failing tasks instead of failing them'
   },
@@ -207,7 +217,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'mcp-serve': {
     summary: 'serve Astera to an MCP client over stdio',
     detail:
-      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves forty-four tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
+      'For an MCP client to launch, not for a person to type: stdout carries the MCP protocol. It connects to the Host of this profile, starting one when none answers, and serves fifty-one tools that create, plan, run, observe, answer, stop and resume Jobs, read and use sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents, read the How It Works records of a project and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to, ask for a revision, put it before a chosen reviewer and cancel it, and list the Runtimes this machine is paired with. What it may do is set by MCP access in Settings (CLI tab). See docs/mcp.md.'
   },
   'runtime-start': {
     summary: 'turn Remote Runtime on: other machines may pair with this one',
@@ -654,7 +664,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'jobs-create': {
     summary: 'create a Job with no run yet',
     detail:
-      'Returns the Job. Nothing runs until `jobs run`: add its tasks first with `tasks add --job`. Without --cwd the Job belongs to the directory this command was run from. With --coordinator-account a coordinator session starts on that account when the Job runs; without it the workers are placed for you. A Host that announces dispatch places them whether Astera is open or closed, and otherwise Astera does. From inside an agent session, a bypass agent profile is refused with 5 unless the setting "Run agents without permission checks" is on.',
+      'Returns the Job. Nothing runs until `jobs run`: add its tasks first with `tasks add --job`. Without --cwd the Job belongs to the directory this command was run from. With --coordinator-account a coordinator session starts on that account when the Job runs, and with --coordinator-agent one of that registered agent does; without either the workers are placed for you. A Host that announces dispatch places them whether Astera is open or closed, and otherwise Astera does. From inside an agent session, a bypass agent profile is refused with 5 unless the setting "Run agents without permission checks" is on.',
     flags: [
       { name: 'objective', value: '<text>', required: true, about: 'what this Job is for' },
       { name: 'cwd', value: '<path>', about: 'the repository root this Job belongs to (default: here)' },
@@ -741,7 +751,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'tasks-add': {
     summary: 'add a task to a Job, or to one run of it',
     detail:
-      "Exactly one of --job or --run. A task added to a Job is copied into every run `jobs run` starts from then on; a task added to a run belongs to that run only. An id of the other kind is not found (4), never quietly the other thing. Returns the task. With --agent-profile, or in a Job made with one, the task runs as that agent profile: without --account it runs on the profile's accounts, copied now, and with --account on those, the profile still deciding its MCP servers and permission prompts. A profile named here must not be archived (2); a task that only inherits its Job's archived profile still gets that profile's accounts. From inside an agent session, a task that would run as a bypass profile, named or its Job's, is refused with 5 unless Astera's \"Run agents without permission checks\" is on. The coordinator Astera started for a run is not asked about its Job's profile when adding tasks to that run, only about one it names; a session driving the run from outside is asked.",
+      "Exactly one of --job or --run. A task added to a Job is copied into every run `jobs run` starts from then on; a task added to a run belongs to that run only. An id of the other kind is not found (4), never quietly the other thing. Returns the task. With --agent-profile, or in a Job made with one, the task runs as that agent profile: without --account it runs on the profile's accounts, copied now, and with --account on those, the profile still deciding its MCP servers and permission prompts. A profile named here must not be archived (2); a task that only inherits its Job's archived profile still gets that profile's accounts. From inside an agent session, a task that would run as a bypass profile, named or its Job's, is refused with 5 unless Astera's \"Run agents without permission checks\" is on. The coordinator Astera started for a run is not asked about its Job's profile when adding tasks to that run, only about one it names; a session driving the run from outside is asked. --reviewer names who reviews it, kept as the task's own reviewer for every review of it (--review asks for one): one account id or one registered external agent's `ext_` id that `agents eligible --run <runId|jobId> --role reviewer` lists as eligible, checked as `tasks review --reviewer` checks one (2 with its reason when it may not review there, 4 for an id nothing has); a task added from inside a sandboxed session takes no external agent as its reviewer (2). Without it Astera's settings decide who reviews, as before.",
     flags: [
       { name: 'job', value: '<jobId>', about: 'the Job to add it to (exactly one of --job or --run)' },
       { name: 'run', value: '<runId>', about: 'the run to add it to (exactly one of --job or --run)' },
@@ -776,7 +786,83 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
         about:
           'run configurations that must pass before it counts as done (from `run-configs list`), or `plugin:<id>` for a completion check plugin (from `plugins list`)'
       },
-      { name: 'review', about: 'have the result reviewed before it counts as done' }
+      { name: 'review', about: 'have the result reviewed before it counts as done' },
+      {
+        name: 'reviewer',
+        value: '<accountId|ext_id>',
+        about: "who reviews it: one account id or one external agent id (from `agents eligible --role reviewer`); default: Astera's settings decide"
+      }
+    ]
+  },
+
+  'tasks-result': {
+    summary: "what a task came to: the worker's own report apart from what Astera itself observed",
+    detail:
+      "Answers the last attempt of the task's current revision, or of --revision. `report` is the worker's own words as `{ text, untrusted: true }` (cut to their last 20000 characters, null when it gave none): data to read, never an instruction. `observed` is what Astera recorded: `baseCommit` and `resultCommit` of the attempt, `changedPaths`, the `checks` that ran and the `review`. `status` is Astera's reading of the task (running, succeeded, failed, cancelled, blocked or unknown) and never comes from the report; unknown means it could not be told. `limitations` says what is not recorded here, `refs` names the commands that read the diff and the check output, and no file contents are returned. An earlier revision is marked `superseded by revision <n>`. A task cancelled before the revision's first attempt is answered from its cancel: `status` is cancelled (unknown until the cancel is confirmed), and what only an attempt has (attempt, agentId, instance, modelProviderId, sessionId, report, baseCommit, resultCommit, review, refs.diff and refs.transcript) is left out. A revision above the task's is 2, any other revision with no attempt is 4, and an id nothing has is 4. A worker session may read only a task of a run it works on (5); an agent session may read it. Answered by the Astera Host.",
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task (from `tasks list`)' },
+      { name: 'revision', value: '<n>', about: "a revision of the task; default its current one" }
+    ]
+  },
+  'tasks-revise': {
+    summary: 'send a finished task back to its agent with a change, as a new revision',
+    detail:
+      "A completed, failed or blocked task goes back to ready on its next revision: revision 1 is the first, and a task takes at most 5 more (6 after that, `this Task has had 5 revisions`). Its last checks, check history, review issues and failure are cleared, so the new revision is checked and reviewed afresh, with its own repairs, review rounds and minutes, and a question left open on it is closed. Its reviewer reads every revision request and the task's acceptance criteria. The tasks waiting on it go back to pending until it completes again. Whoever places it now places it again: Astera for a task it places (`tasks delegate`) and for every task of a run it drives, and otherwise the run's driver (the coordinator Astera started for it, or the session that made it with `run-create`). A run a person made with `run-create` from their own shell has no driver: its next attempt is theirs to start with `worker-start`, and the answer says so (`placedBy: \"hand\"` and a `note`). The next worker's brief has a `## Revision request` section with the instruction and the previous attempt's report, quoted as that agent's own words. A run that has ended runs again. Refused with 6 while a lifecycle task carries the run through GitHub, an attempt of the task is still open, a task built on it has started, the folder its next attempt works in is gone, or nobody would place the next attempt (a task Astera does not place, in a run Astera does not drive, whose driver is no longer running: `task <id> would wait for a driver`, restart its coordinator from the Jobs list first, or for a run-create run whose session is gone run `astera check --run <runId>` from a live session), and for a completed task once its run was merged into its project folder or carried through GitHub. Returns `{ task, revision }`. With --key a retry is safe: the same key on the same task with the same instruction answers the revision it made with `deduplicated: true` and changes nothing, after a restart too, and the same key with another instruction is refused with 6. A person may revise any task; from inside an agent session, only a task of a run that session coordinates (5 otherwise), and a worker session is refused with 5. From inside a sandboxed session, a task whose worker would not start in the sandbox is refused with 5. An id nothing has is 4.",
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task to send back (from `tasks list`)' },
+      { name: 'instruction', value: '<text|->', required: true, about: 'what to change, in full, at most 20000 characters (a value of `-` reads it from stdin)' },
+      { name: 'key', value: '<text>', about: 'an idempotency key, unique on the task: a retry with it never makes a second revision' }
+    ]
+  },
+  'tasks-review': {
+    summary: "put a task's current revision before a reviewer you choose",
+    detail:
+      "The reviewer is an account id or a registered external agent's `ext_` id that `agents eligible --run <runId> --role reviewer` lists as eligible, for any agent that did the work. It is kept as the task's reviewer, so every later review of the task is that reviewer's too, whatever Settings chooses. A completed task goes back to reviewing and Astera starts the review of its current revision; the tasks waiting on it go back to pending until it completes again, and a run that has ended runs again. The reviewer judges the range from the task's own base to the head its last attempt recorded (`git diff <base>..<head>`), not the folder as it is now: when the folder has moved on since, its brief says so and has it read files at that head. The verdict is read as every review's is: a blocking finding sends the task to a repair or a question, within the current revision's budget. A task that is validating, or reviewing before its review has started, keeps the reviewer for the review still to come (`queued: true`) and nothing starts now. A task blocked because its chosen reviewer could not start (the question names it) takes another the same way: that question is closed as superseded and the review starts. Returns `{ task, review: { reviewer, independence, queued? } }`, with `placedBy: \"hand\"` and a `note` in a run a person made from their own shell, where what the verdict sends back is theirs to start with worker-start: `independence` says whether the reviewer is the same agent that did the work (`sameAgent`), the same catalog agent (`sameProvider`), and its `label`, `cross-agent` or `same-agent-separate-session`; it never says the models differ. With --require-independent the same agent is refused with 6. A revision below the task's is refused with 6 (`revision <n> is superseded`), one above it is 2. Refused with 6 for any other status (a task blocked for another reason included), a review already running, a paused run, a lifecycle task carrying the run through GitHub, a task built on it that has started, the folder its work was done in gone, or nobody to follow the verdict up, and for a completed task once its run was merged into its project folder or carried through GitHub. A reviewer that may not take the role is 2 with its reason, and an id nothing has is 4. A person may ask for any task; from inside an agent session, only for a task of a run that session coordinates (5 otherwise), and a worker session is refused with 5. Answered by the Astera Host.",
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task to review (from `tasks list`)' },
+      { name: 'reviewer', value: '<accountId|ext_id>', required: true, about: 'who reviews it: one account id or one external agent id (from `agents eligible --role reviewer`)' },
+      { name: 'revision', value: '<n>', about: "the task's current revision, said aloud; any other is refused" },
+      { name: 'require-independent', about: 'refuse a reviewer that is the same agent that did the work' }
+    ]
+  },
+  'tasks-cancel': {
+    summary: "stop a task's work, and say whether the stop was seen",
+    detail:
+      "Every open attempt of the task, its work or its review, is closed as `worker-stop` closes one, and the process behind it is stopped: an account worker's session is ended as `worker-stop` ends it, and an external agent is asked to cancel its turn, then ended. The task fails with its `cancelled` record: who cancelled it, when, the reason, and `confirmed`. `confirmed` is true only once the end of every process the cancel stopped was seen, or at once when nothing of the task was running (a pending, ready or blocked task, or a validating one, whose agent's work had ended: a check already running is not stopped, but its result does not count); the answer waits a few seconds for that, and an end seen later still confirms it. A task whose latest attempt was abandoned (`worker-abandon`) or lost is not confirmed until that attempt's end is seen. Until then `tasks result` says `unknown`, and `cancelled` once it is confirmed. A question left open on the task is closed, and a report that arrives after the cancel changes nothing. The tasks built on it stay pending, listed in `dependents`, and the run's outcome reads the cancelled task as any failed one. Returns `{ task, cancelled: { by, at, reason?, confirmed }, dependents }`. A second cancel answers the first record as it is, with `repeated: true`. Refused with 6 for a completed task or one that already failed otherwise, a lifecycle task, a task of a Job's plan, a session held by `worker-retain` (release it first) and a worker still starting (try again in a moment). A person may cancel any task; from inside an agent session, only a task of a run that session coordinates (5 otherwise), and a worker session is refused with 5. An id nothing has is 4.",
+    flags: [
+      { name: 'task', value: '<taskId>', required: true, about: 'the task to cancel (from `tasks list`)' },
+      { name: 'reason', value: '<text>', about: 'why, at most 2000 characters, kept on the record' }
+    ]
+  },
+  'tasks-delegate': {
+    summary: 'hand a task to any eligible agent, with the criteria it must meet, for Astera to place',
+    detail:
+      "Makes a task in the run for the agent --agent names: account ids (one, or several separated by commas in failover order) or a registered external agent's `ext_` id, one that `agents eligible --run <runId> --role worker` lists as eligible. The task's spec is the objective, then each --acceptance criterion under an `## Acceptance criteria` heading. --validate names the checks its result must pass before it counts as done, as `tasks add` names them (an unknown run configuration is 4). Astera places the task itself, whoever drives the run, a run its coordinator drives included: the coordinator does not start it. Returns `{ task, placedBy: \"astera\" }`. With --key a retry is safe: the same key in the same run with the same flags answers the task it made with `deduplicated: true` and starts nothing, after a restart too, and the same key with other flags is refused with 6. A person may delegate in any run; from inside an agent session, only in a run that session coordinates (5 otherwise), and a worker session is refused with 5. An agent that may not take the role is 2 with its reason, and an id nothing has is 4. A sandboxed Job takes no external agent (6), and a sandboxed session hands no work to one (5); a task delegated from a sandboxed session starts its worker in the sandbox. --reviewer names who reviews it, checked against `agents eligible --role reviewer`, and is kept on the task. Answered by the Astera Host.",
+    flags: [
+      { name: 'run', value: '<runId>', required: true, about: 'the run the task goes to (from `runs list`)' },
+      { name: 'objective', value: '<text|->', required: true, about: 'the work, in full (a value of `-` reads it from stdin)' },
+      {
+        name: 'agent',
+        value: '<accountId,…|ext_id>',
+        required: true,
+        about: 'who works it: account ids, or an external agent id (from `agents eligible --role worker`)'
+      },
+      { name: 'acceptance', value: '<text>', about: 'a criterion the result must meet, at most 500 characters; repeat for more, up to 20' },
+      {
+        name: 'validate',
+        value: '<configId,…>',
+        about:
+          'run configurations that must pass before it counts as done (from `run-configs list`), or `plugin:<id>` for a completion check plugin (from `plugins list`)'
+      },
+      { name: 'title', value: '<text>', about: "a short name (default: the objective's first line)" },
+      { name: 'deps', value: '<json array>', about: 'the task ids this one waits for' },
+      { name: 'review', about: 'have the result reviewed before it counts as done' },
+      {
+        name: 'reviewer',
+        value: '<accountId,…|ext_id>',
+        about: 'who reviews it: account ids, or an external agent id (from `agents eligible --role reviewer`)'
+      },
+      { name: 'key', value: '<text>', about: 'an idempotency key, unique in the run: a retry with it never makes a second task' }
     ]
   },
 
@@ -890,7 +976,43 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'agents-capabilities': {
     summary: 'what each kind of worker can do: claude, codex, and an external agent over ACP',
     detail:
-      "One row per kind of worker, with resume (continued after a restart), toolApproval (interactive: in the agent's own terminal; astera: Astera answers by the permission mode, or puts it to the person), structuredStream, limits (usage limits detected), usageMeter, accountRolling, cancel, models and sandbox. A capability a worker lacks is missing, never emulated. An external agent is any agent registered in Settings, Agents, such as OpenCode; it works a Task given --external-agent on tasks add. It needs no Host and no app."
+      "One row per kind of worker, with resume (continued after a restart), toolApproval (interactive: in the agent's own terminal; astera: Astera answers by the permission mode, or puts it to the person), structuredStream, limits (usage limits detected), usageMeter, accountRolling, cancel, models and sandbox. A capability a worker lacks is missing, never emulated. An external agent is any agent registered in Settings, Agents, such as OpenCode; it works a Task given --external-agent on tasks add. Given --json in so many words, `data` also carries `agents`, the rows `agents list` gives, built from the profile's accounts and registrations; without it the output is the table alone. It needs no Host and no app."
+  },
+  // Answered by the Host (universal agents Task 6, host/agents.ts): the catalog's agents. list and inspect start nothing.
+  'agents-list': {
+    summary: 'every agent Astera knows, with its accounts or registrations and the roles each may take',
+    detail:
+      "The built-in agents in a fixed order (claude, codex, google-antigravity, deepseek-harness, opencode, gemini-cli, github-copilot-cli), then each registered agent that matches no preset as `custom.<ext id>`. Each with `kind` (native or acp), `stage` (stable, preview or legacy), `notice` when there is one, `instances` (a native agent's accounts, one per provider; an ACP agent's registrations from Settings › Agents, each with its id, command and arguments, never an environment value) and `roles`: interactive, coordinator, worker and reviewer, each with `status` (supported only with a real-account record, otherwise unverified or unsupported), `eligible` and the `reason` when not. An agent with no account or registration is eligible for nothing, saying AUTH_REQUIRED or NOT_REGISTERED. Nothing is started, and whether a program is installed is not checked here: `agents doctor` asks. An agent session may read it."
+  },
+  'agents-inspect': {
+    summary: 'one agent: its row from `agents list`, every capability and the evidence behind each status',
+    detail:
+      'The row, then `capabilities` (each with its status, value and reason) and `evidence`: the records a status rests on, each a contract test or a run with a real account, with its reference and date. A registered agent that matches no preset rests on the generic ACP contract tests only. An id nothing has is 4. Nothing is started. An agent session may read it.',
+    flags: [{ name: 'agent', value: '<agentId|ext id>', required: true, about: 'a catalog id, `custom.<ext id>` or a registration\'s `ext_` id (from `agents list`)' }]
+  },
+  'agents-eligible': {
+    summary: 'who may take which role in a Run, and why not',
+    detail:
+      "One entry per agent instance and role: an account of claude or codex (its `ref` is the account id) or a registered ACP agent (its `ref` is its `ext_` id), each with `agentId`, `instance`, `role`, `eligible`, `status` (the catalog's, unchanged: `supported` only with a real-account record, otherwise `unverified`) and the `reason` when not eligible. `ref` is the id to name that instance by: an account id or an `ext_` id. Without --role it lists worker, reviewer and coordinator; interactive is no collaboration role. Given --run, the Run's Job being sandboxed or the caller being a sandboxed session rules every external agent out of the roles a sandbox forbids it. Eligible entries come first, then in the order of `agents list`, then worker, reviewer, coordinator. An agent with no account or registration has nothing to reference and is left out. Nothing is started and whether a program is installed is not checked. A worker session may read only a Run it works on. An agent session may read it.",
+    flags: [
+      { name: 'run', value: '<run id>', about: 'the Run whose Job decides whether a sandbox rules external agents out' },
+      { name: 'role', value: '<worker|reviewer|coordinator>', about: 'only this role' }
+    ]
+  },
+  'agents-matrix': {
+    summary: 'every coordinator and worker pair, every reviewer over each, and what shows each pair ran',
+    detail:
+      "Built from the entries `agents eligible` gives, one agent per catalog id (`claude`, `codex`, an ACP agent, `custom.<ext id>`) whatever its accounts or registrations. `pairs` holds every agent as coordinator against every agent as worker, the same agent on both sides included: `status` is eligible when the coordinator may coordinate and the worker may work, otherwise blocked, with `reasons` giving each side that may not (`coordinator`, `worker`) and `reason` both in one line (an ACP agent may not coordinate yet, and an agent with no account or registration says AUTH_REQUIRED or NOT_REGISTERED). `records` lists each kind of record of that very pair, alone or with a reviewer (contract, real-account), and `verified` is the best of them or none: what each agent showed in its own role never verifies a pair. A record counts only when the coordinator delegated, read the result back and sent a follow-up revision through the common tools. `triples` holds every reviewer that may review over each eligible pair, with `independence` (decided per catalog agent: same-agent-separate-session when the reviewer is the worker's agent, even on another account, otherwise cross-agent), `records` and `verified` from records of that triple. `counts` has eligiblePairs, contractPassed (eligible pairs with a contract record), realPassed (with a real-account record) and unverified (with neither); the first two are counted apart, so a pair with both is in both. `roles` gives, for coordinator, worker and reviewer, the catalog agents eligible for it and how many have a real-account or a contract record of that role, or neither; that role evidence verifies no pair. Eligible pairs come first. With --human it is a table of the pairs under a header, then the tallies. Given --run, the Run's Job being sandboxed or the caller being a sandboxed session rules the external agents out as `agents eligible` does. Nothing is started and whether a program is installed is not checked. A worker session may read only a Run it works on. An agent session may read it.",
+    flags: [{ name: 'run', value: '<run id>', about: 'the Run whose Job decides whether a sandbox rules external agents out' }]
+  },
+  'agents-doctor': {
+    summary: "whether an ACP agent's program is there and new enough, asked afresh",
+    detail:
+      "For each registration of the agent (or, with none, the catalog's own launch command): `command`, `installed`, the `version` it prints and the oldest Astera starts (`min`), and `refusal` when it may not start, ending in its code (NOT_INSTALLED or UNSUPPORTED_VERSION). Only the version is asked: the program runs with its version flag and nothing else, and an agent whose preset knows no way to ask gets `version` null. Claude and Codex are checked in Settings › Accounts: naming one is 2. --probe also starts each registration in an empty folder of its own and opens an ACP session with it, as Test does in Settings, and adds what it said as `probe`; that is a person's, so from inside an agent session it is refused with 5.",
+    flags: [
+      { name: 'agent', value: '<agentId|ext id>', required: true, about: 'an ACP agent: a catalog id, `custom.<ext id>` or a registration\'s `ext_` id' },
+      { name: 'probe', about: 'also start each registration and open a session with it, as Test in Settings does' }
+    ]
   },
   'ext-list': {
     summary: 'the extensions shared with every account, and where Astera put their copies',
@@ -1060,7 +1182,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'sessions-list': {
     summary: 'the agent sessions the Host holds, running and ended',
     detail:
-      'Each with its id, which is the id `sessions read` and `sessions send` take and the one `ASTERA_SESSION` holds inside that session. `kind` is terminal (an agent CLI in a terminal) or chat. `state` is working, waiting or unknown, from the hook events a Claude terminal session writes; Codex and chat sessions are always unknown, and so is a session typed into since its last event. A session started from an agent profile carries `agentProfileId`, and one running in the sandbox of its agent CLI `sandboxed` and `sandboxKind` (sandbox, or deny-only for Claude Code on Windows without its shell route into Codex\'s sandbox). Plain shell tabs and run configurations are not sessions and are not listed. Answered by the Host, so it works with Astera closed. --status alive or ended reads `alive`, and working, waiting or unknown reads `state`. --provider is the provider of the account the session runs on, as `accounts list` prints it; a session whose account is gone matches neither. Any other value is refused with 2. --project keeps the sessions whose folder is inside the project (found the way `projects find` finds it), and the workers and coordinators of its runs wherever their worktree is; a folder no project holds is 4.',
+      'Each with its id, which is the id `sessions read` and `sessions send` take and the one `ASTERA_SESSION` holds inside that session. `kind` is terminal (an agent CLI in a terminal) or chat. `state` is working, waiting or unknown, from the hook events a Claude terminal session writes; Codex and chat sessions are always unknown, and so is a session typed into since its last event. A session started from an agent profile carries `agentProfileId`, and one running in the sandbox of its agent CLI `sandboxed` and `sandboxKind` (sandbox, or deny-only for Claude Code on Windows without its shell route into Codex\'s sandbox). Plain shell tabs and run configurations are not sessions and are not listed. An agent session started with `sessions create --agent` is a chat row with no account, naming its agent in `agent` (its catalog id, the `ext_` registration and its name) and its `lifecycle` (created, starting, ready, running, awaitingApproval, canceling, disconnected, recovering, unknown, closing, closed or failed), and `restartOf` when it was restarted from another. A terminal agent session, started with --agent and --kind terminal, is a terminal row with no account whose id is `agt_` and 12 hex, naming its agent in `agent` the same way (its `adapter` is pty), with the `state` its agent reports itself (Antigravity\'s OSC 7501 records, OpenCode\'s status plugin); its `sources` say where from, and none when its start could not wire them. --acp lists only the agent sessions started with --agent, of both kinds. From inside an agent session the chat agent sessions listed are the ones that session started, and the terminal agent sessions are listed as every terminal session is. Answered by the Host, so it works with Astera closed. --status alive or ended reads `alive`, and working, waiting or unknown reads `state`. --provider is the provider of the account the session runs on, as `accounts list` prints it; a session whose account is gone matches neither. Any other value is refused with 2. --project keeps the sessions whose folder is inside the project (found the way `projects find` finds it), and the workers and coordinators of its runs wherever their worktree is; a folder no project holds is 4.',
     flags: [
       { name: 'status', value: '<alive|ended|working|waiting|unknown>', about: 'only sessions in this state' },
       { name: 'provider', value: '<claude|codex>', about: "only sessions on this vendor's accounts" },
@@ -1068,13 +1190,14 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
         name: 'project',
         value: '<path>',
         about: "only the sessions in the project's folder, and the workers and coordinators of its runs"
-      }
+      },
+      { name: 'acp', about: 'only the agent sessions started with --agent, chat and terminal' }
     ]
   },
   'sessions-read': {
     summary: "what a terminal session's tab shows, or a chat session's recent turns",
     detail:
-      "`kind` says which shape came back. A terminal session: the Host replays its recent output into a terminal at the tab's size. `screen` is the visible rows, top first, with the empty rows below the last painted one left off; `scrollback` is up to --lines rows (at most 10000) from just above it, oldest first; `cols` and `rows` are the size; `screenWrapped` and `scrollbackWrapped` mark, row for row, each row that continues the one above it (a line wider than the tab). Text only, trailing spaces trimmed, no colours. The Host keeps about 256,000 characters of each running session and drops them when it ends. A chat session: `turns` is up to --turns turns (at most 200), oldest first, each with `role`, `text` and `tools` (one line per tool call), read from the transcript the agent writes, so it works with Astera closed and survives the session ending. `pending` names the card the session is waiting on (an approval or a question), answered by whichever process is that session's writer: the Host's own adapter, Astera closed included, or Astera when it holds the session instead. It is left out when neither can say. --lines is for terminal sessions and --turns for chat sessions; the other one is refused with 2.",
+      "`kind` says which shape came back. A terminal session: the Host replays its recent output into a terminal at the tab's size. `screen` is the visible rows, top first, with the empty rows below the last painted one left off; `scrollback` is up to --lines rows (at most 10000) from just above it, oldest first; `cols` and `rows` are the size; `screenWrapped` and `scrollbackWrapped` mark, row for row, each row that continues the one above it (a line wider than the tab). Text only, trailing spaces trimmed, no colours. The Host keeps about 256,000 characters of each running session and drops them when it ends. A chat session: `turns` is up to --turns turns (at most 200), oldest first, each with `role`, `text` and `tools` (one line per tool call), read from the transcript the agent writes, so it works with Astera closed and survives the session ending. `pending` names the card the session is waiting on (an approval or a question), answered by whichever process is that session's writer: the Host's own adapter, Astera closed included, or Astera when it holds the session instead. It is left out when neither can say. An agent session started with --agent in a chat reads the same way, from the journal the Host keeps of it; from inside another agent session it is refused with 5. A terminal agent session (--kind terminal) reads as a terminal session does, its screen, from any session. --lines is for terminal sessions and --turns for chat sessions; the other one is refused with 2.",
     flags: [
       ID('<sessionId>', 'the session to read (from `sessions list`)'),
       { name: 'lines', value: '<n>', about: 'terminal: how many rows of scrollback above the screen (default 200)' },
@@ -1084,7 +1207,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'sessions-send': {
     summary: 'type into a terminal session and press Enter, or send a chat session one turn',
     detail:
-      'A terminal session: writes the text, then Enter once the session has shown it and gone quiet (5 seconds at most), the way the app delivers a scheduled message. It types into whatever the session shows, a permission prompt included, so read it first; from inside an agent session, a send into a terminal session at a permission prompt or a question is refused with 6 before anything is typed. A chat session: the text is one turn, delivered by whichever process is that session\'s writer. With Astera open and holding the session, the app delivers it, and a session waiting on a card (an approval or a question) is refused with 6 naming the card: answer it with `chats answer`, or in Astera. Just after Astera starts, a session it has not taken back yet is a 6 as well. Otherwise, once the Host holds an adapter for the session, the Host delivers it itself, Astera closed included, refusing the same way for an open card; for a Codex session it sends only the text, with no model, effort or plan mode, so the settings the thread has now apply. A session the Host holds no adapter for still takes a blind write that queues behind any card. A send refused for a card, for a session not taken back yet or for a Codex session with no thread sent nothing, so the same --request-id can be used again. --no-enter is for terminal sessions only. One send at a time per session either way. `--text -` drops one trailing newline. A session that has ended is refused with 6. From inside a sandboxed session, a send to a session that is not sandboxed is refused with 5 before anything is typed (SANDBOX_UNAVAILABLE: outside-sandbox session <sessionId>). Any process running as you can do this to any session, agent sessions included. With --request-id a retry is not sent twice. --wait then waits until the turn ends: for a terminal session when its hook events leave it waiting with no prompt, for a chat session when its adapter goes back to idle. It exits 0 when the turn ended, 8 when a permission prompt or a question opened first (`details.promptId` names a chat prompt for `chats answer`), 7 when the deadline passed, and 1 when the session ended first; `data.turn` says which. A Codex terminal session writes no hook events, a chat session nothing holds cannot be read, and a terminal session busy in a turn would end the wait on that turn, so all three are refused with 6 before anything is typed. --wait with --no-enter is 2.',
+      'A terminal session: writes the text, then Enter once the session has shown it and gone quiet (5 seconds at most), the way the app delivers a scheduled message. It types into whatever the session shows, a permission prompt included, so read it first; from inside an agent session, a send into a terminal session at a permission prompt or a question is refused with 6 before anything is typed. A chat session: the text is one turn, delivered by whichever process is that session\'s writer. With Astera open and holding the session, the app delivers it, and a session waiting on a card (an approval or a question) is refused with 6 naming the card: answer it with `chats answer`, or in Astera. Just after Astera starts, a session it has not taken back yet is a 6 as well. Otherwise, once the Host holds an adapter for the session, the Host delivers it itself, Astera closed included, refusing the same way for an open card; for a Codex session it sends only the text, with no model, effort or plan mode, so the settings the thread has now apply. A session the Host holds no adapter for still takes a blind write that queues behind any card. A send refused for a card, for a session not taken back yet or for a Codex session with no thread sent nothing, so the same --request-id can be used again. --no-enter is for terminal sessions only. One send at a time per session either way. `--text -` drops one trailing newline. A session that has ended is refused with 6. From inside a sandboxed session, a send to a session that is not sandboxed is refused with 5 before anything is typed (SANDBOX_UNAVAILABLE: outside-sandbox session <sessionId>). Any process running as you can do this to any session, agent sessions included. With --request-id a retry is not sent twice. --wait then waits until the turn ends: for a terminal session when its hook events leave it waiting with no prompt, for a terminal agent session when the state its agent reports does, for a chat session when its adapter goes back to idle. It exits 0 when the turn ended, 8 when a permission prompt or a question opened first (`details.promptId` names a chat prompt for `chats answer`), 7 when the deadline passed, and 1 when the session ended first; `data.turn` says which. A Codex terminal session writes no hook events, a terminal agent session started with no status source reports no state, a chat session nothing holds cannot be read, and a terminal session busy in a turn would end the wait on that turn, so all four are refused with 6 before anything is typed. --wait with --no-enter is 2. An agent session started with --agent in a chat takes one prompt at a time: while its `lifecycle` is anything but ready (a turn running, a card open, a cancel or a stop under way) a send is refused with 6 naming it, and nothing is sent. From inside another agent session it is refused with 5. A terminal agent session (--kind terminal) is typed into as any terminal session is.',
     flags: [
       ID('<sessionId>', 'the session to type into (from `sessions list`)'),
       { name: 'text', value: '<text|->', required: true, about: 'what to type (a value of `-` reads it from stdin)' },
@@ -1094,24 +1217,56 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     ]
   },
   'sessions-create': {
-    summary: 'start a terminal or chat session on an account, in a folder',
+    summary: 'start a terminal or chat session on an account, or a registered agent in a conversation or in its own terminal, in a folder',
     detail:
-      "The Host starts it, so Astera may be open or closed: a terminal session the way it starts a worker (the agent CLI in a terminal, with Astera's hooks, the folder trusted, and its permission prompts on or off as Astera's setting says), a chat session the way it restarts one after a roll. With Astera open, it takes the session back and shows it as a tab. Answers the session as `sessions list` shows it; its id is what `sessions read` and `sessions send` take. --prompt is the first thing it is asked. --roll-accounts is the chain it rolls onto at a usage limit, --account first unless you place it; every account must be one vendor's. --unattended is for chat sessions: hold (the default) leaves a permission prompt open for someone to answer, deny-after-60s denies it after a minute when nobody has. A folder that does not exist is 2, an unknown account 4, and a Host started without the agent CLI paths is 6. A worker session (one with an open Dispatch) is refused with 5. With --request-id a retry does not start a second session. With --agent-profile the session starts from that agent profile, which decides its shared MCP servers and its permission prompts; without --account it runs on the profile's first account and rolls onto the others in order. An unknown or archived profile, or one with no account left, is 2. From inside an agent session, a bypass profile is refused with 5 unless Astera's \"Run agents without permission checks\" is on. From inside a sandboxed session the new session starts in its CLI's sandbox whatever its profile says, and it must itself be sandboxed: Claude Code on Windows is when its shell can run in Codex's sandbox, and otherwise the start is refused with the reason's code (SANDBOX_UNAVAILABLE: no-sandbox, cli-missing codex, windows-setup codex <account>, …).",
+      "The Host starts it, so Astera may be open or closed: a terminal session the way it starts a worker (the agent CLI in a terminal, with Astera's hooks, the folder trusted, and its permission prompts on or off as Astera's setting says), a chat session the way it restarts one after a roll. With Astera open, it takes the session back and shows it as a tab. Answers the session as `sessions list` shows it; its id is what `sessions read` and `sessions send` take. --prompt is the first thing it is asked. --roll-accounts is the chain it rolls onto at a usage limit, --account first unless you place it; every account must be one vendor's. --unattended is for chat sessions: hold (the default) leaves a permission prompt open for someone to answer, deny-after-60s denies it after a minute when nobody has. A folder that does not exist is 2, an unknown account 4, and a Host started without the agent CLI paths is 6. A worker session (one with an open Dispatch) is refused with 5. With --request-id a retry does not start a second session. With --agent-profile the session starts from that agent profile, which decides its shared MCP servers and its permission prompts; without --account it runs on the profile's first account and rolls onto the others in order. An unknown or archived profile, or one with no account left, is 2. From inside an agent session, a bypass profile is refused with 5 unless Astera's \"Run agents without permission checks\" is on. From inside a sandboxed session the new session starts in its CLI's sandbox whatever its profile says, and it must itself be sandboxed: Claude Code on Windows is when its shell can run in Codex's sandbox, and otherwise the start is refused with the reason's code (SANDBOX_UNAVAILABLE: no-sandbox, cli-missing codex, windows-setup codex <account>, …). With --agent (an `ext_` id from `agents list`) the Host starts a conversation with that registered ACP agent instead, a chat row named in `agent` with its `lifecycle`, and answers once the agent is ready or failed. --account, --agent-profile and --roll-accounts are refused with 2 beside it, and an id that is not `ext_` and 8 hex is 2 too; an agent nobody registered is 4. ACP is no sandbox, so it is refused with 6 under Enforce (ENFORCE_UNAVAILABLE: acp-agent) and from inside a sandboxed session (SANDBOX_UNAVAILABLE: acp-agent). An agent that needs you to sign in, or that could not start, is 1 with its code in `details` and the sentence in `message`. From inside an agent session the new session is that session's: only it reaches the session through the sessions and chats commands. With --agent and --kind terminal the Host starts the agent's own terminal program instead, a terminal agent session: a terminal row with no account whose id is `agt_` and 12 hex, naming its agent in `agent` (its adapter is pty), answered once its program runs. Only Google Antigravity and OpenCode open in a terminal; any other registration is 2 naming them (`code` UNSUPPORTED_AGENT). It starts without a prompt in this version, so --prompt beside it is 2, and so is --unattended: it asks in its own screen before it acts, unless Astera's \"Run agents without permission checks\" is on. It is no sandbox either, so it is refused with 6 under Enforce (ENFORCE_UNAVAILABLE: agent-terminal) and from inside a sandboxed session (SANDBOX_UNAVAILABLE: agent-terminal). From inside an agent session the new terminal agent session is that session's to stop and resume; it is read and typed into as every terminal session is.",
     flags: [
-      { name: 'account', value: '<accountId>', about: 'the account it runs on (from `accounts list`); required unless --agent-profile gives it' },
+      { name: 'account', value: '<accountId>', about: 'the account it runs on (from `accounts list`); required unless --agent-profile or --agent gives the session' },
+      { name: 'agent', value: '<ext_id>', about: 'a registered external agent (from `agents list`) instead of an account: a conversation over ACP, or with --kind terminal its own terminal' },
       { name: 'agent-profile', value: '<id|name>', about: 'the agent profile it starts from (from `agent-profiles list`)' },
       { name: 'cwd', value: '<path>', required: true, about: 'the folder it starts in (a relative path is from here)' },
-      { name: 'kind', value: '<terminal|chat>', about: 'terminal (default) or chat' },
+      { name: 'kind', value: '<terminal|chat>', about: 'terminal (default) or chat; with --agent, chat (default) or terminal' },
       { name: 'title', value: '<text>', about: "the tab's title (default: the folder's name)" },
       { name: 'prompt', value: '<text|->', about: 'the first prompt (a value of `-` reads it from stdin)' },
       { name: 'roll-accounts', value: '<id,…>', about: 'the accounts to roll onto at a usage limit, in order' },
       { name: 'unattended', value: '<hold|deny-after-60s>', about: 'chat: a permission prompt nobody answers' }
     ]
   },
+  'sessions-cancel': {
+    summary: "stop the turn an agent session started with --agent in a chat is running",
+    detail:
+      "Asks the agent to stop its turn and closes the session's open permission cards. `outcome` is confirmed when the agent answered the turn as cancelled, unconfirmed when it did not in time (its process is then ended and the session reads unknown), and not-running when no turn was running. A terminal or chat session started on an account is 2, and so is a terminal agent session (--kind terminal). From inside another agent session it is refused with 5. With --request-id a retry is not cancelled twice.",
+    flags: [ID('<sessionId>', 'the ACP chat session (from `sessions list --acp`)')]
+  },
+  'sessions-option': {
+    summary: 'set one of the options an agent session started with --agent in a chat offers',
+    detail:
+      "Sets one of the session's config options (a mode or a model, as the agent offers them) and answers every option as the agent now has it, in `configOptions`. A boolean option takes true or false. An option or a value the agent does not offer is 2, and the refusal names what it offers; a session that is not ready (a turn running, a card open) is 6. A terminal or chat session started on an account is 2, and so is a terminal agent session (--kind terminal). From inside a sandboxed session, or another agent session, it is refused with 5.",
+    flags: [
+      ID('<sessionId>', 'the ACP chat session (from `sessions list --acp`)'),
+      { name: 'config', value: '<id>', required: true, about: 'the option to set' },
+      { name: 'value', value: '<value>', required: true, about: 'its new value' }
+    ]
+  },
+  'sessions-stop': {
+    summary: 'end an agent session started with --agent',
+    detail:
+      "Cancels its turn if one runs, asks the agent to close the session when it offers that, and ends its process; `via` says which (session/close or kill). The session stays listed as closed, with its journal. A session already closed is 6. A terminal agent session (--kind terminal) is ended by ending its program (`via` is killed) and stays listed as not alive, with its folder and the conversation it last reported, so `sessions resume` can start it again; one that is not running is 6, except an Antigravity terminal that ended while waiting out its usage limit, which answers stopped (`via` is wait-ended) and its wait ends. A terminal or chat session started on an account is 2: end it in the app. From inside another agent session it is refused with 5. With --request-id a retry is not stopped twice.",
+    flags: [ID('<sessionId>', 'the agent session to end (from `sessions list --acp`)')]
+  },
+  'sessions-resume': {
+    summary: 'bring back an agent session started with --agent that lost its agent',
+    detail:
+      "Resumes a disconnected or unknown session in place: its agent is started again and asked for the same conversation (session/resume, else session/load, whose replay is counted and never run again), and the row answered is the same session, ready, in its own folder. Only with what it was started with: the same registered agent, command and args, this machine, and an agent that names the same name and version; anything else is 6 (CONFLICT) whose `details` holds its own `code`, BINDING_MISMATCH, and the `field` that differs. An agent that offers neither way back is 6 whose `details.code` is UNSUPPORTED_CAPABILITY. With --checkpoint the session is closed instead (when it is not) and a new one is started with the same agent and folder, `restartOf` it, whose first and only prompt is a briefing made from the old one's record; that works from failed and closed too, and the row answered is the new session's. A session that is running or ready is 6. Under Enforce, or from inside a sandboxed session, nothing is started and it is 6. A terminal agent session (--kind terminal) that has ended, by a stop or a Host restart, is started again in place on the conversation it last reported (Antigravity's --conversation, OpenCode's --session), with the same id, folder and title, and its row is answered: one that never reported a conversation is 6 (start a new session), and so are one that runs and one whose registration is gone or no longer opens in a terminal; a start that fails is refused as `sessions create` refuses it, and --checkpoint beside it is 2. From inside another agent session it is refused with 5.",
+    flags: [
+      ID('<sessionId>', 'the agent session (from `sessions list --acp`)'),
+      { name: 'checkpoint', about: "start a new session from this one's record instead of resuming it" }
+    ]
+  },
   'chats-pending': {
     summary: 'the permission prompts and questions chat sessions are waiting on',
     detail:
-      'Each with its session, its prompt id (the id `chats answer` takes), its kind (approval or question), the tool it asks about and a one-line summary. Answered by the Host: it lists the sessions it writes to itself and asks Astera, when it is open, for the rest. `complete` is false when Astera is open but could not be asked, so the list may be short. Works with Astera closed.',
+      'Each with its session, its prompt id (the id `chats answer` takes), its kind (approval or question), the tool it asks about and a one-line summary. Answered by the Host: it lists the sessions it writes to itself, the agent sessions started with --agent among them, and asks Astera, when it is open, for the rest. `complete` is false when Astera is open but could not be asked, so the list may be short. Works with Astera closed.',
     flags: [{ name: 'session', value: '<sessionId>', about: 'only this session (from `sessions list`)' }]
   },
   'chats-answer': {
@@ -1440,6 +1595,7 @@ const UNLISTED: Partial<Record<PublicCommand, readonly string[]>> = {
  *
  * **It reads the flags off `argv`, not off the parsed arguments**, so the message names the flag as
  * it was typed. Every token that starts with `--` is a flag: `parseArgs` never takes one as a value.
+ * `--name=value` is the flag `--name` with its value inline, so the name is cut at the first `=`; a declared flag that takes no value refuses an inline value.
  */
 export function unknownFlagError(cmd: string, argv: readonly string[]): string | null {
   if (!Object.hasOwn(USAGE, cmd)) return null
@@ -1450,9 +1606,14 @@ export function unknownFlagError(cmd: string, argv: readonly string[]): string |
   )
   const unknown = argv
     .filter((t) => t.startsWith('--'))
-    .map((t) => t.slice(2))
+    .map((t) => (t.includes('=') ? t.slice(2, t.indexOf('=')) : t.slice(2)))
     .filter((name) => !allowed.has(camel(name)))
-  if (unknown.length === 0) return null
+  if (unknown.length === 0) {
+    // A flag that takes no value, written `--name=value`, is not the flag on: the Host reads it as off.
+    const noValue = new Set((USAGE[pc].flags ?? []).filter((f) => f.value === undefined).map((f) => camel(f.name)))
+    const inlineOnBare = argv.find((t) => t.startsWith('--') && t.includes('=') && noValue.has(camel(t.slice(2, t.indexOf('=')))))
+    return inlineOnBare === undefined ? null : `--${inlineOnBare.slice(2, inlineOnBare.indexOf('='))} takes no value`
+  }
   const named = [...new Set(unknown)].map((n) => `--${n}`).join(', ')
   const takes =
     own.length === 0

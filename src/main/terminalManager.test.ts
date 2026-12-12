@@ -353,6 +353,83 @@ describe('TerminalManager', () => {
       expect(mgr.adopt({ kind: 'terminal', id: 'term-from-host', pty: new FakePty(), restore: {} })).toBeNull()
       expect(mgr.list('D:/p')).toEqual([])
     })
+
+    // An agent terminal's note names a folder too; read as a terminal's, it would put the agent in the bottom panel.
+    it("refuses an agent terminal's note", async () => {
+      const { mgr } = setup()
+      expect(mgr.adopt({ kind: 'agent', id: 'agt_0123456789ab', pty: new FakePty(), restore: { agentId: 'ext_1', cwd: 'D:/p', projectPath: 'D:/p' } })).toBeNull()
+      expect(mgr.holds('agt_0123456789ab')).toBe(false)
+    })
+  })
+
+  // S5b Task 8: an Antigravity or OpenCode session the Host started (note kind `agent`) is held here under its session id
+  // (ruling R6: the tab's terminal id is the `agt_` id), so the renderer types into it, sizes it and reads its output on
+  // the terminal channels as it does a shell's. It is never one of a project's terminals: the bottom panel lists those.
+  describe('adoptAgent', () => {
+    const ID = 'agt_0123456789ab'
+    const restore = { agentId: 'ext_1', cwd: 'D:/work/app', title: 'fix the build', conversationId: 'conv-1' }
+
+    it('holds an agent pty under its session id, and keeps it out of every project terminal list', async () => {
+      const { mgr } = setup()
+      const data: { id: string; data: string }[] = []
+      const exits: { id: string; exitCode: number }[] = []
+      mgr.onData = (e) => data.push(e)
+      mgr.onExit = (e) => exits.push(e)
+      const pty = new FakePty()
+      ;(pty as FakePty).outlivesApp = true
+      expect(mgr.adoptAgent({ kind: 'agent', id: ID, pty, restore })).toEqual({ id: ID, ...restore })
+      expect(mgr.holds(ID)).toBe(true)
+      expect(mgr.agentOf(ID)).toEqual({ id: ID, ...restore })
+      expect(mgr.list('D:/work/app')).toEqual([])
+      expect(mgr.runningAppOwned()).toEqual([])
+      // The Host's replay and what follows land in its buffer, which the agent list hands out
+      pty.dataCb('\x1b[2Jagy> ')
+      expect(data).toEqual([{ id: ID, data: '\x1b[2Jagy> ' }])
+      expect(mgr.agentList()).toEqual([{ id: ID, ...restore, buffer: '\x1b[2Jagy> ' }])
+      mgr.write(ID, 'y')
+      mgr.resize(ID, 100, 30)
+      expect(pty.written).toEqual(['y'])
+      expect(pty.resized).toEqual([{ cols: 100, rows: 30 }])
+      // Closing the app leaves the Host's agent running
+      mgr.closeAppOwned()
+      expect(pty.killed).toBe(false)
+      pty.exitCb({ exitCode: 0 })
+      expect(exits).toEqual([{ id: ID, exitCode: 0 }])
+      expect(mgr.holds(ID)).toBe(false)
+      expect(mgr.agentOf(ID)).toBeNull()
+      expect(mgr.agentList()).toEqual([])
+    })
+
+    // Final review, Important 1: the folder of an agent terminal session main holds is a session's folder, which main's
+    // folder check allows, so the tab's stop and resume, and a file its terminal links to, are not refused for it
+    it('names the folders of the agent sessions it holds, and of nothing else', async () => {
+      const { mgr } = setup()
+      expect(mgr.agentCwds()).toEqual([])
+      const pty = new FakePty()
+      ;(pty as FakePty).outlivesApp = true
+      mgr.adoptAgent({ kind: 'agent', id: ID, pty, restore })
+      mgr.adoptAgent({ kind: 'agent', id: 'agt_ba9876543210', pty: new FakePty(), restore: { agentId: 'ext_1', cwd: 'E:/other' } })
+      mgr.adopt({ kind: 'terminal', id: 'term-1', pty: new FakePty(), restore: { projectPath: 'F:/shell' } })
+      expect(mgr.agentCwds()).toEqual(['D:/work/app', 'E:/other'])
+      pty.exitCb({ exitCode: 0 })
+      expect(mgr.agentCwds()).toEqual(['E:/other'])
+    })
+
+    it('reads a note without a title or a conversation, and leaves out a conversation that is not a string', async () => {
+      const { mgr } = setup()
+      expect(mgr.adoptAgent({ kind: 'agent', id: ID, pty: new FakePty(), restore: { agentId: 'ext_1', cwd: 'D:/p', title: null } })).toEqual({ id: ID, agentId: 'ext_1', cwd: 'D:/p', title: null })
+      const other = 'agt_ba9876543210'
+      expect(mgr.adoptAgent({ kind: 'agent', id: other, pty: new FakePty(), restore: { agentId: 'ext_1', cwd: 'D:/p', conversationId: 7 } })).toEqual({ id: other, agentId: 'ext_1', cwd: 'D:/p', title: null })
+    })
+
+    it('refuses a note of another kind, an id that is not an agent session id, or a restore it cannot read', async () => {
+      const { mgr } = setup()
+      expect(mgr.adoptAgent({ kind: 'terminal', id: ID, pty: new FakePty(), restore })).toBeNull()
+      expect(mgr.adoptAgent({ kind: 'agent', id: 'trm_1', pty: new FakePty(), restore })).toBeNull()
+      for (const bad of [{}, { agentId: 'ext_1' }, { cwd: 'D:/p' }, { agentId: '', cwd: 'D:/p' }, { agentId: 'ext_1', cwd: '' }, { agentId: 'ext_1', cwd: 'D:/p', title: 3 }])
+        expect(mgr.adoptAgent({ kind: 'agent', id: ID, pty: new FakePty(), restore: bad as Record<string, unknown> }), JSON.stringify(bad)).toBeNull()
+      expect(mgr.holds(ID)).toBe(false)
+    })
   })
 })
 

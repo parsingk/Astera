@@ -406,6 +406,19 @@ describe('unknownFlagError — 공개 명령은 모르는 플래그를 거절한
     return unknownFlagError(parsed.cmd, argv)
   }
 
+  it('refuses an inline value on a flag that takes no value, and accepts the bare flag and a declared value flag', () => {
+    expect(check('tasks repair --task tsk_1 --dry-run=true')).toContain('--dry-run takes no value')
+    expect(check('tasks repair --task tsk_1 --dry-run')).toBeNull()
+    expect(check('tasks repair --task=tsk_1 --dry-run')).toBeNull()
+  })
+
+  it('reads --name=value as the flag --name: a declared one passes, an unknown one is named without its value', () => {
+    expect(check('runs wait --id=run_1 --timeout-ms=600000')).toBeNull()
+    const err = check('runs wait --id=run_1 --nope=1')
+    expect(err).toContain('does not take --nope:')
+    expect(err).not.toContain('--nope=1')
+  })
+
   it('선언하지 않은 플래그는 그 이름과 그 명령이 받는 플래그를 말한다', () => {
     const err = check('runs wait --id run_1 --timeout 30m')
     expect(err).toContain('--timeout')
@@ -477,6 +490,52 @@ describe('unknownFlagError — 공개 명령은 모르는 플래그를 거절한
   it('stdin 으로 받는 플래그도 선언된 것만 받는다', () => {
     expect(check('tasks add --job j --account a --spec -')).toBeNull()
     expect(check('tasks add --job j --account a --body -')).toContain('--body')
+  })
+
+  // Universal agents Task 18: a Task names its own reviewer when it is added, as `tasks review --reviewer` names one
+  it('tasks add takes --reviewer, one account id or one external agent id', () => {
+    expect(check('tasks add --run r --account a --spec s --review --reviewer ext_0a1b2c3d')).toBeNull()
+    const about = (USAGE['tasks-add'].flags ?? []).find((f) => f.name === 'reviewer')
+    expect(about?.value).toBe('<accountId|ext_id>')
+    expect(about?.about).toContain('`agents eligible --role reviewer`')
+  })
+
+  // S5 Task 9: an ACP agent session, by flags only (OPERANDS untouched)
+  it('sessions create takes --agent, and cancel, option and stop take the session by --id', () => {
+    expect(check('sessions create --agent ext_0000abcd --cwd . --title t --prompt hi --unattended hold')).toBeNull()
+    expect(check('sessions list --acp')).toBeNull()
+    expect(check('sessions cancel --id acp_0123456789ab')).toBeNull()
+    expect(check('sessions option --id acp_0123456789ab --config mode --value code')).toBeNull()
+    expect(check('sessions stop --id acp_0123456789ab')).toBeNull()
+    expect(check('sessions stop --id acp_0123456789ab --force')).toMatch(/does not take --force/)
+    for (const cmd of ['sessions-cancel', 'sessions-option', 'sessions-stop'] as const) expect(OPERANDS[cmd], cmd).toBeUndefined()
+    expect((USAGE['sessions-option'].flags ?? []).filter((f) => f.required).map((f) => f.name)).toEqual(['id', 'config', 'value'])
+  })
+
+  // S5 Task 10: an ACP agent session resumed natively, or restarted from its record with --checkpoint
+  it('sessions resume takes the session by --id and --checkpoint as a switch', () => {
+    expect(check('sessions resume --id acp_0123456789ab')).toBeNull()
+    expect(check('sessions resume --id acp_0123456789ab --checkpoint')).toBeNull()
+    expect(check('sessions resume --id acp_0123456789ab --force')).toMatch(/does not take --force/)
+    expect(OPERANDS['sessions-resume']).toBeUndefined()
+    const flags = USAGE['sessions-resume'].flags ?? []
+    expect(flags.map((f) => [f.name, f.required === true, f.value ?? null])).toEqual([
+      ['id', true, '<sessionId>'],
+      ['checkpoint', false, null]
+    ])
+    expect(USAGE['sessions-resume'].detail).toContain('--checkpoint')
+  })
+
+  // S5b Task 7: an agent's own terminal (Antigravity, OpenCode), started with --agent --kind terminal
+  it('sessions create --agent takes --kind terminal, and each agent session command says what it does to one', () => {
+    expect(check('sessions create --agent ext_0000a9a9 --kind terminal --cwd . --title t')).toBeNull()
+    const create = USAGE['sessions-create'].detail ?? ''
+    expect(create).not.toMatch(/--roll-accounts and --kind terminal are refused/)
+    expect(create).toMatch(/--kind terminal/)
+    expect(create).toMatch(/Antigravity/)
+    expect(create).toMatch(/OpenCode/)
+    for (const cmd of ['sessions-list', 'sessions-read', 'sessions-send', 'sessions-stop', 'sessions-resume', 'sessions-cancel', 'sessions-option'] as const)
+      expect(USAGE[cmd].detail, cmd).toMatch(/terminal agent session/)
   })
 })
 

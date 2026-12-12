@@ -99,3 +99,11 @@ export function routedDriver(
     deliver: (sessionId, text, by) => (isChat(sessionId) ? chat : pty).deliver(sessionId, text, by)
   }
 }
+
+/** An agent session (an `agt_` terminal or an `acp_` chat, from `isAgent`) goes to `agent`, whose own input path
+ *  decides when it is safe to type; everything else goes to `rest`. Asked on every call, as routedDriver's kind is. */
+export function agentRoutedDriver(isAgent: (sessionId: string) => boolean, agent: SessionDriver, rest: SessionDriver): SessionDriver {
+  return {
+    deliver: (sessionId, text, by) => (isAgent(sessionId) ? agent : rest).deliver(sessionId, text, by)
+  }
+}

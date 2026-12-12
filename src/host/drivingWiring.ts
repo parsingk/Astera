@@ -27,6 +27,7 @@ import { createHostDriving, type HostDriving } from './driving'
 import { createHostRecovery, type HostRecovery } from './recovery'
 import { createLostGateGuard } from './lostGateGuard'
 import type { HostJournal } from './hostJournal'
+import type { SessionState } from '../core/hooks/sessionState'
 import type { HostOrch } from './orch'
 import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
@@ -68,6 +69,8 @@ export function composeHostDriving(a: {
   /** The chat sessions' line processes, read by the loop's `sessionAlive` (spec E5). Absent in test rigs. */
   procs?: ProcRegistry
   spawner: HostSpawner
+  /** The agent terminal manager's `turnOf`, read at the call (the manager is built after this wiring). */
+  agentTurn?: (id: string) => { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
   worktrees: HostWorktrees
   orch(): HostOrch
   server(): { hasApp(): boolean; appsKeep(duty: string): boolean; broadcast(m: HostMessage, to?: (yields: ReadonlySet<string>) => boolean): void; lastAppPid?(): number | null }
@@ -156,6 +159,7 @@ export function composeHostDriving(a: {
 
   const driving = createHostDriving({
     profileDir: a.profileDir,
+    ...(a.agentTurn ? { agentTurn: a.agentTurn } : {}),
     recovery,
     guard,
     // C5: every member is read at the call.

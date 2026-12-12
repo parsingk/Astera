@@ -20,6 +20,9 @@ import {
   type CwdStore
 } from './projects'
 import { ScanProgress, type ScanProgressEvent } from './scanProgress'
+import { PREVIEW_TURNS, lastTurns } from './parser'
+import { agentEntryOf, agentProjectsOf, type AgentHistorySource } from '../agentHistory/sources'
+import type { AgentConversation } from '../agentHistory/types'
 
 // Paths compare through comparablePath (core/files/tree.ts): case folded on win32 and darwin, exact on linux.
 
@@ -31,6 +34,16 @@ const UPDATE_DEBOUNCE_MS = 150
  *  chokidar's awaitWriteFinish used to hide that by staying silent mid-write; a native watcher emits
  *  per append, so the ceiling has to be stated. */
 const UPDATE_MAX_WAIT_MS = 1000
+/** A running agent writes its store about once a second, and every re-read is a copy of the whole store, so a source's
+ *  watch drops its list at most once per this long. The last change of a burst is dropped at the end of the span, so
+ *  the final state still lands; until then the list read last keeps being served. */
+const AGENT_SOURCE_REREAD_MS = 5000
+
+/** An agent source's read: its conversations, and whether the read failed (then there are none to show, and none known). */
+interface AgentRead {
+  list: AgentConversation[]
+  failed: boolean
+}
 
 /** Either watcher kind behind the one thing this file does with them. */
 interface WatchHandle {
@@ -116,13 +129,32 @@ export class HistoryIndex {
   // a changed file misses on its own. Absent a persisted one (tests, a caller without userData), it
   // lives in memory for the life of this object.
   private readonly store: CwdStore
+  // Each agent source's list as last read, and whether that read failed (a failed read is cached with no rows, so it is
+  // told once). Dropped by invalidate() and by the source's own watch.
+  private agentLists = new Map<string, AgentRead>()
+  // Bumped by a source's watch, so a read that started before the change does not cache its pre-change list.
+  // Per source, so a busy agent store leaves a Claude/Codex build alone.
+  private agentVersions = new Map<string, number>()
+  // The read of each source in progress, shared by every caller that asks meanwhile: after an update the project list
+  // and each expanded project's sessions are asked for at once. Dropped with the list, so a caller after a change
+  // never waits on a read that began before it.
+  private agentReads = new Map<string, Promise<AgentRead>>()
+  // Per source: when its watch last dropped the list, and the trailing drop a burst of changes is waiting on.
+  private agentThrottles = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> | null }>()
+  private agentStamp(): number {
+    let n = 0
+    for (const v of this.agentVersions.values()) n += v
+    return n
+  }
 
   constructor(
     private getAccounts: () => Account[],
     private descriptors: Record<Provider, ProviderDescriptor> = makeDescriptors(process.platform),
     cwdCache?: CwdStore,
     /** `watch`: a test seam, node's fs.watch when left out. `log`: where a closed watch is told. */
-    private watchDeps: { watch?: typeof fsWatch; log?: (m: string) => void } = {}
+    private watchDeps: { watch?: typeof fsWatch; log?: (m: string) => void } = {},
+    /** Agents whose conversations are rows beside the accounts' (never accounts themselves, never deleted). */
+    private agentSources: AgentHistorySource[] = []
   ) {
     this.store = cwdCache ?? new MemoryCwdStore()
   }
@@ -167,6 +199,10 @@ export class HistoryIndex {
     await this.closeWatchers()
     if (this.updateTimer) clearTimeout(this.updateTimer)
     this.updateTimer = null
+    for (const t of this.agentThrottles.values()) {
+      if (t.timer) clearTimeout(t.timer)
+      t.timer = null
+    }
   }
 
   /** On adding/removing an account — clears the caches and rebuilds the watcher. Serialized even
@@ -198,6 +234,8 @@ export class HistoryIndex {
     this.projectByDir.clear()
     this.entryById.clear()
     this.projectsByAccount.clear()
+    this.agentLists.clear()
+    this.agentReads.clear()
     this.pendingDirs.clear() // the whole list is being reread, so a per-directory patch is moot
     this.projectsCache = null
   }
@@ -246,6 +284,7 @@ export class HistoryIndex {
   private async buildProjects(): Promise<ProjectSummary[]> {
     if (this.projectsCache) return this.projectsCache
     const gen = this.generation
+    const stamp = this.agentStamp()
     const projects: ProjectSummary[] = []
     for (const account of this.getAccounts()) {
       // Only an account whose rows are actually gone is read from disk again
@@ -258,12 +297,47 @@ export class HistoryIndex {
       if (gen === this.generation) this.projectsByAccount.set(account.id, rows)
       projects.push(...rows)
     }
+    for (const source of this.agentSources) projects.push(...agentProjectsOf(source, await this.agentListOf(source)))
     projects.sort(byUpdatedDesc)
     // A build that started before an invalidate must not write its result back. At startup the first
     // projectsPage is still in flight when the ghost scan lands, and caching that ghost-less list here
     // made the history:updated re-query hand back exactly the list it was meant to replace.
-    if (gen === this.generation) this.projectsCache = projects
+    if (gen === this.generation && stamp === this.agentStamp()) this.projectsCache = projects
     return projects
+  }
+
+  /** A source's conversations. One that cannot be read shows none, so it never stops the others. */
+  private async agentListOf(source: AgentHistorySource): Promise<AgentConversation[]> {
+    return (await this.agentReadOf(source)).list
+  }
+
+  /** A source's last read: its conversations, and whether it failed. Callers that ask while a read is in progress share it. */
+  private agentReadOf(source: AgentHistorySource): Promise<AgentRead> {
+    const cached = this.agentLists.get(source.id)
+    if (cached) return Promise.resolve(cached)
+    const reading = this.agentReads.get(source.id)
+    if (reading) return reading
+    const read = this.readAgentList(source)
+    this.agentReads.set(source.id, read)
+    const done = (): void => {
+      if (this.agentReads.get(source.id) === read) this.agentReads.delete(source.id)
+    }
+    read.then(done, done)
+    return read
+  }
+
+  private async readAgentList(source: AgentHistorySource): Promise<AgentRead> {
+    const gen = this.generation
+    const version = this.agentVersions.get(source.id) ?? 0
+    let read: AgentRead = { list: [], failed: false }
+    try {
+      read = { list: (await source.list()) ?? [], failed: false }
+    } catch (err) {
+      read = { list: [], failed: true }
+      ;(this.watchDeps.log ?? ((m: string) => console.warn(m)))(`history: ${source.id} could not be read: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (gen === this.generation && version === (this.agentVersions.get(source.id) ?? 0)) this.agentLists.set(source.id, read)
+    return read
   }
 
   /** Merge projects whose normalized path is the same (one folder used from several accounts) into
@@ -284,6 +358,15 @@ export class HistoryIndex {
   private async rawEntries(accountId?: string, projectPath?: string): Promise<HistoryEntry[]> {
     const accounts = this.getAccounts().filter((a) => !accountId || a.id === accountId)
     const all: HistoryEntry[] = []
+    for (const source of this.agentSources) {
+      if (accountId && accountId !== source.id) continue
+      for (const c of await this.agentListOf(source)) {
+        if (projectPath && comparablePath(c.folder) !== comparablePath(projectPath)) continue
+        const e = agentEntryOf(source, c)
+        this.entryById.set(e.id, e)
+        all.push(e)
+      }
+    }
     for (const account of accounts) {
       const forProject = this.strategyFor(account).entriesForProject
       if (projectPath && forProject) {
@@ -302,6 +385,43 @@ export class HistoryIndex {
       }
     }
     return all
+  }
+
+  /** Whether an agent source still lists a conversation in this folder. Deleting a hidden project's history asks it:
+   *  agent rows are never deleted, so such a folder would come back to the list if it were un-hidden. Rejects when no
+   *  source that could be read lists it and one could not be read, twice: that store may hold the folder's conversations, so
+   *  "none" would be false (final re-review N1). */
+  async hasAgentHistory(projectPath: string): Promise<boolean> {
+    const key = comparablePath(projectPath)
+    const lists = (read: AgentRead): boolean => read.list.some((c) => comparablePath(c.folder) === key)
+    const failed: [AgentHistorySource, AgentRead][] = []
+    for (const source of this.agentSources) {
+      const read = await this.agentReadOf(source)
+      if (lists(read)) return true
+      if (read.failed) failed.push([source, read])
+    }
+    // A source that could not be read is read once more before "could not tell" (review M5): a store locked for a moment
+    // would otherwise be remembered as unreadable until it changed
+    const unread: string[] = []
+    for (const [source, read] of failed) {
+      const again = await this.agentReadAgain(source, read)
+      if (lists(again)) return true
+      if (again.failed) unread.push(source.id)
+    }
+    if (unread.length > 0) throw new Error(`history: ${unread.join(', ')} could not be read`)
+    return false
+  }
+
+  /** A source read afresh after `failed`: the failure is dropped from the cache (a read already under way is shared). One
+   *  that reads now replaces it in the list too, so the panel, built while it could not be read, is told to ask again. */
+  private async agentReadAgain(source: AgentHistorySource, failed: AgentRead): Promise<AgentRead> {
+    if (this.agentLists.get(source.id) === failed) this.agentLists.delete(source.id)
+    const read = await this.agentReadOf(source)
+    if (!read.failed && this.agentLists.get(source.id) === read) {
+      this.projectsCache = null
+      this.emitUpdated()
+    }
+    return read
   }
 
   /** On expanding a project — parses only that project's (or those projects') transcripts to build
@@ -336,7 +456,8 @@ export class HistoryIndex {
     dirs: string[]
     scanRoots: string[]
   }> {
-    const files = [...new Set((await this.rawEntries(undefined, projectPath)).map((e) => e.filePath))]
+    // An agent row has no file: its store belongs to the agent, and nothing here may touch it.
+    const files = [...new Set((await this.rawEntries(undefined, projectPath)).filter((e) => !e.agent).map((e) => e.filePath))]
     return {
       files,
       dirs: [...new Set(files.map((f) => path.dirname(f)))],
@@ -344,9 +465,22 @@ export class HistoryIndex {
     }
   }
 
+  /** One row by its id, found as preview finds it (listed already, or located through its account or agent source); null
+   *  for one this index does not know. The continue memo reads its row this way (release step 7, Task 5). */
+  async entry(entryId: string): Promise<HistoryEntry | null> {
+    return this.entryById.get(entryId) ?? (await this.locateEntry(entryId))
+  }
+
   async preview(entryId: string): Promise<TranscriptPreview> {
     const entry = this.entryById.get(entryId) ?? (await this.locateEntry(entryId))
     if (!entry) throw new Error(`unknown history entry: ${entryId}`)
+    if (entry.agent) {
+      const source = this.agentSources.find((s) => s.id === entry.accountId)
+      if (!source) throw new Error(`unknown history entry: ${entryId}`)
+      const read = await source.preview(entry.sessionId)
+      const last = lastTurns(read.messages, PREVIEW_TURNS)
+      return { entryId, messages: last.messages, truncated: read.truncated || last.truncated }
+    }
     const account = this.getAccounts().find((a) => a.id === entry.accountId)
     const { messages, truncated } = await this.strategyFor(account ?? {}).preview(entry.filePath)
     return { entryId, messages, truncated }
@@ -420,6 +554,15 @@ export class HistoryIndex {
   /** On an entryById miss — delegates to the strategy (strategyFor) to find the entry by sessionId.
    *  Loading the cache (entryById.set) is done here (the caller), not by the strategy. */
   private async locateEntry(entryId: string): Promise<HistoryEntry | null> {
+    const source = this.agentSources.find((s) => entryId.startsWith(s.id + ':'))
+    if (source) {
+      const id = entryId.slice(source.id.length + 1)
+      const c = (await this.agentListOf(source)).find((x) => x.id === id)
+      if (!c) return null
+      const entry = agentEntryOf(source, c)
+      this.entryById.set(entry.id, entry)
+      return entry
+    }
     const idx = entryId.indexOf(':')
     if (idx < 0) return null
     const accountId = entryId.slice(0, idx)
@@ -499,6 +642,58 @@ export class HistoryIndex {
         await this.startChokidarWatcher(root) // no recursive support (older linux), EMFILE, EPERM…
       }
     }
+    for (const source of this.agentSources) this.watchAgentSource(source, watch, log)
+  }
+
+  /** A source's own folders, not recursive: the files that change when its list does. A folder that is
+   *  not there yet is skipped, as a scan root is; reload() registers it again. */
+  private watchAgentSource(source: AgentHistorySource, watch: typeof fsWatch, log: (m: string) => void): void {
+    for (const { dir, names } of source.watch()) {
+      try {
+        const w = watch(dir, {}, (_type, filename) => {
+          // A platform that cannot name the file might have changed any of them
+          if (filename !== null && !names.test(String(filename))) return
+          this.agentStoreChanged(source)
+        })
+        w.on('error', () => {
+          /* the manual refresh is the fallback */
+        })
+        this.watchers.push(w)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log(`history: could not watch ${dir}: ${(err as Error).message}`)
+      }
+    }
+  }
+
+  /** A source's store changed: its list is dropped now when the last drop is AGENT_SOURCE_REREAD_MS old, else once at
+   *  the end of that span, however many changes come meanwhile. */
+  private agentStoreChanged(source: AgentHistorySource): void {
+    let t = this.agentThrottles.get(source.id)
+    if (!t) {
+      t = { at: Number.NEGATIVE_INFINITY, timer: null }
+      this.agentThrottles.set(source.id, t)
+    }
+    if (t.timer) return // the drop at the end of this span is already due
+    const throttle = t
+    const wait = throttle.at + AGENT_SOURCE_REREAD_MS - Date.now()
+    if (wait <= 0) {
+      this.dropAgentList(source, throttle)
+      return
+    }
+    throttle.timer = setTimeout(() => {
+      throttle.timer = null
+      this.dropAgentList(source, throttle)
+    }, wait)
+  }
+
+  /** The version bump keeps a read that began before the change out of the cache; the next caller reads afresh. */
+  private dropAgentList(source: AgentHistorySource, throttle: { at: number }): void {
+    throttle.at = Date.now()
+    this.agentVersions.set(source.id, (this.agentVersions.get(source.id) ?? 0) + 1)
+    this.agentLists.delete(source.id)
+    this.agentReads.delete(source.id)
+    this.projectsCache = null
+    this.emitUpdated()
   }
 
   /** The fallback path. Resolves once registration is done (chokidar `ready`); a failure before ready

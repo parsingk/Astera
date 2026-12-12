@@ -29,7 +29,9 @@ export const RUN_ID_ARG: Record<string, string> = {
   'runs-changed-files': 'runId',
   'runs-diff': 'runId',
   // G7a final review M3: carrying a Run through GitHub again pushes its branch
-  'runs-reconverge': 'id'
+  'runs-reconverge': 'id',
+  // Universal agents Task 18: the New Task form reads who may review a Task of its Run
+  'agents-eligible': 'run'
 }
 export const TASK_ID_ARG: Record<string, string[]> = {
   'task-update': ['id'],

@@ -7,7 +7,7 @@
 //
 // **Pure, and beside view.ts for view.ts's reason**: the verdict rules are the part worth testing, and a
 // test reaches them here without a Host or a socket.
-import { checkConfigIdsOf, policyOf } from './convergence'
+import { checkConfigIdsOf, ofCurrentRevision, policyOf } from './convergence'
 import type { OrchState } from './state'
 import { checkFailed, failedChecksSummary } from './completion'
 import { oneLine } from './pluginChecks'
@@ -86,9 +86,12 @@ function validationOf(task: Task): TaskValidation {
 }
 
 function reviewOf(s: OrchState, task: Task): TaskReview {
-  const reviews = s.dispatches
-    .filter((d) => d.taskId === task.id && d.review === true)
-    .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+  // The current revision's reviews alone (universal agents Task 12, fix round 1): a revision is reviewed afresh, so an
+  // earlier revision's verdict is not this one's. A Dispatch with no revision is on revision 1
+  const reviews = ofCurrentRevision(
+    s.dispatches.filter((d) => d.taskId === task.id && d.review === true),
+    task
+  ).sort((a, b) => a.startedAt.localeCompare(b.startedAt))
   const issues = task.reviewIssues ?? []
   const required = task.reviewRequested === true || reviews.length > 0
   if (!required) return { required, status: 'not-required', verdict: null, issues }

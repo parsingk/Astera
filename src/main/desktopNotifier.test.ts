@@ -3,6 +3,10 @@ import type { RollStateEvent, SessionInfo } from '../core/types'
 import { DESKTOP_NOTIFY_DEFAULTS, readDesktopNotify, type DesktopNotifySettings } from '../core/notify/settings'
 import { DesktopNotifier, type DesktopShowRequest } from './desktopNotifier'
 import { createAttentionState } from '../core/sessions/attention'
+import { TerminalManager } from './terminalManager'
+import { agentTerminalNameOf, createAgentTerminalStates } from './agentTerminals'
+import type { HostMessage } from '../core/host/protocol'
+import type { PtyLike } from '../core/sessions/pty'
 
 const session = (id: string): SessionInfo => ({
   id,
@@ -463,5 +467,100 @@ describe('DesktopNotifier and a crash loop', () => {
     expect(DESKTOP_NOTIFY_DEFAULTS.pluginsCrashLoop).toBe(true)
     expect(readDesktopNotify({ pluginsCrashLoop: 'no' }).pluginsCrashLoop).toBe(true)
     expect(readDesktopNotify({ pluginsCrashLoop: false }).pluginsCrashLoop).toBe(false)
+  })
+})
+
+// S5b Task 8: an Antigravity or OpenCode session the Host started is no SessionInfo and has no account. Its state reaches the
+// app as the Host's `agent-terminal-state` push, whose `notify` is the Host's rule for telling a person (agentTerminals.ts:
+// never the first state, a move from working to waiting, a move into a prompt). main feeds that to the one attention verdict,
+// and this sink fires from it as it does for every session, with the agent's registered name as the title.
+describe('DesktopNotifier — an agent terminal session', () => {
+  const ID = 'agt_0123456789ab'
+  const rig = (focusedOn: string | null = null) => {
+    const shown: DesktopShowRequest[] = []
+    const attention = createAttentionState()
+    const quietPty: PtyLike = { pid: 1, onData: () => {}, onExit: () => {}, write: () => {}, resize: () => {}, kill: () => {}, pause: () => {}, resume: () => {} }
+    const terminals = new TerminalManager(() => quietPty, 'win32', async () => null)
+    terminals.adoptAgent({ kind: 'agent', id: ID, pty: quietPty, restore: { agentId: 'ext_agy', cwd: 'D:/p', title: null } })
+    const reviewers = [
+      { id: 'ext_oc', name: 'OpenCode', command: 'opencode', args: [] },
+      { id: 'ext_agy', name: 'Antigravity (work)', command: 'agy', args: [] }
+    ]
+    const notifier = new DesktopNotifier({
+      settings: { getDesktopNotify: () => DESKTOP_NOTIFY_DEFAULTS },
+      isFocused: () => focusedOn !== null,
+      getSession: () => null,
+      titleOf: (id) => agentTerminalNameOf(id, { agentOf: (x) => terminals.agentOf(x), reviewers: () => reviewers }),
+      lang: () => 'en',
+      show: (req) => shown.push(req),
+      attention
+    })
+    if (focusedOn !== null) notifier.setActiveSession(focusedOn)
+    const forwarded: unknown[] = []
+    const states = createAgentTerminalStates({ attention, send: (_channel, payload) => forwarded.push(payload) })
+    const push = (s: Omit<Extract<HostMessage, { t: 'agent-terminal-state' }>, 't' | 'id' | 'alive'> & { alive?: boolean }): void =>
+      states.pushed({ t: 'agent-terminal-state', id: ID, alive: true, ...s })
+    return { shown, push, forwarded, attention }
+  }
+  const inputNeeded = { event: 'inputNeeded', sessionId: ID, title: 'Antigravity (work)', body: 'Needs your confirmation' }
+
+  it("an agent terminal moving to waiting with a permission prompt raises the input-needed notification with the agent's name", () => {
+    const r = rig()
+    // agy's sign-in screen, the first state after the start: the person who opened it is looking at it
+    r.push({ state: 'waiting', prompt: 'question', notify: false })
+    r.push({ state: 'working', prompt: null, notify: false })
+    expect(r.shown).toEqual([])
+    r.push({ state: 'waiting', prompt: 'permission', notify: true })
+    expect(r.shown).toEqual([inputNeeded])
+    expect(r.attention.get(ID)).toBe('waiting')
+  })
+
+  it('every push that says to notify fires once, a waiting it moved within included; no other push does', () => {
+    const r = rig()
+    r.push({ state: 'working', prompt: null, notify: false })
+    // The turn ended: the Host tells a person
+    r.push({ state: 'waiting', prompt: null, notify: true })
+    expect(r.shown).toHaveLength(1)
+    // Still waiting, now on a permission: a new thing to answer, so a second notification
+    r.push({ state: 'waiting', prompt: 'permission', notify: true })
+    expect(r.shown).toEqual([inputNeeded, inputNeeded])
+    // A repeat of the same public state (the Host's hidden sign-in bit moved it) that does not say to notify fires nothing
+    r.push({ state: 'waiting', prompt: 'permission', notify: false })
+    r.push({ state: 'waiting', prompt: null, notify: false })
+    expect(r.shown).toHaveLength(2)
+    // Its end and its resume fire nothing either
+    r.push({ state: 'unknown', prompt: null, alive: false, notify: false })
+    r.push({ state: 'unknown', prompt: null, alive: true, notify: false })
+    r.push({ state: 'waiting', prompt: 'question', notify: false })
+    expect(r.shown).toHaveLength(2)
+    // The renderer heard every push, without the Host's notify bit
+    expect(r.forwarded).toHaveLength(8)
+    expect(r.forwarded[2]).toEqual({ id: ID, state: 'waiting', prompt: 'permission', alive: true })
+  })
+
+  it('is held back while its tab is on screen in a focused window, as any session is', () => {
+    const r = rig(ID)
+    r.push({ state: 'working', prompt: null, notify: false })
+    r.push({ state: 'waiting', prompt: 'permission', notify: true })
+    expect(r.shown).toEqual([])
+  })
+
+  it('an agent whose registration is gone, or a session the app does not hold, is told under the fallback title', () => {
+    expect(agentTerminalNameOf(ID, { agentOf: () => ({ agentId: 'ext_gone' }), reviewers: () => [] })).toBeNull()
+    expect(agentTerminalNameOf(ID, { agentOf: () => null, reviewers: () => [{ id: 'ext_gone', name: 'x' }] })).toBeNull()
+    const shown: DesktopShowRequest[] = []
+    const attention = createAttentionState()
+    new DesktopNotifier({
+      settings: { getDesktopNotify: () => DESKTOP_NOTIFY_DEFAULTS },
+      isFocused: () => false,
+      getSession: () => null,
+      titleOf: () => null,
+      lang: () => 'en',
+      show: (req) => shown.push(req),
+      attention
+    })
+    const states = createAgentTerminalStates({ attention, send: () => {} })
+    states.pushed({ t: 'agent-terminal-state', id: ID, state: 'waiting', prompt: 'permission', alive: true, notify: true })
+    expect(shown).toEqual([{ ...inputNeeded, title: 'Astera' }])
   })
 })

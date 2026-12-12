@@ -31,6 +31,13 @@ const of = (externalReviewers: unknown, reviewBy?: unknown): ReturnType<typeof r
   reviewerSettingsOf({ externalReviewers, reviewBy })
 
 describe('reviewerSettingsOf', () => {
+  it('keeps source detected or manual and hidden true, and drops any other value of them', () => {
+    const base = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const }
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, source: 'detected', hidden: true }] }).reviewers).toEqual([{ ...base, source: 'detected', hidden: true }])
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, source: 'manual' }] }).reviewers).toEqual([{ ...base, source: 'manual' }])
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, source: 'auto', hidden: 'yes' }] }).reviewers).toEqual([base])
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, hidden: false }] }).reviewers).toEqual([base])
+  })
   it('is empty for a missing object, missing fields or the wrong shapes', () => {
     expect(reviewerSettingsOf(null)).toEqual(EMPTY_REVIEWER_SETTINGS)
     expect(reviewerSettingsOf({})).toEqual({ reviewers: [], reviewBy: null })
@@ -121,11 +128,24 @@ describe('helpers', () => {
     expect(chosenReviewer(EMPTY_REVIEWER_SETTINGS)).toBeNull()
     expect(chosenReviewer({ reviewers: s.reviewers, reviewBy: null })).toBeNull()
   })
+  // R8 (2026-12-12): a Task with 검토 ticked and no reviewer of its own is reviewed by Settings > 검토자's choice, and that
+  // choice can be the Antigravity or OpenCode registration the agent search made, as it can be any registered reviewer
+  it('Settings’ choice can be a detected Antigravity or OpenCode registration, kept through the settings file', () => {
+    const agy = { id: 'ext_00000001', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity', source: 'detected' }
+    const oc = { id: 'ext_00000002', name: 'OpenCode', command: 'C:\\npm\\opencode.cmd', args: ['acp'], preset: 'opencode', source: 'detected' }
+    for (const pick of [agy, oc]) {
+      const s = reviewerSettingsOf({ externalReviewers: [agy, oc], reviewBy: pick.id })
+      expect(s.reviewBy).toBe(pick.id)
+      expect(chosenReviewer(s)).toMatchObject({ id: pick.id, preset: pick.preset })
+    }
+  })
   it('presets are exact', () => {
     expect(REVIEWER_PRESETS).toEqual([
       { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
       { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'] },
-      { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } }
+      { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
+      { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
+      { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } }
     ])
   })
   it('starts OpenCode from 1.19.6, the version the real start check passed (batch C Task 15)', () => {
@@ -135,6 +155,8 @@ describe('helpers', () => {
     expect(of([entry({ name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })]).reviewers[0].preset).toBe('opencode')
     expect(of([entry({ preset: 'cursor' })]).reviewers[0]).not.toHaveProperty('preset')
     expect(of([entry({ preset: 3 })]).reviewers[0]).not.toHaveProperty('preset')
+    expect(of([entry({ name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness' })]).reviewers[0].preset).toBe('deepseek-harness')
+    expect(of([entry({ name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' })]).reviewers[0].preset).toBe('antigravity')
   })
 })
 
@@ -148,6 +170,14 @@ describe('presetOf', () => {
     expect(presetOf({ command: '/usr/local/bin/opencode', args: ['acp', '--port', '0'] })).toBe('opencode')
     expect(presetOf({ command: 'OpenCode.exe', args: ['acp'] })).toBe('opencode')
     expect(presetOf({ command: 'gemini', args: ['--acp'] })).toBe('gemini')
+  })
+  it('recognises Antigravity and DeepSeek Harness by program and every preset argument', () => {
+    expect(presetOf({ command: 'agy', args: ['acp'] })).toBe('antigravity')
+    expect(presetOf({ command: 'C:\\Users\\x\\AppData\\Local\\agy\\bin\\agy.exe', args: ['acp'] })).toBe('antigravity')
+    expect(presetOf({ command: 'dsh', args: ['--profile', 'acp'] })).toBe('deepseek-harness')
+    expect(presetOf({ command: 'dsh', args: ['--profile', 'acp', '--verbose'] })).toBe('deepseek-harness')
+    expect(presetOf({ command: 'dsh', args: ['web'] })).toBeNull()
+    expect(presetOf({ command: 'dsh', args: ['--profile'] })).toBeNull()
   })
   it('does not take a stored key over a command that is another program', () => {
     expect(presetOf({ command: 'gemini', args: ['--acp'], preset: 'opencode' })).toBe('gemini')

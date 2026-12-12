@@ -1,9 +1,12 @@
 // Pure operations on OrchState. The server and CLI are thin shells over these functions.
 // Every function returns a new state instead of mutating — so tests can assert on arrays directly.
+import type { AgentLimitChoice } from '../agentTerminals/limitChoice'
 import {
   DELIVERY_MAX,
   FAILURE_LIMIT,
   canTransition,
+  capReport,
+  externalWorkSessionId,
   isGitHubGateKind,
   newId,
   placeholderSessionId,
@@ -25,6 +28,7 @@ import {
   type RepairReason,
   type AskedFinding,
   type Project,
+  type ReviewIndependence,
   type Job,
   type JobRun,
   type Task
@@ -49,6 +53,7 @@ import { failedChecksSummary } from './completion'
 import { oneLine, pluginCheckText, skippedResult } from './pluginChecks'
 import { nextGitHubState, type RunGitHubPatch } from '../github/runState'
 import { isLifecycleTask, latestLifecycleTaskOf, lifecycleTaskFor, mergeReadyOf, withLifecycleTask, workerProfileOf } from './lifecycleTask'
+import { appCoordinatorOf } from './appCoordinator'
 
 export interface OrchState {
   /** 계획. 설계 §4 — 여기 있는 것이 "무엇을 시킬 것인가" 이고, 아래 runs 가 "실제로 돈 것" 이다. */
@@ -170,6 +175,15 @@ export function placedByApp(job: Job | undefined, run: JobRun): boolean {
   return job?.autoDispatch === true || run.autoDispatch === true
 }
 
+/** Whether Astera gives this Run a worktree of its own: the app or the Host makes one lazily before the first slot of a Run
+ *  it places, and one is made at the hand-over for a coordinator Astera starts (`appCoordinatorOf(job)`: an account or an agent). A Run
+ *  that is neither (run-create's, driven by the session that made it) works where its coordinator puts it, `'current'`
+ *  by default. worker-start refuses a start with no `--worktree` on a Run Astera gives one before it has it, and the
+ *  dispatch loop places a delegated Task in the current root of a Run Astera gives none (integrate.ts worksInCurrentRoot). */
+export function rootFromAstera(job: Job | undefined, run: JobRun): boolean {
+  return placedByApp(job, run) || appCoordinatorOf(job) !== undefined
+}
+
 /**
  * 화면이 건네는 id 를 **회차 id 로** 푼다.
  *
@@ -200,17 +214,28 @@ const gone = <T>(error: string): Res<T> => ({ ok: false, error, missing: true })
 const replace = <T extends { id: string }>(xs: T[], next: T): T[] =>
   xs.map((x) => (x.id === next.id ? next : x))
 
+/** Task `t` as it leaves `failed` for `to` (universal agents Task 14, rulings round C5): a cancel's record is its
+ *  failure's, so a Task set going again in any way is no longer cancelled, and `tasks result` reads what it comes to
+ *  next. `t` itself when it is not leaving `failed` or carries no record. moveTask asks it for every move in the table,
+ *  and task-update for its moves past the table. */
+export function leavingFailed(t: Task, to: Task['status']): Task {
+  if (t.status !== 'failed' || to === 'failed' || t.cancelled === undefined) return t
+  const { cancelled: _over, ...rest } = t
+  return rest
+}
+
 /** Move a Task's status. null if the transition is not allowed (the caller turns it into an error) */
 function moveTask(t: Task, to: Task['status'], now: string): Task | null {
   if (t.status === to) return t
   if (!canTransition(t.status, to)) return null
+  const left = leavingFailed(t, to)
   // A skipped round goes with its round (plugin Phase 5 C9; 5a final review C1): out of `validating`, it is over. So
   // does a lifecycle round handed to the Host (GitHub lifecycle G3a final review I1): the next round is handed fresh.
-  if (to !== 'validating' && (t.checkResume !== undefined || t.ciWait !== undefined)) {
-    const { checkResume: _over, ciWait: _handedOver, ...rest } = t
+  if (to !== 'validating' && (left.checkResume !== undefined || left.ciWait !== undefined)) {
+    const { checkResume: _over, ciWait: _handedOver, ...rest } = left
     return { ...rest, status: to, updatedAt: now }
   }
-  return { ...t, status: to, updatedAt: now }
+  return { ...left, status: to, updatedAt: now }
 }
 
 /** The Task's skipped round (plugin Phase 5 C9), when it is still the round of the Task's latest attempt; null
@@ -254,6 +279,13 @@ export function createJob(
      *  아는 것이고, 부르는 쪽(server.ts 의 run-create)이 실재하는 계정인지 본다.
      *  Task.accountIds 와 같은 관례다. */
     coordinatorAccountId?: string
+    /** A registered agent (`ext_` id) Astera starts as the coordinator; exclusive with coordinatorAccountId. The caller
+     *  checks the registration, as it does the account. */
+    coordinatorAgentId?: string
+    /** The one account an agent coordinator may start work on; only with coordinatorAgentId. */
+    workerAccountId?: string
+    /** The limit auto-resume choice of an Antigravity coordinator; only with coordinatorAgentId. */
+    coordinatorLimitResume?: AgentLimitChoice
     autoDispatch?: boolean
     /** 사용자가 '실행' 을 누르기 전까지 아무것도 시작하지 않게 한다 — Job.pendingStart 의 주석 */
     pendingStart?: boolean
@@ -276,6 +308,9 @@ export function createJob(
   now: string
 ): Res<Job> {
   if (!a.objective.trim()) return err('objective is required')
+  if (a.coordinatorAccountId && a.coordinatorAgentId) return err('a Job takes a coordinator account or a coordinator agent, not both')
+  if (a.workerAccountId && !a.coordinatorAgentId) return err('a worker account goes with a coordinator agent')
+  if (a.coordinatorLimitResume && !a.coordinatorAgentId) return err('a limit resume goes with a coordinator agent')
   const job: Job = {
     id: newId('job'),
     objective: a.objective,
@@ -288,6 +323,9 @@ export function createJob(
     // 빈 문자열은 싣지 않는다 — "지정 없음" 과 값이 갈라지고, 그 구분으로 코디네이터를 띄울지
     // 정하기 때문이다
     ...(a.coordinatorAccountId ? { coordinatorAccountId: a.coordinatorAccountId } : {}),
+    ...(a.coordinatorAgentId ? { coordinatorAgentId: a.coordinatorAgentId } : {}),
+    ...(a.workerAccountId ? { workerAccountId: a.workerAccountId } : {}),
+    ...(a.coordinatorLimitResume ? { coordinatorLimitResume: a.coordinatorLimitResume } : {}),
     ...(a.agentProfileId ? { agentProfileId: a.agentProfileId } : {}),
     ...(a.sandboxed ? { sandboxed: true as const } : {}),
     ...(a.createdBy ? { createdBy: a.createdBy } : {}),
@@ -363,7 +401,7 @@ export function startJobRun(s: OrchState, jobId: string, now: string): Res<JobRu
     // U1 and R2: a Run of a scheduled Job with no coordinator account is placed automatically, as
     // `jobs run` places one of a Job without a coordinator. Decided here, from the Job as it is now,
     // and stamped on this Run only (JobRun.autoDispatch says why not on the Job).
-    ...(job.schedule !== undefined && job.coordinatorAccountId === undefined ? { autoDispatch: true } : {})
+    ...(job.schedule !== undefined && appCoordinatorOf(job) === undefined ? { autoDispatch: true } : {})
   }
   // createdAt 오름차순 — snapshotFor 가 쓰는 순서이고, 의존 사슬을 읽는 순서다
   const byCreated = (a: Task, b: Task): number => a.createdAt.localeCompare(b.createdAt)
@@ -401,6 +439,8 @@ export function startJobRun(s: OrchState, jobId: string, now: string): Res<JobRu
     ...(t.validateConfigId !== undefined ? { validateConfigId: t.validateConfigId } : {}),
     ...(t.validateConfigIds?.length ? { validateConfigIds: [...t.validateConfigIds] } : {}),
     ...(t.reviewRequested ? { reviewRequested: true } : {}),
+    // Universal agents Task 18: the reviewer a planned Task names reviews every Run's copy of it
+    ...(t.reviewer !== undefined ? { reviewer: 'agentId' in t.reviewer ? { agentId: t.reviewer.agentId } : { accountIds: [...t.reviewer.accountIds] } } : {}),
     status: 'pending',
     consecutiveFailures: 0,
     createdAt: now,
@@ -671,6 +711,12 @@ export function createTask(
     validateConfigId?: string
     validateConfigIds?: string[]
     reviewRequested?: boolean
+    /** Universal agents Task 10 (`tasks delegate`): the criteria, who delegated it, who reviews it, and that Astera
+     *  places it whoever drives its Run. The caller (delegate.ts) has checked them. */
+    acceptanceCriteria?: string[]
+    delegation?: { by: string; key?: string; at: string }
+    reviewer?: { agentId: string } | { accountIds: string[] }
+    hostPlaced?: true
   },
   now: string
 ): Res<Task> {
@@ -705,6 +751,10 @@ export function createTask(
     ...(a.validateConfigId ? { validateConfigId: a.validateConfigId } : {}),
     ...(a.validateConfigIds?.length ? { validateConfigIds: a.validateConfigIds } : {}),
     ...(a.reviewRequested ? { reviewRequested: a.reviewRequested } : {}),
+    ...(a.acceptanceCriteria?.length ? { acceptanceCriteria: a.acceptanceCriteria } : {}),
+    ...(a.delegation ? { delegation: a.delegation } : {}),
+    ...(a.reviewer ? { reviewer: a.reviewer } : {}),
+    ...(a.hostPlaced ? { hostPlaced: true as const } : {}),
     status: 'pending',
     consecutiveFailures: 0,
     createdAt: now,
@@ -713,6 +763,9 @@ export function createTask(
   const tasks = recomputeReady([...s.tasks, task])
   return ok({ ...s, tasks }, tasks.find((t) => t.id === task.id)!)
 }
+
+/** The revision a Dispatch is opened on, written only when the Task is past its first (absent means 1, `revisionOf`). */
+const revisionStamp = (task: Task): { revision?: number } => (task.revision !== undefined ? { revision: task.revision } : {})
 
 export function openDispatch(
   s: OrchState,
@@ -733,6 +786,9 @@ export function openDispatch(
     reusesSession?: boolean
     /** A repair a person asked for, with the findings they chose (Phase 3 Part 1, taskRepair.ts). */
     askedFindings?: AskedFinding[]
+    /** The external agent that works this attempt: a repair a person grants an external agent's Task (universal agents
+     *  Task 17, exec/repair.ts repairOnce). It runs as no agent profile. */
+    externalAgent?: { id: string; name: string }
   },
   now: string
 ): Res<Dispatch> {
@@ -776,7 +832,7 @@ export function openDispatch(
   if (sessionOpen) return err(`sessionId already in use by an open dispatch: ${sessionOpen.id}`)
   const moved = moveTask(task, 'dispatched', now)
   if (!moved) return err(`cannot dispatch from status: ${task.status}`)
-  const profile = a.reusesSession ? undefined : workerProfileOf(s, task)
+  const profile = a.reusesSession || a.externalAgent ? undefined : workerProfileOf(s, task)
   const dispatch: Dispatch = {
     id: newId('dsp'),
     taskId: a.taskId,
@@ -794,6 +850,8 @@ export function openDispatch(
     // 리뷰 Finding 3).
     ...(a.ignoreCircuit ? { grantedExtra: true } : {}),
     ...(a.askedFindings && a.askedFindings.length > 0 ? { askedFindings: a.askedFindings } : {}),
+    ...revisionStamp(task),
+    ...(a.externalAgent ? { externalAgent: a.externalAgent } : {}),
     // The worker's spawn reads it from here (worker-start, recovery): what the Task runs as when it is opened
     ...(profile !== undefined ? { agentProfileId: profile } : {})
   }
@@ -882,7 +940,10 @@ export function applyWorkerDone(
     ...dispatch,
     outcome: a.outcome,
     endedAt: now,
-    workerState: a.outcome === 'succeeded' ? 'stopped' : 'failed'
+    workerState: a.outcome === 'succeeded' ? 'stopped' : 'failed',
+    // What the worker said, untrusted words kept apart from the Host's own evidence (task-result); a review's body is no
+    // attempt's report
+    ...(dispatch.review ? {} : { report: capReport(a.body) })
   }
   let state: OrchState = {
     ...s,
@@ -1178,6 +1239,18 @@ export function answerCheckUnavailable(
 export type RepairTarget =
   | { kind: 'same-session'; sessionId: string; cwd: string; provider: Provider; accountId: string }
   | { kind: 'fresh'; cwd: string; provider: Provider; accountId: string }
+  /** An external agent's Task (universal agents Task 17): that same registration works the repair, through the external
+   *  work driver, in the folder its last attempt worked in. It has no account; `provider` is the placeholder that attempt
+   *  carried. Never an account worker (Phase 5 A1 final review I5). */
+  | { kind: 'external'; cwd: string; provider: Provider; agent: { id: string; name: string } }
+
+/** Who works a repair Dispatch opened on `target`: its session, account and external agent. An external agent's has a
+ *  made-up `acp:` session and no account, as `external-work-start` opens one (universal agents Task 17); the others are
+ *  the live session typed into, or a placeholder until a fresh worker starts. */
+export function repairSeatOf(target: RepairTarget): { provider: Provider; accountId: string; sessionId: string; externalAgent?: { id: string; name: string } } {
+  if (target.kind === 'external') return { provider: target.provider, accountId: '', sessionId: externalWorkSessionId(), externalAgent: { id: target.agent.id, name: target.agent.name } }
+  return { provider: target.provider, accountId: target.accountId, sessionId: target.kind === 'same-session' ? target.sessionId : placeholderSessionId() }
+}
 
 /** validating·reviewing 에서 repair Dispatch 를 여는 **유일한** 자리(설계 §5.1). openDispatch 와 다른 점:
  *  - Task 가 validating 또는 reviewing 이어야 한다 — 판정이 도착한 뒤다.
@@ -1199,18 +1272,20 @@ export function openRepairDispatch(
   const prior = latestImplDispatch(s, a.taskId)
   // A lifecycle Task has no attempt of its own before its first repair (GitHub lifecycle G3c1, design §3.4)
   if (!prior && !isLifecycleTask(task)) return err(`no implementation dispatch for task ${a.taskId}`)
-  const sessionId = a.target.kind === 'same-session' ? a.target.sessionId : placeholderSessionId()
+  const seat = repairSeatOf(a.target)
+  const sessionId = seat.sessionId
   const sessionOpen = s.dispatches.find((d) => d.sessionId === sessionId && !d.outcome && !d.endedAt)
   if (sessionOpen) return err(`sessionId already in use by an open dispatch: ${sessionOpen.id}`)
   const moved = moveTask(task, 'dispatched', now)
   if (!moved) return err(`cannot dispatch from status: ${task.status}`)
-  // A same-session repair types into a session already running as whatever it was started as
-  const profile = a.target.kind === 'same-session' ? undefined : workerProfileOf(s, task)
+  // A same-session repair types into a session already running as whatever it was started as, and an external agent runs
+  // as no agent profile
+  const profile = a.target.kind === 'fresh' ? workerProfileOf(s, task) : undefined
   const dispatch: Dispatch = {
     id: newId('dsp'),
     taskId: a.taskId,
-    provider: a.target.provider,
-    accountId: a.target.accountId,
+    provider: seat.provider,
+    accountId: seat.accountId,
     sessionId,
     cwd: a.target.cwd,
     specPath: '',
@@ -1219,6 +1294,9 @@ export function openRepairDispatch(
     workerState: 'ready',
     retained: false,
     repair: a.reason,
+    ...revisionStamp(task),
+    // The external work driver runs it (exec/repair.ts performRepair), as it runs that agent's every attempt
+    ...(seat.externalAgent ? { externalAgent: seat.externalAgent } : {}),
     // performRepair's spawn reads it from here, borrowed with the accounts for a lifecycle Task (workerProfileOf)
     ...(profile !== undefined ? { agentProfileId: profile } : {})
   }
@@ -1320,10 +1398,9 @@ function routeFailure(
         task: a.task,
         kind: 'convergence-blocked',
         key: 'jobs.convergence.gate.repairFailed',
-        // An external agent's work has no account worker to repair it (Phase 5 A1 final review I5)
-        reason: latestImplDispatch(s, a.task.id)?.externalAgent
-          ? 'an external agent worked this Task, and an automatic repair needs an account worker: fix it by hand, or make a Task that runs on an account'
-          : 'no repair target was supplied',
+        // An external agent's Task too: its target is that same agent (universal agents Task 17), and with none supplied no
+        // account worker is assumed
+        reason: 'no repair target was supplied',
         lang: a.lang
       },
       now
@@ -1581,6 +1658,12 @@ export function openReviewDispatch(
     specPath: string
     /** Set when an external reviewer, not a Claude/Codex session, does this review */
     externalReviewer?: { id: string; name: string }
+    /** The head this review judges, for a Task that is not a lifecycle Task (universal agents Task 13: its own reviewer
+     *  reviews its current revision's last attempt, at the head that attempt recorded). A lifecycle Task's is its Run's
+     *  pushed head, whatever this says. */
+    reviewHead?: string
+    /** How the reviewer stands to the implementer, when the Task's own reviewer takes the review (Dispatch.independence) */
+    independence?: ReviewIndependence
   },
   now: string
 ): Res<Dispatch> {
@@ -1606,12 +1689,14 @@ export function openReviewDispatch(
     review: true,
     startedAt: now,
     workerState: 'ready',
-    retained: false
+    retained: false,
+    ...revisionStamp(task)
   }
   // A lifecycle review reads the head Astera pushed (G5b): the verdict's merge-ready needs to know which
-  const reviewHead = isLifecycleTask(task) ? s.runs.find((r) => r.id === task.runId)?.githubState?.lastPushedSha : undefined
+  const reviewHead = isLifecycleTask(task) ? s.runs.find((r) => r.id === task.runId)?.githubState?.lastPushedSha : a.reviewHead
   if (reviewHead !== undefined) dispatch.reviewHead = reviewHead
   if (a.externalReviewer) dispatch.externalReviewer = { id: a.externalReviewer.id, name: a.externalReviewer.name }
+  if (a.independence !== undefined) dispatch.independence = a.independence
   return ok({ ...s, dispatches: [...s.dispatches, dispatch] }, dispatch)
 }
 
@@ -1795,10 +1880,10 @@ export function applyReviewResult(
  *  남긴 후속이고 여기서 새로 풀지 않는다. */
 export function blockForReview(
   s: OrchState,
-  a: { taskId: string; reason: string },
+  a: { taskId: string; reason: string; chosenReviewer?: string },
   now: string
 ): Res<Gate> {
-  return createGate(
+  const r = createGate(
     s,
     {
       taskId: a.taskId,
@@ -1806,6 +1891,11 @@ export function blockForReview(
     },
     now
   )
+  // The Task's own reviewer could not run (universal agents Task 13, fix round 1): marked, so `tasks review` may choose
+  // again over this Gate
+  if (!r.ok || a.chosenReviewer === undefined) return r
+  const gate: Gate = { ...r.value, chosenReviewer: a.chosenReviewer }
+  return ok({ ...r.state, gates: r.state.gates.map((g) => (g.id === gate.id ? gate : g)) }, gate)
 }
 
 /** Settle unanswered questions without an answer — never delete them. An unacked Delivery's
@@ -1813,7 +1903,7 @@ export function blockForReview(
  *  Delivery is replayed the now-nonexistent id is silently filtered out and an empty batch comes
  *  back under the same delivery id — and if the coordinator mistakes that for "nothing new" and
  *  skips the ack, that Delivery stays open forever and no message after it is ever delivered. */
-const settlePendingQuestions = (ms: Message[], dispatchId: string): Message[] =>
+export const settlePendingQuestions = (ms: Message[], dispatchId: string): Message[] =>
   ms.map((m) =>
     m.type === 'question' && m.dispatchId === dispatchId && !m.answered
       ? { ...m, answered: true, answerBody: '' }

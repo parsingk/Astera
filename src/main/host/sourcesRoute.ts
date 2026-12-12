@@ -79,13 +79,19 @@ export function createSourcesRoute(d: {
     create: async (a) => {
       const p = await projectOf(a.projectPath)
       if (!('id' in p)) return !p.ok && (p.code === 'TIMEOUT' || p.code === 'HOST_LOST') ? { ok: false, code: 'FAILED', message: p.message } : p
+      // An account, or an Antigravity or OpenCode agent and its worker account (release step 2): each as the window gave
+      // it, for the Host's run-create to check, as the CLI's flags are
+      const coordinator = a as { coordinatorAccount?: unknown; coordinatorAgent?: unknown; workerAccount?: unknown; coordinatorLimitResume?: unknown }
       return ask(
         'jobs-create-from-source',
         {
           source: a.source,
           item: a.item,
           project: p.id,
-          coordinatorAccount: a.coordinatorAccount,
+          ...(coordinator.coordinatorAccount !== undefined ? { coordinatorAccount: coordinator.coordinatorAccount } : {}),
+          ...(coordinator.coordinatorAgent !== undefined ? { coordinatorAgent: coordinator.coordinatorAgent } : {}),
+          ...(coordinator.workerAccount !== undefined ? { workerAccount: coordinator.workerAccount } : {}),
+          ...(coordinator.coordinatorLimitResume !== undefined ? { coordinatorLimitResume: coordinator.coordinatorLimitResume } : {}),
           ...(a.convergence === true ? { convergence: true } : {}),
           // G7a: carried through GitHub, as the window turned it on
           ...(a.githubLifecycle === true ? { githubLifecycle: true } : {})

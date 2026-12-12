@@ -73,13 +73,18 @@ const RUN_HIDDEN = [
   'externalCoordinatorSessionId',
   'githubState',
   'endedAt',
-  'report'
+  'report',
+  // When run-merge merged it (universal agents Task 12): the Host's own rule for what may be revised
+  'mergedAt',
+  // The usage of external attempts whose Dispatch was removed (Task 21c): public only through `runs get`'s `externalUsage`
+  'externalUsageCarried'
 ] as const
 
 /** A Job's mark that a sandboxed session made it (final fix pass, C3): the Host's own rule for what its work starts in,
  *  not part of the SDK's contract. So are the remote controller that made it and a revoke's pause (remote governance
- *  design §8.1, §8.2): the Host's own rule for who may resume it. */
-const JOB_HIDDEN = ['sandboxed', 'createdBy', 'pausedBy'] as const
+ *  design §8.1, §8.2): the Host's own rule for who may resume it. And the person's limit auto-resume choice for an
+ *  Antigravity coordinator (release step 9): the app's own argument, which no CLI or MCP flag sets. */
+const JOB_HIDDEN = ['sandboxed', 'createdBy', 'pausedBy', 'coordinatorLimitResume'] as const
 
 /**
  * A Task's fields kept back on purpose: all of them **the ledger the app keeps to drive convergence**. The guide
@@ -108,11 +113,19 @@ const TASK_HIDDEN = [
   // A person's findings and their states (Phase 3 Part 1b): `tasks findings` says them, the DTO does not carry them
   'findingStates',
   // Where each review finding was made (Phase 3 Part 4): the Host's own record, read by the diff and Problems
-  'findingAnchors'
+  'findingAnchors',
+  // The Host placed it itself: its own record, not a script's to read or send
+  'hostPlaced',
+  // Removed review Dispatches whose process end was not seen (universal agents Task 14): what holds a cancel unconfirmed
+  'reviewEndsUnseen',
+  // The outcomes already told to the coordinator (universal agents Task 15): the Host's own dedup record
+  'resultsDelivered'
 ] as const
 
-/** A question's field kept back on purpose: who answered it, the Host's own record for its run report. */
-const QUESTION_HIDDEN = ['resolvedBy'] as const
+/** A question's fields kept back on purpose: who answered it, the Host's own record for its run report; and the chosen
+ *  reviewer a review-start question is about (universal agents Task 13), the Host's own mark for `tasks review`, whose
+ *  question text names it already. */
+const QUESTION_HIDDEN = ['resolvedBy', 'chosenReviewer'] as const
 
 /** A followed event's message body (pages long) and the app's link from an event to a tab. */
 // `github` (G7b): a GitHub line's facts for the app's timeline; the public line says them in its summary
@@ -131,8 +144,11 @@ type _account = NothingLeft<Unlisted<OrchAccount, typeof ACCOUNT_FIELDS, []>>
 type _agentProfile = NothingLeft<Unlisted<AgentProfile, typeof AGENT_PROFILE_FIELDS, []>>
 type _runConfig = NothingLeft<Unlisted<OrchRunConfig, typeof RUN_CONFIG_FIELDS, []>>
 /** The pty and process ids are the Host's own: a controller reads them from the raw reply to subscribe, and a
- *  printed list leaves them out. */
-type _session = NothingLeft<Unlisted<HostSession, typeof SESSION_FIELDS, ['ptyId', 'procId']>>
+ *  printed list leaves them out, as it does an agent session's Slack choice and thread (release step 5): the Host's own
+ *  record, read by its Slack feed. An ACP session's `agent`, `lifecycle` and `restartOf` are public (S5 Task 9). The
+ *  name a person gave an agent session (release step 7, `customTitle`) is printed as its `title` already; the field is the
+ *  app's, which tells a given name from a start title by it. */
+type _session = NothingLeft<Unlisted<HostSession, typeof SESSION_FIELDS, ['ptyId', 'procId', 'slack', 'slackThread', 'customTitle']>>
 type _chatTurn = NothingLeft<Unlisted<ChatTurn, typeof CHAT_TURN_FIELDS, []>>
 type _chatPending = NothingLeft<Unlisted<ChatPending, typeof CHAT_PENDING_FIELDS, []>>
 type _chatPrompt = NothingLeft<Unlisted<ChatPrompt, typeof CHAT_PROMPT_FIELDS, []>>

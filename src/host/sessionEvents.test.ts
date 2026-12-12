@@ -1,11 +1,18 @@
 // Plugin Phase 3 (events and notifications design N2, N3): the session events the Host records. Hook events, the
 // Host's own chats and chains, and what an app forwards become `session.*` drafts, by the rules the desktop
 // notifications follow. The registries and chats are small fakes: only their callbacks are read.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { createHostSessionEvents, SESSION_EVENTS_TRACKED_MAX } from './sessionEvents'
+import { createAgentTerminals } from './agentTerminals'
+import { removeFixture } from '../core/testFixtures'
 import type { EventDraft } from '../core/orchestration/publicEvents'
-import type { HostSession } from '../core/orchestration/command'
+import type { AgentTerminalSignal, HostSession } from '../core/orchestration/command'
 import type { ChatEvent } from '../core/chat/types'
+import type { ExternalReviewer } from '../core/settings/externalReviewers'
+import type { AcpSessionSignal } from './acpSessions'
 
 const row = (id: string, over: Partial<HostSession> = {}): HostSession => ({
   id,
@@ -21,13 +28,29 @@ const row = (id: string, over: Partial<HostSession> = {}): HostSession => ({
 })
 
 function rig(
-  o: { rows?: Record<string, HostSession>; heldChats?: string[]; heldChains?: string[]; lookup?: (id: string) => Promise<HostSession | null>; record?: (d: EventDraft[]) => void } = {}
+  o: {
+    rows?: Record<string, HostSession>
+    heldChats?: string[]
+    heldChains?: string[]
+    lookup?: (id: string) => Promise<HostSession | null>
+    record?: (d: EventDraft[]) => void
+    /** The Host's ACP session manager as a source (S5 Task 8). */
+    acp?: boolean
+    /** The Host's agent terminal sessions as a source (S5b Task 5): `true` for a fake feed, or the manager itself. */
+    agentTerminals?: true | { subscribe(cb: (id: string, s: AgentTerminalSignal) => void): () => void }
+  } = {}
 ) {
   const drafts: EventDraft[] = []
   const logged: string[] = []
   const exits = new Set<(id: string, code: number) => void>()
   const procExits = new Set<(id: string, code: number) => void>()
   const chatListeners = new Set<(id: string, e: ChatEvent) => void>()
+  const acpListeners = new Set<(id: string, s: AcpSessionSignal) => void>()
+  const agentListeners = new Set<(id: string, s: AgentTerminalSignal) => void>()
+  const agentFeed =
+    o.agentTerminals === true
+      ? { subscribe: (cb: (id: string, s: AgentTerminalSignal) => void) => (agentListeners.add(cb), () => agentListeners.delete(cb)) }
+      : o.agentTerminals
   const metas = new Map<string, { kind: 'session'; id: string; restore: Record<string, unknown> }>()
   const procs: Array<{ id: string; alive: boolean; meta?: { kind: 'chat'; id: string; restore: Record<string, unknown> } }> = []
   /** A session's live pty, as `sessionPty` answers it: a respawn that keeps the id opens its new pty first. */
@@ -43,14 +66,18 @@ function rig(
     procs: { onExit: (cb) => (procExits.add(cb), () => procExits.delete(cb)), list: () => procs as never },
     chats: { subscribe: (fn) => (chatListeners.add(fn), () => chatListeners.delete(fn)), has: (id) => (o.heldChats ?? []).includes(id) },
     rolling: { has: (id) => (o.heldChains ?? []).includes(id) },
+    ...(o.acp ? { acp: { subscribe: (cb: (id: string, s: AcpSessionSignal) => void) => (acpListeners.add(cb), () => acpListeners.delete(cb)) } } : {}),
+    ...(agentFeed ? { agentTerminals: agentFeed } : {}),
     log: (m) => logged.push(m)
   })
   return {
     events,
     drafts,
     logged,
-    listening: () => exits.size + procExits.size + chatListeners.size,
+    listening: () => exits.size + procExits.size + chatListeners.size + acpListeners.size + agentListeners.size,
     chat: (id: string, e: ChatEvent) => chatListeners.forEach((l) => l(id, e)),
+    acp: (id: string, s: AcpSessionSignal) => acpListeners.forEach((l) => l(id, s)),
+    agent: (id: string, s: AgentTerminalSignal) => agentListeners.forEach((l) => l(id, s)),
     ptyExit: (ptyId: string, sessionId: string, respawnedAs?: string) => {
       metas.set(ptyId, { kind: 'session', id: sessionId, restore: {} })
       if (respawnedAs) livePty.set(sessionId, respawnedAs)
@@ -61,6 +88,56 @@ function rig(
       procs.push({ id: procId, alive: false, meta: { kind: 'chat', id: sessionId, restore: {} } })
       procExits.forEach((cb) => cb(procId, 0))
     }
+  }
+}
+
+const AGY: ExternalReviewer = { id: 'ext_0000a9a9', name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+const roots: string[] = []
+afterEach(async () => {
+  for (const r of roots.splice(0)) await removeFixture(r)
+})
+
+/** An agy terminal session held by the Host's real manager, over a fake pty registry: `osc` is a record in its output.
+ *  No agent runs: the version check and the command lookup are stubbed. */
+async function agyTerminal() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-agt-events-'))
+  roots.push(root)
+  const cwd = path.join(root, 'work')
+  fs.mkdirSync(cwd)
+  const dataCbs = new Set<(id: string, data: string) => void>()
+  const exitCbs = new Set<(id: string, code: number) => void>()
+  let ptyId = ''
+  const m = createAgentTerminals({
+    profileDir: path.join(root, 'profile'),
+    platform: process.platform,
+    ptys: {
+      open: (a) => {
+        ptyId = a.id
+        return { ok: true, pid: 1 }
+      },
+      onData: (cb) => (dataCbs.add(cb), () => dataCbs.delete(cb)),
+      onExit: (cb) => (exitCbs.add(cb), () => exitCbs.delete(cb)),
+      note: () => {},
+      kill: () => {}
+    },
+    agents: async () => [AGY],
+    bypass: async () => true,
+    policyMode: async () => 'compatibility',
+    env: () => ({}),
+    nodePath: () => 'node',
+    orchEnv: () => undefined,
+    checkVersion: async () => null,
+    resolveCommand: async (r) => ({ ok: true, file: r.command, args: r.args }),
+    statusPollMs: 60_000,
+    log: () => {}
+  })
+  const row = await m.create({ agentId: AGY.id, cwd, title: 'agy work' }, { callerBoxed: false })
+  return {
+    m,
+    row,
+    cwd,
+    osc: (body: string) => dataCbs.forEach((cb) => cb(ptyId, `\x1b]7501;${body}\x07`)),
+    exit: () => exitCbs.forEach((cb) => cb(ptyId, 0))
   }
 }
 
@@ -151,6 +228,74 @@ describe('the Host session events', () => {
       { type: 'session.input_needed', sessionId: 'c1', payload: { session: chat, prompt: 'question' } },
       { type: 'session.input_needed', sessionId: 'c1', payload: { session: chat, prompt: null } }
     ])
+  })
+
+  // S5 Task 8: an ACP session's permission card turns it to waiting, as a chat's approval does
+  it('a waiting ACP session records session.input_needed once', async () => {
+    const id = 'acp_0123456789ab'
+    const r = rig({ acp: true, rows: { [id]: row(id, { kind: 'chat', title: 'Agent chat', accountId: null, provider: undefined }) } })
+    const waiting: AcpSessionSignal = { type: 'status', status: 'waiting', prompt: 'permission' }
+    r.acp(id, { type: 'status', status: 'working' })
+    r.acp(id, waiting)
+    // a second card while the first is open, and the same signal again: still the one turn into waiting
+    r.acp(id, waiting)
+    r.acp(id, { type: 'status', status: 'working' })
+    r.acp(id, { type: 'status', status: 'idle' })
+    await r.events.settled()
+    const acpChat = { id, kind: 'chat', title: 'Agent chat', cwd: 'D:\\proj' }
+    expect(r.drafts).toEqual([{ type: 'session.input_needed', sessionId: id, payload: { session: acpChat, prompt: 'permission' } }])
+    // a later card is a second turn into waiting
+    r.acp(id, { type: 'status', status: 'working' })
+    r.acp(id, waiting)
+    await r.events.settled()
+    expect(r.drafts).toHaveLength(2)
+    // an ended session is forgotten, and stops being tracked
+    r.acp(id, { type: 'ended' })
+    expect(r.events.tracked()).toBe(0)
+    r.events.dispose()
+    expect(r.listening()).toBe(0)
+  })
+
+  // S5b Task 5: an agent terminal session's manager says which move a person is told of; each is one input_needed
+  it('an agent terminal records input needed for each signal that says to notify, and only those', async () => {
+    const id = 'agt_0123456789ab'
+    const r = rig({ agentTerminals: true, rows: { [id]: row(id, { title: 'agy work', accountId: null, provider: undefined }) } })
+    r.agent(id, { state: 'working', prompt: null, alive: true, notify: false })
+    r.agent(id, { state: 'waiting', prompt: null, alive: true, notify: true })
+    r.agent(id, { state: 'working', prompt: null, alive: true, notify: false })
+    r.agent(id, { state: 'waiting', prompt: 'permission', title: 'agy', alive: true, notify: true })
+    r.agent(id, { state: 'unknown', prompt: null, alive: false, notify: false })
+    await r.events.settled()
+    const agentTerminal = { id, kind: 'terminal', title: 'agy work', cwd: 'D:\\proj' }
+    expect(r.drafts).toEqual([
+      { type: 'session.input_needed', sessionId: id, payload: { session: agentTerminal, prompt: null } },
+      { type: 'session.input_needed', sessionId: id, payload: { session: agentTerminal, prompt: 'permission' } }
+    ])
+    // It keeps nothing for them, and stops hearing them once disposed
+    expect(r.events.tracked()).toBe(0)
+    r.events.dispose()
+    expect(r.listening()).toBe(0)
+  })
+
+  it('an auth or setup block reads as waiting with a question and fires input_needed once', async () => {
+    const t = await agyTerminal()
+    const r = rig({ agentTerminals: t.m, lookup: async (id) => t.m.list().find((x) => x.id === id) ?? null })
+    // agy's start, signed out: its first state is the sign-in screen, which the person who opened it is looking at
+    t.osc('state=blocked:kind=auth')
+    expect(t.m.turnOf(t.row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    // then its setup asks a question: a person is needed, once
+    t.osc('state=blocked:kind=question')
+    t.osc('state=blocked:kind=question')
+    expect(t.m.turnOf(t.row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    await r.events.settled()
+    const agentTerminal = { id: t.row.id, kind: 'terminal', title: 'agy work', cwd: t.cwd }
+    expect(r.drafts).toEqual([{ type: 'session.input_needed', sessionId: t.row.id, payload: { session: agentTerminal, prompt: 'question' } }])
+    // A sign-in that ends in idle is no news; a later permission is
+    t.osc('state=idle')
+    t.osc('state=blocked:kind=permission')
+    await r.events.settled()
+    expect(r.drafts.map((d) => (d.payload as { prompt: unknown }).prompt)).toEqual(['question', 'permission'])
+    t.exit()
   })
 
   it('records a limit wait and an account switch, and not their re-publishes or the other states', async () => {

@@ -3,6 +3,8 @@ import os from 'node:os'
 import { execFile } from 'node:child_process'
 import { existsSync, promises as fsp } from 'node:fs'
 import { lineLog } from '../core/log/logWriter'
+import { agentHistorySources } from '../core/agentHistory/sources'
+import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
 import { app, net } from 'electron'
 import { AccountRegistry } from '../core/accounts/registry'
 import { PROVIDERS, providerOf } from '../core/providers/meta'
@@ -45,7 +47,8 @@ import type { Account, DetectCandidate, Provider, SessionUsage } from '../core/t
 import type { PtyFactory } from '../core/sessions/pty'
 import type { ProcFactory } from '../core/sessions/proc'
 import type { BypassSignal } from '../core/sessions/retryBypass'
-import { detectBypassableManager } from './cliLocate'
+import { detectBypassableManager, locateProgram } from './cliLocate'
+import { createAgentDetection, type AgentAccountsPort } from './agentDetect'
 import { shellLine } from './shellLine'
 import { createCapabilityCache, type CapabilityCache } from '../core/extensions/capabilityCache'
 import { readPolicyMode } from '../core/audit/policy'
@@ -184,6 +187,8 @@ export interface Core {
    *  spawn, same as a machine with no manager at all — never wrong in a way that shows a false Volta
    *  story, only in a way that can, for a moment, decline to offer a true one. */
   bypassSignalFor: (cli: Provider) => BypassSignal
+  /** S5c: where agy and opencode are, and the registrations made for them. `state` never searches. */
+  agentAccounts: AgentAccountsPort
 }
 
 // An alias narrowed to just the shape accountLogout actually uses — node:child_process's execFile has so many
@@ -471,12 +476,19 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   // Ghosts join the sources so an unregistered account's transcripts stay in the sidebar.
   // The cwd memo is what keeps codex — whose folder is a date, so its project list can only be built by
   // opening every rollout file — off that startup path from the second run on
+  // Its own line log by the same convention: an agent store that cannot be read is told here, not on a console.
+  const historyLog = lineLog(path.join(userDataDir, 'history.log'))
+  // Store copies an earlier run left in the temp folder (it ended between a copy and its removal) hold an agent's whole
+  // store, its credential tables included: swept once here, in the background. It never rejects; what fails is logged
+  void sweepSnapshotCopies({ log: historyLog })
   const sessionCwd = new SessionCwdCache(path.join(userDataDir, 'session-cwd.json'))
   await sessionCwd.load()
   const history = new HistoryIndex(
     () => [...accounts.list(), ...ghostAccountList()],
     descriptors,
-    sessionCwd
+    sessionCwd,
+    {},
+    agentHistorySources({ env: process.env, homedir: os.homedir(), platform: process.platform, log: historyLog })
   )
   const projects = new ProjectSettings(path.join(userDataDir, 'projects.json'))
   await projects.load()
@@ -645,6 +657,15 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
       )
     )
   )
+  const agentAccounts = createAgentDetection({
+    platform: process.platform,
+    env: process.env,
+    locate: locateProgram,
+    exists: existsSync,
+    settings: { get: () => appSettings.getReviewerSettings(), set: (n) => appSettings.setReviewerSettings(n) },
+    log: (m) => sessionsLog(m)
+  })
+  void agentAccounts.refresh()
   return {
     accounts,
     sessions,
@@ -685,6 +706,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     lang: appSettings.getLang() ?? pickInitialLang(osLocale),
     ptyRouter,
     procRouter,
-    bypassSignalFor: (cli: Provider) => bypassSignalCache[cli] ?? null
+    bypassSignalFor: (cli: Provider) => bypassSignalCache[cli] ?? null,
+    agentAccounts
   }
 }

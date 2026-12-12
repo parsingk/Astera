@@ -4,7 +4,10 @@ import { DEFAULT_BLOCKING_SEVERITY } from '../../../core/orchestration/convergen
 import { FAILURE_LIMIT, MAX_REVIEW_ROUNDS } from '../../../core/orchestration/types'
 import { useI18n } from '../i18n/I18nProvider'
 import { formFailure, type OrchDoor } from '../lib/orchDoor'
-import { AccountSelect } from './AccountSelect'
+import { CoordinatorField } from './CoordinatorField'
+import { coordinatorArgsOf } from '../lib/coordinatorPick'
+import { limitResumeFields } from '../lib/agentTerminals'
+import type { SessionPick } from '../lib/sessionPick'
 import { AgentProfileField } from './AgentProfileField'
 import { useAgentProfiles } from '../lib/agentProfiles'
 import { ScheduleRuleFields } from './ScheduleRuleFields'
@@ -23,6 +26,7 @@ export function NewRunModal({
   cwd,
   projectFolderBusy,
   accounts,
+  agentCoordinators,
   onClose,
   onCreated,
   initialObjective
@@ -38,6 +42,8 @@ export function NewRunModal({
   cwd: string | null
   /** 고를 수 있는 계정 전부. null 은 아직 안 온 것 — NewTaskModal 의 같은 prop 과 같은 뜻이다 */
   accounts: Account[] | null
+  /** Whether Antigravity and OpenCode are listed as coordinators (`agentCoordinatorsOffered`): false for a paired Runtime, or a Host that does not announce them. */
+  agentCoordinators: boolean
   onClose: () => void
   /** 만들어진 Run 의 id — 부르는 쪽이 곧바로 상세 창을 열어 Task 를 짜게 한다 */
   onCreated: (runId: string) => void
@@ -50,7 +56,12 @@ export function NewRunModal({
   /** 이 Run 을 관리할 코디네이터 세션의 계정. **하나다**(Run.coordinatorAccountId). 고르기 전에는
    *  만들 수 없다 — 이 폼은 코디네이터 없는 Run 을 만들지 않는다. 코드에는 그 갈래가 남아 있지만
    *  (옛 Run·CLI) 여기서 만드는 것은 언제나 관리자가 있는 Run 이다. */
-  const [coordinatorAccountId, setCoordinatorAccountId] = useState('')
+  const [coordinator, setCoordinator] = useState<SessionPick | null>(null)
+  /** The Claude/Codex account an agent coordinator hands work to (CoordinatorField preselects the first). */
+  const [workerAccountId, setWorkerAccountId] = useState<string | null>(null)
+  /** An Antigravity coordinator's limit auto-resume: ticked, and its text (CoordinatorField draws it; it starts unticked). */
+  const [limitOn, setLimitOn] = useState(false)
+  const [limitPrompt, setLimitPrompt] = useState('')
   /** 이 Job 의 Task 들이 따로 고르지 않으면 쓰는 에이전트 프로필(Agent Profiles design §6). '' 는 없음.
    *  코디네이터 계정은 바꾸지 않는다: 코디네이터는 Astera 의 역할이라 프로필 없이 뜬다. 짝 지은 Runtime 의 Job 에는
    *  고르는 칸이 없다: 이 컴퓨터의 프로필은 그 Runtime 에 없다. */
@@ -83,7 +94,7 @@ export function NewRunModal({
     // busy 로 다시 걸러 이중 클릭이 Run 을 두 개 만들지 못하게 한다 — 버튼의 disabled 는 같은
     // 프레임에 반영되지 않을 수 있어 여기서도 확인한다.
     // 계정도 함께 본다 — 아래 버튼의 disabled 와 같은 조건이고, 같은 이유로 두 번 본다(위 주석)
-    if (!trimmed || !coordinatorAccountId || busy || cwd === null || locked || lifecycleBlocksCreate(github, githubPreflight)) return
+    if (!trimmed || coordinator === null || busy || cwd === null || locked || lifecycleBlocksCreate(github, githubPreflight)) return
     setBusy(true)
     setError(null)
     try {
@@ -95,7 +106,7 @@ export function NewRunModal({
         // 거절한다(server.ts).
         concurrency,
         // **언제나 보낸다** — 아래 버튼이 계정 없이는 눌리지 않는다
-        coordinatorAccount: coordinatorAccountId,
+        ...coordinatorArgsOf(coordinator, workerAccountId, limitResumeFields(true, limitOn, limitPrompt).limitResume),
         // **`auto` 는 예약에도 보낸다.** 뜻은 "앱이 이것을 돌린다" 이고, 예약도 앱이 돌린다 —
         // 발화가 앱의 ticker 다. 이 UI 로 만든 Run 은 언제나 자동이므로 사용자에게 스위치를 주지
         // 않는다(스펙 5절).
@@ -114,7 +125,7 @@ export function NewRunModal({
         ...(convergence || github ? { convergence: true } : {}),
         // G7a: the Host makes it (the app sends a lifecycle create there, needsHostGitHub) and copies Settings › GitHub in
         ...(github ? { githubLifecycle: true } : {}),
-        ...(agentProfileId !== '' ? { agentProfileId } : {}),
+        ...(agentProfileId !== '' && coordinator.kind === 'account' ? { agentProfileId } : {}),
         auto: true
       })
       if (reply.status >= 400) {
@@ -185,7 +196,7 @@ export function NewRunModal({
           )}
         </div>
         {/* 에이전트 프로필(Agent Profiles design §6): 이 Job 의 Task 들이 기본으로 쓰는 것. 코디네이터 칸 위에 둔다 */}
-        {accounts !== null && !remote && (
+        {accounts !== null && !remote && coordinator?.kind !== 'agent' && (
           <AgentProfileField
             profiles={profiles}
             accounts={accounts}
@@ -197,23 +208,21 @@ export function NewRunModal({
         {/* 계정이 없어도 칸을 접지 않는다 — 접으면 만들기 버튼이 왜 죽어 있는지 화면이 말하지
             않는다(NewTaskModal 의 같은 판단). null 은 아직 안 온 것이라 그때만 접는다. */}
         {accounts !== null && (
-          <div className="field">
-            <label>{t('jobs.new.coordinator')}</label>
-            {/* **칸 하나다.** 빈 값은 "아직 안 골랐다" 이고 "앱이 돌린다" 가 아니다 — 이 폼은
-                코디네이터 없는 Run 을 만들지 않는다. 목록이 아닌 이유는 Run.coordinatorAccountId
-                의 주석에 있다(갈아타는 대신 같은 세션에서 기다린다). */}
-            <AccountSelect
-              accounts={accounts}
-              value={coordinatorAccountId}
-              onChange={setCoordinatorAccountId}
-              allLabel={t('jobs.new.coordinatorPick')}
-            />
-            <p className="modal-hint">{t('jobs.new.coordinatorHint')}</p>
+          <CoordinatorField
+            accounts={accounts}
+            agentsOffered={agentCoordinators && !remote}
+            value={coordinator}
+            onChange={setCoordinator}
+            workerAccountId={workerAccountId}
+            onWorkerAccount={setWorkerAccountId}
+            door={door}
+            limit={{ on: limitOn, onOn: setLimitOn, prompt: limitPrompt, onPrompt: setLimitPrompt }}
+          >
             {accounts.length === 0 && (
               // A Runtime's accounts are added on that machine: "add one under Settings" here would not help.
               <p className="warn-text">{door.runtimeId ? t('jobs.runtime.noAccounts') : t('jobs.task.accountEmpty')}</p>
             )}
-          </div>
+          </CoordinatorField>
         )}
         <div className="field">
           <label className="check-small">
@@ -255,9 +264,6 @@ export function NewRunModal({
               review: MAX_REVIEW_ROUNDS,
               severity: DEFAULT_BLOCKING_SEVERITY
             })}
-            {' ('}
-            {t('jobs.new.convergenceCliOnly')}
-            {')'}
           </p>
         </div>
         <LifecycleField checked={github} onChange={setGithub} preflight={githubPreflight} defaults={githubDefaults} />
@@ -274,7 +280,7 @@ export function NewRunModal({
               locked ||
               cwd === null ||
               !objective.trim() ||
-              !coordinatorAccountId ||
+              coordinator === null ||
               (scheduled && schedule === null) ||
               lifecycleBlocksCreate(github, githubPreflight)
             }

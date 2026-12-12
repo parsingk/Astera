@@ -100,6 +100,77 @@ plugins and each Codex account's state.
 resume strategy** to give a new session a compact checkpoint when rolling moves work to another
 account. If checkpoint creation fails, Astera falls back to ordinary resume.
 
+## Use Antigravity and OpenCode
+
+Besides Claude Code and Codex, Astera can run Google Antigravity and OpenCode, with their own
+sign-ins and their own installed programs. To register one, open **Settings → Agents**, find
+**Reviewer**, choose the agent in the preset list next to **Add reviewer**, and click **Add
+reviewer**. Use **Test** to check that Astera can reach it. Astera may also find an installed
+Antigravity or OpenCode by itself and list it in **New session**. A registered agent shows there as
+"{name} account".
+
+In **New session**, pick the agent as the **Account**, then choose **Chat** or **Terminal**. Chat is
+a conversation window; Terminal opens the agent's own interface in a tab. Both can start with
+**Start in a separate worktree**, as for Claude Code and Codex.
+
+A Run or Job can be managed by one of these agents. In **Coordinator account**, pick the agent,
+then choose the **Claude/Codex worker account** its work runs on. The agent works through its
+terminal tab, where you can follow it. A coordinator can hand work only to that account and to
+your registered agents. Antigravity as a coordinator is not yet verified with a real run; the
+table below says so.
+
+History also lists their past conversations. Open the project, click the conversation to preview
+it, then use **Resume session** to continue it. Resume is Supported for Antigravity in the table
+below and Unverified for OpenCode, so expect OpenCode to be the less certain of the two. You can
+also pick another agent there: it starts fresh with a summary of the task, the changed files, the
+unfinished work and the recent conversation, not with the whole transcript. That hand-over has not
+been checked with a real run for Antigravity or OpenCode yet.
+
+The chat window searches project files when you type `@`, lists the agent's commands when you type
+`/`, and shows the thought level and mode the agent offers, and the model for OpenCode. A row the
+agent does not offer is not shown. Choosing a model for Antigravity is Unverified in the table. You can also attach files or paste an image; the table below still lists
+attachments as Unverified for both agents, and an agent that does not take images says so instead
+of sending them.
+
+For an Antigravity terminal, **Wait for the limit to reset, then resume automatically** appears
+at the start, marked **Preview**, when you resume an Antigravity terminal from History, and on an
+Antigravity coordinator's row in the Run and Job forms. It is off unless you tick it. When it is ticked, Astera waits for the reset and then sends
+one message to continue, only when the agent is idle and shows no prompt. No resume through a real
+reset has been observed yet, so treat it as a preview.
+
+### What each agent supports
+
+<!-- agent-support-table:start -->
+| Agent | Integration | Interactive | Coordinator | Worker | Reviewer | Streaming | Tool approval | Resume | Models | Usage | Account selection | Account rolling | Limit resume | MCP | Attachments | Cancel | Remote | Isolation | Tested |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | native | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
+| Codex | native | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
+| Google Antigravity | acp | Supported | Unverified | Supported | Unverified | Supported | Supported | Supported | Unverified | Unsupported | Unsupported | Unsupported | Unverified (preview) | Unsupported | Unverified | Unverified | Unsupported | Unverified | 2026-12-12 |
+| DeepSeek Harness (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
+| OpenCode | acp | Supported | Supported | Supported | Supported | Supported | Unverified | Unverified | Supported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Supported | Unsupported | Unverified | 2026-12-12 |
+| Gemini CLI (legacy) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
+| GitHub Copilot CLI (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
+
+Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 7 agents listed, 4 with a real-account record.
+
+Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antigravity 1.5.27–1.5.29 on Windows; OpenCode 1.19.6 and 2.5.1 on Windows.
+<!-- agent-support-table:end -->
+
+Unverified means Astera has no record of the capability running with a real account. Some have
+contract tests only and some have no test at all, so Astera does not claim any of them works.
+
+In the Agent column, (preview) or (legacy) after a name is the agent's own stage. Integration
+`native` is Astera's own Claude Code and Codex integration, and `acp` is the Agent Client Protocol.
+Isolation is the agent's own sandbox, not the separate worktree you can start a session in.
+Attachments is the agent session's own attachment capability: files and images sent through the agent
+protocol, which is why it reads Unsupported for Claude Code and Codex even though you can drop a file or paste
+an image into their chats. Account selection is choosing among several accounts of the same agent, so
+Antigravity and OpenCode read Unsupported although you pick the agent itself as the Account. Remote is
+running the agent's sessions on a paired Runtime.
+
+Usage here is what a session reports while it runs, which Antigravity does not. Its remaining
+allowance shows beside its account in **Settings → Accounts** and in the **New session** account list.
+
 ## Schedule work and receive updates
 
 In **New session**, enable **Scheduler**, choose an interval or a daily, weekly, or monthly rule,

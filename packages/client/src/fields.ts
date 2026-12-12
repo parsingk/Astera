@@ -35,7 +35,11 @@ export const JOB_FIELDS = Object.freeze([
   'source',
   'github',
   // The agent profile the Job's Tasks run as by default, by its id (Agent Profiles design §6)
-  'agentProfileId'
+  'agentProfileId',
+  // A registered agent that coordinates instead of an account, and the account its workers run on (release step 2):
+  // public like coordinatorAccountId, since MCP's create_task and tasks.create default to the worker account
+  'coordinatorAgentId',
+  'workerAccountId'
 ] as const)
 
 export const RUN_FIELDS = Object.freeze([
@@ -77,6 +81,14 @@ export const TASK_FIELDS = Object.freeze([
   'agentProfileId',
   // The external agent that works it instead of accounts, by its id (Phase 5 A1)
   'externalAgentId',
+  // What the Task must satisfy, who delegated it (without the caller's key), its revision and the asks for one
+  'acceptanceCriteria',
+  'delegation',
+  'revision',
+  'revisionRequests',
+  // Who reviews it, and that it was cancelled (by whom, why, whether its stop was seen)
+  'reviewer',
+  'cancelled',
   // Its last review ran with Claude Code's file-tool protection only (no sandbox on Windows)
   'reviewFileToolsOnly',
   'createdAt',
@@ -125,7 +137,9 @@ export const RUN_CONFIG_FIELDS = Object.freeze(['id', 'name', 'type'] as const)
 
 /** A session's fields come from the note the app left on its pty, which can hold anything (resume ids, rolling
  *  accounts, permission bypass); only these are public. `sandboxed` and `sandboxKind`: it runs in its agent CLI's own
- *  sandbox, and what protection that is (`sandbox`, or `deny-only` for Claude Code on Windows). */
+ *  sandbox, and what protection that is (`sandbox`, or `deny-only` for Claude Code on Windows). `agent`, `lifecycle` and
+ *  `restartOf`: an ACP agent session's agent, where its conversation is, and the session it was restarted from; a
+ *  terminal or chat session on an account has none of them. */
 export const SESSION_FIELDS = Object.freeze([
   'id',
   'kind',
@@ -139,7 +153,10 @@ export const SESSION_FIELDS = Object.freeze([
   'agentProfileId',
   'sandboxed',
   'sandboxKind',
-  'sources'
+  'sources',
+  'agent',
+  'lifecycle',
+  'restartOf'
 ] as const)
 
 export const CHAT_TURN_FIELDS = Object.freeze(['role', 'text', 'tools'] as const)

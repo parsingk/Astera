@@ -102,6 +102,14 @@ export function sanitizeResumePrompt(prompt: string): string {
     .trim()
 }
 
+/** A briefing pointer as Codex's command line would carry it, or null when sanitizeResumePrompt would change it: a pointer
+ *  it garbles names a file that is not there, so the caller refuses its smart start rather than send it (the history
+ *  resume's historyResumePlan, and a continue in another agent's conversation: main/continueBrief.ts). */
+export function argvSafePointer(pointer: string): string | null {
+  const safe = sanitizeResumePrompt(pointer)
+  return safe === pointer ? safe : null
+}
+
 /** The codex CLI command builder. settingsFile (Claude statusLine only) is ignored.
  *  resumePrompt is an optional argument of codex resume — unlike Claude's, it does not need to be typed into
  *  the PTY. `noDaemon` says whether this codex takes `--no-daemon` (codexNoDaemon.ts: without it a session's

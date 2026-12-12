@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { probeReviewer } from './probe'
 import { nodeProcFactory } from '../sessions/nodeProcFactory'
 import type { ProcFactory, ProcLike } from '../sessions/proc'
+import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '__fixtures__', 'fakeAgent.mjs')
 const base = { cwd: os.tmpdir(), spawn: nodeProcFactory, baseEnv: process.env, platform: process.platform, clientVersion: 't' }
@@ -46,6 +47,18 @@ describe('probeReviewer', () => {
     // once, though the client's timeout and the probe's own cleanup both end it (follow-up R4)
     expect(kills.length).toBe(1)
     expect(new Set(kills)).toEqual(new Set(pids))
+  }, 20_000)
+
+  // S5 Task 12 follow-up: a line that never ends is cut at the protocol line cap by the process, as in a review
+  it('spawns the agent with the protocol line cap', async () => {
+    const caps: Array<number | undefined> = []
+    const spy: ProcFactory = (f, a, o) => {
+      caps.push(o.maxLineChars)
+      return nodeProcFactory(f, a, o)
+    }
+    const r = await probeReviewer({ ...base, spawn: spy, reviewer: fake('approve') })
+    expect(r).toMatchObject({ ok: true })
+    expect(caps).toEqual([JSONRPC_LINE_MAX_CHARS])
   }, 20_000)
 
   it('never throws when the spawn itself throws', async () => {

@@ -17,9 +17,9 @@ const gate = (id: string, extra: Partial<Gate> = {}): Gate =>
   ({ id, runId: 'run_1', taskId: 't1', question: 'q', status: 'resolved', resolution: 'ok', createdAt: T0, resolvedAt: END, ...extra }) as Gate
 const check = (configId: string, status: CheckResult['status'], extra: Partial<CheckResult> = {}): CheckResult => ({ configId, name: configId, status, ...extra })
 
-const world = (o: { tasks?: Task[]; dispatches?: Dispatch[]; gates?: Gate[]; run?: Partial<JobRun>; github?: boolean; coordinatorAccountId?: string }): OrchState => ({
+const world = (o: { tasks?: Task[]; dispatches?: Dispatch[]; gates?: Gate[]; run?: Partial<JobRun>; github?: boolean; coordinatorAccountId?: string; coordinatorAgentId?: string }): OrchState => ({
   ...emptyState(),
-  jobs: [{ id: 'job_1', objective: 'Ship it', cwd: '/w', ...(o.github ? { github: {} } : {}), ...(o.coordinatorAccountId ? { coordinatorAccountId: o.coordinatorAccountId } : {}) } as never],
+  jobs: [{ id: 'job_1', objective: 'Ship it', cwd: '/w', ...(o.github ? { github: {} } : {}), ...(o.coordinatorAccountId ? { coordinatorAccountId: o.coordinatorAccountId } : {}), ...(o.coordinatorAgentId ? { coordinatorAgentId: o.coordinatorAgentId } : {}) } as never],
   runs: [run(o.run)],
   tasks: o.tasks ?? [task('t1')],
   dispatches: o.dispatches ?? [],
@@ -223,6 +223,11 @@ describe('buildRunReport', () => {
       ]
     })
     expect(report(s).interruptions).toEqual({ limitWaits: 2, waitedMs: 5 * 60_000 + 10 * 60_000, switches: 1, restarts: 1 })
+  })
+
+  it('names an account coordinator in cost, and never an agent coordinator’s ext_ id', () => {
+    expect(report(world({ coordinatorAccountId: 'acc_c' })).cost?.accountIds).toEqual(['acc_c'])
+    expect(report(world({ coordinatorAgentId: 'ext_1' })).cost).toBeUndefined()
   })
 
   it('leaves cost out without token data and lists the accounts', () => {

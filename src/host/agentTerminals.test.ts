@@ -1,0 +1,2443 @@
+// The Host's agent terminal manager (S5b Tasks 4-6): Antigravity and OpenCode registrations opened as terminal sessions in
+// a Host pty, their state, and their stop, resume and Host restart. Most tests hand it a fake pty registry; one spawns the fake TUI (agentTerminals/__fixtures__/fakeTui.mjs) in a
+// real pty through the real Host registry. No test runs agy or opencode: the version check and the command lookup are
+// stubbed, so a registration keeps the preset's own command and is never looked up on PATH.
+import { describe, it, expect, afterEach } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import * as pty from 'node-pty'
+import { DatabaseSync } from 'node:sqlite'
+import { removeFixture, waitPidsGone } from '../core/testFixtures'
+import { AGENT_TERMINAL_ID } from '../core/agentTerminals/ids'
+import { guidePathsOf } from '../core/agentTerminals/guide'
+import { AGY_CAPTURE_SCRIPT } from '../core/agentTerminals/launch'
+import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
+import { readAgentTerminalRegistry, updateAgentTerminalRegistry } from '../core/agentTerminals/registry'
+import { agentUsageFile, readAgentUsage } from '../core/agentTerminals/usageFile'
+import { captureCommand } from '../core/sessions/statusline'
+import type { ExternalReviewer } from '../core/settings/externalReviewers'
+import type { HostMessage, PtyMeta, PtyOpenOptions } from '../core/host/protocol'
+import type { AgentTerminalSignal } from '../core/orchestration/command'
+import { PtyRegistry } from './registry'
+import { createAgentTerminals, resolveTerminalCommand, type AgentTerminalDeps } from './agentTerminals'
+import { attachAgentTerminalPush } from './agentTerminalPush'
+import { registrySessions } from './sessions'
+import { createSessionFacts } from './sessionFacts'
+
+const FAKE_TUI = fileURLToPath(new URL('../core/agentTerminals/__fixtures__/fakeTui.mjs', import.meta.url))
+const AT = new Date('2026-12-10T09:00:00.000Z')
+
+const AGY: ExternalReviewer = { id: 'ext_0000a9a9', name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+const OPENCODE: ExternalReviewer = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
+const COPILOT: ExternalReviewer = { id: 'ext_0000c0b1', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], preset: 'copilot' }
+
+const roots: string[] = []
+const pids: number[] = []
+/** Every fake registry a test made: its ptys are ended after the test, so no session's status watch outlives it. */
+const fakes: Array<{ opened: Array<{ id: string }>; exit(id: string): void }> = []
+afterEach(async () => {
+  for (const f of fakes.splice(0)) for (const o of f.opened) f.exit(o.id)
+  // The last read an ended session makes of its status file
+  await sleep(50)
+  await waitPidsGone(pids.splice(0))
+  for (const r of roots.splice(0)) await removeFixture(r)
+})
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** A temp root with a profile and a work folder; `name` may hold a space and Hangul. */
+function folders(profileName = 'profile', workName = 'work') {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-agt-'))
+  roots.push(root)
+  const profileDir = path.join(root, profileName)
+  const cwd = path.join(root, workName)
+  fs.mkdirSync(profileDir, { recursive: true })
+  fs.mkdirSync(cwd, { recursive: true })
+  return { root, profileDir, cwd }
+}
+
+type Opened = { id: string; file: string; args: string[] | string; opts: PtyOpenOptions; meta?: PtyMeta }
+
+/** The registry members the manager uses, recording each open and note; `refuse` makes every open fail as a spawn that
+ *  threw. `data` is a pty's output, `exit` its end. */
+function fakePtys(o: { refuse?: string } = {}) {
+  const opened: Opened[] = []
+  const killed: string[] = []
+  const notes: Array<[string, Record<string, unknown>]> = []
+  const exitCbs = new Set<(id: string, code: number) => void>()
+  const dataCbs = new Set<(id: string, data: string) => void>()
+  const f = {
+    opened,
+    killed,
+    notes,
+    open: (a: Opened) => {
+      opened.push(a)
+      return o.refuse !== undefined ? { ok: false as const, error: o.refuse } : { ok: true as const, pid: 4321 }
+    },
+    onExit: (cb: (id: string, code: number) => void) => {
+      exitCbs.add(cb)
+      return () => exitCbs.delete(cb)
+    },
+    onData: (cb: (id: string, data: string) => void) => {
+      dataCbs.add(cb)
+      return () => dataCbs.delete(cb)
+    },
+    note: (id: string, patch: Record<string, unknown>) => {
+      notes.push([id, patch])
+    },
+    kill: (id: string) => {
+      killed.push(id)
+    },
+    exit: (id: string, code = 0) => {
+      for (const cb of exitCbs) cb(id, code)
+    },
+    data: (id: string, chunk: string) => {
+      for (const cb of dataCbs) cb(id, chunk)
+    },
+    /** How many listeners the manager holds on the registry. */
+    listeners: () => exitCbs.size + dataCbs.size
+  }
+  fakes.push(f)
+  return f
+}
+
+/** An OSC 7501 record as agy prints it with AGY_CLI_OSC7501=on. */
+const osc = (body: string): string => `\x1b]7501;${body}\x07`
+const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64')
+
+/** Written as agy's capture and OpenCode's plugin write it: a temp file, then a rename over the old one. Retried as a
+ *  writer must on Windows (core/renameRetry.ts): while the Host reads the file, a rename over it is refused. The wait
+ *  between tries yields, since the reader here is this same process and must get to closing the file. */
+async function writeStatus(file: string, v: unknown): Promise<void> {
+  const tmp = `${file}.test.tmp`
+  fs.writeFileSync(tmp, typeof v === 'string' ? v : JSON.stringify(v))
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.renameSync(tmp, file)
+      return
+    } catch (e) {
+      if (attempt >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(String((e as { code?: unknown }).code))) throw e
+      await sleep(10)
+    }
+  }
+}
+
+/** The manager as the Host builds it, its version check and command lookup stubbed, over `agents`. */
+function managerOf(profileDir: string, agents: ExternalReviewer[], over: Partial<AgentTerminalDeps> = {}) {
+  const ptys = fakePtys()
+  const asked: Array<{ command: string; args: string[] }> = []
+  const versions: string[] = []
+  const deps: AgentTerminalDeps = {
+    profileDir,
+    platform: process.platform,
+    ptys,
+    agents: async () => agents,
+    bypass: async () => false,
+    policyMode: async () => 'compatibility',
+    env: () => ({ PATH: '/usr/bin' }),
+    nodePath: () => '/opt/node/bin/node',
+    orchEnv: () => ({ cliPath: path.join(profileDir, 'orch', 'astera'), skillsPath: '/skills' }),
+    mintGateway: () => ({ ASTERA_GATEWAY_TOKEN: 'workload-token', ASTERA_GATEWAY_GRANT: '' }),
+    checkVersion: async (a) => {
+      versions.push(a.id)
+      return { version: '1.19.6', min: null, refusal: null }
+    },
+    resolveCommand: async (r) => {
+      asked.push(r)
+      return { ok: true, file: r.command, args: r.args }
+    },
+    now: () => AT,
+    // Read often, so a test waits a moment rather than the Host's second
+    statusPollMs: 25,
+    log: () => {},
+    ...over
+  }
+  return { m: createAgentTerminals(deps), ptys: (over.ptys as ReturnType<typeof fakePtys> | undefined) ?? ptys, asked, versions }
+}
+
+const statusFileOf = (profileDir: string, id: string): string => path.join(terminalsDir(profileDir), id, 'status.json')
+
+const errorOf = async (p: Promise<unknown>): Promise<Error & { code?: string; agent?: string }> => {
+  const e = await p.then(
+    () => null,
+    (x: unknown) => x
+  )
+  expect(e).toBeInstanceOf(Error)
+  return e as Error & { code?: string; agent?: string }
+}
+
+const terminalsDir = (profileDir: string): string => path.join(profileDir, 'agent-terminals')
+
+describe('agent terminals: create', () => {
+  it("create starts the pty with the agy args, the agent env and an 'agent' note, records the session and lists it as a terminal row with accountId null and agent adapter pty", async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, asked, versions } = managerOf(profileDir, [AGY], { bypass: async () => true })
+    const row = await m.create({ agentId: AGY.id, cwd, title: 'agy work' }, { callerBoxed: false })
+
+    expect(row.id).toMatch(AGENT_TERMINAL_ID)
+    const id = row.id
+    const sessionDir = path.join(terminalsDir(profileDir), id)
+    const settingsPath = path.join(sessionDir, 'agy-settings.json')
+    const capturePath = path.join(terminalsDir(profileDir), 'astera-agy-status.cjs')
+    // The version was asked, and the command looked up with the terminal launch's arguments, not the ACP ones
+    expect(versions).toEqual([AGY.id])
+    expect(asked).toEqual([{ command: 'agy', args: ['--settings', settingsPath, '--dangerously-skip-permissions'] }])
+    // One pty: the agent's own command, its arguments, the folder, and the note the app will adopt it by
+    expect(ptys.opened).toHaveLength(1)
+    const o = ptys.opened[0]
+    expect(o).toMatchObject({ file: 'agy', args: ['--settings', settingsPath, '--dangerously-skip-permissions'], opts: { cwd } })
+    expect(o.meta).toEqual({ kind: 'agent', id, restore: { agentId: AGY.id, cwd, title: 'agy work' } })
+    // The statusLine as the Host's platform runs it: through cmd on Windows, its paths in the environment (fix B)
+    const win = process.platform === 'win32'
+    const command = win ? 'cd /d %ASTERA_AGY_NODE_DIR%&&.\\node -e require(process.env.ASTERA_AGY_CAPTURE)' : captureCommand('/opt/node/bin/node', capturePath)
+    expect(o.opts.env).toMatchObject({
+      AGY_CLI_OSC7501: 'on',
+      ASTERA_AGENT_STATUS_OUT: path.join(sessionDir, 'status.json'),
+      ASTERA_SESSION: id,
+      NO_BROWSER: 'true',
+      ...(win ? { ASTERA_AGY_CAPTURE: capturePath, ASTERA_AGY_NODE_DIR: '\\opt\\node\\bin' } : {})
+    })
+    // The per-session settings (bypass on: no agentMode) and the profile's capture script it names
+    expect(JSON.parse(fs.readFileSync(settingsPath, 'utf8'))).toEqual({
+      statusLine: { type: 'command', command, stack_with_default: true }
+    })
+    expect(fs.readFileSync(capturePath, 'utf8')).toBe(AGY_CAPTURE_SCRIPT)
+    // The record, on the disk
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([
+      {
+        id,
+        agentId: AGY.id,
+        name: 'Google Antigravity',
+        preset: 'antigravity',
+        command: 'agy',
+        cwd,
+        title: 'agy work',
+        createdAt: AT.toISOString(),
+        ask: false,
+        status: 'osc7501'
+      }
+    ])
+    // The row: a terminal on no account, its pty, its agent, and where its facts come from
+    const expected = {
+      id,
+      kind: 'terminal',
+      title: 'agy work',
+      accountId: null,
+      cwd,
+      alive: true,
+      state: 'unknown',
+      ptyId: o.id,
+      agent: { id: 'google-antigravity', instanceId: AGY.id, name: 'Google Antigravity', adapter: 'pty' },
+      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'none' }
+    }
+    expect(row).toEqual(expected)
+    expect(m.list()).toEqual([expected])
+    expect(m.has(id)).toBe(true)
+    expect(m.has('agt_000000000000')).toBe(false)
+    // The pty's end is the session's
+    ptys.exit('some-other-pty')
+    expect(m.list()[0].alive).toBe(true)
+    ptys.exit(o.id)
+    expect(m.list()[0]).toMatchObject({ id, alive: false })
+  })
+
+  it('the env carries ASTERA_CLI, ASTERA_SESSION, the gateway token and the shuttle PATH, and no Host-only keys', async () => {
+    const { profileDir, cwd } = folders()
+    const inherited = {
+      PATH: '/usr/bin',
+      HOME: '/home/me',
+      ELECTRON_RUN_AS_NODE: '1',
+      ASTERA_HOST_CLI_EXEC: '/app/astera',
+      ASTERA_SESSION: 'the-parent-session',
+      ASTERA_GATEWAY_TOKEN: 'the-parent-token',
+      ASTERA_AGENT_STATUS_OUT: '/parent/status.json',
+      CLAUDECODE: '1',
+      CLAUDE_CODE_SESSION_ID: 'parent'
+    }
+    // The default token minter: a fresh workload token with no shared server granted
+    const { m, ptys } = managerOf(profileDir, [AGY], { env: () => ({ ...inherited }), mintGateway: undefined })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const env = ptys.opened[0].opts.env
+    const shuttleDir = path.join(profileDir, 'orch')
+    expect(env).toMatchObject({
+      ASTERA_CLI: path.join(shuttleDir, 'astera'),
+      ASTERA_PROFILE_DIR: profileDir,
+      ASTERA_SKILLS: '/skills',
+      ASTERA_SESSION: row.id,
+      ASTERA_GATEWAY_GRANT: '',
+      ASTERA_AGENT_STATUS_OUT: path.join(terminalsDir(profileDir), row.id, 'status.json'),
+      HOME: '/home/me'
+    })
+    expect(env.ASTERA_GATEWAY_TOKEN).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(env.ASTERA_GATEWAY_TOKEN).not.toBe('the-parent-token')
+    expect(env.PATH).toBe(`${shuttleDir}${path.delimiter}/usr/bin`)
+    for (const k of ['ELECTRON_RUN_AS_NODE', 'ASTERA_HOST_CLI_EXEC', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID']) expect(env, k).not.toHaveProperty(k)
+  })
+
+  it('a Host whose shuttle is not written yet starts the agent without the Astera CLI', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY], { orchEnv: () => undefined })
+    await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const env = ptys.opened[0].opts.env
+    for (const k of ['ASTERA_CLI', 'ASTERA_PROFILE_DIR', 'ASTERA_SKILLS', 'ASTERA_SESSION']) expect(env, k).not.toHaveProperty(k)
+    expect(env).toMatchObject({ PATH: '/usr/bin', ASTERA_GATEWAY_TOKEN: 'workload-token', AGY_CLI_OSC7501: 'on' })
+  })
+
+  // S5b Task 11 fix B: agy runs its statusLine through cmd on Windows, so its form is the Host's platform's (d.platform)
+  it("agy's statusLine follows the Host's platform: through cmd with its paths in the environment on win32, captureCommand's form elsewhere", async () => {
+    for (const platform of ['win32', 'darwin'] as const) {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [AGY], { platform })
+      const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      const capturePath = path.join(terminalsDir(profileDir), 'astera-agy-status.cjs')
+      const settings = JSON.parse(fs.readFileSync(path.join(terminalsDir(profileDir), row.id, 'agy-settings.json'), 'utf8')) as { statusLine: { command: string } }
+      const env = ptys.opened[0].opts.env
+      if (platform === 'win32') {
+        expect(settings.statusLine.command).toBe('cd /d %ASTERA_AGY_NODE_DIR%&&.\\node -e require(process.env.ASTERA_AGY_CAPTURE)')
+        expect(env).toMatchObject({ ASTERA_AGY_CAPTURE: capturePath, ASTERA_AGY_NODE_DIR: '\\opt\\node\\bin' })
+      } else {
+        expect(settings.statusLine.command).toBe(captureCommand('/opt/node/bin/node', capturePath))
+        expect(env).not.toHaveProperty('ASTERA_AGY_CAPTURE')
+        expect(env).not.toHaveProperty('ASTERA_AGY_NODE_DIR')
+      }
+    }
+  })
+
+  describe('the orchestration guide', () => {
+    const STUB = '---\nname: astera-orchestration\n---\nUse `astera` to drive a Run.\n'
+    /** A skills folder holding the stub (or, with `text` null, an empty one) and the Host's env over it. */
+    function withSkills(root: string, text: string | null) {
+      const skillsPath = path.join(root, 'skills')
+      fs.mkdirSync(skillsPath, { recursive: true })
+      if (text !== null) fs.writeFileSync(path.join(skillsPath, 'orchestration-stub.md'), text)
+      return { orchEnv: () => ({ cliPath: path.join(root, 'orch', 'astera'), skillsPath }) }
+    }
+    const addDirOf = (args: string[] | string): string | undefined => (Array.isArray(args) ? args[args.indexOf('--add-dir') + 1] : undefined)
+
+    it('writes the orchestration guide for agy and OpenCode from the stub, unchanged', async () => {
+      const { root, profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], withSkills(root, STUB))
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      const g = guidePathsOf(terminalsDir(profileDir))
+      expect(fs.readFileSync(g.agySkill, 'utf8')).toBe(STUB)
+      expect(fs.readFileSync(g.opencodeSkill, 'utf8')).toBe(STUB)
+      expect(ptys.opened[0].args).toContain('--add-dir')
+      expect(addDirOf(ptys.opened[0].args)).toBe(g.agyDir)
+      // OpenCode takes no argument for it: its config folder carries the skill
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened[1].args).not.toContain('--add-dir')
+    })
+
+    it('does not rewrite an unchanged guide', async () => {
+      const { root, profileDir, cwd } = folders()
+      const { m } = managerOf(profileDir, [AGY], withSkills(root, STUB))
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      const g = guidePathsOf(terminalsDir(profileDir))
+      const old = new Date('2026-01-01T00:00:00Z')
+      for (const f of [g.agySkill, g.opencodeSkill]) fs.utimesSync(f, old, old)
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      for (const f of [g.agySkill, g.opencodeSkill]) expect(fs.statSync(f).mtime.getTime()).toBe(old.getTime())
+    })
+
+    it('rewrites a guide whose text differs from the stub', async () => {
+      const { root, profileDir, cwd } = folders()
+      const { m } = managerOf(profileDir, [AGY], withSkills(root, STUB))
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      const g = guidePathsOf(terminalsDir(profileDir))
+      fs.writeFileSync(g.agySkill, 'stale')
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      expect(fs.readFileSync(g.agySkill, 'utf8')).toBe(STUB)
+    })
+
+    it('starts agy without --add-dir when the Host has no orchestration env', async () => {
+      const { profileDir, cwd } = folders()
+      const logs: string[] = []
+      const { m, ptys } = managerOf(profileDir, [AGY], { orchEnv: () => undefined, log: (l) => logs.push(l) })
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened).toHaveLength(2)
+      for (const o of ptys.opened) expect(o.args).not.toContain('--add-dir')
+      expect(logs.filter((l) => l.includes('orchestration guide'))).toHaveLength(1)
+      expect(fs.existsSync(guidePathsOf(terminalsDir(profileDir)).agyDir)).toBe(false)
+    })
+
+    it('starts agy without --add-dir when the stub cannot be read', async () => {
+      const { root, profileDir, cwd } = folders()
+      const logs: string[] = []
+      const { m, ptys } = managerOf(profileDir, [AGY], { ...withSkills(root, null), log: (l) => logs.push(l) })
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened).toHaveLength(1)
+      expect(ptys.opened[0].args).not.toContain('--add-dir')
+      expect(logs.filter((l) => l.includes('orchestration guide'))).toHaveLength(1)
+      expect(fs.existsSync(guidePathsOf(terminalsDir(profileDir)).agyDir)).toBe(false)
+    })
+
+    it("writes no guide into a person's own OPENCODE_CONFIG_DIR", async () => {
+      const { root, profileDir, cwd } = folders()
+      const mine = path.join(root, 'mine')
+      fs.mkdirSync(mine)
+      const { m } = managerOf(profileDir, [OPENCODE], { ...withSkills(root, STUB), env: () => ({ PATH: '/usr/bin', OPENCODE_CONFIG_DIR: mine }) })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(fs.existsSync(path.join(mine, 'skills'))).toBe(false)
+      expect(fs.readdirSync(mine)).toEqual([])
+    })
+  })
+
+  it("asks before acting when Astera's permission mode is not bypass: agy's agentMode and OpenCode's permission", async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { bypass: async () => false })
+    const agy = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const settings = JSON.parse(fs.readFileSync(path.join(terminalsDir(profileDir), agy.id, 'agy-settings.json'), 'utf8')) as Record<string, unknown>
+    expect(settings.agentMode).toBe('')
+    expect(ptys.opened[1].opts.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => [r.id, r.ask])).toEqual([
+      [agy.id, true],
+      [oc.id, true]
+    ])
+  })
+
+  it('a settings file that cannot be read refuses the start: it may have said ask', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY], {
+      bypass: async () => {
+        throw new Error('app-settings.json is damaged; open Astera to repair it')
+      }
+    })
+    expect((await errorOf(m.create({ agentId: AGY.id, cwd }, { callerBoxed: false }))).message).toContain('damaged')
+    expect(ptys.opened).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+  })
+
+  it('opencode starts with the profile\'s shared config folder holding the status plugin', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, asked } = managerOf(profileDir, [OPENCODE], { bypass: async () => true })
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const sessionDir = path.join(terminalsDir(profileDir), row.id)
+    const configDir = path.join(terminalsDir(profileDir), 'opencode')
+    expect(asked).toEqual([{ command: 'opencode', args: ['--auto'] }])
+    expect(ptys.opened[0].opts.env).toMatchObject({ OPENCODE_CONFIG_DIR: configDir, ASTERA_AGENT_STATUS_OUT: path.join(sessionDir, 'status.json') })
+    expect(ptys.opened[0].opts.env).not.toHaveProperty('OPENCODE_PERMISSION')
+    expect(fs.readFileSync(path.join(configDir, 'plugins', 'astera-status.js'), 'utf8')).toBe(OPENCODE_STATUS_PLUGIN)
+    // No agy capture script for an OpenCode session
+    expect(fs.existsSync(path.join(terminalsDir(profileDir), 'astera-agy-status.cjs'))).toBe(false)
+    expect(row).toMatchObject({
+      agent: { id: 'opencode', instanceId: OPENCODE.id, name: 'OpenCode', adapter: 'pty' },
+      sources: { status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'none' }
+    })
+  })
+
+  it("a user's own OPENCODE_CONFIG_DIR is kept, the plugin is not loaded and the row's status and prompt read none", async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { env: () => ({ PATH: '/usr/bin', OPENCODE_CONFIG_DIR: '/home/me/oc' }) })
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(ptys.opened[0].opts.env.OPENCODE_CONFIG_DIR).toBe('/home/me/oc')
+    expect(fs.existsSync(path.join(terminalsDir(profileDir), 'opencode'))).toBe(false)
+    expect(fs.existsSync(path.join(terminalsDir(profileDir), row.id, 'opencode'))).toBe(false)
+    expect(row.sources).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([expect.objectContaining({ id: row.id, status: 'none', statusReason: expect.stringContaining('OPENCODE_CONFIG_DIR') })])
+  })
+
+  it('two opencode sessions share one plugin file, each with its own status file, and it is rewritten only when it differs', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE])
+    const [a, b] = await Promise.all([m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false }), m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })])
+    const configDir = path.join(terminalsDir(profileDir), 'opencode')
+    const plugin = path.join(configDir, 'plugins', 'astera-status.js')
+    expect(ptys.opened.map((o) => o.opts.env.OPENCODE_CONFIG_DIR)).toEqual([configDir, configDir])
+    expect(ptys.opened.map((o) => o.opts.env.ASTERA_AGENT_STATUS_OUT).sort()).toEqual([path.join(terminalsDir(profileDir), a.id, 'status.json'), path.join(terminalsDir(profileDir), b.id, 'status.json')].sort())
+    expect(fs.readFileSync(plugin, 'utf8')).toBe(OPENCODE_STATUS_PLUGIN)
+    expect(fs.existsSync(path.join(terminalsDir(profileDir), a.id, 'opencode'))).toBe(false)
+    expect(fs.existsSync(path.join(terminalsDir(profileDir), b.id, 'opencode'))).toBe(false)
+    const old = new Date('2020-01-01T00:00:00Z')
+    fs.utimesSync(plugin, old, old)
+    await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(fs.statSync(plugin).mtimeMs).toBe(old.getTime())
+    fs.writeFileSync(plugin, '// an older plugin')
+    await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(fs.readFileSync(plugin, 'utf8')).toBe(OPENCODE_STATUS_PLUGIN)
+    expect(fs.readdirSync(path.dirname(plugin)).filter((n) => n.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('the capture script is written once and rewritten only when its content differs', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY])
+    const capturePath = path.join(terminalsDir(profileDir), 'astera-agy-status.cjs')
+    await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const old = new Date('2020-01-01T00:00:00Z')
+    fs.utimesSync(capturePath, old, old)
+    await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    expect(fs.statSync(capturePath).mtimeMs).toBe(old.getTime())
+    fs.writeFileSync(capturePath, '// an older script')
+    await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    expect(fs.readFileSync(capturePath, 'utf8')).toBe(AGY_CAPTURE_SCRIPT)
+    expect(fs.readdirSync(terminalsDir(profileDir)).filter((n) => n.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('a startedBy and createdBy are recorded', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd, createdBy: 'ses-parent', startedBy: 'agent' }, { callerBoxed: false })
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([expect.objectContaining({ id: row.id, title: null, createdBy: 'ses-parent', startedBy: 'agent' })])
+  })
+})
+
+describe('agent terminals: slack', () => {
+  it('a created agent terminal keeps slack across a Host restart, with the thread set for it', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd, slack: true }, { callerBoxed: false })
+    const plain = await before.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    expect(row).toMatchObject({ slack: true })
+    expect(plain).not.toHaveProperty('slack')
+    before.m.setSlackThread(row.id, { channel: 'C1', ts: '1700000000.000100' })
+    before.m.setSlackThread('agt_000000000000', null) // an unknown id is ignored
+    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.slackThread !== undefined)
+    const after = managerOf(profileDir, [AGY])
+    await after.m.boot()
+    expect(after.m.list().find((r) => r.id === row.id)).toMatchObject({ slack: true, slackThread: { channel: 'C1', ts: '1700000000.000100' } })
+    expect(after.m.list().find((r) => r.id === plain.id)).not.toHaveProperty('slack')
+    after.m.setSlackThread(row.id, null)
+    expect(after.m.list().find((r) => r.id === row.id)).toMatchObject({ slack: true, slackThread: null })
+  })
+})
+
+// Release step 5, Task 7a: the start form's "권한 확인 없이 실행" is the session's own choice, kept in its record. Given, it
+// decides the launch at the start and at every resume, whatever the app-wide mode says then; not given (a Host or CLI
+// start, a Run's coordinator), the app-wide mode is read at each start and resume as before
+describe("agent terminals: the session's own permission choice", () => {
+  const unreadable = async (): Promise<boolean> => {
+    throw new Error('app-settings.json is damaged; open Astera to repair it')
+  }
+  const agySettings = (profileDir: string, id: string): Record<string, unknown> =>
+    JSON.parse(fs.readFileSync(path.join(terminalsDir(profileDir), id, 'agy-settings.json'), 'utf8')) as Record<string, unknown>
+
+  it('an unticked box asks under the app-wide bypass, and the record holds the choice', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { bypass: async () => true })
+    const agy = await m.create({ agentId: AGY.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+    expect(agySettings(profileDir, agy.id).agentMode).toBe('')
+    expect(ptys.opened[0].args).not.toContain('--dangerously-skip-permissions')
+    expect(ptys.opened[1].args).not.toContain('--auto')
+    expect(ptys.opened[1].opts.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => [r.id, r.bypass, r.ask])).toEqual([
+      [agy.id, false, true],
+      [oc.id, false, true]
+    ])
+  })
+
+  it("a ticked box skips the checks with the agent's own flag under the app-wide manual mode", async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, asked } = managerOf(profileDir, [AGY, OPENCODE], { bypass: async () => false })
+    const agy = await m.create({ agentId: AGY.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+    const settingsPath = path.join(terminalsDir(profileDir), agy.id, 'agy-settings.json')
+    expect(asked[0]).toEqual({ command: 'agy', args: ['--settings', settingsPath, '--dangerously-skip-permissions'] })
+    expect(ptys.opened[0].args).toEqual(['--settings', settingsPath, '--dangerously-skip-permissions'])
+    expect(agySettings(profileDir, agy.id)).not.toHaveProperty('agentMode')
+    expect(ptys.opened[1].args).toEqual(['--auto'])
+    expect(ptys.opened[1].opts.env).not.toHaveProperty('OPENCODE_PERMISSION')
+    expect(ptys.opened[1].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => [r.id, r.bypass, r.ask])).toEqual([
+      [agy.id, true, false],
+      [oc.id, true, false]
+    ])
+  })
+
+  it('a choice given starts even when the settings file cannot be read: it does not need the file', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY], { bypass: unreadable })
+    const ticked = await m.create({ agentId: AGY.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+    const unticked = await m.create({ agentId: AGY.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+    expect(ptys.opened[0].args).toContain('--dangerously-skip-permissions')
+    expect(agySettings(profileDir, unticked.id).agentMode).toBe('')
+    expect([ticked.alive, unticked.alive]).toEqual([true, true])
+    // None given: refused, as before
+    expect((await errorOf(m.create({ agentId: AGY.id, cwd }, { callerBoxed: false }))).message).toContain('damaged')
+    expect(ptys.opened).toHaveLength(2)
+  })
+
+  it('a resume keeps the choice after the app-wide mode flipped, and after a Host restart', async () => {
+    const { profileDir, cwd } = folders()
+    let bypass = false
+    const { m, ptys } = managerOf(profileDir, [AGY], { bypass: async () => bypass })
+    const ticked = await m.create({ agentId: AGY.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, ticked, 'antigravity', 'conv-t')
+    bypass = true
+    const unticked = await m.create({ agentId: AGY.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, unticked, 'antigravity', 'conv-u')
+    // The app-wide mode flips both ways; each session keeps its own
+    bypass = false
+    await m.resume(ticked.id, { callerBoxed: false })
+    expect(ptys.opened[2].args).toContain('--dangerously-skip-permissions')
+    expect(agySettings(profileDir, ticked.id)).not.toHaveProperty('agentMode')
+    bypass = true
+    await m.resume(unticked.id, { callerBoxed: false })
+    expect(ptys.opened[3].args).not.toContain('--dangerously-skip-permissions')
+    expect(agySettings(profileDir, unticked.id).agentMode).toBe('')
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => [r.id, r.bypass, r.ask])).toEqual([
+      [ticked.id, true, false],
+      [unticked.id, false, true]
+    ])
+    ptys.exit(ptys.opened[2].id)
+    ptys.exit(ptys.opened[3].id)
+
+    // A Host restart reads the choice back from the record, with a settings file it cannot read
+    const after = managerOf(profileDir, [AGY], { bypass: unreadable })
+    await after.m.boot()
+    await after.m.resume(ticked.id, { callerBoxed: false })
+    await after.m.resume(unticked.id, { callerBoxed: false })
+    expect(after.ptys.opened[0].args).toContain('--dangerously-skip-permissions')
+    expect(after.ptys.opened[1].args).not.toContain('--dangerously-skip-permissions')
+    expect(agySettings(profileDir, unticked.id).agentMode).toBe('')
+  })
+
+  it('a record whose choice is not a boolean is read as one with none: the app-wide mode decides', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, row, 'antigravity', 'conv-1')
+    await updateAgentTerminalRegistry(profileDir, (records) => records.map((r) => ({ ...r, bypass: 'yes' as unknown as boolean })))
+    const after = managerOf(profileDir, [AGY], { bypass: async () => false })
+    await after.m.boot()
+    await after.m.resume(row.id, { callerBoxed: false })
+    expect(after.ptys.opened[0].args).not.toContain('--dangerously-skip-permissions')
+    expect(agySettings(profileDir, row.id).agentMode).toBe('')
+  })
+
+  describe('the app-wide "run without permission checks" reaches a session that made no choice', () => {
+    const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+    const NOREAD = { checkVersion: async () => ({ version: null, min: null, refusal: null }) }
+
+    it("with it on, an agy start and an OpenCode 2.x start carry the agent's own flag", async () => {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, bypass: async () => true })
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened[0].args).toContain('--dangerously-skip-permissions')
+      expect(ptys.opened[1].args).toContain('--auto')
+    })
+
+    it("with it on, the session's own false still asks", async () => {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, bypass: async () => true })
+      const agy = await m.create({ agentId: AGY.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+      await m.create({ agentId: OPENCODE.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+      expect(ptys.opened[0].args).not.toContain('--dangerously-skip-permissions')
+      expect(ptys.opened[1].args).not.toContain('--auto')
+      expect(agySettings(profileDir, agy.id).agentMode).toBe('')
+      expect(JSON.stringify(ptys.opened[1].opts.env)).toContain('ask')
+    })
+
+    it('with it off and no choice, neither flag is passed', async () => {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, bypass: async () => false })
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened[0].args).not.toContain('--dangerously-skip-permissions')
+      expect(ptys.opened[1].args).not.toContain('--auto')
+    })
+
+    it('an OpenCode whose version is unreadable gets no --auto even with it on', async () => {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...NOREAD, bypass: async () => true })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened[0].args).not.toContain('--auto')
+    })
+
+    it('a resume of a record with no choice follows the mode read at that resume', async () => {
+      const { profileDir, cwd } = folders()
+      let bypass = false
+      const { m, ptys } = managerOf(profileDir, [AGY], { bypass: async () => bypass })
+      const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      await endedWith(profileDir, ptys, row, 'antigravity', 'conv-r')
+      bypass = true
+      await m.resume(row.id, { callerBoxed: false })
+      expect(ptys.opened[1].args).toContain('--dangerously-skip-permissions')
+    })
+  })
+})
+
+describe('agent terminals: refusals', () => {
+  it('Enforce and a sandboxed caller are refused before anything is written', async () => {
+    const { profileDir, cwd } = folders()
+    let asked = 0
+    const enforced = managerOf(profileDir, [AGY], {
+      policyMode: async () => 'enforce',
+      agents: async () => {
+        asked += 1
+        return [AGY]
+      }
+    })
+    expect((await errorOf(enforced.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false }))).message).toBe('ENFORCE_UNAVAILABLE: agent-terminal')
+    const boxed = managerOf(profileDir, [AGY])
+    expect((await errorOf(boxed.m.create({ agentId: AGY.id, cwd }, { callerBoxed: true }))).message).toBe('SANDBOX_UNAVAILABLE: agent-terminal')
+    expect(asked).toBe(0)
+    expect(enforced.versions).toEqual([])
+    expect(boxed.versions).toEqual([])
+    expect([...enforced.ptys.opened, ...boxed.ptys.opened]).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+    expect(enforced.m.list()).toEqual([])
+  })
+
+  it('an unknown agent, a non-terminal preset and a missing cwd are refused', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, versions } = managerOf(profileDir, [AGY, COPILOT, { ...AGY, id: 'ext_0000f00d', command: 'node', preset: 'antigravity' }])
+    const unknown = await errorOf(m.create({ agentId: 'ext_0000dead', cwd }, { callerBoxed: false }))
+    expect(unknown.code).toBe('NOT_FOUND')
+    expect(unknown.message).toContain('ext_0000dead')
+    expect((await errorOf(m.create({ agentId: 'not-an-ext-id', cwd }, { callerBoxed: false }))).code).toBe('NOT_FOUND')
+    const copilot = await errorOf(m.create({ agentId: COPILOT.id, cwd }, { callerBoxed: false }))
+    expect(copilot.code).toBe('UNSUPPORTED_AGENT')
+    expect(copilot.message).toContain('Copilot CLI')
+    expect(copilot.message).toContain('Google Antigravity')
+    expect(copilot.message).toContain('OpenCode')
+    // A registration whose command is no longer the preset's program is a custom agent, which keeps the chat
+    expect((await errorOf(m.create({ agentId: 'ext_0000f00d', cwd }, { callerBoxed: false }))).code).toBe('UNSUPPORTED_AGENT')
+    const missing = path.join(cwd, 'gone')
+    expect((await errorOf(m.create({ agentId: AGY.id, cwd: missing }, { callerBoxed: false }))).message).toBe(`CWD_MISSING: ${missing} does not exist`)
+    expect(versions).toEqual([])
+    expect(ptys.opened).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+  })
+
+  // Release step 2, Review Focus 2: a registration hidden after its Job was made coordinates nothing, as a deleted one
+  it('a coordinator start refuses a hidden registration before anything is written; any other start of it goes on', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, versions } = managerOf(profileDir, [{ ...AGY, hidden: true }])
+    const hidden = await errorOf(m.create({ agentId: AGY.id, cwd, startedBy: 'agent', initialPrompt: 'Read x', coordinator: true }, { callerBoxed: false }))
+    expect(hidden.code).toBe('NOT_FOUND')
+    expect(hidden.message).toBe('Google Antigravity is hidden, so it cannot coordinate a Run')
+    expect(versions).toEqual([])
+    expect(ptys.opened).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+    expect(m.list()).toEqual([])
+    // Hidden takes it out of the account list only: a session asked for by its id still starts
+    expect((await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })).alive).toBe(true)
+    expect(ptys.opened).toHaveLength(1)
+  })
+
+  // Review fix round 1: an OpenCode whose version cannot be read starts with none of Astera's commands, so it could not
+  // coordinate: the start is refused, the way a hidden or deleted registration's is
+  it('a coordinator start refuses an OpenCode whose version cannot be read, before anything is written', async () => {
+    const { profileDir, cwd } = folders()
+    const lines: string[] = []
+    const seen: unknown[] = []
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], {
+      checkVersion: async (_a, _e, o) => {
+        seen.push(o)
+        return { version: null, min: null, refusal: null }
+      },
+      log: (l) => void lines.push(l)
+    })
+    const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd, startedBy: 'agent', initialPrompt: 'Read x', coordinator: true }, { callerBoxed: false }))
+    expect(e).toMatchObject({
+      code: 'UNSUPPORTED_VERSION',
+      agent: 'OpenCode',
+      message: "OpenCode's version could not be read, so it cannot coordinate a Run: it would start without Astera's commands"
+    })
+    // Read twice first, as any start reads it
+    expect(seen).toEqual([undefined, { fresh: true, timeoutMs: 15_000 }])
+    expect(ptys.opened).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+    expect(m.list()).toEqual([])
+    expect(lines.filter((l) => l.includes('version unreadable'))).toEqual([])
+    // Any other start of it goes on as a plain terminal, as before
+    await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(ptys.opened).toHaveLength(1)
+  })
+
+  it('an agent older than its preset allows and a command that cannot be run are refused naming the agent, before anything is written', async () => {
+    const { profileDir, cwd } = folders()
+    const old = managerOf(profileDir, [OPENCODE], { checkVersion: async () => ({ version: '1.0.0', min: '1.19.6', refusal: 'OpenCode 1.0.0 is older than 1.19.6' }) })
+    const tooOld = await errorOf(old.m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false }))
+    expect(tooOld).toMatchObject({ code: 'UNSUPPORTED_VERSION', agent: 'OpenCode', message: 'OpenCode 1.0.0 is older than 1.19.6' })
+    const unrunnable = managerOf(profileDir, [AGY], { resolveCommand: async () => ({ ok: false, error: 'this command runs through cmd.exe, which cannot carry %' }) })
+    const refused = await errorOf(unrunnable.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false }))
+    expect(refused).toMatchObject({ code: 'COMMAND_REFUSED', agent: 'Google Antigravity' })
+    expect(refused.message).toContain('cannot carry %')
+    expect([...old.ptys.opened, ...unrunnable.ptys.opened]).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+  })
+
+  it('a pty that cannot be opened writes no record and lists nothing', async () => {
+    const { profileDir, cwd } = folders()
+    const ptys = fakePtys({ refuse: 'Error: File not found' })
+    const { m } = managerOf(profileDir, [AGY], { ptys })
+    const e = await errorOf(m.create({ agentId: AGY.id, cwd }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'PROVIDER_CRASH', agent: 'Google Antigravity' })
+    expect(e.message).toContain('File not found')
+    expect(ptys.opened).toHaveLength(1)
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([])
+    expect(fs.existsSync(path.join(terminalsDir(profileDir), 'registry.json'))).toBe(false)
+    // The session's folder goes with it
+    expect(fs.readdirSync(terminalsDir(profileDir)).filter((n) => AGENT_TERMINAL_ID.test(n))).toEqual([])
+    expect(m.list()).toEqual([])
+  })
+
+  // Final review, Task 4 minor: off Windows node-pty forks before it runs the program, so a missing agy or opencode would
+  // open a pty that ends at once, a session recorded live that has already ended. The command's lookup says it is not
+  // there, and the start is refused as Windows' own pty open refuses it (`File not found`), before anything is written.
+  it('a program not found on PATH is refused as a pty that cannot be opened is, and nothing is written or started', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY], { resolveCommand: async (r) => ({ ok: false, error: `File not found: ${r.command}`, missing: true }) })
+    const e = await errorOf(m.create({ agentId: AGY.id, cwd }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'PROVIDER_CRASH', agent: 'Google Antigravity', message: 'Google Antigravity could not be started: File not found: agy' })
+    expect(ptys.opened).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+    expect(m.list()).toEqual([])
+  })
+
+  it('a session whose record cannot be written is ended and not listed', async () => {
+    const { profileDir, cwd } = folders()
+    // A folder where the registry file should be: it cannot be read, so it is not written over either
+    fs.mkdirSync(path.join(terminalsDir(profileDir), 'registry.json'), { recursive: true })
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    await errorOf(m.create({ agentId: AGY.id, cwd }, { callerBoxed: false }))
+    expect(ptys.opened).toHaveLength(1)
+    expect(ptys.killed).toEqual([ptys.opened[0].id])
+    expect(m.list()).toEqual([])
+  })
+})
+
+// S5b Task 5: where a session stands. agy's state is its OSC 7501 records in the pty's output; OpenCode's is the status
+// file its plugin writes. agy's status file gives its conversation, model and usage, and its state only until a record
+// arrives. A person is told of a turn into waiting (the manager's `notify`), never of the first state after the start.
+describe('agent terminals: state', () => {
+  it('agy: working, blocked permission and done from the pty give working, waiting permission and waiting', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ptyId = ptys.opened[0].id
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    ptys.data(ptyId, `\x1b[2Jhello ${osc('state=working')} more`)
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'working', prompt: null })
+    expect(m.list()[0]).toMatchObject({ id: row.id, state: 'working' })
+    // A record cut across two chunks
+    const blocked = osc('state=blocked:kind=permission')
+    ptys.data(ptyId, blocked.slice(0, 9))
+    expect(m.turnOf(row.id)?.state).toBe('working')
+    ptys.data(ptyId, blocked.slice(9))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    // A child's record says nothing about the session
+    ptys.data(ptyId, osc('state=working:id=sub1'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    ptys.data(ptyId, osc('state=done'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null })
+    expect(m.list()[0]).toMatchObject({ state: 'waiting' })
+    // Another pty's output is not this session's
+    ptys.data('another-pty', osc('state=working'))
+    expect(m.turnOf(row.id)?.state).toBe('waiting')
+    // clear: the program no longer says
+    ptys.data(ptyId, osc('state=clear'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    expect(m.turnOf('agt_000000000000')).toBeNull()
+  })
+
+  it('the first state after start never notifies; working to waiting notifies once', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const told: Array<[string, AgentTerminalSignal]> = []
+    const off = m.subscribe((id, s) => told.push([id, s]))
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ptyId = ptys.opened[0].id
+    ptys.data(ptyId, osc(`state=working:title=${b64('빌드 고치기')}`))
+    // The same state again is no news at all
+    ptys.data(ptyId, osc('state=working'))
+    ptys.data(ptyId, osc('state=idle'))
+    ptys.data(ptyId, osc('state=done'))
+    ptys.data(ptyId, osc('state=working'))
+    ptys.data(ptyId, osc('state=blocked:kind=permission'))
+    ptys.data(ptyId, osc('state=blocked:kind=permission'))
+    // A question after a permission is another prompt
+    ptys.data(ptyId, osc('state=blocked:kind=question'))
+    ptys.data(ptyId, osc('state=idle'))
+    expect(told).toEqual([
+      [row.id, { state: 'working', prompt: null, title: '빌드 고치기', alive: true, notify: false }],
+      [row.id, { state: 'waiting', prompt: null, alive: true, notify: true }],
+      [row.id, { state: 'working', prompt: null, alive: true, notify: false }],
+      [row.id, { state: 'waiting', prompt: 'permission', alive: true, notify: true }],
+      [row.id, { state: 'waiting', prompt: 'question', alive: true, notify: true }],
+      [row.id, { state: 'waiting', prompt: null, alive: true, notify: false }]
+    ])
+    // A subscriber that throws does not stop the others or the session
+    m.subscribe(() => {
+      throw new Error('a bad subscriber')
+    })
+    ptys.data(ptyId, osc('state=working'))
+    expect(told[told.length - 1]).toEqual([row.id, { state: 'working', prompt: null, alive: true, notify: false }])
+    off()
+    ptys.data(ptyId, osc('state=idle'))
+    expect(told).toHaveLength(7)
+    expect(m.turnOf(row.id)?.state).toBe('waiting')
+  })
+
+  it('a state reported before a send reads unknown to the wait that began after it', async () => {
+    const { profileDir, cwd } = folders()
+    let clock = 1_000_000
+    const { m, ptys } = managerOf(profileDir, [AGY], { now: () => new Date(clock) })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ptyId = ptys.opened[0].id
+    ptys.data(ptyId, osc('state=idle'))
+    clock = 1_000_500
+    // The send began at 1_000_200: the idle is the turn before's
+    expect(m.turnOf(row.id, 1_000_200)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null })
+    // The same state said again after the send is still the turn before's: only a change is stamped
+    ptys.data(ptyId, osc('state=idle'))
+    expect(m.turnOf(row.id, 1_000_200)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    ptys.data(ptyId, osc('state=working'))
+    expect(m.turnOf(row.id, 1_000_200)).toEqual({ alive: true, state: 'working', prompt: null })
+    clock = 1_000_900
+    ptys.data(ptyId, osc('state=idle'))
+    expect(m.turnOf(row.id, 1_000_200)).toEqual({ alive: true, state: 'waiting', prompt: null })
+  })
+
+  it("a status file's state is stamped with the file's own time, and a rewrite that changes no state is not a new one", async () => {
+    const { profileDir, cwd } = folders()
+    // The Host's clock is long past every send here: only the files' times can place their states
+    const { m } = managerOf(profileDir, [AGY, OPENCODE], { now: () => new Date(9_000_000) })
+    const agy = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const since = 2_000_000
+    // agy before any OSC 7501 record: the turn before ended at 1_999_000, and each statusLine run after the send
+    // rewrites the file with a new time and the same state
+    await writeStatus(statusFileOf(profileDir, agy.id), { at: 1_999_000, agent_state: 'idle' })
+    await until(() => m.turnOf(agy.id)?.state === 'waiting')
+    expect(m.turnOf(agy.id, since)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    await writeStatus(statusFileOf(profileDir, agy.id), { at: 2_000_500, agent_state: 'idle', model: { id: 'gemini-3-pro' } })
+    await until(() => m.modelOf(agy.id) === 'gemini-3-pro')
+    expect(m.turnOf(agy.id, since)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    await writeStatus(statusFileOf(profileDir, agy.id), { at: 2_001_000, agent_state: 'working' })
+    await until(() => m.turnOf(agy.id)?.state === 'working')
+    expect(m.turnOf(agy.id, since)).toEqual({ alive: true, state: 'working', prompt: null })
+    // OpenCode: a turn end written just before the send, though read after it, is the turn before's
+    await writeStatus(statusFileOf(profileDir, oc.id), { at: 1_999_900, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await until(() => m.turnOf(oc.id)?.state === 'waiting')
+    expect(m.turnOf(oc.id, since)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    await writeStatus(statusFileOf(profileDir, oc.id), { at: 2_000_100, state: 'working', prompt: null, sessionId: 'ses_1' })
+    await until(() => m.turnOf(oc.id)?.state === 'working')
+    await writeStatus(statusFileOf(profileDir, oc.id), { at: 2_000_900, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await until(() => m.turnOf(oc.id)?.state === 'waiting')
+    expect(m.turnOf(oc.id, since)).toEqual({ alive: true, state: 'waiting', prompt: null })
+  })
+
+  // S5b Task 7 (carried from Task 5's review): OpenCode's plugin writes only on a change, so a file whose own time is
+  // newer than the session's state is a turn the Host's read missed the middle of (busy, then an error at once, within
+  // the 30 ms a watch is let settle): the same state, timed anew, so a send's wait sees its turn end. agy's statusLine
+  // rewrites its file on a timer, so there a rewrite saying the same is not (the test above)
+  it("an OpenCode file newer than the session's state times it anew though it says the same, and tells nobody", async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [OPENCODE], { now: () => new Date(9_000_000) })
+    const told: AgentTerminalSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const file = statusFileOf(profileDir, oc.id)
+    const since = 2_000_000
+    await writeStatus(file, { at: 1_999_000, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await until(() => m.turnOf(oc.id)?.state === 'waiting')
+    expect(m.turnOf(oc.id, since)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    // The send's turn, busy and then an error at once: the Host reads only the last write
+    await writeStatus(file, { at: 2_000_400, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await until(() => m.turnOf(oc.id, since)?.state === 'waiting')
+    expect(m.turnOf(oc.id, since)).toEqual({ alive: true, state: 'waiting', prompt: null })
+    // A file older than the state it gave is no later turn: its time stands
+    await writeStatus(file, { at: 2_000_100, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await sleep(150)
+    expect(m.turnOf(oc.id, 2_000_300)).toEqual({ alive: true, state: 'waiting', prompt: null })
+    // Nothing changed for anyone listening: only the first state was told, and silently, and once more with the session's
+    // conversation (the file's first read gave it)
+    expect(told).toEqual([
+      { state: 'waiting', prompt: null, alive: true, notify: false },
+      { state: 'waiting', prompt: null, alive: true, notify: false }
+    ])
+  })
+
+  it('a session that ends before it reported anything, or after a clear, still tells its end', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const told: Array<[string, AgentTerminalSignal]> = []
+    m.subscribe((id, s) => told.push([id, s]))
+    const quiet = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const cleared = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const [quietPty, clearedPty] = ptys.opened.map((o) => o.id)
+    ptys.exit(quietPty)
+    ptys.data(clearedPty, osc('state=working'))
+    ptys.data(clearedPty, osc('state=clear'))
+    ptys.exit(clearedPty)
+    // A second exit of the same pty is no second end
+    ptys.exit(clearedPty)
+    expect(told).toEqual([
+      [quiet.id, { state: 'unknown', prompt: null, alive: false, notify: false }],
+      [cleared.id, { state: 'working', prompt: null, alive: true, notify: false }],
+      [cleared.id, { state: 'unknown', prompt: null, alive: true, notify: false }],
+      [cleared.id, { state: 'unknown', prompt: null, alive: false, notify: false }]
+    ])
+  })
+
+  it('opencode: status.json busy then permission gives working then waiting permission', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE])
+    const told: AgentTerminalSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const file = statusFileOf(profileDir, row.id)
+    await writeStatus(file, { at: 1, state: 'working', prompt: null, sessionId: 'ses_one' })
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    await writeStatus(file, { at: 2, state: 'waiting', prompt: 'permission', sessionId: 'ses_one' })
+    await until(() => m.turnOf(row.id)?.state === 'waiting')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    expect(m.list()[0]).toMatchObject({ state: 'waiting' })
+    expect(told).toEqual([
+      { state: 'working', prompt: null, alive: true, notify: false },
+      // the file's first read also gave the conversation: the state told again, to nobody
+      { state: 'working', prompt: null, alive: true, notify: false },
+      { state: 'waiting', prompt: 'permission', alive: true, notify: true }
+    ])
+    // A half-written file, and one that is not the plugin's, keep the last good state
+    fs.writeFileSync(file, '{"at": 3, "state": "work')
+    await sleep(150)
+    await writeStatus(file, '[1, 2, 3]')
+    await sleep(150)
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    // OSC 7501 in an OpenCode pty is not its source
+    ptys.data(ptys.opened[0].id, osc('state=working'))
+    expect(m.turnOf(row.id)?.state).toBe('waiting')
+    // OpenCode reports no usage
+    expect(m.usageOf(row.id)).toBeNull()
+  })
+
+  it("agy: the status file gives the state only until an OSC 7501 record arrives, and the model and usage always", async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const file = statusFileOf(profileDir, row.id)
+    await writeStatus(file, { agent_state: 'working' })
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    ptys.data(ptys.opened[0].id, osc('state=idle'))
+    expect(m.turnOf(row.id)?.state).toBe('waiting')
+    await writeStatus(file, { agent_state: 'working', model: { display_name: 'Gemini 3 Pro' } })
+    await until(() => m.modelOf(row.id) === 'Gemini 3 Pro')
+    expect(m.turnOf(row.id)?.state).toBe('waiting')
+    expect(m.usageOf(row.id)).toBeNull()
+  })
+
+  it('a status file change the folder watch reports is read at once', async () => {
+    const { profileDir, cwd } = folders()
+    const watches: Array<{ dir: string; cb: (event: string, name: string | null) => void; closed: boolean }> = []
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], {
+      // Only the watch reads it: the poll is far off
+      statusPollMs: 60_000,
+      watch: (dir, cb) => {
+        const w = { dir, cb, closed: false }
+        watches.push(w)
+        return { close: () => void (w.closed = true), on: () => undefined }
+      }
+    })
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(watches.map((w) => w.dir)).toEqual([path.join(terminalsDir(profileDir), row.id)])
+    // The first read at the start found no file yet
+    await sleep(50)
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, state: 'working', prompt: null, sessionId: null })
+    watches[0].cb('rename', 'status.json')
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    // Its end closes the watch
+    ptys.exit(ptys.opened[0].id)
+    expect(watches[0].closed).toBe(true)
+  })
+
+  it('two sessions in one cwd keep their own states', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE])
+    const agyA = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const agyB = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ocA = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const ocB = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    ptys.data(ptys.opened[0].id, osc('state=working'))
+    ptys.data(ptys.opened[1].id, osc('state=blocked:kind=question'))
+    await writeStatus(statusFileOf(profileDir, ocA.id), { at: 1, state: 'waiting', prompt: 'permission', sessionId: 'ses_a' })
+    await writeStatus(statusFileOf(profileDir, ocB.id), { at: 1, state: 'working', prompt: null, sessionId: 'ses_b' })
+    await until(() => m.turnOf(ocA.id)?.state === 'waiting' && m.turnOf(ocB.id)?.state === 'working')
+    expect(m.turnOf(agyA.id)).toEqual({ alive: true, state: 'working', prompt: null })
+    expect(m.turnOf(agyB.id)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    expect(m.turnOf(ocA.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    expect(m.turnOf(ocB.id)).toEqual({ alive: true, state: 'working', prompt: null })
+  })
+
+  it('the conversation id reaches the registry and the pty note', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE])
+    const agy = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const [agyPty, ocPty] = ptys.opened.map((o) => o.id)
+    const conversations = async (): Promise<Record<string, string | undefined>> =>
+      Object.fromEntries((await readAgentTerminalRegistry(profileDir)).map((r) => [r.id, r.conversationId]))
+    await writeStatus(statusFileOf(profileDir, agy.id), { agent_state: 'idle', conversation_id: 'conv-1' })
+    await writeStatus(statusFileOf(profileDir, oc.id), { at: 1, state: 'waiting', prompt: null, sessionId: 'ses_1' })
+    await untilAsync(async () => {
+      const c = await conversations()
+      return c[agy.id] === 'conv-1' && c[oc.id] === 'ses_1'
+    })
+    // The same id again is not written again; a new one is
+    await writeStatus(statusFileOf(profileDir, agy.id), { agent_state: 'working', conversation_id: 'conv-1', model: { id: 'gemini-3-pro' } })
+    await until(() => m.modelOf(agy.id) === 'gemini-3-pro')
+    await writeStatus(statusFileOf(profileDir, agy.id), { agent_state: 'idle', conversation_id: 'conv-2' })
+    await untilAsync(async () => (await conversations())[agy.id] === 'conv-2')
+    expect(ptys.notes.filter(([id]) => id === agyPty)).toEqual([
+      [agyPty, { conversationId: 'conv-1' }],
+      [agyPty, { conversationId: 'conv-2' }]
+    ])
+    expect(ptys.notes.filter(([id]) => id === ocPty)).toEqual([[ocPty, { conversationId: 'ses_1' }]])
+    // The record keeps everything else it had
+    expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === agy.id)).toMatchObject({ agentId: AGY.id, preset: 'antigravity', cwd, status: 'osc7501' })
+  })
+
+  it("agy usage reaches sessions facts; an opencode row's usage is null", async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY, OPENCODE])
+    const agy = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, agy.id), {
+      agent_state: 'idle',
+      model: { id: 'gemini-3-pro', display_name: 'Gemini 3 Pro' },
+      context_window: { used_percentage: 41.6, total_input_tokens: 83_200, context_window_size: 200_000 },
+      quota: { gemini_weekly: { remaining_fraction: 0.75, reset_time: '2026-12-14T00:00:00Z' } }
+    })
+    await writeStatus(statusFileOf(profileDir, oc.id), { at: 1, state: 'waiting', prompt: 'question', sessionId: 'ses_1' })
+    await until(() => m.usageOf(agy.id) !== null && m.turnOf(oc.id)?.state === 'waiting')
+    // The Host's own reads: the rows and turns through the sessions it lists, the usage from the manager
+    const sessions = registrySessions({
+      ptys: { list: () => [] } as never,
+      procs: { list: () => [] } as never,
+      hookEventsDir: path.join(profileDir, 'hook-events'),
+      accounts: async () => [],
+      agentTerminals: m
+    })
+    const facts = createSessionFacts({
+      sessionById: (id) => sessions.sessionById!(id),
+      sessionTurn: (id) => sessions.sessionTurn(id),
+      statusLinePayload: async () => null,
+      rolloutOf: () => null,
+      lastWrite: () => null,
+      chats: null,
+      agentTerminals: m
+    })
+    expect(await facts.factsOf(agy.id)).toEqual({
+      id: agy.id,
+      alive: true,
+      status: 'waiting',
+      prompt: null,
+      usage: { context: { usedPercent: 42, usedTokens: 83_200, windowSize: 200_000 }, session: null, weekly: { usedPercent: 25, resetsAt: '2026-12-14T00:00:00Z' } },
+      model: 'Gemini 3 Pro',
+      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'none' }
+    })
+    expect(await facts.factsOf(oc.id)).toEqual({
+      id: oc.id,
+      alive: true,
+      status: 'waiting',
+      prompt: 'question',
+      usage: null,
+      model: null,
+      sources: { status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'none' }
+    })
+  })
+
+  it('pty exit makes the state unknown and alive false', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ptyId = ptys.opened[0].id
+    const file = statusFileOf(profileDir, row.id)
+    ptys.data(ptyId, osc('state=working'))
+    await writeStatus(file, { agent_state: 'working', conversation_id: 'conv-1' })
+    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir))[0]?.conversationId === 'conv-1')
+    const told: AgentTerminalSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    // Its last words before it ended: the file is read once more at the end, for the conversation a resume needs
+    await writeStatus(file, { agent_state: 'idle', conversation_id: 'conv-2' })
+    ptys.exit(ptyId)
+    expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
+    expect(m.list()[0]).toMatchObject({ id: row.id, alive: false, state: 'unknown' })
+    expect(told).toEqual([{ state: 'unknown', prompt: null, alive: false, notify: false }])
+    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir))[0]?.conversationId === 'conv-2')
+    expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
+    // Nothing after its end moves it, and its status file is no longer read
+    ptys.data(ptyId, osc('state=working'))
+    await sleep(100)
+    await writeStatus(file, { agent_state: 'working', conversation_id: 'conv-3' })
+    await sleep(200)
+    expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
+    expect(told).toEqual([{ state: 'unknown', prompt: null, alive: false, notify: false }])
+    expect((await readAgentTerminalRegistry(profileDir))[0]?.conversationId).toBe('conv-2')
+    // One data and one exit listener for the whole manager, whatever its sessions
+    expect(ptys.listeners()).toBe(2)
+  })
+})
+
+/** A session that reported `conversation` in its status file and then ended, once its record holds the conversation. */
+async function endedWith(profileDir: string, ptys: ReturnType<typeof fakePtys>, row: { id: string; ptyId?: string }, preset: 'antigravity' | 'opencode', conversation: string): Promise<void> {
+  const file = statusFileOf(profileDir, row.id)
+  await writeStatus(file, preset === 'antigravity' ? { agent_state: 'idle', conversation_id: conversation } : { at: 1, state: 'waiting', prompt: null, sessionId: conversation })
+  await untilAsync(async () => (await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.conversationId === conversation)
+  ptys.exit(row.ptyId!)
+}
+
+// S5b Task 6: a stop kills the pty and keeps the record and the folder; a resume relaunches the agent on its own
+// conversation in the same session (same id, folder, cwd, title and record); after a Host restart the records list as
+// ended and resume the same way.
+describe('agent terminals: stop and resume', () => {
+  it('stop kills the pty and a second stop reads already-closed', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const ptyId = ptys.opened[0].id
+    expect(await m.stop(row.id)).toEqual({ via: 'killed' })
+    expect(ptys.killed).toEqual([ptyId])
+    // Its end comes through the pty's exit, as any end does
+    expect(m.list()[0].alive).toBe(true)
+    ptys.exit(ptyId)
+    expect(m.list()[0]).toMatchObject({ id: row.id, alive: false, state: 'unknown' })
+    expect(await m.stop(row.id)).toEqual({ via: 'already-closed' })
+    expect(ptys.killed).toEqual([ptyId])
+    // A resume needs the record and the folder: a stop leaves both
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => r.id)).toEqual([row.id])
+    expect(fs.existsSync(path.join(terminalsDir(profileDir), row.id, 'agy-settings.json'))).toBe(true)
+    expect((await errorOf(m.stop('agt_000000000000'))).code).toBe('NOT_FOUND')
+  })
+
+  it('resume relaunches agy with --conversation <id> on the same session id', async () => {
+    const { profileDir, cwd } = folders()
+    let bypass = true
+    const { m, ptys, asked, versions } = managerOf(profileDir, [AGY], { bypass: async () => bypass })
+    const told: AgentTerminalSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    const row = await m.create({ agentId: AGY.id, cwd, title: 'agy work' }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    const settingsPath = path.join(terminalsDir(profileDir), row.id, 'agy-settings.json')
+    // Asking is read again at the relaunch
+    bypass = false
+    told.length = 0
+    const resumed = await m.resume(row.id, { callerBoxed: false })
+    expect(ptys.opened).toHaveLength(2)
+    const o = ptys.opened[1]
+    expect(o).toMatchObject({ file: 'agy', args: ['--settings', settingsPath, '--conversation', 'conv-1'], opts: { cwd } })
+    expect(o.id).not.toBe(ptys.opened[0].id)
+    expect(o.meta).toEqual({ kind: 'agent', id: row.id, restore: { agentId: AGY.id, cwd, title: 'agy work', conversationId: 'conv-1' } })
+    expect(o.opts.env).toMatchObject({ ASTERA_SESSION: row.id, AGY_CLI_OSC7501: 'on', ASTERA_AGENT_STATUS_OUT: statusFileOf(profileDir, row.id) })
+    // The version gate and the command lookup run again; the session's settings are written again, now asking
+    expect(versions).toEqual([AGY.id, AGY.id])
+    expect(asked[1]).toEqual({ command: 'agy', args: ['--settings', settingsPath, '--conversation', 'conv-1'] })
+    expect((JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Record<string, unknown>).agentMode).toBe('')
+    // The same session: one row, one record, updated
+    expect(resumed).toEqual({ ...row, alive: true, state: 'unknown', ptyId: o.id })
+    expect(m.list()).toEqual([resumed])
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([
+      { id: row.id, agentId: AGY.id, name: 'Google Antigravity', preset: 'antigravity', command: 'agy', cwd, title: 'agy work', createdAt: AT.toISOString(), ask: true, status: 'osc7501', conversationId: 'conv-1' }
+    ])
+    // Told it is live again, then its new run's states, from the new pty alone
+    expect(told).toEqual([{ state: 'unknown', prompt: null, alive: true, notify: false }])
+    ptys.data(ptys.opened[0].id, osc('state=working'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    ptys.data(o.id, osc('state=working'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'working', prompt: null })
+    // And it ends as any session does
+    ptys.exit(o.id)
+    expect(m.turnOf(row.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
+  })
+
+  // Release step 2, Task 3: an agent coordinator's launch prompt is its start's first prompt, on the command line; a resume
+  // goes back into the conversation it left and is never handed the prompt again
+  it('a start carries its initial prompt on the command line, and a resume never does', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, asked } = managerOf(profileDir, [AGY])
+    const P = 'Read C:/x/orch/specs/coordinator-run_1.md and follow the instructions in it'
+    const row = await m.create({ agentId: AGY.id, cwd, startedBy: 'agent', initialPrompt: P }, { callerBoxed: false })
+    const settingsPath = path.join(terminalsDir(profileDir), row.id, 'agy-settings.json')
+    expect(asked[0]).toEqual({ command: 'agy', args: ['--settings', settingsPath, '-i', P] })
+    expect(ptys.opened[0].args).toEqual(['--settings', settingsPath, '-i', P])
+    // Nothing of it is kept for later: not in the record, not in the pty's note
+    expect(JSON.stringify(await readAgentTerminalRegistry(profileDir))).not.toContain(P)
+    expect(JSON.stringify(ptys.opened[0].meta)).not.toContain(P)
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    await m.resume(row.id, { callerBoxed: false })
+    expect(ptys.opened[1].args).toEqual(['--settings', settingsPath, '--conversation', 'conv-1'])
+    expect(asked[1]).toEqual({ command: 'agy', args: ['--settings', settingsPath, '--conversation', 'conv-1'] })
+  })
+
+  it('resume relaunches opencode with --session <id> and writes its plugin again', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE])
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, row, 'opencode', 'ses_1')
+    const plugin = path.join(terminalsDir(profileDir), 'opencode', 'plugins', 'astera-status.js')
+    fs.writeFileSync(plugin, '// an older plugin')
+    await m.resume(row.id, { callerBoxed: false })
+    expect(ptys.opened[1]).toMatchObject({ file: 'opencode', args: ['--session', 'ses_1'], opts: { cwd, env: { OPENCODE_CONFIG_DIR: path.join(terminalsDir(profileDir), 'opencode') } } })
+    expect(fs.readFileSync(plugin, 'utf8')).toBe(OPENCODE_STATUS_PLUGIN)
+  })
+
+  it('resume without a conversation id is refused 409 NO_CONVERSATION', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, versions } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    ptys.exit(ptys.opened[0].id)
+    const e = await errorOf(m.resume(row.id, { callerBoxed: false }))
+    expect(e.code).toBe('NO_CONVERSATION')
+    expect(e.message).toContain('Google Antigravity')
+    expect(e.message).toContain('start a new session')
+    expect(ptys.opened).toHaveLength(1)
+    expect(versions).toEqual([AGY.id])
+    expect(m.list()[0].alive).toBe(false)
+  })
+
+  it('resume of a live session is refused 409 BUSY', async () => {
+    const { profileDir, cwd } = folders()
+    let hold: Promise<void> | null = null
+    const { m, ptys } = managerOf(profileDir, [AGY], {
+      checkVersion: async () => {
+        if (hold) await hold
+        return null
+      }
+    })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const live = await errorOf(m.resume(row.id, { callerBoxed: false }))
+    expect(live.code).toBe('BUSY')
+    expect(live.message).toContain(row.id)
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    // A resume under way: a second one, and a stop, wait for it to be over
+    let release = (): void => {}
+    hold = new Promise<void>((resolve) => (release = resolve))
+    const first = m.resume(row.id, { callerBoxed: false })
+    expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).code).toBe('BUSY')
+    expect((await errorOf(m.stop(row.id))).code).toBe('BUSY')
+    release()
+    expect(await first).toMatchObject({ id: row.id, alive: true })
+    expect(ptys.opened).toHaveLength(2)
+    expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).code).toBe('BUSY')
+  })
+
+  it('a registration removed after start is refused on resume naming the agent', async () => {
+    const { profileDir, cwd } = folders()
+    const agents = [AGY]
+    const { m, ptys, versions } = managerOf(profileDir, agents)
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    agents.splice(0)
+    const e = await errorOf(m.resume(row.id, { callerBoxed: false }))
+    expect(e.code).toBe('NOT_FOUND')
+    expect(e.message).toContain('Google Antigravity')
+    expect(e.message).toContain(AGY.id)
+    expect(ptys.opened).toHaveLength(1)
+    expect(versions).toEqual([AGY.id])
+    // The record stays, for a registration that comes back
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([expect.objectContaining({ id: row.id, conversationId: 'conv-1' })])
+  })
+
+  it('resume is refused as a start is: Enforce, a sandboxed caller, and a registration that no longer opens in a terminal', async () => {
+    const { profileDir, cwd } = folders()
+    const agents = [AGY]
+    let policy: 'compatibility' | 'enforce' = 'compatibility'
+    const { m, ptys, versions } = managerOf(profileDir, agents, { policyMode: async () => policy })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    policy = 'enforce'
+    expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).message).toBe('ENFORCE_UNAVAILABLE: agent-terminal')
+    policy = 'compatibility'
+    expect((await errorOf(m.resume(row.id, { callerBoxed: true }))).message).toBe('SANDBOX_UNAVAILABLE: agent-terminal')
+    // The same registration, now an agent that keeps the chat
+    agents.splice(0, 1, { ...COPILOT, id: AGY.id })
+    const copilot = await errorOf(m.resume(row.id, { callerBoxed: false }))
+    expect(copilot.code).toBe('UNSUPPORTED_AGENT')
+    expect(copilot.message).toContain('Copilot CLI')
+    // The same registration, now the other terminal agent: the conversation is not its
+    agents.splice(0, 1, { ...OPENCODE, id: AGY.id })
+    expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).code).toBe('UNSUPPORTED_AGENT')
+    // A folder gone since the start
+    agents.splice(0, 1, AGY)
+    fs.rmSync(cwd, { recursive: true })
+    expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).message).toBe(`CWD_MISSING: ${cwd} does not exist`)
+    expect(ptys.opened).toHaveLength(1)
+    expect(versions).toEqual([AGY.id])
+    expect(m.list()[0].alive).toBe(false)
+  })
+
+  it('a resume whose program is no longer found on PATH is refused as a start is, and the session stays ended', async () => {
+    const { profileDir, cwd } = folders()
+    let missing = false
+    const { m, ptys } = managerOf(profileDir, [AGY], {
+      resolveCommand: async (r) => (missing ? { ok: false, error: `File not found: ${r.command}`, missing: true } : { ok: true, file: r.command, args: r.args })
+    })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    missing = true
+    const e = await errorOf(m.resume(row.id, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'PROVIDER_CRASH', agent: 'Google Antigravity', message: 'Google Antigravity could not be started: File not found: agy' })
+    expect(ptys.opened).toHaveLength(1)
+    expect(m.list()[0].alive).toBe(false)
+  })
+
+  it("a resume starts the session's status afresh: the last run's file is gone and the new run's first state is silent", async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const told: AgentTerminalSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const file = statusFileOf(profileDir, row.id)
+    // The last run had OSC 7501 records (the file no longer gave its state) and a known state
+    ptys.data(ptys.opened[0].id, osc('state=working'))
+    // Its last words: a permission pending, which that run never took as its state
+    const last = { agent_state: 'idle', tool_confirmation_pending: true, conversation_id: 'conv-1' }
+    await writeStatus(file, last)
+    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir))[0]?.conversationId === 'conv-1')
+    expect(m.turnOf(row.id)?.state).toBe('working')
+    ptys.exit(ptys.opened[0].id)
+    told.length = 0
+    await m.resume(row.id, { callerBoxed: false })
+    expect(fs.existsSync(file)).toBe(false)
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    // The new run writes the very same text: it is the new run's, read, and its state taken before any OSC record
+    await writeStatus(file, last)
+    await until(() => m.turnOf(row.id)?.state === 'waiting')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    // Its first state is no news, as a start's is
+    expect(told).toEqual([
+      { state: 'unknown', prompt: null, alive: true, notify: false },
+      { state: 'waiting', prompt: 'permission', alive: true, notify: false }
+    ])
+  })
+
+  it('after a Host restart the record lists as not alive and resumes', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY, OPENCODE])
+    const agy = await before.m.create({ agentId: AGY.id, cwd, title: 'before' }, { callerBoxed: false })
+    const oc = await before.m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, agy, 'antigravity', 'conv-1')
+    // The Host ends, and its ptys with it
+    before.ptys.exit(oc.ptyId!)
+    const after = managerOf(profileDir, [AGY, OPENCODE])
+    expect(after.m.list()).toEqual([])
+    await after.m.boot()
+    const ended = (r: typeof agy) => {
+      const { ptyId: _, ...rest } = r
+      return { ...rest, alive: false, state: 'unknown' }
+    }
+    expect(after.m.list()).toEqual([ended(agy), ended(oc)])
+    expect(after.m.has(agy.id)).toBe(true)
+    expect(after.m.turnOf(agy.id)).toEqual({ alive: false, state: 'unknown', prompt: null })
+    expect(after.m.record(agy.id)).toMatchObject({ id: agy.id, conversationId: 'conv-1' })
+    // A stop has nothing to end
+    expect(await after.m.stop(agy.id)).toEqual({ via: 'already-closed' })
+    // It resumes on its conversation, in the same session
+    const resumed = await after.m.resume(agy.id, { callerBoxed: false })
+    const o = after.ptys.opened[0]
+    expect(o.args).toEqual(['--settings', path.join(terminalsDir(profileDir), agy.id, 'agy-settings.json'), '--conversation', 'conv-1'])
+    expect(resumed).toEqual({ ...agy, alive: true, state: 'unknown', ptyId: o.id })
+    // The OpenCode one never reported a conversation
+    expect((await errorOf(after.m.resume(oc.id, { callerBoxed: false }))).code).toBe('NO_CONVERSATION')
+    // A second boot adds nothing and leaves the live one alone
+    await after.m.boot()
+    expect(after.m.list()).toEqual([resumed, ended(oc)])
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => r.id)).toEqual([agy.id, oc.id])
+  })
+
+  it('boot lists nothing from a registry it cannot read, and passes over a record it cannot use', async () => {
+    const { profileDir } = folders()
+    // A folder where the registry file should be: it cannot be read
+    fs.mkdirSync(path.join(terminalsDir(profileDir), 'registry.json'), { recursive: true })
+    const logs: string[] = []
+    const unread = managerOf(profileDir, [AGY], { log: (l) => logs.push(l) })
+    await unread.m.boot()
+    expect(unread.m.list()).toEqual([])
+    expect(logs.join('\n')).toContain('could not be read')
+    fs.rmSync(path.join(terminalsDir(profileDir), 'registry.json'), { recursive: true })
+    const good = { id: 'agt_0123456789ab', agentId: AGY.id, name: 'Google Antigravity', preset: 'antigravity', command: 'agy', cwd: '/w', title: null, createdAt: AT.toISOString(), ask: false, status: 'osc7501' }
+    const records = [good, { id: 'agt_ba9876543210', agentId: AGY.id }, { ...good, id: 'not-an-agent-terminal' }]
+    fs.writeFileSync(path.join(terminalsDir(profileDir), 'registry.json'), JSON.stringify({ schemaVersion: 1, sessions: records }))
+    const read = managerOf(profileDir, [AGY])
+    await read.m.boot()
+    expect(read.m.list().map((r) => r.id)).toEqual([good.id])
+  })
+})
+
+// Final review, Task 4 minor: the command lookup a start makes by default. Off win32 the program is looked up as execvp
+// will look it up, on the PATH the agent gets; on win32 node-pty's own open refuses a missing one, and the command is
+// handed on as the reviewers resolve it.
+describe('resolveTerminalCommand', () => {
+  const found = (files: string[]) => {
+    const asked: string[] = []
+    return { asked, isExecutable: (f: string) => (asked.push(f), files.includes(f)) }
+  }
+  const resolve = async (r: { command: string; args: string[] }) => ({ ok: true as const, file: r.command, args: r.args })
+
+  it('off win32, a name not on the PATH the agent gets is missing; one found is handed on as resolved', async () => {
+    const x = found(['/opt/agy/bin/agy'])
+    expect(await resolveTerminalCommand({ command: 'opencode', args: [] }, 'darwin', { PATH: '/usr/bin:/opt/agy/bin' }, { resolve, isExecutable: x.isExecutable })).toEqual({
+      ok: false,
+      error: 'File not found: opencode',
+      missing: true
+    })
+    expect(x.asked).toEqual(['/usr/bin/opencode', '/opt/agy/bin/opencode'])
+    expect(await resolveTerminalCommand({ command: 'agy', args: ['--settings', '/s'] }, 'linux', { PATH: '/usr/bin:/opt/agy/bin' }, { resolve, isExecutable: x.isExecutable })).toEqual({
+      ok: true,
+      file: 'agy',
+      args: ['--settings', '/s']
+    })
+  })
+
+  it('off win32, an absolute command is looked at where it is', async () => {
+    const x = found(['/opt/agy/bin/agy'])
+    expect(await resolveTerminalCommand({ command: '/opt/agy/bin/agy', args: [] }, 'darwin', { PATH: '' }, { resolve, isExecutable: x.isExecutable })).toMatchObject({ ok: true, file: '/opt/agy/bin/agy' })
+    expect(await resolveTerminalCommand({ command: '/gone/agy', args: [] }, 'darwin', { PATH: '/opt/agy/bin' }, { resolve, isExecutable: x.isExecutable })).toEqual({
+      ok: false,
+      error: 'File not found: /gone/agy',
+      missing: true
+    })
+  })
+
+  it('on win32, and for a command the reviewers refuse, nothing is looked up', async () => {
+    const x = found([])
+    expect(await resolveTerminalCommand({ command: 'agy', args: [] }, 'win32', { PATH: 'C:\\bin' }, { resolve, isExecutable: x.isExecutable })).toEqual({ ok: true, file: 'agy', args: [] })
+    const refused = async () => ({ ok: false as const, error: 'the command ./agy is a relative path' })
+    expect(await resolveTerminalCommand({ command: './agy', args: [] }, 'linux', { PATH: '/usr/bin' }, { resolve: refused, isExecutable: x.isExecutable })).toEqual({
+      ok: false,
+      error: 'the command ./agy is a relative path'
+    })
+    expect(x.asked).toEqual([])
+  })
+})
+
+describe('agent terminals: a real pty', () => {
+  it('a session whose cwd and profile hold a space and Hangul starts', async () => {
+    const { profileDir, cwd } = folders(path.join('홍 길동', 'astera profile'), '작업 폴더 one')
+    const output: string[] = []
+    const registry = new PtyRegistry({
+      spawn: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts }),
+      log: () => {}
+    })
+    const { m } = managerOf(profileDir, [AGY], {
+      ptys: registry,
+      env: () => ({ ...process.env }),
+      // The fake TUI stands in for agy: node runs it with the terminal launch's arguments after it
+      resolveCommand: async (r) => ({ ok: true, file: process.execPath, args: [FAKE_TUI, ...r.args] })
+    })
+    registry.onData((_id, d) => output.push(d))
+    const exited = new Promise<void>((resolve) => registry.onExit(() => resolve()))
+    const row = await m.create({ agentId: AGY.id, cwd, title: '한글 제목' }, { callerBoxed: false })
+    const ptyId = row.ptyId!
+    pids.push(registry.list().find((e) => e.id === ptyId)!.pid)
+    expect(registry.metaOf(ptyId)).toEqual({ kind: 'agent', id: row.id, restore: { agentId: AGY.id, cwd, title: '한글 제목' } })
+    await until(() => output.join('').includes('fake tui ready'))
+    // Asked where it runs and what it was given: it writes both to the status file its env names
+    const statusFile = path.join(terminalsDir(profileDir), row.id, 'status.json')
+    registry.write(ptyId, 'whoami\r')
+    const seen = await until(() => {
+      try {
+        return JSON.parse(fs.readFileSync(statusFile, 'utf8')) as { argv: string[]; cwd: string }
+      } catch {
+        return undefined
+      }
+    })
+    expect(seen.argv).toEqual(['--settings', path.join(terminalsDir(profileDir), row.id, 'agy-settings.json')])
+    expect(fs.realpathSync.native(seen.cwd)).toBe(fs.realpathSync.native(cwd))
+    expect(m.list()[0]).toMatchObject({ id: row.id, alive: true, ptyId })
+    // Its OSC 7501 record comes through the pty (ConPTY included) to the session's state
+    registry.write(ptyId, 'osc state=blocked:kind=permission\r')
+    await until(() => m.turnOf(row.id)?.state === 'waiting')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    // Its conversation reaches the real pty's note
+    registry.write(ptyId, 'status {"conversation_id":"conv-1"}\r')
+    await until(() => registry.metaOf(ptyId)?.restore?.conversationId === 'conv-1')
+    // It ends itself, as an agent the person quits
+    registry.write(ptyId, 'exit 0\r')
+    await exited
+    expect(m.list()[0]).toMatchObject({ id: row.id, alive: false, state: 'unknown' })
+  })
+})
+
+// S5c Task 3: agy's last quota is kept in the profile for the app to read (R1); nothing else writes it.
+describe('agent terminals: usage', () => {
+  const BUCKETS = {
+    'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T01:34:40Z' },
+    'gemini-daily': { remainingFraction: 1, resetTime: '2026-12-12T00:00:00Z' }
+  }
+  const QUOTA = {
+    'gemini-weekly': { remaining_fraction: 0.86, reset_time: '2026-12-17T01:34:40Z' },
+    'gemini-daily': { remaining_fraction: 1, reset_time: '2026-12-12T00:00:00Z' }
+  }
+  const at = { now: () => new Date('2026-12-11T03:00:00.000Z') }
+
+  it('agy usage is kept per registration with every bucket and when it was read', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY], at)
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, agent_state: 'idle', quota: QUOTA })
+    let rec: unknown
+    await untilAsync(async () => ((rec = (await readAgentUsage(profileDir))[AGY.id]), rec !== undefined))
+    expect(rec).toEqual({ buckets: BUCKETS, checkedAt: '2026-12-11T03:00:00.000Z' })
+  })
+
+  it('a status with no quota writes no usage', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY], at)
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, agent_state: 'idle', model: { id: 'gemini-3-pro' } })
+    await until(() => m.modelOf(row.id) === 'gemini-3-pro')
+    expect(fs.existsSync(agentUsageFile(profileDir))).toBe(false)
+  })
+
+  it('an OpenCode status never writes usage', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [OPENCODE], at)
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, state: 'working', prompt: null, sessionId: 'ses_one', quota: QUOTA })
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    await sleep(100)
+    expect(fs.existsSync(agentUsageFile(profileDir))).toBe(false)
+  })
+
+  it('a usage file that cannot be written is logged and the status still reads', async () => {
+    const { profileDir, cwd } = folders()
+    const lines: string[] = []
+    const { m } = managerOf(profileDir, [AGY], { ...at, log: (l) => lines.push(l) })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    // A directory where the file goes: the rename over it fails
+    fs.mkdirSync(agentUsageFile(profileDir), { recursive: true })
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, agent_state: 'idle', model: { id: 'gemini-3-pro' }, quota: QUOTA })
+    await until(() => lines.some((l) => l.includes('its usage could not be kept')))
+    expect(m.modelOf(row.id)).toBe('gemini-3-pro')
+  })
+})
+
+// Release step 1, Task 2: OpenCode 2.x opens on a private server under a conversation id Astera names, and says its state
+// in OSC 7501 itself.
+describe('agent terminals: OpenCode 2.x', () => {
+  const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+  const sessionArgOf = (args: string[] | string): string => (args as string[])[(args as string[]).indexOf('--session') + 1]
+
+  it("records an OpenCode 2.x session's conversation before its pty opens", async () => {
+    const { profileDir, cwd } = folders()
+    const ptys = fakePtys()
+    const seen: Array<Array<{ id: string; conversationId?: string }>> = []
+    const open = ptys.open
+    ptys.open = (a) => {
+      const file = path.join(terminalsDir(profileDir), 'registry.json')
+      seen.push(fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as { sessions: Array<{ id: string; conversationId?: string }> }).sessions : [])
+      return open(a)
+    }
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, ptys })
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const arg = sessionArgOf(ptys.opened[0].args)
+    expect(ptys.opened[0].args).toEqual(['--standalone', '--session', arg])
+    expect(arg).toMatch(/^ses_/)
+    expect(seen[0]).toEqual([expect.objectContaining({ id: row.id, conversationId: arg })])
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([expect.objectContaining({ conversationId: arg, status: 'osc7501' })])
+    expect(row.sources).toEqual({ status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' })
+  })
+
+  it('gives two OpenCode 2.x sessions in one folder different conversations', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const [a, b] = await Promise.all([m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false }), m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })])
+    const ids = ptys.opened.map((o) => sessionArgOf(o.args))
+    expect(ids[0]).not.toBe(ids[1])
+    const recs = await readAgentTerminalRegistry(profileDir)
+    expect(recs.map((r) => r.conversationId).sort()).toEqual([...ids].sort())
+    expect(recs.map((r) => r.id).sort()).toEqual([a.id, b.id].sort())
+  })
+
+  it('resumes an OpenCode 2.x session on its minted conversation after a Host restart', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [OPENCODE], V2)
+    const row = await before.m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const minted = sessionArgOf(before.ptys.opened[0].args)
+    before.ptys.exit(row.ptyId!)
+    const after = managerOf(profileDir, [OPENCODE], V2)
+    await after.m.boot()
+    await after.m.resume(row.id, { callerBoxed: false })
+    expect(after.ptys.opened[0].args).toEqual(['--standalone', '--session', minted])
+  })
+
+  it("reads an OpenCode 2.x session's state from OSC 7501", async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const pty = ptys.opened[0].id
+    ptys.data(pty, osc('state=working:app=opencode'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'working', prompt: null })
+    ptys.data(pty, osc('state=blocked:kind=permission:app=opencode'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    ptys.data(pty, osc('state=blocked:kind=auth:app=opencode'))
+    // The sign-in reading is agy's: here it is a question like any other
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    ptys.data(pty, osc('state=idle:app=opencode'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null })
+  })
+
+  it('writes no status plugin for an OpenCode 2.x session', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [OPENCODE], V2)
+    await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(fs.existsSync(path.join(terminalsDir(profileDir), 'opencode', 'plugins', 'astera-status.js'))).toBe(false)
+  })
+
+  describe('a version that cannot be read (release step 1 final review F1)', () => {
+    const answering = (versions: Array<string | null>, seen: Array<{ fresh?: boolean; timeoutMs?: number } | undefined> = []) => ({
+      checkVersion: async (_a: unknown, _e: unknown, o?: { fresh?: boolean; timeoutMs?: number }) => {
+        seen.push(o)
+        const v = versions.length > 1 ? versions.shift()! : versions[0]
+        return { version: v, min: null, refusal: null }
+      }
+    })
+
+    it('reads it once more, afresh and with 15 s, and takes the 2.x launch when the second read answers', async () => {
+      const { profileDir, cwd } = folders()
+      const seen: Array<{ fresh?: boolean; timeoutMs?: number } | undefined> = []
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], answering([null, '2.5.1'], seen))
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(seen).toEqual([undefined, { fresh: true, timeoutMs: 15_000 }])
+      expect(ptys.opened[0].args).toContain('--standalone')
+    })
+
+    it('reads a version it could read once, with no second read', async () => {
+      const { profileDir, cwd } = folders()
+      const seen: Array<{ fresh?: boolean; timeoutMs?: number } | undefined> = []
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], answering(['2.5.1'], seen))
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(seen).toHaveLength(1)
+      expect(ptys.opened[0].args).toContain('--standalone')
+    })
+
+    it("does not read Antigravity's version a second time", async () => {
+      const { profileDir, cwd } = folders()
+      const seen: Array<{ fresh?: boolean; timeoutMs?: number } | undefined> = []
+      const { m } = managerOf(profileDir, [AGY], answering([null], seen))
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      expect(seen).toHaveLength(1)
+    })
+
+    it("starts a plain OpenCode with nothing a shared service could carry when the second read fails too", async () => {
+      const { root, profileDir, cwd } = folders()
+      const lines: string[] = []
+      const skillsPath = path.join(root, 'skills')
+      fs.mkdirSync(skillsPath, { recursive: true })
+      fs.writeFileSync(path.join(skillsPath, 'orchestration-stub.md'), '---\nname: astera-orchestration\n---\nUse `astera`.\n')
+      const orchEnv = () => ({ cliPath: path.join(root, 'orch', 'astera'), skillsPath })
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...answering([null]), orchEnv, bypass: async () => false, log: (l) => void lines.push(l) })
+      const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      const o = ptys.opened[0]
+      for (const k of ['ASTERA_CLI', 'ASTERA_PROFILE_DIR', 'ASTERA_SKILLS', 'ASTERA_SESSION', 'ASTERA_GATEWAY_TOKEN', 'ASTERA_GATEWAY_GRANT']) expect(o.opts.env, k).not.toHaveProperty(k)
+      expect(String(o.opts.env.PATH ?? '')).not.toContain(path.join(root, 'orch'))
+      expect(o.args).toEqual([])
+      expect(o.args).not.toContain('--add-dir')
+      expect(fs.existsSync(path.join(terminalsDir(profileDir), 'opencode', 'skills'))).toBe(false)
+      // Asks on either major
+      expect(o.opts.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+      expect(JSON.parse(o.opts.env.OPENCODE_CONFIG_CONTENT!)).toEqual({ permission: { edit: 'ask', bash: 'ask', webfetch: 'ask' } })
+      expect(m.list().map((r) => r.id)).toEqual([row.id])
+      expect(ptys.killed).toEqual([])
+      expect(lines.filter((l) => l.includes("opencode version unreadable: opencode; started without Astera's commands, asking through both permission variables"))).toHaveLength(1)
+    })
+
+    it('does not claim asking in the unreadable-version line under bypass', async () => {
+      const { profileDir, cwd } = folders()
+      const lines: string[] = []
+      const { m } = managerOf(profileDir, [OPENCODE], { ...answering([null]), bypass: async () => true, log: (l) => void lines.push(l) })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      const line = lines.filter((l) => l.includes('opencode version unreadable'))
+      expect(line).toHaveLength(1)
+      expect(line[0]).toContain("opencode version unreadable: opencode; started without Astera's commands, permission mode bypass")
+      expect(line[0]).not.toContain('asking')
+    })
+
+    it("gives a ticked session no --auto and no ask variables when the version cannot be read: OpenCode's own mode", async () => {
+      const { profileDir, cwd } = folders()
+      const lines: string[] = []
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...answering([null]), bypass: async () => false, log: (l) => void lines.push(l) })
+      await m.create({ agentId: OPENCODE.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+      expect(ptys.opened[0].args).toEqual([])
+      expect(ptys.opened[0].opts.env).not.toHaveProperty('OPENCODE_PERMISSION')
+      expect(ptys.opened[0].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+      const line = lines.filter((l) => l.includes('opencode version unreadable'))
+      expect(line).toHaveLength(1)
+      expect(line[0]).toContain("OpenCode's own mode")
+    })
+
+    it('logs the launch kind of every OpenCode start', async () => {
+      const { profileDir, cwd } = folders()
+      const lines: string[] = []
+      const v1 = managerOf(profileDir, [OPENCODE], { ...answering(['1.19.6']), log: (l) => void lines.push(l) })
+      await v1.m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      const v2 = managerOf(profileDir, [OPENCODE], { ...answering(['2.5.1']), log: (l) => void lines.push(l) })
+      await v2.m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(lines.some((l) => l.includes('opencode 1.19.6 → 1.x launch'))).toBe(true)
+      expect(lines.some((l) => l.includes('opencode 2.5.1 → 2.x launch'))).toBe(true)
+    })
+  })
+
+  describe('the pre-written record of a 2.x create is taken back (final review F5, F6)', () => {
+    const noTraceOf = async (profileDir: string, m: ReturnType<typeof managerOf>['m']): Promise<void> => {
+      expect(await readAgentTerminalRegistry(profileDir)).toEqual([])
+      expect(m.list()).toEqual([])
+      expect(fs.readdirSync(terminalsDir(profileDir)).filter((n) => AGENT_TERMINAL_ID.test(n))).toEqual([])
+    }
+
+    it('a pty open that throws leaves no record, no listing and no folder, and the original error is what create rejects with', async () => {
+      const { profileDir, cwd } = folders()
+      const ptys = fakePtys()
+      const seen: string[] = []
+      ptys.open = () => {
+        // the record was written before the open, which is what has to be taken back
+        seen.push(fs.readFileSync(path.join(terminalsDir(profileDir), 'registry.json'), 'utf8'))
+        throw new Error('pty spawn blew up')
+      }
+      const { m } = managerOf(profileDir, [OPENCODE], { ...V2, ptys })
+      const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false }))
+      expect(e.message).toBe('pty spawn blew up')
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toContain('conversationId')
+      await noTraceOf(profileDir, m)
+    })
+
+    it('a record that cannot be written is rethrown as it is, its pty never opened, and the failed take-back is logged', async () => {
+      const { profileDir, cwd } = folders()
+      // A folder where the registry file should be: it can be neither read nor written
+      fs.mkdirSync(path.join(terminalsDir(profileDir), 'registry.json'), { recursive: true })
+      const lines: string[] = []
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, log: (l) => void lines.push(l) })
+      const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false }))
+      expect(e.message).not.toContain('take')
+      expect(ptys.opened).toEqual([])
+      expect(m.list()).toEqual([])
+      expect(fs.readdirSync(terminalsDir(profileDir)).filter((n) => AGENT_TERMINAL_ID.test(n))).toEqual([])
+      const logged = lines.filter((l) => /agt_[0-9a-f]{12}: its early record could not be taken back/.test(l))
+      expect(logged).toHaveLength(1)
+    })
+
+    it('a take-back that fails is logged with the session and the error, and the pty error stays the one thrown', async () => {
+      const { profileDir, cwd } = folders()
+      const lines: string[] = []
+      const ptys = fakePtys()
+      ptys.open = () => {
+        // the registry file becomes a folder: the record written before is there, and cannot be rewritten
+        const file = path.join(terminalsDir(profileDir), 'registry.json')
+        fs.rmSync(file, { force: true })
+        fs.mkdirSync(file)
+        throw new Error('pty spawn blew up')
+      }
+      const { m } = managerOf(profileDir, [OPENCODE], { ...V2, ptys, log: (l) => void lines.push(l) })
+      const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false }))
+      expect(e.message).toBe('pty spawn blew up')
+      expect(lines.filter((l) => /agt_[0-9a-f]{12}: its early record could not be taken back \(.+\)/.test(l))).toHaveLength(1)
+    })
+
+    it("a 2.x ask launch's inline config reaches the pty over an inherited one, keeping the person's own keys", async () => {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, bypass: async () => false, env: () => ({ PATH: '/usr/bin', OPENCODE_CONFIG_CONTENT: '{"model":"x/y","permission":{"bash":"allow"}}' }) })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(JSON.parse(ptys.opened[0].opts.env.OPENCODE_CONFIG_CONTENT!)).toEqual({ model: 'x/y', permission: { edit: 'ask', bash: 'ask', webfetch: 'ask' } })
+    })
+  })
+
+  it('keeps the minted conversation whatever a status file says', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const minted = sessionArgOf(ptys.opened[0].args)
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 5, state: 'working', sessionId: 'ses_other' })
+    await sleep(300)
+    expect((await readAgentTerminalRegistry(profileDir))[0].conversationId).toBe(minted)
+  })
+})
+
+describe('agent terminals: a new terminal on a past conversation (release step 6, Task 3)', () => {
+  const UUID = '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10'
+  const SES = 'ses_a1B2c3D4e5F6g7H8i9J0k1L2m3'
+  const V1 = { checkVersion: async () => ({ version: '1.19.6', min: null, refusal: null }) }
+  const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+  const NONE = { checkVersion: async () => ({ version: null, min: null, refusal: null }) }
+  const noTrace = async (profileDir: string, m: ReturnType<typeof managerOf>['m'], ptys: ReturnType<typeof fakePtys>): Promise<void> => {
+    expect(ptys.opened).toEqual([])
+    expect(m.list()).toEqual([])
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir)) ? fs.readdirSync(terminalsDir(profileDir)).filter((n) => AGENT_TERMINAL_ID.test(n)) : []).toEqual([])
+  }
+
+  it('agy starts with --conversation <id>, and its record names the conversation before the pty opens', async () => {
+    const { profileDir, cwd } = folders()
+    const ptys = fakePtys()
+    const seen: string[] = []
+    const open = ptys.open
+    ptys.open = (a) => {
+      seen.push(fs.readFileSync(path.join(terminalsDir(profileDir), 'registry.json'), 'utf8'))
+      return open(a)
+    }
+    const { m } = managerOf(profileDir, [AGY], { ptys })
+    const row = await m.create({ agentId: AGY.id, cwd, conversation: { id: UUID, store: 'agy' } }, { callerBoxed: false })
+    expect(ptys.opened[0].args).toEqual(expect.arrayContaining(['--conversation', UUID]))
+    expect(ptys.opened[0].args.slice(ptys.opened[0].args.indexOf('--conversation'))).toEqual(['--conversation', UUID])
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toContain(UUID)
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([expect.objectContaining({ id: row.id, conversationId: UUID })])
+  })
+
+  it('OpenCode 2.x with opencode-v2 starts --standalone --session <id>; 1.x with opencode-v1 starts --session <id>', async () => {
+    const { profileDir, cwd } = folders()
+    const two = managerOf(profileDir, [OPENCODE], V2)
+    const a = await two.m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(two.ptys.opened[0].args).toEqual(['--standalone', '--session', SES])
+    const one = managerOf(profileDir, [OPENCODE], V1)
+    const b = await one.m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v1' } }, { callerBoxed: false })
+    expect(one.ptys.opened[0].args).toEqual(['--session', SES])
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => [r.id, r.conversationId])).toEqual([[a.id, SES], [b.id, SES]])
+  })
+
+  it('a 2.x with opencode-v1 and a 1.x with opencode-v2 are CONVERSATION_STORE_MISMATCH with details, and nothing is written or started', async () => {
+    for (const [v, store, major] of [[V2, 'opencode-v1', 2], [V1, 'opencode-v2', 1]] as const) {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], v)
+      const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store } }, { callerBoxed: false }))
+      expect(e).toMatchObject({ code: 'CONVERSATION_STORE_MISMATCH', details: { store, agentMajor: major } })
+      await noTrace(profileDir, m, ptys)
+    }
+  })
+
+  it('an OpenCode whose version cannot be read is CONVERSATION_VERSION_UNKNOWN, after its second read, with nothing written', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], NONE)
+    const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false }))
+    expect(e.code).toBe('CONVERSATION_VERSION_UNKNOWN')
+    await noTrace(profileDir, m, ptys)
+  })
+
+  it("a store of the other agent is CONVERSATION_AGENT_MISMATCH, before anything is minted or written", async () => {
+    const { profileDir, cwd } = folders()
+    let minted = 0
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, mintGateway: () => (minted++, { ASTERA_GATEWAY_TOKEN: 't', ASTERA_GATEWAY_GRANT: '' }) })
+    for (const [agentId, store] of [[AGY.id, 'opencode-v2'], [AGY.id, 'opencode-v1'], [OPENCODE.id, 'agy']] as const) {
+      const e = await errorOf(m.create({ agentId, cwd, conversation: { id: store === 'agy' ? UUID : SES, store } }, { callerBoxed: false }))
+      expect(e.code).toBe('CONVERSATION_AGENT_MISMATCH')
+    }
+    expect(minted).toBe(0)
+    await noTrace(profileDir, m, ptys)
+  })
+
+  it('bypassPermissions beside a conversation behaves as on a plain start', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, bypass: async () => false })
+    const agy = await m.create({ agentId: AGY.id, cwd, bypassPermissions: true, conversation: { id: UUID, store: 'agy' } }, { callerBoxed: false })
+    await m.create({ agentId: OPENCODE.id, cwd, bypassPermissions: true, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(ptys.opened[0].args).toContain('--dangerously-skip-permissions')
+    expect(ptys.opened[0].args).toEqual(expect.arrayContaining(['--conversation', UUID]))
+    expect(ptys.opened[1].args).toEqual(['--standalone', '--session', SES, '--auto'])
+    expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === agy.id)).toMatchObject({ bypass: true, ask: false })
+  })
+
+  it('a pty that cannot open takes the early record back, for agy too', async () => {
+    const { profileDir, cwd } = folders()
+    const ptys = fakePtys()
+    ptys.open = () => {
+      throw new Error('pty spawn blew up')
+    }
+    const { m } = managerOf(profileDir, [AGY], { ptys })
+    expect((await errorOf(m.create({ agentId: AGY.id, cwd, conversation: { id: UUID, store: 'agy' } }, { callerBoxed: false }))).message).toBe('pty spawn blew up')
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([])
+    expect(m.list()).toEqual([])
+  })
+
+  it('a later resume of that session opens the same conversation', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY], {})
+    const row = await m.create({ agentId: AGY.id, cwd, conversation: { id: UUID, store: 'agy' } }, { callerBoxed: false })
+    ptys.exit(row.ptyId!)
+    await m.resume(row.id, { callerBoxed: false })
+    expect(ptys.opened[1].args).toEqual(expect.arrayContaining(['--conversation', UUID]))
+  })
+
+  // Two processes on one conversation: what agy or OpenCode do with two writers on it was never checked. noTrace's
+  // question, asked of a Host that already holds a session: the refusal adds nothing to what was there before it.
+  const traceOf = async (profileDir: string, m: ReturnType<typeof managerOf>['m'], ptys: ReturnType<typeof fakePtys>) => ({
+    opened: ptys.opened.length,
+    rows: m.list().map((r) => [r.id, r.alive]),
+    registry: await readAgentTerminalRegistry(profileDir),
+    folders: fs.existsSync(terminalsDir(profileDir)) ? fs.readdirSync(terminalsDir(profileDir)).filter((n) => AGENT_TERMINAL_ID.test(n)).sort() : []
+  })
+
+  it('a conversation a running session holds is CONVERSATION_OPEN naming that session, and nothing is minted, written or started', async () => {
+    const cases = [
+      [AGY.id, { id: UUID, store: 'agy' }],
+      [OPENCODE.id, { id: SES, store: 'opencode-v2' }]
+    ] as const
+    for (const [agentId, conversation] of cases) {
+      const { profileDir, cwd } = folders()
+      let minted = 0
+      const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, mintGateway: () => (minted++, { ASTERA_GATEWAY_TOKEN: 't', ASTERA_GATEWAY_GRANT: '' }) })
+      const held = await m.create({ agentId, cwd, conversation }, { callerBoxed: false })
+      const before = await traceOf(profileDir, m, ptys)
+      const mintedBefore = minted
+      const e = await errorOf(m.create({ agentId, cwd, conversation }, { callerBoxed: false }))
+      expect(e).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: held.id } })
+      expect(await traceOf(profileDir, m, ptys)).toEqual(before)
+      expect(minted).toBe(mintedBefore)
+    }
+  })
+
+  it('once the holding session ended, the conversation opens again', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const conversation = { id: SES, store: 'opencode-v2' } as const
+    const held = await m.create({ agentId: OPENCODE.id, cwd, conversation }, { callerBoxed: false })
+    ptys.exit(held.ptyId!)
+    await m.create({ agentId: OPENCODE.id, cwd, conversation }, { callerBoxed: false })
+    expect(ptys.opened).toHaveLength(2)
+  })
+
+  it('two starts on one conversation at once open it once', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const o = { agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } as const }
+    const both = await Promise.allSettled([m.create(o, { callerBoxed: false }), m.create(o, { callerBoxed: false })])
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    const won = both.find((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof m.create>>> => r.status === 'fulfilled')!.value
+    expect(both.find((r): r is PromiseRejectedResult => r.status === 'rejected')!.reason).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: won.id } })
+    expect(ptys.opened).toHaveLength(1)
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => r.id)).toEqual([won.id])
+  })
+
+  it('a resume onto a conversation another running session holds is CONVERSATION_OPEN naming it, nothing is started, and it resumes once that one ended', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY], {})
+    const conversation = { id: UUID, store: 'agy' } as const
+    const first = await m.create({ agentId: AGY.id, cwd, conversation }, { callerBoxed: false })
+    ptys.exit(first.ptyId!)
+    const second = await m.create({ agentId: AGY.id, cwd, conversation }, { callerBoxed: false })
+    const before = await traceOf(profileDir, m, ptys)
+    const e = await errorOf(m.resume(first.id, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: second.id } })
+    expect(await traceOf(profileDir, m, ptys)).toEqual(before)
+    ptys.exit(second.ptyId!)
+    await m.resume(first.id, { callerBoxed: false })
+    expect(ptys.opened).toHaveLength(3)
+  })
+
+  // Round 3, R10 (review I4 of step 6): CONVERSATION_OPEN both ways. A chat session of the Host's ACP manager that holds the
+  // conversation (live, or starting on it) refuses a terminal's start and resume on it, as one of this manager's does
+  it('a conversation a chat session holds is CONVERSATION_OPEN naming it, for a start and a resume, and nothing is minted, written or started', async () => {
+    const { profileDir, cwd } = folders()
+    let chat: string | undefined
+    const asked: string[] = []
+    const { m, ptys } = managerOf(profileDir, [AGY], { conversationHolder: (c) => (asked.push(c), c === UUID ? chat : undefined) })
+    const conversation = { id: UUID, store: 'agy' } as const
+    const first = await m.create({ agentId: AGY.id, cwd, conversation }, { callerBoxed: false })
+    ptys.exit(first.ptyId!)
+    chat = 'acp_0123456789ab'
+    const before = await traceOf(profileDir, m, ptys)
+    expect(await errorOf(m.create({ agentId: AGY.id, cwd, conversation }, { callerBoxed: false }))).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: chat } })
+    expect(await errorOf(m.resume(first.id, { callerBoxed: false }))).toMatchObject({ code: 'CONVERSATION_OPEN', details: { sessionId: chat } })
+    expect(await traceOf(profileDir, m, ptys)).toEqual(before)
+    expect(asked).toContain(UUID)
+    // Once the chat session ended
+    chat = undefined
+    await m.resume(first.id, { callerBoxed: false })
+    expect(ptys.opened).toHaveLength(2)
+  })
+
+  it('names the live terminal session that holds a conversation, and the one starting on it, for the chat sessions; none once it ended', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], V2)
+    const conversation = { id: SES, store: 'opencode-v2' } as const
+    expect(m.conversationHolder(SES)).toBeUndefined()
+    const starting = m.create({ agentId: OPENCODE.id, cwd, conversation }, { callerBoxed: false })
+    const claimed = await until(() => m.conversationHolder(SES))
+    const row = await starting
+    expect(claimed).toBe(row.id)
+    expect(m.conversationHolder(SES)).toBe(row.id)
+    ptys.exit(row.ptyId!)
+    expect(m.conversationHolder(SES)).toBeUndefined()
+  })
+})
+
+/** `until` for a check that reads asynchronously. */
+async function untilAsync(check: () => Promise<boolean>, ms = 20_000): Promise<void> {
+  const t0 = Date.now()
+  while (!(await check())) {
+    if (Date.now() - t0 > ms) throw new Error('timed out')
+    await sleep(25)
+  }
+}
+
+/** Resolves with the first value `check` gives that is not undefined or false; 20 s, for a real process on a loaded machine. */
+function until<T>(check: () => T | undefined | false, ms = 20_000): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t0 = Date.now()
+    const tick = (): void => {
+      const v = check()
+      if (v !== undefined && v !== false) return resolve(v)
+      if (Date.now() - t0 > ms) return reject(new Error('timed out'))
+      setTimeout(tick, 25)
+    }
+    tick()
+  })
+}
+
+describe('agent terminals: a new conversation id is told (release step 6, Task 5)', () => {
+  it('a new conversation id is told once, as the same state with notify false, the record already holding it', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, row.id), { agent_state: 'working' })
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    const told: Array<{ s: AgentTerminalSignal; conversationId?: string }> = []
+    m.subscribe((id, s) => told.push({ s, conversationId: m.record(id)?.conversationId }))
+    await writeStatus(statusFileOf(profileDir, row.id), { agent_state: 'working', conversation_id: 'conv-1' })
+    await until(() => told.length > 0)
+    expect(told).toEqual([{ s: { state: 'working', prompt: null, alive: true, notify: false }, conversationId: 'conv-1' }])
+    // The same id again says nothing more
+    await writeStatus(statusFileOf(profileDir, row.id), { agent_state: 'working', conversation_id: 'conv-1', model: { id: 'gemini-3-pro' } })
+    await until(() => m.modelOf(row.id) === 'gemini-3-pro')
+    expect(told).toHaveLength(1)
+    ptys.exit(row.ptyId!)
+  })
+})
+
+describe('agent terminals: the last answer of a terminal (release step 6, Task 5)', () => {
+  const SES = 'ses_a1B2c3D4e5F6g7H8i9J0k1L2m3'
+  const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+
+  /** An OpenCode 2.x database under a scratch data folder, `ses` holding one answer. */
+  function seedOpencode(dataHome: string, ses: string, answer: string): void {
+    fs.mkdirSync(path.join(dataHome, 'opencode'), { recursive: true })
+    const db = new DatabaseSync(path.join(dataHome, 'opencode', 'opencode.db'))
+    db.exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+      CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, session_id TEXT, type TEXT, data TEXT, PRIMARY KEY (message_id, ordinal))`)
+    db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)').run(ses, null, 'F:/a', 'T', 1796871072832, null)
+    db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run('msg_1', ses, 'assistant', 1, 1796871001000, 0, '{}')
+    db.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?)').run('msg_1', 0, ses, 'text', JSON.stringify({ text: answer }))
+    db.close()
+  }
+
+  it('is null for a session this manager does not hold, and for one with no conversation yet, reading nothing', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY, OPENCODE], { homedir: () => path.join(profileDir, 'nowhere') })
+    expect(await m.lastAnswer('agt_000000000000')).toBeNull()
+    const agy = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(m.record(agy.id)?.conversationId).toBeUndefined()
+    expect(await m.lastAnswer(agy.id)).toBeNull()
+    expect(await m.lastAnswer(oc.id)).toBeNull()
+  })
+
+  it("reads an OpenCode's answer from the database its own environment names, not the Host's", async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    seedOpencode(dataHome, SES, '  the answer \n')
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.lastAnswer(row.id)).toBe('the answer')
+  })
+
+  it('is null for an empty answer or a conversation the store does not hold', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    seedOpencode(dataHome, SES, '   ')
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }) })
+    const a = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    const b = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: 'ses_other0000000000000000000', store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.lastAnswer(a.id)).toBeNull()
+    expect(await m.lastAnswer(b.id)).toBeNull()
+  })
+
+  it("is null for a store that cannot be read, and that is told in the Host's log", async () => {
+    const { profileDir, cwd, root } = folders()
+    const db = path.join(root, 'broken.db')
+    fs.writeFileSync(db, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    const logs: string[] = []
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', OPENCODE_DB: db }), log: (l) => logs.push(l) })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.lastAnswer(row.id)).toBeNull()
+    expect(logs.filter((l) => l.includes('agent history: could not read broken.db'))).toHaveLength(1)
+  })
+
+  it("reads an agy session's answer from the home it is given, null when that home holds no such conversation", async () => {
+    const { profileDir, cwd, root } = folders()
+    const { m } = managerOf(profileDir, [AGY], { homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: AGY.id, cwd, conversation: { id: '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10', store: 'agy' } }, { callerBoxed: false })
+    expect(await m.lastAnswer(row.id)).toBeNull()
+  })
+})
+
+// Release step 7, Task 1: the name a person gives an Antigravity or OpenCode terminal session, kept on its record by the
+// Host. It is the row's title while it is set, and every state the app is told carries it.
+describe('agent terminals: the name a person gives a session (release step 7, Task 1)', () => {
+  const onDisk = async (profileDir: string, id: string) => (await readAgentTerminalRegistry(profileDir)).find((r) => r.id === id)
+
+  it('rename writes the name to the record, the next row has it as its title, and the app is told it in a state', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd, title: 'Start title' }, { callerBoxed: false })
+    const told: Array<{ s: AgentTerminalSignal; customTitle?: string }> = []
+    m.subscribe((id, s) => told.push({ s, customTitle: m.record(id)?.customTitle }))
+    const sent: HostMessage[] = []
+    attachAgentTerminalPush({ terminals: m, broadcast: (msg) => sent.push(msg) })
+
+    expect(await m.rename(row.id, '쿠폰 고치기')).toBe(true)
+    expect(await onDisk(profileDir, row.id)).toMatchObject({ title: 'Start title', customTitle: '쿠폰 고치기' })
+    expect(m.list().find((r) => r.id === row.id)).toMatchObject({ title: '쿠폰 고치기', customTitle: '쿠폰 고치기' })
+    expect(m.record(row.id)).toMatchObject({ title: 'Start title', customTitle: '쿠폰 고치기' })
+    // Told once, as the same state with notify false, the record already holding the name
+    expect(told).toEqual([{ s: { state: 'unknown', prompt: null, alive: true, notify: false }, customTitle: '쿠폰 고치기' }])
+    expect(sent).toEqual([expect.objectContaining({ t: 'agent-terminal-state', id: row.id, state: 'unknown', alive: true, notify: false, customTitle: '쿠폰 고치기' })])
+
+    // Normalized as the command normalizes it
+    expect(await m.rename(row.id, '  쿠폰   다시 ')).toBe(true)
+    expect(m.record(row.id)?.customTitle).toBe('쿠폰 다시')
+
+    // Cleared: the field goes from the record, and the row's title is the start title again
+    expect(await m.rename(row.id, null)).toBe(true)
+    expect(await onDisk(profileDir, row.id)).not.toHaveProperty('customTitle')
+    const cleared = m.list().find((r) => r.id === row.id)
+    expect(cleared?.title).toBe('Start title')
+    expect(cleared).not.toHaveProperty('customTitle')
+    expect(m.record(row.id)).not.toHaveProperty('customTitle')
+    expect(sent.at(-1)).toMatchObject({ id: row.id, customTitle: null })
+    // A blank name clears it too
+    await m.rename(row.id, 'x')
+    expect(await m.rename(row.id, '   ')).toBe(true)
+    expect(m.record(row.id)).not.toHaveProperty('customTitle')
+    ptys.exit(row.ptyId!)
+  })
+
+  it('an unknown id is false, and nothing is written or told', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const before = fs.readFileSync(path.join(terminalsDir(profileDir), 'registry.json'), 'utf8')
+    const told: string[] = []
+    m.subscribe((id) => told.push(id))
+    expect(await m.rename('agt_000000000000', '쿠폰 고치기')).toBe(false)
+    expect(fs.readFileSync(path.join(terminalsDir(profileDir), 'registry.json'), 'utf8')).toBe(before)
+    expect(told).toEqual([])
+    expect(m.list().find((r) => r.id === row.id)?.title).toBeNull()
+    ptys.exit(row.ptyId!)
+  })
+
+  it('an ended session is renamed with no state told, and keeps its name across a Host restart and a resume', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd, title: 'before' }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, row, 'antigravity', 'conv-1')
+    const told: string[] = []
+    before.m.subscribe((id) => told.push(id))
+    expect(await before.m.rename(row.id, '쿠폰 고치기')).toBe(true)
+    expect(told).toEqual([])
+    const after = managerOf(profileDir, [AGY])
+    await after.m.boot()
+    expect(after.m.list().find((r) => r.id === row.id)).toMatchObject({ alive: false, title: '쿠폰 고치기', customTitle: '쿠폰 고치기' })
+    const resumed = await after.m.resume(row.id, { callerBoxed: false })
+    expect(resumed).toMatchObject({ alive: true, title: '쿠폰 고치기', customTitle: '쿠폰 고치기' })
+    expect(await onDisk(profileDir, row.id)).toMatchObject({ title: 'before', customTitle: '쿠폰 고치기', conversationId: 'conv-1' })
+    // The pty's note keeps the start title: the app's adoption reads that, and the Host's state tells the name
+    expect(after.ptys.opened[0].meta).toMatchObject({ restore: { title: 'before' } })
+    after.ptys.exit(resumed.ptyId!)
+  })
+
+  it('a name an edit spoiled in the registry is not listed', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd, title: 'before' }, { callerBoxed: false })
+    before.ptys.exit(row.ptyId!)
+    await updateAgentTerminalRegistry(profileDir, (rs) => rs.map((r) => ({ ...r, customTitle: 7 as unknown as string })))
+    const after = managerOf(profileDir, [AGY])
+    await after.m.boot()
+    const listed = after.m.list().find((r) => r.id === row.id)
+    expect(listed?.title).toBe('before')
+    expect(listed).not.toHaveProperty('customTitle')
+  })
+})
+
+// Release step 9, Task 1: what the limit-resume module reads from the manager, and the choice and the wait it keeps
+describe('agent terminals: limit resume (release step 9)', () => {
+  it('an Antigravity status read tells onAgyEvent its output tokens and buckets', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY])
+    const told: Array<[string, unknown]> = []
+    m.onAgyEvent((id, e) => told.push([id, e]))
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const resetTime = '2026-12-13T00:00:00Z'
+    await writeStatus(statusFileOf(profileDir, row.id), { agent_state: 'idle', context_window: { total_output_tokens: 7 }, quota: { 'gemini-weekly': { remaining_fraction: 0, reset_time: resetTime } } })
+    await until(() => told.some(([, e]) => (e as { t: string }).t === 'status'))
+    expect(told.find(([, e]) => (e as { t: string }).t === 'status')).toEqual([
+      row.id,
+      { t: 'status', outputTokens: 7, buckets: { 'gemini-weekly': { remainingFraction: 0, resetTime } } }
+    ])
+  })
+
+  it('an OpenCode status read tells nothing', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [OPENCODE])
+    const told: unknown[] = []
+    m.onAgyEvent((_id, e) => told.push(e))
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, state: 'working', prompt: null, sessionId: null })
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    expect(told).toEqual([])
+  })
+
+  it('an OSC 7501 record is told raw', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const told: Array<{ t: string }> = []
+    m.onAgyEvent((_id, e) => told.push(e))
+    await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    ptys.data(ptys.opened[0].id, osc('state=error'))
+    expect(told).toEqual([{ t: 'osc', state: 'error' }])
+    ptys.data(ptys.opened[0].id, osc('state=blocked:kind=auth'))
+    expect(told[1]).toEqual({ t: 'osc', state: 'blocked', kind: 'auth' })
+    // A child's record (it carries an id) is not agy's own
+    ptys.data(ptys.opened[0].id, osc('state=working:id=child-1'))
+    expect(told).toHaveLength(2)
+    const id = m.list()[0].id
+    expect(m.turnOf(id)?.state).toBe('waiting')
+  })
+
+  it('stop tells onAgyEvent stop before it kills, and once more on a session already closed', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE])
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const killedWhenTold: number[] = []
+    m.onAgyEvent((_id, e) => e.t === 'stop' && killedWhenTold.push(ptys.killed.length))
+    await m.stop(row.id)
+    expect(killedWhenTold).toEqual([0])
+    expect(ptys.killed).toHaveLength(1)
+    ptys.exit(ptys.opened[0].id)
+    // Ruling R9: a stop of a session already closed is the person's stop too (a closed tab), told once, with no kill
+    expect(await m.stop(row.id)).toEqual({ via: 'already-closed' })
+    expect(killedWhenTold).toEqual([0, 1])
+    expect(ptys.killed).toHaveLength(1)
+  })
+
+  // Ruling R9: a tab closed on an ended session (every session after a Host restart) ends its limit wait, which only a
+  // `stop` event tells
+  it('a stop of an ended session tells stop; a stop of an unknown id tells nothing, one during a resume is refused and told', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, row, 'antigravity', 'conv-1')
+    let hold: Promise<void> | null = null
+    const after = managerOf(profileDir, [AGY], {
+      checkVersion: async () => {
+        if (hold) await hold
+        return null
+      }
+    })
+    await after.m.boot()
+    const told: Array<[string, unknown]> = []
+    after.m.onAgyEvent((id, e) => told.push([id, e]))
+    expect(await after.m.stop(row.id)).toEqual({ via: 'already-closed' })
+    expect(told).toEqual([[row.id, { t: 'stop' }]])
+    expect(after.ptys.killed).toEqual([])
+    // An unknown id is refused and tells nothing
+    expect((await errorOf(after.m.stop('agt_000000000000'))).code).toBe('NOT_FOUND')
+    expect(told).toEqual([[row.id, { t: 'stop' }]])
+    let release = (): void => {}
+    hold = new Promise<void>((resolve) => (release = resolve))
+    const resuming = after.m.resume(row.id, { callerBoxed: false })
+    // M5: the stop is refused BUSY, and still told, so the limit wait of a tab closed during a reopen ends
+    expect((await errorOf(after.m.stop(row.id))).code).toBe('BUSY')
+    expect(told).toEqual([[row.id, { t: 'stop' }], [row.id, { t: 'stop' }]])
+    release()
+    expect(await resuming).toMatchObject({ id: row.id, alive: true })
+    expect(after.ptys.killed).toEqual([])
+  })
+
+  it('a subscriber that throws stops neither the others nor the session', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const told: unknown[] = []
+    const off = m.onAgyEvent(() => {
+      throw new Error('boom')
+    })
+    m.onAgyEvent((_id, e) => told.push(e))
+    await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    ptys.data(ptys.opened[0].id, osc('state=working'))
+    expect(told).toEqual([{ t: 'osc', state: 'working' }])
+    off()
+  })
+
+  it('a stop of an ended session whose limit wait was set answers wait-ended, and tells stop', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, row, 'antigravity', 'conv-1')
+    const after = managerOf(profileDir, [AGY])
+    await after.m.boot()
+    await after.m.setLimitWait(row.id, { resetTime: null, weekly: false, retryAt: '2026-12-13T00:00:00.000Z', outputAtArm: 5 })
+    const told: Array<[string, unknown]> = []
+    after.m.onAgyEvent((id, e) => told.push([id, e]))
+    expect(await after.m.stop(row.id)).toEqual({ via: 'wait-ended' })
+    expect(told).toEqual([[row.id, { t: 'stop' }]])
+    expect(after.ptys.killed).toEqual([])
+  })
+
+  // The real limit-resume watcher clears the wait synchronously when it hears `stop`: the answer is decided before that
+  it('a stop answers wait-ended even when a stop listener clears the wait synchronously', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, row, 'antigravity', 'conv-1')
+    const after = managerOf(profileDir, [AGY])
+    await after.m.boot()
+    await after.m.setLimitWait(row.id, { resetTime: null, weekly: false, retryAt: '2026-12-13T00:00:00.000Z', outputAtArm: 5 })
+    after.m.onAgyEvent((id, e) => {
+      if (e.t === 'stop') void after.m.setLimitWait(id, null)
+    })
+    expect(await after.m.stop(row.id)).toEqual({ via: 'wait-ended' })
+    expect(after.m.limitOf(row.id)?.limitWait).toBeUndefined()
+  })
+
+  it('limitResume is kept in the record and survives a resume', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd, limitResume: { prompt: 'go on' } }, { callerBoxed: false })
+    expect(m.limitOf(row.id)).toEqual({ agentId: AGY.id, preset: 'antigravity', limitResume: { prompt: 'go on' } })
+    expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.limitResume).toEqual({ prompt: 'go on' })
+    m.setLimitWait(row.id, { resetTime: null, weekly: false, retryAt: '2026-12-13T00:00:00.000Z', outputAtArm: 5 })
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    await m.resume(row.id, { callerBoxed: false })
+    expect(m.limitOf(row.id)).toMatchObject({ conversationId: 'conv-1', limitResume: { prompt: 'go on' }, limitWait: { retryAt: '2026-12-13T00:00:00.000Z' } })
+    // On, with no prompt
+    const bare = await m.create({ agentId: AGY.id, cwd, limitResume: {} }, { callerBoxed: false })
+    expect(m.limitOf(bare.id)?.limitResume).toEqual({})
+    expect(m.limitOf('agt_000000000000')).toBeUndefined()
+  })
+
+  it('setLimitWait writes and clears the record field', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd, limitResume: {} }, { callerBoxed: false })
+    const w = { resetTime: '2026-12-13T00:00:00Z', weekly: true, retryAt: '2026-12-13T00:01:00.000Z', outputAtArm: null }
+    const written = m.setLimitWait(row.id, w)
+    await m.setLimitWait('agt_000000000000', w) // an unknown id is ignored
+    expect(m.limitOf(row.id)?.limitWait).toEqual(w)
+    // The promise settles once the registry has the wait (M4)
+    await written
+    expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.limitWait).toEqual(w)
+    await m.setLimitWait(row.id, null)
+    expect(m.limitOf(row.id)).not.toHaveProperty('limitWait')
+    expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.limitWait).toBeUndefined()
+  })
+
+  it('a limitResume for an OpenCode registration is refused and nothing is written', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, versions } = managerOf(profileDir, [OPENCODE])
+    const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd, limitResume: {} }, { callerBoxed: false }))
+    expect(e.code).toBe('LIMIT_RESUME_UNSUPPORTED')
+    expect(ptys.opened).toEqual([])
+    expect(versions).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+    expect(m.list()).toEqual([])
+  })
+})

@@ -43,7 +43,7 @@ const JOB = [...JOB_FIELDS, ...DERIVED_FIELDS, 'archivedProfiles']
  *  worker showing a permission prompt. `github` is derived for a GitHub lifecycle Job's Run on every read. `tokens` and
  *  `coordinatorTokens`, by `runs get` alone too and only when known: what its Tasks' sessions and its coordinator's
  *  spent. */
-const RUN = [...RUN_FIELDS, ...DERIVED_FIELDS, 'waitingForApproval', 'github', 'tokens', 'coordinatorTokens']
+const RUN = [...RUN_FIELDS, ...DERIVED_FIELDS, 'waitingForApproval', 'github', 'tokens', 'coordinatorTokens', 'externalUsage']
 /** `tasks list --brief` adds the mark of where it cut a spec. A Task has no such field, so it is allowed here by
  *  name: left off this list, `--brief` would silently lose the mark. */
 const TASK = [...TASK_FIELDS, 'spec_truncated']
@@ -97,9 +97,29 @@ function pick(fields: readonly string[], obj: object): Record<string, unknown> {
   return out
 }
 
+/** Every Task publish path picks through here: a Task's delegation is public without the caller's idempotency key. */
+function pickTask(obj: object): Record<string, unknown> {
+  const task = pick(TASK, obj)
+  const d = task.delegation
+  if (d !== null && typeof d === 'object') {
+    const rest = { ...(d as Record<string, unknown>) }
+    delete rest.key
+    task.delegation = rest
+  }
+  // A revision's key stays on the Host too (universal agents Task 12)
+  if (Array.isArray(task.revisionRequests))
+    task.revisionRequests = task.revisionRequests.map((r: unknown) => {
+      if (r === null || typeof r !== 'object') return r
+      const rest = { ...(r as Record<string, unknown>) }
+      delete rest.key
+      return rest
+    })
+  return task
+}
+
 function shapeOne(cmd: string, fields: readonly string[], x: unknown): unknown {
   if (x === null || typeof x !== 'object') return x
-  const picked = pick(fields, x)
+  const picked = fields === TASK ? pickTask(x) : pick(fields, x)
   // `jobs get` folds the Run into `run`. What is folded is shaped by the same rules: a leak one layer down is still
   // a leak.
   const run = (x as { run?: unknown }).run
@@ -225,7 +245,7 @@ function shapePayload(type: unknown, payload: unknown): unknown {
   if (kind === 'run' || kind === 'github') return pick(EVENT_RUN, payload)
   if (kind === 'question') return pick(QUESTION_FIELDS, payload)
   if (kind === 'task') {
-    const task = pick(TASK, payload)
+    const task = pickTask(payload)
     if ('checks' in task) task.checks = list(task.checks, CHECK_FIELDS)
     if ('reviewIssues' in task) task.reviewIssues = list(task.reviewIssues, REVIEW_ISSUE_FIELDS)
     return task
@@ -247,6 +267,45 @@ export function shapeEvent(e: unknown): unknown {
   return out
 }
 
+/** `tasks delegate`: the Task it made or found again, shaped as `tasks list` shapes one (the key and the placement mark
+ *  stay on the Host), and who places it or that the key was used before. */
+function shapeDelegated(body: unknown): unknown {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return body
+  const out = pick(['task', 'placedBy', 'deduplicated'], body)
+  if (out.task !== null && typeof out.task === 'object') out.task = pickTask(out.task)
+  return out
+}
+
+/** `tasks revise`: the Task on its new revision, shaped as `tasks list` shapes one, the revision, that the key was used
+ *  before, and `placedBy: 'hand'` with its `note` when nothing but the person places the next attempt (universal agents
+ *  Task 12). */
+function shapeRevised(body: unknown): unknown {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return body
+  const out = pick(['task', 'revision', 'deduplicated', 'placedBy', 'note'], body)
+  if (out.task !== null && typeof out.task === 'object') out.task = pickTask(out.task)
+  return out
+}
+
+/** `tasks review`: the Task shaped as `tasks list` shapes one, and the review asked for, its own fields only (universal
+ *  agents Task 13). */
+function shapeReviewRequested(body: unknown): unknown {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return body
+  const out = pick(['task', 'review', 'placedBy', 'note'], body)
+  if (out.task !== null && typeof out.task === 'object') out.task = pickTask(out.task)
+  if (out.review !== null && typeof out.review === 'object' && !Array.isArray(out.review)) out.review = pick(['dispatchId', 'reviewer', 'independence', 'queued'], out.review)
+  return out
+}
+
+/** `tasks cancel`: the Task shaped as `tasks list` shapes one, its cancel record, the Tasks built on it that stay pending,
+ *  and that the cancel was made before (universal agents Task 14). */
+function shapeCancelled(body: unknown): unknown {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return body
+  const out = pick(['task', 'cancelled', 'dependents', 'repeated'], body)
+  if (out.task !== null && typeof out.task === 'object') out.task = pickTask(out.task)
+  if (out.cancelled !== null && typeof out.cancelled === 'object' && !Array.isArray(out.cancelled)) out.cancelled = pick(['by', 'at', 'reason', 'confirmed'], out.cancelled)
+  return out
+}
+
 /** `events-poll`: the page of events, the cursor to read on from, and whether events before it were lost. */
 function shapeEventPage(body: unknown): unknown {
   if (body === null || typeof body !== 'object') return body
@@ -261,6 +320,10 @@ export function publicFor(cmd: string, body: unknown): unknown {
   if (cmd === 'runs-checks') return shapeRunChecks(body)
   if (cmd === 'runs-completion') return shapeCompletion(body)
   if (cmd === 'events-poll') return shapeEventPage(body)
+  if (cmd === 'tasks-delegate') return shapeDelegated(body)
+  if (cmd === 'tasks-revise') return shapeRevised(body)
+  if (cmd === 'tasks-review') return shapeReviewRequested(body)
+  if (cmd === 'tasks-cancel') return shapeCancelled(body)
   if (AGENT_PROFILE_COMMANDS.has(cmd)) return shapeAgentProfiles(body)
   // Own keys only: a command named like an Object.prototype key ('constructor') is not in the table
   const fields = Object.hasOwn(SHAPE, cmd) ? SHAPE[cmd] : undefined

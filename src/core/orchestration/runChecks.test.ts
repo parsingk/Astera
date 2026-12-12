@@ -234,6 +234,17 @@ describe('checksForRun', () => {
     expect('completionOverride' in rowOf(stateWith([task('t2')]), 't2')).toBe(false)
   })
 
+  // Universal agents Task 12, fix round 1 Minor 2: a revision is reviewed afresh, so revision 1's verdict is not revision 2's
+  it('reads only the current revision’s reviews: a Dispatch with no revision is revision 1’s', () => {
+    const first = review('d1', 't1', { outcome: 'failed', endedAt: NOW })
+    const revised = task('t1', { reviewRequested: true, status: 'dispatched', revision: 2 })
+    expect(rowOf(stateWith([revised], [first]), 't1').review).toEqual({ required: true, status: 'pending', verdict: null, issues: [] })
+    const second = review('d2', 't1', { outcome: 'succeeded', endedAt: NOW, revision: 2, startedAt: '2026-08-04T01:00:00.000Z' })
+    expect(rowOf(stateWith([{ ...revised, status: 'completed' }], [first, second]), 't1').review).toMatchObject({ status: 'passed', verdict: 'accepted' })
+    // Revision 1 itself still reads its own
+    expect(rowOf(stateWith([task('t1', { reviewRequested: true, status: 'failed' })], [first, second]), 't1').review).toMatchObject({ status: 'failed', verdict: 'rejected' })
+  })
+
   it('a review Dispatch of another Task does not count', () => {
     const theirs = review('d1', 't2', { outcome: 'failed', endedAt: NOW })
     expect(rowOf(stateWith([task('t1'), task('t2')], [theirs]), 't1').review.status).toBe('not-required')

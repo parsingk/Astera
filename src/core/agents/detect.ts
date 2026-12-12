@@ -1,0 +1,99 @@
+// Finding the agents Astera registers on its own (S5c): Antigravity (`agy`) and OpenCode. Node-free: platform, environment and
+// the file check come in as arguments. Nothing here runs a program; main/agentDetect.ts asks the OS where one is.
+import {
+  MAX_EXTERNAL_REVIEWERS, REVIEWER_PRESETS, presetOf,
+  type ExternalReviewer, type ReviewerSettings
+} from '../settings/externalReviewers'
+import { registrationsForPreset } from '../agentTerminals/ids'
+
+export type TerminalPresetKey = 'antigravity' | 'opencode'
+export const TERMINAL_PRESET_ORDER: readonly TerminalPresetKey[] = ['antigravity', 'opencode']
+export const DETECTED_NAME: Record<TerminalPresetKey, string> = { antigravity: 'Antigravity', opencode: 'OpenCode' }
+
+export interface AgentDetection {
+  presets: Record<TerminalPresetKey, { found: boolean; path: string | null }>
+  /** Per registration id: whether its command is there, computed at each read. */
+  commandExists: Record<string, boolean>
+  searchedAt: string | null
+}
+
+const ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/
+const SHIM_EXTENSIONS = ['.com', '.exe', '.bat', '.cmd']
+const LAUNCHER_EXTENSION = /\.(?:com|exe|bat|cmd)$/i
+
+/** Where agy installs itself on Windows; no other default place is assumed. */
+export function agyDefaultPath(platform: string, env: Record<string, string | undefined>): string | null {
+  if (platform !== 'win32') return null
+  const base = env.LOCALAPPDATA
+  return base ? `${base.replace(/[\\/]+$/, '')}\\agy\\bin\\agy.exe` : null
+}
+
+/** A located program as a registration's command: an absolute path only. A Windows `.ps1` becomes the launcher beside it
+ *  (`.com`, `.exe`, `.bat`, `.cmd`, in that order), which the Host can start; with none it reads as not found. */
+export function detectedCommandOf(found: string | null, platform: string, exists: (p: string) => boolean): string | null {
+  if (found === null || !ABSOLUTE.test(found)) return null
+  if (platform === 'win32' && /\.ps1$/i.test(found)) {
+    const stem = found.slice(0, -4)
+    for (const ext of SHIM_EXTENSIONS) if (exists(stem + ext)) return stem + ext
+    return null
+  }
+  return found
+}
+
+/** Adds a registration for each found preset that has none (hidden ones count). Returns `s` itself when nothing is added. */
+export function withDetectedRegistrations(
+  s: ReviewerSettings, found: Partial<Record<TerminalPresetKey, string>>, newId: () => string
+): ReviewerSettings {
+  const added: ExternalReviewer[] = []
+  for (const key of TERMINAL_PRESET_ORDER) {
+    const command = found[key]
+    if (command === undefined) continue
+    if (registrationsForPreset([...s.reviewers, ...added], key).length > 0) continue
+    if (s.reviewers.length + added.length >= MAX_EXTERNAL_REVIEWERS) break
+    const preset = REVIEWER_PRESETS.find((p) => p.key === key)
+    if (preset === undefined) continue
+    added.push({ id: newId(), name: DETECTED_NAME[key], command, args: [...preset.args], preset: key, source: 'detected' })
+  }
+  return added.length === 0 ? s : { ...s, reviewers: [...s.reviewers, ...added] }
+}
+
+const NONE_FOUND: AgentDetection['presets'] = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+
+/** A registration the search made (`source: 'detected'`, an absolute path) whose program is gone, pointed at the path the
+ *  search just found for its agent (the person's answer, 2026-12-12: a moved program is followed when the app starts).
+ *  Never one whose program is there, a bare name (it follows PATH), or one the person registered or set (`manual`, or
+ *  no source). Everything else of it stays, hidden included. Returns `s` itself, and nothing repointed, when none is. */
+export function withRepointedRegistrations(
+  s: ReviewerSettings, found: Partial<Record<TerminalPresetKey, string>>, exists: (p: string) => boolean, platform: string
+): { settings: ReviewerSettings; repointed: { id: string; name: string; from: string; to: string }[] } {
+  const repointed: { id: string; name: string; from: string; to: string }[] = []
+  const reviewers = s.reviewers.map((r) => {
+    if (r.source !== 'detected' || !ABSOLUTE.test(r.command)) return r
+    const key = presetOf(r)
+    if (key !== 'antigravity' && key !== 'opencode') return r
+    const to = found[key]
+    if (to === undefined || to === r.command || commandExistsOf(r, NONE_FOUND, exists, platform)) return r
+    repointed.push({ id: r.id, name: r.name, from: r.command, to })
+    return { ...r, command: to }
+  })
+  return repointed.length === 0 ? { settings: s, repointed } : { settings: { ...s, reviewers }, repointed }
+}
+
+/** Whether a registration's command is there: an absolute one by its file, a preset's bare program by the last search,
+ *  any other bare name as present (it is not looked up; a start reports a missing program). On Windows an absolute one
+ *  without a launcher's extension is there too when a launcher is beside it (`.com`, `.exe`, `.bat`, `.cmd`), which is
+ *  what resolveAgentCommand starts for it. */
+export function commandExistsOf(
+  r: ExternalReviewer, presets: AgentDetection['presets'], exists: (p: string) => boolean, platform: string
+): boolean {
+  if (ABSOLUTE.test(r.command)) {
+    if (exists(r.command)) return true
+    return platform === 'win32' && !LAUNCHER_EXTENSION.test(r.command) && SHIM_EXTENSIONS.some((ext) => exists(r.command + ext))
+  }
+  const key = presetOf({ command: r.command, args: r.args, preset: r.preset })
+  if (key === 'antigravity' || key === 'opencode') {
+    const bare = REVIEWER_PRESETS.find((p) => p.key === key)?.command
+    if (r.command === bare) return presets[key].found
+  }
+  return true
+}

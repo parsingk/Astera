@@ -10,7 +10,7 @@ import { USAGE } from '../../core/orchestration/cliUsage'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const mcpDoc = readFileSync(path.join(root, 'docs/mcp.md'), 'utf8')
 const cliDoc = readFileSync(path.join(root, 'docs/cli.md'), 'utf8')
-const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen']
+const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
 const TENS: Record<number, string> = { 30: 'thirty', 40: 'forty', 50: 'fifty' }
 const inWords = (n: number): string => (n < WORDS.length ? WORDS[n] : `${TENS[n - (n % 10)]}${n % 10 === 0 ? '' : `-${WORDS[n % 10]}`}`)
 const withRequestId = TOOLS.filter((t) => 'requestId' in t.inputSchema).map((t) => t.name).sort()

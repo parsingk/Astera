@@ -5,6 +5,7 @@
 import type { ReviewerProbe } from '../../../core/acp/probeTypes'
 import {
   MAX_EXTERNAL_REVIEWERS,
+  REVIEWER_PRESETS,
   isRelativeCommandPath,
   newExternalReviewerId,
   presetOf,
@@ -42,9 +43,29 @@ function cleaned(r: Fields): Fields | FieldError {
   return { name, command, args: [...r.args], ...(r.preset ? { preset: r.preset } : {}) }
 }
 
+/** An add over a hidden registration of the same agent (taken out in Settings > 계정) shows that one again instead (G3, fix
+ *  round 2): no second row of the same name, and no room taken. It takes the form's name. Its command line stays its own
+ *  when the form says the preset's own line (what picking the preset fills: the person typed none); a line the person
+ *  typed replaces it, as an edit would, so one the start-up search found becomes the person's. */
+function revivedHidden(s: ReviewerSettings, c: Fields): ReviewerSettings | null {
+  const key = presetOf(c)
+  if (key === null) return null
+  const x = s.reviewers.find((r) => r.hidden === true && presetOf(r) === key)
+  if (x === undefined) return null
+  const p = REVIEWER_PRESETS.find((q) => q.key === key)
+  const presetLine = p !== undefined && c.command === p.command && c.args.length === p.args.length && c.args.every((a, i) => a === p.args[i])
+  const line = presetLine ? { command: x.command, args: [...x.args] } : { command: c.command, args: [...c.args] }
+  const source = x.source === 'detected' && line.command !== x.command ? 'manual' : x.source
+  const preset = x.preset ?? c.preset
+  const back: ExternalReviewer = { id: x.id, name: c.name, ...line, ...(preset ? { preset } : {}), ...(source ? { source } : {}) }
+  return { ...s, reviewers: s.reviewers.map((r) => (r.id === x.id ? back : r)) }
+}
+
 export function withReviewerAdded(s: ReviewerSettings, r: Fields): ReviewerSettings | { error: 'limit' | 'name' | 'command' } {
-  if (s.reviewers.length >= MAX_EXTERNAL_REVIEWERS) return { error: 'limit' }
   const c = cleaned(r)
+  const back = 'error' in c ? null : revivedHidden(s, c)
+  if (back !== null) return back
+  if (s.reviewers.length >= MAX_EXTERNAL_REVIEWERS) return { error: 'limit' }
   if ('error' in c) return c
   let id = newExternalReviewerId()
   while (s.reviewers.some((x) => x.id === id)) id = newExternalReviewerId()
@@ -62,12 +83,34 @@ export function withReviewerRemoved(s: ReviewerSettings, id: string): ReviewerSe
   return { reviewers: s.reviewers.filter((r) => r.id !== id), reviewBy: s.reviewBy === id ? null : s.reviewBy }
 }
 
+/** The list as read once the start-up agent search under way ended (`after`) joined into the one on screen (`current`, which
+ *  the person may have changed since the first read, `before`): the registrations the search made, those `after` has and
+ *  `before` had not, are added after its rows unless already there. Nothing else of `after` is taken, so the screen's edits
+ *  stand. A first read that failed (`before` null) knew nothing: every row of `after` not on screen is added, and its
+ *  choice when the screen made none. `current` itself when nothing joins. */
+export function withSearchJoined(current: ReviewerSettings, before: ReviewerSettings | null, after: ReviewerSettings): ReviewerSettings {
+  const known = new Set([...(before?.reviewers ?? []), ...current.reviewers].map((r) => r.id))
+  const joined = after.reviewers.filter((r) => !known.has(r.id))
+  const reviewBy = before === null && current.reviewBy === null ? after.reviewBy : current.reviewBy
+  if (joined.length === 0 && reviewBy === current.reviewBy) return current
+  return { reviewers: [...current.reviewers, ...joined], reviewBy }
+}
+
 /** An edit of the name and the line keeps the preset the agent was added from: presetOf drops it once the command is
- *  another program. */
+ *  another program. A program typed here over one the start-up search found makes it the person's (`manual`), which that
+ *  search never repoints; a name or arguments edited leave it where it came from. */
 export function withReviewerEdited(s: ReviewerSettings, r: ExternalReviewer): ReviewerSettings | FieldError {
   const c = cleaned(r)
   if ('error' in c) return c
-  return { ...s, reviewers: s.reviewers.map((x) => (x.id === r.id ? { id: r.id, ...c, ...(x.preset ? { preset: x.preset } : {}) } : x)) }
+  const sourceOf = (x: ExternalReviewer): ExternalReviewer['source'] => (x.source === 'detected' && c.command !== x.command ? 'manual' : x.source)
+  return {
+    ...s,
+    reviewers: s.reviewers.map((x) => {
+      if (x.id !== r.id) return x
+      const source = sourceOf(x)
+      return { id: r.id, ...c, ...(x.preset ? { preset: x.preset } : {}), ...(source ? { source } : {}), ...(x.hidden === true ? { hidden: true } : {}) }
+    })
+  }
 }
 
 /** The args line the person edits. Whitespace separates args. A double-quoted section groups (its quotes are removed)

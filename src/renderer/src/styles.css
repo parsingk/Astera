@@ -671,6 +671,7 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 /* provider badge — shared by account rows, the detection list, and history entries */
 .provider-badge { flex: none; display: inline-flex; align-items: center; line-height: 1; opacity: 0.85; }
 .provider-badge.claude { color: var(--brand-claude); font-size: 11px; }
+.provider-badge.antigravity, .provider-badge.opencode, .provider-badge.custom { color: var(--text); }
 .provider-badge.codex { color: var(--brand-codex); } /* the OpenAI mark — its size is set by the svg attributes */
 /* 확인 창 안의 곁가지 선택들. 본문과 버튼 줄 사이에 서므로 위아래 여백을 스스로 갖는다 */
 .confirm-choices { display: flex; flex-direction: column; gap: 8px; margin: 2px 0; }
@@ -846,6 +847,9 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
    arc turning, so it reads clearly. The colour is set inline (a faint track plus full colour on
    top/right = a bright 180° arc). */
 .tab-dot.busy { width: 10px; height: 10px; box-sizing: border-box; border-width: 2px; border-style: solid; background: transparent; animation: cm-spin .6s linear infinite; }
+/* An agent terminal session waiting on the person for a permission or an answer (S5b Task 9): the warning colour in the
+   dot's place, a little larger with a soft ring, so it reads among the tabs; still, as the waiting it marks is. */
+.tab-dot.needs-you { width: 9px; height: 9px; background: var(--warn); box-shadow: 0 0 0 2px var(--warn-bg); }
 /* tab drag reordering */
 .tab { position: relative; }
 .tab.dragging { opacity: 0.4; }
@@ -967,13 +971,16 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .remote-session-name { color: var(--text); }
 .remote-session-meta { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .remote-sessions-new { margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 13px; font-weight: 600; color: var(--text); }
-.remote-chat-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--text-dim); }
+/* A session's head row: in a narrow pane it wraps onto more lines, as the other pane bars do, and never grows wider than
+   its pane (S5 app check D2, an ACP session's buttons over the next pane's header at about 175 px). */
+.remote-chat-head { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--text-dim); }
+.remote-chat-head > * { min-width: 0; overflow-wrap: anywhere; }
 .remote-chat-spacer { flex: 1; }
 .remote-chat-status.is-waiting { color: var(--warn); }
 .remote-chat-status.is-working { color: var(--accent); }
 .remote-chat-note { color: var(--text-faint); font-size: 12px; }
 .remote-chat-note.is-block { padding: 6px 12px; border-bottom: 1px solid var(--line-soft); }
-.remote-chat-button { font-size: 12px; padding: 2px 8px; }
+.remote-chat-button { font-size: 12px; padding: 2px 8px; max-width: 100%; }
 .remote-chat-button.is-danger { color: var(--danger); }
 /* the rolling progress banner — an overlay at the top of the terminal */
 .roll-banner {
@@ -1076,6 +1083,8 @@ label.field > span:first-child { display: block; font-size: 12px; color: var(--t
 }
 .kind-segmented .segmented.active { color: var(--text); border-color: var(--accent); background: var(--elevated); }
 .kind-segmented .segmented:disabled { opacity: 0.5; cursor: not-allowed; }
+/* An agent terminal tab's head row (an ended session, a refused resume): its refusal in the danger colour */
+.agent-terminal-error { color: var(--danger); }
 /* The kind toggle's own hint and disabled-reason note. Scoped to its own class rather than written as
    `.field > .check-note`: that shape also matched spans this branch never touched (ResumeDialog's
    "로그인 상태 확인 중", RunConfigForm's four loading notes), restyling them as a side effect of adding
@@ -1601,6 +1610,9 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
   font-size: 11px;
   opacity: 0.75;
 }
+.account-slot.single .slot-label {
+  flex: 0 0 56px;
+}
 .account-slot .sel-trigger {
   flex: 1;
 }
@@ -1653,6 +1665,9 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
 .sel-trigger:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
 .sel-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sel-value.empty { color: var(--text-faint); }
+/* The selected item's triggerMeta: right-aligned inside the closed box, before the caret; the label shrinks first. */
+.sel-trigger.has-meta .sel-value { flex: 0 1 auto; }
+.sel-trigger-meta { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: auto; white-space: nowrap; font-size: 12px; color: var(--text-faint); }
 /* Fixed width so labels line up even when a row has no icon (the 'All accounts' row) */
 .sel-icon { flex: none; display: grid; place-items: center; width: 14px; height: 14px; color: var(--text-dim); }
 .sel-caret { flex: none; color: var(--text-dim); display: grid; place-items: center; transition: transform var(--ease); }
@@ -1699,7 +1714,12 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
   .sel-caret, .sel-trigger, button, .tab, .bottom-tab, .fx-row, .sel-option, .context-menu-item,
   .run-global-row, .account-row, .worktree-row, .session-row, .project-row, .lh-row { transition: none; }
 }
+.session-pick { display: flex; align-items: center; gap: 8px; }
+.session-pick .sel { flex: 1; min-width: 0; }
+/* In New Session's slot 0 the picker is the account row's flex item: it grows as the roll slots' AccountSelect does */
+.account-slot > .session-pick { flex: 1; min-width: 0; }
 .sel-group { padding: 7px 8px 3px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-faint); }
+.session-pick-select .sel-group { text-transform: none; letter-spacing: 0; }
 .sel-option { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--radius); cursor: pointer; transition: background var(--ease); }
 .sel-option.cursor { background: var(--surface-hover); }
 .sel-option[aria-disabled='true'] { opacity: .5; cursor: default; }
@@ -1756,6 +1776,8 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
 .roll-prompt-field { display: flex; flex-direction: column; gap: 3px; margin-top: -2px; }
 .roll-prompt-input { width: 100%; font-size: 12px; }
 .roll-prompt-hint { font-size: 10.5px; color: var(--text-faint); }
+/* the Slack line under the agent forms' box: a line of its own, left-aligned with the scheduler hint above it, as in the mockup */
+.roll-prompt-hint.slack-agent-hint { display: block; margin: -4px 0 6px 0; }
 /* 체크박스와 글자 사이의 간격을 **이 한 규칙이 정한다.** 지금까지는 자리마다 달랐다: 이 라벨들
    중 여럿이 `.field` 안에 있어 `.field label { display: block }`(0,1,1)이 `.row`(0,1,0)의 flex 를
    이기고, 그러면 `.row` 의 gap 은 적용되지 않아 네이티브 체크박스가 주는 3px 만 남는다 —
@@ -4568,3 +4590,4 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-commit-amend { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-size: 12px; cursor: pointer; }
 .git-commit-hint { color: var(--text-faint); font-size: 11px; }
 .git-hint { flex: none; padding: 6px 12px; border-top: 1px solid var(--line-soft); font-size: 11px; color: var(--text-faint); }
+

@@ -150,15 +150,16 @@ The coordinator (the default Claude account here) plans the work into Tasks and 
 | `projects` | `projects.list`, `projects.get` | `astera projects list`, `get` |
 | `jobs` | `jobs.list`, `jobs.get`, `jobs.create`, `jobs.run`, `jobs.wait` | `astera jobs list`, `get`, `create`, `run`, `wait` |
 | `runs` | `runs.list`, `runs.get`, `runs.wait`, `runs.follow`, `runs.stop`, `runs.resume` | `astera runs list`, `get`, `wait`, `follow`, `stop`, `resume` |
-| `tasks` | `tasks.list`, `tasks.get`, `tasks.create` | `astera tasks list`, MCP's `get_task`, `astera tasks add` |
+| `tasks` | `tasks.list`, `tasks.get`, `tasks.create`, `tasks.delegate`, `tasks.result`, `tasks.revise`, `tasks.review`, `tasks.cancel` | `astera tasks list`, MCP's `get_task`, `astera tasks add`, `delegate`, `result`, `revise`, `review`, `cancel` |
 | `questions` | `questions.list`, `questions.get`, `questions.answer` | `astera questions list`, `get`, `answer` |
 | `completion` | `completion.get` | MCP's `get_completion` |
 | `agentProfiles` | `agentProfiles.list`, `agentProfiles.get` | `astera agent-profiles list`, `show` |
+| `agents` | `agents.list`, `agents.inspect`, `agents.eligible` | `astera agents list`, `inspect`, `eligible` |
 | `events` | `events.list`, `events.cursor`, `events.subscribe` | no command ([Events](#events)) |
 
 Answers come in the public shapes the CLI prints with `--json`, typed: `Project`, `Job`, `Run`, `Task`, `Question`,
 `RunCompletion`, `AsteraEvent` and the rest are exported from the package. The words are the Host's: a question is
-`open` or `resolved`, and a stop pauses a Run (`runs.resume` takes it back). There is no cancel.
+`open` or `resolved`, and a stop pauses a Run (`runs.resume` takes it back). A Run has no cancel; a Task does (`tasks.cancel`).
 
 A Job made with the GitHub lifecycle (`astera jobs create --github-lifecycle`, Astera 1.4.15 and `@astera-app/client`
 0.4.0 and later) carries its
@@ -193,10 +194,16 @@ repaired, and while a repair runs its `subject`: `ci` with the failing `check`, 
 
 `jobs.create` takes an `objective`, and where the work happens: a `projectId` (a project registered in the app) or an
 absolute `cwd`. A relative `cwd` is refused, because the Host would resolve it against its own folder. The rest is
-optional: `coordinator` (`{ provider: 'claude' }`, `{ provider: 'codex' }` or `{ accountId }`), `concurrency`, and
+optional: `coordinator` (`{ provider: 'claude' }`, `{ provider: 'codex' }`, `{ accountId }` or
+`{ agentId, workerAccountId? }`), `concurrency`, and
 `convergence` (`true` for the Host's repair defaults, or a policy), and `agentProfileId` (an agent profile's id or name:
-its Tasks run as that profile unless a Task names its own; it does not pick the coordinator). A Job with no coordinator
-runs only the Tasks you add to it:
+its Tasks run as that profile unless a Task names its own; it does not pick the coordinator). `{ agentId }` is a
+registered Antigravity or OpenCode agent (its `ext_` id from `agents.list`) that coordinates instead of an account, and
+`workerAccountId` the Claude or Codex account its workers run on; without one the agent hands work only to registered
+agents. It takes no `agentProfileId` beside it. Such a Job carries `coordinatorAgentId` and `workerAccountId`, as one
+with an account carries `coordinatorAccountId`. An Astera without the `agent-coordinator` feature (an older one, or one that cannot start agent terminals) refuses
+`agentId` with `VERSION_MISMATCH` before anything is sent, since it would ignore it and make a Job with no coordinator. A Job with no
+coordinator runs only the Tasks you add to it:
 
 ```ts
 import { randomUUID } from 'node:crypto'
@@ -299,21 +306,101 @@ order), `validate` (run configuration ids that check the work, or `plugin:<id>` 
 the order the checks run), `review` and `agentProfileId` (an agent profile's id or name, which decides its shared MCP
 servers and permission prompts; without it the Task runs as its Job's profile, if the Job has one). Without
 `accountIds` it runs on its profile's accounts, copied when it is made; with no profile, on the Job's coordinator
-account, and it is refused when the Job has none. A `plugin:<id>` whose plugin is not installed, does not offer completion checks, or is disabled is
+account, or else the worker account of the agent that coordinates it, and it is refused when the Job has neither. A `plugin:<id>` whose plugin is not installed, does not offer completion checks, or is disabled is
 refused with `PLUGIN_CAPABILITY_MISSING` ([plugins.md](plugins.md#completion-check-plugins)). `externalAgentId` names an
 external agent a person registered in Settings, Agents (an ACP agent such as OpenCode, `ext_` and 8 hex) to work the Task
 in the Run folder instead of accounts; give it or `accountIds` and `agentProfileId`, not both. Such a Task carries
 `externalAgentId`, and its attempts in `tasks.get` carry `externalAgent` (`id`, `name`), their `provider` and `accountId`
 then placeholders (the Jobs guide's section on external agent workers says how they run). An Astera without the
 `external-agents` feature refuses `externalAgentId` with `VERSION_MISMATCH` before anything is sent, since it would
-ignore it and run the Task on accounts. `tasks.list({ runId, status, ready, brief })` and
+ignore it and run the Task on accounts. `reviewer` names the Task's own reviewer: one account id or one external
+agent's `ext_` id that `agents.eligible({ runId, role: 'reviewer' })` lists as eligible (a Job's id reads the Job before
+its first Run), checked as `tasks.review` checks one (`INVALID_ARGUMENTS` with the reason when it may not review there,
+`NOT_FOUND` for an id nothing has). It is kept on the Task, decides every review of it, `review`'s included, and is
+copied into each Run a Job starts; without it Astera's settings decide, as before. An Astera without the
+`task-reviewer` feature refuses `reviewer` with `VERSION_MISMATCH` before anything is sent, since it would make the
+Task without it. `tasks.list({ runId, status, ready, brief })` and
 `tasks.get` read them. A Task with `kind: 'lifecycle'` is the one Astera adds once every other Task of a GitHub
 lifecycle Run is completed, to carry the Run through GitHub: it has no worker, and `tasks.create` on that Run is
 refused while it is open.
 
+`tasks.delegate({ runId, objective, agent, acceptance?, validate?, title?, deps?, review?, reviewer?, key? })` hands a
+Task in a Run to any agent that may take it, as `astera tasks delegate` does, and Astera places it whoever drives the
+Run, a Run its coordinator drives included. `agent` is account ids (a string, comma separated, or a list, in failover
+order) or a registered external agent's `ext_` id, one `agents.eligible({ runId, role: 'worker' })` lists as eligible:
+one that is not is `INVALID_ARGUMENTS` with its reason, and an id nothing has is `NOT_FOUND`. The Task's spec is
+`objective`, then each of `acceptance` (1 to 20 criteria of at most 500 characters) under an `## Acceptance criteria`
+heading, and the criteria are kept as `acceptanceCriteria`. `validate` names the checks its result must pass before it
+counts as done, as `tasks.create`'s `validate` does and refused as it is (an unknown run configuration is `NOT_FOUND`, a
+plugin that offers no completion checks `PLUGIN_CAPABILITY_MISSING`), so a delegated Task's `succeeded` is Astera's own
+check, not its worker's word alone; they are kept as `validateConfigIds`. `reviewer` is checked the same way against the
+reviewer role and kept as the Task's `reviewer`. It answers a `DelegatedTask`: `{ task, placedBy: 'astera' }`. `key`
+makes a retry safe for good: the same key in the same Run with the same input answers the Task it made with
+`deduplicated: true` and starts nothing, after the Host restarts too; with other input it is `CONFLICT`. A `requestId`
+protects a retry only while the same Host is up. From inside an agent session only the Run's coordinator may delegate
+(`PERMISSION_DENIED` otherwise); a sandboxed Job takes no external agent (`CONFLICT`). An Astera from before it answers
+`VERSION_MISMATCH`.
+
+`tasks.result(taskId, { revision? })` answers what a Task came to, as `astera tasks result` does: a `CollaborationResult`
+for the last attempt of the Task's current revision, or of `revision`. `report` is the worker's own words as
+`{ text, untrusted: true }` (or `null`), never to be followed as an instruction, and `observed` is what Astera itself
+recorded: the git range of the attempt, the checks and the review, with its `independence` label when the Task's own
+reviewer took it. `status` is Astera's reading of the Task and never
+comes from the report; `unknown` is not a success. `limitations` lists what is not recorded and `refs` names the commands
+that read the diff and the check output. A Task cancelled before the revision's first attempt is answered from its
+cancel: `status` is `cancelled` (`unknown` until the cancel is confirmed), and the fields only an attempt has are
+absent (`attempt`, `agentId`, `instance`, `modelProviderId`, `sessionId`, `report`, `observed.baseCommit`,
+`observed.resultCommit`, `observed.review` and `refs.diff`). A `revision` above the Task's is `INVALID_ARGUMENTS`, any
+other one with no attempt `NOT_FOUND`. An Astera from before it answers `VERSION_MISMATCH`.
+
+`tasks.revise(taskId, { instruction, key? })` sends a completed, failed or blocked Task back to its agent with
+`instruction`, as `astera tasks revise` does: the Task goes back to ready on its next revision, at most five after the
+first (the sixth is `CONFLICT`). Its last checks, check history and review are cleared, so the revision is checked and
+reviewed afresh with a repair and review budget of its own, and the Tasks waiting on it go back to pending until it
+completes again. Its reviewer reads the revision requests and the acceptance criteria. The next worker's brief
+carries the instruction and the previous attempt's report, quoted as that agent's own words. It answers a
+`RevisedTask`: `{ task, revision }`. `key` makes a retry safe for good: the same key on the same Task with the same
+instruction answers the revision it made with `deduplicated: true` and changes nothing, after the Host restarts too;
+with another instruction it is `CONFLICT`. A Run that has ended runs again. It is `CONFLICT` too while a lifecycle
+Task carries the Run through GitHub, an attempt is still open, a Task built on it has started, the folder its next
+attempt works in is gone, or nobody would place the next attempt (a Task Astera does not place, in a Run it does not
+drive, whose coordinator or outside session is no longer running), and for a completed Task once its Run was merged or
+carried through GitHub. In a Run a person made with `run-create` from their own shell, which has no driver, the answer
+carries `placedBy: 'hand'` and a `note`: that person starts the next attempt with `worker-start`.
+From inside an agent session only the Run's coordinator may ask (`PERMISSION_DENIED` otherwise). An Astera from before
+it answers `VERSION_MISMATCH`.
+
+`tasks.review(taskId, { reviewer, revision?, requireIndependent? })` puts a Task's current revision before `reviewer`,
+as `astera tasks review` does: an account id or an external agent's `ext_` id that `agents.eligible` lists as an eligible
+reviewer for its Run, whichever agent did the work. The reviewer is kept as the Task's own, so every later review of the
+Task is that reviewer's too, whatever Settings chooses. A completed Task goes back to reviewing and Astera starts the
+review of its current revision, over the range from the Task's own base to the head its last attempt recorded, not the
+folder as it is now; a Task still validating, or reviewing before its review has started, keeps the reviewer for the
+review still to come (`queued: true`). A Task blocked because its chosen reviewer could not start takes another the
+same way: that question is closed as superseded. The verdict is read as every review's is: a blocking finding sends the
+Task to a repair or a question. It answers a `ReviewRequested`: `{ task, review: { reviewer, independence, queued? } }`,
+where `independence` is `{ sameAgent, sameProvider, label }` and `label` is `cross-agent` or
+`same-agent-separate-session`; it never says the models differ. In a Run a person made with `run-create` from their own
+shell it carries `placedBy: 'hand'` and a `note`: what the verdict sends back is theirs to start. `requireIndependent`
+makes the agent that did the work `CONFLICT`. `revision` must be the current one (an earlier one is `CONFLICT`,
+`revision <n> is superseded`). It is `CONFLICT` too for any other status, a review already running, a paused Run, and for the reasons `tasks.revise` gives
+once the work has moved on. A reviewer that may not take the role is `INVALID_ARGUMENTS` with its reason. From inside an
+agent session only the Run's coordinator may ask (`PERMISSION_DENIED` otherwise). An Astera from before it answers
+`VERSION_MISMATCH`.
+
+`tasks.cancel(taskId, { reason? })` stops a Task's work, as `astera tasks cancel` does: every open attempt of it, its
+work or its review, is closed and the process behind it stopped, and the Task fails with its `cancelled` record. It
+answers a `CancelledTask`: `{ task, cancelled: { by, at, reason?, confirmed }, dependents }`, where `dependents` are the
+Tasks built on it, which stay pending. `confirmed` is true only once the end of every process the cancel stopped was
+seen, or at once when nothing of the Task was running; the answer waits a few seconds for that, and an end seen later
+still confirms it (`tasks.result` says `unknown` until then, `cancelled` after). A second cancel answers the first
+record as it is, with `repeated: true`. It is `CONFLICT` for a completed Task, one that already failed otherwise, a
+lifecycle Task, a session held by worker-retain and a worker still starting. From inside an agent session only the
+Run's coordinator may ask (`PERMISSION_DENIED` otherwise). An Astera from before it answers `VERSION_MISMATCH`.
+
 `runs.get` carries `tokens`, the tokens the Run's Tasks' sessions spent (every attempt, and each session a roll moved
 one to, counted once), and `coordinatorTokens`, what the coordinator Astera started for the Run spent, apart from them;
-`tasks.get` carries the Task's own `tokens`. Each is a `TokenTotals` (`input`, `output`, `total`, with cached input
+`tasks.get` carries the Task's own `tokens`. `runs.get` also carries `externalUsage` (`ExternalAgentUsage[]`), what each external agent reported about its own usage, apart from them and never added to them. Each is a `TokenTotals` (`input`, `output`, `total`, with cached input
 inside `input`), read by the Host from what Claude and Codex write, in every mode, and left out when the Host read
 none (a session the app ran without a Host, or an Astera from before token totals). What they cost in money is not
 known.
@@ -348,6 +435,36 @@ answered as your own shell is, and is not asked.
 const { items } = await astera.agentProfiles.list()
 const reviewer = items.find((p) => p.name === 'Reviewer' && p.status === 'active')
 if (reviewer) await astera.tasks.create({ jobId, spec: 'Review the change', agentProfileId: reviewer.id })
+```
+
+### Agents
+
+`agents.list()` answers every agent Astera knows, as `astera agents list` does: the built-in ones in a fixed order
+(`claude`, `codex`, `google-antigravity`, `deepseek-harness`, `opencode`, `gemini-cli`, `github-copilot-cli`), then each
+agent registered in Settings › Agents that matches no preset, as `custom.<ext id>`. Each is an `Agent`: `agentId`,
+`name`, `kind` (`native` or `acp`), `stage`, `notice` when there is one, `instances` (a native agent's accounts, or the
+registrations of an ACP agent with their `ext_` id, command and arguments, never an environment value) and `roles`:
+`interactive`, `coordinator`, `worker` and `reviewer`, each with `status`, `eligible` and the `reason` when it is not.
+A status is `supported` only where a run with a real account showed it; otherwise it is `unverified` or `unsupported`.
+An agent with no account or registration is eligible for nothing, and its reason starts with AUTH_REQUIRED or
+NOT_REGISTERED, which are reasons and not error codes. `agents.inspect(agentId)` answers one, by its `agentId` or a registration's `ext_` id, as an
+`AgentDetail`: the same fields with every capability and the `evidence` records its statuses rest on. An unknown id is
+`NOT_FOUND`. Neither starts anything, and neither says whether a program is installed: `astera agents doctor` asks
+that, from a person's shell. A Host from before the agents answers both with `VERSION_MISMATCH`.
+
+`agents.eligible({ runId?, role? })` answers who may take which role in a Run, as `astera agents eligible` does: one
+`EligibleAgent` per account of Claude Code or Codex (its `ref` is the account id) or registration of an ACP agent (its
+`ref` is the `ext_` id) and role, with `agentId`, `instance`, `role` (`worker`, `reviewer` or `coordinator`),
+`eligible`, the catalog's `status` unchanged, its `statusReason` whenever that status is not `supported` (the
+catalog's words for it, as `contract tests only` or `not run`) and the `reason` when it is not eligible. Eligible
+entries come first. With
+`runId`, a Run whose Job runs in a sandbox rules the external agents out of the roles a sandbox forbids them. Nothing
+is started.
+
+```ts
+const { items } = await astera.agents.list()
+const workers = items.filter((a) => a.roles.worker.eligible).map((a) => a.agentId)
+console.log(workers)
 ```
 
 ### Completion
@@ -497,7 +614,7 @@ handled, and, while you are not handling one, the subscription's own `cursor`. T
 read a gap. Saved while you handle an event, it is where that event's page was read from, so that page comes again.
 [notify-webhook.ts](../examples/sdk/notify-webhook.ts) does both, posting to a webhook.
 
-Not produced yet: `run.cancelled` (there is no cancel; a stop pauses) and `runtime.*`.
+Not produced yet: `run.cancelled` (a Run has no cancel; a stop pauses) and `runtime.*`.
 
 ## Errors
 
@@ -676,7 +793,9 @@ Node 22.6 to 22.17 needs `--experimental-strip-types`; on anything else use `npx
 
 - An HTTP mode (`mode: 'http'`) for a Host on another machine, and Runtime targets (`runtimeId`).
 - The `sessions`, `github`, `howItWorks` and `runtimes` namespaces. Use `call()` or the CLI meanwhile; a GitHub
-  lifecycle Run's pull request and CI are already on `runs.get` (`github`).
+  lifecycle Run's pull request and CI are already on `runs.get` (`github`). `call('sessions-list')` answers
+  `HostSession` rows, and an agent session started with `astera sessions create --agent` carries `agent`, `lifecycle`
+  and `restartOf`.
 - A GitHub lifecycle option on `jobs.create`, and a method that carries a Run through GitHub again: use
   `call('jobs-create', { objective, cwd, githubLifecycle: true })` and `call('runs-reconverge', { id })`.
 - A Run cancel (`runs.cancel`, `run.cancelled`): a stop pauses.

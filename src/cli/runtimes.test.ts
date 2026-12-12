@@ -57,7 +57,10 @@ function deps(over: Partial<RuntimesDeps> = {}) {
   return { d, seen, redeemed, clients }
 }
 
-describe('resolveRuntime', () => {
+// Real profile files per case: up to 20 s on the full local suite (2026-12-12)
+const SLOW_IO = { timeout: 60_000 }
+
+describe('resolveRuntime', SLOW_IO, () => {
   const list = [profile(), profile({ runtimeId: 'rt_b', name: 'Build' }), profile({ runtimeId: 'rt_c', name: 'build' })]
   it('takes the id first, then a name ignoring case', () => {
     expect(resolveRuntime(list, 'rt_b')).toMatchObject({ runtimeId: 'rt_b' })
@@ -78,7 +81,7 @@ describe('resolveRuntime', () => {
   })
 })
 
-describe('astera runtimes (remote runtime design §4.4, §4.5)', () => {
+describe('astera runtimes (remote runtime design §4.4, §4.5)', SLOW_IO, () => {
   // Remote governance design §7.1: the first sign-in says whether a person asked; left out, it says an agent did.
   it('add signs in with the agent flag its caller gave, and as an agent when none was given', async () => {
     const pair = formatPairing({ address: '10.0.0.2', port: 47831, code: 'GOODCODE01', fingerprint: FP })
@@ -230,7 +233,7 @@ describe('astera runtimes (remote runtime design §4.4, §4.5)', () => {
   })
 })
 
-describe('astera runtimes get, ping and expect (remote governance design §10.2, §4.3, §5.4, §6.1)', () => {
+describe('astera runtimes get, ping and expect (remote governance design §10.2, §4.3, §5.4, §6.1)', SLOW_IO, () => {
   const OLD = '2026-10-01T00:00:00.000Z'
   const HASH = (c: string): string => `cmp1:sha256:${c.repeat(64)}`
   const ext = (id: string, kind: ReportExtension['kind'], over: Partial<ReportExtension> = {}): ReportExtension => ({ id, kind, name: id, enabled: true, providers: ['claude'], ...over })

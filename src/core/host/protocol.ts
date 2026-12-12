@@ -174,6 +174,21 @@ export const HOST_FEATURE_LSP = 'lsp'
  *  a Task. Announced by every Host, like `lsp`. A client checks for it first: an older Host ignores the argument and
  *  runs the Task on accounts (final review M10). */
 export const HOST_FEATURE_EXTERNAL_AGENTS = 'external-agents'
+/** A Task's own reviewer at its making (universal agents Task 18): this Host's `task-create` takes `reviewer`, checks it
+ *  against `agents eligible --role reviewer` and keeps it as Task.reviewer. Announced by every Host, like
+ *  `external-agents`. A client checks for it first: an older Host ignores the argument and makes the Task without it. */
+export const HOST_FEATURE_TASK_REVIEWER = 'task-reviewer'
+/** ACP agent sessions (S5 Task 9): this Host holds multi-turn conversations with registered ACP agents (`acp_` ids) and
+ *  answers `sessions create --agent`, `sessions cancel`, `sessions option`, `sessions stop` and `sessions resume`
+ *  (`--checkpoint` too, S5 Task 10), and the sessions and chats commands of an `acp_` id. Announced by every Host, like `task-reviewer`: its own process factory starts them. A
+ *  client checks for it first: an older Host ignores `--agent` and answers `--account is required`. */
+export const HOST_FEATURE_ACP_SESSIONS = 'acp-sessions'
+/** An agent coordinator (release step 2): this Host's `run-create`, `jobs create` and the Job-making commands beside them
+ *  take `coordinatorAgent` (a registered Antigravity or OpenCode agent coordinates the Job instead of an account) and
+ *  `workerAccount` (the one Claude or Codex account its work starts on). Announced only by a Host that can start an agent
+ *  coordinator (`canStartAgentCoordinator`), not by every Host. A
+ *  client checks for it first: an older Host ignores both and makes a Job with no coordinator. */
+export const HOST_FEATURE_AGENT_COORDINATOR = 'agent-coordinator'
 /** Host-owned recovery (remote runtime design §2.6, DC-3): this Host decides and carries out the recovery of lost
  *  workers itself, while it drives, writes the Job Journal and no attached app keeps HOST_YIELD_RECOVERY. An app in
  *  front of a Host that announces it runs no reconciler of its own. Announced with `spawn`: recovery starts workers. */
@@ -270,6 +285,14 @@ export const HOST_YIELD_RECOVERY = 'recovery'
  *  by them. An older app sends none and marks nothing: the Host reads the turns of a chat it writes to as unknown, so
  *  two minutes after a Run's or Dispatch's end stand in for them, as before the marks. */
 export const HOST_YIELD_PERSON_WRITES = 'person-writes'
+/** `hello.yields` value: this app holds the Host's agent terminal sessions (S5b, note kind `agent`): it adopts their ptys
+ *  into its terminal manager and reads `agent-terminal-state`. Only such an app hears of them at all: the Host leaves them
+ *  out of its `pty-listed`, announces them with `pty-opened`, and pushes their state, to it alone, because an older app's
+ *  sweep kills every live pty whose note it cannot read. */
+export const HOST_YIELD_AGENT_TERMINALS = 'agent-terminals'
+/** `hello.yields` value: this app reads `acp-session-state`, where each of the Host's agent chat sessions (`acp_`) stands, for
+ *  its scheduler (release step 5). An older app has no reader for it and is sent none. */
+export const HOST_YIELD_ACP_SESSIONS = 'acp-sessions'
 /** The shortest gap between two `orch-state` pushes to one client that reads the latest (above): about
  *  ten a second. The first push after a quiet spell goes out at once. */
 export const ORCH_STATE_PUSH_MS = 100
@@ -320,7 +343,9 @@ export const HOST_ACT_SLACK_ANSWER = 'slackChatAnswer'
  *  session's title). The Host merges the keys it is given into `restore` without reading any of
  *  them. */
 export interface PtyMeta {
-  kind: 'session' | 'run' | 'terminal' | 'chat'
+  /** `agent`: an Antigravity or OpenCode terminal session the Host itself started (S5b, host/agentTerminals.ts): `id` is
+   *  its `agt_` session id and `restore` is `{ agentId, cwd, title }`. */
+  kind: 'session' | 'run' | 'terminal' | 'chat' | 'agent'
   /** The app's own id for this thing, not the Host's id for the pty. */
   id: string
   restore: Record<string, unknown>
@@ -490,12 +515,62 @@ export type HostMessage =
    *  the size it has: another computer typed last and owns it (registry `sizeOwner`). `session` is its meta's id. An
    *  older app ignores it. */
   | { t: 'pty-size'; id: string; session?: string; cols: number; rows: number; /** Whether this machine's apps own the size. */ owned: boolean }
+  /** Every pty the Host holds, live or ended, but an agent terminal's (note kind `agent`) to an app whose hello did not
+   *  yield HOST_YIELD_AGENT_TERMINALS. */
   | { t: 'pty-listed'; entries: PtyEntry[] }
   /** A pty the Host opened **itself** — a worker or coordinator it spawned for a CLI call — broadcast
    *  to every greeted client so an attached app can adopt it the way it adopts sessions after a
    *  restart. Never sent in reply to a `pty-spawn`: the client that asked already has `pty-spawned`,
-   *  and the session is its own. An older app ignores it, and adopts the session at its next boot. */
+   *  and the session is its own. An older app ignores it, and adopts the session at its next boot.
+   *  An agent terminal's pty (note kind `agent`, at its start and at each resume) is announced only to the apps that
+   *  yield HOST_YIELD_AGENT_TERMINALS. */
   | { t: 'pty-opened'; entry: PtyEntry }
+  /** An agent terminal session's state (S5b), to the apps that yield HOST_YIELD_AGENT_TERMINALS: each change its manager
+   *  tells (host/agentTerminals.ts `subscribe`), and, right after such an app's hello, where every session it lists
+   *  stands, with `notify` false. `alive` is false once, at its pty's end, and true again from a resume. `notify` is the
+   *  Host's rule for telling a person (the desktop notification): never the first state after a start, a move from
+   *  working to waiting, a move into a waiting with a prompt; the public fields of two pushes in a row can be the same.
+   *  `title` is the agent's own, when the record that moved the state carried one. An older app is sent none. */
+  | {
+      t: 'agent-terminal-state'
+      id: string
+      /** core/hooks/sessionState.ts `SessionState`, spelled out: this file is in the web project, which that one is not. */
+      state: 'working' | 'waiting' | 'unknown'
+      prompt: 'permission' | 'question' | null
+      alive: boolean
+      title?: string
+      /** The agent's name, the session's folder, and its own choice of a Slack thread (release step 5), as its record says. */
+      name?: string
+      cwd?: string
+      slack?: boolean
+      /** The agent's own conversation, once it has one, and whose history it is in (release step 6): the app's own Slack
+       *  reads a terminal's last answer from it. */
+      conversationId?: string
+      agentKind?: 'antigravity' | 'opencode'
+      /** The name a person gave the session (release step 7, `agent-rename`), from its record; null for none, so a clear is
+       *  told too. A rename is told as the state the session is in again, `notify` false. An older Host says nothing of it,
+       *  and has none to say. */
+      customTitle?: string | null
+      notify: boolean
+    }
+  /** An agent chat session's (`acp_`) state, to the apps that yield HOST_YIELD_ACP_SESSIONS: each change its manager tells
+   *  (`ended` once, at its end), and, right after such an app's hello, where every live session stands. `title` is the
+   *  record's, or the agent's name when it has none; `slack` is the record's own choice of a Slack thread. `restartOf` is
+   *  the session this one is a checkpoint restart of, so the app moves that session's schedule to this id. */
+  | {
+      t: 'acp-session-state'
+      id: string
+      status: 'idle' | 'working' | 'waiting' | 'ended'
+      prompt: 'permission' | null
+      title: string
+      /** The name a person gave the session (release step 7, `agent-rename`), from its record; null for none. `title` stays
+       *  the record's own, which an older app reads. A rename is told as the status the session is in again. */
+      customTitle?: string | null
+      name: string
+      cwd: string
+      slack: boolean
+      restartOf?: string
+    }
   /** A chat session's line process the Host started **itself** for `sessions create` (CLI spec §14),
    *  sent once its start has settled (`hostStarting` cleared), to the apps that yield chat takeover, so
    *  an attached app takes it back the way it takes a rolled chat proc. The pty twin is `pty-opened`.

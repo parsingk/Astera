@@ -501,6 +501,99 @@ describe('humanFor', () => {
     expect(humanFor('tasks-add', { id: 't1', status: 'ready' })).toBe(['id      t1', 'status  ready'].join('\n'))
   })
 
+  // Universal agents Task 10: the Task as tasks add prints it, then who places it
+  it('tasks delegate prints its Task, then who places it or that its key made it before', () => {
+    expect(humanFor('tasks-delegate', { task: { id: 't1', status: 'ready' }, placedBy: 'astera' })).toBe(['id      t1', 'status  ready', 'Astera places it'].join('\n'))
+    expect(humanFor('tasks-delegate', { task: { id: 't1' }, deduplicated: true })).toBe(['id  t1', 'delegated before with this key: nothing was started'].join('\n'))
+    expect(quietFor({ task: { id: 't1' }, placedBy: 'astera' }, 'tasks-delegate')).toBe('t1')
+  })
+
+  // Universal agents Task 12: the Task, then the revision it is on now or that its key made it before
+  it('tasks revise prints its Task, then the revision it was sent back as or that its key made it before', () => {
+    expect(humanFor('tasks-revise', { task: { id: 't1', status: 'ready' }, revision: 2 })).toBe(['id      t1', 'status  ready', 'sent back as revision 2'].join('\n'))
+    expect(humanFor('tasks-revise', { task: { id: 't1' }, revision: 2, deduplicated: true })).toBe(['id  t1', 'revised before with this key: still revision 2, nothing changed'].join('\n'))
+    // A Run a person drives by hand: the note says the next attempt is theirs to start
+    expect(humanFor('tasks-revise', { task: { id: 't1' }, revision: 2, placedBy: 'hand', note: 'start it by hand' })).toBe(['id  t1', 'sent back as revision 2', 'start it by hand'].join('\n'))
+    expect(quietFor({ task: { id: 't1' }, revision: 2 }, 'tasks-revise')).toBe('t1')
+  })
+
+  // Universal agents Task 13: the Task, then who reviews it, how it stands to the worker, and whether it starts now
+  it('tasks review prints its Task, then the reviewer with its independence label and whether the review starts now', () => {
+    const independence = { sameAgent: false, sameProvider: false, label: 'cross-agent' }
+    expect(humanFor('tasks-review', { task: { id: 't1', status: 'reviewing' }, review: { reviewer: 'acc_x1', independence } })).toBe(
+      ['id      t1', 'status  reviewing', 'reviewer acc_x1 (cross-agent): the review starts now'].join('\n')
+    )
+    expect(humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'ext_0000000b', independence, queued: true } })).toBe(
+      ['id  t1', 'reviewer ext_0000000b (cross-agent): it takes the review still to come'].join('\n')
+    )
+    expect(humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'acc_x1', independence }, placedBy: 'hand', note: 'start it by hand' })).toBe(
+      ['id  t1', 'reviewer acc_x1 (cross-agent): the review starts now', 'start it by hand'].join('\n')
+    )
+    expect(quietFor({ task: { id: 't1' }, review: { reviewer: 'acc_x1', independence } }, 'tasks-review')).toBe('t1')
+  })
+
+  // Universal agents Task 14: the Task, whether its stop was seen, and the Tasks it leaves waiting
+  it('tasks cancel prints the Task, whether the stop was seen, and the Tasks left pending; quiet prints its id', () => {
+    const at = '2026-12-10T00:00:00.000Z'
+    expect(humanFor('tasks-cancel', { task: { id: 't1', status: 'failed' }, cancelled: { by: 'person', at, confirmed: true }, dependents: ['t2', 't3'] })).toBe(
+      ['id      t1', 'status  failed', 'cancelled: the stop was seen', 'left pending: t2, t3'].join('\n')
+    )
+    expect(humanFor('tasks-cancel', { task: { id: 't1' }, cancelled: { by: 'person', at, confirmed: false }, dependents: [] })).toBe(
+      ['id  t1', 'cancelled: the stop is not confirmed yet, so its work may still be running (tasks result says unknown until it is)'].join('\n')
+    )
+    expect(humanFor('tasks-cancel', { task: { id: 't1' }, cancelled: { by: 'sess_c', at, confirmed: true }, dependents: [], repeated: true })).toBe(
+      ['id  t1', `cancelled before, by sess_c at ${at}; cancelled: the stop was seen`].join('\n')
+    )
+    expect(quietFor({ task: { id: 't1' }, cancelled: { by: 'person', at, confirmed: true }, dependents: ['t2'] }, 'tasks-cancel')).toBe('t1')
+  })
+
+  // Universal agents Task 19: a header, a row per pair with its status, the kinds of record that show it ran and why it is
+  // blocked, then the pair tallies (a pair may count as both kinds) and each role's. A pair with no record reads
+  // unverified: nothing is called verified or supported without one
+  it('agents matrix prints a row per pair under a header, then the tallies of the pairs and of each role', () => {
+    const roles = {
+      coordinator: { eligible: 2, realAccount: 2, contract: 0, unverified: 0 },
+      worker: { eligible: 3, realAccount: 2, contract: 1, unverified: 0 },
+      reviewer: { eligible: 3, realAccount: 2, contract: 0, unverified: 1 }
+    }
+    const data = {
+      pairs: [
+        { coordinator: 'claude', worker: 'codex', status: 'eligible', reasons: {}, verified: 'real-account', records: ['contract', 'real-account'] },
+        { coordinator: 'claude', worker: 'opencode', status: 'eligible', reasons: {}, verified: 'contract', records: ['contract'] },
+        { coordinator: 'codex', worker: 'claude', status: 'eligible', reasons: {}, verified: 'none', records: [] },
+        { coordinator: 'opencode', worker: 'claude', status: 'blocked', reason: 'coordinator: no tools', reasons: { coordinator: 'no tools' }, verified: 'none', records: [] }
+      ],
+      triples: [{ coordinator: 'claude', worker: 'codex', reviewer: 'claude', independence: 'cross-agent', verified: 'none', records: [] }],
+      counts: { eligiblePairs: 3, contractPassed: 2, realPassed: 1, unverified: 1 },
+      roles
+    }
+    const tallies = [
+      'eligible coordinators: 2 (real-account 2, contract 0, unverified 0)',
+      'eligible workers: 3 (real-account 2, contract 1, unverified 0)',
+      'eligible reviewers: 3 (real-account 2, contract 0, unverified 1)'
+    ]
+    expect(humanFor('agents-matrix', data)).toBe(
+      [
+        'coordinator  worker    status    ran                     reason',
+        'claude       codex     eligible  contract, real-account',
+        'claude       opencode  eligible  contract',
+        'codex        claude    eligible  unverified',
+        'opencode     claude    blocked   unverified              coordinator: no tools',
+        '',
+        'eligible pairs: 3 (real-account 1, contract 2, unverified 1; a pair may count as both kinds); blocked: 1',
+        ...tallies,
+        'triples with a reviewer: 1 (in the JSON output)'
+      ].join('\n')
+    )
+    const unrecorded = humanFor('agents-matrix', { ...data, pairs: data.pairs.slice(2), counts: { eligiblePairs: 1, contractPassed: 0, realPassed: 0, unverified: 1 } })!
+    expect(unrecorded).not.toMatch(/\bverified\b|supported/)
+    // The rows claim no run; only the tallies name the kinds
+    expect(unrecorded.split('\n\n')[0]).not.toMatch(/real-account|contract/)
+    expect(humanFor('agents-matrix', { pairs: [], triples: [], counts: { eligiblePairs: 0, contractPassed: 0, realPassed: 0, unverified: 0 }, roles })).toBe(
+      ['(no agents)', '', 'eligible pairs: 0 (real-account 0, contract 0, unverified 0; a pair may count as both kinds); blocked: 0', ...tallies, 'triples with a reviewer: 0 (in the JSON output)'].join('\n')
+    )
+  })
+
   // One row per Task, and the failure under it: the summary is what a person reads the command for.
   it('runs checks 는 Task 마다 한 줄, 실패의 요약은 그 아래 줄이다', () => {
     expect(
@@ -751,6 +844,13 @@ describe('quietFor', () => {
   it('id 가 없으면 아무것도 내지 않는다', () => {
     expect(quietFor({ running: true, jobs: 3 })).toBe('')
     expect(quietFor({ cli: '1.0.0', app: null })).toBe('')
+  })
+
+  // Universal agents Task 6: an agent's id is its agentId, the value `agents inspect --agent` takes
+  it('agents list prints each agentId', () => {
+    expect(quietFor({ agents: [{ agentId: 'claude', instances: [{ kind: 'account' }] }, { agentId: 'custom.ext_00c0ffee', instances: [{ kind: 'external', id: 'ext_00c0ffee' }] }] }, 'agents-list')).toBe(
+      'claude\ncustom.ext_00c0ffee'
+    )
   })
 })
 

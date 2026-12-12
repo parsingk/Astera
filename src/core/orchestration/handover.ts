@@ -72,24 +72,58 @@ export function buildHandoverPrompt(a: {
   /** The account this coordinator runs on, the default account of the Tasks it plans. Only the
    *  planning section (no Tasks) names it. */
   accountId?: string
+  /** Who coordinates (release step 2): a Claude or Codex account (`'account'`, the default), or a registered Antigravity
+   *  or OpenCode agent (`'agent'`), which runs on no account. Only the planning section's account line differs. */
+  coordinator?: 'account' | 'agent'
+  /** An agent coordinator's worker account, the one Claude or Codex account it may start work on; read only for
+   *  `'agent'`. Without one (an empty one is none, as appCoordinatorOf reads an empty id) the agent hands every Task to a
+   *  registered agent. */
+  workerAccountId?: string
 }): string {
   const sequential = a.concurrency <= 1
   // A Job from MCP `create_job` or `jobs create` carries only its objective (e2e 2026-10-01, second
   // run): telling that coordinator "do not create Tasks" left it with nothing it may do, since a Gate
   // needs a Task too. So the plan section splits on whether any Task exists.
   const planning = a.taskCount === 0
+  // An agent runs on no account, so "the one you run on" and the account list do not apply: the worker account is the only
+  // one the Host lets it name (the worker-account rule), or there is none and every Task goes to a registered agent, made
+  // with `tasks delegate` rather than task-create, which needs an account
+  const workerAccountId = a.coordinator === 'agent' && a.workerAccountId ? a.workerAccountId : undefined
+  const delegateOnly = a.coordinator === 'agent' && workerAccountId === undefined
+  const createLines = delegateOnly
+    ? [
+        `- Create each one with \`astera tasks delegate --run ${a.runId} --objective - --agent <ext_id>\` (the work`,
+        '  on stdin, in full: the worker reads only that). Pass `--title <text>` for a short name.'
+      ]
+    : [
+        `- Create each one with \`astera task-create --run ${a.runId} --spec - --account ${workerAccountId ?? '<id>'}\` (the spec on`,
+        '  stdin, in full: the worker reads only that). Pass `--title <text>` for a short name.'
+      ]
+  const accountLines =
+    a.coordinator === 'agent'
+      ? workerAccountId !== undefined
+        ? [
+            `- Account: \`--account ${workerAccountId}\`, the only Claude or Codex account you may use;`,
+            '  or hand a Task to a registered agent with `astera tasks delegate`. Other accounts are refused.'
+          ]
+        : [
+            '- Agent: a registered agent, never an account (accounts are refused). See which ones you may hand a Task to',
+            `  with \`astera agents eligible --run ${a.runId} --role worker --json\` (each by its \`ext_\` id).`
+          ]
+      : [
+          a.accountId !== undefined
+            ? `- Account: \`--account ${a.accountId}\`, the one you run on, unless the objective names another;`
+            : '- Account: the one you run on, unless the objective names another;',
+          '  `astera accounts list --json` lists the rest. One provider per Task: never mix providers inside one Task.'
+        ]
   const planSection = planning
     ? [
         'PLAN THIS JOB FIRST',
         'This Job came with an objective and no plan: no Task exists yet. Planning it is your first job.',
         'Break the objective into Tasks, then run them under the same rules as any other plan:',
-        `- Create each one with \`astera task-create --run ${a.runId} --spec - --account <id>\` (the spec on`,
-        '  stdin, in full: the worker reads only that). Pass `--title <text>` for a short name.',
+        ...createLines,
         '- Order them with `--deps \'["<tsk>", ...]\'` (a JSON array of the Task ids it waits for).',
-        a.accountId !== undefined
-          ? `- Account: \`--account ${a.accountId}\`, the one you run on, unless the objective names another;`
-          : '- Account: the one you run on, unless the objective names another;',
-        '  `astera accounts list --json` lists the rest. One provider per Task: never mix providers inside one Task.',
+        ...accountLines,
         `- Checks: \`astera run-configs list --job ${a.jobId ?? '<jobId>'} --json\` lists the project's run`,
         '  configurations. When there are any that test the work, pass their ids as `--validate <id,...>`',
         '  so the result is checked. Pass `--review` only when the objective asks for a review.',

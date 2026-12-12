@@ -1,8 +1,11 @@
 // 검토를 누구에게 맡기는가. 순수 함수이고 배선이 계정 목록과 로그인 여부를 모아 부른다 —
 // 그 둘은 main 의 것이라(core.accounts) 이 층이 직접 읽지 않는다.
 import { defaultAccountIdOf } from '../accounts/defaultAccount'
-import { PROVIDERS } from '../providers/meta'
+import { catalogIdOf } from '../agents/catalog'
+import type { AgentInstance } from '../agents/resolve'
+import { PROVIDERS, providerOf } from '../providers/meta'
 import type { Account, Provider } from '../types'
+import type { ReviewIndependence, Task } from './types'
 
 /** 구현자와 **다른** provider 의 계정 하나. 없으면 null(그것이 Gate 가 된다).
  *
@@ -26,4 +29,59 @@ export function pickReviewer(a: {
     if (accountId) return { provider, accountId }
   }
   return null
+}
+
+/** The reviewer a Task chose by account (Task.reviewer `{ accountIds }`, universal agents Task 13): the first of those
+ *  accounts, in their order, that Astera holds and that is signed in, on whatever provider it is. **Never another
+ *  account**: a chosen reviewer that cannot run is a question for a person, and `error` names it. */
+export function chosenAccountReviewer(a: {
+  accountIds: readonly string[]
+  accounts: readonly Account[]
+  loggedInIds: ReadonlySet<string>
+}): { provider: Provider; accountId: string } | { error: string } {
+  const held = a.accountIds.map((id) => a.accounts.find((x) => x.id === id)).filter((x): x is Account => x !== undefined)
+  const named = a.accountIds.join(', ')
+  if (held.length === 0) return { error: `the chosen reviewer ${named} is not an account Astera holds any more` }
+  const signedIn = held.find((x) => a.loggedInIds.has(x.id))
+  if (!signedIn) return { error: `the chosen reviewer ${named} is not signed in` }
+  return { provider: providerOf(signedIn), accountId: signedIn.id }
+}
+
+/** Whether two `Task.reviewer` values choose the same reviewer: both unset, the same external agent, or the same accounts
+ *  in the same order. The review start asks it of the Task as it is just before it opens the review, against the one it
+ *  started for (universal agents Task 13, fix round 1): a reviewer changed in between is started over with, never
+ *  passed over. */
+export function sameTaskReviewer(a: Task['reviewer'], b: Task['reviewer']): boolean {
+  if (a === undefined || b === undefined) return a === b
+  if ('agentId' in a) return 'agentId' in b && a.agentId === b.agentId
+  return 'accountIds' in b && a.accountIds.length === b.accountIds.length && a.accountIds.every((id, i) => b.accountIds[i] === id)
+}
+
+export interface Independence {
+  /** The same external registration, or accounts of one provider that share an account (or are the same set). */
+  sameAgent: boolean
+  /** The same catalog agent: `claude`, `codex`, or the same catalog or custom id. */
+  sameProvider: boolean
+  label: ReviewIndependence
+}
+
+/** The catalog agent an instance is: an account instance's provider (the catalog's `claude` and `codex`), an external
+ *  one's preset entry or `custom.<ext id>` (catalogIdOf). */
+const catalogAgentOf = (i: AgentInstance): string => (i.kind === 'account' ? i.provider : catalogIdOf(i))
+
+/** How far a reviewer stands from the agent that did the work (universal agents Task 13). Any pair of agents is taken, and
+ *  none is named here. **The label never claims model independence**: two agents may run one model, and nothing here
+ *  knows which model either runs. */
+export function independenceOf(implementer: AgentInstance, reviewer: AgentInstance): Independence {
+  let sameAgent = false
+  if (implementer.kind === 'external' && reviewer.kind === 'external') sameAgent = implementer.id === reviewer.id
+  else if (implementer.kind === 'account' && reviewer.kind === 'account' && implementer.provider === reviewer.provider) {
+    // A shared account, or the same set: two that name no account are the provider's own default, one agent. Not knowing
+    // is taken as the same agent, never as independence
+    const theirs = new Set(reviewer.accountIds)
+    const sameSet = implementer.accountIds.length === reviewer.accountIds.length && implementer.accountIds.every((id) => theirs.has(id))
+    sameAgent = sameSet || implementer.accountIds.some((id) => theirs.has(id))
+  }
+  const sameProvider = catalogAgentOf(implementer) === catalogAgentOf(reviewer)
+  return { sameAgent, sameProvider, label: sameAgent ? 'same-agent-separate-session' : 'cross-agent' }
 }

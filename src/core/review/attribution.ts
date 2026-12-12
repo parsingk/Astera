@@ -36,8 +36,8 @@ const evidenceOf = (a: AttemptChanges): AttemptEvidence => {
   return {
     dispatchId: d.id,
     taskId: d.taskId,
-    provider: d.provider,
-    accountId: d.accountId,
+    // An external agent's attempt stores a placeholder provider and no account: the evidence names the agent instead
+    ...(d.externalAgent !== undefined ? { externalAgent: d.externalAgent } : { provider: d.provider, accountId: d.accountId }),
     sessionId: d.sessionId,
     ...(d.nativeSessionId !== undefined ? { nativeSessionId: d.nativeSessionId } : {}),
     cwd: d.cwd,

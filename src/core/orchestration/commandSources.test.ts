@@ -10,6 +10,8 @@ import { sourcedObjective } from '../sources/objective'
 import { JOB_SOURCE, type JobSourcesDeps } from './commandSources'
 import type { GhResult, GhRunner } from '../github/gh'
 import { REPO_NAME_TTL_MS } from '../github/issueSource'
+import { createHostAgents } from '../../host/agents'
+import type { ExternalReviewer } from '../settings/externalReviewers'
 
 const NOW = '2026-10-14T00:00:00.000Z'
 const LINEAR = 'astera-linear-source'
@@ -370,6 +372,82 @@ describe('jobs-create-from-source (J10, J13-J16)', () => {
     })
     expect(await call(deps, 'jobs-create-from-source', { source: LINEAR, item: 'ENG-1', project: 'proj_none' })).toMatchObject({ status: 404 })
     expect(await call(deps, 'jobs-create-from-source', { source: 'astera-down', item: 'x', project: projectId })).toMatchObject({ status: 503 })
+    expect(deps.getState().jobs).toEqual([])
+  })
+})
+
+// Release step 2, fix round 1: an item's Job is made through jobs-create, so it takes jobs create's agent coordinator flags
+// and is refused as run-create refuses them
+describe('jobs-create-from-source and jobs-create-from-issue with an agent coordinator', () => {
+  const AGY: ExternalReviewer = { id: 'ext_agy', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+  const withAgents = (): ReturnType<typeof setup> => {
+    const s = setup()
+    Object.assign(s.deps, {
+      listAccounts: () => [{ id: 'acc_c', label: 'c', provider: 'claude' }],
+      agents: createHostAgents({
+        registrations: async () => [AGY],
+        platform: 'win32',
+        env: () => ({}),
+        spawn: () => {
+          throw new Error('nothing may be started')
+        },
+        clientVersion: 'test'
+      }),
+      agentTerminals: {
+        create: async () => {
+          throw new Error('nothing may be started')
+        },
+        list: () => []
+      }
+    })
+    return s
+  }
+
+  it('makes the item’s Job with the agent coordinator and its worker account, from a plugin source, GitHub and an issue', async () => {
+    const { deps, projectId } = withAgents()
+    const agent = { coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' }
+    const fromPlugin = await call(deps, 'jobs-create-from-source', { source: LINEAR, item: 'ENG-1', project: projectId, ...agent })
+    expect(fromPlugin.status, JSON.stringify(fromPlugin.body)).toBe(200)
+    const fromGithub = await call(deps, 'jobs-create-from-source', { source: 'github', item: '12', project: projectId, ...agent })
+    expect(fromGithub.status, JSON.stringify(fromGithub.body)).toBe(200)
+    const fromIssue = await call(deps, 'jobs-create-from-issue', { project: projectId, number: 12, ...agent })
+    expect(fromIssue.status, JSON.stringify(fromIssue.body)).toBe(200)
+    const jobs = deps.getState().jobs
+    expect(jobs.map((j) => [j.source?.id, j.coordinatorAgentId, j.workerAccountId, j.coordinatorAccountId])).toEqual([
+      [LINEAR, 'ext_agy', 'acc_c', undefined],
+      ['github', 'ext_agy', 'acc_c', undefined],
+      ['github', 'ext_agy', 'acc_c', undefined]
+    ])
+    expect(fromPlugin.body).toMatchObject({ coordinatorAgentId: 'ext_agy', workerAccountId: 'acc_c' })
+  })
+
+  it('jobs-create-from-source forwards the app\'s coordinatorLimitResume to the Job, and refuses it from another caller', async () => {
+    const { deps, projectId } = withAgents()
+    const app = { sessionId: '', role: 'app' as const }
+    const agent = { coordinatorAgent: 'ext_agy', workerAccount: 'acc_c', coordinatorLimitResume: { prompt: 'go on' } }
+    const made = await handleCommand(deps, app, 'jobs-create-from-source', { source: 'github', item: '12', project: projectId, ...agent })
+    expect(made.status, JSON.stringify(made.body)).toBe(200)
+    expect(deps.getState().jobs[0]).toMatchObject({ coordinatorAgentId: 'ext_agy', coordinatorLimitResume: { prompt: 'go on' } })
+    const refused = await handleCommand(deps, { sessionId: 'sess_agent', role: 'cli' }, 'jobs-create-from-source', { source: 'github', item: '12', project: projectId, ...agent })
+    expect(refused.status).toBe(403)
+    expect(deps.getState().jobs).toHaveLength(1)
+  })
+
+  it('refuses an agent coordinator beside an account, and a worker account alone, making no Job', async () => {
+    const { deps, projectId } = withAgents()
+    const item = { source: LINEAR, item: 'ENG-1', project: projectId }
+    expect(await call(deps, 'jobs-create-from-source', { ...item, coordinatorAgent: 'ext_agy', coordinatorAccount: 'acc_c' })).toEqual({
+      status: 400,
+      body: { error: '--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider' }
+    })
+    expect(await call(deps, 'jobs-create-from-source', { ...item, workerAccount: 'acc_c' })).toEqual({
+      status: 400,
+      body: { error: '--worker-account goes with --coordinator-agent' }
+    })
+    expect(await call(deps, 'jobs-create-from-issue', { project: projectId, number: 12, coordinatorAgent: 'ext_nope' })).toEqual({
+      status: 400,
+      body: { error: 'ext_nope is not a registered agent that can coordinate' }
+    })
     expect(deps.getState().jobs).toEqual([])
   })
 })

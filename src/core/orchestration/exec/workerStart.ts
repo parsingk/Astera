@@ -6,7 +6,7 @@
 
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { OrchServerDeps } from '../command'
+import type { CoordinatorStart, OrchServerDeps } from '../command'
 import { workSandboxed, type OrchState } from '../state'
 import type { Account, Provider } from '../../types'
 import { descriptorOf, isAmbientDir, type ProviderDescriptor } from '../../providers/descriptor'
@@ -134,7 +134,26 @@ export async function startWorkerWithChain(
   return started
 }
 
-export type StartCoordinatorArgs = Parameters<NonNullable<OrchServerDeps['startCoordinator']>>[0]
+/** An account coordinator's start: what `startCoordinatorSession` takes. An agent coordinator's (`agentId`) is the Host's
+ *  agent terminals' (host/agentCoordinator.ts), never this one's. */
+export type StartCoordinatorArgs = Extract<CoordinatorStart, { accountId: string }>
+
+/** The app's own driving path has no agent terminals, so it starts an account coordinator only (release step 2 ruling):
+ *  an agent coordinator's start throws, before anything is written; an account's is answered as it came. */
+export function accountCoordinatorStart(a: CoordinatorStart): StartCoordinatorArgs {
+  if (a.agentId !== undefined) throw new Error('an Antigravity or OpenCode coordinator is started by the Astera Host')
+  return a
+}
+
+/** Writes a Run's hand-over brief into the specs folder, under the name the boot sweep knows it by
+ *  (`coordinatorBriefName`), and answers its path with forward slashes, as the launch prompt names it. Shared by an
+ *  account coordinator's start and an agent coordinator's (host/agentCoordinator.ts). */
+export async function writeCoordinatorBrief(specsDir: string, runId: string, brief: string): Promise<string> {
+  const briefPath = path.join(specsDir, coordinatorBriefName(runId))
+  await fs.writeFile(briefPath, brief, 'utf8')
+  return briefPath.replace(/\\/g, '/')
+}
+
 export interface CoordinatorStartContext {
   specsDir: string
   preTrust(accountId: string, cwd: string): Promise<void>
@@ -185,10 +204,9 @@ export async function startCoordinatorSession(
   // the boot no longer relies on it: a coordinator session the Host hands back is still running
   // with this path in its launch prompt, so the boot sweep keeps this file while
   // `Run.coordinatorSessionId` names a session that survived. That is `staleSpecFiles`, which
-  // recognises this file by `coordinatorBriefName` — the same function that names it here, so
-  // the two cannot drift.
-  const briefPath = path.join(ctx.specsDir, coordinatorBriefName(a.runId))
-  await fs.writeFile(briefPath, a.brief, 'utf8')
+  // recognises this file by `coordinatorBriefName` — the same function that names it here
+  // (writeCoordinatorBrief), so the two cannot drift.
+  const briefPath = await writeCoordinatorBrief(ctx.specsDir, a.runId, a.brief)
   // 코디네이터는 프로젝트 루트에서 뜨므로 대개 이미 신뢰돼 있다 — 그래도 부른다. 그 Run 을
   // 처음 돌리는 사람에게는 여기가 첫 codex 세션이고, 멈추면 아무도 답할 사람이 없는 것은
   // 워커와 같다(preTrustWorkspace 의 주석).
@@ -200,7 +218,7 @@ export async function startCoordinatorSession(
     accountId: a.accountId,
     cwd: a.cwd,
     bypassPermissions: await ctx.bypassPermissions(),
-    initialPrompt: coordinatorLaunchPrompt(briefPath.replace(/\\/g, '/')),
+    initialPrompt: coordinatorLaunchPrompt(briefPath),
     // 탭 제목 — 워커 탭이 Task 제목을 쓰는 것과 같은 이유다. 없으면 워크트리 basename 으로
     // 떠서 사용자가 이것이 무엇인지 알 수 없다.
     title: `Coordinator · ${a.runId.slice(0, 12)}`,

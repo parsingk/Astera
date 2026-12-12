@@ -125,6 +125,8 @@ function makeAdapterFactory(
       setPermissionMode: () => Promise.resolve(),
       listPermissionModes: () => Promise.resolve([]),
       listModels: () => Promise.resolve([]),
+      // What the real Claude adapter answers in adopt mode: the rows the manager handed it from the note.
+      listCommands: () => Promise.resolve(a.mode.mode === 'adopt' && a.mode.commands ? [...a.mode.commands] : []),
       state: (): ChatState => ({
         status: 'idle',
         request: null,
@@ -958,6 +960,32 @@ describe('ChatSessionManager.adopt', () => {
     // No provider in the note (a pre-Task-4 restart) — falls back to codex.
     expect(handles.at(-1)?.provider).toBe('codex')
     expect(manager.state('sess-1')?.provider).toBe('codex')
+  })
+
+  it('an adopted Claude session answers the saved, filtered / rows; a note with none answers []', async () => {
+    const { manager, handles } = setup()
+    const base = { accountId: claudeAccount.id, cwd: 'D:/proj', title: 'proj', provider: 'claude', threadId: 'th-9' }
+    manager.adopt({
+      id: 'sess-cmds',
+      proc: new FakeProc(),
+      restore: {
+        ...base,
+        slashCommands: [
+          { name: 'compact', description: 'summarize', pluginPath: 'C:/secret' },
+          { name: 'model', description: 'hidden: the composer owns it' },
+          { name: '__internal' },
+          'junk'
+        ]
+      },
+      truncated: false
+    })
+    // The hand-off to the adapter: only name and description, hidden commands gone.
+    expect(handles.at(-1)?.mode).toMatchObject({ mode: 'adopt', commands: [{ name: 'compact', description: 'summarize' }] })
+    await expect(manager.listCommands('sess-cmds')).resolves.toEqual([{ name: 'compact', description: 'summarize' }])
+
+    manager.adopt({ id: 'sess-none', proc: new FakeProc(), restore: base, truncated: false })
+    expect(handles.at(-1)?.mode).toMatchObject({ mode: 'adopt', commands: [] })
+    await expect(manager.listCommands('sess-none')).resolves.toEqual([])
   })
 
   it('a note with provider: claude adopts as claude', () => {

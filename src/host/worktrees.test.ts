@@ -259,6 +259,45 @@ describe('createHostWorktrees', () => {
     expect(await h.wt.removeWorktrees([p])).toEqual({ failed: [p], uncommitted: 0 })
     await fs.stat(p)
   })
+  // Release step 4: an agent terminal or an ACP agent session in the folder keeps it, and the reap closes them.
+  describe('agent terminals and ACP agent sessions', () => {
+    const acpOf = (live: () => Array<{ id: string; cwd: string; title: string }>, stop = vi.fn(async () => ({ via: 'kill' as const }))) => ({ live, stop })
+    it('isPathInUse sees a live ACP session in the folder', async () => {
+      const h = rig()
+      const p = await h.wt.fork({ repoPath: repo, name: 'a' })
+      const inFolder = rig({ acp: () => acpOf(() => [{ id: 'acp_1', cwd: p, title: 'OpenCode' }]) })
+      expect(inFolder.wt.isPathInUse(p)).toBe('SESSION:OpenCode')
+      const elsewhere = rig({ acp: () => acpOf(() => [{ id: 'acp_1', cwd: path.join(home, 'other'), title: 'OpenCode' }]) })
+      expect(elsewhere.wt.isPathInUse(p)).toBeNull()
+      expect(rig({ acp: () => null }).wt.isPathInUse(p)).toBeNull()
+      const broken = rig({ acp: () => acpOf(() => { throw new Error('gone') }) })
+      expect(broken.wt.isPathInUse(p)).toBe('UNKNOWN')
+    })
+    it('isPathInUse sees an agent terminal', async () => {
+      const h = rig()
+      const p = await h.wt.fork({ repoPath: repo, name: 'a' })
+      h.open('p1', p, { kind: 'agent', id: 'agt_1', restore: { title: 'Antigravity' } })
+      expect(h.wt.isPathInUse(p)).toBe('SESSION:Antigravity')
+    })
+    it('reap closes an agent terminal in the folder and removes it', async () => {
+      const h = rig()
+      const p = await h.wt.fork({ repoPath: repo, name: 'a' })
+      h.open('p1', p, { kind: 'agent', id: 'agt_1', restore: { title: 'Antigravity' } })
+      expect(await h.wt.removeWorktrees([p])).toEqual({ failed: [], uncommitted: 0 })
+      expect(h.ptys.liveEntries()).toEqual([])
+      await expect(fs.stat(p)).rejects.toThrow()
+    })
+    it('reap stops a live ACP session in the folder and removes it', async () => {
+      let alive = true
+      const stop = vi.fn(async (_id: string) => { alive = false; return { via: 'kill' as const } })
+      const h0 = rig()
+      const p = await h0.wt.fork({ repoPath: repo, name: 'a' })
+      const h = rig({ acp: () => ({ live: () => (alive ? [{ id: 'acp_1', cwd: p, title: 'OpenCode' }] : []), stop }) })
+      expect(await h.wt.removeWorktrees([p])).toEqual({ failed: [], uncommitted: 0 })
+      expect(stop).toHaveBeenCalledWith('acp_1')
+      await expect(fs.stat(p)).rejects.toThrow()
+    })
+  })
   // Review M3: a reap closes sessions only, and does not wait on what it may not close.
   it('leaves a run and a shell in the folder running, and does not wait on them', async () => {
     const h = rig({ closeTimeoutMs: 4_000 })

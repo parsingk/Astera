@@ -127,8 +127,9 @@ job source, and a `runCheck` for a completion check). A CommonJS entry sets `mod
 
 Each permission opens these methods of `ctx.astera` to the plugin. A call without its permission is refused with
 `PERMISSION_DENIED` (an `AsteraError`, exit code 5 in the SDK's terms), and a command the table does not list is
-refused to every plugin, `call()` included, as `agentProfiles.list` and `agentProfiles.get` are: no permission opens
-the agent profiles to a plugin. `call('requests-show', ...)` needs no permission: it reads only the plugin's own request
+refused to every plugin, `call()` included, as `agentProfiles.list`, `agentProfiles.get`, `agents.list`,
+`agents.inspect`, `agents.eligible`, `tasks.delegate`, `tasks.result`, `tasks.revise`, `tasks.review` and `tasks.cancel` are: no permission opens the agent profiles or the agents to a
+plugin, or lets it hand a Task to an agent, send one back, choose its reviewer or cancel it. `call('requests-show', ...)` needs no permission: it reads only the plugin's own request
 receipts.
 
 | Permission | Lets the plugin call |

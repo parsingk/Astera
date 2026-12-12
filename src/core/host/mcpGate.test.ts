@@ -13,6 +13,14 @@ describe('mcpRefusal', () => {
     for (const cmd of ['agent-profiles-create', 'agent-profiles-update', 'agent-profiles-archive', 'agent-profiles-restore', 'agent-profiles-delete', 'agent-profiles-touch'])
       for (const access of ['read', 'control'] as const) expect(mcpRefusal(cmd, access, true, true)?.status, cmd).toBe(403)
   })
+  // Universal agents Task 6: list_agents reads the agents; agents doctor starts a program, so no MCP setting opens it
+  it('admits agents-list and agents-inspect as reads and refuses agents-doctor at every access level', () => {
+    for (const access of ['read', 'control'] as const) {
+      for (const cmd of ['agents-list', 'agents-inspect', 'agents-eligible', 'agents-matrix']) expect(mcpRefusal(cmd, access, false, false), cmd).toBeNull()
+      expect(mcpRefusal('agents-doctor', access, true, true)?.status).toBe(403)
+    }
+    expect(mcpRefusal('agents-list', 'off', true, true)?.status).toBe(403)
+  })
   // Observe mode design §3, §12: the audit log stays away from agents, and the rules change from the app and the CLI only
   it('never lists an audit or policies command, and refuses each at every access level', () => {
     const listed = [...MCP_READ_COMMANDS, ...MCP_CONTROL_COMMANDS, ...MCP_SESSION_READ_COMMANDS, ...MCP_SESSION_WRITE_COMMANDS, ...MCP_GITHUB_WRITE_COMMANDS]
@@ -70,6 +78,12 @@ describe('mcpRefusal', () => {
   it('refuses everything else whatever the setting', () => {
     for (const sessions of [false, true])
       for (const cmd of ['worker-start', 'chats-answer', 'state-put', 'run-delete', 'task-create', 'run-configs', 'run-resume'])
+        expect(mcpRefusal(cmd, 'control', sessions, false)?.status).toBe(403)
+  })
+
+  it('an ACP agent session’s cancel, option and stop are not MCP’s (S5 Task 9: MCP is unchanged)', () => {
+    for (const sessions of [false, true])
+      for (const cmd of ['sessions-cancel', 'sessions-option', 'sessions-stop', 'sessions-resume'])
         expect(mcpRefusal(cmd, 'control', sessions, false)?.status).toBe(403)
   })
 

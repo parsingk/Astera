@@ -4,7 +4,7 @@ import {
   decodeFrame, encodeRequest, encodeResponse, encodeError, UNSUPPORTED_REQUEST,
   initializeParams, threadStartParams, threadResumeParams, threadOf, planEffortOf, modelsOf,
   permissionModesOf,
-  turnStartParams, decodeServerRequest, encodeAnswer, effectsOf, askFormOf
+  turnStartParams, decodeServerRequest, encodeAnswer, effectsOf, askFormOf, compactStartParams, reviewStartParams
 } from './codexProtocol'
 import { emptyAnswers, togglePick, setOther } from '../prompts/askUserQuestion'
 
@@ -247,5 +247,14 @@ describe('permissionModesOf', () => {
     ])
     expect(permissionModesOf(null)).toEqual([])
     expect(permissionModesOf({})).toEqual([])
+  })
+})
+
+describe('compactStartParams / reviewStartParams', () => {
+  it('compact names only the thread', () => {
+    expect(compactStartParams('t1')).toEqual({ threadId: 't1' })
+  })
+  it('review targets the uncommitted changes and leaves delivery out', () => {
+    expect(reviewStartParams('t1')).toEqual({ threadId: 't1', target: { type: 'uncommittedChanges' } })
   })
 })

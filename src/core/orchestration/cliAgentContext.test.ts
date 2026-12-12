@@ -220,7 +220,14 @@ const NOT_SWITCHED = [
   'credentials-doctor',
   'agent-profiles-audit',
   'agent-profiles-audit-ignore',
-  'agent-profiles-audit-unignore'
+  'agent-profiles-audit-unignore',
+  // S5 Task 9: an ACP agent session's turn cancelled, an option set and the session stopped, answered by the Host's
+  // remote session changes (src/host/remoteSessions.ts) before the switch
+  'sessions-cancel',
+  'sessions-option',
+  'sessions-stop',
+  // S5 Task 10: an ACP agent session resumed or restarted from its record, a remote session change too
+  'sessions-resume'
 ]
 
 describe('agent-context — 명령 집합은 handleCommand 가 실제로 가르는 것이다', () => {
@@ -250,7 +257,7 @@ describe('agent-context — 명령 집합은 handleCommand 가 실제로 가르�
   // 단언이 잡으려는 결함과 같은 모양의 거짓 경보다.
   it('CLI 나 Host 가 직접 답한다는 열넷은 네 파일의 코드에서 비교된다', () => {
     const here = path.dirname(fileURLToPath(import.meta.url))
-    const stripped = ['../../cli/run.ts', '../../cli/host.ts', './command.ts', '../../host/orch.ts', '../../cli/runtime/commands.ts', '../../cli/runtimes.ts', '../../host/plugins/commands.ts', './commandSources.ts', './commandPluginTools.ts', '../../cli/agentProfiles.ts', '../../host/agentProfiles/commands.ts', '../../host/audit/auditCommands.ts', '../../host/audit/policyCommands.ts', '../../host/credentials/commands.ts', '../../host/findings/commands.ts']
+    const stripped = ['../../cli/run.ts', '../../cli/host.ts', './command.ts', '../../host/orch.ts', '../../cli/runtime/commands.ts', '../../cli/runtimes.ts', '../../host/plugins/commands.ts', './commandSources.ts', './commandPluginTools.ts', '../../cli/agentProfiles.ts', '../../host/agentProfiles/commands.ts', '../../host/audit/auditCommands.ts', '../../host/audit/policyCommands.ts', '../../host/credentials/commands.ts', '../../host/findings/commands.ts', '../../host/remoteSessions.ts']
       .map((rel) => readFileSync(path.resolve(here, rel), 'utf8'))
       // 블록 주석을 먼저 걷고 줄 주석을 걷는다 — 줄 끝에 붙은 `// 'doctor'` 도 함께 사라진다.
       .map((src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''))

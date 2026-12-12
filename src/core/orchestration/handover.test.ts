@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
 import { buildHandoverPrompt, coordinatorLaunchPrompt } from './handover'
 
 const prompt = (over: Partial<Parameters<typeof buildHandoverPrompt>[0]> = {}): string =>
@@ -158,6 +159,73 @@ describe('buildHandoverPrompt', () => {
     expect(p).toContain('`task-create` is refused')
     expect(p).toContain('merge-ready')
     expect(prompt({ convergence: true })).not.toContain('GITHUB LIFECYCLE')
+  })
+})
+
+// Release step 2, Task 3: an Antigravity or OpenCode coordinator runs on no account, so its planning brief names the worker
+// account as the only one it may start Claude or Codex work on, or tells it to delegate only. A Claude or Codex
+// coordinator's brief stays the text it was.
+describe('buildHandoverPrompt for an agent coordinator', () => {
+  const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
+  const planning = { runId: 'run_abc', objective: 'refactor the auth module', concurrency: 3, taskCount: 0, jobId: 'job_42' }
+
+  it("an agent coordinator's planning brief names the worker account as the only one", () => {
+    const p = buildHandoverPrompt({ ...planning, coordinator: 'agent', workerAccountId: 'acc_w' })
+    expect(p).toContain(
+      [
+        '- Create each one with `astera task-create --run run_abc --spec - --account acc_w` (the spec on',
+        '  stdin, in full: the worker reads only that). Pass `--title <text>` for a short name.',
+        "- Order them with `--deps '[\"<tsk>\", ...]'` (a JSON array of the Task ids it waits for).",
+        '- Account: `--account acc_w`, the only Claude or Codex account you may use;',
+        '  or hand a Task to a registered agent with `astera tasks delegate`. Other accounts are refused.',
+        "- Checks: `astera run-configs list --job job_42 --json` lists the project's run"
+      ].join('\n')
+    )
+    expect(p).not.toContain('accounts list --json')
+    expect(p).not.toContain('the one you run on')
+    // An account it is handed is not the one it runs on: an agent runs on none
+    expect(buildHandoverPrompt({ ...planning, coordinator: 'agent', workerAccountId: 'acc_w', accountId: 'acc_me' })).toBe(p)
+  })
+
+  it('an agent coordinator with no worker account is told to delegate only', () => {
+    const p = buildHandoverPrompt({ ...planning, coordinator: 'agent' })
+    expect(p).toContain(
+      [
+        'Break the objective into Tasks, then run them under the same rules as any other plan:',
+        '- Create each one with `astera tasks delegate --run run_abc --objective - --agent <ext_id>` (the work',
+        '  on stdin, in full: the worker reads only that). Pass `--title <text>` for a short name.',
+        "- Order them with `--deps '[\"<tsk>\", ...]'` (a JSON array of the Task ids it waits for).",
+        '- Agent: a registered agent, never an account (accounts are refused). See which ones you may hand a Task to',
+        '  with `astera agents eligible --run run_abc --role worker --json` (each by its `ext_` id).',
+        "- Checks: `astera run-configs list --job job_42 --json` lists the project's run"
+      ].join('\n')
+    )
+    expect(p).not.toContain('task-create')
+    expect(p).not.toContain('--account')
+    expect(p).not.toContain('accounts list --json')
+    // Every other line is the account coordinator's
+    const lines = (q: string): string[] =>
+      q.split('\n').filter((l) => !/^(- Create each one|  stdin, in full|  on stdin, in full|- Account:|- Agent:|  with `astera agents eligible)/.test(l) && !l.includes('`astera accounts list --json` lists the rest'))
+    expect(lines(p)).toEqual(lines(buildHandoverPrompt(planning)))
+    // An empty worker account is none, as an empty coordinator id is (appCoordinatorOf)
+    expect(buildHandoverPrompt({ ...planning, coordinator: 'agent', workerAccountId: '' })).toBe(p)
+    // With Tasks there is no planning section, and nothing differs
+    expect(buildHandoverPrompt({ ...planning, taskCount: 2, coordinator: 'agent', workerAccountId: 'acc_w' })).toBe(buildHandoverPrompt({ ...planning, taskCount: 2 }))
+  })
+
+  // The hashes of today's output for these inputs, taken at 2e4cbe09 before the agent coordinator existed
+  it("a Claude coordinator's brief is unchanged", () => {
+    const withAccount = { ...planning, accountId: 'acc_me' }
+    const noAccount = { runId: 'run_abc', objective: 'refactor the auth module', concurrency: 1, taskCount: 0 }
+    const planMade = { ...planning, concurrency: 2, taskCount: 4, accountId: 'acc_me', convergence: true, githubLifecycle: true }
+    expect(sha256(buildHandoverPrompt(withAccount))).toBe('b587e97de42fe83d0d31f85d70cfa6de8e853cc55cb0554d89cc370ea93736ba')
+    expect(sha256(buildHandoverPrompt(noAccount))).toBe('7d748216cccc56c3d8474a099f01e4ad17c70ed80fd34af7d4e7ce56f02d1d6d')
+    expect(sha256(buildHandoverPrompt(planMade))).toBe('4bb37175b35df6acc0b56342b4da1e0d99b5986c70d152e60bd4d8e7464a68c0')
+    for (const input of [withAccount, noAccount, planMade]) {
+      expect(buildHandoverPrompt({ ...input, coordinator: 'account' })).toBe(buildHandoverPrompt(input))
+      // A worker account means nothing to an account coordinator's brief
+      expect(buildHandoverPrompt({ ...input, coordinator: 'account', workerAccountId: 'acc_w' })).toBe(buildHandoverPrompt(input))
+    }
   })
 })
 

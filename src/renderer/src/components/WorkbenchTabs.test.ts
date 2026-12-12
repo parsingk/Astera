@@ -8,6 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { t as translate, LANGS } from '../../../core/i18n'
 import { WorkbenchTabs, type WorkbenchTab } from './WorkbenchTabs'
+import { renamesOnDoubleClick } from './tabStrip'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string) => key, tm: (m: unknown) => String(m) })
@@ -135,5 +136,92 @@ describe('a plugin panel tab', () => {
   it('draws the icon its plugin names, and the puzzle for none or one Astera does not draw', () => {
     expect(render([{ tabId: 'plugin:db:explorer', kind: 'plugin', title: 'Database', pluginName: 'Database Explorer', icon: 'database' }])).toMatch(/lucide-database/)
     expect(render([{ tabId: 'plugin:db:explorer', kind: 'plugin', title: 'Database', pluginName: 'Database Explorer', icon: 'rocket' }])).toMatch(/lucide-puzzle/)
+  })
+})
+
+// Release step 7, Task 2: an Antigravity or OpenCode tab, terminal (`agt_`) or chat (`acp_`), is renamed as a Claude tab
+// is: a double-click or the menu opens the same editor, with the same keys. Its editor starts from the session's own name,
+// never the agent's label the tab may show. A Claude tab's editor starts from its label, as before, and a Runtime's
+// session is not renamed here.
+describe('renaming a session tab', () => {
+  const renderRenaming = (tabs: WorkbenchTab[], renamingTabId: string): string =>
+    renderToStaticMarkup(
+      React.createElement(WorkbenchTabs, {
+        tabs,
+        activeTabId: null,
+        focused: false,
+        onSelect: () => {},
+        onClose: () => {},
+        onNew: () => {},
+        onContextMenu: () => {},
+        onDragTabChange: () => {},
+        draggingTabId: null,
+        onDropTabInBar: () => {},
+        renamingTabId,
+        onRenameStart: () => {},
+        onRenameEnd: () => {},
+        activeSession: null
+      })
+    )
+  const agent = (over: Partial<Extract<WorkbenchTab, { kind: 'session' }>> = {}): WorkbenchTab =>
+    session({ tabId: 'session:agt_0123456789ab', sessionId: 'agt_0123456789ab', title: 'OpenCode 계정', hint: 'Fix the login', renamable: true, renameValue: 'Fix the login', ...over })
+
+  it('a double-click renames a local session’s tab and an agent session’s, never a Runtime’s or another kind', () => {
+    expect(renamesOnDoubleClick(session({ renamable: true }))).toBe(true)
+    expect(renamesOnDoubleClick(agent())).toBe(true)
+    expect(renamesOnDoubleClick(agent({ tabId: 'session:acp_0123456789ab', sessionId: 'acp_0123456789ab' }))).toBe(true)
+    expect(renamesOnDoubleClick(session({ remote: true }))).toBe(false)
+    expect(renamesOnDoubleClick(session())).toBe(false)
+    expect(renamesOnDoubleClick({ tabId: 'file:a', kind: 'file', path: 'a', title: 'a', hint: null, dirty: false })).toBe(false)
+    const tabs = readFileSync(path.join(here, 'WorkbenchTabs.tsx'), 'utf8')
+    expect(tabs).toContain('onDoubleClick={renamesOnDoubleClick(tab) ? () => onRenameStart(tab.tabId) : undefined}')
+  })
+
+  it('an agent tab’s editor starts from the session’s name, never the agent’s label', () => {
+    const html = renderRenaming([agent()], 'session:agt_0123456789ab')
+    expect(html).toMatch(/<input class="tab-title-edit"[^>]* value="Fix the login"/)
+    expect(html).not.toContain('value="OpenCode 계정"')
+    expect(renderRenaming([agent({ renameValue: '' })], 'session:agt_0123456789ab')).toMatch(/<input class="tab-title-edit"[^>]* value=""/)
+  })
+
+  it('an agent tab being renamed shows the editor alone, as a Claude tab does, and its title after it otherwise', () => {
+    expect(renderRenaming([agent()], 'session:agt_0123456789ab')).not.toContain('tab-hint')
+    expect(renderRenaming([agent()], 'session:other')).toContain('<span class="tab-hint">Fix the login</span>')
+  })
+
+  it('a Claude tab’s editor starts from its label, as before', () => {
+    expect(renderRenaming([session({ renamable: true })], 'session:s1')).toMatch(/<input class="tab-title-edit"[^>]* value="Worker"/)
+  })
+
+  it('the pane grid makes a local session’s, an agent terminal’s and a chat session’s tab renamable, and not a Runtime’s', () => {
+    const grid = readFileSync(path.join(here, 'PaneGrid.tsx'), 'utf8')
+    const draw = grid.slice(grid.indexOf('const tabs = l.tabIds'), grid.indexOf("if (ref?.kind === 'record')", grid.indexOf('const tabs = l.tabIds')))
+    const branch = (from: string, to: string): string => draw.slice(draw.indexOf(from), draw.indexOf(to, draw.indexOf(from)))
+    const term = branch('if (g)', 'const a = ')
+    expect(term).toContain('...agentTabLabel(g, t)')
+    expect(term).toContain('renamable: true')
+    expect(term).toContain('renameValue: agentRenameValue(g)')
+    expect(term).not.toContain('remote: true')
+    const chat = branch('if (a)', 'const r = ')
+    expect(chat).toContain('renamable: true')
+    expect(chat).toContain('renameValue: agentRenameValue(a)')
+    expect(chat).toContain('needsYou: acpTabNeedsYou(a, acpStatus[a.id])')
+    expect(chat).not.toContain('remote: true')
+    const runtime = branch('if (r)', 'if (!s) return null')
+    expect(runtime).toContain('remote: true')
+    expect(runtime).not.toContain('renamable')
+    const local = draw.slice(draw.indexOf('if (!s) return null'))
+    expect(local).toContain('renamable: true')
+    expect(local).not.toContain('renameValue')
+  })
+
+  it('says a refused rename in every language', () => {
+    expect(translate('ko', 'session.tab.renameFailed', { error: 'x' })).toBe('탭 이름을 바꾸지 못했습니다: x')
+    for (const lang of LANGS) {
+      const words = translate(lang, 'session.tab.renameFailed', { error: 'E' })
+      expect(words, lang).not.toBe('session.tab.renameFailed')
+      expect(words, lang).toContain('E')
+      expect(words, lang).not.toMatch(/CLI/)
+    }
   })
 })
