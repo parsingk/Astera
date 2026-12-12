@@ -36,6 +36,8 @@ function rig(o: {
   stored?: AgentUsageBuckets | null
   deliver?: (id: string, text: string) => Promise<AgentInputResult>
   resume?: () => Promise<void>
+  /** Every timer fires this many ms early on the clock, as Node's can (review I1). */
+  early?: number
 } = {}) {
   // Each rig starts three hours before the reset, whatever an earlier rig in the same test advanced the clock to
   vi.setSystemTime(T0)
@@ -55,7 +57,12 @@ function rig(o: {
     turn = { alive: s.alive, state: s.state, prompt: s.prompt }
     for (const cb of [...signals]) cb(AGT, s)
   }
-  const deliver = vi.fn(o.deliver ?? (async (): Promise<AgentInputResult> => ({ ok: true })))
+  /** The record's wait at each send, as a Host that died during the send would find it. */
+  const recAtSend: Array<AgentLimitWait | undefined> = []
+  const deliver = vi.fn(async (id: string, text: string): Promise<AgentInputResult> => {
+    recAtSend.push(rec.limitWait)
+    return o.deliver ? o.deliver(id, text) : { ok: true }
+  })
   const resume = vi.fn(async (_id: string, _c: { callerBoxed: boolean }): Promise<HostSession> => {
     if (o.resume) await o.resume()
     // As the manager's relaunch tells it: one signal, alive, its state not read yet
@@ -89,6 +96,9 @@ function rig(o: {
     publish: (e) => void published.push(e),
     defaultText: () => KO_CONTINUE,
     now: () => Date.now(),
+    ...(o.early !== undefined
+      ? { setTimeout: (fn: () => void, ms: number) => setTimeout(fn, Math.max(0, ms - o.early!)), clearTimeout: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) }
+      : {}),
     log: (l) => void logs.push(l)
   })
   const signal = (state: SessionState, prompt: 'permission' | 'question' | null = null): void => tell({ state, prompt, alive: true, notify: false })
@@ -116,7 +126,7 @@ function rig(o: {
   const untilRetry = async (): Promise<void> => {
     await vi.advanceTimersByTimeAsync(Date.parse(rec.limitWait!.retryAt) - Date.now())
   }
-  return { m, rec, published, states, logs, deliver, resume, setLimitWait, storedBuckets, signal, ended, agyEvent, status, refusedTurn, armed, untilRetry }
+  return { m, rec, published, states, logs, deliver, recAtSend, resume, setLimitWait, storedBuckets, signal, ended, agyEvent, status, refusedTurn, armed, untilRetry }
 }
 
 beforeEach(() => {
@@ -140,6 +150,25 @@ describe('createAgentLimitResume', () => {
     expect(r.setLimitWait).toHaveBeenCalledWith(AGT, { resetTime: RESET, weekly: true, retryAt: RETRY, outputAtArm: 0 })
     expect(r.m.stateOf(AGT)).toEqual(waiting)
     expect(r.deliver).not.toHaveBeenCalled()
+  })
+
+  // Review I1: Node timers can fire about 1 ms early by Date.now()
+  it('arms when the quiet timer fires 1 ms early on the clock', async () => {
+    const r = rig({ early: 1 })
+    await r.refusedTurn()
+    await vi.advanceTimersByTimeAsync(LIMIT_QUIET_MS - 1)
+    expect(r.published).toEqual([{ sessionId: AGT, state: 'waiting', nextRetryAt: RETRY, scope: 'weekly' }])
+    expect(r.setLimitWait).toHaveBeenCalledWith(AGT, { resetTime: RESET, weekly: true, retryAt: RETRY, outputAtArm: 0 })
+  })
+
+  it('a retry timer that fires 1 ms early on the clock still reads its reset as passed', async () => {
+    // A wait whose retry time is the reset itself, restored from the record
+    const wait: AgentLimitWait = { resetTime: RESET, weekly: true, retryAt: RESET, outputAtArm: 0 }
+    const r = rig({ alive: false, conversationId: 'conv-1', limitWait: wait, stored: ZERO, early: 1 })
+    await r.m.boot()
+    await vi.advanceTimersByTimeAsync(RESET_MS - Date.now() - 1)
+    expect(r.resume).toHaveBeenCalledTimes(1)
+    expect(r.states()).toEqual(['waiting'])
   })
 
   it('arms at once on a raw error, and a session already waiting is not armed again', async () => {
@@ -177,6 +206,19 @@ describe('createAgentLimitResume', () => {
     expect(idle.published).toEqual([])
     expect(idle.setLimitWait).not.toHaveBeenCalled()
     expect(idle.deliver).not.toHaveBeenCalled()
+    idle.m.dispose()
+
+    // Ruling R4: a start or a reopen's first report going straight to working at 0%, even with a raw error, is no turn
+    const blip = rig()
+    blip.status(0)
+    blip.signal('working')
+    blip.agyEvent({ t: 'osc', state: 'error' })
+    blip.status(0)
+    await vi.advanceTimersByTimeAsync(800)
+    blip.signal('waiting')
+    await vi.advanceTimersByTimeAsync(10 * LIMIT_QUIET_MS)
+    expect(blip.published).toEqual([])
+    expect(blip.setLimitWait).not.toHaveBeenCalled()
   })
 
   // Review Focus 2
@@ -200,6 +242,11 @@ describe('createAgentLimitResume', () => {
     await r.untilRetry()
     expect(r.deliver).toHaveBeenCalledTimes(1)
     expect(r.deliver).toHaveBeenCalledWith(AGT, KO_CONTINUE)
+    // Ruling R5: the record is cleared before the text goes, so a Host that dies during the send never types it again
+    expect(r.recAtSend).toEqual([undefined])
+    const cleared = r.setLimitWait.mock.calls.findIndex(([, w]) => w === null)
+    expect(r.setLimitWait.mock.invocationCallOrder[cleared]).toBeLessThan(r.deliver.mock.invocationCallOrder[0])
+    expect(r.setLimitWait.mock.calls.filter(([, w]) => w === null)).toHaveLength(1)
     expect(r.states()).toEqual(['waiting', 'nudged', 'none'])
     expect(r.rec.limitWait).toBeUndefined()
     expect(r.m.stateOf(AGT)).toBeNull()
@@ -216,20 +263,24 @@ describe('createAgentLimitResume', () => {
     expect(r.deliver).toHaveBeenCalledWith(AGT, 'go on with the plan')
   })
 
-  // Review Focus 3
-  it('types nothing when the person continued meanwhile', async () => {
+  // Review Focus 3, ruling R3: the person going on by hand ends the wait at once, not at the retry time
+  it('ends the wait at once when the person continues, and types nothing', async () => {
     const r = rig()
     await r.armed()
     // A turn with an answer before the retry time
     r.signal('working')
+    expect(r.states()).toEqual(['waiting'])
     r.status(120)
-    await vi.advanceTimersByTimeAsync(5_000)
-    r.signal('waiting')
-    await r.untilRetry()
-    expect(r.deliver).not.toHaveBeenCalled()
     expect(r.states()).toEqual(['waiting', 'none'])
+    expect(r.setLimitWait).toHaveBeenLastCalledWith(AGT, null)
     expect(r.rec.limitWait).toBeUndefined()
     expect(r.m.stateOf(AGT)).toBeNull()
+    await vi.advanceTimersByTimeAsync(5_000)
+    r.signal('waiting')
+    // Past the retry time and its re-checks: nothing typed, nothing more told
+    await vi.advanceTimersByTimeAsync(Date.parse(RETRY) - Date.now() + 10 * LIMIT_RECHECK_MS)
+    expect(r.deliver).not.toHaveBeenCalled()
+    expect(r.states()).toEqual(['waiting', 'none'])
   })
 
   // Review Focus 4
@@ -257,6 +308,9 @@ describe('createAgentLimitResume', () => {
     expect(r.states()).toEqual(['waiting', 'nudged', 'waiting'])
     expect(r.published[2]).toMatchObject({ state: 'waiting', reattach: true, scope: 'weekly' })
     expect(r.m.stateOf(AGT)?.state).toBe('waiting')
+    // Nothing went in: the wait cleared before the send is written back, for a Host that dies meanwhile
+    expect(r.recAtSend).toEqual([undefined])
+    expect(r.rec.limitWait).toEqual({ resetTime: RESET, weekly: true, retryAt: RETRY, outputAtArm: 0 })
     await vi.advanceTimersByTimeAsync(LIMIT_RECHECK_MS)
     expect(r.deliver).toHaveBeenCalledTimes(2)
     expect(r.states()).toEqual(['waiting', 'nudged', 'waiting', 'nudged', 'none'])
@@ -365,6 +419,30 @@ describe('createAgentLimitResume', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(r.deliver).toHaveBeenCalledWith(AGT, KO_CONTINUE)
     expect(r.states()).toEqual(['waiting', 'nudged', 'none'])
+  })
+
+  // Ruling R4: the reopen's own first report is no turn, but the continue text it was typed is a send at an idle box
+  it('a reopened session typed into and refused again arms a new wait', async () => {
+    const wait: AgentLimitWait = { resetTime: RESET, weekly: true, retryAt: RETRY, outputAtArm: 0 }
+    const r = rig({ alive: false, conversationId: 'conv-1', limitWait: wait, stored: ZERO })
+    await r.m.boot()
+    await vi.advanceTimersByTimeAsync(Date.parse(RETRY) - Date.now())
+    expect(r.resume).toHaveBeenCalledTimes(1)
+    r.signal('waiting')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.deliver).toHaveBeenCalledTimes(1)
+    const next = new Date(RESET_MS + 7 * 24 * 3_600_000).toISOString()
+    const stillZero: AgentUsageBuckets = { 'gemini-weekly': { remainingFraction: 0, resetTime: next } }
+    r.status(0, stillZero)
+    r.signal('working')
+    r.status(0, stillZero)
+    await vi.advanceTimersByTimeAsync(800)
+    r.signal('waiting')
+    await vi.advanceTimersByTimeAsync(LIMIT_QUIET_MS)
+    const nextRetry = new Date(Date.parse(next) + 60_000).toISOString()
+    expect(r.states()).toEqual(['waiting', 'nudged', 'none', 'waiting'])
+    expect(r.published.at(-1)).toEqual({ sessionId: AGT, state: 'waiting', nextRetryAt: nextRetry, scope: 'weekly' })
+    expect(r.rec.limitWait).toEqual({ resetTime: next, weekly: true, retryAt: nextRetry, outputAtArm: 0 })
   })
 
   it('a restored wait whose time passed fires a minute after the boot', async () => {

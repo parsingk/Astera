@@ -54,6 +54,12 @@ export interface TurnWatch {
 }
 export const TURN_NONE: TurnWatch = { endedAt: null, outputAtStart: null, flagged: false }
 
+/**
+ * A turn starts only on a move from `waiting` into `working`: a send at an idle input box. A move into `working` from
+ * `unknown` (a start, or a reopen's first report) starts none and drops the turn watched, so its end is never read as a
+ * limit stop: a reopen's start-up blip at 0% is no refused turn (Review Focus 1, ruling R4). A turn ends on a move from
+ * `working` back to `waiting` with no prompt.
+ */
 export function turnOnState(
   w: TurnWatch,
   prev: SessionState,
@@ -62,7 +68,8 @@ export function turnOnState(
   outputTokens: number | null,
   now: number,
 ): TurnWatch {
-  if (next === 'working' && prev !== 'working') return { endedAt: null, outputAtStart: outputTokens, flagged: false }
+  if (next === 'working' && prev === 'waiting') return { endedAt: null, outputAtStart: outputTokens, flagged: false }
+  if (next === 'working' && prev !== 'working') return TURN_NONE
   if (prev === 'working' && next === 'waiting' && prompt === null) return { ...w, endedAt: now }
   return w
 }

@@ -86,8 +86,25 @@ describe('stuckOnLimit', () => {
 })
 
 describe('turnOnState', () => {
-  it('starts a new turn on a move into working', () => {
+  it('starts a new turn on a move from waiting into working', () => {
     expect(turnOnState({ endedAt: 5, outputAtStart: 1, flagged: true }, 'waiting', 'working', null, 7, 9)).toEqual({ endedAt: null, outputAtStart: 7, flagged: false })
+  })
+  // Ruling R4: a start or a reopen's first report is no send at an idle input box
+  it('starts no turn on a move from unknown into working, and drops the one it watched', () => {
+    expect(turnOnState({ endedAt: 5, outputAtStart: 1, flagged: true }, 'unknown', 'working', null, 7, 9)).toEqual(TURN_NONE)
+  })
+  // Review Focus 1: a reopen's start-up blip at 0% is not a refused turn
+  it('unknown → working → waiting with output unchanged at 0% never arms, flagged or not', () => {
+    const t = NOW
+    const blip = turnOnState(turnOnState(TURN_NONE, 'unknown', 'working', null, 0, t), 'working', 'waiting', null, 0, t + 800)
+    expect(stuckOnLimit(blip, 0, ZERO, t + 800 + 30_000)).toBeNull()
+    expect(stuckOnLimit(blip, 0, ZERO, t + 100_000)).toBeNull()
+    expect(stuckOnLimit(turnOnOsc(blip, 'error'), 0, ZERO, t + 800)).toBeNull()
+  })
+  it('waiting → working → waiting with output unchanged at 0% still arms', () => {
+    const t = NOW
+    const turn = turnOnState(turnOnState(TURN_NONE, 'waiting', 'working', null, 0, t), 'working', 'waiting', null, 0, t + 800)
+    expect(stuckOnLimit(turn, 0, ZERO, t + 800 + 30_000)?.bucket).toBe('gemini-weekly')
   })
   it('does not end a turn that waits on a prompt, and ignores other moves', () => {
     const w: TurnWatch = { endedAt: null, outputAtStart: 0, flagged: false }
