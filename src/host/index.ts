@@ -76,6 +76,8 @@ import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
 import { createAgentInput } from './agentInput'
+import { createAgentLimitResume } from './agentLimitResume'
+import { readAgentUsage } from '../core/agentTerminals/usageFile'
 import { attachAgentTerminalPush } from './agentTerminalPush'
 import { attachAcpSessionPush } from './acpSessionPush'
 import { readPolicyMode } from '../core/audit/policy'
@@ -372,6 +374,8 @@ async function main(): Promise<void> {
     // from here on, and every chain is quieted. No roll waits: `killAll` below ends every session, a roll
     // in flight included, and the spawner refuses new respawns from `closeAndSettle` on. Never throws.
     rollingWiring?.dispose()
+    // So do the Antigravity limit waits: their timers stop, and their records keep them for the next Host. Never throws.
+    agentLimitResume.dispose()
     // The session events stop with the rolling that feeds them. Never throws.
     sessionEvents?.dispose()
     // So do observe mode's sources; what they handed over is flushed below. Never throws.
@@ -1298,6 +1302,20 @@ async function main(): Promise<void> {
     lastOutput: (pty) => registry.lastOutput(pty),
     acp: () => acpSessions
   })
+  // **An Antigravity terminal waits out its spent quota and goes on** (release step 9), when its person chose it: Claude's own
+  // roll state through the rolling's fan-out (the banner, Slack and the desktop notice), and at the retry time the continue
+  // text through the one input path above, as the limit. A Host with no rolling tells the apps alone. Its waits an earlier
+  // Host left are armed again once the server exists (`boot` below). `server` is assigned below; nothing is told before a
+  // session exists, which takes a command, or before that boot.
+  const agentLimitResume = createAgentLimitResume({
+    terminals: agentTerminals,
+    deliver: (id, text) => agentInput.deliver(id, text, 'limit'),
+    storedBuckets: async (agentId) => (await readAgentUsage(profileDir))[agentId]?.buckets ?? null,
+    publish: (e) => (rollingWiring ? rollingWiring.publishRollState(e) : server.broadcast({ t: 'roll-state', event: e })),
+    defaultText: () => t(wiring ? wiring.checks.langNow() : 'en', 'rolling.continuePrompt'),
+    now: () => Date.now(),
+    log: (m) => log.write(m)
+  })
   const orch = createHostOrch({
     profileDir,
     runReports: { finished: (id) => runReportPoster?.finished(id) },
@@ -1489,6 +1507,8 @@ async function main(): Promise<void> {
     // The rolling's hooks (rolling, rolledInto, rekeyRolled): absent with no spawner, and then
     // `unregisterRolling` only forwards to the app and a rolled-from exit closes as before.
     ...(rollingWiring?.orchHooks ?? {}),
+    // An Antigravity terminal's limit wait, for `roll-state` (release step 9)
+    agentLimitResume,
     // After the driver's own after-load pass: what the profile already held, so work under way when this Host started
     // is recorded before anything changes (Phase 11). The load stays lazy; this only hears that it happened.
     onLoaded: () => {
@@ -1838,6 +1858,9 @@ async function main(): Promise<void> {
 
   // The Host's Slack starts once the server exists: who keeps Slack is the server's to say.
   slackWiring?.start()
+  // And the Antigravity limit waits an earlier Host left (release step 9), after the agent terminals' own boot listed their
+  // sessions, and once the server exists to tell the apps. Never rejects.
+  void agentLimitResume.boot()
   // And How It Works: with no app attached yet this Host is the writer now (E1 §2).
   void hostUnderstanding.writerMayHaveChanged()
   // And the work units (E2 §3).

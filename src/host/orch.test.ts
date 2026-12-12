@@ -3754,6 +3754,25 @@ describe('Host-local spawn (S2)', () => {
     expect((await orchOver().call({ cmd: 'roll-state', args: { sessionId: 's1' }, sessionId: '', from: app })).status).toBe(501)
     expect((await orch.call({ cmd: 'roll-state', args: {}, sessionId: '', from: app })).status).toBe(400)
   })
+  // Release step 9: an Antigravity terminal's limit wait is the limit-resume module's, on a Host that rolls or not
+  it('answers roll-state for an agent terminal from the limit-resume module, for the app only', async () => {
+    const AGT = 'agt_0123456789ab'
+    const event = { sessionId: AGT, state: 'waiting' as const, nextRetryAt: '2026-12-17T01:35:40.000Z', scope: 'weekly' as const }
+    const agentLimitResume = { stateOf: vi.fn((id: string) => (id === AGT ? event : null)) }
+    const rolling = { unregister: vi.fn(), stateOf: vi.fn(() => null), forceRoll: vi.fn(async () => false), has: () => false }
+    const app = { role: 'app' as const, toOthers: () => {} }
+    const cli = { role: 'cli' as const, toOthers: () => {} }
+    for (const orch of [orchOver({ rolling, agentLimitResume }), orchOver({ agentLimitResume })]) {
+      expect((await orch.call({ cmd: 'roll-state', args: { sessionId: AGT }, sessionId: '', from: app })).body).toEqual({ state: event })
+      expect((await orch.call({ cmd: 'roll-state', args: { sessionId: 'agt_ffffffffffff' }, sessionId: '', from: app })).body).toEqual({ state: null })
+      expect((await orch.call({ cmd: 'roll-state', args: { sessionId: AGT }, sessionId: '', from: cli })).status).toBe(403)
+    }
+    expect(rolling.stateOf).not.toHaveBeenCalled()
+    // A Claude or Codex session is still the rolling's
+    expect((await orchOver({ rolling, agentLimitResume }).call({ cmd: 'roll-state', args: { sessionId: 's1' }, sessionId: '', from: app })).body).toEqual({ state: null })
+    expect(rolling.stateOf).toHaveBeenCalledWith('s1')
+    expect(agentLimitResume.stateOf).not.toHaveBeenCalledWith('s1')
+  })
   it('answers roll-journal for the app only, with the entries after the ack (S6 limits D5)', async () => {
     const entry = { seq: 3, at: '2026-09-25T00:00:00.000Z', kind: 'rolled' as const, sessionId: 's2', oldSessionId: 's1' }
     const rollJournal = { take: vi.fn(async (_ack?: number) => ({ entries: [entry], lastSeq: 3 })) }

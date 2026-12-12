@@ -58,6 +58,8 @@ import type { HostChecks } from './checks'
 import type { HostSessions } from './sessions'
 import type { HostLocal } from './spawner'
 import type { HostRolling } from './rolling'
+import type { AgentLimitResume } from './agentLimitResume'
+import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import type { HostChats } from './hostChats'
 import type { RollJournal } from './rollJournal'
 import type { HostSlackWiring } from './slackWiring'
@@ -532,6 +534,9 @@ export function createHostOrch(a: {
    *  `forceRoll` answer `roll-state`/`roll-force`, and `has` is `roll-force`'s 404 check for a session
    *  this Host holds no chain for. Absent: `unregisterRolling` only forwards to the app, as before. */
   rolling?: Pick<HostRolling, 'unregister' | 'stateOf' | 'forceRoll' | 'has'> | null
+  /** The Host's limit resume of its Antigravity terminals (release step 9, agentLimitResume.ts): `roll-state` answers an
+   *  `agt_` id from it, on a Host that rolls or not. Absent: an `agt_` id is asked of the rolling, as before. */
+  agentLimitResume?: Pick<AgentLimitResume, 'stateOf'> | null
   /** The Host's own recovery (remote runtime design §2.6), passed through to `hostOrchDeps` (HOST_RECOVERS). Absent:
    *  `onDispatchLost` only forwards to the app, as before. */
   recovery?: { owns(): boolean; lost(dispatchId: string): void } | null
@@ -2065,8 +2070,11 @@ export function createHostOrch(a: {
         // 501, exactly as a Host with no checks answers validation-stop.
         if (cmd === 'roll-state' || cmd === 'roll-force') {
           if (from?.role !== 'app') return { status: 403, body: { error: `${cmd} is the app’s to send` } }
-          if (!a.rolling) return { status: 501, body: { error: 'this Host does not roll sessions' } }
           const sessionId = args.sessionId
+          // An Antigravity terminal's limit wait (release step 9) is no coordinator's chain: the limit resume holds it
+          if (cmd === 'roll-state' && a.agentLimitResume && typeof sessionId === 'string' && isAgentTerminalId(sessionId))
+            return { status: 200, body: { state: a.agentLimitResume.stateOf(sessionId) } }
+          if (!a.rolling) return { status: 501, body: { error: 'this Host does not roll sessions' } }
           if (typeof sessionId !== 'string' || sessionId === '') return { status: 400, body: { error: `${cmd} needs a sessionId` } }
           if (cmd === 'roll-state') return { status: 200, body: { state: a.rolling.stateOf(sessionId) } }
           if (!a.rolling.has(sessionId)) return { status: 404, body: { error: `no Host rolling chain for session ${sessionId}` } }

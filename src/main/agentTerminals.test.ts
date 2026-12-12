@@ -190,3 +190,13 @@ describe('main’s folder check allows the folders of the agent sessions it hold
     expect(check).toContain('const roots = [...allSessions().map((s) => s.cwd), ...core.terminal.agentCwds()]')
   })
 })
+
+// Release step 9: an Antigravity terminal's limit wait may be one an earlier Host left and re-armed at its start, which this
+// app never heard told, so the banner's read asks the Host for any agent terminal. ipc.ts is not run by a test.
+describe('the roll banner’s read asks the Host for an agent terminal', () => {
+  const ipc = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ipc.ts'), 'utf8')
+  it('lets an agt_ id through to the Host’s roll-state', () => {
+    const read = ipc.slice(ipc.indexOf("ipcMain.handle('rolling.state'"), ipc.indexOf("cmd: 'roll-state'"))
+    expect(read).toContain('if (!hostOwned.has(sessionId) && !hostRollView.knows(sessionId) && !isAgentTerminalId(sessionId)) return null')
+  })
+})

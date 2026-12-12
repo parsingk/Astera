@@ -206,6 +206,7 @@ import {
   agentEndErrorsOf,
   agentRenameValue,
   agentTabAfterSync,
+  agentTabLabel,
   agentTitleAfterClear,
   agentTerminalRefusalMessage,
   agentTerminalRowsOf,
@@ -1598,9 +1599,13 @@ export default function App(): React.JSX.Element {
           // live until main's list and the Host's row say otherwise (syncAgentTerminals, once the restore is done)
           const agents = restoredAgentTerminalTabs(saved, kept)
           if (agents.length > 0) updateAgentTabs((prev) => [...prev, ...agents.filter((a) => !prev.some((x) => x.sessionId === a.sessionId))])
-          // Their schedule banners: main pushes a schedule's state on changes only, so a reload would leave them bare
+          // Their schedule banners: main pushes a schedule's state on changes only, so a reload would leave them bare. And an
+          // agent terminal's limit banner (release step 9), which a Host restart re-arms without telling this app
           for (const a of acp) seedSchedState(a.id)
-          for (const a of agents) seedSchedState(a.sessionId)
+          for (const a of agents) {
+            seedSchedState(a.sessionId)
+            seedRollState(a.sessionId)
+          }
           if (held.length > 0) setHeldTabs(new Set(held))
         }
         const named = new Set(root ? leaves(root).flatMap((l) => l.tabIds) : [])
@@ -2098,8 +2103,10 @@ export default function App(): React.JSX.Element {
       // The error kind does not auto-dismiss — missing it leaves a session sitting stopped.
       if (ev.state === 'stalled') {
         // This listener registers once (deps []), so reading sessions directly would capture the empty
-        // array from mount time and always stamp a UUID into the title — the latest value comes from a ref
-        const title = sessionsRef.current.find((s) => s.id === ev.sessionId)?.title ?? ev.sessionId
+        // array from mount time and always stamp a UUID into the title — the latest value comes from a ref.
+        // An Antigravity terminal's limit resume (release step 9) is told by its tab's name
+        const agentTab = agentTabsRef.current.find((a) => a.sessionId === ev.sessionId)
+        const title = sessionsRef.current.find((s) => s.id === ev.sessionId)?.title ?? (agentTab ? agentTabLabel(agentTab, t).title : ev.sessionId)
         toast.error(t('session.toast.stalled', { title }))
         return // a momentary event, so it is not kept as banner state
       }

@@ -1,5 +1,5 @@
-// The Host's one input path into agent sessions for the scheduler, Slack (release step 5) and the app's browser send
-// (release step 7, a person's, as a Slack reply is). An Enter at a confirm
+// The Host's one input path into agent sessions for the scheduler, Slack (release step 5), the app's browser send
+// (release step 7, a person's, as a Slack reply is) and the limit resume (release step 9). An Enter at a confirm
 // prompt approves it, so nothing is typed unless the agent is free right now (agentTerminalBusy: alive, waiting, no
 // prompt; working, a prompt, an unread state and a gone session all refuse), and the Enter is not sent when a prompt
 // opened while the text was being drawn. An `acp_` chat session takes the text as one structured prompt through its
@@ -57,7 +57,7 @@ export function createAgentInput(d: {
     if (agentTerminalBusy(before)) return { ok: false, code: 'BUSY', reason: busyReason(before) }
     const pty = d.agentPty(id)
     if (pty === null) return { ok: false, code: 'ENDED' }
-    // A Slack reply and the app's send are a person's typing; a schedule's round is not
+    // A Slack reply and the app's send are a person's typing; a schedule's round is not, nor the limit's continue
     const person = by === 'slack' || by === 'person' ? ({ person: true } as const) : undefined
     const wroteAt = now()
     d.write(pty, text, person)

@@ -231,6 +231,15 @@ describe('New Session › Terminal › an agent', () => {
     expect(app).toContain('withAgentHeld(a, info.id)')
   })
 
+  // Release step 9: a Host restart re-arms an Antigravity terminal's limit wait without telling this app, so a restored tab
+  // asks for its banner; and a limit resume that stalled is told by the tab's name, not its id
+  it('asks for a restored agent tab’s limit banner, and names an agent tab in a stalled toast', () => {
+    expect(app).toMatch(/for \(const a of agents\) \{\s*seedSchedState\(a\.sessionId\)\s*seedRollState\(a\.sessionId\)\s*\}/)
+    const stalled = app.slice(app.indexOf("if (ev.state === 'stalled') {"), app.indexOf("toast.error(t('session.toast.stalled', { title }))"))
+    expect(stalled).toContain('const agentTab = agentTabsRef.current.find((a) => a.sessionId === ev.sessionId)')
+    expect(stalled).toContain('(agentTab ? agentTabLabel(agentTab, t).title : ev.sessionId)')
+  })
+
   it('tells main the agent tab on screen, so a notification for it is held back, and opens its tab from a notification', () => {
     expect(app).toContain('window.api.notify.activeSession({ sessionId: activeRemoteKey ?? activeAgentId ?? activeAcpId ?? usageSessionId ?? null })')
     const activate = app.slice(app.indexOf("window.api.on('notify:activate'"), app.indexOf('// The looks the exit handler below has pending'))

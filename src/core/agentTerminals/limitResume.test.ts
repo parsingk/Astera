@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { limitFireOf, limitRetryAt, limitStopOf, stuckOnLimit, turnOnOsc, turnOnState, TURN_NONE, type TurnWatch } from './limitResume'
+import { limitFireOf, limitRestoreAt, limitRetryAt, limitStopOf, stuckOnLimit, turnOnOsc, turnOnState, TURN_NONE, type TurnWatch } from './limitResume'
 import type { AgentUsageBuckets } from './usage'
 
 const RESET = '2026-12-17T01:34:40Z'
@@ -37,6 +37,16 @@ describe('limitRetryAt', () => {
   it('waits 15 minutes when the reset is unknown', () => {
     expect(limitRetryAt(null, NOW)).toBe(NOW + 900_000)
     expect(limitRetryAt('nonsense', NOW)).toBe(NOW + 900_000)
+  })
+})
+
+describe('limitRestoreAt', () => {
+  it('keeps a restored retry time that is still ahead', () => {
+    expect(limitRestoreAt(new Date(RESET_MS + 60_000).toISOString(), NOW)).toBe(RESET_MS + 60_000)
+  })
+  it('floors one that passed, or is too near, at now + 60 s', () => {
+    expect(limitRestoreAt(new Date(NOW - 3_600_000).toISOString(), NOW)).toBe(NOW + 60_000)
+    expect(limitRestoreAt(new Date(NOW + 10_000).toISOString(), NOW)).toBe(NOW + 60_000)
   })
 })
 

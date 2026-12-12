@@ -4606,8 +4606,9 @@ export function registerIpc(
     const known = rolling?.stateOf(sessionId) ?? codexRolling?.stateOf(sessionId) ?? hostRollView.stateOf(sessionId)
     if (known) return known
     // Only a session the Host owns by this app's knowledge (fix round 1, 4): a plain app session is
-    // answered here, with no round trip to a Host that may not be answering.
-    if (!hostOwned.has(sessionId) && !hostRollView.knows(sessionId)) return null
+    // answered here, with no round trip to a Host that may not be answering. An agent terminal is always the Host's, and
+    // its limit wait (release step 9) may be one an earlier Host left, which this app never heard told.
+    if (!hostOwned.has(sessionId) && !hostRollView.knows(sessionId) && !isAgentTerminalId(sessionId)) return null
     if (!hostSpeaksRolling(hostClient?.status() ?? { connected: false, features: [] })) return null
     try {
       const r = await orchCall({ cmd: 'roll-state', args: { sessionId }, sessionId: '' })

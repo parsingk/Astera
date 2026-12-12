@@ -1,10 +1,12 @@
 // The one way text goes into an agent session (an `agt_` terminal or an `acp_` chat) from something that is not the
-// person at the keyboard: the scheduler, a Slack reply, and the app's browser send (release step 7). The Host answers it
+// person at the keyboard: the scheduler, a Slack reply, the app's browser send (release step 7), and the Host continuing
+// an Antigravity session once its limit lifts (release step 9, host/agentLimitResume.ts). The Host answers it
 // (host/agentInput.ts); this file is the shape of its answer and the one cleaning of the text, node-free so core/slack can
 // use both.
 
-/** Who is typing: a schedule's round, a person's Slack reply, or a person's send from the app (the browser's). */
-export type AgentInputBy = 'schedule' | 'slack' | 'person'
+/** Who is typing: a schedule's round, a person's Slack reply, a person's send from the app (the browser's), or the Host
+ *  continuing a session after its limit lifted (`limit`, release step 9), which is no person's typing, as a round is not. */
+export type AgentInputBy = 'schedule' | 'slack' | 'person' | 'limit'
 
 /** `typed: true` says the text is already in the agent's input and only the Enter was withheld (a prompt opened, or the
  *  agent went unreadable or ended, while the text was being drawn): sending it again would type it twice.

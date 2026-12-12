@@ -41,6 +41,12 @@ export function limitRetryAt(resetTime: string | null, now: number): number {
   return Math.max(at + RETRY_MARGIN_MS, now + RETRY_MIN_FLOOR_MS)
 }
 
+/** When a wait an earlier Host left in the record is retried: its own `retryAt`, or a minute from now when that has passed
+ *  or is nearer, so a Host restart never retries at once. `retryAt` is an ISO time the caller checked. */
+export function limitRestoreAt(retryAt: string, now: number): number {
+  return Math.max(Date.parse(retryAt), now + RETRY_MIN_FLOOR_MS)
+}
+
 export interface TurnWatch {
   endedAt: number | null
   outputAtStart: number | null

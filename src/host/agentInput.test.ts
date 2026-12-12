@@ -91,6 +91,20 @@ describe('createAgentInput', () => {
     expect(c.writes.map((w) => w.by)).toEqual([undefined, undefined])
   })
 
+  // Release step 9: the Host continuing a session after its limit lifted is not a person typing, as a schedule's round is not
+  it("by 'limit' writes no person flag", async () => {
+    const r = rig()
+    expect(await r.input.deliver(AGT, 'Continue the work', 'limit')).toEqual({ ok: true })
+    expect(r.writes).toEqual([
+      { data: 'Continue the work', by: undefined },
+      { data: '\r', by: undefined }
+    ])
+    // And it is held to the same checks: nothing at a prompt
+    const prompt = rig([{ alive: true, state: 'waiting', prompt: 'question' }])
+    expect(await prompt.input.deliver(AGT, 'go', 'limit')).toEqual({ ok: false, code: 'BUSY', reason: 'prompt' })
+    expect(prompt.writes).toEqual([])
+  })
+
   // Release step 7: the browser's send from the app is a person's, under the same checks as every other delivery
   it("a person's delivery from the app writes as a person, and only when the agent is free", async () => {
     const p = rig()
