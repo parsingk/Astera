@@ -50,7 +50,10 @@ function seedV2(): void {
   db.close()
 }
 
-describe('opencodeDbPath', () => {
+// Real SQLite files written and read per case: up to 20 s on the full local suite (2026-12-12)
+const SLOW_IO = { timeout: 60_000 }
+
+describe('opencodeDbPath', SLOW_IO, () => {
   it('uses an absolute OPENCODE_DB as it is', () => {
     expect(opencodeDbPath({ OPENCODE_DB: 'C:\\x\\a.db' }, 'h')).toBe('C:\\x\\a.db')
   })
@@ -62,7 +65,7 @@ describe('opencodeDbPath', () => {
   })
 })
 
-describe('2.x store', () => {
+describe('2.x store', SLOW_IO, () => {
   it('lists live top-level sessions', async () => {
     seedV2()
     const list = await listOpencodeSessions(dbPath)
@@ -122,7 +125,7 @@ describe('2.x store', () => {
   })
 })
 
-describe('1.x store', () => {
+describe('1.x store', SLOW_IO, () => {
   it('lists sessions and joins text parts to the message role', async () => {
     const db = new DatabaseSync(dbPath)
     v1(db)
@@ -145,7 +148,7 @@ describe('1.x store', () => {
   })
 })
 
-describe('mixed and unknown stores', () => {
+describe('mixed and unknown stores', SLOW_IO, () => {
   it('reads v2 only when both table sets exist', async () => {
     seedV2()
     const db = new DatabaseSync(dbPath)
@@ -186,7 +189,7 @@ describe('mixed and unknown stores', () => {
 })
 
 // The quote is this turn's answer or nothing: an earlier turn's answer posted as "응답 완료" reads as this one's.
-describe('opencodeLastAnswer stops at the newest question', () => {
+describe('opencodeLastAnswer stops at the newest question', SLOW_IO, () => {
   type Msg = { role: 'user' | 'assistant'; text?: string; tool?: boolean }
   function turnsV2(msgs: Msg[]): void {
     const db = new DatabaseSync(dbPath)
@@ -239,7 +242,7 @@ describe('opencodeLastAnswer stops at the newest question', () => {
   })
 })
 
-describe('1.x store untitled conversations', () => {
+describe('1.x store untitled conversations', SLOW_IO, () => {
   it('titles them by the first user message, else the id', async () => {
     const db = new DatabaseSync(dbPath)
     v1(db)
