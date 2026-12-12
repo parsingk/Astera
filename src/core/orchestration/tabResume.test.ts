@@ -378,6 +378,74 @@ describe('formatTabResume — LAST COMMAND (§7 의 LAST VALIDATION)', () => {
   })
 })
 
+// Release step 7, Task 5 (ruling 7): a conversation of any agent briefs a new session of another agent with this same
+// memo, plus a SOURCE CONVERSATION line that names where it came from. Without a source, the memo is today's, to the byte.
+describe('formatTabResume — SOURCE CONVERSATION', () => {
+  const source = 'Antigravity conversation 9f2c1e6a-1b2c-4d3e-8f90-123456789abc (agy)'
+
+  it("without a source the briefing is today's, to the byte", () => {
+    expect(formatTabResume(base, 'handover')).toMatchInlineSnapshot(`
+      "You are continuing an existing Astera session.
+
+      Do not start over from scratch.
+
+      CONVERSATION TITLE
+      refactor-auth-module
+
+      RECENT REQUESTS (oldest first — evidence of what was asked, not a judgment about which one is the current task)
+      - Refactor the authentication module.
+      - Also update its tests.
+
+      CURRENT STATE
+      - Working directory: C:/projects/my-api
+      - Branch: main
+      - HEAD: abc123
+      - Diffstat: 2 files changed, 10 insertions(+), 2 deletions(-)
+
+      HANDOFF MEMO
+      None was left for this session. Everything above is what the app could observe.
+
+      FILES TOUCHED IN THIS CONVERSATION
+      - src/auth/AuthService.ts
+
+      CONVERSATION TAIL (most recent last)
+      [user] Preserve the public AuthService API.
+      [assistant] I'll keep the public interface unchanged.
+
+      BEFORE EDITING
+      1. Inspect git status.
+      2. Inspect the current git diff before editing.
+      3. Read the changed files.
+      4. Continue from the current implementation.
+
+      Preserve the existing worktree and unfinished changes."
+    `)
+  })
+
+  it('a source is a SOURCE CONVERSATION section with that line, right under the header, and nothing else changes', () => {
+    const out = formatTabResume({ ...base, source }, 'handover')!
+    expect(out).toContain(`\n\nSOURCE CONVERSATION\n${source}\n\n`)
+    expect(out.indexOf('SOURCE CONVERSATION')).toBeLessThan(out.indexOf('CONVERSATION TITLE'))
+    expect(out.replace(`SOURCE CONVERSATION\n${source}\n\n`, '')).toBe(formatTabResume(base, 'handover'))
+  })
+
+  it('a source alone is not conversation evidence: with no tail, request or command the memo is still null', () => {
+    expect(formatTabResume({ ...base, source, tail: [], requests: [], lastCommand: null }, 'handover')).toBeNull()
+  })
+
+  it("an over-budget memo keeps the source line: it is cut from the tail's end", () => {
+    const hugeTail = Array.from({ length: 6 }, (_, i) => ({ role: 'assistant' as const, text: `${i} ${'z'.repeat(2000)}` }))
+    const hugeRequests = Array.from({ length: 5 }, (_, i) => `${i} ${'r'.repeat(2000)}`)
+    const out = formatTabResume({ ...base, source, requests: hugeRequests, tail: hugeTail }, 'handover')!
+    expect(out).toContain('truncated to fit its size budget')
+    expect(out).toContain(`SOURCE CONVERSATION\n${source}`)
+  })
+
+  it("update never carries it: a live session's one line", () => {
+    expect(formatTabResume({ ...base, source }, 'update')).toBe(formatTabResume(base, 'update'))
+  })
+})
+
 describe('formatTabResume — handoff memo', () => {
   const memo: Handoff = {
     version: 1,

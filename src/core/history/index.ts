@@ -465,6 +465,12 @@ export class HistoryIndex {
     }
   }
 
+  /** One row by its id, found as preview finds it (listed already, or located through its account or agent source); null
+   *  for one this index does not know. The continue memo reads its row this way (release step 7, Task 5). */
+  async entry(entryId: string): Promise<HistoryEntry | null> {
+    return this.entryById.get(entryId) ?? (await this.locateEntry(entryId))
+  }
+
   async preview(entryId: string): Promise<TranscriptPreview> {
     const entry = this.entryById.get(entryId) ?? (await this.locateEntry(entryId))
     if (!entry) throw new Error(`unknown history entry: ${entryId}`)

@@ -1389,6 +1389,12 @@ export interface CoreApi {
       /** The agent profile picked in the new-session dialog (Agent Profiles design §6). Sent without bypassPermissions,
        *  which would otherwise win over the profile's permission. */
       agentProfileId?: string
+      /** Release step 7, Task 5: a new session briefed by the conversation of a history row of any agent (History's
+       *  세션 이어하기 to another agent), by its entry id. Its first prompt is the continue memo: a terminal gets its
+       *  one-line pointer (Codex's through the resume sanitizer), a chat its text. No resume id is used, whatever else
+       *  is sent. Rejects `NO_CONVERSATION: …` when nothing of the conversation could be read and `NOT_FOUND: …` for a
+       *  row the history no longer has, before anything is started. */
+      continueFrom?: { entryId: string }
     }): Promise<SessionInfo>
     write(id: string, data: string): void
     resize(id: string, cols: number, rows: number): void
@@ -1407,6 +1413,12 @@ export interface CoreApi {
     page(req?: HistoryPageRequest): Promise<HistoryPage> // a page of sessions within a project
     projectsPage(req?: HistoryProjectsPageRequest): Promise<HistoryProjectsPage> // a page of projects
     preview(entryId: string): Promise<TranscriptPreview>
+    /** Release step 7, Task 5: the continue memo of a history row, of any agent, for a new session of another agent in
+     *  `cwd`: written to the tab-resume folder; `pointer` is the one line that points at it (a terminal agent's
+     *  `firstPrompt` on `sessions-create`), `text` the memo itself (a chat's first prompt). `NOT_FOUND`: a row the
+     *  history does not have, or whose account is gone; `NO_CONVERSATION`: nothing of its conversation could be read,
+     *  and nothing is to be started. */
+    continueBrief(entryId: string, cwd: string): Promise<{ pointer: string; text: string } | { error: 'NO_CONVERSATION' | 'NOT_FOUND' }>
     refresh(): Promise<void> // manual fallback when the watcher fails
     /** Deletes those projects transcripts (to the bin). Never touches the project folders themselves.
      *  skipped carries a reason tag per path — the renderer turns it into a sentence. */

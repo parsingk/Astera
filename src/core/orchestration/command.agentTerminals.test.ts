@@ -305,6 +305,77 @@ describe('sessions create --agent --kind terminal', () => {
     })
   })
 
+  // Release step 7, Task 5 (ruling 8): History's 세션 이어하기 briefs a new terminal agent session with the continue memo's
+  // one-line pointer, on its command line. Only the app sends it; the CLI's --prompt stays refused on a terminal agent
+  describe("the app's first prompt for a terminal agent (release step 7, Task 5)", () => {
+    const app = { sessionId: '', role: 'app' as const }
+    const LINE =
+      'Continue this session: re-read the resume briefing the app just wrote to C:\\Users\\p\\AppData\\Roaming\\Astera\\tab-resume\\continue-1.md, then carry on from where the work already stands.'
+    const create = (who: Parameters<typeof handleCommand>[1], args: Record<string, unknown>, terminals = stubTerminals()) => {
+      const deps = makeDeps(terminals)
+      return handleCommand(deps, who, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', ...args }).then((r) => ({ r, terminals, deps }))
+    }
+
+    it("reaches the manager as the start's initial prompt", async () => {
+      const { r, terminals } = await create(app, { firstPrompt: LINE, bypassPermissions: false })
+      expect(r.status).toBe(200)
+      expect(terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', bypassPermissions: false, initialPrompt: LINE }, { callerBoxed: false })
+      // Up to 1000 characters
+      const long = 'x'.repeat(1000)
+      expect((await create(app, { firstPrompt: long })).terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', initialPrompt: long }, { callerBoxed: false })
+    })
+
+    it('is refused 403 from any caller but the app, and nothing starts', async () => {
+      const callers: Array<Parameters<typeof handleCommand>[1]> = [
+        shell,
+        agent,
+        { sessionId: '', role: 'mcp' },
+        { sessionId: '', role: 'controller' },
+        { sessionId: '', role: 'plugin' },
+        { sessionId: '' },
+        // An agent's session on the app's connection is not the app
+        { sessionId: 'sess_agent', role: 'app' }
+      ]
+      for (const who of callers) {
+        const { r, terminals } = await create(who, { firstPrompt: LINE })
+        expect(r.status, JSON.stringify(who)).toBe(403)
+        expect(error(r)).toContain('firstPrompt')
+        expect(terminals.create).not.toHaveBeenCalled()
+      }
+    })
+
+    it('is one line of at most 1000 characters with no control characters, else 400', async () => {
+      for (const v of ['line one\nline two', 'a\rb', 'a\tb', 'a\x1b[31mb', 'a\x00b', 'a\x7fb', 'a\u0085b', 'a\u2028b', 'x'.repeat(1001), '', '   ', 7, null, { text: 'x' }]) {
+        const { r, terminals } = await create(app, { firstPrompt: v })
+        expect(r.status, JSON.stringify(v)).toBe(400)
+        expect(error(r)).toContain('firstPrompt')
+        expect(terminals.create).not.toHaveBeenCalled()
+      }
+    })
+
+    it('is for a new terminal: a chat start, and a start on a past conversation, refuse it', async () => {
+      for (const kind of ['chat', undefined]) {
+        const deps = makeDeps(stubTerminals())
+        const r = await handleCommand(deps, app, 'sessions-create', { agent: AGY, ...(kind ? { kind } : {}), cwd: 'D:/p', firstPrompt: LINE })
+        expect(r.status).toBe(400)
+        expect(error(r)).toContain('firstPrompt')
+        expect(deps.acp.create).not.toHaveBeenCalled()
+      }
+      const { r, terminals } = await create(app, { firstPrompt: LINE, conversation: '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10', conversationStore: 'agy' })
+      expect(r.status).toBe(400)
+      expect(terminals.create).not.toHaveBeenCalled()
+    })
+
+    it("the CLI's --prompt on a terminal agent stays refused, from the app too", async () => {
+      for (const who of [shell, app]) {
+        const { r, terminals } = await create(who, { prompt: 'run the tests' })
+        expect(r.status).toBe(400)
+        expect(error(r)).toContain('--prompt')
+        expect(terminals.create).not.toHaveBeenCalled()
+      }
+    })
+  })
+
   it('MCP create stays refused', async () => {
     const terminals = stubTerminals()
     // In a registered project, so the folder rule lets it by and the S5 ruling is what refuses it

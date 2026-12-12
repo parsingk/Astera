@@ -342,7 +342,8 @@ export interface AgentTerminalCreate {
    *  whatever the app-wide mode says. Absent, the app-wide mode is read at each start, as before. */
   bypassPermissions?: boolean
   /** The session's first prompt, on the agent's command line (release step 2: an agent coordinator's one-line launch
-   *  prompt, coordinatorLaunchPrompt). Never given again on a resume. */
+   *  prompt, coordinatorLaunchPrompt; release step 7: the app's `firstPrompt`, the continue memo's pointer). Never given
+   *  again on a resume. */
   initialPrompt?: string
   /** A Run's coordinator (release step 2): a hidden registration is refused, as a deleted one is. Any other start of a
    *  hidden one goes on, since hidden takes it out of the account list only. */
@@ -1711,6 +1712,23 @@ const AGY_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 // OpenCode 1.x and 2.x name a session alike: `ses_` and 26 base62 characters (a range, so a longer one is not turned away)
 const OPENCODE_CONVERSATION_ID = /^ses_[0-9A-Za-z]{20,40}$/
 const HISTORY_STORES: readonly AgentHistoryStore[] = ['agy', 'opencode-v1', 'opencode-v2']
+
+/** The most a terminal agent's first prompt may hold (release step 7, Task 5): the continue memo's pointer is one line
+ *  naming a file, far shorter. */
+const FIRST_PROMPT_MAX = 1000
+/** What a first prompt on a command line may not hold: a control character (C0, DEL, C1), whose line break would end the
+ *  line, and the Unicode line and paragraph separators. */
+// eslint-disable-next-line no-control-regex
+const FIRST_PROMPT_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
+
+/** `sessions-create`'s app-only `firstPrompt` (release step 7, Task 5) read: one line of 1 to FIRST_PROMPT_MAX characters,
+ *  not blank, with no control character; else what is wrong with it. */
+function firstPromptOf(v: unknown): string | { error: string } {
+  if (typeof v !== 'string' || v.trim() === '') return { error: 'firstPrompt needs a value: one line, the first thing the session is asked' }
+  if (v.length > FIRST_PROMPT_MAX) return { error: `firstPrompt is at most ${FIRST_PROMPT_MAX} characters: it is passed on the command line` }
+  if (FIRST_PROMPT_UNSAFE.test(v)) return { error: 'firstPrompt is one line with no control characters: it is passed on the command line' }
+  return v
+}
 
 /** `sessions create --conversation <id> --conversation-store <store>` read: null when none is asked, else the conversation
  *  with its id in its store's shape, or what is wrong with it. Both being given is checked by the caller. */
@@ -6882,6 +6900,20 @@ export async function handleCommand(
           return bad('--prompt is not for a terminal agent session: it starts without a prompt in this version. Start it, then type the first one with `sessions send`')
         if (inTerminal && args.unattended !== undefined)
           return bad('--unattended is for a chat session: a terminal agent session asks in its own screen, where a person answers it')
+        // Release step 7, Task 5 (ruling 8): the app's own first prompt for a new terminal agent session, the continue
+        // memo's one-line pointer, on the agent's command line (agy -i, OpenCode --prompt). The app's argument, as the
+        // conversation below is, and held to it: any other caller is refused, the CLI's --prompt above stays refused
+        let firstPrompt: string | undefined
+        if (args.firstPrompt !== undefined) {
+          if (caller.role !== 'app' || caller.sessionId !== '')
+            return denied('firstPrompt is the app’s own argument: a terminal agent session started elsewhere starts without a prompt. Start it, then type the first one with `sessions send`')
+          if (!inTerminal) return bad('firstPrompt is for a terminal agent session (--kind terminal): a chat session takes --prompt')
+          if (args.conversation !== undefined || args.conversationStore !== undefined)
+            return bad('firstPrompt is for a new conversation: a session on a past conversation goes back into it')
+          const line = firstPromptOf(args.firstPrompt)
+          if (typeof line !== 'string') return bad(line.error)
+          firstPrompt = line
+        }
         // The S5 ruling: MCP reaches no ACP session, so it starts none either; held here, not only by the tool's schema
         if (caller.role === 'mcp') return denied('MCP clients do not start agent sessions (--agent): start one with the astera CLI or in Astera')
         // A past conversation (release step 6, Task 3; a chat's too since round 3, R10): both flags or neither, in the shape
@@ -6925,7 +6957,7 @@ export async function handleCommand(
         }
         if (terminals) {
           try {
-            return okBody(await terminals.create(started, { callerBoxed }))
+            return okBody(await terminals.create(firstPrompt !== undefined ? { ...started, initialPrompt: firstPrompt } : started, { callerBoxed }))
           } catch (e) {
             return agentTerminalStartRefusal(e)
           }

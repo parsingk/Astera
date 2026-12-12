@@ -120,6 +120,19 @@ describe('HistoryIndex with agent sources', () => {
     await expect(index.preview('agent:opencode:c1')).rejects.toThrow(/unknown history entry/)
   })
 
+  // Release step 7, Task 5: the continue memo looks its row up by id, as preview does
+  it('finds a row by its id, an agent one and a Claude one, before any listing; null for one it does not know', async () => {
+    const a = account('acc-a')
+    await claudeSession(a, 'F:/w/a', 's1')
+    const src = fakeSource(async () => [conv('c1', '/w/a', '2099-01-01T00:00:00Z')])
+    index = new HistoryIndex(() => [a], undefined, undefined, {}, [src])
+    expect(await index.entry('agent:antigravity:c1')).toMatchObject({ id: 'agent:antigravity:c1', sessionId: 'c1', agent: { kind: 'antigravity', store: 'agy' } })
+    expect(await index.entry('acc-a:s1')).toMatchObject({ id: 'acc-a:s1', accountId: 'acc-a', sessionId: 's1' })
+    expect(await index.entry('agent:antigravity:nope')).toBeNull()
+    expect(await index.entry('acc-gone:s1')).toBeNull()
+    expect(await index.entry('no-colon')).toBeNull()
+  })
+
   it('keeps the reader truncation flag in the preview', async () => {
     const src = fakeSource(async () => [conv('c1', '/w/a', '2099-01-01T00:00:00Z')], {
       preview: async () => ({ messages: [{ role: 'user', text: 'x' }], truncated: true })

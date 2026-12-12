@@ -273,6 +273,7 @@ import { previewShotsDir } from './preview/shots'
 import { PREVIEW_PARTITION } from '../core/preview/guards'
 import { guardPartition } from './preview/guest'
 import { buildResumeNote, buildResumePacket, buildTabResumeText } from '../core/orchestration/exec/resumePacket'
+import { continueBriefOf, continuePromptOf } from './continueBrief'
 import { extractStatusLineModel, extractStatusLineSession } from '../core/usage/statusline'
 import { listCodexMentions } from './codexMentions'
 import { createFileIndex } from './fileIndex'
@@ -2302,7 +2303,37 @@ export function registerIpc(
   const touchAgentProfile = (id: string): void => {
     void orchCall({ cmd: 'agent-profiles-touch', args: { id }, sessionId: '' }).catch(() => {})
   }
+  /** Release step 7, Task 5: the continue memo of a history row (main/continueBrief.ts), in the tab-resume folder, for a
+   *  new session in `cwd`: `history.continueBrief` answers it and a spawn's `continueFrom` starts from it. A Claude or
+   *  Codex row is read with its account's provider and the handoff memo its session left, as a history resume reads it. */
+  const continueBriefFor = (entryId: string, cwd: string): ReturnType<typeof continueBriefOf> =>
+    continueBriefOf(entryId, cwd, {
+      dir: tabResumeDir,
+      entry: (id) => core.history.entry(id),
+      providerOf: (accountId) => {
+        try {
+          return providerOf(core.accounts.get(accountId))
+        } catch {
+          return null // the account is gone: core.accounts.get throws
+        }
+      },
+      preview: (id) => core.history.preview(id),
+      log: orchLog,
+      readHandoff: (id) => handoffs.lookup(id)
+    })
   async function spawnSession(opts: any): Promise<SessionInfo> {
+    // Release step 7, Task 5 (ruling 8): a new session briefed by a conversation of any agent (History's 세션 이어하기
+    // to another agent). It is a new conversation: no resume id of any kind reaches the guards, the copy or the spawns
+    // below, and the memo is its first prompt (continuePromptOf: a terminal the pointer, a chat the text). No memo
+    // refuses the spawn, `NO_CONVERSATION: …` (or `NOT_FOUND: …`), before anything is started.
+    let continueFrom: { entryId: string } | undefined
+    if (opts.continueFrom !== undefined) {
+      if (typeof opts.continueFrom?.entryId !== 'string' || opts.continueFrom.entryId === '')
+        throw new Error('continueFrom needs the history entry it continues: { entryId }')
+      continueFrom = { entryId: opts.continueFrom.entryId }
+      const { continueFrom: _from, resumeSessionId: _session, resumeThreadId: _thread, resumeTranscriptPath: _transcript, takeOverBackground: _takeOver, initialPrompt: _prompt, ...fresh } = opts
+      opts = fresh
+    }
     // First, so the guards below look for a live tab on the conversation that will actually be resumed.
     opts = await claudeResumeOpts(opts)
     // Reopening the conversation of an active rolling chain from history returns the existing tab info
@@ -2370,6 +2401,13 @@ export function registerIpc(
       void core.schedulerConfig.set(resumeId, opts.schedule).catch(() => {})
     }
     const account = core.accounts.get(opts.accountId)
+    // The continue memo, for the folder this session starts in: built before anything below writes or starts
+    let continuePrompt: string | undefined
+    if (continueFrom) {
+      const kind = opts.kind === 'chat' ? 'chat' : 'terminal'
+      continuePrompt = continuePromptOf(await continueBriefFor(continueFrom.entryId, opts.cwd), { provider: providerOf(account), kind })
+      orchLog(`continue — a new ${providerOf(account)} ${kind} session briefed from history entry ${continueFrom.entryId}`)
+    }
     // **The sandbox comes from the profile only** (final fix pass, minor 1; permission.ts: "never a caller's"): a
     // `sandbox` in the options is dropped, whoever sent it. The app's own start of a sandboxed session's work, a Job's
     // worker or coordinator, asks for it apart (`forceSandbox`, C3), and must have it: the prepares and spawns below are
@@ -2567,6 +2605,8 @@ export function registerIpc(
         // Chat takeover: what a Host does with a prompt nobody is there to answer. Hold unless asked.
         unattendedPermission: isUnattendedPermission(opts.unattendedPermission) ? opts.unattendedPermission : 'hold',
         bypassSignal,
+        // Release step 7, Task 5: the continue memo's text, sent as its first message
+        ...(continuePrompt !== undefined ? { initialPrompt: continuePrompt } : {}),
         ...(opts.agentProfileId !== undefined ? { agentProfileId: opts.agentProfileId } : {}),
         ...(opts.sandbox === true ? { sandbox: true } : {}),
         ...(sandboxRequired ? { sandboxRequired: true } : {})
@@ -2633,7 +2673,9 @@ export function registerIpc(
       // 다룬다 — `roll()` 의 백지 재개가 체인의 신원 필드를 비우는 것과 같은 상태다.
       ...(blankSlatePrompt !== undefined
         ? { resumeSessionId: undefined, initialPrompt: blankSlatePrompt }
-        : {})
+        : {}),
+      // Release step 7, Task 5: the continue memo's pointer, a blank start's first prompt as above (no resume id is left)
+      ...(continuePrompt !== undefined ? { initialPrompt: continuePrompt } : {})
     })
     if (opts.agentProfileId !== undefined) touchAgentProfile(opts.agentProfileId)
     // 이어받은 세션이라고 Work Unit 수집기에 알린다 (스펙 §16.1). **추측할 자리가 아니다** — 이
@@ -4609,6 +4651,14 @@ export function registerIpc(
     )
   })
   ipcMain.handle('history.preview', (_e, entryId) => core.history.preview(entryId))
+  // Release step 7, Task 5: the continue memo of a history row for a new session of another agent in `cwd` (History's
+  // 세션 이어하기): its one-line pointer (a terminal agent's firstPrompt) and its text (a chat's first prompt). The path
+  // stays here; the pointer names it
+  ipcMain.handle('history.continueBrief', async (_e, entryId: unknown, cwd: unknown) => {
+    if (typeof entryId !== 'string' || typeof cwd !== 'string' || cwd === '') throw new Error('history.continueBrief takes a history entry id and a folder')
+    const r = await continueBriefFor(entryId, cwd)
+    return 'error' in r ? { error: r.error } : { pointer: r.pointer, text: r.text }
+  })
   ipcMain.handle('history.refresh', () => core.history.refresh())
   // 숨긴 프로젝트의 **기록을 지운다** — 설정 화면의 정리. 지우는 것은 세션 트랜스크립트뿐이고
   // 사용자의 프로젝트 폴더에는 어떤 경로로도 닿지 않는다.

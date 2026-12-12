@@ -141,7 +141,10 @@ function rig(version?: string) {
   const cli = { role: 'cli', toOthers: () => {} } as unknown as OrchCaller
   /** A call from a person's own shell (no session), or from inside the session `sessionId`. */
   const call = (cmd: string, args: Record<string, unknown>, sessionId = '') => orch.call({ cmd, args, sessionId, from: cli })
-  return { profileDir, cwd, ptys, agentTerminals, call, spawned }
+  /** A call from the app's own connection (role app, no session), as main routes a renderer's start to the Host. */
+  const app = { role: 'app', toOthers: () => {} } as unknown as OrchCaller
+  const appCall = (cmd: string, args: Record<string, unknown>) => orch.call({ cmd, args, sessionId: '', from: app })
+  return { profileDir, cwd, ptys, agentTerminals, call, appCall, spawned }
 }
 
 const error = (r: { body: unknown }): string => (r.body as { error: string }).error
@@ -204,6 +207,30 @@ describe('sessions create --agent --kind terminal (S5b Task 7)', () => {
     // A terminal agent session starts without a prompt in this version
     const prompted = await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, prompt: 'hello' })
     expect(prompted.status).toBe(400)
+    expect(made).toEqual([])
+  })
+})
+
+// Release step 7, Task 5 (ruling 8): the continue memo's one-line pointer, the app's firstPrompt, is the agent's first
+// prompt on its command line: agy `-i`, OpenCode `--prompt`. From a shell it is refused, and nothing is started
+describe("the app's firstPrompt through the Host (release step 7, Task 5)", () => {
+  const LINE = 'Continue this session: re-read the resume briefing the app just wrote to C:/Astera/tab-resume/continue-1.md, then carry on from where the work already stands.'
+
+  it("reaches agy's launch as -i and OpenCode's as --prompt", async () => {
+    const h = rig('2.5.1')
+    expect((await h.appCall('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, firstPrompt: LINE })).status).toBe(200)
+    expect((await h.appCall('sessions-create', { agent: OPENCODE.id, kind: 'terminal', cwd: h.cwd, firstPrompt: LINE })).status).toBe(200)
+    expect(h.spawned.map((x) => x.file)).toEqual(['agy', 'opencode'])
+    expect((h.spawned[0].args as string[]).slice(-2)).toEqual(['-i', LINE])
+    expect((h.spawned[1].args as string[]).slice(-2)).toEqual(['--prompt', LINE])
+    // Nothing of it is kept for later: a resume goes back into the conversation, never to the prompt
+    expect(JSON.stringify(await readAgentTerminalRegistry(h.profileDir))).not.toContain(LINE)
+  })
+
+  it('from a shell it is refused 403, and nothing is started', async () => {
+    const h = rig('2.5.1')
+    const r = await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, firstPrompt: LINE })
+    expect(r.status).toBe(403)
     expect(made).toEqual([])
   })
 })

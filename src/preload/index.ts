@@ -119,6 +119,7 @@ const api = {
     page: invoke('history.page'),
     projectsPage: invoke('history.projectsPage'),
     preview: invoke('history.preview'),
+    continueBrief: invoke('history.continueBrief'),
     refresh: invoke('history.refresh'),
     deleteProjects: invoke('history.deleteProjects')
   },
