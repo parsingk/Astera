@@ -21,7 +21,7 @@ import type { ConvTurn } from "../../../../core/history/convTypes";
 import { callErrorText, createRemoteAnswer, mergeTurns, pollEvery, remoteCall, remoteChatState, sameOrNext, type RemoteFacts, type RemoteSessionRef, readFacts } from "../../lib/remoteSessions";
 import { acpRefusalMessage, createAcpAnswer, type AcpCall, type AcpFactsReply } from "../../lib/acpSessions";
 import { ModelControl, type ModelControlProps } from "./ModelControl";
-import { acpModelControlOf, acpPickOutcome, headShowsModel, holdAcpOption, nextAcpPick, settledAcpPicks } from "../../lib/acpModelControl";
+import { acpModelControlOf, acpPickOutcome, headShowsModel, holdAcpOption, nextAcpPick, settledAcpPicks, type AcpConfigOptionFact } from "../../lib/acpModelControl";
 import { useComposerCompletion } from "./useComposerCompletion";
 import { linksForSend, relativeToRoot } from "./agentCompletion";
 import type { SlashRow } from "../../../../core/commands/slashFilter";
@@ -154,6 +154,10 @@ export function RemoteConversationPane({
   const options = acpFacts?.configOptions;
   const lifecycle = acpFacts?.lifecycle ?? null;
   const [held, setHeld] = useState<Map<string, string>>(() => new Map());
+  const optionsRef = useRef<readonly AcpConfigOptionFact[]>([]);
+  optionsRef.current = options ?? [];
+  const lifecycleRef = useRef(lifecycle);
+  lifecycleRef.current = lifecycle;
   const sentRef = useRef(new Map<string, string>());
   const sendingRef = useRef(false);
   const [sendRev, setSendRev] = useState(0);
@@ -179,15 +183,16 @@ export function RemoteConversationPane({
         return null;
       });
       sendingRef.current = false;
-      const outcome = r === null ? "refused" : acpPickOutcome(r.status, (factsRef.current as AcpFactsReply | null)?.acp?.lifecycle ?? null);
+      const outcome = r === null ? "refused" : acpPickOutcome(r, pick);
       if (outcome === "sent") {
         sentRef.current.set(pick.config, pick.value);
         setSendRev((n) => n + 1);
         return;
       }
+      // The agent confirmed another value than the pick: the pick is let go, and what the facts show is right
       // BUSY: still held, tried again when the facts next say ready
       if (outcome === "keep") return;
-      if (r !== null) toast.error(refused(r));
+      if (outcome === "refused" && r !== null) toast.error(refused(r));
       setHeld((h) => (h.get(pick.config) === pick.value ? new Map([...h].filter(([c]) => c !== pick.config)) : h));
     })();
   }, [acp, held, lifecycle, options, run, sessionId, refused, sendRev]);
@@ -198,7 +203,8 @@ export function RemoteConversationPane({
   const modelSlot = useMemo<ModelControlProps | null>(() => {
     if (modelControl === null) return null;
     const pick = (id: string | null) => (value: string) => {
-      if (id !== null) setHeld((h) => holdAcpOption(h, id, value));
+      // A pick of the value already current is no pick: it is dropped at once, with any earlier one of that option
+      if (id !== null) setHeld((h) => settledAcpPicks(holdAcpOption(h, id, value), optionsRef.current, lifecycleRef.current));
     };
     return {
       line: modelControl.line,

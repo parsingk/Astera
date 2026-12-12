@@ -153,7 +153,14 @@ describe('ACP sessions through remoteSessions (S5 Task 9)', () => {
     expect(error(r)).toContain('no config option speed')
     expect(error(r)).toContain('mode')
     h.acp.setOption.mockRejectedValueOnce(Object.assign(new Error(`session ${ACP} is running: an option is set only when it is ready`), { code: 'BUSY' }))
-    expect((await h.remote.change('sessions-option', { id: ACP, config: 'mode', value: 'code' }, () => {}))!.status).toBe(409)
+    const busy = (await h.remote.change('sessions-option', { id: ACP, config: 'mode', value: 'code' }, () => {}))!
+    expect(busy.status).toBe(409)
+    // The app tells a session that is not ready from the agent's own refusal by this code
+    expect(busy.body).toMatchObject({ code: 'BUSY' })
+    h.acp.setOption.mockRejectedValueOnce(new Error('the agent refused'))
+    const refused = (await h.remote.change('sessions-option', { id: ACP, config: 'mode', value: 'code' }, () => {}))!
+    expect(refused.status).toBe(409)
+    expect((refused.body as { code?: string }).code).toBeUndefined()
   })
 
   it('sessions-stop of an ACP id stops it; of another id from a CLI caller is 400', async () => {

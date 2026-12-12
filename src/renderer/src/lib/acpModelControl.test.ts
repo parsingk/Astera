@@ -148,6 +148,12 @@ describe('holding a pick', () => {
     expect(nextAcpPick(new Map([['mode', 'default']]), new Map(), 'ready', agy)).toBeNull()
   })
 
+  it('a pick of the value already current is dropped at once, with an earlier pick of that option', () => {
+    const held = holdAcpOption(new Map([['mode', 'plan']]), 'mode', 'default')
+    expect(settledAcpPicks(held, agy, 'running').size).toBe(0)
+    expect(nextAcpPick(held, new Map(), 'ready', agy)).toBeNull()
+  })
+
   it('a held pick goes once the agent shows it, and stays while it does not', () => {
     const held = new Map([['mode', 'plan'], ['thought_level', 'low']])
     const plan = agy.map((o) => (o.id === 'mode' ? { ...o, currentValue: 'plan' } : o))

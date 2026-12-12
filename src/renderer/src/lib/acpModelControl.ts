@@ -124,10 +124,15 @@ export function settledAcpPicks(held: Map<string, string>, options: readonly Acp
   return next.size === held.size ? held : next
 }
 
-/** What a `sessions-option` answer means for the pick: it went (`sent`, shown until the agent's own facts say so), it was
- *  refused because the session was not ready (`keep`: BUSY is a 409 with no code, so it is told from the agent's own
- *  refusal, also a 409, by the lifecycle the facts show), or it was refused for good (`refused`: toasted, and let go). */
-export function acpPickOutcome(status: number, lifecycle: AcpLifecycle | null): 'sent' | 'keep' | 'refused' {
-  if (status === 200) return 'sent'
-  return status === 409 && lifecycle !== 'ready' ? 'keep' : 'refused'
+/** What a `sessions-option` answer means for the pick: it went and the agent took it (`sent`, shown until the agent's own
+ *  facts say so), it went and the agent confirmed another value (`differs`: let it go, the facts are right), the Host
+ *  refused it as BUSY, the session not being ready (`keep`: still held, sent at the next ready), or it was refused for
+ *  good (`refused`: toasted, and let go). */
+export function acpPickOutcome(r: { status: number; body: unknown }, pick: { config: string; value: string }): 'sent' | 'keep' | 'refused' | 'differs' {
+  const body = (typeof r.body === 'object' && r.body !== null ? r.body : {}) as { code?: unknown; configOptions?: unknown }
+  if (r.status === 200) {
+    const confirmed = Array.isArray(body.configOptions) ? (body.configOptions as AcpConfigOptionFact[]).find((o) => o.id === pick.config) : undefined
+    return confirmed !== undefined && confirmed.currentValue !== pick.value ? 'differs' : 'sent'
+  }
+  return r.status === 409 && body.code === 'BUSY' ? 'keep' : 'refused'
 }

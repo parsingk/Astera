@@ -383,6 +383,8 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
           return { status: 200, body: { configOptions } }
         } catch (e) {
           if (e instanceof RangeError) return bad(`${e.message}; ${offeredOf(acp, id)}`)
+          // A session that is not ready: the app holds the pick and sends it then (told from the agent's own refusal below)
+          if (codeOf(e) === 'BUSY') return { status: 409, body: { error: messageOf(e), code: 'BUSY' } }
           throw e
         }
       }

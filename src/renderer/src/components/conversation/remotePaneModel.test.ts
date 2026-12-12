@@ -78,11 +78,16 @@ describe('the head row and a refused pick', () => {
   })
 
   it('BUSY keeps the pick held, any other refusal lets it go', () => {
-    expect(acpPickOutcome(200, 'ready')).toBe('sent')
-    expect(acpPickOutcome(409, 'running')).toBe('keep')
-    expect(acpPickOutcome(409, 'awaitingApproval')).toBe('keep')
-    expect(acpPickOutcome(409, 'ready')).toBe('refused')
-    expect(acpPickOutcome(404, 'running')).toBe('refused')
-    expect(acpPickOutcome(400, 'ready')).toBe('refused')
+    const pick = { config: 'mode', value: 'plan' }
+    const confirmed = (v: string) => ({ configOptions: [{ id: 'mode', name: 'Mode', type: 'select', currentValue: v }] })
+    expect(acpPickOutcome({ status: 200, body: confirmed('plan') }, pick)).toBe('sent')
+    expect(acpPickOutcome({ status: 200, body: {} }, pick)).toBe('sent')
+    // the agent confirmed something else: the pick is let go
+    expect(acpPickOutcome({ status: 200, body: confirmed('auto') }, pick)).toBe('differs')
+    // by the Host's code, however old the polled lifecycle is
+    expect(acpPickOutcome({ status: 409, body: { error: 'x', code: 'BUSY' } }, pick)).toBe('keep')
+    expect(acpPickOutcome({ status: 409, body: { error: 'the agent refused' } }, pick)).toBe('refused')
+    expect(acpPickOutcome({ status: 404, body: null }, pick)).toBe('refused')
+    expect(acpPickOutcome({ status: 400, body: { error: 'x' } }, pick)).toBe('refused')
   })
 })
