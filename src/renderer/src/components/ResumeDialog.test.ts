@@ -230,7 +230,7 @@ describe('ResumeDialog wiring for an agent entry', () => {
   it('offers 대화 for an agent while it can start, else disables it and falls back to 터미널', () => {
     expect(dialog).toContain('const agentChatAllowed = agentSessions && onOpenAgentSession !== undefined && agentRegs !== null && agentRegs.length > 0')
     expect(dialog).toContain('disabled={starting || !(entry.agent ? agentChatAllowed : chatAllowed)}')
-    // Round 3 fix round, H4 (review Minor 2): not while the Host has not answered, as Claude's rule waits (:300)
+    // Round 3 fix round, H4 (review Minor 2): not while the Host has not answered, as Claude's rule (the `!chatChecking` fallback) waits
     expect(dialog).toContain("if (entry.agent && kind === 'chat' && !agentChatAllowed && !chatChecking && agentRegs !== null) setKind('terminal')")
     expect(dialog).toContain("if (kind === 'chat' && !chatAllowed && !chatChecking && options !== null) setKind('terminal')")
     // H5: the note for a Host without them, as Claude's for a Host without chat

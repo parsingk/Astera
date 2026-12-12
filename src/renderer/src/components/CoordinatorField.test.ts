@@ -29,7 +29,7 @@ const field = (over: Partial<React.ComponentProps<typeof CoordinatorField>> = {}
       ...over
     })
   )
-/** c102087c's field (SourceJobModal.tsx:324-331 there): label, AccountSelect with its "pick an account" row, the hint. */
+/** c102087c's field (the coordinator field of SourceJobModal there): label, AccountSelect with its "pick an account" row, the hint. */
 const asBefore = (value: string): string =>
   '<div class="field"><label>jobs.new.coordinator</label>' +
   renderToStaticMarkup(React.createElement(AccountSelect, { accounts, value, onChange: () => {}, allLabel: 'jobs.new.coordinatorPick' })) +
