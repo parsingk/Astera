@@ -1539,7 +1539,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         trimmed: s.conv.trimmed,
         incomplete: r.journalIncomplete === true || s.journal?.incomplete === true,
         ...(r.exitObserved !== undefined ? { exitObserved: r.exitObserved } : {}),
-        prompt: r.capabilities === null ? null : { image: r.capabilities.prompt.image, embeddedContext: r.capabilities.prompt.embeddedContext },
+        prompt: r.capabilities === null ? null : { image: r.capabilities.prompt?.image === true, embeddedContext: r.capabilities.prompt?.embeddedContext === true },
         configOptions: structuredClone(r.configOptions),
         commandsRev: s.commandsRev
       }
@@ -1556,6 +1556,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
     async send(id, text, _by, attachments) {
       const s = need(id)
+      // A session that cannot take a prompt is refused before any file is read; the checks below run again after the
+      // read, synchronously up to the prompt (Review Focus 2)
+      if (attachments !== undefined && attachments.length > 0 && s.rec.lifecycle !== 'ready')
+        throw coded(`session ${id} is ${s.rec.lifecycle}: a prompt is sent only when it is ready`, 'BUSY')
       // Read before the checks below, which run synchronously up to the prompt (Review Focus 2)
       const blocks = attachments !== undefined && attachments.length > 0 ? await promptBlocksOf(attachments) : undefined
       const conn = s.conn

@@ -380,7 +380,8 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
         try {
           const configOptions = await acp.setOption(id, args.config, value)
           marked()
-          return { status: 200, body: { configOptions } }
+          // The agent's own option text crosses the pairing link as the facts read does: redacted
+          return { status: 200, body: { configOptions: redactedOptions(configOptions) } }
         } catch (e) {
           if (e instanceof RangeError) return bad(`${e.message}; ${offeredOf(acp, id)}`)
           // A session that is not ready: the app holds the pick and sends it then (told from the agent's own refusal below)

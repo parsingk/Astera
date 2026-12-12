@@ -836,6 +836,19 @@ describe('createAcpSessionManager', () => {
     expect((sent.prompt[0] as { text?: string }).text).toBe('see these')
   })
 
+  it('a send with an image to a session that is not ready is refused before the image is read', async () => {
+    const { reg, rec } = registered({ promptCapabilities: { image: true }, turns: [[{ update: text('busy') }, { waitCancel: true }], [{ stop: 'end_turn' }]] })
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'long task')
+    await until(() => promptsOf(rec()).length === 1)
+    const read = vi.spyOn(fs.promises, 'readFile')
+    const refused = (await m.send(id, 'again', { person: true }, [{ kind: 'image', path: path.join(root, 'never-read.png'), mime: 'image/png' }]).then(() => null, (e: unknown) => e)) as (Error & { code?: string }) | null
+    expect(refused?.code).toBe('BUSY')
+    expect(read).not.toHaveBeenCalled()
+    read.mockRestore()
+  })
+
   it('current_mode_update moves the mode option\'s current value', async () => {
     const mode = { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'ask', options: [{ value: 'ask', name: 'Ask' }, { value: 'plan', name: 'Plan' }] }
     const { reg } = registered({

@@ -163,6 +163,15 @@ describe('ACP sessions through remoteSessions (S5 Task 9)', () => {
     expect((refused.body as { code?: string }).code).toBeUndefined()
   })
 
+  it('the sessions-option reply carries the agent\'s option text redacted, as the facts read does', async () => {
+    const h = rig()
+    const secret = [{ id: 'model', name: 'Model OPENAI_API_KEY: sk-abc123', category: 'model', type: 'select' as const, currentValue: 'OPENAI_API_KEY: sk-abc123', options: [{ value: 'OPENAI_API_KEY: sk-abc123', name: 'OPENAI_API_KEY: sk-abc123' }] }]
+    h.acp.setOption.mockResolvedValueOnce(secret as never)
+    const r = (await h.remote.change('sessions-option', { id: ACP, config: 'model', value: 'x' }, () => {}))!
+    expect(r.status).toBe(200)
+    expect(JSON.stringify(r.body)).not.toContain('sk-abc123')
+  })
+
   it('sessions-stop of an ACP id stops it; of another id from a CLI caller is 400', async () => {
     const h = rig()
     const stopped = await h.call('sessions-stop', { id: ACP }, h.cli)
