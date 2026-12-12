@@ -6,6 +6,7 @@
 // Claude adapter shares; read that file for why those pieces are shaped the way they are.
 // Lives in core/chat since the chat takeover (Task 1), so the Host runs the same adapters the app does.
 import type { ProcLike } from '../sessions/proc'
+import type { SlashRow } from '../commands/slashFilter'
 import type { ChatAdapter, ChatAnswer, PermissionModeChoice } from './types'
 import type { ModelDescriptor } from '../models/types'
 import type { CodexFrame, FileChange, ProtocolEffect } from './codexProtocol'
@@ -13,7 +14,7 @@ import {
   decodeFrame, encodeRequest, encodeNotification, encodeError, encodeAnswer, UNSUPPORTED_REQUEST,
   initializeParams, threadStartParams, threadResumeParams, threadOf, planEffortOf, modelsOf,
   permissionModesOf, activePermissionProfileOf,
-  turnStartParams, decodeServerRequest, effectsOf
+  turnStartParams, compactStartParams, reviewStartParams, decodeServerRequest, effectsOf
 } from './codexProtocol'
 import { createAdapterCore, safe, type AdapterMode } from './adapterCore'
 import { CODEX_PROFILE } from '../sandbox/codexProfile'
@@ -34,6 +35,13 @@ const MAX_FILE_CHANGES = 32
 
 /** How many answered request ids are kept in the note, the same bound as the Claude adapter's. */
 const ANSWERED_KEPT = 32
+
+/** Codex's own built-ins that a chat can run, with Codex's own descriptions. Codex skills are not here:
+ *  they are picked with `@`, not `/`. */
+export const CODEX_CHAT_COMMANDS: readonly SlashRow[] = [
+  { name: 'compact', description: 'summarize conversation to prevent hitting the context limit' },
+  { name: 'review', description: 'review my current changes and find issues' }
+]
 
 function turnIdOf(result: unknown): string | null {
   if (typeof result !== 'object' || result === null) return null
@@ -230,6 +238,22 @@ export function createCodexAdapter(deps: CodexAdapterDeps): ChatAdapter {
   async function doSend(text: string): Promise<void> {
     if (threadId === null) throw new Error('no active thread')
     core.patch({ error: null })
+    const command = text.trim()
+    if (command === '/compact') {
+      // Answers `{}`. Whether a turn follows is up to Codex, so the status is left to the turn
+      // notifications (`turn/started` sets working, `turn/completed` clears it): nothing here can
+      // leave the chat stuck on "working" when no turn event comes.
+      await request('thread/compact/start', compactStartParams(threadId))
+      return
+    }
+    if (command === '/review') {
+      // Answers a Turn like turn/start does; its progress is the usual turn notifications.
+      const reviewed = await request('review/start', reviewStartParams(threadId))
+      const rid = turnIdOf(reviewed)
+      if (rid !== null) core.setTurn(rid)
+      core.patch({ status: 'working' })
+      return
+    }
     const result = await request(
       'turn/start',
       turnStartParams({
@@ -311,6 +335,7 @@ export function createCodexAdapter(deps: CodexAdapterDeps): ChatAdapter {
       safe(Promise.resolve(core.patch({ model: { ...core.state.model, permissionMode: mode } }))),
     listPermissionModes: () => safe(doListPermissionModes()),
     listModels: () => safe(doListModels()),
+    listCommands: () => safe(Promise.resolve([...CODEX_CHAT_COMMANDS])),
     state: () => core.snapshot(),
     pending: () => core.openRequests(),
     on: (fn) => core.on(fn),

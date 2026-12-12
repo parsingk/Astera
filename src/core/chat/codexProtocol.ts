@@ -164,6 +164,17 @@ export function turnStartParams(a: {
   }
 }
 
+// The two Codex built-ins that have a chat path. Shapes read from `codex app-server generate-ts`,
+// codex-cli 0.172.0 (upstream codex-rs/app-server-protocol: v2/review.rs for review/start, common.rs for
+// the method names thread/compact/start and review/start). `delivery` is left out: inline is the default.
+export function compactStartParams(threadId: string): { threadId: string } {
+  return { threadId }
+}
+
+export function reviewStartParams(threadId: string): { threadId: string; target: { type: 'uncommittedChanges' } } {
+  return { threadId, target: { type: 'uncommittedChanges' } }
+}
+
 export interface FileChange {
   path: string
   kind: string
