@@ -489,6 +489,23 @@ describe('createAgentLimitResume', () => {
     expect(r.states()).toEqual(['waiting', 'none'])
   })
 
+  // Ruling R9: the person closing the tab of an ended session (every session after a Host restart) stops it
+  it('a wait restored at boot on an ended session is ended by a stop', async () => {
+    const wait: AgentLimitWait = { resetTime: RESET, weekly: true, retryAt: RETRY, outputAtArm: 0 }
+    const r = rig({ alive: false, conversationId: 'conv-1', limitWait: wait, stored: ZERO })
+    await r.m.boot()
+    expect(r.states()).toEqual(['waiting'])
+    r.agyEvent({ t: 'stop' })
+    expect(r.states()).toEqual(['waiting', 'none'])
+    expect(r.setLimitWait).toHaveBeenCalledWith(AGT, null)
+    expect(r.rec.limitWait).toBeUndefined()
+    expect(r.m.stateOf(AGT)).toBeNull()
+    await vi.advanceTimersByTimeAsync(Date.parse(RETRY) - Date.now() + 10 * LIMIT_RECHECK_MS)
+    expect(r.resume).not.toHaveBeenCalled()
+    expect(r.deliver).not.toHaveBeenCalled()
+    expect(r.states()).toEqual(['waiting', 'none'])
+  })
+
   it('publishes stalled then none when no turn starts within 60 s of the send', async () => {
     const r = rig()
     await r.armed()

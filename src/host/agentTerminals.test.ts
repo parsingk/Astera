@@ -2303,7 +2303,7 @@ describe('agent terminals: limit resume (release step 9)', () => {
     expect(m.turnOf(id)?.state).toBe('waiting')
   })
 
-  it('stop tells onAgyEvent stop before it kills, and only when it kills', async () => {
+  it('stop tells onAgyEvent stop before it kills, and once more on a session already closed', async () => {
     const { profileDir, cwd } = folders()
     const { m, ptys } = managerOf(profileDir, [OPENCODE])
     const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
@@ -2313,8 +2313,41 @@ describe('agent terminals: limit resume (release step 9)', () => {
     expect(killedWhenTold).toEqual([0])
     expect(ptys.killed).toHaveLength(1)
     ptys.exit(ptys.opened[0].id)
-    await m.stop(row.id)
-    expect(killedWhenTold).toEqual([0])
+    // Ruling R9: a stop of a session already closed is the person's stop too (a closed tab), told once, with no kill
+    expect(await m.stop(row.id)).toEqual({ via: 'already-closed' })
+    expect(killedWhenTold).toEqual([0, 1])
+    expect(ptys.killed).toHaveLength(1)
+  })
+
+  // Ruling R9: a tab closed on an ended session (every session after a Host restart) ends its limit wait, which only a
+  // `stop` event tells
+  it('a stop of an ended session tells stop; a refused stop tells nothing', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, row, 'antigravity', 'conv-1')
+    let hold: Promise<void> | null = null
+    const after = managerOf(profileDir, [AGY], {
+      checkVersion: async () => {
+        if (hold) await hold
+        return null
+      }
+    })
+    await after.m.boot()
+    const told: Array<[string, unknown]> = []
+    after.m.onAgyEvent((id, e) => told.push([id, e]))
+    expect(await after.m.stop(row.id)).toEqual({ via: 'already-closed' })
+    expect(told).toEqual([[row.id, { t: 'stop' }]])
+    expect(after.ptys.killed).toEqual([])
+    // An unknown id, and a session being resumed, are refused and tell nothing
+    expect((await errorOf(after.m.stop('agt_000000000000'))).code).toBe('NOT_FOUND')
+    let release = (): void => {}
+    hold = new Promise<void>((resolve) => (release = resolve))
+    const resuming = after.m.resume(row.id, { callerBoxed: false })
+    expect((await errorOf(after.m.stop(row.id))).code).toBe('BUSY')
+    release()
+    expect(await resuming).toMatchObject({ id: row.id, alive: true })
+    expect(told).toEqual([[row.id, { t: 'stop' }]])
   })
 
   it('a subscriber that throws stops neither the others nor the session', async () => {

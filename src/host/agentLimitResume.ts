@@ -449,7 +449,7 @@ export function createAgentLimitResume(d: AgentLimitResumeDeps): AgentLimitResum
       if (w.turn.flagged) look(id, w, d.now())
       return
     }
-    // A stop: the person ended the session, and the wait with it
+    // A stop: the person ended the session, or closed the tab of one already ended (ruling R9), and the wait with it
     clearQuiet(w)
     w.turn = TURN_NONE
     if (w.phase === 'health') {

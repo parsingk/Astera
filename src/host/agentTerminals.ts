@@ -213,6 +213,8 @@ interface Live {
 
 /** The manager as the Host holds it: the command layer's port, and which of its sessions holds a conversation, for the
  *  Host's agent chat sessions (round 3, R10). */
+/** What `onAgyEvent` tells. `stop` is the person's (or a caller's) explicit stop of a session, running or already closed:
+ *  it ends a limit wait, which a pty's end alone does not. */
 export type AgyEvent =
   | { t: 'status'; outputTokens: number | null; buckets: AgentUsageBuckets | null }
   | { t: 'osc'; state: ProgramState; kind?: 'permission' | 'question' | 'auth' }
@@ -220,8 +222,9 @@ export type AgyEvent =
 
 export interface AgentTerminalManager extends AgentTerminalsPort {
   /** What the limit-resume module reads (release step 9). `status`: each newly parsed status text of an Antigravity
-   *  session; `osc`: each top-level OSC 7501 record of one; `stop`: `stop()` of any session, before the kill, only when it
-   *  kills. Each subscriber is isolated as `subscribe`'s are. Returns the unsubscribe. */
+   *  session; `osc`: each top-level OSC 7501 record of one; `stop`: `stop()` of any session that it does not refuse, before
+   *  the kill, and for a session already closed too (a tab closed on an ended session, ruling R9). A refused stop (BUSY,
+   *  NOT_FOUND) tells nothing. Each subscriber is isolated as `subscribe`'s are. Returns the unsubscribe. */
   onAgyEvent(cb: (id: string, e: AgyEvent) => void): () => void
   /** What the limit-resume module needs of a session's record; undefined for an unknown id. */
   limitOf(id: string): { agentId: string; preset: string; conversationId?: string; limitResume?: AgentLimitChoice; limitWait?: AgentLimitWait } | undefined
@@ -270,7 +273,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   const lastUsage = new Map<string, AgentUsageRecord>()
 
   const agyListeners = new Set<(id: string, e: AgyEvent) => void>()
-  /** Tells every Antigravity subscriber, each apart as `tell` does. */
+  /** Tells every `onAgyEvent` subscriber, each apart as `tell` does. The callers keep `status` and `osc` to Antigravity
+   *  sessions; `stop` is told for any. */
   function tellAgy(s: Live, e: AgyEvent): void {
     for (const cb of [...agyListeners]) {
       try {
@@ -800,8 +804,11 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     const s = sessions.get(id)
     if (s === undefined) throw noSession(id)
     if (s.resuming) throw coded(`session ${id} is being resumed: it can be stopped once it has started`, 'BUSY')
-    if (!s.alive || s.ptyId === null) return { via: 'already-closed' }
+    // Both callers are explicit stops (the `sessions-stop` port, a coordinator's stop); the Host's own way out never
+    // comes here. So a session already closed is told stopped too: its limit wait ends with it, else the wait would
+    // reopen the session the person closed (ruling R9)
     tellAgy(s, { t: 'stop' })
+    if (!s.alive || s.ptyId === null) return { via: 'already-closed' }
     // Its end comes through the pty's exit, as any end does. A second stop before it sends the registry's second kill,
     // which ends the process tree
     d.ptys.kill(s.ptyId)
