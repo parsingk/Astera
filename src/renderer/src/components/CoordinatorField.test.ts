@@ -7,7 +7,7 @@ import { CATALOGS, LANGS } from '../../../core/i18n'
 import type { Account } from '../../../core/types'
 import { sessionPickGroups } from '../lib/sessionPick'
 import { AccountSelect } from './AccountSelect'
-import { CoordinatorField, coordinatorListsAgents } from './CoordinatorField'
+import { CoordinatorField, coordinatorLimitOffered, coordinatorListsAgents } from './CoordinatorField'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key) })
@@ -57,6 +57,24 @@ describe('CoordinatorField', () => {
     expect(coordinatorListsAgents(true, g([]), { kind: 'account', id: 'acc_1' })).toBe(false)
     expect(coordinatorListsAgents(true, g([]), { kind: 'agent', id: 'ext_0000000a' })).toBe(true)
     expect(coordinatorListsAgents(false, g(regs), null)).toBe(false)
+  })
+
+  it('CoordinatorField shows the limit row for an Antigravity pick only', () => {
+    const regs = [
+      { id: 'ext_0000000a', name: 'Antigravity', command: 'agy', args: [], preset: 'antigravity' as const },
+      { id: 'ext_0000000b', name: 'OpenCode', command: 'opencode', args: [], preset: 'opencode' as const }
+    ]
+    const g = sessionPickGroups({ sessionKind: 'terminal', accounts, regs, commandExists: {}, usage: {}, now: 0, terminalAgents: true, chatAccounts: false, chatAgents: false })
+    expect(coordinatorLimitOffered(true, g, { kind: 'agent', id: 'ext_0000000a' })).toBe(true)
+    expect(coordinatorLimitOffered(true, g, { kind: 'agent', id: 'ext_0000000b' })).toBe(false)
+    expect(coordinatorLimitOffered(true, g, { kind: 'account', id: 'acc_1' })).toBe(false)
+    expect(coordinatorLimitOffered(true, g, null)).toBe(false)
+    // Where agents are not offered (a remote runtime) there is no row
+    expect(coordinatorLimitOffered(false, g, { kind: 'agent', id: 'ext_0000000a' })).toBe(false)
+    // An account pick, or an agent not yet read, draws none, and the field without `limit` is as before
+    const limit = { on: true, onOn: () => {}, prompt: '', onPrompt: () => {} }
+    expect(field({ limit })).toBe(field())
+    expect(field({ value: { kind: 'agent', id: 'ext_0000000a' }, limit })).not.toContain('session.new.rollLabel')
   })
 
   it('reads its label as c102087c did in every language', () => {

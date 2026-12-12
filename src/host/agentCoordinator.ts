@@ -5,6 +5,7 @@
 
 import { promises as fs } from 'node:fs'
 import type { AgentTerminalsPort } from '../core/orchestration/command'
+import type { AgentLimitChoice } from '../core/agentTerminals/limitChoice'
 import { coordinatorLaunchPrompt } from '../core/orchestration/handover'
 import { writeCoordinatorBrief } from '../core/orchestration/exec/workerStart'
 
@@ -20,7 +21,7 @@ import { writeCoordinatorBrief } from '../core/orchestration/exec/workerStart'
  */
 export async function startAgentCoordinator(
   d: { specsDir: string; terminals: Pick<AgentTerminalsPort, 'create'> },
-  a: { runId: string; cwd: string; agentId: string; brief: string }
+  a: { runId: string; cwd: string; agentId: string; brief: string; limitResume?: AgentLimitChoice }
 ): Promise<{ sessionId: string }> {
   // The Host may be the first to write into this folder, as the spawner's coordinator start allows for
   await fs.mkdir(d.specsDir, { recursive: true })
@@ -34,7 +35,9 @@ export async function startAgentCoordinator(
       startedBy: 'agent',
       initialPrompt: coordinatorLaunchPrompt(briefPath),
       // A registration hidden after its Job was made is refused here, as a deleted one is
-      coordinator: true
+      coordinator: true,
+      // An Antigravity coordinator's limit auto-resume; the manager refuses it for any other agent
+      ...(a.limitResume !== undefined ? { limitResume: a.limitResume } : {})
     },
     { callerBoxed: false }
   )

@@ -1,5 +1,6 @@
 // Pure operations on OrchState. The server and CLI are thin shells over these functions.
 // Every function returns a new state instead of mutating — so tests can assert on arrays directly.
+import type { AgentLimitChoice } from '../agentTerminals/limitChoice'
 import {
   DELIVERY_MAX,
   FAILURE_LIMIT,
@@ -283,6 +284,8 @@ export function createJob(
     coordinatorAgentId?: string
     /** The one account an agent coordinator may start work on; only with coordinatorAgentId. */
     workerAccountId?: string
+    /** The limit auto-resume choice of an Antigravity coordinator; only with coordinatorAgentId. */
+    coordinatorLimitResume?: AgentLimitChoice
     autoDispatch?: boolean
     /** 사용자가 '실행' 을 누르기 전까지 아무것도 시작하지 않게 한다 — Job.pendingStart 의 주석 */
     pendingStart?: boolean
@@ -307,6 +310,7 @@ export function createJob(
   if (!a.objective.trim()) return err('objective is required')
   if (a.coordinatorAccountId && a.coordinatorAgentId) return err('a Job takes a coordinator account or a coordinator agent, not both')
   if (a.workerAccountId && !a.coordinatorAgentId) return err('a worker account goes with a coordinator agent')
+  if (a.coordinatorLimitResume && !a.coordinatorAgentId) return err('a limit resume goes with a coordinator agent')
   const job: Job = {
     id: newId('job'),
     objective: a.objective,
@@ -321,6 +325,7 @@ export function createJob(
     ...(a.coordinatorAccountId ? { coordinatorAccountId: a.coordinatorAccountId } : {}),
     ...(a.coordinatorAgentId ? { coordinatorAgentId: a.coordinatorAgentId } : {}),
     ...(a.workerAccountId ? { workerAccountId: a.workerAccountId } : {}),
+    ...(a.coordinatorLimitResume ? { coordinatorLimitResume: a.coordinatorLimitResume } : {}),
     ...(a.agentProfileId ? { agentProfileId: a.agentProfileId } : {}),
     ...(a.sandboxed ? { sandboxed: true as const } : {}),
     ...(a.createdBy ? { createdBy: a.createdBy } : {}),

@@ -4812,6 +4812,17 @@ describe('a Job with a coordinator agent', () => {
     expect(r.ok && r.value.workerAccountId).toBe('acc_w')
   })
 
+  it('createJob keeps coordinatorLimitResume with a coordinator agent and refuses it without one', () => {
+    const r = made({ coordinatorAgentId: 'ext_1', coordinatorLimitResume: { prompt: 'go on' } })
+    expect(r.ok && r.value.coordinatorLimitResume).toEqual({ prompt: 'go on' })
+    const bare = made({ coordinatorAgentId: 'ext_1' })
+    expect(bare.ok && bare.value).not.toHaveProperty('coordinatorLimitResume')
+    const refused = made({ coordinatorAccountId: 'acc_1', coordinatorLimitResume: {} })
+    expect(refused.ok).toBe(false)
+    expect(!refused.ok && refused.error).toBe('a limit resume goes with a coordinator agent')
+    expect(made({ coordinatorLimitResume: {} }).ok).toBe(false)
+  })
+
   it('createJob refuses a coordinator account and a coordinator agent together', () => {
     const r = made({ coordinatorAccountId: 'acc_1', coordinatorAgentId: 'ext_1' })
     expect(!r.ok && r.error).toBe('a Job takes a coordinator account or a coordinator agent, not both')

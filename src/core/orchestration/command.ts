@@ -526,7 +526,7 @@ export interface StartedWorker {
  *  with an agent. */
 export type CoordinatorStart = { runId: string; cwd: string; brief: string } & (
   | { accountId: string; agentId?: never; sandbox?: true }
-  | { agentId: string; accountId?: never; sandbox?: never }
+  | { agentId: string; accountId?: never; sandbox?: never; limitResume?: AgentLimitChoice }
 )
 
 export interface OrchServerDeps {
@@ -2596,7 +2596,7 @@ async function coordinatorAgentArgs(
   s: OrchState,
   caller: RuleCaller,
   args: Record<string, unknown>
-): Promise<{ coordinatorAgentId?: string; workerAccountId?: string } | Reply> {
+): Promise<{ coordinatorAgentId?: string; workerAccountId?: string; coordinatorLimitResume?: AgentLimitChoice } | Reply> {
   // Given with no value is refused, not read as absent: a Job made without the coordinator asked for runs another way
   if (args.coordinatorAgent !== undefined && str(args.coordinatorAgent) === null)
     return bad("--coordinator-agent needs a value: a registered agent's ext_ id (from `agents list`)")
@@ -2604,6 +2604,16 @@ async function coordinatorAgentArgs(
     return bad('--worker-account needs a value: an account id (from `accounts list`)')
   const agentId = str(args.coordinatorAgent)
   const workerAccountId = str(args.workerAccount)
+  // Release step 9: the app's limit-resume choice for an Antigravity coordinator, held to the app as sessions-create's is
+  let limitResume: AgentLimitChoice | undefined
+  if (args.coordinatorLimitResume !== undefined) {
+    if (caller.role !== 'app' || caller.sessionId !== '')
+      return denied('coordinatorLimitResume is the app’s own argument: a coordinator started elsewhere does not ask to go on when its limit lifts')
+    if (agentId === null) return bad('coordinatorLimitResume goes with a coordinator agent')
+    const choice = limitChoiceOf(args.coordinatorLimitResume)
+    if ('error' in choice) return bad(choice.error.replace('limitResume', 'coordinatorLimitResume'))
+    limitResume = choice.value
+  }
   if (agentId === null) return workerAccountId === null ? {} : bad('--worker-account goes with --coordinator-agent')
   // An agent coordinator makes no second agent coordinator on another account (final review I1)
   if (workerAccountId !== null) {
@@ -2631,7 +2641,11 @@ async function coordinatorAgentArgs(
     if (account === undefined || (account.provider !== 'claude' && account.provider !== 'codex'))
       return bad(`${workerAccountId} is not a Claude or Codex account`)
   }
-  return { coordinatorAgentId: agentId, ...(workerAccountId !== null ? { workerAccountId } : {}) }
+  return {
+    coordinatorAgentId: agentId,
+    ...(workerAccountId !== null ? { workerAccountId } : {}),
+    ...(limitResume !== undefined ? { coordinatorLimitResume: limitResume } : {})
+  }
 }
 
 /** The person's decision on the third and fourth follow-ups: work an agent sets going is asked about every profile it
@@ -3282,7 +3296,7 @@ export async function handleCommand(
               brief
             }
           : // The Host opens the agent as an agent terminal session (agt_), with no sandbox: a sandboxed Job was refused above
-            { runId: target.id, cwd: job.cwd, agentId: coord.id, brief }
+            { runId: target.id, cwd: job.cwd, agentId: coord.id, brief, ...(job.coordinatorLimitResume !== undefined ? { limitResume: job.coordinatorLimitResume } : {}) }
       )
       sessionId = spawned.sessionId
     } catch (e) {
@@ -3451,7 +3465,7 @@ export async function handleCommand(
       // account. Read before the account below: given, it refuses an account or a provider beside it, so none is read.
       const agentCoordinator = await coordinatorAgentArgs(deps, s, caller, args)
       if ('status' in agentCoordinator) return agentCoordinator
-      const { coordinatorAgentId, workerAccountId } = agentCoordinator
+      const { coordinatorAgentId, workerAccountId, coordinatorLimitResume } = agentCoordinator
       // 이 Run 을 관리할 코디네이터 세션의 계정. **하나다** — 목록이 아닌 이유는 Run.coordinatorAccountId
       // 의 주석에 있다(갈아타는 대신 같은 세션에서 기다린다). 없으면 코디네이터를 띄우지 않는다:
       // `--auto` 면 앱이 돌리고, 아니면 이 명령을 부른 세션이 몬다(아래 끝의 externalCoordinatorSessionId).
@@ -3586,6 +3600,7 @@ export async function handleCommand(
             ...(coordinatorAccountId ? { coordinatorAccountId } : {}),
             ...(coordinatorAgentId ? { coordinatorAgentId } : {}),
             ...(workerAccountId ? { workerAccountId } : {}),
+            ...(coordinatorLimitResume !== undefined ? { coordinatorLimitResume } : {}),
             ...(agentProfileId ? { agentProfileId } : {}),
             // Made by a sandboxed session: its coordinator and workers start in the sandbox (final fix pass, C3)
             ...(callerBoxed ? { sandboxed: true } : {}),

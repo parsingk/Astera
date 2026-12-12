@@ -6,6 +6,7 @@ import type { Provider } from '../providers/meta'
 import type { ScheduleRule } from '../scheduler/rule'
 import type { GitHubLifecyclePolicy, RunGitHubState } from '../github/lifecycle'
 import type { SandboxKind } from '../types'
+import type { AgentLimitChoice } from '../agentTerminals/limitChoice'
 import type { RunReport } from '../runReport/types'
 
 export type TaskStatus = 'pending' | 'ready' | 'dispatched' | 'validating' | 'reviewing' | 'completed' | 'failed' | 'blocked'
@@ -285,6 +286,9 @@ export interface Job {
   coordinatorAgentId?: string
   /** The one Claude/Codex account an agent coordinator may start work on. Only with `coordinatorAgentId`. */
   workerAccountId?: string
+  /** The person's limit auto-resume choice for an Antigravity coordinator: its terminal is started with it, on every Run.
+   *  Only with `coordinatorAgentId`. */
+  coordinatorLimitResume?: AgentLimitChoice
   /** The agent profile this Job runs as (Agent Profiles design §6), its real id: only the default of its Tasks. It never
    *  picks the coordinator account, and the coordinator starts without it (Astera's own role). */
   agentProfileId?: string

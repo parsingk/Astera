@@ -7,6 +7,7 @@ import { staleAgentPick, unverifiedCoordinators } from '../lib/coordinatorPick'
 import type { OrchDoor } from '../lib/orchDoor'
 import { PICK_KIND_LABEL, loadAgentPickData, pickItemOf, sessionPickGroups, type PickGroup, type SessionPick } from '../lib/sessionPick'
 import { AccountSelect } from './AccountSelect'
+import { LimitResumeRow } from './LimitResumeRow'
 import { SessionAccountSelect, accountsOnly } from './SessionAccountSelect'
 
 /** Whether the field lists agents: the Host offers them and one is in the list, or picked. Otherwise it is the plain
@@ -15,12 +16,18 @@ export function coordinatorListsAgents(agentsOffered: boolean, groups: readonly 
   return agentsOffered && (!accountsOnly(groups) || value?.kind === 'agent')
 }
 
+/** Whether the limit auto-resume row is drawn: the picked agent is Antigravity (release step 9, preview). Never for an
+ *  account, Claude, Codex or OpenCode, and never where agents are not offered (a remote runtime). */
+export function coordinatorLimitOffered(agentsOffered: boolean, groups: readonly PickGroup[], value: SessionPick | null): boolean {
+  return agentsOffered && value?.kind === 'agent' && pickItemOf(groups, value)?.kind === 'antigravity'
+}
+
 /** The coordinator of a new Job, as New Session picks its account: Claude and Codex accounts, and, where the Host offers
  *  them, the terminal-capable Antigravity and OpenCode agents with the catalog's "unverified" beside them. An agent is
  *  given the Claude/Codex account it may hand work to. With no agent to list the field is the plain account list it always
  *  was (coordinatorListsAgents). */
 export function CoordinatorField({
-  accounts, agentsOffered, value, onChange, workerAccountId, onWorkerAccount, door, children
+  accounts, agentsOffered, value, onChange, workerAccountId, onWorkerAccount, door, limit, children
 }: {
   accounts: Account[]
   /** Whether Antigravity and OpenCode are listed (`agentCoordinatorsOffered`). */
@@ -30,6 +37,8 @@ export function CoordinatorField({
   workerAccountId: string | null
   onWorkerAccount: (id: string) => void
   door: Pick<OrchDoor, 'command' | 'runtimeId' | 'projectKey'>
+  /** The limit auto-resume choice an Antigravity coordinator is started with: whether it is ticked and its text. */
+  limit?: { on: boolean; onOn: (v: boolean) => void; prompt: string; onPrompt: (v: string) => void }
   /** Drawn at the end of the field (a note about the account list). */
   children?: React.ReactNode
 }): React.JSX.Element {
@@ -78,6 +87,13 @@ export function CoordinatorField({
     if (agent === null || accounts.length === 0) return
     if (workerAccountId === null || !accounts.some((a) => a.id === workerAccountId)) onWorkerAccount(accounts[0].id)
   }, [agent, accounts, workerAccountId, onWorkerAccount])
+  const limitOffered = limit !== undefined && coordinatorLimitOffered(agentsOffered, groups, value)
+  // A tick does not outlive the pick it was made for: it is sent only for an Antigravity coordinator
+  const limitOn = limit?.on === true
+  const limitOnOn = limit?.onOn
+  useEffect(() => {
+    if (limitOn && !limitOffered) limitOnOn?.(false)
+  }, [limitOn, limitOffered, limitOnOn])
   const listsAgents = coordinatorListsAgents(agentsOffered, groups, value)
   const agentName = item !== undefined && item.kind !== 'custom' ? PICK_KIND_LABEL[item.kind].replace('(Gemini)', '') : (item?.name ?? '')
 
@@ -103,6 +119,11 @@ export function CoordinatorField({
           <label>{t('jobs.new.workerAccount')}</label>
           <AccountSelect accounts={accounts} value={workerAccountId ?? accounts[0].id} onChange={onWorkerAccount} />
           {agentName !== '' && <p className="modal-hint">{t('jobs.new.workerAccountHint', { agent: agentName })}</p>}
+        </div>
+      )}
+      {limitOffered && (
+        <div className="field">
+          <LimitResumeRow on={limit.on} onOn={limit.onOn} prompt={limit.prompt} onPrompt={limit.onPrompt} />
         </div>
       )}
     </>

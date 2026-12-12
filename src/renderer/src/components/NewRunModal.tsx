@@ -6,6 +6,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import { formFailure, type OrchDoor } from '../lib/orchDoor'
 import { CoordinatorField } from './CoordinatorField'
 import { coordinatorArgsOf } from '../lib/coordinatorPick'
+import { limitResumeFields } from '../lib/agentTerminals'
 import type { SessionPick } from '../lib/sessionPick'
 import { AgentProfileField } from './AgentProfileField'
 import { useAgentProfiles } from '../lib/agentProfiles'
@@ -58,6 +59,9 @@ export function NewRunModal({
   const [coordinator, setCoordinator] = useState<SessionPick | null>(null)
   /** The Claude/Codex account an agent coordinator hands work to (CoordinatorField preselects the first). */
   const [workerAccountId, setWorkerAccountId] = useState<string | null>(null)
+  /** An Antigravity coordinator's limit auto-resume: ticked, and its text (CoordinatorField draws it; it starts unticked). */
+  const [limitOn, setLimitOn] = useState(false)
+  const [limitPrompt, setLimitPrompt] = useState('')
   /** 이 Job 의 Task 들이 따로 고르지 않으면 쓰는 에이전트 프로필(Agent Profiles design §6). '' 는 없음.
    *  코디네이터 계정은 바꾸지 않는다: 코디네이터는 Astera 의 역할이라 프로필 없이 뜬다. 짝 지은 Runtime 의 Job 에는
    *  고르는 칸이 없다: 이 컴퓨터의 프로필은 그 Runtime 에 없다. */
@@ -102,7 +106,7 @@ export function NewRunModal({
         // 거절한다(server.ts).
         concurrency,
         // **언제나 보낸다** — 아래 버튼이 계정 없이는 눌리지 않는다
-        ...coordinatorArgsOf(coordinator, workerAccountId),
+        ...coordinatorArgsOf(coordinator, workerAccountId, limitResumeFields(true, limitOn, limitPrompt).limitResume),
         // **`auto` 는 예약에도 보낸다.** 뜻은 "앱이 이것을 돌린다" 이고, 예약도 앱이 돌린다 —
         // 발화가 앱의 ticker 다. 이 UI 로 만든 Run 은 언제나 자동이므로 사용자에게 스위치를 주지
         // 않는다(스펙 5절).
@@ -212,6 +216,7 @@ export function NewRunModal({
             workerAccountId={workerAccountId}
             onWorkerAccount={setWorkerAccountId}
             door={door}
+            limit={{ on: limitOn, onOn: setLimitOn, prompt: limitPrompt, onPrompt: setLimitPrompt }}
           >
             {accounts.length === 0 && (
               // A Runtime's accounts are added on that machine: "add one under Settings" here would not help.

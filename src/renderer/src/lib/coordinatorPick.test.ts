@@ -10,6 +10,10 @@ describe('coordinatorArgsOf', () => {
   it('an agent pick sends coordinatorAgent and the worker account', () => {
     expect(coordinatorArgsOf({ kind: 'agent', id: 'ext_0000000a' }, 'acc_w')).toEqual({ coordinatorAgent: 'ext_0000000a', workerAccount: 'acc_w' })
   })
+  it('an agent pick sends the limit choice, an account pick never does', () => {
+    expect(coordinatorArgsOf({ kind: 'agent', id: 'ext_0000000a' }, 'acc_w', { prompt: 'go on' })).toEqual({ coordinatorAgent: 'ext_0000000a', workerAccount: 'acc_w', coordinatorLimitResume: { prompt: 'go on' } })
+    expect(coordinatorArgsOf({ kind: 'account', id: 'acc_1' }, null, {})).toEqual({ coordinatorAccount: 'acc_1' })
+  })
   it('an agent pick with no worker account sends no workerAccount', () => {
     const a = coordinatorArgsOf({ kind: 'agent', id: 'ext_0000000a' }, null)
     expect(a).toEqual({ coordinatorAgent: 'ext_0000000a' })

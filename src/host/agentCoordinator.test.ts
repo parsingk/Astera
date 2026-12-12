@@ -43,6 +43,12 @@ describe('startAgentCoordinator', () => {
     expect(prompt).not.toMatch(/[\r\n\\]/)
   })
 
+  it('startAgentCoordinator creates the terminal with limitResume', async () => {
+    const create = vi.fn(async () => row)
+    await startAgentCoordinator({ specsDir: dir, terminals: { create } }, { ...run, limitResume: { prompt: 'go on' } })
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ coordinator: true, limitResume: { prompt: 'go on' } }), { callerBoxed: false })
+  })
+
   it('a create that fails rejects with its error', async () => {
     const refused = Object.assign(new Error('no agent is registered as ext_0000a9a9'), { code: 'NOT_FOUND' })
     const create = vi.fn(async (): Promise<HostSession> => {

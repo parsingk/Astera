@@ -6,6 +6,7 @@ import { FAILURE_LIMIT, MAX_REVIEW_ROUNDS } from '../../../core/orchestration/ty
 import { useI18n } from '../i18n/I18nProvider'
 import { CoordinatorField } from './CoordinatorField'
 import { coordinatorArgsOf } from '../lib/coordinatorPick'
+import { limitResumeFields } from '../lib/agentTerminals'
 import type { SessionPick } from '../lib/sessionPick'
 import { Select } from './Select'
 import { failureLine } from './pluginsText'
@@ -171,6 +172,8 @@ export interface SourceJobViewProps {
   agentsOffered?: boolean
   onCoordinator?(p: SessionPick | null): void
   onWorkerAccount?(id: string): void
+  /** An Antigravity coordinator's limit auto-resume (CoordinatorField's `limit`). */
+  limit?: { on: boolean; onOn: (v: boolean) => void; prompt: string; onPrompt: (v: string) => void }
   convergence: boolean
   /** The GitHub lifecycle (G7a): off by default; on, convergence is on with it. */
   github: boolean
@@ -343,6 +346,7 @@ export function SourceJobView(p: SourceJobViewProps): React.JSX.Element {
             workerAccountId={p.workerAccount ?? null}
             onWorkerAccount={(id) => p.onWorkerAccount?.(id)}
             door={p.door ?? NO_DOOR}
+            limit={p.limit}
           >
             {p.accounts.length === 0 && <p className="warn-text">{t('jobs.task.accountEmpty')}</p>}
           </CoordinatorField>
@@ -413,6 +417,8 @@ export function SourceJobModal({
   const [pane, setPane] = useState<PaneState>(EMPTY_PANE)
   const [coordinator, setCoordinator] = useState<SessionPick | null>(null)
   const [workerAccount, setWorkerAccount] = useState<string | null>(null)
+  const [limitOn, setLimitOn] = useState(false)
+  const [limitPrompt, setLimitPrompt] = useState('')
   const coordinatorDoor = useMemo(() => localDoor(window.api, projectPath), [projectPath])
   const [convergence, setConvergence] = useState(false)
   const [github, setGithub] = useState(false)
@@ -528,7 +534,7 @@ export function SourceJobModal({
           source: sourceRef.current,
           item: item.id,
           projectPath,
-          ...coordinatorArgsOf(coordinator, workerAccount),
+          ...coordinatorArgsOf(coordinator, workerAccount, limitResumeFields(true, limitOn, limitPrompt).limitResume),
           ...(convergence || github ? { convergence: true } : {}),
           ...(github ? { githubLifecycle: true } : {})
         })
@@ -566,6 +572,7 @@ export function SourceJobModal({
       account={coordinator?.kind === 'account' ? coordinator.id : ''}
       agent={coordinator?.kind === 'agent' ? coordinator.id : undefined}
       workerAccount={workerAccount}
+      limit={{ on: limitOn, onOn: setLimitOn, prompt: limitPrompt, onPrompt: setLimitPrompt }}
       agentsOffered={agentCoordinators}
       door={coordinatorDoor}
       onCoordinator={setCoordinator}

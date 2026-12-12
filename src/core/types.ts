@@ -20,6 +20,7 @@ import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, Kind
 import type { PresetKey, ReviewerSettings } from './settings/externalReviewers'
 import type { AgentDetection } from './agents/detect'
 import type { AgentUsageStore } from './agentTerminals/usage'
+import type { AgentLimitChoice } from './agentTerminals/limitChoice'
 import type { TextSearchAnswer } from './files/textMatch'
 import type { Diagnostic } from './problems/diagnostic'
 import type { PanelRefusalCode } from './plugins/pluginRows'
@@ -2454,7 +2455,7 @@ export type SourcesCallAnswer = PluginsCallAnswer
 
 /** Who coordinates a Job made from a source: a Claude or Codex account, or a registered Antigravity or OpenCode agent and
  *  the worker account the work it hands to Claude or Codex starts on (release step 2). The Host's run-create checks it. */
-export type SourceJobCoordinator = { coordinatorAccount: string } | { coordinatorAgent: string; workerAccount?: string }
+export type SourceJobCoordinator = { coordinatorAccount: string } | { coordinatorAgent: string; workerAccount?: string; coordinatorLimitResume?: AgentLimitChoice }
 
 /** The Jobs view's "+ From a source" (plugin Phase 4c): the Host's job-source commands, as the app, and no other. A
  *  project is named by its folder; main finds its id. */

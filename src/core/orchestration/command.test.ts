@@ -12248,6 +12248,13 @@ describe('an agent coordinator is started where an account coordinator is', () =
     const released = coordinatorReleaseOf(deps.getState(), sessionId, 0)
     if (released) await deps.setState(released.state)
   }
+  const app = { sessionId: '', role: 'app' as const }
+  /** A Job as the app's New Run makes one: the person's own caller, the only one that may send coordinatorLimitResume. */
+  const appJob = async (deps: OrchServerDeps, extra: Record<string, unknown> = {}): Promise<string> => {
+    const r = await handleCommand(deps, app, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c', ...extra })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    return (r.body as { id: string }).id
+  }
   /** What the n-th start sent, and that it sent no account and no sandbox. */
   const sent = (deps: ReturnType<typeof setup>, n = 0) => {
     const a = deps.startCoordinator.mock.calls[n][0] as Record<string, unknown>
@@ -12268,6 +12275,39 @@ describe('an agent coordinator is started where an account coordinator is', () =
     // The planning brief names the worker account as the only one
     expect(a.brief).toContain('- Account: `--account acc_c`, the only Claude or Codex account you may use;')
     expect(a.brief).not.toContain('accounts list --json')
+  })
+
+  it('run-create from the app passes the choice to the agent coordinator start, and a scheduled Job\'s Run starts with it too', async () => {
+    const deps = setup()
+    const jobId = await appJob(deps, { coordinatorLimitResume: { prompt: '  go on  ' } })
+    expect(deps.getState().jobs[0].coordinatorLimitResume).toEqual({ prompt: 'go on' })
+    expect((await handleCommand(deps, app, 'run-start', { run: jobId })).status).toBe(200)
+    expect(sent(deps)).toMatchObject({ agentId: 'ext_agy', limitResume: { prompt: 'go on' } })
+    // Without a choice nothing is sent
+    const plain = setup()
+    await as(plain, 'run-start', { run: await agentJob(plain) })
+    expect(sent(plain)).not.toHaveProperty('limitResume')
+    // A scheduled Job's fire
+    const fired = setup()
+    const scheduled = await appJob(fired, { schedule: { kind: 'daily', time: '09:00' }, coordinatorLimitResume: {} })
+    await as(fired, 'run-start', { run: scheduled })
+    const f = await as(fired, 'run-spawn', { run: scheduled, unlessRunning: true })
+    expect(f.status, JSON.stringify(f.body)).toBe(200)
+    expect(fired.startCoordinator.mock.calls.length).toBeGreaterThan(0)
+    for (const [call] of fired.startCoordinator.mock.calls) expect(call).toMatchObject({ agentId: 'ext_agy', limitResume: {} })
+  })
+
+  it('run-create from an agent caller, or without a coordinator agent, with coordinatorLimitResume is refused', async () => {
+    const deps = setup()
+    for (const caller of [{ sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: 'sess_x', role: 'app' as const }, { sessionId: '', role: 'controller' as const }, person]) {
+      const r = await handleCommand(deps, caller, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', coordinatorLimitResume: {} })
+      expect(r.status).toBe(403)
+    }
+    expect(deps.getState().jobs).toEqual([])
+    const noAgent = await handleCommand(deps, app, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorLimitResume: {} })
+    expect([noAgent.status, (noAgent.body as { error: string }).error]).toEqual([400, 'coordinatorLimitResume goes with a coordinator agent'])
+    const text = await handleCommand(deps, app, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', coordinatorLimitResume: { prompt: 5 } })
+    expect([text.status, (text.body as { error: string }).error]).toEqual([400, 'coordinatorLimitResume.prompt is text'])
   })
 
   it('run-start of a coordinator-agent Job starts the agent and attaches its agt_ session', async () => {

@@ -1,16 +1,22 @@
 // The coordinator pick of New Run and the source-Job screen (universal agents, app agent coordinator Task 6): what the
 // pick sends to the Host, which agents it marks unverified, and when agents are offered at all. Node-free.
 import { HOST_FEATURE_AGENT_COORDINATOR } from '../../../core/host/protocol'
+import type { AgentLimitChoice } from '../../../core/agentTerminals/limitChoice'
 import type { CommandReply } from './orchDoor'
 import type { SessionPick } from './sessionPick'
 
 /** The coordinator fields a create sends. An account pick is `coordinatorAccount`; an agent pick is `coordinatorAgent`
- *  with the Claude/Codex worker account it may hand work to, when one is picked. The two never go together. */
+ *  with the Claude/Codex worker account it may hand work to, when one is picked, and the limit auto-resume choice when given. The two never go together. */
 export function coordinatorArgsOf(
-  pick: SessionPick, workerAccountId: string | null
-): { coordinatorAccount: string } | { coordinatorAgent: string; workerAccount?: string } {
+  pick: SessionPick, workerAccountId: string | null, limitResume?: AgentLimitChoice
+): { coordinatorAccount: string } | { coordinatorAgent: string; workerAccount?: string; coordinatorLimitResume?: AgentLimitChoice } {
   if (pick.kind === 'account') return { coordinatorAccount: pick.id }
-  return { coordinatorAgent: pick.id, ...(workerAccountId !== null && workerAccountId !== '' ? { workerAccount: workerAccountId } : {}) }
+  return {
+    coordinatorAgent: pick.id,
+    ...(workerAccountId !== null && workerAccountId !== '' ? { workerAccount: workerAccountId } : {}),
+    // Release step 9: an Antigravity coordinator's limit auto-resume, when the person ticked it
+    ...(limitResume !== undefined ? { coordinatorLimitResume: limitResume } : {})
+  }
 }
 
 /** The `ref`s of the coordinator entries an `agents-eligible --role coordinator` answer gives the status `unverified`.
