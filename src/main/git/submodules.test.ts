@@ -27,7 +27,11 @@ async function fixture(): Promise<{ lib: string; main: string; l0: string }> {
 
 const byPath = (rows: { path: string; state: string }[] | null): Record<string, string> => Object.fromEntries((rows ?? []).map((r) => [r.path, r.state]))
 
-describe('readSubmodules', () => {
+// Each case builds its repositories with a dozen synchronous git calls: about 5 s alone, up to 40 s on the full local
+// suite (2026-12-12), past the 30 s default
+const REAL_GIT = { timeout: 60_000 }
+
+describe('readSubmodules', REAL_GIT, () => {
   it('reads every path exactly as git lists it, each at its recorded commit', async () => {
     const { main, l0 } = await fixture()
     const rows = await readSubmodules(main)
@@ -83,7 +87,7 @@ describe('readSubmodules', () => {
   })
 })
 
-describe('updateSubmodule', () => {
+describe('updateSubmodule', REAL_GIT, () => {
   it('initialises and checks out an uninitialized one', async () => {
     const { main } = await fixture()
     gitSync(main, ['submodule', 'deinit', '-q', '-f', '--', 'a (b)'])
