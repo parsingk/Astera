@@ -851,7 +851,8 @@ describe('createReviewStarter with an external reviewer', () => {
 
   // Fix round 2: the Dispatch of a review that fails into a question is removed; its usage moves to the Run's carry
   it.each([
-    ['times out', { mode: 'hang-prompt', timeoutMs: 600, agentArgs: ['--usage-update'] }],
+    // The budget runs from the spawn, and the usage must be reported inside it: 3 s, not 600 ms (the full local suite)
+    ['times out', { mode: 'hang-prompt', timeoutMs: 3_000, agentArgs: ['--usage-update'] }],
     ['crashes', { mode: 'exit-mid-turn', agentArgs: ['--usage-update'] }]
   ] as const)('a review that %s into a question keeps its usage in the Run (attempt counted, cost not doubled)', async (_name, o) => {
     const h = rig({ ...o, agentArgs: [...o.agentArgs] })

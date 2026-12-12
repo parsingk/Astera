@@ -274,7 +274,9 @@ describe('external agent work', () => {
 
   // Universal agents Task 21c, fix round 1: a turn that never answered still used what the agent reported before it ended
   it('a timed-out turn keeps the usage the agent had reported, and the Run counts it', async () => {
-    const r = rig({ mode: 'hang-prompt', timeoutMs: 300, agentArgs: ['--usage-update'] })
+    // The budget runs from the spawn: the fake agent must start, open a session and report its usage inside it. 300 ms
+    // was not always enough on the full local suite (2026-12-12)
+    const r = rig({ mode: 'hang-prompt', timeoutMs: 3_000, agentArgs: ['--usage-update'] })
     const id = await r.start()
     await until(() => r.task().status === 'blocked', 'the Gate')
     await r.works.idle()
