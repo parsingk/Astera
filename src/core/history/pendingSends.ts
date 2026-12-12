@@ -12,12 +12,27 @@ export interface PendingSend {
   seen: number
 }
 
+/** The two built-ins a Codex chat runs through their own methods (`CODEX_CHAT_COMMANDS` in
+ *  core/chat/codexAdapter.ts, which a test keeps in step with this list). */
+const CODEX_TURNLESS = ['/compact', '/review']
+
+/**
+ * Whether a send is one that Codex runs without writing a user turn for it, so no transcript record
+ * will ever settle its echo. The send's own success is the signal to drop it. Exactly the trimmed
+ * command, as the adapter reads it; any other text goes as a turn.
+ */
+export function leavesNoUserTurn(provider: string | null, text: string): boolean {
+  return provider === 'codex' && CODEX_TURNLESS.includes(text.trim())
+}
+
+// Trailing whitespace is ignored on both sides: a command picked from the `/` list is sent as
+// `/compact ` while the transcript draws the typed command without the space.
 function userTextCount(turns: readonly ConvTurn[], text: string): number {
   let n = 0
   for (const turn of turns) {
     if (turn.role !== 'user') continue
     const first = turn.parts[0]
-    if (first && first.kind === 'text' && first.text === text) n++
+    if (first && first.kind === 'text' && first.text.trimEnd() === text.trimEnd()) n++
   }
   return n
 }
@@ -36,7 +51,7 @@ export function sendPending(
   id: string,
   at: number
 ): PendingSend[] {
-  const sameAlreadyWaiting = pending.filter((p) => p.text === text).length
+  const sameAlreadyWaiting = pending.filter((p) => p.text.trimEnd() === text.trimEnd()).length
   return [...pending, { id, text, at, seen: userTextCount(turns, text) + sameAlreadyWaiting }]
 }
 

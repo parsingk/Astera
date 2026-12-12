@@ -38,6 +38,7 @@ import {
   isAwaitingReply,
   isWorkingNow,
   sendPending,
+  leavesNoUserTurn,
   unsettledSends,
   dropPending,
   type PendingSend
@@ -844,6 +845,11 @@ export function ConversationPane({
       setPending((prev) => sendPending(prev, turns, text, echoId, Date.now()));
       try {
         await window.api.chat.send(sessionId, text);
+        // A Codex built-in ran through its own method and writes no user record, so nothing would
+        // ever settle its copy: it goes once the send has succeeded.
+        if (leavesNoUserTurn(chat === null ? null : chat.provider, text)) {
+          setPending((prev) => dropPending(prev, echoId));
+        }
       } catch (err) {
         // Refused, so nothing was sent and the copy has to go with the toast rather than sit there
         // for a minute claiming otherwise. The text is still in the person's hands — the composer
@@ -859,7 +865,7 @@ export function ConversationPane({
       forgetDraft(sessionId);
       composerValueRef.current = null;
     },
-    [sessionId, turns]
+    [sessionId, turns, chat]
   );
   sendTextRef.current = sendText;
 

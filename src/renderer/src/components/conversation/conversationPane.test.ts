@@ -472,3 +472,10 @@ describe('the + button', () => {
     expect(attach).toMatch(/onPick === null\) return null/)
   })
 })
+
+describe('a Codex built-in sent from the pane', () => {
+  it('drops its pending echo once the send succeeds, since Codex writes no user record for it', () => {
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ConversationPane.tsx'), 'utf8')
+    expect(src).toMatch(/await window\.api\.chat\.send\(sessionId, text\);\s*[\s\S]{0,400}leavesNoUserTurn\(chat === null \? null : chat\.provider, text\)\) \{\s*setPending\(\(prev\) => dropPending\(prev, echoId\)\)/)
+  })
+})
