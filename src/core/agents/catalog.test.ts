@@ -193,12 +193,11 @@ describe('catalog reasons and keys', () => {
   it('native non-role capabilities follow the baseline', () => {
     for (const id of ['claude', 'codex']) {
       const c = catalogEntry(id)!.capabilities
-      for (const k of ['structuredChat', 'streaming', 'toolCalls', 'permission', 'resume', 'accountRolling', 'cancel', 'modelSelection', 'filesystemIsolation'] as const) {
+      for (const k of ['structuredChat', 'streaming', 'toolCalls', 'permission', 'resume', 'accountRolling', 'cancel', 'modelSelection', 'filesystemIsolation', 'accountSelection', 'mcp'] as const) {
         expect(c[k].status).toBe('supported')
       }
       expect(c.resume.value).toBe('native')
       expect(c.fork.status).toBe('unsupported')
-      expect(c.mcp).toMatchObject({ status: 'unverified', reason: 'not run' })
     }
     expect(catalogEntry('claude')!.capabilities.usage).toMatchObject({ status: 'supported', value: 'reported' })
     expect(catalogEntry('codex')!.capabilities.usage).toMatchObject({ status: 'unsupported', value: 'unavailable' })

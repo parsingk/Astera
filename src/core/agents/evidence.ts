@@ -16,7 +16,8 @@ type Cap = EvidenceRecord['capability']
 const NATIVE = ['claude', 'codex'] as const
 const ACP_IDS = ['google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli'] as const
 
-// Shipped native features the baseline's capabilities block marks present (usageMeter only for claude).
+// Shipped native features the baseline's capabilities block marks present (usageMeter only for claude), and two long-standing Astera
+// features the baseline did not measure: the account chosen per session and the MCP servers shared with the sessions.
 const NATIVE_FEATURES: [Cap, string][] = [
   ['structuredChat', 'src/core/chat (structured stream, shipped)'],
   ['streaming', 'src/core/chat (structured stream, shipped)'],
@@ -27,6 +28,8 @@ const NATIVE_FEATURES: [Cap, string][] = [
   ['limitResume', 'src/core/rolling (account rolling, shipped)'],
   ['cancel', 'session process end (shipped)'],
   ['modelSelection', 'model choice per session (shipped)'],
+  ['accountSelection', 'account choice per session (shipped)'],
+  ['mcp', 'MCP servers shared with Claude Code and Codex sessions (shipped; Settings > MCP & Skills)'],
   ['filesystemIsolation', "the CLI's own sandbox (sandbox design 6, shipped)"],
 ]
 

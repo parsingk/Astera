@@ -25,6 +25,8 @@ describe('agentSupportTable', () => {
     expect(lines[0]).toBe(HEADER)
     const rows = lines.filter((l, i) => i > 1 && l.startsWith('|'))
     expect(rows).toHaveLength(BUILTIN_CATALOG.length)
+    // in catalog order: each row starts with that entry's name
+    BUILTIN_CATALOG.forEach((e, i) => expect(rows[i].startsWith(`| ${e.name}`)).toBe(true))
   })
 
   it('a capability with contract evidence only is Unverified, never Supported', () => {
