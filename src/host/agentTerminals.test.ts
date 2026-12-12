@@ -2367,6 +2367,21 @@ describe('agent terminals: limit resume (release step 9)', () => {
     off()
   })
 
+  it('a stop of an ended session whose limit wait was set answers wait-ended, and tells stop', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, row, 'antigravity', 'conv-1')
+    const after = managerOf(profileDir, [AGY])
+    await after.m.boot()
+    await after.m.setLimitWait(row.id, { resetTime: null, weekly: false, retryAt: '2026-12-13T00:00:00.000Z', outputAtArm: 5 })
+    const told: Array<[string, unknown]> = []
+    after.m.onAgyEvent((id, e) => told.push([id, e]))
+    expect(await after.m.stop(row.id)).toEqual({ via: 'wait-ended' })
+    expect(told).toEqual([[row.id, { t: 'stop' }]])
+    expect(after.ptys.killed).toEqual([])
+  })
+
   it('limitResume is kept in the record and survives a resume', async () => {
     const { profileDir, cwd } = folders()
     const { m, ptys } = managerOf(profileDir, [AGY])

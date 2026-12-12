@@ -399,9 +399,10 @@ export interface AgentTerminalsPort {
   /** Remembers the Slack thread the session owns (null: none), in its record, so a Host restart finds it. An unknown id is ignored. */
   setSlackThread(id: string, t: NotedThread | null): void
   /** Ends the session's pty: `killed` once it is sent its kill (the end itself comes through the pty's exit, as any end
-   *  does), `already-closed` for a session that is not running. The record and the folder stay: a resume needs them.
+   *  does), `already-closed` for a session that is not running, `wait-ended` for one that is not running and whose record held a
+   *  usage-limit wait, which the stop ended. The record and the folder stay: a resume needs them.
    *  Rejects `code: 'BUSY'` while the session is being resumed, `code: 'NOT_FOUND'` for an id this Host does not hold. */
-  stop(id: string): Promise<{ via: 'killed' | 'already-closed' }>
+  stop(id: string): Promise<{ via: 'killed' | 'already-closed' | 'wait-ended' }>
   /** Starts the agent again in the same session (id, folder, cwd, title and record) on the conversation it last
    *  reported: agy with `--conversation`, OpenCode with `--session`. Asking, the version gate and the session's files are
    *  read and written again, as at a start, and the last run's status is cleared first. Rejects, before anything is

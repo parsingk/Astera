@@ -506,6 +506,17 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
     expect((await h.remote.change('sessions-resume', { id: 'agt_0000000000ff' }, marked))!.status).toBe(404)
   })
 
+  it('sessions-stop of an ended session that held a limit wait is 200 wait-ended and marked; with no wait it is 409 ended', async () => {
+    const h = await agentRig()
+    let marks = 0
+    const marked = () => void (marks += 1)
+    await h.agentTerminals.setLimitWait(NO_CONV, { resetTime: null, weekly: false, retryAt: '2026-12-13T00:00:00.000Z', outputAtArm: 5 })
+    expect(await h.remote.change('sessions-stop', { id: NO_CONV }, marked)).toEqual({ status: 200, body: { stopped: true, via: 'wait-ended' } })
+    expect(marks).toBe(1)
+    expect(await h.remote.change('sessions-stop', { id: GONE }, marked)).toEqual({ status: 409, body: { error: `session ${GONE} has ended` } })
+    expect(marks).toBe(1)
+  })
+
   it('a resume refused is 409 with its code: NO_CONVERSATION, BUSY, NOT_FOUND, Enforce and a sandboxed caller', async () => {
     const h = await agentRig({ sandboxed: 'ses-box' })
     const marked = () => {}

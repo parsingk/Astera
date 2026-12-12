@@ -801,7 +801,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
 
   const noSession = (id: string): CodedError => coded(`no agent terminal session ${id} on this Host`, 'NOT_FOUND')
 
-  async function stop(id: string): Promise<{ via: 'killed' | 'already-closed' }> {
+  async function stop(id: string): Promise<{ via: 'killed' | 'already-closed' | 'wait-ended' }> {
     const s = sessions.get(id)
     if (s === undefined) throw noSession(id)
     if (s.resuming) {
@@ -814,7 +814,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     // comes here. So a session already closed is told stopped too: its limit wait ends with it, else the wait would
     // reopen the session the person closed (ruling R9)
     tellAgy(s, { t: 'stop' })
-    if (!s.alive || s.ptyId === null) return { via: 'already-closed' }
+    // Not running: `wait-ended` when its record held a limit wait (the stop ended it), else `already-closed`
+    if (!s.alive || s.ptyId === null) return { via: s.rec.limitWait !== undefined ? 'wait-ended' : 'already-closed' }
     // Its end comes through the pty's exit, as any end does. A second stop before it sends the registry's second kill,
     // which ends the process tree
     d.ptys.kill(s.ptyId)

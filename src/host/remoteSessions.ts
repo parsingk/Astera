@@ -467,6 +467,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     if (cmd === 'sessions-stop') {
       try {
         const r = await at.stop(id)
+        // `wait-ended` (an ended session whose limit wait the stop ended) answers success below, as `killed` does
         if (r.via === 'already-closed') return ended(id)
         marked()
         return { status: 200, body: { stopped: true, via: r.via } }
