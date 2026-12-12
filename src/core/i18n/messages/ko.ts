@@ -2357,6 +2357,11 @@ export const ko = {
   'session.resume.crossAccountHint': '전사를 이 계정으로 복사한 뒤 이어갑니다 (원본 전사는 보존).',
   'session.resume.rollChainHint': '한도 도달 시 이 순서로 전환합니다: {chain}',
   'session.resume.confirm': '이어하기',
+  // Release step 7, Task 6: 세션 이어하기 to another agent (a new session briefed by the continue memo)
+  'session.resume.otherAgent': '{agent}로 새로 시작합니다. 작업, 바뀐 파일, 미완료, 최근 대화 요약만 넘깁니다.',
+  'session.resume.nothingToCarry': '이어 갈 대화 내용이 없습니다',
+  'session.resume.entryGone': '이 대화가 기록에 더는 없어서 아무것도 시작하지 않았습니다.',
+  'session.resume.pointerMangled': '이어 갈 내용을 {agent}에 넘기지 못해서 아무것도 시작하지 않았습니다.',
   // TerminalView.tsx — only the rolling banner and the loading/exit overlays the renderer draws (main's direct PTY
   // writes are separate and handled elsewhere)
   'session.terminal.rollSwitching': "'{label}'(으)로 이어가는 중…",

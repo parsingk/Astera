@@ -26,6 +26,11 @@ const ENFORCE =
 const SANDBOX_ACP = /SANDBOX_UNAVAILABLE:\s*acp-agent\b/
 const SANDBOX_AGENT_TERMINAL = /SANDBOX_UNAVAILABLE:\s*agent-terminal\b/
 const CLI_NAMES = { claude: 'Claude Code', codex: 'Codex' } as const
+// A continue in another Claude or Codex account from History (release step 7, Task 5: main's continueSpawn) that started
+// nothing: nothing of the conversation could be read, the history no longer has the row, or the memo's pointer would be
+// garbled on Codex's command line (only a Codex terminal is refused for that). The code stands alone: a longer code that
+// ends in the same words (LOCAL_HISTORY_NOT_FOUND) is not one of these.
+const CONTINUE_REFUSED = /(?:^|[^A-Z_])(NO_CONVERSATION|NOT_FOUND|POINTER_MANGLED):/
 
 function enforceMessage(m: RegExpExecArray): Message {
   const cli = CLI_NAMES[(m[2] ?? 'claude') as keyof typeof CLI_NAMES]
@@ -85,6 +90,12 @@ export function spawnErrorMessage(raw: string): Message {
   if (missing) return { key: 'session.spawn.cwdMissing', params: { path: missing[1] } }
   const unreachable = CWD_UNREACHABLE.exec(raw)
   if (unreachable) return { key: 'session.spawn.cwdUnreachable', params: { path: unreachable[1] } }
+  const refused = CONTINUE_REFUSED.exec(raw)
+  if (refused) {
+    if (refused[1] === 'NO_CONVERSATION') return { key: 'session.resume.nothingToCarry' }
+    if (refused[1] === 'NOT_FOUND') return { key: 'session.resume.entryGone' }
+    return { key: 'session.resume.pointerMangled', params: { agent: 'Codex' } }
+  }
   return worktreeErrorMessage(raw)
 }
 

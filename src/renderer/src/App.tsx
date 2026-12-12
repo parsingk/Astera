@@ -2236,6 +2236,9 @@ export default function App(): React.JSX.Element {
     schedule?: ScheduleConfig
     /** The old session id, for when an existing tab's session id has to be swapped, as on a restart */
     replacesSessionId?: string
+    /** History's 세션 이어하기 on another kind's account (release step 7, Task 6): a new session briefed by that row's
+     *  continue memo, which main builds (Task 5) */
+    continueFrom?: { entryId: string }
   }): Promise<void> => {
     // Once creation succeeds, the worktree is not rolled back even if a later step fails (the registry
     // is persistent by design) — kept outside the try so the catch can tell the user it is still there
@@ -2275,7 +2278,8 @@ export default function App(): React.JSX.Element {
         // sends none with a picked profile, and a restart sends the one the session already resolved
         ...spawnPermission(opts),
         unattendedPermission: opts.unattendedPermission, // chat takeover P8: hold, or deny after 60 s
-        schedule: opts.schedule
+        schedule: opts.schedule,
+        ...(opts.continueFrom !== undefined ? { continueFrom: opts.continueFrom } : {})
       })
       // The default account mapping is keyed on the original repo — a worktree path is new every time and mappings must not pile up
       if (opts.saveDefault)
@@ -3375,8 +3379,28 @@ export default function App(): React.JSX.Element {
       /** The profile the resume carries, decided once by ResumeDialog (an open tab's, else the recorded one): its MCP
        *  servers come back and its permission decides */
       agentProfileId?: string
+      /** Another kind's account picked (release step 7, Task 6): the conversation is continued, not resumed */
+      continueFrom?: { entryId: string }
     }
   ): void => {
+    // Another kind's account (ruling 7): a new conversation briefed by this one's continue memo, so neither the transcript
+    // nor a resume id goes with it (main's continueSpawn would drop them anyway)
+    if (opts.continueFrom !== undefined) {
+      void spawn({
+        accountIds: opts.accountIds,
+        cwd,
+        saveDefault: false,
+        kind: opts.kind,
+        continueFrom: opts.continueFrom,
+        roll: opts.roll,
+        rollPrompt: opts.rollPrompt,
+        slackNotify: opts.slackNotify,
+        bypassPermissions: opts.bypassPermissions,
+        ...(opts.agentProfileId !== undefined ? { agentProfileId: opts.agentProfileId } : {}),
+        schedule: opts.schedule
+      })
+      return
+    }
     void spawn({
       // Resume under the selected account — the original account resumes as-is, a different one has the
       // transcript copied by ipc. With rolling on, the chain the modal computed follows [0].

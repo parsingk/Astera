@@ -343,13 +343,18 @@ export function HistoryBrowser({
       bypassPermissions?: boolean
       schedule?: ScheduleConfig
       agentProfileId?: string
+      /** Another kind's account picked in 세션 이어하기 (release step 7, Task 6): a new session briefed by the row's continue
+       *  memo, in place of a resume. */
+      continueFrom?: { entryId: string }
     }
   ) => void
-  /** An Antigravity or OpenCode conversation resumed: the new terminal's tab, opened as New Session opens one. */
+  /** An Antigravity or OpenCode conversation resumed, or any conversation continued in one of them: the new terminal's tab,
+   *  opened as New Session opens one. */
   onOpenAgentTerminal: (tab: AgentTerminalTab) => void
   /** Whether this computer's Host holds agent sessions: an agent conversation's 대화 is offered while it does (round 3, R10). */
   agentSessions: boolean
-  /** An Antigravity or OpenCode conversation resumed under 대화: the new chat session's tab, opened as New Session opens one. */
+  /** An Antigravity or OpenCode conversation resumed under 대화, or any conversation continued in one's chat: the new chat
+   *  session's tab, opened as New Session opens one. */
   onOpenAgentSession: (tab: AcpTabRef) => void
 }): React.JSX.Element {
   const { t } = useI18n()

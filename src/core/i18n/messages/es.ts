@@ -2259,6 +2259,10 @@ export const es: Catalog = {
     'Se copia la transcripción a esta cuenta y luego se reanuda (la transcripción original se conserva).',
   'session.resume.rollChainHint': 'Al llegar al límite, se cambia en este orden: {chain}',
   'session.resume.confirm': 'Reanudar',
+  'session.resume.otherAgent': 'Empieza de nuevo en {agent}. Solo pasa un resumen de la tarea, los archivos cambiados, lo pendiente y la conversación reciente.',
+  'session.resume.nothingToCarry': 'No hay nada de esta conversación que llevar',
+  'session.resume.entryGone': 'Esta conversación ya no está en el historial, así que no se inició nada.',
+  'session.resume.pointerMangled': 'No se pudo pasar el resumen a {agent}, así que no se inició nada.',
   // TerminalView.tsx — the rolling banner and the loading/exit overlays
   'session.terminal.rollSwitching': 'Continuando con «{label}»…',
   'session.terminal.trustAccepting': 'Aceptando automáticamente la confianza de la carpeta…',

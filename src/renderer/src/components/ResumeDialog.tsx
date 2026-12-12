@@ -13,13 +13,18 @@ import { AccountSelect } from './AccountSelect'
 import { AgentBadge } from './ProviderBadge'
 import { Select, type SelectOption } from './Select'
 import { ScheduleFields } from './ScheduleFields'
+import { SessionAccountSelect } from './SessionAccountSelect'
 import { backdropProps } from '../lib/backdrop'
 import { useAgentProfilesNaming } from '../lib/agentProfiles'
 import { localAcpCall, type AcpTabRef } from '../lib/acpSessions'
-import { agentChoices, agentPickAfterLoad, assistantLabel, continueChatConversation, continueConversation, continueDialogState, refusalIsFinal, resumeScheduleHintKey } from '../lib/agentHistory'
+import {
+  agentChoices, agentPickAfterLoad, assistantLabel, continueChatConversation, continueConversation, continueDialogState, continueInAgent, continueOtherCanOpen,
+  continuePickGroups, continueTargetChat, continueTargetLabel, continueTargets, refusalIsFinal, resumeScheduleHintKey, type ContinueTarget
+} from '../lib/agentHistory'
 import { registerAgentScheduleAfterStart } from '../lib/agentSchedule'
 import type { AgentTerminalTab } from '../lib/agentTerminals'
 import { callErrorText } from '../lib/remoteSessions'
+import type { SessionPick } from '../lib/sessionPick'
 import { toast } from '../lib/toast'
 import { permissionFields, resumeAsLine, resumeProfile } from './agentProfilesText'
 
@@ -87,7 +92,14 @@ export function AgentRegistrationSelect({
  *  registrations in the account row for either kind and hides what an agent has no use for (the original account, rolling,
  *  profiles). 대화 is offered as New Session offers its 대화 kind for an agent (`agentSessions`, a registration). Its confirm
  *  starts the agent's terminal or chat session itself (`onOpenAgentTerminal` or `onOpenAgentSession` gets its tab) and says
- *  a refusal here. */
+ *  a refusal here.
+ *
+ *  The other kinds (release step 7, Task 6; the person's option 1, Claude↔Codex included): while another kind's account is
+ *  logged in or another agent is registered, the account row is one list in New Session's group form, the entry's own kind
+ *  first (its rows as before), then the others (continueTargets). Nothing of another kind is ever picked for the person:
+ *  picking one is the consent (ruling 7), and the conversation then starts anew there, briefed by the continue memo main
+ *  builds — an account through the spawn (`continueFrom`), an agent's terminal with the memo's pointer as its first prompt,
+ *  its chat with the memo's text (ruling 8). With only the entry's own kind, the window is exactly as before. */
 export function ResumeDialog({
   entry,
   cwd,
@@ -123,6 +135,9 @@ export function ResumeDialog({
     schedule?: ScheduleConfig
     /** The agent profile the resume carries (resumeProfile), when it carries one. */
     agentProfileId?: string
+    /** Another kind's account picked (release step 7, Task 6): a new session briefed by this history row's continue memo,
+     *  in place of a resume. */
+    continueFrom?: { entryId: string }
   }) => void
   onCancel: () => void
   /** An agent conversation's new terminal tab, once its start was taken. */
@@ -164,6 +179,11 @@ export function ResumeDialog({
   const [refusal, setRefusal] = useState<{ text: string; final: boolean } | null>(null)
   const [starting, setStarting] = useState(false)
   const startingRef = useRef(false)
+  // The other kinds' rows (release step 7, Task 6): the logged-in accounts and the registrations as read (null while read),
+  // and the one picked of another kind (null: the entry's own kind, the window as before)
+  const [loggedInAccounts, setLoggedInAccounts] = useState<Account[] | null>(null)
+  const [allRegs, setAllRegs] = useState<{ id: string; name: string; preset?: string; missing: boolean }[] | null>(null)
+  const [otherPick, setOtherPick] = useState<ContinueTarget | null>(null)
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -178,8 +198,6 @@ export function ResumeDialog({
   const ownerGone = owner === undefined || isGhostAccountId(owner.id)
 
   useEffect(() => {
-    // An agent conversation has no account to log in: its registrations are read below
-    if (entry.agent) return
     let cancelled = false
     // Candidates are only logged-in accounts with the same provider as the original account —
     // resumeAccountOptions does the filtering. Cross-account between codex accounts is supported too,
@@ -189,6 +207,10 @@ export function ResumeDialog({
     ).then((pairs) => {
       if (cancelled) return
       const loggedIn = new Set(pairs.filter(([, ok]) => ok).map(([id]) => id))
+      // Each one is another kind's row too: the other provider's for a Claude or Codex row, all of them for an agent's
+      setLoggedInAccounts(accounts.filter((a) => loggedIn.has(a.id)))
+      // An agent conversation has no account to log in: its registrations are read below
+      if (entry.agent) return
       // The owner goes in as an object: an unregistered owner is not in `accounts`, so looking it up by id
       // would fail and the provider would fall back to claude — offering claude accounts for a codex
       // transcript. Only registered accounts are passed as candidates.
@@ -238,18 +260,22 @@ export function ResumeDialog({
   }, [entry.sessionId])
 
   // An agent conversation continues only in its own folder (a folder that is gone is said, never picked), on a registration
-  // of its agent. Read again for another entry, and nothing said about the last one stays.
+  // of its agent. Read again for another entry, and nothing said about the last one stays. Every entry's window reads the
+  // registrations: the other agents are another kind's rows (release step 7, Task 6).
   useEffect(() => {
-    if (!entry.agent) return
     let cancelled = false
-    setAgentRegs(null)
-    setAgentLoadError(null)
-    setFolderOk(null)
-    setRefusal(null)
-    void window.api.system.pathExists(entry.projectPath).then(
-      (ok) => !cancelled && setFolderOk(ok),
-      () => !cancelled && setFolderOk(false)
-    )
+    setAllRegs(null)
+    setOtherPick(null)
+    if (entry.agent) {
+      setAgentRegs(null)
+      setAgentLoadError(null)
+      setFolderOk(null)
+      setRefusal(null)
+      void window.api.system.pathExists(entry.projectPath).then(
+        (ok) => !cancelled && setFolderOk(ok),
+        () => !cancelled && setFolderOk(false)
+      )
+    }
     // Once the start-up agent search under way ended, as New Session reads them, so a registration it made is listed, with
     // whether each one's program is there (a failed detection read marks none). The settings read itself, not
     // loadAgentPickData, which answers a failed read as an empty list.
@@ -262,12 +288,16 @@ export function ResumeDialog({
         const regs = s.reviewers
           .filter((r) => r.hidden !== true)
           .map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined, missing: det?.commandExists[r.id] === false }))
+        setAllRegs(regs)
+        // A Claude or Codex row lists them only as another kind's rows
+        if (!entry.agent) return
         const own = agentChoices(entry, regs).map(({ id, name, missing }) => ({ id, name, missing }))
         setAgentRegs(own)
         setAgentId((cur) => agentPickAfterLoad(cur, own))
       })
       .catch((err: unknown) => {
-        if (cancelled) return
+        // A Claude or Codex row's window is as before without them
+        if (cancelled || !entry.agent) return
         setAgentLoadError(callErrorText(err))
         setAgentRegs([])
       })
@@ -281,13 +311,16 @@ export function ResumeDialog({
   // permission as in the New Session dialog, and goes to the spawn. None: the dialog is today's.
   const wantedProfile = entry.agent ? null : (tabProfileId ?? savedProfile)
   const profiles = useAgentProfilesNaming(wantedProfile !== null ? [wantedProfile] : [])
-  // Profiles are Claude/Codex sessions': an agent conversation carries none
-  const carried = entry.agent ? null : resumeProfile(profiles, tabProfileId, savedProfile)
+  // Profiles are Claude/Codex sessions': an agent conversation carries none, and none goes to another kind (a profile's
+  // accounts are its conversation's provider's)
+  const carried = entry.agent || otherPick !== null ? null : resumeProfile(profiles, tabProfileId, savedProfile)
   const resumeAs = resumeAsLine(carried, t)
 
-  const crossAccount = !entry.agent && selectedId !== '' && selectedId !== entry.accountId
+  const crossAccount = !entry.agent && otherPick === null && selectedId !== '' && selectedId !== entry.accountId
+  // The account the session starts on: another kind's picked, else the entry's own pick
+  const accountId = otherPick?.pick.kind === 'account' ? otherPick.pick.id : selectedId
   // The chain that actually goes to spawn — the display uses this value too (the result after the provider filter and the rotation reorder)
-  const rollChain = selectedId ? resumeRollAccountIds(savedRoll?.accountIds ?? null, accounts, selectedId) : []
+  const rollChain = accountId ? resumeRollAccountIds(savedRoll?.accountIds ?? null, accounts, accountId) : []
   const labelOf = (id: string): string => accounts.find((a) => a.id === id)?.label ?? id
 
   // The Host poll is shared with NewSessionDialog; either provider's account can open a chat session.
@@ -305,8 +338,9 @@ export function ResumeDialog({
   // before it is known threw the seeded 대화 selection away and never put it back. Same defect as
   // NewSessionDialog's, with one more source of "not yet".
   useEffect(() => {
+    if (otherPick !== null) return
     if (kind === 'chat' && !chatAllowed && !chatChecking && options !== null) setKind('terminal')
-  }, [kind, chatAllowed, chatChecking, options])
+  }, [kind, chatAllowed, chatChecking, options, otherPick])
 
   // An agent conversation's 대화 (round 3, R10): as New Session offers its 대화 kind for an agent, while the Host holds agent
   // sessions and the agent has a registration (the account row's list, the one New Session's 대화 lists for it). Without
@@ -316,14 +350,31 @@ export function ResumeDialog({
   // H4), nothing falls back: a 대화 the Host offers a moment later is kept.
   const agentChatAllowed = agentSessions && onOpenAgentSession !== undefined && agentRegs !== null && agentRegs.length > 0
   useEffect(() => {
+    if (otherPick !== null) return
     if (entry.agent && kind === 'chat' && !agentChatAllowed && !chatChecking && agentRegs !== null) setKind('terminal')
-  }, [entry.agent, kind, agentChatAllowed, chatChecking, agentRegs])
+  }, [entry.agent, kind, agentChatAllowed, chatChecking, agentRegs, otherPick])
+
+  // The other kinds' rows (continueTargets), drawn as one list once the entry's own kind is known and another kind is there;
+  // else the account row as before
+  const targets = continueTargets(entry, loggedInAccounts ?? [], allRegs ?? [], owner)
+  const grouped = (entry.agent ? agentRegs !== null : options !== null) && targets.other.length > 0
+  const samePick: SessionPick | null = entry.agent ? (agentId !== '' ? { kind: 'agent', id: agentId } : null) : selectedId !== '' ? { kind: 'account', id: selectedId } : null
+  // Whether the window starts an agent: another kind's agent picked, else the entry's own
+  const toAgent = otherPick !== null ? otherPick.pick.kind === 'agent' : entry.agent !== undefined
+  // Another kind picked: 대화 only where it can start one, the Host's answer awaited as the rules above await it
+  const otherChat = otherPick !== null && continueTargetChat(otherPick, { chatEnabled, agentSessions: agentSessions && onOpenAgentSession !== undefined })
+  useEffect(() => {
+    if (otherPick !== null && kind === 'chat' && !otherChat && !chatChecking) setKind('terminal')
+  }, [otherPick, kind, otherChat, chatChecking])
 
   const agentName = assistantLabel(entry, undefined)
   const agentState = continueDialogState(
     { folderExists: folderOk, choices: agentRegs, chosenId: agentId, starting, refusal, loadError: agentLoadError },
-    (key) => t(key, { folder: entry.projectPath, agent: agentName, error: agentLoadError ?? '' })
+    (key) => t(key, { folder: cwd, agent: agentName, error: agentLoadError ?? '' })
   )
+  // A Claude or Codex row's folder was checked before the window opened (HistoryBrowser), and is said gone only once a
+  // start finds it so; an agent's row's is read above
+  const otherCanOpen = otherPick !== null && continueOtherCanOpen({ target: otherPick, folderExists: entry.agent ? folderOk : (folderOk ?? true), starting, refusal })
 
   // Another registration: what the last one's start was refused for is not this one's (as New Session's agent form)
   const pickAgent = (id: string): void => {
@@ -336,6 +387,19 @@ export function ResumeDialog({
     if (k === kind) return
     setKind(k)
     setRefusal(null)
+  }
+  // A row of the list with the other kinds: the entry's own kind's is today's pick, another kind's is the person's consent to
+  // continue there (ruling 7). What the last pick's start was refused for is not this one's; the row already picked, picked
+  // again, is no other pick.
+  const pickTarget = (p: SessionPick): void => {
+    const cur = otherPick?.pick ?? samePick
+    if (cur !== null && cur.kind === p.kind && cur.id === p.id) return
+    const other = targets.other.find((x) => x.pick.kind === p.kind && x.pick.id === p.id) ?? null
+    setOtherPick(other)
+    setRefusal(null)
+    if (other !== null) return
+    if (p.kind === 'agent') setAgentId(p.id)
+    else setSelectedId(p.id)
   }
 
   // While an agent's start is in flight the window stays: its tab opens when the start lands
@@ -386,6 +450,60 @@ export function ResumeDialog({
     }
   }
 
+  // Another kind's row: an account's session through the spawn with the continue memo (the window closes, as a resume's
+  // does); an agent's through the memo here, its refusal said in the window as its own start's, and nothing started
+  // without a memo (ruling 7)
+  const continueOther = async (target: ContinueTarget): Promise<void> => {
+    if (target.pick.kind === 'account') {
+      onConfirm({
+        accountIds: rollOn ? rollChain : [target.pick.id],
+        kind,
+        roll: rollOn,
+        rollPrompt: rollOn ? rollPrompt.trim() || undefined : undefined,
+        slackNotify: slackReady && slackNotify,
+        schedule: schedOn ? (schedule ?? undefined) : undefined,
+        bypassPermissions,
+        continueFrom: { entryId: entry.id }
+      })
+      return
+    }
+    if (startingRef.current) return
+    startingRef.current = true
+    setStarting(true)
+    setRefusal(null)
+    try {
+      // The folder may have gone while the window was open
+      if (!(await window.api.system.pathExists(cwd))) {
+        if (mounted.current) setFolderOk(false)
+        return
+      }
+      const r = await continueInAgent(
+        { brief: (entryId, folder) => window.api.history.continueBrief(entryId, folder), call: localAcpCall(cwd) },
+        entry,
+        kind,
+        { agentId: target.pick.id, agentName: target.name, cwd, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) }
+      )
+      if (!mounted.current) return
+      if ('chat' in r) {
+        // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
+        await registerAgentScheduleAfterStart({ id: r.chat.id, kind: 'chat', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
+        onOpenAgentSession?.(r.chat)
+        return
+      }
+      if ('terminal' in r) {
+        await registerAgentScheduleAfterStart({ id: r.terminal.sessionId, kind: 'terminal', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
+        onOpenAgentTerminal?.(r.terminal)
+        return
+      }
+      setRefusal({ text: tm(r.refusal) ?? '', final: refusalIsFinal(r.refusal) })
+    } catch (err) {
+      if (mounted.current) setRefusal({ text: callErrorText(err), final: false })
+    } finally {
+      startingRef.current = false
+      if (mounted.current) setStarting(false)
+    }
+  }
+
   const confirm = (): void => {
     if (!selectedId) return
     onConfirm({
@@ -422,7 +540,7 @@ export function ResumeDialog({
             <button
               type="button"
               className={`segmented${kind === 'chat' ? ' active' : ''}`}
-              disabled={starting || !(entry.agent ? agentChatAllowed : chatAllowed)}
+              disabled={starting || !(otherPick !== null ? otherChat : entry.agent ? agentChatAllowed : chatAllowed)}
               onClick={() => {
                 pickKind('chat')
               }}
@@ -431,8 +549,9 @@ export function ResumeDialog({
             </button>
           </div>
           {/* A Host that runs no 대화 for this entry: no chat for a Claude entry, no agent sessions for an agent's (round 3 fix
-              round, H5: the same window in the same state). An agent with no registration says nothing here */}
-          {(entry.agent ? !agentSessions : !chatEnabled) && !chatChecking && (
+              round, H5: the same window in the same state). An agent with no registration says nothing here. Another kind
+              picked: that kind's */}
+          {(toAgent ? !agentSessions : !chatEnabled) && !chatChecking && (
             <span className="kind-note">{t('session.new.kindHostOld')}</span>
           )}
         </div>
@@ -457,7 +576,14 @@ export function ResumeDialog({
         )}
         <div className="field">
           <label>{t('session.field.account')}</label>
-          {entry.agent ? (
+          {grouped ? (
+            <SessionAccountSelect
+              groups={continuePickGroups(targets, (x) => (x.pick.kind === 'account' && x.pick.id === entry.accountId ? x.name + t('session.resume.originalAccountSuffix') : x.name))}
+              value={otherPick?.pick ?? samePick}
+              onChange={pickTarget}
+              disabled={starting}
+            />
+          ) : entry.agent ? (
             <AgentRegistrationSelect
               kind={entry.agent.kind}
               choices={agentRegs}
@@ -481,15 +607,21 @@ export function ResumeDialog({
           {crossAccount && (
             <span className="roll-prompt-hint">{t('session.resume.crossAccountHint')}</span>
           )}
+          {/* Another kind picked: where the conversation goes, and what of it goes along */}
+          {otherPick !== null && (
+            <span className="roll-prompt-hint">{t('session.resume.otherAgent', { agent: continueTargetLabel(otherPick.kind) })}</span>
+          )}
+          {/* The agent's registrations that could not be read, said beside the list the accounts still fill */}
+          {grouped && agentLoadError !== null && <span className="warn">{agentState.accountNotice}</span>}
         </div>
         {/* Rolling now applies to 대화 too (slice 4c) — see NewSessionDialog's own note. An agent does not roll. */}
-        {!entry.agent && (
+        {!toAgent && (
           <label className="row check-small">
             <input type="checkbox" checked={rollOn} onChange={(e) => setRollOn(e.target.checked)} />
             {t('session.new.rollLabel')}
           </label>
         )}
-        {!entry.agent && rollOn && (
+        {!toAgent && rollOn && (
           <div className="field roll-prompt-field">
             <input
               type="text"
@@ -519,7 +651,7 @@ export function ResumeDialog({
             intermediate state with an empty command sends null from onChange and is not recorded), so
             that limitation carries over here as well. */}
         {schedOn && loadedDefaults && (
-          <ScheduleFields initial={schedule ?? savedSchedule} onChange={setSchedule} chat={kind === 'chat'} hintKey={resumeScheduleHintKey(entry, kind)} />
+          <ScheduleFields initial={schedule ?? savedSchedule} onChange={setSchedule} chat={kind === 'chat'} hintKey={resumeScheduleHintKey(entry, kind, otherPick)} />
         )}
         <label className="row check-small">
           <input
@@ -548,8 +680,8 @@ export function ResumeDialog({
           <button onClick={onCancel} disabled={starting}>{t('common.cancel')}</button>
           <button
             className="primary"
-            disabled={(entry.agent ? !agentState.canOpen : !selectedId) || (schedOn && !schedule)}
-            onClick={entry.agent ? () => void startAgent() : confirm}
+            disabled={(otherPick !== null ? !otherCanOpen : entry.agent ? !agentState.canOpen : !selectedId) || (schedOn && !schedule)}
+            onClick={otherPick !== null ? () => void continueOther(otherPick) : entry.agent ? () => void startAgent() : confirm}
           >
             {t('session.resume.confirm')}
           </button>

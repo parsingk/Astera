@@ -176,3 +176,20 @@ describe('spawnErrorMessage', () => {
     })
   })
 })
+
+// Release step 7, Task 6: a continue in another Claude or Codex account from History (main's continueSpawn, Task 5) that
+// started nothing says why in the toast every failed start uses
+describe('spawnErrorMessage for a continue from History', () => {
+  const raw = (rest: string): string => `Error invoking remote method 'sessions.spawn': Error: ${rest}`
+  it('says there was nothing of the conversation to carry, the row is gone, or the memo could not be handed to Codex', () => {
+    expect(spawnErrorMessage(raw('NO_CONVERSATION: nothing of that conversation could be read, so nothing was started'))).toEqual({ key: 'session.resume.nothingToCarry' })
+    expect(spawnErrorMessage(raw('NOT_FOUND: that conversation is no longer in the history, so nothing was started'))).toEqual({ key: 'session.resume.entryGone' })
+    expect(
+      spawnErrorMessage(raw('POINTER_MANGLED: refused, the briefing pointer would be mangled by the argv sanitizer (the tab-resume folder path contains " & | < > ^ % or a double space), so nothing was started'))
+    ).toEqual({ key: 'session.resume.pointerMangled', params: { agent: 'Codex' } })
+  })
+  it('leaves another code that ends in the same words to its own reader', () => {
+    expect(spawnErrorMessage(raw('LOCAL_HISTORY_NOT_FOUND: history entry not found')).key).not.toBe('session.resume.entryGone')
+    expect(spawnErrorMessage(raw('WORKTREE_NO_CONVERSATION: x')).key).not.toBe('session.resume.nothingToCarry')
+  })
+})

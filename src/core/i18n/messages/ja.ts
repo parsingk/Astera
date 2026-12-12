@@ -2244,6 +2244,10 @@ export const ja: Catalog = {
     'トランスクリプトをこのアカウントにコピーしてから再開します (元のトランスクリプトは保持されます)。',
   'session.resume.rollChainHint': '上限到達時はこの順で切り替えます: {chain}',
   'session.resume.confirm': '再開',
+  'session.resume.otherAgent': '{agent} で新しく始めます。作業、変更したファイル、未完了の作業、最近の会話の要約だけを渡します。',
+  'session.resume.nothingToCarry': '引き継ぐ会話の内容がありません',
+  'session.resume.entryGone': 'この会話は履歴にもうないため、何も始めませんでした。',
+  'session.resume.pointerMangled': '引き継ぐ内容を {agent} に渡せなかったため、何も始めませんでした。',
   // TerminalView.tsx — the rolling banner and the loading/exit overlays
   'session.terminal.rollSwitching': '「{label}」に切り替えています…',
   'session.terminal.trustAccepting': 'フォルダーの信頼を自動承認しています…',

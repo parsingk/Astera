@@ -205,9 +205,10 @@ describe('ResumeDialog wiring for an agent entry', () => {
     expect(read).toContain('setAgentId((cur) => agentPickAfterLoad(cur, own))')
   })
 
-  // Review M3: the agent's schedule hint is New Session's agent one (round 3: its chat one under 대화)
+  // Review M3: the agent's schedule hint is New Session's agent one (round 3: its chat one under 대화). Release step 7,
+  // Task 6: another kind picked gives that kind's (resumeScheduleHintKey's third argument, null for the entry's own)
   it('gives the schedule rows New Session’s agent hint for an agent conversation', () => {
-    expect(dialog).toContain('<ScheduleFields initial={schedule ?? savedSchedule} onChange={setSchedule} chat={kind === \'chat\'} hintKey={resumeScheduleHintKey(entry, kind)} />')
+    expect(dialog).toContain('<ScheduleFields initial={schedule ?? savedSchedule} onChange={setSchedule} chat={kind === \'chat\'} hintKey={resumeScheduleHintKey(entry, kind, otherPick)} />')
   })
 
   // Round 3, R10: 대화 opens the conversation in a chat session as New Session's agent chat start opens one, with the same
@@ -229,12 +230,17 @@ describe('ResumeDialog wiring for an agent entry', () => {
   // the default falls back to 터미널 once that is known, with no words
   it('offers 대화 for an agent while it can start, else disables it and falls back to 터미널', () => {
     expect(dialog).toContain('const agentChatAllowed = agentSessions && onOpenAgentSession !== undefined && agentRegs !== null && agentRegs.length > 0')
-    expect(dialog).toContain('disabled={starting || !(entry.agent ? agentChatAllowed : chatAllowed)}')
+    // Release step 7, Task 6: another kind picked offers its own 대화 (otherChat); the entry's own kind as before
+    expect(dialog).toContain('disabled={starting || !(otherPick !== null ? otherChat : entry.agent ? agentChatAllowed : chatAllowed)}')
     // Round 3 fix round, H4 (review Minor 2): not while the Host has not answered, as Claude's rule (the `!chatChecking` fallback) waits
     expect(dialog).toContain("if (entry.agent && kind === 'chat' && !agentChatAllowed && !chatChecking && agentRegs !== null) setKind('terminal')")
     expect(dialog).toContain("if (kind === 'chat' && !chatAllowed && !chatChecking && options !== null) setKind('terminal')")
-    // H5: the note for a Host without them, as Claude's for a Host without chat
-    expect(dialog).toContain('{(entry.agent ? !agentSessions : !chatEnabled) && !chatChecking && (')
+    // H5: the note for a Host without them, as Claude's for a Host without chat (Task 6: the kind that starts, toAgent, is
+    // the entry's own while no other kind is picked)
+    expect(dialog).toContain("const toAgent = otherPick !== null ? otherPick.pick.kind === 'agent' : entry.agent !== undefined")
+    expect(dialog).toContain('{(toAgent ? !agentSessions : !chatEnabled) && !chatChecking && (')
+    // The entry's own rules stand aside only while another kind is picked
+    expect(dialog.match(/if \(otherPick !== null\) return\n {4}if \((?:entry\.agent && )?kind === 'chat'/g)).toHaveLength(2)
   })
 
   it('opens an agent’s chat tab through HistoryBrowser as New Session opens one', () => {
