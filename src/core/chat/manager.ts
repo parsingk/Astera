@@ -53,6 +53,8 @@ import { BYPASS_ENV, looksLikeRefusal, watchFirstLine, type BypassSignal } from 
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../sessions/pty'
 import { createCodexAdapter, type AdapterMode } from './codexAdapter'
 import { createClaudeAdapter } from './claudeAdapter'
+import { claudeCommandRows } from './claudeCommands'
+import type { SlashRow } from '../commands/slashFilter'
 
 type ExitEvent = Extract<ChatEvent, { type: 'exit' }>
 
@@ -695,8 +697,11 @@ export class ChatSessionManager {
     const chosenModel = typeof r.chosenModel === 'string' ? r.chosenModel : null
     const unattended: UnattendedPermission = isUnattendedPermission(r.unattendedPermission) ? r.unattendedPermission : 'hold'
 
+    // The Claude adapter's saved `/` rows (the filtered list, written when the session started). Rows that do not
+    // read are no rows; a note from before this build has none.
+    const commands = provider === 'claude' ? claudeCommandRows(r.slashCommands, []) : undefined
     const counted = countWrites(a.proc)
-    const adapter = this.makeAdapter(counted.proc, { mode: 'adopt', threadId, rolloutPath, truncated: a.truncated, answered }, provider)
+    const adapter = this.makeAdapter(counted.proc, { mode: 'adopt', threadId, rolloutPath, truncated: a.truncated, answered, ...(commands ? { commands } : {}) }, provider)
     // design F5 fix round 1 (Critical 2): `bypassedToolchain` is read back the same defensive way
     // every other note field on this method is — a note is whatever a Host wrote, possibly an older
     // build's that never had this key at all, and an absent key must read as `false`, never a guess.
@@ -847,6 +852,12 @@ export class ChatSessionManager {
   listModels(id: string): Promise<ModelDescriptor[]> {
     const live = this.sessions.get(id)
     return live ? live.adapter.listModels() : Promise.resolve([])
+  }
+
+  /** The `/` rows of a live chat; `[]` for an unknown id or an adapter that has none. */
+  listCommands(id: string): Promise<SlashRow[]> {
+    const live = this.sessions.get(id)
+    return live?.adapter.listCommands ? live.adapter.listCommands() : Promise.resolve([])
   }
 
   /** adapter.state() with outlivesApp forced to the proc's live value — the adapter's own state()

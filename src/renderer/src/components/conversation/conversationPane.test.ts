@@ -447,8 +447,9 @@ describe('the @ list of a Claude chat is unchanged', () => {
     for (const key of ['"ArrowDown"', '"ArrowUp"', '"Enter"', '"Tab"', '"Escape"']) expect(hook).toContain(key)
   })
 
-  it('a Claude chat still lists no slash rows', () => {
-    expect(pane).toContain('slashRows: async () => []')
+  it('a chat asks main for its own `/` rows, once per open list', () => {
+    expect(pane).toContain('slashRows: () => window.api.chat.listCommands(sessionId)')
+    expect(pane).not.toContain('slashRows: async () => []')
   })
 })
 

@@ -180,8 +180,16 @@ describe('claudeEffectsOf', () => {
       { type: 'event', event: { type: 'model', model: { model: 'claude-fable-5-1', effort: null, permissionMode: 'default' } } },
       { type: 'permissionMode', mode: 'default' },
       { type: 'turn', turnId: '04c490a7-0ab2-419a-8c55-fdb8aea99ae0' },
-      { type: 'event', event: { type: 'status', status: 'working' } }
+      { type: 'event', event: { type: 'status', status: 'working' } },
+      { type: 'terminalCommands', names: ['doctor', 'color', 'reload-plugins'] }
     ])
+  })
+
+  it('system/commands_changed is read, not dropped', () => {
+    const commands = [{ name: 'a', description: 'x' }]
+    const line = JSON.stringify({ type: 'system', subtype: 'commands_changed', commands })
+    expect(claudeEffectsOf(message(line))).toEqual([{ type: 'commands', commands }])
+    expect(claudeEffectsOf(message(JSON.stringify({ type: 'system', subtype: 'commands_changed' })))).toEqual([])
   })
 
   it('system/status is only a permission-mode marker', () => {

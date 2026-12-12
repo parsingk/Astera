@@ -6,7 +6,7 @@
 // server requests, exit) lives in ./adapterCore.ts, which both adapters share.
 //
 // What is Claude's alone, and where the two files therefore part company:
-//  - There is no thread/start. `initialize` hands over the model catalogue and the permission mode and
+//  - There is no thread/start. `initialize` hands over the model catalogue, the permission mode, the `/` command list and
 //    nothing else; a fresh session's id arrives only with the first turn's `system/init`, so `ready`
 //    waits for it (a resumed one is the id we asked for, and is ready at once). The id is not settled
 //    for good either: a `/clear` starts a new conversation under a new id, and `ready` says so again.
@@ -22,6 +22,8 @@ import type { ProcLike } from '../sessions/proc'
 import type { ChatAdapter, ChatAnswer, PermissionMode } from './types'
 import { isPermissionMode } from './types'
 import type { ModelDescriptor } from '../models/types'
+import type { SlashRow } from '../commands/slashFilter'
+import { CLAUDE_DEFAULT_TERMINAL_COMMANDS, claudeCommandRows } from './claudeCommands'
 import type { ClaudeFrame } from './claudeProtocol'
 import type { ProtocolEffect } from './codexProtocol'
 import {
@@ -64,6 +66,13 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ChatAdapter {
    *  again, and is written to the note the session would be resumed from. */
   let threadId: string | null = mode.mode === 'adopt' ? mode.threadId : null
   let models: ModelDescriptor[] = []
+  /** The command list as the wire last sent it (an adopted session: the rows its note saved), and the names
+   *  `system/init` says are bound to a terminal. The rows are derived from both on every change, so a
+   *  terminal list that arrives after the commands still takes its names out. Lists are replaced, never
+   *  merged. */
+  let rawCommands: unknown = mode.mode === 'adopt' ? (mode.commands ?? []) : []
+  let terminalCommands: readonly string[] = CLAUDE_DEFAULT_TERMINAL_COMMANDS
+  let commandRows: SlashRow[] = claudeCommandRows(rawCommands, terminalCommands)
   /** The open `can_use_tool` requests, request id -> the tool call each is about. The core owns the
    *  queue and everything the pane reads off it; this is the one question it cannot answer for us —
    *  which ids are still open when a turn ends. */
@@ -113,8 +122,26 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ChatAdapter {
     proc.remember?.({ answered: [...answered] })
   }
 
+  /** Rebuilds the rows and, when they changed, saves them to the note (the filtered rows, never the raw answer)
+   *  for an adoption after a restart to answer. Fire-and-forget like every other note write. */
+  function refreshCommands(): void {
+    const next = claudeCommandRows(rawCommands, terminalCommands)
+    if (JSON.stringify(next) === JSON.stringify(commandRows)) return
+    commandRows = next
+    proc.remember?.({ slashCommands: next })
+  }
+
   function applyEffect(effect: ProtocolEffect): void {
     switch (effect.type) {
+      case 'commands':
+        rawCommands = effect.commands
+        refreshCommands()
+        break
+      case 'terminalCommands':
+        // Repeats at every turn; a same list changes nothing.
+        terminalCommands = effect.names
+        refreshCommands()
+        break
       case 'thread':
         // `system/init` repeats at the head of every turn, so this is a change test, not a first-time
         // one: the same id says nothing, a different one is the `/clear` case above.
@@ -251,6 +278,10 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ChatAdapter {
     try {
       const response = await control({ subtype: 'initialize' })
       models = claudeModelsOf(response)
+      // Only the list itself is taken: the rest of the answer (`account`, agents, …) is not kept.
+      rawCommands = response.commands
+      commandRows = claudeCommandRows(rawCommands, terminalCommands)
+      proc.remember?.({ slashCommands: commandRows })
       core.patch({
         model: {
           ...core.state.model,
@@ -356,6 +387,7 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ChatAdapter {
     listPermissionModes: () =>
       Promise.resolve(CLAUDE_PERMISSION_MODES.map((key) => ({ key, label: '' }))),
     listModels: () => safe(doListModels()),
+    listCommands: () => Promise.resolve([...commandRows]),
     state: () => core.snapshot(),
     pending: () => core.openRequests(),
     on: (fn) => core.on(fn),

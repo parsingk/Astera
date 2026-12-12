@@ -239,13 +239,23 @@ export function claudeEffectsOf(frame: Extract<ClaudeFrame, { kind: 'message' }>
     const sessionId = str(b.session_id)
     if (!sessionId) return []
     const permissionMode = modeOf(b.permissionMode)
+    const terminal = Array.isArray(b.terminal_slash_commands)
+      ? b.terminal_slash_commands.filter((n): n is string => typeof n === 'string')
+      : null
     return [
       { type: 'thread', threadId: sessionId, rolloutPath: null },
       { type: 'event', event: { type: 'model', model: { model: str(b.model), effort: str(b.effort), permissionMode } } },
       { type: 'permissionMode', mode: permissionMode },
       { type: 'turn', turnId: sessionId },
-      working
+      working,
+      ...(terminal ? [{ type: 'terminalCommands' as const, names: terminal }] : [])
     ]
+  }
+
+  // The full command list, sent when the set changes mid-session. `plugins`, `account` and the like are
+  // never read: only the list itself leaves this function.
+  if (frame.type === 'system' && frame.subtype === 'commands_changed') {
+    return Array.isArray(b.commands) ? [{ type: 'commands', commands: b.commands }] : []
   }
 
   if (frame.type === 'system' && frame.subtype === 'status') {

@@ -882,12 +882,14 @@ export function ConversationPane({
     [t, status]
   );
 
-  // The `@` list over the composer, shared with the agent chat's pane (useComposerCompletion). No `/` rows here: those
-  // commands are the CLI's own, run by typing them at a prompt this session does not have. `@` file rows stay — they are
-  // only text, and the path they put in the message is read by whatever is on the other end either way.
+  // The `/` and `@` lists over the composer, shared with the agent chat's pane (useComposerCompletion). `/` rows are
+  // the session's own command list (a Claude chat answers the commands Claude Code offers, minus those that cannot run
+  // in a window; a chat with none answers []); a pick is plain text that goes to the agent as any message does. `@` file
+  // rows are only text too, and the path they put in the message is read by whatever is on the other end either way.
+  // This pane serves local chats only: a paired Runtime's chat is RemoteConversationPane, which has no `/` list.
   const completion = useComposerCompletion({
     enabled: true,
-    slashRows: async () => [],
+    slashRows: () => window.api.chat.listCommands(sessionId),
     fileRows: (query) => window.api.conversation.files(sessionId, query),
     getInput: () => paneRef.current?.querySelector("textarea") ?? null,
     scope: sessionId

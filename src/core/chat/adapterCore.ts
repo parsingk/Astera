@@ -19,6 +19,7 @@ import type { ProcLike } from '../sessions/proc'
 import type { ChatState, ChatEvent, ChatRequest, ChatModel } from './types'
 import type { DecodedRequest, JsonRpcId } from './codexProtocol'
 import type { Provider } from '../providers/meta'
+import type { SlashRow } from '../commands/slashFilter'
 
 export type AdapterMode =
   | { mode: 'fresh' }
@@ -34,6 +35,10 @@ export type AdapterMode =
        *  showing (and letting the person answer) one twice. Absent for Codex, whose every answer is
        *  followed at once by a `serverRequest/resolved` the replay carries too. */
       answered?: string[]
+      /** Claude only: the `/` rows the session note saved when the session started (already filtered, never the
+       *  raw answer). Adoption has no `initialize` to ask, so these are the whole list until a
+       *  `commands_changed` replaces it. Absent for a session started before the note carried them. */
+      commands?: SlashRow[]
     }
 
 export interface AdapterCoreDeps {

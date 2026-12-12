@@ -8829,6 +8829,7 @@ export function registerIpc(
     core.chat.listPermissionModes(sessionId)
   )
   ipcMain.handle('chat.listModels', (_e, sessionId: string) => core.chat.listModels(sessionId))
+  ipcMain.handle('chat.listCommands', (_e, sessionId: string) => core.chat.listCommands(sessionId))
   // What the composer names before the first turn. A chat session is launched without `--model`, so
   // Claude runs whatever its settings say, and nothing in the handshake reports which model that is:
   // the model list carries no marker for the one in use and the initialize response carries no model at

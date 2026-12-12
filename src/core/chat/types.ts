@@ -1,5 +1,6 @@
 import type { Attention, RateLimitWindow } from '../types'
 import type { AskForm, Answer } from '../prompts/askUserQuestion'
+import type { SlashRow } from '../commands/slashFilter'
 import type { ToolRequestSummary } from '../prompts/toolRequest'
 import type { ModelDescriptor } from '../models/types'
 import type { Provider } from '../providers/meta'
@@ -207,6 +208,9 @@ export interface ChatAdapter {
    *  codex answers what it listed at startup, which may be empty when that list was refused. */
   listPermissionModes(): Promise<PermissionModeChoice[]>
   listModels(): Promise<ModelDescriptor[]>
+  /** The rows a `/` list offers, from the agent's own command list; `[]` when it has none. Optional: an adapter
+   *  with no list (and a test's hand-built one) says nothing. */
+  listCommands?(): Promise<SlashRow[]>
   state(): ChatState
   /** Every open server request, oldest (the one on screen) first. `state().request` is only the head;
    *  a takeover and `astera chats pending` need the whole queue. Optional so a test's hand-built

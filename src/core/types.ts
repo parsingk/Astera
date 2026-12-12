@@ -62,6 +62,7 @@ import type { DesktopNotifySettings } from './notify/settings'
 import type { WorkspaceFeatures } from './settings/workspaceFeatures'
 import type { PluginRail } from './settings/pluginRail'
 import type { ModelDescriptor, ModelListResult } from './models/types'
+import type { SlashRow } from './commands/slashFilter'
 import type {
   ChatAnswer,
   ChatEvent,
@@ -2978,6 +2979,8 @@ export type RendererApi = CoreApi & {
      *  nothing to open. */
     listPermissionModes(sessionId: string): Promise<PermissionModeChoice[]>
     listModels(sessionId: string): Promise<ModelDescriptor[]>
+    /** The `/` rows the session offers; [] when it has none (a Codex chat, an adopted session with no saved list). */
+    listCommands(sessionId: string): Promise<SlashRow[]>
     /** The model this session's own settings choose, or null when they choose none.
      *
      *  What the composer names before the first turn. A chat session is launched without `--model`, so

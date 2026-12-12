@@ -735,6 +735,7 @@ const api = {
     setUnattendedPermission: invoke('chat.setUnattendedPermission'),
     listPermissionModes: invoke('chat.listPermissionModes'),
     listModels: invoke('chat.listModels'),
+    listCommands: invoke('chat.listCommands'),
     configuredModel: invoke('chat.configuredModel'),
     state: invoke('chat.state'),
     retryWithBypass: invoke('chat.retryWithBypass')

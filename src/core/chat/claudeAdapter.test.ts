@@ -90,7 +90,7 @@ describe('createClaudeAdapter — handshake', () => {
     p.feed(replyWith(p, 'initialize', F.INITIALIZE_RESPONSE))
     await starting
     expect(events[0]).toEqual({ type: 'ready', threadId: SESSION_ID, rolloutPath: null })
-    expect(p.notes[0]).toEqual({ threadId: SESSION_ID })
+    expect(p.notes.find((n) => 'threadId' in n)).toEqual({ threadId: SESSION_ID })
   })
 
   it('a refused initialize ends the session with the message', async () => {
@@ -145,7 +145,7 @@ describe('createClaudeAdapter — a turn with a question', () => {
     p.feed(F.SYSTEM_INIT)
     await tick()
     expect(events).toContainEqual({ type: 'ready', threadId: SESSION_ID, rolloutPath: null })
-    expect(p.notes[0]).toEqual({ threadId: SESSION_ID })
+    expect(p.notes.find((n) => 'threadId' in n)).toEqual({ threadId: SESSION_ID })
     expect(a.state().model).toEqual({ model: 'claude-fable-5-1', effort: null, permissionMode: 'default' })
     expect(a.state().status).toBe('working')
 
@@ -451,6 +451,49 @@ describe('createClaudeAdapter — rate limit', () => {
       }
     ])
     expect(a.state()).toEqual(before)
+  })
+})
+
+describe('createClaudeAdapter — slash commands', () => {
+  it('listCommands answers the initialize rows', async () => {
+    const { a } = await started()
+    const rows = await a.listCommands?.()
+    expect(rows?.length).toBeGreaterThan(50)
+    expect(rows?.map((r) => r.name)).toContain('compact')
+    expect(rows?.map((r) => r.name)).not.toContain('doctor')
+  })
+
+  it('commands_changed replaces the rows', async () => {
+    const { p, a } = await started()
+    p.feed(JSON.stringify({ type: 'system', subtype: 'commands_changed', commands: [{ name: 'only-one', description: 'x\ny' }] }))
+    await tick()
+    expect(await a.listCommands?.()).toEqual([{ name: 'only-one', description: 'x y' }])
+  })
+
+  it('the terminal list of the first system/init hides what it names, and the rows are saved in the note', async () => {
+    const { p, a } = await started()
+    p.feed(JSON.stringify({ type: 'system', subtype: 'commands_changed', commands: [{ name: 'doctor', description: '' }, { name: 'theme', description: '' }] }))
+    expect(((await a.listCommands?.()) ?? []).map((r) => r.name)).toEqual(['theme'])
+    p.feed(JSON.stringify({ type: 'system', subtype: 'init', session_id: SESSION_ID, model: 'm', terminal_slash_commands: ['theme'] }))
+    expect(((await a.listCommands?.()) ?? []).map((r) => r.name)).toEqual(['doctor'])
+    const saved = p.notes.filter((n) => 'slashCommands' in n).at(-1)
+    expect(saved).toEqual({ slashCommands: [{ name: 'doctor', description: '' }] })
+    // Never the raw answer, and never the account folders the startup message carries.
+    expect(JSON.stringify(p.notes)).not.toContain('plugins')
+  })
+
+  it('an adopted session answers the rows saved in its note', async () => {
+    const saved = [{ name: 'compact', description: 'Clear history' }]
+    const p = fakeProc()
+    const a = createClaudeAdapter({ proc: p, mode: { mode: 'adopt', threadId: SESSION_ID, rolloutPath: null, truncated: false, commands: saved }, version: '1', log: () => {}, requestTimeoutMs: 30_000 })
+    expect(await a.listCommands?.()).toEqual(saved)
+    expect(p.written).toEqual([])
+  })
+
+  it('an adopted session with no saved rows answers []', async () => {
+    const p = fakeProc()
+    const a = createClaudeAdapter({ proc: p, mode: { mode: 'adopt', threadId: SESSION_ID, rolloutPath: null, truncated: false }, version: '1', log: () => {}, requestTimeoutMs: 30_000 })
+    expect(await a.listCommands?.()).toEqual([])
   })
 })
 
