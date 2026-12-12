@@ -61,16 +61,22 @@ export function turnOnState(
   return w
 }
 
+/**
+ * Only a raw `error`, or a `blocked` with no kind, flags the turn. A `blocked` with a kind is a card (the agent asking
+ * the person: permission, question) or a sign-in screen (auth); a card on the turn that spent the quota must not raise
+ * a limit banner over the card.
+ */
 export function turnOnOsc(w: TurnWatch, state: ProgramState, kind?: 'permission' | 'question' | 'auth'): TurnWatch {
-  if (state === 'error' || (state === 'blocked' && kind !== 'auth')) return { ...w, flagged: true }
+  if (state === 'error' || (state === 'blocked' && kind === undefined)) return { ...w, flagged: true }
   return w
 }
 
 export function stuckOnLimit(w: TurnWatch, outputTokens: number | null, buckets: AgentUsageBuckets | null, now: number): LimitStop | null {
   const stop = limitStopOf(buckets, now)
   if (!stop) return null
+  if (w.outputAtStart === null || outputTokens !== w.outputAtStart) return null
   if (w.flagged) return stop
-  if (w.endedAt !== null && now - w.endedAt >= LIMIT_QUIET_MS && w.outputAtStart !== null && outputTokens === w.outputAtStart) return stop
+  if (w.endedAt !== null && now - w.endedAt >= LIMIT_QUIET_MS) return stop
   return null
 }
 

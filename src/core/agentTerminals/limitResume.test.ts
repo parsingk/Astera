@@ -31,7 +31,7 @@ describe('limitRetryAt', () => {
     expect(limitRetryAt(RESET, NOW)).toBe(RESET_MS + 60_000)
   })
   it('floors at now + 60 s', () => {
-    expect(limitRetryAt(RESET, RESET_MS)).toBe(RESET_MS + 60_000)
+    expect(limitRetryAt(RESET, RESET_MS + 30_000)).toBe(RESET_MS + 90_000)
     expect(limitRetryAt(RESET, RESET_MS + 500_000)).toBe(RESET_MS + 560_000)
   })
   it('waits 15 minutes when the reset is unknown', () => {
@@ -58,13 +58,20 @@ describe('stuckOnLimit', () => {
   it('does not fire when no bucket is at 0', () => {
     expect(stuckOnLimit(ended(), 0, null, t + 100_000)).toBeNull()
   })
-  it('fires on a raw error or a non-auth blocked', () => {
-    expect(stuckOnLimit(turnOnOsc(TURN_NONE, 'error'), null, ZERO, t)).not.toBeNull()
-    expect(stuckOnLimit(turnOnOsc(TURN_NONE, 'blocked', 'permission'), null, ZERO, t)).not.toBeNull()
-    expect(stuckOnLimit(turnOnOsc(TURN_NONE, 'blocked'), null, ZERO, t)).not.toBeNull()
+  const started = (out: number): TurnWatch => turnOnState(TURN_NONE, 'waiting', 'working', null, out, t)
+  it('fires on a raw error with output unchanged', () => {
+    expect(stuckOnLimit(turnOnOsc(started(0), 'error'), 0, ZERO, t)).not.toBeNull()
   })
-  it('does not fire on blocked auth', () => {
-    expect(stuckOnLimit(turnOnOsc(TURN_NONE, 'blocked', 'auth'), null, ZERO, t)).toBeNull()
+  it('fires on a blocked with no kind with output unchanged', () => {
+    expect(stuckOnLimit(turnOnOsc(started(0), 'blocked'), 0, ZERO, t)).not.toBeNull()
+  })
+  it('does not fire on blocked permission, question or auth', () => {
+    for (const kind of ['permission', 'question', 'auth'] as const) {
+      expect(stuckOnLimit(turnOnOsc(started(0), 'blocked', kind), 0, ZERO, t)).toBeNull()
+    }
+  })
+  it('does not fire on a flagged turn whose output grew', () => {
+    expect(stuckOnLimit(turnOnOsc(started(10), 'error'), 25, ZERO, t)).toBeNull()
   })
 })
 
