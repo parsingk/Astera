@@ -140,7 +140,10 @@ describe('catalog reasons and keys', () => {
     expect(real(agy.configOptions)).toContainEqual(expect.objectContaining({ ref: expect.stringContaining('acp_35ff47e1e032'), date: '2026-12-12' }))
     // one model only: no choice exercised, so implemented and unverified
     expect(agy.modelSelection).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+    // OpenCode was measured: no thought_level option, and the reason names the measurement
     expect(oc.reasoningSelection.status).toBe('unsupported')
+    expect(oc.reasoningSelection.reason).toContain('OpenCode 2.5.1')
+    expect(oc.reasoningSelection.reason).toContain('2026-12-12')
     expect(oc.modelSelection.status).toBe('supported')
     expect(real(oc.modelSelection)).toContainEqual(expect.objectContaining({ ref: expect.stringContaining('acp_6680e2f9733f'), date: '2026-12-12', version: '2.5.1', platform: 'win32' }))
     expect(real(oc.configOptions)).toContainEqual(expect.objectContaining({ ref: expect.stringContaining('acp_6680e2f9733f'), date: '2026-12-12' }))
@@ -148,7 +151,8 @@ describe('catalog reasons and keys', () => {
     for (const c of [...['deepseek-harness', 'gemini-cli', 'github-copilot-cli'].map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
       expect(c.modelSelection).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.attachments).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
-      expect(c.reasoningSelection.status).toBe('unsupported')
+      // nobody measured these: the chat draws a thought level row when the agent offers one, so implemented and unverified
+      expect(c.reasoningSelection).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
     }
     // attachments: nothing was sent in the real check, so no real record anywhere
     for (const id of ['google-antigravity', 'opencode']) {

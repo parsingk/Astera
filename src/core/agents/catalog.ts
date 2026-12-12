@@ -24,8 +24,9 @@ const TERMINAL_COORDINATOR = 'terminal sessions only; contract tests only'
 
 const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'opencode']
 
-/** The ACP agents measured to offer a `thought_level` config option (R8 real check, 2026-12-12); the chat's thought level row shows for no other. OpenCode offers none. */
-const REASONING_AGENTS: readonly string[] = ['google-antigravity']
+/** The ACP agents measured to offer no `thought_level` config option. The chat draws a thought level row from the handshake for any agent that offers one, so every other ACP agent (and a custom one) is implemented and, with no real-account record, unverified. */
+const NO_REASONING_AGENTS: readonly string[] = ['opencode']
+const NO_REASONING_REASON = 'OpenCode 2.5.1 offered no thought_level config option (R8 real check, 2026-12-12)'
 
 function nativeCaps(id: string, usageReported: boolean): AgentCapabilities {
   const roles = Object.fromEntries(ROLES.map(r => [r, cap(id, `role:${r}`, true)])) as Record<Role, Capability>
@@ -72,7 +73,7 @@ function acpCaps(id: string): AgentCapabilities {
     fork: cap(id, 'fork', false),
     // The chat picks the model, thought level and mode from the agent's own config options (session/set_config_option); a row the agent does not offer is absent.
     modelSelection: cap(id, 'modelSelection', true),
-    reasoningSelection: cap<boolean>(id, 'reasoningSelection', REASONING_AGENTS.includes(id), undefined, 'the agent offers no thought_level config option'),
+    reasoningSelection: cap<boolean>(id, 'reasoningSelection', !NO_REASONING_AGENTS.includes(id), undefined, NO_REASONING_AGENTS.includes(id) ? NO_REASONING_REASON : undefined),
     configOptions: cap(id, 'configOptions', true),
     usage: cap(id, 'usage', false, 'unavailable' as const),
     accountSelection: cap(id, 'accountSelection', false),

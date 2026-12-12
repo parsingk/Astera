@@ -41,6 +41,7 @@ export const ACP_CONTRACT: readonly { capability: Cap; evidence: Evidence }[] = 
   // Step 8: the chat's model, thought level and mode come from the config options (acpModelControlOf, the Host's sessions-option and its BUSY hold); files go as resource_link and an image as an image block (prompt blocks, app-only attachments).
   { capability: 'modelSelection', evidence: contract('src/renderer/src/lib/acpModelControl.test.ts') },
   { capability: 'modelSelection', evidence: contract('src/host/remoteSessions.acp.test.ts') },
+  { capability: 'reasoningSelection', evidence: contract('src/renderer/src/lib/acpModelControl.test.ts') },
   { capability: 'attachments', evidence: contract('src/core/acp/connection.test.ts') },
   { capability: 'attachments', evidence: contract('src/host/acpSessions.test.ts') },
   { capability: 'attachments', evidence: contract('src/core/orchestration/command.acpSessions.test.ts') },
