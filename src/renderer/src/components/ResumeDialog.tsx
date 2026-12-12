@@ -4,7 +4,7 @@ import type { AgentHistoryKind } from '../../../core/agentHistory/types'
 import type { AgentDetection } from '../../../core/agents/detect'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import { resumeAccountOptions, resumeChatAllowed, resumeRollAccountIds } from '../../../core/resume'
-import { presetOf } from '../../../core/settings/externalReviewers'
+import { presetOf, type ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { isSlackReady } from '../../../core/slack/ready'
 import { useI18n } from '../i18n/I18nProvider'
 import { useChatAvailability } from '../hooks/useChatAvailability'
@@ -43,6 +43,14 @@ export function agentRegistrationItems(
     meta: c.missing === true ? t('session.pick.missing') : undefined,
     disabled: c.missing === true
   }))
+}
+
+/** The registrations as the window lists them: the shown ones, each with its preset and whether its program is there (a
+ *  failed detection read, null, marks none). */
+function registrationsOf(det: AgentDetection | null, reviewers: readonly ExternalReviewer[]): { id: string; name: string; preset?: string; missing: boolean }[] {
+  return reviewers
+    .filter((r) => r.hidden !== true)
+    .map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined, missing: det?.commandExists[r.id] === false }))
 }
 
 /** The account row's list for an Antigravity or OpenCode conversation: the registrations of its agent (agentRegistrationItems).
@@ -149,8 +157,8 @@ export function ResumeDialog({
   onOpenAgentSession?: (tab: AcpTabRef) => void
 }): React.JSX.Element {
   const { t, tm } = useI18n()
-  const [options, setOptions] = useState<Account[] | null>(null) // null = login status still being checked
-  const [selectedId, setSelectedId] = useState<string>('')
+  const [loadedOptions, setOptions] = useState<Account[] | null>(null) // null = login status still being checked
+  const [pickedId, setSelectedId] = useState<string>('')
   // Session kind — terminal (pty) or chat (a Host-owned line process resumed by its protocol thread
   // id — since slice 4c the transcript is copied into the chosen account first, same as terminal, so
   // either kind can land on any candidate the picker offers). Same seeded-and-falls-back rule as
@@ -172,8 +180,8 @@ export function ResumeDialog({
   // An agent conversation's: the registrations of its agent (null while read; `missing`: its program is not there), the one
   // chosen, whether its folder is there, a refusal of the start (`final`: a retry cannot change it), and a start in flight
   // (a ref as well: state is stale for a second click in one tick)
-  const [agentRegs, setAgentRegs] = useState<{ id: string; name: string; missing: boolean }[] | null>(null)
-  const [agentLoadError, setAgentLoadError] = useState<string | null>(null)
+  const [loadedAgentRegs, setAgentRegs] = useState<{ id: string; name: string; missing: boolean }[] | null>(null)
+  const [loadedAgentLoadError, setAgentLoadError] = useState<string | null>(null)
   const [agentId, setAgentId] = useState('')
   const [folderOk, setFolderOk] = useState<boolean | null>(null)
   const [refusal, setRefusal] = useState<{ text: string; final: boolean } | null>(null)
@@ -184,6 +192,16 @@ export function ResumeDialog({
   const [loggedInAccounts, setLoggedInAccounts] = useState<Account[] | null>(null)
   const [allRegs, setAllRegs] = useState<{ id: string; name: string; preset?: string; missing: boolean }[] | null>(null)
   const [otherPick, setOtherPick] = useState<ContinueTarget | null>(null)
+  // The account row's form, the old picker or the list with the other kinds, is decided once every read it depends on has
+  // answered, so the form drawn first stays while the window is open: a list swapped in under an open dropdown took a click
+  // to another kind's row (final review M-2). Until then a read counts as not back yet, and the window is as while its
+  // login is checked: a Claude or Codex row's login check waits for the registrations (allRegs), an agent row's
+  // registrations for the login check (loggedInAccounts). The registrations read waits for the agent search only when
+  // there is an Antigravity or OpenCode registration, so a window with nothing of another kind is drawn as before.
+  const options = allRegs !== null ? loadedOptions : null
+  const selectedId = options !== null ? pickedId : ''
+  const agentRegs = loggedInAccounts !== null ? loadedAgentRegs : null
+  const agentLoadError = loggedInAccounts !== null ? loadedAgentLoadError : null
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -217,6 +235,10 @@ export function ResumeDialog({
       const opts = resumeAccountOptions(accounts, loggedIn, owner)
       setOptions(opts)
       setSelectedId(opts[0]?.id ?? '')
+    }, () => {
+      // A check that failed lists no account of another kind, so an agent row's own list is not held back by it; a Claude
+      // or Codex row's stays as while it is checked, as before
+      if (!cancelled) setLoggedInAccounts([])
     })
     return () => {
       cancelled = true
@@ -266,16 +288,34 @@ export function ResumeDialog({
     let cancelled = false
     setAllRegs(null)
     setOtherPick(null)
-    if (entry.agent) {
-      setAgentRegs(null)
-      setAgentLoadError(null)
-      setFolderOk(null)
-      setRefusal(null)
-      void window.api.system.pathExists(entry.projectPath).then(
-        (ok) => !cancelled && setFolderOk(ok),
-        () => !cancelled && setFolderOk(false)
-      )
+    if (!entry.agent) {
+      // A Claude or Codex row lists them only as another kind's rows, and its account row waits for them. The settings are
+      // read first: with no registration that could be another kind's row there is nothing to wait for, and the row is
+      // drawn with the login check, as before. Only with one is the start-up agent search awaited, then the settings read
+      // again as below. A failed read lists none: the window is as before without them.
+      void window.api.settings
+        .getReviewerSettings()
+        .then(async (s) => {
+          if (continueTargets(entry, [], registrationsOf(null, s.reviewers)).other.length === 0) return []
+          const det = await window.api.agentAccounts.state().catch((): AgentDetection | null => null)
+          return registrationsOf(det, (await window.api.settings.getReviewerSettings()).reviewers)
+        })
+        .then(
+          (regs) => !cancelled && setAllRegs(regs),
+          () => !cancelled && setAllRegs([])
+        )
+      return () => {
+        cancelled = true
+      }
     }
+    setAgentRegs(null)
+    setAgentLoadError(null)
+    setFolderOk(null)
+    setRefusal(null)
+    void window.api.system.pathExists(entry.projectPath).then(
+      (ok) => !cancelled && setFolderOk(ok),
+      () => !cancelled && setFolderOk(false)
+    )
     // Once the start-up agent search under way ended, as New Session reads them, so a registration it made is listed, with
     // whether each one's program is there (a failed detection read marks none). The settings read itself, not
     // loadAgentPickData, which answers a failed read as an empty list.
@@ -285,19 +325,14 @@ export function ResumeDialog({
       .then(async (det) => ({ det, s: await window.api.settings.getReviewerSettings() }))
       .then(({ det, s }) => {
         if (cancelled) return
-        const regs = s.reviewers
-          .filter((r) => r.hidden !== true)
-          .map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined, missing: det?.commandExists[r.id] === false }))
+        const regs = registrationsOf(det, s.reviewers)
         setAllRegs(regs)
-        // A Claude or Codex row lists them only as another kind's rows
-        if (!entry.agent) return
         const own = agentChoices(entry, regs).map(({ id, name, missing }) => ({ id, name, missing }))
         setAgentRegs(own)
         setAgentId((cur) => agentPickAfterLoad(cur, own))
       })
       .catch((err: unknown) => {
-        // A Claude or Codex row's window is as before without them
-        if (cancelled || !entry.agent) return
+        if (cancelled) return
         setAgentLoadError(callErrorText(err))
         setAgentRegs([])
       })
@@ -334,9 +369,9 @@ export function ResumeDialog({
   // again, which is why the fallback is state here and never written back to the setting.
   // Two things here are unknown for the first moment rather than false: whether the Host can run 대화
   // at all (chatChecking), and which account this resumes on — `options` is null until the login probe
-  // answers, and `selectedId` is '' until then, which alone makes chatAllowed false. Acting on either
-  // before it is known threw the seeded 대화 selection away and never put it back. Same defect as
-  // NewSessionDialog's, with one more source of "not yet".
+  // answers (and the registrations the account row waits for), and `selectedId` is '' until then, which
+  // alone makes chatAllowed false. Acting on either before it is known threw the seeded 대화 selection
+  // away and never put it back. Same defect as NewSessionDialog's, with one more source of "not yet".
   useEffect(() => {
     if (otherPick !== null) return
     if (kind === 'chat' && !chatAllowed && !chatChecking && options !== null) setKind('terminal')

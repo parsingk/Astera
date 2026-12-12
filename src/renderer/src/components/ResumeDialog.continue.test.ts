@@ -449,6 +449,185 @@ describe('세션 이어하기 with other kinds', () => {
   })
 })
 
+// Final review M-2: the form of the account row, the old picker or the grouped list, is decided once every read it depends
+// on has answered, so the form drawn first stays while the window is open (a click under an open list never lands on
+// another kind's row). A window with nothing of another kind does not wait for the start-up agent search.
+describe('세션 이어하기’s account row while its reads land', () => {
+  const deferred = <T>(): { promise: Promise<T>; resolve: (v: T) => void } => {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((r) => (resolve = r))
+    return { promise, resolve }
+  }
+  const NO_SEARCH = { presets: {}, commandExists: {}, searchedAt: null }
+  /** What the account row shows: its loading state, the old picker's accounts, the agent's registrations (or what it says in
+   *  their place), or the grouped list's rows by kind. */
+  const rowOf = (all: El[]): string => {
+    const grouped = all.find((e) => e.type === SessionAccountSelect)
+    if (grouped) {
+      const groups = grouped.props.groups as { kind: string; items: { pick: { id: string } }[] }[]
+      return 'grouped ' + groups.map((g) => `${g.kind}[${g.items.map((i) => i.pick.id).join(',')}]`).join(' ')
+    }
+    const old = all.find((e) => e.type === AccountSelect)
+    if (old) return 'old ' + (old.props.accounts as Account[]).map((a) => a.id).join(',')
+    const agent = all.find((e) => e.type === AgentRegistrationSelect)
+    if (agent && agent.props.notice !== null) return `agent-notice ${String(agent.props.notice)}`
+    if (agent && agent.props.choices !== null) return 'agent ' + (agent.props.choices as { id: string }[]).map((c) => c.id).join(',')
+    if (all.some((e) => e.type === 'span' && e.props.children === 'session.resume.noLoggedInAccounts')) return 'no accounts'
+    return 'loading'
+  }
+  /** The dialog drawn again after each step: every form its account row took, in order, and the confirm at each draw. */
+  function mount(entry: HistoryEntry, accounts: Account[]) {
+    const props = {
+      entry,
+      cwd: entry.projectPath,
+      accounts,
+      ghostAccounts: [],
+      defaultSessionKind: 'terminal' as const,
+      tabProfileId: undefined,
+      onConfirm: vi.fn(),
+      onCancel: () => {},
+      onOpenAgentTerminal: vi.fn(),
+      agentSessions: true,
+      onOpenAgentSession: vi.fn()
+    }
+    const forms: string[] = []
+    let tree: unknown
+    const note = (): string => {
+      const form = rowOf(elements(tree))
+      if (forms[forms.length - 1] !== form) forms.push(form)
+      return form
+    }
+    tree = hooks.render(() => ResumeDialog(props))
+    note()
+    return {
+      forms,
+      draw: async (): Promise<string> => {
+        await flush()
+        tree = hooks.render(() => ResumeDialog(props))
+        return note()
+      },
+      html: (): string => renderToStaticMarkup(tree as React.ReactElement),
+      confirmDisabled: (): boolean => elements(tree).find((e) => e.type === 'button' && e.props.className === 'primary')!.props.disabled === true
+    }
+  }
+
+  it('a Claude row with an Antigravity registration waits for it, then draws the grouped list: never the old picker first', async () => {
+    world.loggedIn = new Set(['a1', 'a2'])
+    world.reviewers = [agy]
+    const search = deferred<typeof NO_SEARCH>()
+    api.agentAccounts.state.mockImplementation(() => search.promise)
+    const d = mount(claudeEntry, [a1, a2])
+    expect(await d.draw()).toBe('loading')
+    expect(await d.draw()).toBe('loading')
+    // As while its login is checked: the row says so, and nothing can be confirmed
+    expect(d.html()).toContain(field('<span class="check-note">session.resume.checkingLogin</span>'))
+    expect(d.confirmDisabled()).toBe(true)
+    search.resolve(NO_SEARCH)
+    await d.draw()
+    await d.draw()
+    expect(d.forms).toEqual(['loading', `grouped claude[a1,a2] antigravity[${agy.id}]`])
+  })
+
+  it('a Claude row with a Codex account and an OpenCode registration draws the grouped list once, every row in it', async () => {
+    world.loggedIn = new Set(['a1', 'b1'])
+    world.reviewers = [oc]
+    const search = deferred<typeof NO_SEARCH>()
+    api.agentAccounts.state.mockImplementation(() => search.promise)
+    const d = mount(claudeEntry, [a1, b1])
+    await d.draw()
+    await d.draw()
+    search.resolve(NO_SEARCH)
+    await d.draw()
+    await d.draw()
+    expect(d.forms).toEqual(['loading', `grouped claude[a1] codex[b1] opencode[${oc.id}]`])
+  })
+
+  it('a Claude row whose registration’s program is not there draws the old picker once the search says so, never the grouped list', async () => {
+    world.loggedIn = new Set(['a1'])
+    world.reviewers = [agy]
+    const search = deferred<typeof NO_SEARCH>()
+    api.agentAccounts.state.mockImplementation(() => search.promise)
+    const d = mount(claudeEntry, [a1])
+    await d.draw()
+    await d.draw()
+    search.resolve({ ...NO_SEARCH, commandExists: { [agy.id]: false } })
+    await d.draw()
+    await d.draw()
+    expect(d.forms).toEqual(['loading', 'old a1'])
+  })
+
+  it('a Claude window with nothing of another kind is drawn at once, as before: the agent search is not waited for', async () => {
+    world.loggedIn = new Set(['a1', 'a2'])
+    // A hidden Antigravity registration and an agent that continues nothing are not another kind's rows
+    world.reviewers = [{ ...agy, hidden: true }, { id: 'ext_0000000d', name: 'Mine', command: 'mine', args: [] }]
+    // The start-up agent search never ends
+    api.agentAccounts.state.mockImplementation(() => new Promise(() => {}))
+    const d = mount(claudeEntry, [a1, a2])
+    await d.draw()
+    await d.draw()
+    expect(d.forms).toEqual(['loading', 'old a1,a2'])
+    const accountSelect = renderToStaticMarkup(
+      createElement(AccountSelect, { accounts: [a1, a2], value: 'a1', onChange: () => {}, suffixOf: (a: Account) => (a.id === 'a1' ? 'session.resume.originalAccountSuffix' : null) })
+    )
+    expect(d.html()).toBe(HEAD + KINDS + ROWS + field(accountSelect) + ROLL + TAIL)
+    expect(api.agentAccounts.state).not.toHaveBeenCalled()
+  })
+
+  it('a Claude row whose registrations cannot be read is the window as before', async () => {
+    world.loggedIn = new Set(['a1'])
+    api.settings.getReviewerSettings.mockImplementation(() => Promise.reject(new Error('settings unreadable')))
+    const d = mount(claudeEntry, [a1])
+    await d.draw()
+    await d.draw()
+    expect(d.forms).toEqual(['loading', 'old a1'])
+  })
+
+  it('an agent row whose login check lands after its registrations draws nothing until both are read, then the grouped list', async () => {
+    world.loggedIn = new Set(['a1'])
+    world.reviewers = [agy]
+    const login = deferred<boolean>()
+    api.accounts.loginStatus.mockImplementation(() => login.promise)
+    const d = mount(agentEntry, [a1])
+    expect(await d.draw()).toBe('loading')
+    expect(await d.draw()).toBe('loading')
+    // Nothing to confirm on while the row is drawn empty
+    expect(d.confirmDisabled()).toBe(true)
+    login.resolve(true)
+    await d.draw()
+    await d.draw()
+    expect(d.forms).toEqual(['loading', `grouped antigravity[${agy.id}] claude[a1]`])
+  })
+
+  it('an agent row with only its own kind is drawn as before once both reads are in, and a failed login check does not hold it', async () => {
+    world.reviewers = [agy]
+    api.accounts.loginStatus.mockImplementation(() => Promise.reject(new Error('login check failed')))
+    const d = mount(agentEntry, [a1])
+    await d.draw()
+    await d.draw()
+    expect(d.forms).toEqual(['loading', `agent ${agy.id}`])
+    const regSelect = renderToStaticMarkup(
+      createElement(AgentRegistrationSelect, { kind: 'antigravity', choices: [{ id: agy.id, name: 'Antigravity', missing: false }], value: agy.id, onChange: () => {}, notice: null, disabled: false })
+    )
+    expect(d.html()).toBe(HEAD + KINDS + ROWS + field(regSelect) + TAIL)
+  })
+
+  it('an agent row whose registrations cannot be read says so in place of the list, as before, once the login check is in', async () => {
+    const login = deferred<boolean>()
+    api.accounts.loginStatus.mockImplementation(() => login.promise)
+    api.agentAccounts.state.mockImplementation(async () => NO_SEARCH)
+    api.settings.getReviewerSettings.mockImplementation(() => Promise.reject(new Error('settings unreadable')))
+    const d = mount(agentEntry, [a1])
+    await d.draw()
+    await d.draw()
+    login.resolve(false)
+    await d.draw()
+    await d.draw()
+    expect(d.forms).toHaveLength(2)
+    expect(d.forms[0]).toBe('loading')
+    expect(d.forms[1]).toMatch(/^agent-notice history\.agent\.loadFailed /)
+  })
+})
+
 describe('세션 이어하기 wiring to the spawn', () => {
   const source = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8')
   it('sends a continue on a Claude/Codex account as a spawn with continueFrom and no resume', () => {

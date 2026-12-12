@@ -201,7 +201,10 @@ describe('ResumeDialog wiring for an agent entry', () => {
     const read = dialog.slice(dialog.indexOf('void window.api.agentAccounts'), dialog.indexOf('return () => {', dialog.indexOf('void window.api.agentAccounts')))
     expect(read).toContain('.state()')
     expect(read.indexOf('.state()')).toBeLessThan(read.indexOf('getReviewerSettings()'))
-    expect(read).toContain('missing: det?.commandExists[r.id] === false')
+    expect(read).toContain('const regs = registrationsOf(det, s.reviewers)')
+    const listed = dialog.slice(dialog.indexOf('function registrationsOf('), dialog.indexOf('\n}\n', dialog.indexOf('function registrationsOf(')))
+    expect(listed).toContain('.filter((r) => r.hidden !== true)')
+    expect(listed).toContain('missing: det?.commandExists[r.id] === false')
     expect(read).toContain('setAgentId((cur) => agentPickAfterLoad(cur, own))')
   })
 
