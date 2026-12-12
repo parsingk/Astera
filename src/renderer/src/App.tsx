@@ -2808,8 +2808,8 @@ export default function App(): React.JSX.Element {
     setAcpTabs((prev) => prev.filter((a) => a.id !== id))
     setAcpStatus(({ [id]: _s, ...rest }) => rest)
     dropTabFromTree(tabId)
-    // A send waiting for it goes with its tab, and so does a held text waiting as its draft
-    agentSendHold.drop(id)
+    // A send waiting for it goes with its tab (the person closed it: no toast), and so does a held text waiting as its draft
+    agentSendHold.drop(id, 'closed')
     forgetDraft(id)
   }
   /** An agent terminal session's tab, gone with its terminal. */
@@ -2817,8 +2817,8 @@ export default function App(): React.JSX.Element {
     updateAgentTabs((prev) => prev.filter((a) => a.sessionId !== id))
     setAgentBodies(({ [id]: _b, ...rest }) => rest)
     dropTabFromTree(tabId)
-    // A send waiting for it goes with its tab
-    agentSendHold.drop(id)
+    // A send waiting for it goes with its tab (the person closed it: no toast)
+    agentSendHold.drop(id, 'closed')
   }
   /** An agent terminal session's end: its tab menu's End session and the End its head row offers after a refusal (a tab's
    *  close ends it in the background since round 3, G5: closeWorkbenchTab). Through the Host's stop, which ends the agent

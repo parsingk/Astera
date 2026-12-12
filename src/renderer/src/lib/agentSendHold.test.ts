@@ -195,6 +195,47 @@ describe('createAgentSendHold', () => {
     expect(r.said).toHaveLength(2)
   })
 
+  it('a send held for a tab that closes is dropped without a word', async () => {
+    const r = rig()
+    r.hold.send(AGT, item('a'), false)
+    r.hold.drop(AGT, 'closed')
+    r.hold.state(AGT, true)
+    await flush()
+    expect(r.delivered).toEqual([])
+    expect(r.said).toEqual([[AGT, 'held']])
+  })
+
+  it('a send held for a session that ends is dropped and said', () => {
+    const r = rig()
+    r.hold.send(AGT, item('a'), false)
+    r.hold.drop(AGT, 'ended')
+    expect(r.said).toEqual([
+      [AGT, 'held'],
+      [AGT, 'dropped']
+    ])
+  })
+
+  it('a send going when its tab closes is not held again, and nothing is said', async () => {
+    let release: (v: AgentSendOutcome) => void = () => {}
+    const delivered: string[] = []
+    const said: string[] = []
+    const hold = createAgentSendHold({
+      deliver: (_id, it) => {
+        delivered.push(it.text)
+        return new Promise((r) => (release = r))
+      },
+      notify: (_id, what) => void said.push(what)
+    })
+    hold.send(AGT, item('a'), true)
+    hold.drop(AGT, 'closed')
+    release('busy')
+    await flush()
+    hold.state(AGT, true)
+    await flush()
+    expect(delivered).toEqual(['a'])
+    expect(said).toEqual([])
+  })
+
   it('drops a send whose session is gone when it goes', async () => {
     const r = rig(['gone'])
     r.hold.send(AGT, item('a'), true)
@@ -480,10 +521,10 @@ describe('the wiring', () => {
     const watch = slice('const known = await watchAcpSessions({', 'ACP_WATCH_MS)')
     expect(watch).toContain('acpTabsRef.current = acpTabsRef.current.map((a) => (a.id === next.id ? next : a))')
     expect(watch).toMatch(/for \(const tab of acpTabsRef\.current\) \{\s*const now = known\.has\(tab\.id\) \? acpSendNow\(tab\) : 'busy'\s*if \(now === 'gone'\) agentSendHold\.drop\(tab\.id\)\s*else agentSendHold\.state\(tab\.id, now === 'free'\)/)
-    expect(slice('const dropAcpTab = ', '\n  }\n')).toContain('agentSendHold.drop(id)')
+    expect(slice('const dropAcpTab = ', '\n  }\n')).toContain("agentSendHold.drop(id, 'closed')")
     // A held chat text waiting as its draft goes with its tab too (fix round 1)
     expect(slice('const dropAcpTab = ', '\n  }\n')).toContain('forgetDraft(id)')
-    expect(slice('const dropAgentTab = ', '\n  }\n')).toContain('agentSendHold.drop(id)')
+    expect(slice('const dropAgentTab = ', '\n  }\n')).toContain("agentSendHold.drop(id, 'closed')")
   })
 
   it('the editor and the problems list offer the agent tabs after the Claude/Codex sessions, and put the text in through the hold, never submitted', () => {

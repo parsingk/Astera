@@ -21,8 +21,9 @@ export interface AgentSendHold {
   send(id: string, item: HeldSend, free: boolean): void
   /** Where the session stands (the agent terminal pushes, the chats' look): a free one takes what is held. */
   state(id: string, free: boolean): void
-  /** The tab closed or the session ended: what is held is dropped. */
-  drop(id: string): void
+  /** What is held is dropped. `why` 'ended' (the default): the session ended, said as `dropped`. 'closed': the person closed
+   *  the tab, which they did on purpose, so it is dropped without a word. */
+  drop(id: string, why?: 'ended' | 'closed'): void
 }
 
 /** The hold. `deliver` puts one in, reading the session again first, and answers what happened: `sent` and `gone` end it
@@ -97,11 +98,11 @@ export function createAgentSendHold(d: {
       lastFree.set(id, free)
       if (free) void attempt(id, true, false)
     },
-    drop(id) {
+    drop(id, why = 'ended') {
       const had = held.delete(id)
       const goingNow = going.has(id)
       if (goingNow) cut.add(id)
-      if (had || goingNow) d.notify(id, 'dropped')
+      if ((had || goingNow) && why === 'ended') d.notify(id, 'dropped')
       forget(id)
     }
   }
