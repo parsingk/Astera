@@ -111,7 +111,7 @@ describe('continueChatConversation', () => {
     const row = { id: 'acp_0123456789ab', kind: 'chat', title: 't', cwd: 'D:/work/app', alive: true, state: 'running', agent: { id: 'antigravity', instanceId: 'a', name: 'Agy', adapter: 'acp' }, lifecycle: 'ready' }
     const call = answering(200, row)
     expect(await continueChatConversation(call, base, f)).toEqual({
-      tab: { id: 'acp_0123456789ab', route: 'D:/work/app', cwd: 'D:/work/app', title: 't', agentName: 'Agy', alive: true, lifecycle: 'ready' }
+      tab: { id: 'acp_0123456789ab', route: 'D:/work/app', cwd: 'D:/work/app', title: 't', agentName: 'Agy', agentId: 'antigravity', alive: true, lifecycle: 'ready' }
     })
     expect(call).toHaveBeenCalledWith('sessions-create', continueChatArgs(base, f))
   })
