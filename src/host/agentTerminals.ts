@@ -810,12 +810,14 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       tellAgy(s, { t: 'stop' })
       throw coded(`session ${id} is being resumed: it can be stopped once it has started`, 'BUSY')
     }
+    // Read before the stop is told: the limit-resume watcher clears the wait synchronously on it
+    const hadWait = s.rec.limitWait !== undefined
     // Both callers are explicit stops (the `sessions-stop` port, a coordinator's stop); the Host's own way out never
     // comes here. So a session already closed is told stopped too: its limit wait ends with it, else the wait would
     // reopen the session the person closed (ruling R9)
     tellAgy(s, { t: 'stop' })
     // Not running: `wait-ended` when its record held a limit wait (the stop ended it), else `already-closed`
-    if (!s.alive || s.ptyId === null) return { via: s.rec.limitWait !== undefined ? 'wait-ended' : 'already-closed' }
+    if (!s.alive || s.ptyId === null) return { via: hadWait ? 'wait-ended' : 'already-closed' }
     // Its end comes through the pty's exit, as any end does. A second stop before it sends the registry's second kill,
     // which ends the process tree
     d.ptys.kill(s.ptyId)

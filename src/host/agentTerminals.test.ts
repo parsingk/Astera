@@ -2382,6 +2382,22 @@ describe('agent terminals: limit resume (release step 9)', () => {
     expect(after.ptys.killed).toEqual([])
   })
 
+  // The real limit-resume watcher clears the wait synchronously when it hears `stop`: the answer is decided before that
+  it('a stop answers wait-ended even when a stop listener clears the wait synchronously', async () => {
+    const { profileDir, cwd } = folders()
+    const before = managerOf(profileDir, [AGY])
+    const row = await before.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, before.ptys, row, 'antigravity', 'conv-1')
+    const after = managerOf(profileDir, [AGY])
+    await after.m.boot()
+    await after.m.setLimitWait(row.id, { resetTime: null, weekly: false, retryAt: '2026-12-13T00:00:00.000Z', outputAtArm: 5 })
+    after.m.onAgyEvent((id, e) => {
+      if (e.t === 'stop') void after.m.setLimitWait(id, null)
+    })
+    expect(await after.m.stop(row.id)).toEqual({ via: 'wait-ended' })
+    expect(after.m.limitOf(row.id)?.limitWait).toBeUndefined()
+  })
+
   it('limitResume is kept in the record and survives a resume', async () => {
     const { profileDir, cwd } = folders()
     const { m, ptys } = managerOf(profileDir, [AGY])

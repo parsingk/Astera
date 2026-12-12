@@ -2556,9 +2556,9 @@ astera sessions resume --id agt_0123456789ab
   an agent's send to it while it waits on a question or a permission prompt is a 6: a person answers it.
   `sessions cancel` and `sessions option` are a 2: they are for an agent session in a chat.
 - **`sessions stop`** ends its program (`via` is `killed`) and keeps it listed, not alive, with its folder
-  and the conversation it last reported; one that is not running is a 6,
-  except an Antigravity terminal that ended while waiting out its usage limit: that answers stopped
-  (`via` is `wait-ended`) and the wait ends. **`sessions resume`** starts it
+  and the conversation it last reported; one that is not running is a 6.
+  An Antigravity terminal that ended while waiting out its usage limit answers stopped (`via` is
+  `wait-ended`) instead, and the wait ends. **`sessions resume`** starts it
   again in place on that conversation (Antigravity's `--conversation`, OpenCode's `--session`), with the
   same id, folder and title. One that never reported a conversation is a 6 (start a new session), and so
   are one that runs and one whose registration is gone or no longer opens in a terminal. `--checkpoint`
