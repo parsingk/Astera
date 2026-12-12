@@ -3237,7 +3237,6 @@ export const ko = {
   'jobs.new.convergenceHint':
     '검사가 실패하면 앱이 같은 워커에게 무엇이 틀렸는지 돌려주고, 고친 뒤 다시 검사합니다. 정해진 횟수 안에 통과하지 못하면 멈추고 물어봅니다.',
   'jobs.new.convergenceDefaults': '수정 최대 {fix}회 · 검토 라운드 {review}회 · 막는 심각도 {severity}',
-  'jobs.new.convergenceCliOnly': '이 값들은 CLI 로만 바꿉니다',
   'jobs.new.github': 'GitHub 까지 진행 (푸시·PR·CI)',
   'jobs.new.githubHint': 'Run 의 브랜치를 푸시하고, 초안 PR 을 열거나 이미 있는 PR 에 이어 붙인 뒤, CI 를 기다려 실패를 고칩니다. 통과할 때까지 자동 수정도 함께 켭니다.',
   'jobs.new.githubChecking': '이 폴더의 GitHub 저장소를 확인하는 중…',

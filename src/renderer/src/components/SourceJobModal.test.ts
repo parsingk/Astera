@@ -292,3 +292,17 @@ describe('startSource', () => {
     expect(startSource(rows, undefined)).toBeNull()
   })
 })
+
+describe('the convergence defaults line', () => {
+  it('is the defaults text alone, with no parenthesised note, and the note key is in no locale', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url))
+    const source = readFileSync(path.join(here, 'SourceJobModal.tsx'), 'utf8')
+    const start = source.indexOf("t('jobs.new.convergenceDefaults'")
+    expect(start).toBeGreaterThan(-1)
+    const paragraph = source.slice(start, source.indexOf('</p>', start))
+    expect(paragraph).not.toContain('convergenceCliOnly')
+    expect(paragraph).not.toContain("' ('")
+    expect(paragraph).not.toContain("')'")
+    for (const lang of LANGS) expect(Object.keys(CATALOGS[lang].messages), lang).not.toContain('jobs.new.convergenceCliOnly')
+  })
+})

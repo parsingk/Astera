@@ -3002,7 +3002,6 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.new.convergenceHint':
     'When a check fails, the app tells the same worker what went wrong, lets it fix the work, and runs the checks again. If it does not pass within the budget, it stops and asks you.',
   'jobs.new.convergenceDefaults': 'Up to {fix} fixes · {review} review rounds · blocking severity {severity}',
-  'jobs.new.convergenceCliOnly': 'These values change only from the CLI',
   'jobs.new.github': 'Carry it through GitHub (push, pull request, CI)',
   'jobs.new.githubHint': 'Astera pushes each Run\'s branch, opens a draft pull request or binds the open one, waits for CI and repairs what fails. Turns auto-fix on too.',
   'jobs.new.githubChecking': 'Checking this folder\'s GitHub repository…',

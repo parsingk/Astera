@@ -264,9 +264,6 @@ export function NewRunModal({
               review: MAX_REVIEW_ROUNDS,
               severity: DEFAULT_BLOCKING_SEVERITY
             })}
-            {' ('}
-            {t('jobs.new.convergenceCliOnly')}
-            {')'}
           </p>
         </div>
         <LifecycleField checked={github} onChange={setGithub} preflight={githubPreflight} defaults={githubDefaults} />

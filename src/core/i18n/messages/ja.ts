@@ -3096,7 +3096,6 @@ export const ja: Catalog = {
   'jobs.new.convergenceHint':
     '検査が失敗すると、アプリが同じワーカーに何が違っていたかを返し、修正後にもう一度検査します。決めた回数内に通過しなければ止まって尋ねます。',
   'jobs.new.convergenceDefaults': '修正 最大 {fix}回 · レビュー ラウンド {review}回 · ブロックする深刻度 {severity}',
-  'jobs.new.convergenceCliOnly': 'これらの値は CLI からのみ変更できます',
   'jobs.new.github': 'GitHub まで進める（プッシュ・PR・CI）',
   'jobs.new.githubHint': 'Run のブランチをプッシュし、ドラフトの PR を開くか既存の PR に結び付け、CI を待って失敗を直します。通過するまでの自動修正も有効になります。',
   'jobs.new.githubChecking': 'このフォルダーの GitHub リポジトリを確認しています…',

@@ -3120,7 +3120,6 @@ export const es: Catalog = {
   'jobs.new.convergenceHint':
     'Cuando una comprobación falla, la app le dice al mismo trabajador qué salió mal, deja que lo corrija y vuelve a comprobar. Si no lo supera dentro del límite, se detiene y te pregunta.',
   'jobs.new.convergenceDefaults': 'Hasta {fix} correcciones · {review} rondas de revisión · severidad bloqueante {severity}',
-  'jobs.new.convergenceCliOnly': 'Estos valores solo se cambian desde la CLI',
   'jobs.new.github': 'Llevarlo hasta GitHub (push, pull request, CI)',
   'jobs.new.githubHint': 'Astera hace push de la rama de cada Run, abre un pull request en borrador o vincula el que está abierto, espera a la CI y repara lo que falla. Activa también la corrección automática.',
   'jobs.new.githubChecking': 'Comprobando el repositorio de GitHub de esta carpeta…',
