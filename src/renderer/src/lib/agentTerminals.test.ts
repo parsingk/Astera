@@ -4,7 +4,7 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { t as translate, type Message } from '../../../core/i18n'
-import { acpRowsOf, localAcpCall } from './acpSessions'
+import { acpRowsOf, acpTabOf, acpTabTitle, localAcpCall, type AcpCall } from './acpSessions'
 import {
   agentBodyFocusesOnMount,
   agentEndErrorsOf,
@@ -12,6 +12,7 @@ import {
   agentTabAfterSync,
   agentTabDraw,
   agentTabLabel,
+  agentTitleAfterClear,
   agentTerminalRefusalMessage,
   agentTerminalRowsOf,
   agentTerminalTabOf,
@@ -26,6 +27,7 @@ import {
   stopAgentTerminal,
   terminalAgentChoices,
   withAgentHeld,
+  withAgentName,
   withAgentRow,
   withAgentState,
   type AgentTerminalRow,
@@ -449,5 +451,90 @@ describe('a name the person gives an agent session', () => {
     // A call that failed before any Host answered is its own words
     command.mockRejectedValueOnce(new Error("Error invoking remote method 'orch.command': Error: orchestration router failed"))
     expect(await renameAgentSession(localAcpCall('D:/work'), AGT, 'x', { agent: 'OpenCode', words: say })).toEqual({ error: 'orchestration router failed' })
+  })
+})
+
+// Release step 7, Task 2 fix round 1: a tab opened from a row that already carried a name (a resume from 세션 이어하기, a
+// tab adopted after the rename) holds that name as its title too, since a named row's title is the name. Clearing the name
+// must leave the tab as a never-named tab of that session shows, so a clear reads the session's own title from its row
+// once, and only for such a tab.
+describe('clearing the name of a tab opened from a named row', () => {
+  const words = (key: string, params?: Record<string, unknown>): string => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`
+  const ACP = 'acp_0123456789ab'
+  const acpRow = (over: Record<string, unknown> = {}) => ({
+    id: ACP,
+    kind: 'chat',
+    title: 'Fix the login',
+    cwd: 'D:/work/app',
+    alive: true,
+    state: 'unknown',
+    agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'acp' },
+    lifecycle: 'ready',
+    ...over
+  })
+  const lister = (rows: unknown[] | null) => {
+    const asked: Array<[string, Record<string, unknown>]> = []
+    const call: AcpCall = async (cmd, args) => {
+      asked.push([cmd, args])
+      return rows === null ? { status: 409, body: { code: 'HOST_NOT_RUNNING' } } : { status: 200, body: rows }
+    }
+    return { call, asked }
+  }
+
+  it('a terminal tab shows what a never-named tab of the session shows', async () => {
+    const named = agentTerminalTabOf(row({ title: 'README 정리', customTitle: 'README 정리' }), AGT, 'D:/work')
+    expect(named.title).toBe('README 정리')
+    const h = lister([row()])
+    const own = await agentTitleAfterClear(h.call, AGT, named)
+    expect(h.asked).toEqual([['sessions-list', { acp: true }]])
+    expect(own).toBe('Fix the login')
+    const cleared = withAgentName(named, null, own)
+    const never = agentTerminalTabOf(row(), AGT, 'D:/work')
+    expect(agentTabLabel(cleared, words)).toEqual(agentTabLabel(never, words))
+    expect(agentTabLabel(cleared, words)).toEqual({ title: 'session.pick.agentAccount {"name":"Antigravity (work)"}', hint: 'Fix the login' })
+  })
+
+  it('a chat tab shows what a never-named tab of the session shows', async () => {
+    const [namedRow] = acpRowsOf([acpRow({ title: '정리', customTitle: '정리' })])
+    const named = acpTabOf(namedRow, 'D:/work')
+    const h = lister([acpRow()])
+    const own = await agentTitleAfterClear(h.call, ACP, named)
+    expect(own).toBe('Fix the login')
+    const [plain] = acpRowsOf([acpRow()])
+    expect(acpTabTitle(withAgentName(named, null, own))).toBe(acpTabTitle(acpTabOf(plain, 'D:/work')))
+    expect(acpTabTitle(withAgentName(named, null, own))).toBe('Fix the login · OpenCode')
+  })
+
+  it('a session with no title of its own shows none', async () => {
+    const named = agentTerminalTabOf(row({ title: 'README 정리', customTitle: 'README 정리' }), AGT, 'D:/work')
+    expect(await agentTitleAfterClear(lister([row({ title: null })]).call, AGT, named)).toBeNull()
+  })
+
+  it('reads nothing for a tab whose title is its own, and keeps it when the row cannot say', async () => {
+    // Its title is not the name: a tab open before the rename (withAgentRow kept its own title)
+    const own = lister([row()])
+    expect(await agentTitleAfterClear(own.call, AGT, { title: 'Fix the login', customTitle: 'README 정리' })).toBeUndefined()
+    expect(await agentTitleAfterClear(own.call, AGT, { title: null, customTitle: null })).toBeUndefined()
+    expect(own.asked).toEqual([])
+    const named = { title: 'README 정리', customTitle: 'README 정리' }
+    // The list failed, the session is not in it, or it carries a name again: nothing known, the title stays
+    expect(await agentTitleAfterClear(lister(null).call, AGT, named)).toBeUndefined()
+    expect(await agentTitleAfterClear(lister([row({ id: 'agt_00000000000b' })]).call, AGT, named)).toBeUndefined()
+    expect(await agentTitleAfterClear(lister([row({ title: 'Other', customTitle: 'Other' })]).call, AGT, named)).toBeUndefined()
+    const throws: AcpCall = async () => {
+      throw new Error('router failed')
+    }
+    expect(await agentTitleAfterClear(throws, AGT, named)).toBeUndefined()
+  })
+
+  it('withAgentName sets the name and the title read, and is the tab itself when nothing changes', () => {
+    const t = tabOf({ customTitle: 'README 정리', title: 'README 정리' })
+    expect(withAgentName(t, null, 'Fix the login')).toMatchObject({ customTitle: null, title: 'Fix the login' })
+    expect(withAgentName(t, null, undefined)).toMatchObject({ customTitle: null, title: 'README 정리' })
+    expect(withAgentName(t, 'New', undefined)).toMatchObject({ customTitle: 'New', title: 'README 정리' })
+    expect(withAgentName(t, 'README 정리', undefined)).toBe(t)
+    expect(withAgentName(t, 'README 정리', 'README 정리')).toBe(t)
+    const none = tabOf()
+    expect(withAgentName(none, null, undefined)).toBe(none)
   })
 })

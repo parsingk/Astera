@@ -256,6 +256,29 @@ export async function renameAgentSession(
   }
 }
 
+/** The session's own title once its name was cleared (release step 7, fix round 1), for a tab that holds the name as its
+ *  title: one opened from a row that carried a name (a resume, a tab adopted after the rename), since a named row's title
+ *  is the name. Read from its row once, through the folder its calls go through (`call`), so the tab shows what a
+ *  never-named tab of the session shows; null when the session has no title. Undefined, and nothing read, for a tab
+ *  whose title is its own; undefined too when the row cannot say (the list failed, the session is not in it, or it
+ *  carries a name again), and the tab keeps its title. Never throws. */
+export async function agentTitleAfterClear(call: AcpCall, id: string, tab: { title: string | null; customTitle?: string | null }): Promise<string | null | undefined> {
+  if (!tab.customTitle || tab.title !== tab.customTitle) return undefined
+  const r = await call('sessions-list', { acp: true }).catch(() => null)
+  const row = r?.status === 200 && Array.isArray(r.body) ? (r.body as unknown[]).find((x) => isRecord(x) && x.id === id) : undefined
+  if (!isRecord(row) || nameOf(row.customTitle) !== null) return undefined
+  return nameOf(row.title)
+}
+
+/** A tab, terminal or chat, after a rename the Host took (release step 7): the name it kept (null once cleared), and the
+ *  session's own title when a clear read it (agentTitleAfterClear; undefined keeps the tab's). The tab itself when
+ *  nothing changes, so nothing draws again. */
+export function withAgentName<T extends { title: string | null; customTitle?: string | null }>(tab: T, customTitle: string | null, title?: string | null): T {
+  const nextTitle = title === undefined ? tab.title : title
+  if ((tab.customTitle ?? null) === customTitle && tab.title === nextTitle) return tab
+  return { ...tab, customTitle, title: nextTitle }
+}
+
 /** `sessions-create --agent <ext> --kind terminal` as New Session sends it: the folder, and a title only when given. No
  *  prompt: a terminal agent starts without one (Task 7), and the person types the first in its screen. The form's "권한
  *  확인 없이 실행" (release step 5, Task 7a) goes either way it is given: unticked, the session asks even under the

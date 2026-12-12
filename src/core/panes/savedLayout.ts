@@ -37,13 +37,15 @@ export type SavedTabs = {
   plugins: Record<string, { title: string; pluginName: string; projectRoot: string }>
   /** An ACP agent session's tab (S5 fix round 1): the folder its calls go through (`route`, one main allows), the
    *  session's own folder, its title and its agent's name (`''` for none). It comes back while the Host still lists
-   *  the session. Optional: absent in a record written before, and when no such tab is open. */
-  acp?: Record<string, { route: string; cwd: string; title: string; agentName: string }>
+   *  the session. Optional: absent in a record written before, and when no such tab is open. `customTitle` is the name a
+   *  person gave the session (release step 7), so the tab comes back under it; absent for none and in a record written
+   *  before. */
+  acp?: Record<string, { route: string; cwd: string; title: string; agentName: string; customTitle?: string }>
   /** An agent terminal session's tab (S5b Task 9): the folder its calls go through (`route`), the session's own folder,
    *  its title (`''` for none), its agent's registration name and preset. It comes back while the Host still lists the
    *  session, ended or not (an ended one is resumed from its tab). Optional: absent in a record written before, and when
-   *  no such tab is open. */
-  agentTerminals?: Record<string, { route: string; cwd: string; title: string; name: string; preset: string }>
+   *  no such tab is open. `customTitle` as an ACP tab's. */
+  agentTerminals?: Record<string, { route: string; cwd: string; title: string; name: string; preset: string; customTitle?: string }>
 }
 
 export type SavedLayout = {
@@ -149,16 +151,22 @@ export function readPanels(v: unknown): SavedPanels | null {
 }
 
 /** A stored map of tab info, or null when an entry is not all strings. Ids no tab could have (`__proto__` among them)
- *  are skipped. */
-function readMap<K extends string>(v: unknown, keys: readonly K[]): Record<string, Record<K, string>> | null {
+ *  are skipped. An `optional` key is kept when it is text with something in it and dropped otherwise, never the record:
+ *  one written before the key has none. */
+function readMap<K extends string, O extends string = never>(
+  v: unknown,
+  keys: readonly K[],
+  optional: readonly O[] = []
+): Record<string, Record<K, string> & Partial<Record<O, string>>> | null {
   if (!isObject(v)) return null
   const entries = Object.entries(v)
   if (entries.length > MAX_PANES * MAX_TABS_PER_GROUP) return null
-  const out: Record<string, Record<K, string>> = {}
+  const out: Record<string, Record<K, string> & Partial<Record<O, string>>> = {}
   for (const [id, e] of entries) {
     if (!isObject(e) || !keys.every((k) => typeof e[k] === 'string')) return null
     if (parseTab(id) === null) continue
-    out[id] = Object.fromEntries(keys.map((k) => [k, e[k]])) as Record<K, string>
+    const extra = optional.filter((k) => typeof e[k] === 'string' && e[k] !== '')
+    out[id] = Object.fromEntries([...keys, ...extra].map((k) => [k, e[k]])) as Record<K, string> & Partial<Record<O, string>>
   }
   return out
 }
@@ -171,10 +179,11 @@ function readTabs(v: unknown): SavedTabs | null {
   // Absent in a record written before plugin panels: read as none, so that record keeps its layout
   const plugins = v.plugins === undefined ? {} : readMap(v.plugins, ['title', 'pluginName', 'projectRoot'] as const)
   // Absent in a record written before ACP agent sessions, or with none open
-  const acp = v.acp === undefined ? undefined : readMap(v.acp, ['route', 'cwd', 'title', 'agentName'] as const)
+  const acp = v.acp === undefined ? undefined : readMap(v.acp, ['route', 'cwd', 'title', 'agentName'] as const, ['customTitle'] as const)
   if (acp === null) return null
   // Absent in a record written before agent terminal sessions, or with none open
-  const agentTerminals = v.agentTerminals === undefined ? undefined : readMap(v.agentTerminals, ['route', 'cwd', 'title', 'name', 'preset'] as const)
+  const agentTerminals =
+    v.agentTerminals === undefined ? undefined : readMap(v.agentTerminals, ['route', 'cwd', 'title', 'name', 'preset'] as const, ['customTitle'] as const)
   if (agentTerminals === null) return null
   return files && records && browsers && plugins
     ? { files, records, browsers, plugins, ...(acp ? { acp } : {}), ...(agentTerminals ? { agentTerminals } : {}) }

@@ -128,14 +128,29 @@ export function restoredAcpTabs(saved: SavedLayout | null, kept: readonly string
     const ref = parseTab(tabId)
     const info = saved?.tabs.acp?.[tabId]
     if (ref?.kind !== 'session' || !isAcpSessionId(ref.id) || !info) continue
-    out.push({ id: ref.id, route: info.route, cwd: info.cwd, title: info.title || null, agentName: info.agentName || null, alive: true, lifecycle: null })
+    out.push({
+      id: ref.id,
+      route: info.route,
+      cwd: info.cwd,
+      title: info.title || null,
+      agentName: info.agentName || null,
+      alive: true,
+      lifecycle: null,
+      // The name a person gave it (release step 7), so it comes back under that name from its first draw
+      ...(info.customTitle ? { customTitle: info.customTitle } : {})
+    })
   }
   return out
 }
 
-/** The open ACP agent session tabs as the layout records them. */
+/** The open ACP agent session tabs as the layout records them, with the name a person gave one when it has one. */
 export function savedAcpTabs(tabs: readonly AcpTabRef[]): NonNullable<SavedTabs['acp']> {
-  return Object.fromEntries(tabs.map((a) => [sessionTab(a.id), { route: a.route, cwd: a.cwd, title: a.title ?? '', agentName: a.agentName ?? '' }]))
+  return Object.fromEntries(
+    tabs.map((a) => [
+      sessionTab(a.id),
+      { route: a.route, cwd: a.cwd, title: a.title ?? '', agentName: a.agentName ?? '', ...(a.customTitle ? { customTitle: a.customTitle } : {}) }
+    ])
+  )
 }
 
 /** The agent terminal session tabs a restore brought back (`kept`, the restored tree's tab ids), each made again from its
@@ -158,13 +173,20 @@ export function restoredAgentTerminalTabs(saved: SavedLayout | null, kept: reado
       alive: true,
       state: 'unknown',
       prompt: null,
-      route: info.route
+      route: info.route,
+      // The name a person gave it (release step 7), so it comes back under that name from its first draw
+      ...(info.customTitle ? { customTitle: info.customTitle } : {})
     })
   }
   return out
 }
 
-/** The open agent terminal session tabs as the layout records them. */
+/** The open agent terminal session tabs as the layout records them, with the name a person gave one when it has one. */
 export function savedAgentTerminalTabs(tabs: readonly AgentTerminalTab[]): NonNullable<SavedTabs['agentTerminals']> {
-  return Object.fromEntries(tabs.map((a) => [a.key, { route: a.route, cwd: a.cwd, title: a.title ?? '', name: a.name, preset: a.preset }]))
+  return Object.fromEntries(
+    tabs.map((a) => [
+      a.key,
+      { route: a.route, cwd: a.cwd, title: a.title ?? '', name: a.name, preset: a.preset, ...(a.customTitle ? { customTitle: a.customTitle } : {}) }
+    ])
+  )
 }

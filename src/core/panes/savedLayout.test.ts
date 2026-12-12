@@ -218,6 +218,29 @@ describe('saved layout', () => {
     expect(readSaved(stored(leaf(['session:s1'])))!.tabs.agentTerminals).toBeUndefined()
     expect(readSaved(stored(leaf(['session:s1']), { tabs: { ...noTabs, agentTerminals: { 'session:agt_0123456789ab': { ...kept, preset: 7 } } } }))).toBeNull()
   })
+
+  // Release step 7, Task 2 fix round 1: a name the person gave an agent session's tab is kept with its record, so the tab
+  // comes back under that name, as a renamed Claude tab does. A record written before has none and reads as before; a
+  // name that is not text is dropped, never the layout
+  it('keeps the name a person gave an agent session’s tab, and reads a record written without one as before', () => {
+    const g = createGroup('session:agt_0123456789ab')
+    const term = { route: 'D:/p', cwd: 'D:/p/app', title: 'Fix', name: 'OpenCode', preset: 'opencode', customTitle: 'README 정리' }
+    const chat = { route: 'D:/p', cwd: 'D:/p', title: 'Fix', agentName: 'OpenCode', customTitle: '정리' }
+    const both = addTab(g, g.id, 'session:acp_0123456789ab')
+    const tabs: SavedTabs = { ...noTabs, acp: { 'session:acp_0123456789ab': chat }, agentTerminals: { 'session:agt_0123456789ab': term } }
+    const saved = readSaved(JSON.stringify(toSaved(both, g.id, panels, tabs)))!
+    expect(saved.tabs.agentTerminals).toEqual({ 'session:agt_0123456789ab': term })
+    expect(saved.tabs.acp).toEqual({ 'session:acp_0123456789ab': chat })
+    // Written before: no name, read as it always was
+    const { customTitle: _t, ...olderTerm } = term
+    const { customTitle: _c, ...olderChat } = chat
+    const older = readSaved(stored(saved.tree, { tabs: { ...noTabs, acp: { 'session:acp_0123456789ab': olderChat }, agentTerminals: { 'session:agt_0123456789ab': olderTerm } } }))!
+    expect(older.tabs.agentTerminals).toEqual({ 'session:agt_0123456789ab': olderTerm })
+    expect(older.tabs.acp).toEqual({ 'session:acp_0123456789ab': olderChat })
+    // A name that is not text is dropped, and the rest of the record kept
+    const odd = readSaved(stored(saved.tree, { tabs: { ...noTabs, agentTerminals: { 'session:agt_0123456789ab': { ...term, customTitle: 7 } } } }))!
+    expect(odd.tabs.agentTerminals).toEqual({ 'session:agt_0123456789ab': olderTerm })
+  })
 })
 
 describe('asBottomTab', () => {

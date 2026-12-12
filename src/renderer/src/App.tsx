@@ -206,6 +206,7 @@ import {
   agentEndErrorsOf,
   agentRenameValue,
   agentTabAfterSync,
+  agentTitleAfterClear,
   agentTerminalRowsOf,
   agentTerminalTabOfHeld,
   closeAgentTerminal,
@@ -214,6 +215,7 @@ import {
   openAgentTab as openAgentTerminalTab,
   renameAgentSession,
   withAgentHeld,
+  withAgentName,
   withAgentRow,
   withAgentState,
   type AgentTerminalRow,
@@ -2801,11 +2803,14 @@ export default function App(): React.JSX.Element {
     const tab = term ?? chat
     if (!tab) return false
     if (title.trim() === agentRenameValue(tab).trim()) return true
-    void renameAgentSession(localAcpCall(tab.route), id, title, { agent: term?.name ?? chat?.agentName ?? null, words: (m) => tm(m) ?? '' }).then((r) => {
+    const call = localAcpCall(tab.route)
+    void renameAgentSession(call, id, title, { agent: term?.name ?? chat?.agentName ?? null, words: (m) => tm(m) ?? '' }).then(async (r) => {
       if ('error' in r) return void toast.error(t('session.tab.renameFailed', { error: r.error }))
       const customTitle = r.customTitle
-      if (term) mapAgentTabs((a) => (a.sessionId === id && (a.customTitle ?? null) !== customTitle ? { ...a, customTitle } : a))
-      else setAcpTabs((prev) => prev.map((a) => (a.id === id ? { ...a, customTitle } : a)))
+      // A tab opened from a row that carried a name holds that name as its title too: a clear reads the session's own
+      const own = customTitle === null ? await agentTitleAfterClear(call, id, tab) : undefined
+      if (term) mapAgentTabs((a) => (a.sessionId === id ? withAgentName(a, customTitle, own) : a))
+      else setAcpTabs((prev) => prev.map((a) => (a.id === id ? withAgentName(a, customTitle, own) : a)))
     })
     return true
   }
@@ -3434,8 +3439,9 @@ export default function App(): React.JSX.Element {
         agentTerminals: savedAgentTerminalTabs(agentTabs)
       }
     )
-  // What the layout records of the agent tabs, apart from their state (which changes with every push and is not recorded)
-  const savedAgentKey = JSON.stringify(savedAgentTerminalTabs(agentTabs))
+  // What the layout records of the agent tabs, apart from their state (which changes with every push and is not recorded):
+  // the terminal tabs', and the ACP chat tabs' too, so a name given one (release step 7) is written as a terminal tab's is
+  const savedAgentKey = JSON.stringify(savedAgentTerminalTabs(agentTabs)) + JSON.stringify(savedAcpTabs(acpTabs))
   // Written a moment after the last change, only once the restore has run (layoutRestoredRef) and only while layout
   // memory is on. Turning it on saves the screen as it is then.
   useEffect(() => {

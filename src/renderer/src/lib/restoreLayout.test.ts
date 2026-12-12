@@ -251,6 +251,32 @@ describe('agent terminal tabs in a saved layout', () => {
     const bad = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { preset: 'copilot' }) } } }
     expect(restoredAgentTerminalTabs(bad, [`session:${A}`])).toEqual([])
   })
+
+  // Release step 7, Task 2 fix round 1: a renamed agent tab comes back under its name from its first draw, as a renamed
+  // Claude tab does, never under its agent's label until the Host answers. A record written before has no name and comes
+  // back as it always did
+  it('brings a renamed tab back under its name, terminal and chat, and records the name it has', () => {
+    const s = withAgents([])
+    const named = {
+      ...s,
+      tabs: {
+        ...s.tabs,
+        acp: { [`session:${ACP}`]: { route: 'D:/p', cwd: 'D:/p', title: 'Fix', agentName: 'OpenCode', customTitle: '정리' } },
+        agentTerminals: { [`session:${B}`]: info('D:/p', { title: 'Fix', customTitle: 'README 정리' }) }
+      }
+    }
+    const [term] = restoredAgentTerminalTabs(named, [`session:${B}`])
+    expect(term).toMatchObject({ title: 'Fix', customTitle: 'README 정리' })
+    const [chat] = restoredAcpTabs(named, [`session:${ACP}`])
+    expect(chat).toMatchObject({ title: 'Fix', customTitle: '정리' })
+    expect(savedAgentTerminalTabs([term])).toEqual({ [`session:${B}`]: info('D:/p', { title: 'Fix', customTitle: 'README 정리' }) })
+    expect(savedAcpTabs([chat])).toEqual({ [`session:${ACP}`]: { route: 'D:/p', cwd: 'D:/p', title: 'Fix', agentName: 'OpenCode', customTitle: '정리' } })
+    // No name: none recorded, and none brought back
+    expect(savedAgentTerminalTabs([{ ...term, customTitle: null }])[`session:${B}`]).not.toHaveProperty('customTitle')
+    expect(savedAcpTabs([{ ...chat, customTitle: null }])[`session:${ACP}`]).not.toHaveProperty('customTitle')
+    expect(restoredAgentTerminalTabs(withAgents([]), [`session:${B}`])[0].customTitle ?? null).toBeNull()
+    expect(restoredAcpTabs(withAgents([]), [`session:${ACP}`])[0].customTitle ?? null).toBeNull()
+  })
 })
 
 describe('git diff tabs after a restart', () => {

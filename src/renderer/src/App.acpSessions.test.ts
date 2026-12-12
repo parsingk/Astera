@@ -153,15 +153,25 @@ describe('renaming an agent session’s tab', () => {
     expect(fn).toContain('const chat = term ? undefined : acpTabs.find((a) => a.id === id)')
     // Text left as the editor started is no rename
     expect(fn).toContain('if (title.trim() === agentRenameValue(tab).trim()) return true')
-    expect(fn).toContain('renameAgentSession(localAcpCall(tab.route), id, title, ')
+    expect(fn).toContain('const call = localAcpCall(tab.route)')
+    expect(fn).toContain('renameAgentSession(call, id, title, ')
     expect(fn).toContain("toast.error(t('session.tab.renameFailed', { error: r.error }))")
-    expect(fn).toContain('mapAgentTabs((a) => (a.sessionId === id && (a.customTitle ?? null) !== customTitle ? { ...a, customTitle } : a))')
-    expect(fn).toContain('setAcpTabs((prev) => prev.map((a) => (a.id === id ? { ...a, customTitle } : a)))')
+    // Fix round 1: a tab opened from a named row holds the name as its title, so a clear reads the session's own once
+    expect(fn).toContain('const own = customTitle === null ? await agentTitleAfterClear(call, id, tab) : undefined')
+    expect(fn).toContain('mapAgentTabs((a) => (a.sessionId === id ? withAgentName(a, customTitle, own) : a))')
+    expect(fn).toContain('setAcpTabs((prev) => prev.map((a) => (a.id === id ? withAgentName(a, customTitle, own) : a)))')
   })
 
   it('keeps the name main last pushed for an agent terminal through a push without it', () => {
     const state = src.slice(src.indexOf("window.api.on('agentTerminal:state'"), src.indexOf('applyAgentState(s)', src.indexOf("window.api.on('agentTerminal:state'")))
     expect(state).toContain('customTitle: held.customTitle')
+  })
+
+  // Fix round 1: the name is kept with the layout (lib/restoreLayout.ts), and a chat tab's rename writes the layout as an
+  // agent terminal tab's does
+  it('writes the layout when a chat tab’s record changes, its name included', () => {
+    expect(src).toContain('const savedAgentKey = JSON.stringify(savedAgentTerminalTabs(agentTabs)) + JSON.stringify(savedAcpTabs(acpTabs))')
+    expect(src).toContain('browserTabs, pluginTabs, savedAgentKey])')
   })
 
   it('tells main the chat tab on screen, so its notification is held back', () => {
