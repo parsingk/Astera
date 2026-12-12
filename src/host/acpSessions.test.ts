@@ -1093,6 +1093,9 @@ describe('permissions through the approval cards', () => {
     await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
     expect(m.turnOf(id)).toMatchObject({ status: 'idle', prompt: null })
 
+    // The turn's lines are flushed before it reads ready (settled in acpSessions.ts); the ready line itself is then
+    // buffered, so it is waited for, not read at once (full suite, 2026-12-12)
+    await until(() => states(id).length === 6)
     expect(states(id).slice(2)).toEqual(['ready>running', 'running>awaitingApproval', 'awaitingApproval>running', 'running>ready'])
     const [started] = ofKind<{ turnId: string }>(id, 'turn.started')
     expect(permissionLines(id).map((e) => [e.kind, e.turnId])).toEqual([
@@ -1175,6 +1178,8 @@ describe('permissions through the approval cards', () => {
     expect(m.gate.open(id)).toEqual([])
     await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
     expect(m.gate.open(id)).toEqual([])
+    // The ready line is buffered after the turn's flush (settled in acpSessions.ts): waited for, not read at once
+    await until(() => states(id).length === 6)
     expect(states(id).slice(2)).toEqual(['ready>running', 'running>awaitingApproval', 'awaitingApproval>running', 'running>ready'])
     expect(ofKind<{ outcome: string; by: string }>(id, 'permission.resolved').map((p) => [p.outcome, p.by])).toEqual([
       ['cancelled', 'policy'],
@@ -1213,6 +1218,8 @@ describe('permissions through the approval cards', () => {
     expect(m.turnOf(id)!.error).toContain('the agent fell over')
     expect(ofKind<{ stopReason: string }>(id, 'turn.finished').map((p) => p.stopReason)).toEqual(['end_turn', 'error'])
     expect(ofKind<{ by: string }>(id, 'permission.resolved').map((p) => p.by)).toEqual(['cancel', 'cancel'])
+    // The ready line is buffered after the turn's flush (settled in acpSessions.ts): waited for, not read at once
+    await until(() => states(id).length === 10)
     expect(states(id).slice(2)).toEqual([
       'ready>running',
       'running>awaitingApproval',
@@ -1264,6 +1271,8 @@ describe('permissions through the approval cards', () => {
     expect(ofKind<{ stopReason: string }>(id, 'turn.finished')[0].stopReason).toBe('error')
     await until(() => heard.some((h) => h.id === 901))
     expect(heard.find((h) => h.id === 901)!.result).toEqual({ outcome: { outcome: 'cancelled' } })
+    // The ready line is buffered after the turn's flush (settled in acpSessions.ts): waited for, not read at once
+    await until(() => states(id).length === 6)
     expect(states(id).slice(2)).toEqual(['ready>running', 'running>awaitingApproval', 'awaitingApproval>running', 'running>ready'])
   })
 
