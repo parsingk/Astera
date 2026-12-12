@@ -68,6 +68,11 @@ describe('the agent pane wiring', () => {
     expect(remote).toMatch(/"sessions-send",\s*\{\s*id: sessionId,\s*text,\s*\.\.\.\(links\.length > 0/)
   })
 
+  it('a send that threw or was refused keeps the picks, and a refusal goes through the pane\'s refused toast', () => {
+    expect(remote).toMatch(/if \(r === null\) return;\s*if \(r\.status !== 200\) return void toast\.error\(refused\(r\)\);\s*\/\/[^\n]*\s*picked\.current = new Map\(\);\s*attached\.current = new Map\(\);/)
+    expect(remote).not.toContain('attachRefusalText')
+  })
+
   it('a paired-Runtime chat draws no + button', () => {
     expect(remote).toMatch(/onAttachFiles=\{completionRoute === undefined \? undefined : onFiles\}/)
     expect(remote).toContain('attachmentsForSend(')

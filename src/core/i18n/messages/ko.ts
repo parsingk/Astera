@@ -3588,6 +3588,7 @@ export const ko = {
   'acp.session.hostLost': 'Astera Host가 제때 답하지 않아 그 일이 되었는지 알 수 없습니다. 잠시 뒤 다시 확인하세요.',
   'acp.session.bindingMismatch': '이 세션을 시작한 뒤 {agent}이(가) 바뀌어서({field}) 이 대화를 이어 갈 수 없습니다. 대신 기록에서 다시 시작하세요.',
   'acp.session.cannotResume': '{agent}은(는) 이 대화를 이어 갈 수 없습니다. 대신 기록에서 다시 시작하세요.',
+  'acp.session.attachmentUnsupported': '{agent}은(는) 그림을 받지 않아 보내지 못했습니다.',
   'acp.session.answerClosed': '이 요청은 이미 닫혀서 답을 보내지 않았습니다.',
   'acp.session.notFound': 'Host에 이 에이전트 세션이나 그 에이전트가 더 이상 없습니다.',
   'acp.session.busy': '세션이 지금 상태({state})에서는 그 일을 할 수 없습니다.',

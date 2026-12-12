@@ -24,7 +24,7 @@ import { ModelControl, type ModelControlProps } from "./ModelControl";
 import { acpModelControlOf, acpPickOutcome, headShowsModel, holdAcpOption, nextAcpPick, settledAcpPicks, type AcpConfigOptionFact } from "../../lib/acpModelControl";
 import { useComposerCompletion } from "./useComposerCompletion";
 import { linksForSend, relativeToRoot } from "./agentCompletion";
-import { agentAttachmentOf, attachmentsForSend, attachRefusalText, composerPathText, type AgentAttachment } from "@/lib/agentAttach";
+import { agentAttachmentOf, attachmentsForSend, composerPathText, type AgentAttachment } from "@/lib/agentAttach";
 import type { SlashRow } from "../../../../core/commands/slashFilter";
 
 const MemoThread = memo(Thread);
@@ -341,7 +341,9 @@ export function RemoteConversationPane({
         toast.error(callErrorText(err));
         return null;
       });
-      if (r !== null && r.status !== 200) return void toast.error(attachRefusalText(r) ?? refused(r));
+      // A send that threw or was refused keeps the picks
+      if (r === null) return;
+      if (r.status !== 200) return void toast.error(refused(r));
       // Kept until the Host took the send, so a refused one keeps them
       picked.current = new Map();
       attached.current = new Map();

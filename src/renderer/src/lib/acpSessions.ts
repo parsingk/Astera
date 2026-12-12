@@ -252,6 +252,9 @@ export function acpRefusalMessage(r: { status: number; body: unknown }, o: { age
       return { key: 'acp.session.hostLost' }
     case 'BINDING_MISMATCH':
       return { key: 'acp.session.bindingMismatch', params: { agent, field: typeof b.field === 'string' ? b.field : '' } }
+    // An image sent to an agent that takes none
+    case 'ATTACHMENT_UNSUPPORTED':
+      return { key: 'acp.session.attachmentUnsupported', params: { agent } }
     case 'UNSUPPORTED_CAPABILITY':
       return { key: 'acp.session.cannotResume', params: { agent } }
     // A Resume of a conversation another session holds (round 3 fix round, H1), said as an agent terminal's start is

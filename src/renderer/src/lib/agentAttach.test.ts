@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { agentAttachmentOf, attachmentsForSend, composerPathText, attachRefusalText } from './agentAttach'
+import { agentAttachmentOf, attachmentsForSend, composerPathText } from './agentAttach'
 
 const MIB = 1024 * 1024
 
@@ -48,10 +48,5 @@ describe('what goes with a send', () => {
       { kind: 'link', path: '/p/a.ts' },
       { kind: 'link', path: '/p/b.ts' }
     ])
-  })
-
-  it('a refusal for no image support is the Host\'s own message', () => {
-    expect(attachRefusalText({ status: 409, body: { code: 'ATTACHMENT_UNSUPPORTED', error: 'agent does not take images' } })).toBe('agent does not take images')
-    expect(attachRefusalText({ status: 409, body: { code: 'BUSY' } })).toBeNull()
   })
 })

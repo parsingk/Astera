@@ -3390,6 +3390,7 @@ export const es: Catalog = {
   'acp.session.hostLost': 'El Host de Astera no respondió a tiempo, así que no se sabe si se hizo. Vuelve a mirarlo en un momento.',
   'acp.session.bindingMismatch': '{agent} cambió desde que empezó esta sesión ({field}), así que no puede continuar esta conversación. Reinicia desde el registro.',
   'acp.session.cannotResume': '{agent} no puede continuar esta conversación. Reinicia desde el registro.',
+  'acp.session.attachmentUnsupported': '{agent} no admite imágenes, así que no se envió.',
   'acp.session.answerClosed': 'Esta solicitud ya no está abierta, así que no se envió la respuesta.',
   'acp.session.notFound': 'El Host ya no tiene esta sesión de agente ni su agente.',
   'acp.session.busy': 'La sesión no puede hacer eso en su estado actual ({state}).',

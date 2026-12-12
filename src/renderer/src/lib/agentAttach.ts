@@ -44,12 +44,3 @@ export function attachmentsForSend(text: string, remembered: ReadonlyMap<string,
   }
   return out
 }
-
-/** The Host's refusal of an attachment its agent cannot take (409 ATTACHMENT_UNSUPPORTED), in its own words; null for any
- *  other answer. */
-export function attachRefusalText(r: { status: number; body: unknown }): string | null {
-  const b = r.body
-  if (typeof b !== 'object' || b === null) return null
-  const o = b as { code?: unknown; error?: unknown }
-  return o.code === 'ATTACHMENT_UNSUPPORTED' && typeof o.error === 'string' && o.error !== '' ? o.error : null
-}

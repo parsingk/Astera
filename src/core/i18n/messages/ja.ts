@@ -3360,6 +3360,7 @@ export const ja: Catalog = {
   'acp.session.hostLost': 'Astera Host が時間内に応答しなかったため、実行されたかどうかわかりません。少ししてからもう一度確認してください。',
   'acp.session.bindingMismatch': 'このセッションの開始後に {agent} が変わったため（{field}）、この会話を続けられません。代わりに記録から再開してください。',
   'acp.session.cannotResume': '{agent} はこの会話を続けられません。代わりに記録から再開してください。',
+  'acp.session.attachmentUnsupported': '{agent} は画像を受け付けないため、送信できませんでした。',
   'acp.session.answerClosed': 'この要求はもう開いていないため、回答は送られませんでした。',
   'acp.session.notFound': 'Host にはこのエージェントのセッションまたはそのエージェントがもうありません。',
   'acp.session.busy': 'セッションは今の状態（{state}）ではそれを行えません。',

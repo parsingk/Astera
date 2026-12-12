@@ -3332,6 +3332,7 @@ export const en: Record<keyof typeof ko, string> = {
   'acp.session.hostLost': 'The Astera Host did not answer in time, so it is not known whether that was done. Look again in a moment.',
   'acp.session.bindingMismatch': '{agent} changed since this session started ({field}), so it cannot continue this conversation. Restart from record instead.',
   'acp.session.cannotResume': '{agent} cannot continue this conversation. Restart from record instead.',
+  'acp.session.attachmentUnsupported': '{agent} does not take images, so this was not sent.',
   'acp.session.answerClosed': 'This request is no longer open, so the answer was not sent.',
   'acp.session.notFound': 'The Host no longer has this agent session or its agent.',
   'acp.session.busy': 'The session cannot do that in its current state ({state}).',
