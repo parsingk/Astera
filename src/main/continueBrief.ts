@@ -110,13 +110,20 @@ function mapStrings<T>(v: T, f: (s: string) => string): T {
   return v
 }
 
+/**
+ * The material with every path into an account folder replaced, and the two things the formatter leaves as written
+ * redacted as well: the title and the last command. The formatter redacts the requests, the tail and the command's
+ * output, and keeps the command and the title for a tab resume, whose memo goes back to the same vendor; a continue memo
+ * can go to another vendor, which gets no credential (spec §10.2). Redacted before the formatter cuts the command, so a
+ * cut never leaves half of a credential. Only this memo passes here: the tab-resume memo stays as it was.
+ */
 function scrubMaterial(m: TranscriptResumeMaterial, scrub: (s: string) => string): TranscriptResumeMaterial {
   return {
-    title: m.title === null ? null : scrub(m.title),
+    title: m.title === null ? null : sanitize(scrub(m.title)),
     requests: m.requests.map(scrub),
     editedFiles: m.editedFiles.map(scrub),
     tail: m.tail.map((t) => ({ ...t, text: scrub(t.text) })),
-    lastCommand: m.lastCommand === null ? null : { ...m.lastCommand, command: scrub(m.lastCommand.command), excerpt: scrub(m.lastCommand.excerpt) }
+    lastCommand: m.lastCommand === null ? null : { ...m.lastCommand, command: sanitize(scrub(m.lastCommand.command)), excerpt: scrub(m.lastCommand.excerpt) }
   }
 }
 

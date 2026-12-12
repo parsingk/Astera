@@ -237,6 +237,48 @@ describe('buildContinueBrief — a Claude or Codex conversation', () => {
     expect(await buildContinueBrief(claudeEntry, { dir, cwd: CWD, provider: 'claude', preview: vi.fn(), git: fakeGit(), readTranscript: async () => empty })).toBeNull()
     expect(await fs.readdir(dir)).toEqual([])
   })
+
+  // Final review I-1 (spec §10.2: no credentials to another vendor): the memo redacted the requests, the tail and the last
+  // command's output, but not the command itself or the title, which were fine while the memo only went back to the same
+  // vendor. A continue redacts them too; the tab-resume memo of the same transcript stays as it was, to the byte.
+  it('carries no credential in the last command or the title to another vendor, and leaves the tab-resume memo as it was', async () => {
+    const bearer = 'sk-ant-api03-FAKESECRETVALUE1234567890abcdefghijkl'
+    const pat = 'ghp_AbCdEf0123456789AbCdEf0123456789abcd'
+    const title = `deploy with GITHUB_TOKEN=${pat}`
+    const command = `curl -H "Authorization: Bearer ${bearer}" https://api.example.com/v1/coupons`
+    const file = path.join(dir, `${claudeEntry.sessionId}.jsonl`)
+    const line = (o: unknown): string => JSON.stringify(o)
+    await fs.writeFile(
+      file,
+      [
+        line({ type: 'ai-title', aiTitle: title, sessionId: claudeEntry.sessionId }),
+        line({ type: 'user', message: { role: 'user', content: 'Check the coupons endpoint.' } }),
+        line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command } }] } }),
+        line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: '200 OK', is_error: false }] } })
+      ].join('\n') + '\n'
+    )
+    const memoDir = path.join(dir, 'memos')
+    await fs.mkdir(memoDir)
+    // No readTranscript: the transcript is read by the parser a Claude row is read with
+    const brief = (await buildContinueBrief({ ...claudeEntry, filePath: file }, { dir: memoDir, cwd: CWD, provider: 'claude', preview: vi.fn(), git: fakeGit() }))!
+    for (const secret of [bearer, pat]) expect(brief.text).not.toContain(secret)
+    expect(await fs.readFile(brief.path, 'utf8')).toBe(brief.text)
+    expect(brief.text).toContain('CONVERSATION TITLE\ndeploy with GITHUB_TOKEN=[REDACTED]')
+    expect(brief.text).toContain('LAST COMMAND\ncurl -H "Authorization: [REDACTED]" https://api.example.com/v1/coupons\nResult: succeeded.\n200 OK')
+
+    // The same transcript's tab-resume memo (a resume on the same vendor): exactly today's, the command and the title as written
+    const todayDir = path.join(dir, 'today')
+    await fs.mkdir(todayDir)
+    expect(await buildTabResumeText(claudeEntry.sessionId, 'handover', { cwd: CWD, provider: 'claude', transcriptPath: file, git: fakeGit(), dir: todayDir })).not.toBeNull()
+    const today = await fs.readFile(path.join(todayDir, `${claudeEntry.sessionId}.md`), 'utf8')
+    expect(today).toContain(`CONVERSATION TITLE\n${title}\n`)
+    expect(today).toContain(`LAST COMMAND\n${command}\n`)
+    // And the continue memo is that memo with its source line, the two redactions aside
+    const sourceSection = `SOURCE CONVERSATION\nClaude transcript ${claudeEntry.sessionId}\n\n`
+    expect(brief.text.replace(sourceSection, '')).toBe(
+      today.replace(`CONVERSATION TITLE\n${title}`, 'CONVERSATION TITLE\ndeploy with GITHUB_TOKEN=[REDACTED]').replace(`Bearer ${bearer}`, '[REDACTED]')
+    )
+  })
 })
 
 // Fix round 1 (controller ruling, spec §10.2): no part of the memo names a path into an account's folder. The source line
