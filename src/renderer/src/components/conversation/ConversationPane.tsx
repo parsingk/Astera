@@ -43,7 +43,7 @@ import {
   type PendingSend
 } from "../../../../core/history/pendingSends";
 import { ChatRequestCard } from "./ChatRequestCard";
-import type { PermissionModeChoice } from "../../../../core/chat/types";
+import { isPermissionMode, type PermissionModeChoice } from "../../../../core/chat/types";
 import type { MessageKey } from "../../../../core/i18n";
 import { useChatState } from "../../hooks/useChatState";
 import { toast } from "../../lib/toast";
@@ -1195,7 +1195,10 @@ export function ConversationPane({
               ...choice,
               label: choice.label === "" ? t(`chat.mode.${choice.key}` as MessageKey) : choice.label
             })),
-            onPickPermissionMode: (mode) => sayIfFailed(window.api.chat.setPermissionMode(sessionId, mode))
+            // The menu's rows are this list's own keys, so the guard only narrows the menu's string
+            onPickPermissionMode: (mode) => {
+              if (isPermissionMode(mode)) sayIfFailed(window.api.chat.setPermissionMode(sessionId, mode));
+            }
           }),
     [
       permissionMode,

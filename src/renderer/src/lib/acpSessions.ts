@@ -10,6 +10,7 @@ import { LANGS, t, type Message, type MessageKey } from '../../../core/i18n'
 import type { ChatAnswer } from '../../../core/chat/types'
 import { callErrorText, createFactsReader, readFacts, remoteCall, type RemoteFacts } from './remoteSessions'
 import { acpStartRefusalMessage } from './spawnErrors'
+import type { AcpConfigOptionFact } from './acpModelControl'
 
 /** One Host command of an ACP session, on the route its tab was opened from. */
 export type AcpCall = (cmd: string, args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
@@ -31,6 +32,8 @@ export interface AcpFacts {
   /** Rises each time the agent sends a new list of its commands, and never goes back: what `sessions-commands` answers is
    *  kept until it changes. */
   commandsRev?: number
+  /** The options the agent offers (its model, thought level, mode), their text redacted by the Host. */
+  configOptions?: AcpConfigOptionFact[]
 }
 
 /** `sessions-facts` of an ACP session: a chat's facts, with `acp` beside them. */

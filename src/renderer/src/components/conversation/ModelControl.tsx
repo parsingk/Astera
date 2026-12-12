@@ -4,7 +4,6 @@ import { useState, type ReactNode } from "react";
 import { Loader2Icon } from "lucide-react";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { useI18n } from "../../i18n/I18nProvider";
-import type { PermissionMode, PermissionModeChoice } from "../../../../core/chat/types";
 
 /** One row of the model menu. `key` is whatever the pane needs to act on it — an alias for Claude, a
  *  position in the CLI's own picker for codex — and this component never looks inside it. */
@@ -20,8 +19,8 @@ export interface ModelControlProps {
   line: string | null;
   /** Which CLI this session runs. The caller draws nothing at all when this is null (the account is
    *  gone, or a chat session's manager has not said yet), because the two CLIs' menus are not
-   *  interchangeable — see ComposerModelSlot. */
-  cli: 'claude' | 'codex' | null;
+   *  interchangeable — see ComposerModelSlot. `acp` is an agent chat, whose menus are its agent's own options. */
+  cli: 'claude' | 'codex' | 'acp' | null;
   /** The models this session can be switched to, in the CLI's own order. Empty draws no rows. */
   choices: readonly ModelChoice[];
   onPickModel: (key: string) => void;
@@ -43,19 +42,22 @@ export interface ModelControlProps {
    *  press. */
   busy?: boolean;
   /** The mode this session is in right now, named for the button. */
-  permissionMode?: PermissionMode;
+  permissionMode?: string;
   /** The rows the mode menu draws. Empty leaves the button drawn but unpressable — the same rule the
    *  model menu follows when its own list has not answered. */
-  permissionModes?: readonly PermissionModeChoice[];
+  permissionModes?: readonly ModelChoice[];
   /** A small mode button is drawn beside the line when this is given. Absent for a caller with no mode
    *  to offer, and then the button is not drawn at all. */
-  onPickPermissionMode?: (mode: PermissionMode) => void;
+  onPickPermissionMode?: (mode: string) => void;
+  /** Whether the mode button is lit, where the caller knows better than "any mode but `default`" (an agent's first mode is
+   *  its baseline, and it is not called `default`). Absent: that rule. */
+  modeLit?: boolean;
 }
 
 /** What to write on the mode button: the same word its own row carries, so the two never disagree. A
  *  mode with no row — the moment before the list answers, or one the CLI reports but does not offer —
  *  falls back to the key, which is the only thing known about it. */
-function labelOf(choices: readonly PermissionModeChoice[], mode: PermissionMode): string {
+function labelOf(choices: readonly ModelChoice[], mode: string): string {
   const label = choices.find((c) => c.key === mode)?.label;
   return label === undefined || label === "" ? mode : label;
 }
@@ -72,7 +74,8 @@ export function ModelControl({
   busy = false,
   permissionMode = "default",
   permissionModes = [],
-  onPickPermissionMode
+  onPickPermissionMode,
+  modeLit
 }: ModelControlProps): ReactNode {
   const { t } = useI18n();
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
@@ -128,7 +131,7 @@ export function ModelControl({
             // muted there and lit for the two that widen what it may do on its own. Keyed on
             // aria-pressed because this project has no Tailwind colour tokens (bg-foreground and
             // friends compile to nothing — measured), so .plan-pill in styles.css does the work.
-            aria-pressed={permissionMode !== "default"}
+            aria-pressed={modeLit ?? permissionMode !== "default"}
             aria-label={t("chat.mode.aria")}
             title={t("chat.mode.aria")}
             disabled={permissionModes.length === 0}

@@ -20,6 +20,8 @@ import type { ChatRequest } from "../../../../core/chat/types";
 import type { ConvTurn } from "../../../../core/history/convTypes";
 import { callErrorText, createRemoteAnswer, mergeTurns, pollEvery, remoteCall, remoteChatState, sameOrNext, type RemoteFacts, type RemoteSessionRef, readFacts } from "../../lib/remoteSessions";
 import { acpRefusalMessage, createAcpAnswer, type AcpCall, type AcpFactsReply } from "../../lib/acpSessions";
+import { ModelControl, type ModelControlProps } from "./ModelControl";
+import { acpModelControlOf, acpPickOutcome, headShowsModel, holdAcpOption, nextAcpPick, settledAcpPicks } from "../../lib/acpModelControl";
 import { useComposerCompletion } from "./useComposerCompletion";
 import { linksForSend, relativeToRoot } from "./agentCompletion";
 import type { SlashRow } from "../../../../core/commands/slashFilter";
@@ -34,6 +36,12 @@ const errorOf = (r: { status: number; body: unknown }): string =>
 const BannerContext = createContext<ReactNode>(null);
 function BannerSlot(): ReactNode {
   return useContext(BannerContext);
+}
+const ModelSlotContext = createContext<ModelControlProps | null>(null);
+/** An agent chat's model button, in the composer's own slot as the Claude chat draws its (ConversationPane ComposerModelSlot). */
+function ModelSlot(): ReactNode {
+  const props = useContext(ModelSlotContext);
+  return props === null ? null : <ModelControl {...props} />;
 }
 const RunningContext = createContext<boolean>(false);
 /** The working mark, without the local pane's stop: a remote chat's turn is not interrupted from here. */
@@ -138,6 +146,74 @@ export function RemoteConversationPane({
         : t("remote.session.failed", { message: errorOf(r) }),
     [t, tm]
   );
+
+  // The agent's model, thought level and mode: its own options, from the facts. A pick is held until the session is ready
+  // (the Host refuses one while a turn runs or a card is open) and goes out then, one at a time; the control shows it
+  // meanwhile. A read-only pairing changes nothing, so it has no button.
+  const acpFacts = (facts as AcpFactsReply | null)?.acp;
+  const options = acpFacts?.configOptions;
+  const lifecycle = acpFacts?.lifecycle ?? null;
+  const [held, setHeld] = useState<Map<string, string>>(() => new Map());
+  const sentRef = useRef(new Map<string, string>());
+  const sendingRef = useRef(false);
+  const [sendRev, setSendRev] = useState(0);
+  useEffect(() => {
+    setHeld(new Map());
+    sentRef.current = new Map();
+  }, [sessionId]);
+  useEffect(() => {
+    if (!acp) return;
+    setHeld((h) => settledAcpPicks(h, options ?? [], lifecycle));
+  }, [acp, options, lifecycle]);
+  useEffect(() => {
+    for (const [config, value] of sentRef.current) if (held.get(config) !== value) sentRef.current.delete(config);
+  }, [held]);
+  useEffect(() => {
+    if (!acp || sendingRef.current) return;
+    const pick = nextAcpPick(held, sentRef.current, lifecycle, options ?? []);
+    if (pick === null) return;
+    sendingRef.current = true;
+    void (async () => {
+      const r = await run("sessions-option", { id: sessionId, config: pick.config, value: pick.value }).catch((err: unknown) => {
+        toast.error(callErrorText(err));
+        return null;
+      });
+      sendingRef.current = false;
+      const outcome = r === null ? "refused" : acpPickOutcome(r.status, (factsRef.current as AcpFactsReply | null)?.acp?.lifecycle ?? null);
+      if (outcome === "sent") {
+        sentRef.current.set(pick.config, pick.value);
+        setSendRev((n) => n + 1);
+        return;
+      }
+      // BUSY: still held, tried again when the facts next say ready
+      if (outcome === "keep") return;
+      if (r !== null) toast.error(refused(r));
+      setHeld((h) => (h.get(pick.config) === pick.value ? new Map([...h].filter(([c]) => c !== pick.config)) : h));
+    })();
+  }, [acp, held, lifecycle, options, run, sessionId, refused, sendRev]);
+  const modelControl = useMemo(
+    () => (acp && !readOnly ? acpModelControlOf(options ?? [], held, (model, effort) => t("conversation.model.line", { model, effort })) : null),
+    [acp, readOnly, options, held, t]
+  );
+  const modelSlot = useMemo<ModelControlProps | null>(() => {
+    if (modelControl === null) return null;
+    const pick = (id: string | null) => (value: string) => {
+      if (id !== null) setHeld((h) => holdAcpOption(h, id, value));
+    };
+    return {
+      line: modelControl.line,
+      cli: "acp",
+      choices: modelControl.models,
+      onPickModel: pick(modelControl.modelId),
+      effortChoices: modelControl.efforts,
+      onPickEffort: pick(modelControl.effortId),
+      permissionMode: modelControl.currentMode ?? "",
+      permissionModes: modelControl.modes,
+      // Drawn only for an agent that offers a mode
+      ...(modelControl.modeId !== null ? { onPickPermissionMode: pick(modelControl.modeId), modeLit: modelControl.modeLit } : {})
+    };
+  }, [modelControl]);
+  const headModel = headShowsModel(options, readOnly);
 
   const loadEarlier = useCallback(async () => {
     const p = pagingRef.current;
@@ -268,7 +344,7 @@ export function RemoteConversationPane({
     [t, available]
   );
   const components = useMemo<ThreadComponents>(
-    () => ({ Welcome, ToolFallback: ToolRow, ToolGroup: ToolRowGroup, Banner: BannerSlot, Running: RunningSlot }),
+    () => ({ Welcome, ToolFallback: ToolRow, ToolGroup: ToolRowGroup, Banner: BannerSlot, Running: RunningSlot, ComposerExtras: ModelSlot }),
     [Welcome]
   );
   const runtime = useExternalStoreRuntime({
@@ -296,7 +372,7 @@ export function RemoteConversationPane({
           {header ?? (
             <>
               <span className={`remote-chat-status is-${status}`}>{t(`remote.session.status.${status}` as never)}</span>
-              {facts?.model && <span className="remote-chat-model">{facts.model}</span>}
+              {headModel && facts?.model && <span className="remote-chat-model">{facts.model}</span>}
               {offline && <span className="remote-chat-note">{t("remote.session.reconnecting")}</span>}
               {readOnly && <span className="remote-chat-note">{t("remote.session.readOnly")}</span>}
               <span className="remote-chat-spacer" />
@@ -318,9 +394,11 @@ export function RemoteConversationPane({
         <div className="min-h-0 flex-1">
           <BannerContext.Provider value={banner}>
             <RunningContext.Provider value={status === "working"}>
-              <AssistantRuntimeProvider runtime={runtime}>
-                <MemoThread components={components} composerPlaceholder={t(acp ? "conversation.composer.placeholder" : "remote.session.composer")} />
-              </AssistantRuntimeProvider>
+              <ModelSlotContext.Provider value={modelSlot}>
+                <AssistantRuntimeProvider runtime={runtime}>
+                  <MemoThread components={components} composerPlaceholder={t(acp ? "conversation.composer.placeholder" : "remote.session.composer")} />
+                </AssistantRuntimeProvider>
+              </ModelSlotContext.Provider>
             </RunningContext.Provider>
           </BannerContext.Provider>
         </div>

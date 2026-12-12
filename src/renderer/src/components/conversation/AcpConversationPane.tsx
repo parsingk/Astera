@@ -16,6 +16,7 @@ import { draftOf, forgetDraft } from "./drafts";
 import { confirmModal } from "../../lib/confirm";
 import type { Message } from "../../../../core/i18n";
 import { callErrorText, pollEvery, sameOrNext, type RemoteSessionRef } from "../../lib/remoteSessions";
+import { headShowsModel } from "../../lib/acpModelControl";
 import {
   acpFactsProblem,
   acpRefusalMessage,
@@ -196,12 +197,14 @@ export function AcpConversationPane({
     await act("sessions-stop", {});
   };
 
+  // The model button in the composer says it: the head row does not say it twice.
+  const headModel = headShowsModel(acp?.configOptions, readOnly);
   const statusClass = lifecycle === "running" || lifecycle === "canceling" ? "is-working" : lifecycle === "awaitingApproval" ? "is-waiting" : "";
   const header = (
     <>
       {name && <span className="remote-session-name">{name}</span>}
       {lifecycle && <span className={`remote-chat-status ${statusClass}`}>{t(lifecycleLabelKey(lifecycle))}</span>}
-      {facts?.model && <span className="remote-chat-model">{facts.model}</span>}
+      {headModel && facts?.model && <span className="remote-chat-model">{facts.model}</span>}
       {unreachable && <span className="remote-chat-note">{tm(unreachable)}</span>}
       {readOnly && <span className="remote-chat-note">{t("remote.session.readOnly")}</span>}
       <span className="remote-chat-spacer" />
