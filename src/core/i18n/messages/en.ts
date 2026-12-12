@@ -2236,6 +2236,7 @@ export const en: Record<keyof typeof ko, string> = {
   'session.resume.nothingToCarry': 'There is nothing of this conversation to carry over',
   'session.resume.entryGone': 'This conversation is no longer in the history, so nothing was started.',
   'session.resume.pointerMangled': 'The summary could not be handed to {agent}, so nothing was started.',
+  'session.resume.providerUnknown': 'It is not known whether this is a Claude or a Codex conversation, so nothing was started.',
   'session.terminal.rollSwitching': 'Switching to “{label}”…',
   'session.terminal.trustAccepting': 'Automatically accepting folder trust…',
   'session.terminal.weeklyLimitWaiting': 'Weekly limit reached, resuming automatically at {time}',

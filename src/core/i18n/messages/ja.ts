@@ -2248,6 +2248,7 @@ export const ja: Catalog = {
   'session.resume.nothingToCarry': '引き継ぐ会話の内容がありません',
   'session.resume.entryGone': 'この会話は履歴にもうないため、何も始めませんでした。',
   'session.resume.pointerMangled': '引き継ぐ内容を {agent} に渡せなかったため、何も始めませんでした。',
+  'session.resume.providerUnknown': 'この会話が Claude と Codex のどちらの会話か分からないため、何も始めませんでした。',
   // TerminalView.tsx — the rolling banner and the loading/exit overlays
   'session.terminal.rollSwitching': '「{label}」に切り替えています…',
   'session.terminal.trustAccepting': 'フォルダーの信頼を自動承認しています…',

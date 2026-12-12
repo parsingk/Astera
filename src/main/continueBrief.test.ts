@@ -6,11 +6,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildContinueBrief, continueBriefOf, continuePromptOf, continueSpawn } from './continueBrief'
+import { ACCOUNT_FOLDER, buildContinueBrief, continueBriefOf, continuePromptOf, continueSpawn } from './continueBrief'
 import { buildTabResumeText, tabResumeLine } from '../core/orchestration/exec/resumePacket'
 import { sanitizeResumePrompt } from '../core/sessions/commands'
-import type { HistoryEntry, TranscriptMessage } from '../core/types'
-import type { TranscriptResumeMaterial } from '../core/history/parser'
+import type { Account, HistoryEntry, TranscriptMessage } from '../core/types'
+import { parseTranscriptForResume, type TranscriptResumeMaterial } from '../core/history/parser'
+import { ghostAccounts } from '../core/accounts/ghosts'
 import type { Handoff } from '../core/handoff/types'
 import type { GitResult } from '../core/worktrees/git'
 import { git } from '../core/worktrees/git'
@@ -320,13 +321,15 @@ describe('buildContinueBrief — no path into an account folder', () => {
   })
 })
 
+const registered: Account = { id: 'acc_c', label: 'work', configDir: 'C:/Users/p/.claude-accounts/work', color: '#fff', createdAt: '2026-12-01T00:00:00.000Z', provider: 'claude' }
+
 describe('continueBriefOf — what history.continueBrief answers', () => {
   const deps = (entries: HistoryEntry[], over: Record<string, unknown> = {}) => ({
     dir,
     preview: async () => ({ messages: fourMessages, truncated: false }),
     git: fakeGit(),
     entry: vi.fn(async (id: string) => entries.find((e) => e.id === id) ?? null),
-    providerOf: vi.fn((accountId: string) => (accountId === 'acc_c' ? ('claude' as const) : null)),
+    accounts: [registered],
     readTranscript: async () => ({ title: null, requests: ['go'], editedFiles: [], tail: [], lastCommand: null }),
     ...over
   })
@@ -337,10 +340,8 @@ describe('continueBriefOf — what history.continueBrief answers', () => {
     expect((r as { text: string }).text).toContain('Working directory: D:/elsewhere')
   })
 
-  it('NOT_FOUND for an entry the history does not know, and for a Claude entry whose account is gone', async () => {
+  it('NOT_FOUND for an entry the history does not know', async () => {
     expect(await continueBriefOf('agent:antigravity:nope', CWD, deps([agyEntry]))).toEqual({ error: 'NOT_FOUND' })
-    const gone = { ...claudeEntry, id: 'acc_gone:s', accountId: 'acc_gone' }
-    expect(await continueBriefOf(gone.id, CWD, deps([gone]))).toEqual({ error: 'NOT_FOUND' })
     // An index that throws looking it up is not found either
     expect(await continueBriefOf(agyEntry.id, CWD, deps([], { entry: async () => Promise.reject(new Error('boom')) }))).toEqual({ error: 'NOT_FOUND' })
   })
@@ -352,6 +353,81 @@ describe('continueBriefOf — what history.continueBrief answers', () => {
   it('a Claude entry is read with its account’s provider', async () => {
     const r = await continueBriefOf(claudeEntry.id, CWD, deps([claudeEntry]))
     expect((r as { text: string }).text).toContain(`Claude transcript ${claudeEntry.sessionId}`)
+  })
+})
+
+// Fix round 2 (the controller's check on the scratch app): a Claude or Codex row whose account was deleted is still in the
+// history, listed from the folder left on disk as a ghost account (core.ts's ghostAccounts, the history index's accounts
+// with the registered ones; ResumeDialog's owner). Its provider is the ghost's, as the index reads its preview with it, and
+// it briefs as any other row; its folder is an account folder, so no path into it reaches the memo. Real transcripts in a
+// fixture folder, read by the real parsers: a Codex rollout read as Claude's gives nothing, so a guess would show.
+describe('continueBriefOf — a row whose account was deleted', () => {
+  const SID = '7c0ffee0-0000-4000-8000-0000000000aa'
+  const claudeLine = (text: string, type: 'user' | 'assistant'): string =>
+    JSON.stringify({ type, message: { role: type, content: text }, uuid: `${type}-1`, timestamp: '2026-12-12T09:00:00.000Z', sessionId: SID, cwd: CWD })
+  const codexLines = (request: string): string[] => [
+    JSON.stringify({ timestamp: '2026-12-12T09:00:00.000Z', type: 'session_meta', payload: { id: SID, cwd: CWD, source: 'cli' } }),
+    JSON.stringify({ timestamp: '2026-12-12T09:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: request }] } }),
+    JSON.stringify({ timestamp: '2026-12-12T09:00:02.000Z', type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'applyCoupon runs twice.' }] } })
+  ]
+  async function ghostRow(folder: string, provider: 'claude' | 'codex', lines: string[]): Promise<{ ghost: Account; entry: HistoryEntry }> {
+    const configDir = path.join(dir, 'accounts', folder)
+    const [ghost] = ghostAccounts([{ configDir, loggedIn: false, suggestedLabel: folder, provider }])
+    const filePath =
+      provider === 'codex'
+        ? path.join(configDir, 'sessions', '2026', '12', '12', `rollout-2026-12-12T09-00-00-${SID}.jsonl`)
+        : path.join(configDir, 'projects', 'D--shop', `${SID}.jsonl`)
+    await fs.mkdir(path.dirname(filePath), { recursive: true })
+    await fs.writeFile(filePath, lines.join('\n') + '\n', 'utf8')
+    return { ghost, entry: { ...claudeEntry, id: `${ghost.id}:${SID}`, accountId: ghost.id, sessionId: SID, filePath } }
+  }
+  const memoDir = (): string => path.join(dir, 'tab-resume')
+  const deps = (entries: HistoryEntry[], accounts: Account[]) => ({
+    dir: memoDir(),
+    preview: vi.fn(),
+    git: fakeGit(),
+    entry: async (id: string) => entries.find((e) => e.id === id) ?? null,
+    accounts
+  })
+  // The tab-resume folder, which main makes at the app's start
+  beforeEach(async () => {
+    await fs.mkdir(memoDir(), { recursive: true })
+  })
+  const memos = async (): Promise<string[]> => fs.readdir(memoDir())
+
+  it('a deleted Claude account’s row is briefed as a Claude transcript, and its folder is not named', async () => {
+    const leak = path.join(dir, 'accounts', '.claude-old', 'settings.json')
+    const { ghost, entry } = await ghostRow('.claude-old', 'claude', [claudeLine('Fix the coupon that is applied twice.', 'user'), claudeLine(`I read ${leak}`, 'assistant')])
+    const r = await continueBriefOf(entry.id, CWD, deps([entry], [registered, ghost]))
+    expect(r).not.toHaveProperty('error')
+    const text = (r as { text: string }).text
+    expect(text).toContain(`SOURCE CONVERSATION\nClaude transcript ${SID}`)
+    expect(text).toContain('Fix the coupon that is applied twice.')
+    expect(text).toContain(`I read ${ACCOUNT_FOLDER}`)
+    expect(text).not.toContain('.claude-old')
+  })
+
+  it('a deleted Codex account’s row is read as Codex, never as Claude', async () => {
+    const { ghost, entry } = await ghostRow('.codex-old', 'codex', codexLines('빌드가 왜 깨지는지 봐줘'))
+    // Read as Claude's, the rollout gives nothing: a guess of claude would brief nothing
+    expect((await parseTranscriptForResume(entry.filePath)).requests).toEqual([])
+    const r = await continueBriefOf(entry.id, CWD, deps([entry], [registered, ghost]))
+    expect(r).not.toHaveProperty('error')
+    const text = (r as { text: string }).text
+    expect(text).toContain(`SOURCE CONVERSATION\nCodex transcript ${SID}`)
+    expect(text).toContain('빌드가 왜 깨지는지 봐줘')
+  })
+
+  it('a row whose account is neither registered nor left on disk refuses: its kind is unknown, not gone, and nothing is written', async () => {
+    const { entry } = await ghostRow('.codex-older', 'codex', codexLines('x'))
+    const strays = [entry, { ...claudeEntry, id: 'acc_gone:s', accountId: 'acc_gone' }]
+    for (const stray of strays) expect(await continueBriefOf(stray.id, CWD, deps(strays, [registered])), stray.accountId).toEqual({ error: 'PROVIDER_UNKNOWN' })
+    expect(await memos()).toEqual([])
+    // The spawn's refusal says the kind is unknown, never that the history no longer has it
+    for (const target of [{ provider: 'claude' as const, kind: 'terminal' as const }, { provider: 'codex' as const, kind: 'chat' as const }]) {
+      expect(() => continuePromptOf({ error: 'PROVIDER_UNKNOWN' }, target)).toThrow(/^PROVIDER_UNKNOWN: /)
+      expect(() => continuePromptOf({ error: 'PROVIDER_UNKNOWN' }, target)).not.toThrow(/no longer in the history/)
+    }
   })
 })
 
@@ -443,7 +519,7 @@ describe('continueSpawn — the continueFrom step of a spawn', () => {
         preview: async () => ({ messages: fourMessages, truncated: false }),
         git: fakeGit(),
         entry: async () => agyEntry,
-        providerOf: () => null
+        accounts: []
       })
     await expect(continueSpawn({ ...asked, continueFrom: { entryId: agyEntry.id } }, { provider: 'codex', brief: make, log })).rejects.toThrow(/^POINTER_MANGLED: /)
     expect(log).toHaveBeenCalledWith(expect.stringContaining('the briefing pointer would be mangled by the argv sanitizer'))

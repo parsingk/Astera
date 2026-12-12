@@ -426,6 +426,15 @@ describe('세션 이어하기 with other kinds', () => {
     await g.confirm()
     expect(g.html()).toContain('<p class="warn">session.resume.entryGone</p>')
     expect(api.orch.command).not.toHaveBeenCalled()
+    // Task 5 fix round 2: a row whose kind (Claude's or Codex's) is not known, never said as one the history lost
+    world.brief = { error: 'PROVIDER_UNKNOWN' }
+    const u = await open(claudeEntry, { accounts: [a1] })
+    await u.pick({ kind: 'agent', id: agy.id })
+    await u.confirm()
+    expect(u.html()).toContain('<p class="warn">session.resume.providerUnknown</p>')
+    expect(u.html()).not.toContain('session.resume.entryGone')
+    expect(api.orch.command).not.toHaveBeenCalled()
+    expect(u.confirmDisabled()).toBe(true)
   })
 
   it('says an agent’s refusal in the window as its own start does', async () => {
@@ -460,7 +469,7 @@ describe('세션 이어하기 wiring to the spawn', () => {
 describe('the words', () => {
   it('has the continue keys in en, ko, ja and es', async () => {
     const { CATALOGS } = await import('../../../core/i18n')
-    for (const key of ['session.resume.otherAgent', 'session.resume.nothingToCarry', 'session.resume.entryGone', 'session.resume.pointerMangled'] as const) {
+    for (const key of ['session.resume.otherAgent', 'session.resume.nothingToCarry', 'session.resume.entryGone', 'session.resume.pointerMangled', 'session.resume.providerUnknown'] as const) {
       for (const lang of ['en', 'ko', 'ja', 'es'] as const) {
         const words = CATALOGS[lang].messages[key]
         expect(words, `${lang}:${key}`).toBeTruthy()
@@ -469,6 +478,7 @@ describe('the words', () => {
     }
     expect(CATALOGS.ko.messages['session.resume.otherAgent']).toBe('{agent}로 새로 시작합니다. 작업, 바뀐 파일, 미완료, 최근 대화 요약만 넘깁니다.')
     expect(CATALOGS.ko.messages['session.resume.nothingToCarry']).toBe('이어 갈 대화 내용이 없습니다')
+    expect(CATALOGS.ko.messages['session.resume.providerUnknown']).toBe('이 대화가 Claude 대화인지 Codex 대화인지 알 수 없어서 아무것도 시작하지 않았습니다.')
   })
 })
 

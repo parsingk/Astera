@@ -1415,10 +1415,11 @@ export interface CoreApi {
     preview(entryId: string): Promise<TranscriptPreview>
     /** Release step 7, Task 5: the continue memo of a history row, of any agent, for a new session of another agent in
      *  `cwd`: written to the tab-resume folder; `pointer` is the one line that points at it (a terminal agent's
-     *  `firstPrompt` on `sessions-create`), `text` the memo itself (a chat's first prompt). `NOT_FOUND`: a row the
-     *  history does not have, or whose account is gone; `NO_CONVERSATION`: nothing of its conversation could be read,
-     *  and nothing is to be started. */
-    continueBrief(entryId: string, cwd: string): Promise<{ pointer: string; text: string } | { error: 'NO_CONVERSATION' | 'NOT_FOUND' }>
+     *  `firstPrompt` on `sessions-create`), `text` the memo itself (a chat's first prompt). A deleted account's row is
+     *  read with its folder's provider. `NOT_FOUND`: a row the history does not have; `PROVIDER_UNKNOWN`: a Claude or
+     *  Codex row whose account is neither registered nor left on disk, so its kind is not known; `NO_CONVERSATION`:
+     *  nothing of its conversation could be read. Nothing is to be started for any of them. */
+    continueBrief(entryId: string, cwd: string): Promise<{ pointer: string; text: string } | { error: 'NO_CONVERSATION' | 'NOT_FOUND' | 'PROVIDER_UNKNOWN' }>
     refresh(): Promise<void> // manual fallback when the watcher fails
     /** Deletes those projects transcripts (to the bin). Never touches the project folders themselves.
      *  skipped carries a reason tag per path — the renderer turns it into a sentence. */

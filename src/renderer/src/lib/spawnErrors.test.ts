@@ -188,6 +188,13 @@ describe('spawnErrorMessage for a continue from History', () => {
       spawnErrorMessage(raw('POINTER_MANGLED: refused, the briefing pointer would be mangled by the argv sanitizer (the tab-resume folder path contains " & | < > ^ % or a double space), so nothing was started'))
     ).toEqual({ key: 'session.resume.pointerMangled', params: { agent: 'Codex' } })
   })
+  // Task 5 fix round 2: a row whose account is neither registered nor left on disk, so whether it is Claude's or Codex's
+  // is not known; never said as a row the history no longer has
+  it('says a conversation whose kind is not known in words of its own', () => {
+    expect(
+      spawnErrorMessage(raw("PROVIDER_UNKNOWN: it is not known whether that conversation is Claude's or Codex's, so nothing was started"))
+    ).toEqual({ key: 'session.resume.providerUnknown' })
+  })
   it('leaves another code that ends in the same words to its own reader', () => {
     expect(spawnErrorMessage(raw('LOCAL_HISTORY_NOT_FOUND: history entry not found')).key).not.toBe('session.resume.entryGone')
     expect(spawnErrorMessage(raw('WORKTREE_NO_CONVERSATION: x')).key).not.toBe('session.resume.nothingToCarry')

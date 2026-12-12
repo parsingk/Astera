@@ -17,7 +17,8 @@ import { sanitize } from '../core/orchestration/checkpoint'
 import { argvSafePointer } from '../core/sessions/commands'
 import { parseTranscriptForResume, type TranscriptResumeMaterial } from '../core/history/parser'
 import { parseCodexForResume } from '../core/history/codexParser'
-import type { HistoryEntry, Provider } from '../core/types'
+import { providerOf } from '../core/providers/meta'
+import type { Account, HistoryEntry, Provider } from '../core/types'
 import type { AgentTranscript } from '../core/agentHistory/types'
 import type { HandoffLookup } from '../core/handoff/types'
 
@@ -29,8 +30,9 @@ export interface ContinueBrief {
   text: string
 }
 
-/** Why there is no memo: the entry is not known (or its account is gone), or nothing of its conversation was read. */
-export type ContinueBriefError = 'NO_CONVERSATION' | 'NOT_FOUND'
+/** Why there is no memo: the entry is not known, nothing of its conversation was read, or (a Claude or Codex entry) its
+ *  account is neither registered nor left on disk, so whether it is Claude's or Codex's is not known (fix round 2). */
+export type ContinueBriefError = 'NO_CONVERSATION' | 'NOT_FOUND' | 'PROVIDER_UNKNOWN'
 
 export interface ContinueBriefDeps {
   /** The tab-resume folder (main/ipc.ts's tabResumeDir): wiped at the app's start, as the tab-resume memos are. */
@@ -198,17 +200,25 @@ export async function buildContinueBrief(entry: HistoryEntry, d: ContinueBriefDe
 
 /**
  * What `history.continueBrief(entryId, cwd)` answers, and what a spawn's `continueFrom` is built from: the entry looked
- * up in the history index, a Claude or Codex one's provider read from its account, then buildContinueBrief.
- * `NOT_FOUND`: the index does not know the entry (or could not look it up), or its account is gone. `NO_CONVERSATION`:
- * nothing of the conversation could be read, so there is no memo, and nothing is to be started (ruling 7).
+ * up in the history index, a Claude or Codex one's provider read from its account among `d.accounts`, then
+ * buildContinueBrief, told every one of their folders (accountDirs).
+ *
+ * `d.accounts` are the history index's accounts (core.ts): the registered ones and the ghosts of deleted ones, whose
+ * folders are left on disk and still list their conversations (fix round 2). A deleted account's row is read with its
+ * ghost's provider, detection's verdict on the folder, as the index reads its preview and ResumeDialog names its owner.
+ *
+ * `NOT_FOUND`: the index does not know the entry (or could not look it up). `PROVIDER_UNKNOWN`: a Claude or Codex
+ * entry whose account is in neither list, so which parser reads its transcript is not known; never guessed (`claude`
+ * read on a Codex rollout gives nothing), and the conversation is not said to be gone. `NO_CONVERSATION`: nothing of
+ * the conversation could be read. No memo in each case, and nothing is to be started (ruling 7).
  */
 export async function continueBriefOf(
   entryId: string,
   cwd: string,
-  d: Omit<ContinueBriefDeps, 'cwd' | 'provider'> & {
+  d: Omit<ContinueBriefDeps, 'cwd' | 'provider' | 'accountDirs'> & {
     entry(entryId: string): Promise<HistoryEntry | null>
-    /** The provider of an account; null when there is no such account. */
-    providerOf(accountId: string): Provider | null
+    /** The history index's accounts: the registered ones and the deleted ones' ghosts. */
+    accounts: readonly Account[]
   }
 ): Promise<ContinueBrief | { error: ContinueBriefError }> {
   let entry: HistoryEntry | null
@@ -221,13 +231,25 @@ export async function continueBriefOf(
   if (entry === null) return { error: 'NOT_FOUND' }
   let provider: Provider | undefined
   if (!entry.agent) {
-    const p = d.providerOf(entry.accountId)
-    if (p === null) return { error: 'NOT_FOUND' }
-    provider = p
+    const account = d.accounts.find((a) => a.id === entry.accountId)
+    if (account === undefined) {
+      d.log?.(`continue brief: ${entry.id} belongs to no registered account and no account folder left on disk, so its kind is not known`)
+      return { error: 'PROVIDER_UNKNOWN' }
+    }
+    provider = providerOf(account)
   }
-  const { entry: _entry, providerOf: _providerOf, ...deps } = d
-  const brief = await buildContinueBrief(entry, { ...deps, cwd, ...(provider !== undefined ? { provider } : {}) })
+  const { entry: _entry, accounts, ...deps } = d
+  const accountDirs = accounts.map((a) => a.configDir)
+  const brief = await buildContinueBrief(entry, { ...deps, cwd, accountDirs, ...(provider !== undefined ? { provider } : {}) })
   return brief ?? { error: 'NO_CONVERSATION' }
+}
+
+/** A spawn's refusal for no memo: the code the renderer reads (spawnErrors.ts), then the reason in English for the log. */
+const BRIEF_REFUSALS: Record<ContinueBriefError, string> = {
+  NOT_FOUND: 'NOT_FOUND: that conversation is no longer in the history, so nothing was started',
+  NO_CONVERSATION: 'NO_CONVERSATION: nothing of that conversation could be read, so nothing was started',
+  PROVIDER_UNKNOWN:
+    "PROVIDER_UNKNOWN: it is not known whether that conversation is Claude's or Codex's (its account is neither registered nor left on disk), so nothing was started"
 }
 
 /**
@@ -235,7 +257,7 @@ export async function continueBriefOf(
  * as a history resume's blank start gives it; a chat the memo's text, which it is sent as its first message.
  *
  * Throws `<code>: …`, the spawn's refusal, and nothing is started:
- * - `NO_CONVERSATION` / `NOT_FOUND`: there is no memo.
+ * - `NO_CONVERSATION` / `NOT_FOUND` / `PROVIDER_UNKNOWN`: there is no memo (continueBriefOf's reasons).
  * - `POINTER_MANGLED` (fix round 1): a Codex terminal, whose pointer goes on its command line through the resume
  *   sanitizer, when the sanitizer would change it (the tab-resume folder's path holds `"&|<>^%` or a double space): it
  *   would name a file that is not there. The same check (argvSafePointer) and words as a history resume's refusal in that
@@ -246,13 +268,7 @@ export function continuePromptOf(
   brief: ContinueBrief | { error: ContinueBriefError },
   target: { provider: Provider; kind: 'terminal' | 'chat' }
 ): string {
-  if ('error' in brief) {
-    throw new Error(
-      brief.error === 'NOT_FOUND'
-        ? 'NOT_FOUND: that conversation is no longer in the history, so nothing was started'
-        : 'NO_CONVERSATION: nothing of that conversation could be read, so nothing was started'
-    )
-  }
+  if ('error' in brief) throw new Error(BRIEF_REFUSALS[brief.error])
   if (target.kind === 'chat') return brief.text
   if (target.provider !== 'codex') return brief.pointer
   const safe = argvSafePointer(brief.pointer)

@@ -2306,20 +2306,15 @@ export function registerIpc(
   /** Release step 7, Task 5: the continue memo of a history row (main/continueBrief.ts), in the tab-resume folder, for a
    *  new session in `cwd`: `history.continueBrief` answers it and a spawn's `continueFrom` starts from it. A Claude or
    *  Codex row is read with its account's provider and the handoff memo its session left, as a history resume reads it.
-   *  Every account's folder is named to it, so no path into one reaches the memo (fix round 1). */
+   *  The accounts are the history index's (core.ts): the registered ones and the ghosts of deleted ones, so a deleted
+   *  account's row is read with its folder's provider (fix round 2); every one of their folders is named to it, so no
+   *  path into one reaches the memo (fix round 1). */
   const continueBriefFor = (entryId: string, cwd: string): ReturnType<typeof continueBriefOf> =>
     continueBriefOf(entryId, cwd, {
       dir: tabResumeDir,
       entry: (id) => core.history.entry(id),
-      providerOf: (accountId) => {
-        try {
-          return providerOf(core.accounts.get(accountId))
-        } catch {
-          return null // the account is gone: core.accounts.get throws
-        }
-      },
+      accounts: [...core.accounts.list(), ...core.ghostAccounts()],
       preview: (id) => core.history.preview(id),
-      accountDirs: core.accounts.list().map((a) => a.configDir),
       homedir: os.homedir(),
       log: orchLog,
       readHandoff: (id) => handoffs.lookup(id)

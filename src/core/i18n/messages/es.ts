@@ -2263,6 +2263,7 @@ export const es: Catalog = {
   'session.resume.nothingToCarry': 'No hay nada de esta conversación que llevar',
   'session.resume.entryGone': 'Esta conversación ya no está en el historial, así que no se inició nada.',
   'session.resume.pointerMangled': 'No se pudo pasar el resumen a {agent}, así que no se inició nada.',
+  'session.resume.providerUnknown': 'No se sabe si esta conversación es de Claude o de Codex, así que no se inició nada.',
   // TerminalView.tsx — the rolling banner and the loading/exit overlays
   'session.terminal.rollSwitching': 'Continuando con «{label}»…',
   'session.terminal.trustAccepting': 'Aceptando automáticamente la confianza de la carpeta…',

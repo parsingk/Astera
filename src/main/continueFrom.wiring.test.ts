@@ -65,9 +65,12 @@ describe('spawnSession takes continueFrom first', () => {
     expect(handler).toContain("'error' in r ? { error: r.error } : { pointer: r.pointer, text: r.text }")
   })
 
-  it('the continue brief is told every account folder, so the memo names none', () => {
+  // Fix round 2: the history index's accounts (core.ts), so a row whose account was deleted is read with the provider of
+  // its folder's ghost, and that folder is named too
+  it('the continue brief is told the history index’s accounts, the deleted ones’ ghosts with the registered ones', () => {
     const helper = between('  const continueBriefFor = ', '  async function spawnSession(')
-    expect(helper).toMatch(/accountDirs: core\.accounts\.list\(\)\.map\(\(a\) => a\.configDir\)/)
+    expect(helper).toMatch(/accounts: \[\.\.\.core\.accounts\.list\(\), \.\.\.core\.ghostAccounts\(\)\]/)
+    expect(helper).not.toContain('core.accounts.get(')
     expect(helper).toMatch(/homedir: os\.homedir\(\)/)
   })
 })

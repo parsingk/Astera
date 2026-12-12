@@ -2362,6 +2362,7 @@ export const ko = {
   'session.resume.nothingToCarry': '이어 갈 대화 내용이 없습니다',
   'session.resume.entryGone': '이 대화가 기록에 더는 없어서 아무것도 시작하지 않았습니다.',
   'session.resume.pointerMangled': '이어 갈 내용을 {agent}에 넘기지 못해서 아무것도 시작하지 않았습니다.',
+  'session.resume.providerUnknown': '이 대화가 Claude 대화인지 Codex 대화인지 알 수 없어서 아무것도 시작하지 않았습니다.',
   // TerminalView.tsx — only the rolling banner and the loading/exit overlays the renderer draws (main's direct PTY
   // writes are separate and handled elsewhere)
   'session.terminal.rollSwitching': "'{label}'(으)로 이어가는 중…",

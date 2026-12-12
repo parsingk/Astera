@@ -117,7 +117,8 @@ const FINAL_REFUSALS: ReadonlySet<MessageKey> = new Set<MessageKey>([
   'session.spawn.sandbox.acpAgent',
   // A continue in another agent with no memo (release step 7, Task 6): the same conversation reads the same again
   'session.resume.nothingToCarry',
-  'session.resume.entryGone'
+  'session.resume.entryGone',
+  'session.resume.providerUnknown'
 ])
 
 /** Whether a refusal of the resume window's start holds its confirm button: one a retry on the same registration cannot
@@ -246,10 +247,21 @@ export function continueMemoChatArgs(f: { agentId: string; cwd: string; text: st
   return createAgentSessionArgs({ agentId: f.agentId, cwd: f.cwd, title: '', prompt: f.text, slack: f.slack, bypassPermissions: f.bypassPermissions })
 }
 
+/** Why main has no memo for a row (`history.continueBrief`). */
+export type ContinueBriefError = 'NO_CONVERSATION' | 'NOT_FOUND' | 'PROVIDER_UNKNOWN'
+
+const BRIEF_REFUSAL_KEYS: Record<ContinueBriefError, MessageKey> = {
+  NO_CONVERSATION: 'session.resume.nothingToCarry',
+  NOT_FOUND: 'session.resume.entryGone',
+  // Task 5 fix round 2: a Claude or Codex row whose account is neither registered nor left on disk. Its conversation is
+  // still listed, so it is never said to be gone from the history
+  PROVIDER_UNKNOWN: 'session.resume.providerUnknown'
+}
+
 /** What the window says when main has no memo for the row (`history.continueBrief`): nothing of the conversation could be
- *  read, or the history no longer has it. Nothing starts either way. */
-export function continueBriefRefusal(error: 'NO_CONVERSATION' | 'NOT_FOUND'): Message {
-  return { key: error === 'NOT_FOUND' ? 'session.resume.entryGone' : 'session.resume.nothingToCarry' }
+ *  read, the history no longer has it, or whether it is Claude's or Codex's is not known. Nothing starts either way. */
+export function continueBriefRefusal(error: ContinueBriefError): Message {
+  return { key: BRIEF_REFUSAL_KEYS[error] }
 }
 
 /** A continue in an agent: the memo of the entry for the folder first, and nothing started without one (ruling 7); then
@@ -257,7 +269,7 @@ export function continueBriefRefusal(error: 'NO_CONVERSATION' | 'NOT_FOUND'): Me
  *  the refusal in the app's words, as New Session's agent starts say them. */
 export async function continueInAgent(
   d: {
-    brief: (entryId: string, cwd: string) => Promise<{ pointer: string; text: string } | { error: 'NO_CONVERSATION' | 'NOT_FOUND' }>
+    brief: (entryId: string, cwd: string) => Promise<{ pointer: string; text: string } | { error: ContinueBriefError }>
     call: AcpCall
   },
   entry: HistoryEntry,

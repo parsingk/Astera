@@ -366,7 +366,7 @@ describe('continueInAgent', () => {
 
   // Ruling 7: nothing readable, nothing started
   it('starts nothing when there is no memo, and says why', async () => {
-    for (const [error, key] of [['NO_CONVERSATION', 'session.resume.nothingToCarry'], ['NOT_FOUND', 'session.resume.entryGone']] as const) {
+    for (const [error, key] of [['NO_CONVERSATION', 'session.resume.nothingToCarry'], ['NOT_FOUND', 'session.resume.entryGone'], ['PROVIDER_UNKNOWN', 'session.resume.providerUnknown']] as const) {
       const call = vi.fn()
       for (const kind of ['terminal', 'chat'] as const) expect(await continueInAgent({ brief: async () => ({ error }), call }, claudeEntry, kind, f), `${error} ${kind}`).toEqual({ refusal: { key } })
       expect(call).not.toHaveBeenCalled()
@@ -387,6 +387,9 @@ describe('continueBriefRefusal', () => {
     expect(continueBriefRefusal('NOT_FOUND')).toEqual({ key: 'session.resume.entryGone' })
     expect(refusalIsFinal(continueBriefRefusal('NO_CONVERSATION'))).toBe(true)
     expect(refusalIsFinal(continueBriefRefusal('NOT_FOUND'))).toBe(true)
+    // Task 5 fix round 2: a row whose kind (Claude's or Codex's) is not known is not one the history lost
+    expect(continueBriefRefusal('PROVIDER_UNKNOWN')).toEqual({ key: 'session.resume.providerUnknown' })
+    expect(refusalIsFinal(continueBriefRefusal('PROVIDER_UNKNOWN'))).toBe(true)
   })
 })
 
