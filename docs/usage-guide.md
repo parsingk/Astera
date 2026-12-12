@@ -100,6 +100,62 @@ plugins and each Codex account's state.
 resume strategy** to give a new session a compact checkpoint when rolling moves work to another
 account. If checkpoint creation fails, Astera falls back to ordinary resume.
 
+## Use Antigravity and OpenCode
+
+Besides Claude Code and Codex, Astera can run Google Antigravity and OpenCode, with their own
+sign-ins and their own installed programs. To register one, open **Settings → Agents**, find
+**Reviewer**, choose the agent in the preset list next to **Add reviewer**, and click **Add
+reviewer**. Use **Test** to check that Astera can reach it. Astera may also find an installed
+Antigravity by itself and list it in **New session**. A registered agent shows there as
+"{name} account".
+
+In **New session**, pick the agent as the **Account**, then choose **Chat** or **Terminal**. Chat is
+a conversation window; Terminal opens the agent's own interface in a tab. Both can start with
+**Start in a separate worktree**, as for Claude Code and Codex.
+
+A Run or Job can be managed by one of these agents. In **Coordinator account**, pick the agent,
+then choose the **Claude/Codex worker account** its work runs on. The agent works through its
+terminal tab, where you can follow it. A coordinator can hand work only to that account and to
+your registered agents. Antigravity as a coordinator is not yet verified with a real run; the
+table below says so.
+
+History also lists their past conversations. Open the project, click the conversation to preview
+it, then use **Resume session** to continue it as a chat or a terminal. You can also pick another
+agent there: it starts fresh with a summary of the task, the changed files, the unfinished work and
+the recent conversation, not with the whole transcript.
+
+The chat window searches project files when you type `@`, lists the agent's commands when you type
+`/`, and shows the model, thought level and mode the agent offers. A row the agent does not offer
+is not shown. You can also attach files or paste an image; the table below still lists
+attachments as Unverified for both agents, and an agent that does not take images says so instead
+of sending them.
+
+For an Antigravity terminal, **Wait for the limit to reset, then resume automatically** appears
+at the start, marked **Preview**, and on an Antigravity coordinator's row in the Run and Job
+forms. It is off unless you tick it. When it is ticked, Astera waits for the reset and then sends
+one message to continue, only when the agent is idle and shows no prompt. No resume through a real
+reset has been observed yet, so treat it as a preview.
+
+### What each agent supports
+
+<!-- agent-support-table:start -->
+| Agent | Integration | Interactive | Coordinator | Worker | Reviewer | Streaming | Tool approval | Resume | Models | Usage | Account selection | Account rolling | Limit resume | MCP | Attachments | Cancel | Remote | Isolation | Tested |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | native | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Unverified | Supported | Supported | Unverified | Unsupported | Supported | Unsupported | Supported | 2026-12-09 |
+| Codex | native | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Unverified | Supported | Supported | Unverified | Unsupported | Supported | Unsupported | Supported | 2026-12-09 |
+| Google Antigravity | acp | Supported | Unverified | Supported | Unverified | Supported | Supported | Supported | Unverified | Unsupported | Unsupported | Unsupported | Unverified (preview) | Unsupported | Unverified | Unverified | Unsupported | Unverified | 2026-12-12 |
+| DeepSeek Harness (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
+| OpenCode | acp | Supported | Supported | Supported | Supported | Supported | Unverified | Unverified | Supported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Supported | Unsupported | Unverified | 2026-12-12 |
+| Gemini CLI (legacy) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
+| GitHub Copilot CLI (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
+
+Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 7 agents listed, 4 with a real-account record.
+<!-- agent-support-table:end -->
+
+Unverified means the capability is built and tested with contract tests but has not yet run with a
+real account, so Astera does not claim it works. Rows marked preview or legacy are the stage of
+the agent itself.
+
 ## Schedule work and receive updates
 
 In **New session**, enable **Scheduler**, choose an interval or a daily, weekly, or monthly rule,

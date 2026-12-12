@@ -29,7 +29,7 @@ const NO_REASONING_AGENTS: readonly string[] = ['opencode']
 const NO_REASONING_REASON = 'OpenCode 2.5.1 offered no thought_level config option (R8 real check, 2026-12-12)'
 
 /** What Antigravity's limit auto-resume is short of: built and contract tested, but no resume through a real reset was observed. */
-const LIMIT_RESUME_PREVIEW = 'Preview: Antigravity terminal sessions; a resume through a real reset is not observed yet'
+export const LIMIT_RESUME_PREVIEW = 'Preview: Antigravity terminal sessions; a resume through a real reset is not observed yet'
 
 function nativeCaps(id: string, usageReported: boolean): AgentCapabilities {
   const roles = Object.fromEntries(ROLES.map(r => [r, cap(id, `role:${r}`, true)])) as Record<Role, Capability>

@@ -1,0 +1,72 @@
+// The support table is read off the evidence, never typed: a cell is the capability's status, and only a real-account
+// record makes it Supported (v1.2 §8, ADR-UA-09). The usage guide carries the table between two markers and must match it.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { BUILTIN_CATALOG } from './catalog'
+import { agentSupportTable, SUPPORT_TABLE_END, SUPPORT_TABLE_START } from './supportTable'
+import type { CatalogEntry } from './types'
+
+const HEADER =
+  '| Agent | Integration | Interactive | Coordinator | Worker | Reviewer | Streaming | Tool approval | Resume | Models | Usage | Account selection | Account rolling | Limit resume | MCP | Attachments | Cancel | Remote | Isolation | Tested |'
+
+/** The cells of a row, without the edge pipes. */
+const cells = (row: string): string[] => row.slice(1, -1).split('|').map(c => c.trim())
+
+/** A copy of an entry with no real-account record anywhere (Gemini CLI), some capabilities replaced. */
+function fixture(patch: Partial<CatalogEntry['capabilities']>): CatalogEntry {
+  const base = BUILTIN_CATALOG.find(e => e.id === 'gemini-cli')!
+  return { ...base, name: 'Fixture', capabilities: { ...base.capabilities, ...patch } }
+}
+
+describe('agentSupportTable', () => {
+  it('renders the header above one row per catalog entry', () => {
+    const lines = agentSupportTable().split('\n')
+    expect(lines[0]).toBe(HEADER)
+    const rows = lines.filter((l, i) => i > 1 && l.startsWith('|'))
+    expect(rows).toHaveLength(BUILTIN_CATALOG.length)
+  })
+
+  it('a capability with contract evidence only is Unverified, never Supported', () => {
+    const e = fixture({
+      streaming: { status: 'unverified', reason: 'contract tests only', evidence: [{ kind: 'contract', ref: 'x.test.ts', date: '2026-12-09' }] }
+    })
+    const row = agentSupportTable([e]).split('\n')[2]
+    expect(cells(row)[6]).toBe('Unverified')
+    expect(cells(row)[19]).toBe('—')
+  })
+
+  it('a real-account record gives Supported and the Tested date', () => {
+    const e = fixture({
+      streaming: { status: 'supported', evidence: [
+        { kind: 'real-account', ref: 'a', date: '2026-12-10' },
+        { kind: 'real-account', ref: 'b', date: '2026-12-12' },
+        { kind: 'contract', ref: 'c', date: '2026-12-13' }
+      ] }
+    })
+    const row = agentSupportTable([e]).split('\n')[2]
+    expect(cells(row)[6]).toBe('Supported')
+    expect(cells(row)[19]).toBe('2026-12-12')
+  })
+
+  it('the limit-resume preview says so', () => {
+    const row = agentSupportTable().split('\n').find(l => l.startsWith('| Google Antigravity'))!
+    expect(cells(row)[13].endsWith('(preview)')).toBe(true)
+  })
+
+  it('names a preview or legacy agent as such and counts the agents with a real-account record', () => {
+    const table = agentSupportTable()
+    expect(table).toContain('| Gemini CLI (legacy) |')
+    expect(table).toContain('| DeepSeek Harness (preview) |')
+    expect(table).toContain(`${BUILTIN_CATALOG.length} agents listed, `)
+  })
+
+  it('docs/usage-guide.md carries the table the evidence gives', () => {
+    const guide = readFileSync(join(__dirname, '../../../docs/usage-guide.md'), 'utf8').replace(/\r\n/g, '\n')
+    const start = guide.indexOf(SUPPORT_TABLE_START)
+    const end = guide.indexOf(SUPPORT_TABLE_END)
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+    expect(guide.slice(start + SUPPORT_TABLE_START.length, end).trim()).toBe(agentSupportTable())
+  })
+})
