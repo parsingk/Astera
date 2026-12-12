@@ -2184,6 +2184,7 @@ export const es: Catalog = {
   'session.tab.sandboxed': 'Ejecutándose en el sandbox',
   'session.tab.denyOnly': 'Sin sandbox: solo las herramientas de archivos no pueden leer las carpetas de inicio de sesión (el shell no tiene límites)',
   'session.tab.rename': 'Cambiar nombre',
+  'session.tab.renameFailed': 'No se pudo cambiar el nombre de la pestaña: {error}',
   // PaneGrid / pane context menu
   'session.pane.splitRight': 'Dividir a la derecha',
   'session.pane.splitDown': 'Dividir abajo',

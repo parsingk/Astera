@@ -124,3 +124,49 @@ describe('an ACP session’s tab and head row', () => {
     expect(ruleOf('.remote-chat-head > *')).toContain('overflow-wrap: anywhere')
   })
 })
+
+// Release step 7, Task 2: an Antigravity or OpenCode tab, terminal or chat, is renamed as a Claude tab is: the menu's
+// 이름 변경 sits where a Claude tab has it and opens the same editor; its end is the Host's `agent-rename` through the folder
+// the tab's calls go through, and a refusal is a toast. A Claude tab's menu item and its rename through main are as before.
+// A chat tab on screen holds its desktop notification back, as an agent terminal's does.
+describe('renaming an agent session’s tab', () => {
+  const menu = src.slice(src.indexOf('const tabRef = parseTab(tid)'), src.indexOf("label: t('session.pane.splitRight')"))
+
+  it('offers 이름 변경 first on a local session’s tab and an agent session’s, never a Runtime’s', () => {
+    expect(menu).toContain('const isSession = tabRef?.kind === \'session\' && !remote && !acpTab && !agentTerm')
+    expect(menu).toContain("...(isSession || acpTab || agentTerm\n                ? ([\n                    {\n                      label: t('session.tab.rename'),\n                      onSelect: () => setRenamingTabId(tid)\n                    },\n                    'separator'")
+    // Before the end items, where a Claude tab has it
+    const rename = menu.indexOf("label: t('session.tab.rename')")
+    expect(rename).toBeGreaterThan(0)
+    expect(menu.indexOf("label: t('acp.session.end')")).toBeGreaterThan(rename)
+    expect(menu.indexOf("label: t('agentTerminal.end')")).toBeGreaterThan(rename)
+  })
+
+  it('ends an agent tab’s rename at the Host, and a Claude tab’s through main as before', () => {
+    const end = src.slice(src.indexOf('const endTabRename = '), src.indexOf('const activeTabId = '))
+    const agent = end.indexOf('if (renameAgentTab(ref.id, title)) return')
+    expect(agent).toBeGreaterThan(0)
+    expect(end.indexOf('void window.api.sessions.rename(ref.id, title).then((next) => {')).toBeGreaterThan(agent)
+    expect(end).toContain('setSessions((prev) => prev.map((s) => (s.id === ref.id ? { ...s, title: next } : s)))')
+    const fn = src.slice(src.indexOf('const renameAgentTab = '), src.indexOf('\n  }\n', src.indexOf('const renameAgentTab = ')))
+    expect(fn).toContain('const term = agentTabsRef.current.find((a) => a.sessionId === id)')
+    expect(fn).toContain('const chat = term ? undefined : acpTabs.find((a) => a.id === id)')
+    // Text left as the editor started is no rename
+    expect(fn).toContain('if (title.trim() === agentRenameValue(tab).trim()) return true')
+    expect(fn).toContain('renameAgentSession(localAcpCall(tab.route), id, title, ')
+    expect(fn).toContain("toast.error(t('session.tab.renameFailed', { error: r.error }))")
+    expect(fn).toContain('mapAgentTabs((a) => (a.sessionId === id && (a.customTitle ?? null) !== customTitle ? { ...a, customTitle } : a))')
+    expect(fn).toContain('setAcpTabs((prev) => prev.map((a) => (a.id === id ? { ...a, customTitle } : a)))')
+  })
+
+  it('keeps the name main last pushed for an agent terminal through a push without it', () => {
+    const state = src.slice(src.indexOf("window.api.on('agentTerminal:state'"), src.indexOf('applyAgentState(s)', src.indexOf("window.api.on('agentTerminal:state'")))
+    expect(state).toContain('customTitle: held.customTitle')
+  })
+
+  it('tells main the chat tab on screen, so its notification is held back', () => {
+    expect(src).toContain('const activeAcpId = activeSessionId && isAcpSessionId(activeSessionId) ? activeSessionId : null')
+    expect(src).toContain('window.api.notify.activeSession({ sessionId: activeRemoteKey ?? activeAgentId ?? activeAcpId ?? usageSessionId ?? null })')
+    expect(src).toContain('}, [usageSessionId, activeRemoteKey, activeAgentId, activeAcpId])')
+  })
+})

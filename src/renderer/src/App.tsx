@@ -204,6 +204,7 @@ import {
 } from './lib/acpSessions'
 import {
   agentEndErrorsOf,
+  agentRenameValue,
   agentTabAfterSync,
   agentTerminalRowsOf,
   agentTerminalTabOfHeld,
@@ -211,6 +212,7 @@ import {
   endAgentTerminal,
   // App's own openAgentTab is an agent's preview tab (a browser tab)
   openAgentTab as openAgentTerminalTab,
+  renameAgentSession,
   withAgentHeld,
   withAgentRow,
   withAgentState,
@@ -732,6 +734,8 @@ export default function App(): React.JSX.Element {
     if (title === null) return
     const ref = parseTab(tabId)
     if (ref?.kind !== 'session') return
+    // An Antigravity or OpenCode session's tab (release step 7): the Host keeps its name
+    if (renameAgentTab(ref.id, title)) return
     void window.api.sessions.rename(ref.id, title).then((next) => {
       if (next === null) return // 그사이 세션이 사라졌다
       setSessions((prev) => prev.map((s) => (s.id === ref.id ? { ...s, title: next } : s)))
@@ -2126,9 +2130,14 @@ export default function App(): React.JSX.Element {
       } else void openHeldAgentTerminalRef.current(info.id, true)
     })
     const offState = window.api.on('agentTerminal:state', (s) => {
-      // A push carries the agent's title only now and then: one without keeps the title an earlier one carried
+      // A push carries the agent's title only now and then: one without keeps the title an earlier one carried. One from
+      // an older Host carries no name a person gave the session (release step 7): the one an earlier push carried stays
       const held = agentStatesRef.current.get(s.id)
-      agentStatesRef.current.set(s.id, s.title === undefined && held?.title !== undefined ? { ...s, title: held.title } : s)
+      agentStatesRef.current.set(s.id, {
+        ...s,
+        ...(s.title === undefined && held?.title !== undefined ? { title: held.title } : {}),
+        ...(s.customTitle === undefined && held?.customTitle !== undefined ? { customTitle: held.customTitle } : {})
+      })
       applyAgentState(s)
     })
     return () => {
@@ -2780,6 +2789,25 @@ export default function App(): React.JSX.Element {
     } finally {
       agentEnding.current.delete(id)
     }
+  }
+
+  /** An Antigravity or OpenCode session's tab renamed (release step 7), terminal or chat, as a Claude tab is: the Host keeps
+   *  the name (`agent-rename`) through the folder the tab's calls go through, and the tab takes the name it kept; blank
+   *  clears it. Text left as the editor started is no rename, so a double-click and a click away change nothing, as on a
+   *  Claude tab. A refusal is a toast. False for a tab that is neither, which endTabRename renames as before. */
+  const renameAgentTab = (id: string, title: string): boolean => {
+    const term = agentTabsRef.current.find((a) => a.sessionId === id)
+    const chat = term ? undefined : acpTabs.find((a) => a.id === id)
+    const tab = term ?? chat
+    if (!tab) return false
+    if (title.trim() === agentRenameValue(tab).trim()) return true
+    void renameAgentSession(localAcpCall(tab.route), id, title, { agent: term?.name ?? chat?.agentName ?? null, words: (m) => tm(m) ?? '' }).then((r) => {
+      if ('error' in r) return void toast.error(t('session.tab.renameFailed', { error: r.error }))
+      const customTitle = r.customTitle
+      if (term) mapAgentTabs((a) => (a.sessionId === id && (a.customTitle ?? null) !== customTitle ? { ...a, customTitle } : a))
+      else setAcpTabs((prev) => prev.map((a) => (a.id === id ? { ...a, customTitle } : a)))
+    })
+    return true
   }
 
   /** A file tab closes through its existing path (a confirmation modal when dirty); a session tab
@@ -6186,6 +6214,8 @@ export default function App(): React.JSX.Element {
   const activeRemoteKey = activeRemote?.key ?? null
   // An agent terminal session's tab on screen (S5b Task 9): its notification is held back as a session's is
   const activeAgentId = activeSessionId && isAgentTerminalId(activeSessionId) ? activeSessionId : null
+  // An ACP chat session's tab on screen (release step 7): the same, for the notification the 3 s look sends of its card
+  const activeAcpId = activeSessionId && isAcpSessionId(activeSessionId) ? activeSessionId : null
   useEffect(() => {
     if (!usageSessionId) {
       setUsage(null)
@@ -6216,8 +6246,8 @@ export default function App(): React.JSX.Element {
   // place that can answer — panes and tabs are its structure (design doc §7). null covers a file tab
   // being focused, no pane having a session, and the panes being empty.
   useEffect(() => {
-    window.api.notify.activeSession({ sessionId: activeRemoteKey ?? activeAgentId ?? usageSessionId ?? null })
-  }, [usageSessionId, activeRemoteKey, activeAgentId])
+    window.api.notify.activeSession({ sessionId: activeRemoteKey ?? activeAgentId ?? activeAcpId ?? usageSessionId ?? null })
+  }, [usageSessionId, activeRemoteKey, activeAgentId, activeAcpId])
 
   // Only when neither CLI is present is there nothing to launch. With one of the two installed the app
   // opens as usual, and the new-session dialog blocks the accounts whose CLI is missing.
@@ -8015,8 +8045,9 @@ export default function App(): React.JSX.Element {
             return [
               ...(openWith.length > 0 ? ([...openWith, 'separator'] as MenuItem[]) : []),
               // 세션 탭에만. 파일 탭의 라벨은 파일 이름이라 여기서 바꿀 것이 아니고, 기록 탭의
-              // 라벨은 그 기록의 요청문이다. 더블클릭과 같은 자리를 연다.
-              ...(isSession
+              // 라벨은 그 기록의 요청문이다. 더블클릭과 같은 자리를 연다. An Antigravity or OpenCode session's tab has
+              // it in the same place (release step 7); a Runtime's session does not.
+              ...(isSession || acpTab || agentTerm
                 ? ([
                     {
                       label: t('session.tab.rename'),

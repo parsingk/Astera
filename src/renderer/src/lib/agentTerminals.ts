@@ -7,7 +7,7 @@
 import { isAgentTerminalId, TERMINAL_PRESETS } from '../../../core/agentTerminals/ids'
 import { presetOf, type ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { sessionTab } from '../../../core/panes/tabId'
-import type { Message } from '../../../core/i18n'
+import type { Message, MessageKey, MessageParams } from '../../../core/i18n'
 import type { AgentTerminalInfo, AgentTerminalState } from '../../../core/types'
 import { acpRefusalMessage, closeAcpSession, type AcpCall } from './acpSessions'
 import { callErrorText } from './remoteSessions'
@@ -26,9 +26,12 @@ const STATES: ReadonlySet<string> = new Set(['working', 'waiting', 'unknown'])
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const stateOf = (s: unknown): SessionState => (typeof s === 'string' && STATES.has(s) ? (s as SessionState) : 'unknown')
+/** A name a row or a push carries: a string with something in it, else none. */
+const nameOf = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
 
 /** A row of the Host's `sessions-list --acp` for an agent terminal session (command.ts HostSession, S5b: kind `terminal`,
- *  no account, `agent.adapter` `pty`), as the app reads it. */
+ *  no account, `agent.adapter` `pty`), as the app reads it. `customTitle` is the name a person gave the session (release
+ *  step 7), present only while one is set; `title` is then that name too. */
 export interface AgentTerminalRow {
   id: string
   kind: 'terminal'
@@ -37,6 +40,7 @@ export interface AgentTerminalRow {
   alive: boolean
   state: string
   agent: { id: string; instanceId: string; name: string; adapter: 'pty' }
+  customTitle?: string
 }
 
 /** An agent terminal session's tab as the app holds it: its tab is `key` (`sessionTab(sessionId)`). `termId` is the
@@ -55,6 +59,9 @@ export interface AgentTerminalTab {
   state: SessionState
   prompt: AgentTerminalPrompt
   route: string
+  /** The name a person gave the session (release step 7, the Host's `customTitle`), the tab's label alone while set.
+   *  Absent or null for none. */
+  customTitle?: string | null
 }
 
 /** A registration New Session › Terminal offers to open as a terminal session. */
@@ -87,6 +94,7 @@ export function agentTerminalRowsOf(body: unknown): AgentTerminalRow[] {
 /** The tab for a row reached through `route` (by default the folder it was started in). Its prompt is not in a row:
  *  main's pushes say it. */
 export function agentTerminalTabOf(row: AgentTerminalRow, termId: string, route: string = row.cwd ?? ''): AgentTerminalTab {
+  const customTitle = nameOf(row.customTitle)
   return {
     key: sessionTab(row.id),
     sessionId: row.id,
@@ -98,7 +106,8 @@ export function agentTerminalTabOf(row: AgentTerminalRow, termId: string, route:
     alive: row.alive,
     state: stateOf(row.state),
     prompt: null,
-    route
+    route,
+    ...(customTitle !== null ? { customTitle } : {})
   }
 }
 
@@ -134,23 +143,34 @@ const sameTab = (a: AgentTerminalTab, b: AgentTerminalTab): boolean =>
   a.alive === b.alive &&
   a.state === b.state &&
   a.prompt === b.prompt &&
-  a.route === b.route
+  a.route === b.route &&
+  (a.customTitle ?? null) === (b.customTitle ?? null)
 
 /** A tab after main's push for its session: its state, its prompt and whether it lives. A push carries the agent's title
- *  only now and then, so one without keeps the tab's. The tab itself when the push is another session's or changes
- *  nothing (each push is the current state: two in a row can be the same). */
+ *  only now and then, so one without keeps the tab's; the name a person gave the session (release step 7) is set or
+ *  cleared (null) by a push that carries it, and kept through one from an older Host, which does not. The tab itself when
+ *  the push is another session's or changes nothing (each push is the current state: two in a row can be the same). */
 export function withAgentState(tab: AgentTerminalTab, s: AgentTerminalState): AgentTerminalTab {
   if (s.id !== tab.sessionId) return tab
-  const next = { ...tab, state: s.state, prompt: s.prompt, alive: s.alive, ...(s.title !== undefined ? { title: s.title } : {}) }
+  const next = {
+    ...tab,
+    state: s.state,
+    prompt: s.prompt,
+    alive: s.alive,
+    ...(s.title !== undefined ? { title: s.title } : {}),
+    ...(s.customTitle !== undefined ? { customTitle: nameOf(s.customTitle) } : {})
+  }
   return sameTab(tab, next) ? tab : next
 }
 
-/** A tab after its row was read: the Host's facts of it, the folder its calls go through kept. */
+/** A tab after its row was read: the Host's facts of it, the folder its calls go through kept. A row with a name a person
+ *  gave the session carries that name as its title too (release step 7), so the tab keeps its own title then, the one
+ *  shown again once the name is cleared. */
 export function withAgentRow(tab: AgentTerminalTab, row: AgentTerminalRow): AgentTerminalTab {
   if (row.id !== tab.sessionId) return tab
   const next = agentTerminalTabOf(row, tab.termId, tab.route)
   // A row says no prompt: the one a push said stays while the session still waits
-  const kept = { ...next, prompt: next.alive && next.state === 'waiting' ? tab.prompt : null }
+  const kept = { ...next, prompt: next.alive && next.state === 'waiting' ? tab.prompt : null, ...(next.customTitle ? { title: tab.title } : {}) }
   return sameTab(tab, kept) ? tab : kept
 }
 
@@ -197,6 +217,42 @@ export function agentTabDraw(tab: AgentTerminalTab): { title: string; hint: stri
     busy: tab.alive && tab.state === 'working',
     exited: !tab.alive,
     needsYou: tab.alive && tab.state === 'waiting' ? tab.prompt : null
+  }
+}
+
+/** What an agent session's tab shows as its name (release step 7), terminal or chat alike in its rule: the name a person
+ *  gave it alone, else the label of its agent's item in New Session's account list (R16) with the session's title after
+ *  it, quieter. `t` is the app's words. */
+export function agentTabLabel(
+  tab: { customTitle?: string | null; title: string | null; name: string },
+  t: (key: MessageKey, params?: MessageParams) => string
+): { title: string; hint: string | null } {
+  if (tab.customTitle) return { title: tab.customTitle, hint: null }
+  return { title: t('session.pick.agentAccount', { name: tab.name }), hint: tab.title || null }
+}
+
+/** What an agent session's tab editor starts from (release step 7), terminal or chat: the name a person gave it, else the
+ *  session's title, else nothing; never the agent's label, which is no name of the session. */
+export function agentRenameValue(tab: { customTitle?: string | null; title: string | null }): string {
+  return tab.customTitle || tab.title || ''
+}
+
+/** A name for an agent session (release step 7), terminal or chat: the Host's `agent-rename` through the folder its tab's
+ *  calls go through (`call`), with the text as typed; the Host normalizes it, and blank clears it. The name the Host kept
+ *  (null once cleared), or why not, in the app's words: a refusal from its code (`words`, `agent` naming the session's
+ *  agent where the answer does not), or a call that failed before any Host answered, in its own. Never throws. */
+export async function renameAgentSession(
+  call: AcpCall,
+  id: string,
+  title: string,
+  o: { agent: string | null; words: (m: Message) => string }
+): Promise<{ customTitle: string | null } | { error: string }> {
+  try {
+    const r = await call('agent-rename', { id, title })
+    if (r.status === 200) return { customTitle: nameOf((r.body as { title?: unknown } | null)?.title) }
+    return { error: o.words(agentTerminalRefusalMessage(r, { agent: o.agent })) }
+  } catch (err) {
+    return { error: callErrorText(err) }
   }
 }
 

@@ -2213,6 +2213,7 @@ export const en: Record<keyof typeof ko, string> = {
   'session.tab.sandboxed': 'Running in the sandbox',
   'session.tab.denyOnly': 'No sandbox: only the file tools cannot read the login folders (the shell is not restricted)',
   'session.tab.rename': 'Rename',
+  'session.tab.renameFailed': 'Could not rename the tab: {error}',
   'session.pane.splitRight': 'Split right',
   'session.pane.splitDown': 'Split down',
   'session.pane.unsplit': 'Unsplit',

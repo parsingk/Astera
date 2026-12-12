@@ -2170,6 +2170,7 @@ export const ja: Catalog = {
   'session.tab.sandboxed': 'サンドボックスで実行中',
   'session.tab.denyOnly': 'サンドボックスなし: ファイルツールだけがログイン情報のフォルダーを読めません（シェルは制限なし）',
   'session.tab.rename': '名前の変更',
+  'session.tab.renameFailed': 'タブの名前を変更できませんでした: {error}',
   // PaneGrid / pane context menu
   'session.pane.splitRight': '右に分割',
   'session.pane.splitDown': '下に分割',

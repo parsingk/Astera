@@ -10,7 +10,7 @@ import { SidebarIcon } from './SidebarIcon'
 import type { SidebarIconName } from '../../../core/plugins/sidebarIcons'
 import { SandboxMarker } from './SandboxMarker'
 import { endRenameOnce } from '../lib/renameOnce'
-import { scrollThumb, tabFloor, wheelShift } from './tabStrip'
+import { renamesOnDoubleClick, scrollThumb, tabFloor, wheelShift } from './tabStrip'
 
 /** File viewer tab. Renderer-only — unlike sessions, main is not involved. id = `file:${path}`.
  *  (FileTabs.tsx가 이 탭 줄로 대체되면서 타입만 여기로 옮겨 왔다) */
@@ -111,6 +111,12 @@ export type WorkbenchTab =
       sandboxKind?: SandboxKind
       /** A session on a paired Runtime (Phase 9b): its title is the Runtime's, so it is not renamed here. */
       remote?: boolean
+      /** A double-click and the tab menu rename it: a local Claude or Codex session's tab, and an Antigravity or OpenCode
+       *  session's, terminal or chat (release step 7). Absent or false: not renamed here (a Runtime's session). */
+      renamable?: boolean
+      /** What its name editor starts from when that is not its label: an Antigravity or OpenCode tab's label can be its
+       *  agent's (release step 7), and the editor starts from the session's own name. Absent: the label, as a Claude tab's. */
+      renameValue?: string
       /** A second, quieter text after the label: an agent terminal session's title, its label being the agent's name
        *  (S5b Task 9). Absent or null for none. */
       hint?: string | null
@@ -388,9 +394,7 @@ ${tab.profileTooltip}`
           draggable={renamingTabId !== tab.tabId}
           onClick={() => onSelect(tab.tabId)}
           // 세션 탭에만. 파일 탭의 라벨은 파일 이름이라 여기서 바꿀 것이 아니다
-          onDoubleClick={
-            tab.kind === 'session' && !tab.remote ? () => onRenameStart(tab.tabId) : undefined
-          }
+          onDoubleClick={renamesOnDoubleClick(tab) ? () => onRenameStart(tab.tabId) : undefined}
           onContextMenu={(e) => {
             e.preventDefault()
             onContextMenu(tab.tabId, e.clientX, e.clientY)
@@ -478,7 +482,7 @@ ${tab.profileTooltip}`
             <input
               className="tab-title-edit"
               autoFocus
-              defaultValue={tab.title}
+              defaultValue={tab.kind === 'session' && tab.renameValue !== undefined ? tab.renameValue : tab.title}
               // 탭의 onClick(선택)과 드래그로 새어 올라가지 않게 막는다
               onClick={(ev) => ev.stopPropagation()}
               onMouseDown={(ev) => ev.stopPropagation()}
@@ -513,7 +517,8 @@ ${tab.profileTooltip}`
           )}
           {tab.kind === 'app' && <span className="run-tag" title={t('workspace.tab.tag')}>{t('workspace.tab.tag')}</span>}
           {tab.kind === 'file' && tab.hint && <span className="tab-hint">{tab.hint}</span>}
-          {tab.kind === 'session' && tab.hint && <span className="tab-hint">{tab.hint}</span>}
+          {/* An agent session's tab (release step 7) shows its editor alone while it is renamed, as a Claude tab does */}
+          {tab.kind === 'session' && tab.hint && renamingTabId !== tab.tabId && <span className="tab-hint">{tab.hint}</span>}
           {tab.kind === 'kube' && <span className="tab-hint">{displayContextName(tab.context).short}</span>}
           {tab.kind === 'plugin' && <span className="tab-hint">{tab.pluginName}</span>}
           {tab.kind === 'git' && <span className="tab-hint">{tab.side}</span>}

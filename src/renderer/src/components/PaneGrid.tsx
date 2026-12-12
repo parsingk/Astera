@@ -42,9 +42,9 @@ import { RemoteTerminalView } from './RemoteTerminalView'
 import { RemoteConversationPane } from './conversation/RemoteConversationPane'
 import { AcpConversationPane } from './conversation/AcpConversationPane'
 import type { RemoteFacts, RemoteSessionRef } from '../lib/remoteSessions'
-import { acpTabEnded, acpTabTitle, localAcpCall, remoteAcpCall, type AcpSessionRow, type AcpTabRef } from '../lib/acpSessions'
+import { acpTabEnded, acpTabNeedsYou, acpTabTitle, localAcpCall, remoteAcpCall, type AcpSessionRow, type AcpTabRef } from '../lib/acpSessions'
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
-import { agentTabDraw, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
+import { agentRenameValue, agentTabDraw, agentTabLabel, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
 import { AgentTerminalPane } from './AgentTerminalPane'
 import { RECORD_GLYPH, RECORD_GLYPH_COLOR } from './UnderstandingIcons'
 import {
@@ -887,16 +887,19 @@ export function PaneGrid({
                   tabId,
                   kind: 'session',
                   sessionId: g.sessionId,
-                  // The session's title, its spinner, and a mark while it waits on the person; its label is the label of
-                  // its item in New Session's account list (R16)
+                  // Its spinner, and a mark while it waits on the person
                   ...agentTabDraw(g),
-                  title: t('session.pick.agentAccount', { name: g.name }),
+                  // Its label is the label of its item in New Session's account list (R16) with the session's title after
+                  // it, or the name the person gave it alone (release step 7)
+                  ...agentTabLabel(g, t),
                   color: REMOTE_TAB_COLOR,
                   profileTooltip: null,
                   sandboxKind: undefined,
                   rollTooltip: null,
-                  // The Host's session: its title is the agent's, not renamed from a tab
-                  remote: true
+                  // Renamed as a Claude tab is (release step 7): the Host keeps the name, and the editor starts from the
+                  // session's own name, never the agent's label
+                  renamable: true,
+                  renameValue: agentRenameValue(g)
                 }
               const a = s ? undefined : acpOf.get(ref.id)
               if (a)
@@ -904,17 +907,22 @@ export function PaneGrid({
                   tabId,
                   kind: 'session',
                   sessionId: a.id,
-                  // Its agent part is the label of the agent's item in New Session's account list (R16)
+                  // Its agent part is the label of the agent's item in New Session's account list (R16); a name the person
+                  // gave it is its name alone (release step 7)
                   title: acpTabTitle({ ...a, agentName: a.agentName === null ? null : t('session.pick.agentAccount', { name: a.agentName }) }),
                   color: REMOTE_TAB_COLOR,
                   busy: acpStatus[a.id] === 'working',
                   // Struck through only once ended: a starting session has no live agent yet
                   exited: acpTabEnded(a.lifecycle, a.alive),
+                  // A card waiting on the person marks it, as an agent terminal's prompt does (release step 7)
+                  needsYou: acpTabNeedsYou(a, acpStatus[a.id]),
                   profileTooltip: null,
                   sandboxKind: undefined,
                   rollTooltip: null,
-                  // The Host's session: its title is the Host's, not renamed from a tab
-                  remote: true
+                  // Renamed as a Claude tab is (release step 7): the Host keeps the name, and the editor starts from the
+                  // session's own name, never the agent's label
+                  renamable: true,
+                  renameValue: agentRenameValue(a)
                 }
               const r = s ? undefined : remoteOf.get(ref.id)
               if (r)
@@ -938,6 +946,7 @@ export function PaneGrid({
                 kind: 'session',
                 sessionId: s.id,
                 title: s.title,
+                renamable: true,
                 color: colorOf(s.accountId),
                 busy: busy[s.id] === true,
                 exited: s.status === 'exited',

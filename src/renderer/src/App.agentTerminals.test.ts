@@ -91,8 +91,9 @@ describe('New Session › Terminal › an agent', () => {
     expect(app).toMatch(/onAgentTerminal=\{\(tab\) => \{[\s\S]*?openAgentTerminal\(tab, pending\)/)
     expect(app).toContain('updateAgentTabs((prev) => openAgentTerminalTab(prev, next))')
     expect(app).toContain('place(layoutRef.current, next.sessionId, splitDir, null, background)')
-    // R16: a tab's label is the item's label, for an agent terminal and for the agent part of an ACP tab
-    expect(grid).toContain("title: t('session.pick.agentAccount', { name: g.name }),")
+    // R16: a tab's label is the item's label, for an agent terminal and for the agent part of an ACP tab (an agent
+    // terminal's through agentTabLabel since release step 7, which shows a name the person gave the session instead)
+    expect(grid).toContain('...agentTabLabel(g, t),')
     expect(grid).toContain("agentName: a.agentName === null ? null : t('session.pick.agentAccount', { name: a.agentName })")
   })
 
@@ -101,7 +102,7 @@ describe('New Session › Terminal › an agent', () => {
     expect(app).toContain("window.api.on('agentTerminal:created'")
     expect(app).toContain("window.api.on('agentTerminal:state'")
     // A state can come before its session's tab: it is kept by id, with the title an earlier push carried
-    expect(app).toContain('agentStatesRef.current.set(s.id, s.title === undefined && held?.title !== undefined ? { ...s, title: held.title } : s)')
+    expect(app).toContain('...(s.title === undefined && held?.title !== undefined ? { title: held.title } : {}),')
     // A tab open for the session mounts its terminal again on the new pty; one with none gets a tab in the background
     expect(app).toMatch(/if \(agentTabsRef\.current\.some\(\(a\) => a\.sessionId === info\.id\)\) \{[\s\S]*?void readAgentBody\(info\.id, true\)\s*\} else void openHeldAgentTerminalRef\.current\(info\.id, true\)/)
   })
@@ -231,7 +232,7 @@ describe('New Session › Terminal › an agent', () => {
   })
 
   it('tells main the agent tab on screen, so a notification for it is held back, and opens its tab from a notification', () => {
-    expect(app).toContain('window.api.notify.activeSession({ sessionId: activeRemoteKey ?? activeAgentId ?? usageSessionId ?? null })')
+    expect(app).toContain('window.api.notify.activeSession({ sessionId: activeRemoteKey ?? activeAgentId ?? activeAcpId ?? usageSessionId ?? null })')
     const activate = app.slice(app.indexOf("window.api.on('notify:activate'"), app.indexOf('// The looks the exit handler below has pending'))
     expect(activate).toContain('if (isAgentTerminalId(sessionId) && !agentTabsRef.current.some((a) => a.sessionId === sessionId)) return void openHeldAgentTerminalRef.current(sessionId, false)')
   })

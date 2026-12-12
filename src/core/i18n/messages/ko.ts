@@ -2338,6 +2338,7 @@ export const ko = {
   'session.tab.denyOnly': 'Sandbox 없음: 파일 도구만 로그인 정보 폴더를 읽지 못합니다 (셸은 제한 없음)',
   // PaneGrid / pane context menu
   'session.tab.rename': '이름 변경',
+  'session.tab.renameFailed': '탭 이름을 바꾸지 못했습니다: {error}',
   'session.pane.splitRight': '우측 분할',
   'session.pane.splitDown': '하단 분할',
   'session.pane.unsplit': '분할 해제',

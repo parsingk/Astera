@@ -8,6 +8,7 @@ import {
   acpFactsProblem,
   acpRefusalMessage,
   acpTabEnded,
+  acpTabNeedsYou,
   acpRowsOf,
   acpTabOf,
   acpTabTitle,
@@ -22,7 +23,9 @@ import {
   lifecycleLabelKey,
   localAcpCall,
   remoteAcpCall,
+  sameAcpTab,
   watchAcpSessions,
+  withAcpRow,
   type AcpCall,
   type AcpTabRef
 } from './acpSessions'
@@ -534,5 +537,57 @@ describe('acpTabsToAdopt', () => {
     expect(acpTabsToAdopt(known, new Set(['acp_0123456789ab'])).map((t) => t.id)).toEqual(['acp_00000000000b'])
     expect(acpTabsToAdopt(known, new Set(['acp_0123456789ab', 'acp_00000000000b']))).toEqual([])
     expect(acpTabsToAdopt(new Map(), new Set())).toEqual([])
+  })
+})
+
+// Release step 7, Task 2: a chat session's tab renamed as a Claude tab is. The Host keeps the name (`customTitle`, Task 1),
+// and its row's title is that name while one is set; the tab shows it alone, keeps the session's own title to show again
+// once it is cleared, and marks the tab while the session waits on the person (a card), as an agent terminal's tab is.
+describe('a chat session’s name and its needs-you mark', () => {
+  const base: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/p', cwd: 'D:/p', title: 'Fix', agentName: 'Gemini CLI', alive: true, lifecycle: 'ready' }
+
+  it('acpTabTitle names a tab by its name alone', () => {
+    expect(acpTabTitle({ title: 't', agentName: 'OpenCode 계정', customTitle: 'README 정리' })).toBe('README 정리')
+    expect(acpTabTitle({ ...base, customTitle: 'README 정리' })).toBe('README 정리')
+    // None: as before
+    expect(acpTabTitle({ ...base, customTitle: null })).toBe('Fix · Gemini CLI')
+    expect(acpTabTitle({ ...base, customTitle: '' })).toBe('Fix · Gemini CLI')
+  })
+
+  it('a row carries the name, and a row without one has none', () => {
+    const [named] = acpRowsOf([row({ title: 'README 정리', customTitle: 'README 정리' })])
+    expect(acpTabOf(named, 'D:/p')).toMatchObject({ title: 'README 정리', customTitle: 'README 정리' })
+    const [plain] = acpRowsOf([row({ title: 'Fix' })])
+    expect(acpTabOf(plain, 'D:/p').customTitle ?? null).toBeNull()
+    const [odd] = acpRowsOf([row({ customTitle: 3 })])
+    expect(acpTabOf(odd, 'D:/p').customTitle ?? null).toBeNull()
+  })
+
+  it('a row with a name keeps the tab’s own title, and the name is a change the tab takes', () => {
+    const [named] = acpRowsOf([row({ title: 'README 정리', customTitle: 'README 정리' })])
+    const next = withAcpRow(base, named)
+    expect(next).toMatchObject({ customTitle: 'README 정리', title: 'Fix', route: 'D:/p' })
+    expect(sameAcpTab(base, next)).toBe(false)
+    const [plain] = acpRowsOf([row({ title: 'Fix' })])
+    expect(withAcpRow(next, plain)).toEqual(acpTabOf(plain, 'D:/p'))
+  })
+
+  it('the watch gives a tab its name and keeps its title', async () => {
+    const updates: AcpTabRef[] = []
+    const callOf = (): AcpCall => async () => ({ status: 200, body: [row({ title: 'README 정리', customTitle: 'README 정리' })] })
+    await watchAcpSessions({ tabs: [base], routes: [], seen: new Map(), callOf, stopped: () => false, onUpdate: (t) => updates.push(t), onStatus: () => {}, onWaiting: () => {} })
+    expect(updates).toHaveLength(1)
+    expect(updates[0]).toMatchObject({ customTitle: 'README 정리', title: 'Fix' })
+  })
+
+  it('marks a live session waiting on the person, and never an ended one', () => {
+    expect(acpTabNeedsYou(base, 'waiting')).toBe('permission')
+    expect(acpTabNeedsYou({ ...base, lifecycle: 'awaitingApproval' }, 'waiting')).toBe('permission')
+    expect(acpTabNeedsYou(base, 'working')).toBeNull()
+    expect(acpTabNeedsYou(base, 'unknown')).toBeNull()
+    expect(acpTabNeedsYou(base, undefined)).toBeNull()
+    expect(acpTabNeedsYou({ ...base, alive: false }, 'waiting')).toBeNull()
+    expect(acpTabNeedsYou({ ...base, lifecycle: 'closed' }, 'waiting')).toBeNull()
+    expect(acpTabNeedsYou({ ...base, lifecycle: 'failed', alive: false }, 'waiting')).toBeNull()
   })
 })

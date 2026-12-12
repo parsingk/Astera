@@ -121,7 +121,8 @@ export function createAgentSessionArgs(f: { agentId: string; cwd: string; title:
 }
 
 /** A row of the Host's `sessions-list --acp` (command.ts HostSession of an ACP session), as the app reads it. A
- *  person's own start carries no `startedBy` (Task 9), and nothing here reads it. */
+ *  person's own start carries no `startedBy` (Task 9), and nothing here reads it. `customTitle` is the name a person gave
+ *  the session (release step 7), present only while one is set; `title` is then that name too. */
 export interface AcpSessionRow {
   id: string
   kind: 'chat'
@@ -132,6 +133,7 @@ export interface AcpSessionRow {
   agent?: { id: string; instanceId: string; name: string; adapter: 'acp' }
   lifecycle?: AcpLifecycle
   restartOf?: string
+  customTitle?: string
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -154,10 +156,14 @@ export interface AcpTabRef {
   agentName: string | null
   alive: boolean
   lifecycle: AcpLifecycle | null
+  /** The name a person gave the session (release step 7, the Host's `customTitle`), the tab's name alone while set.
+   *  Absent or null for none. */
+  customTitle?: string | null
 }
 
 /** A tab for a row reached through `route`. */
 export function acpTabOf(row: AcpSessionRow, route: string): AcpTabRef {
+  const customTitle = typeof row.customTitle === 'string' && row.customTitle !== '' ? row.customTitle : null
   return {
     id: row.id,
     route,
@@ -165,8 +171,24 @@ export function acpTabOf(row: AcpSessionRow, route: string): AcpTabRef {
     title: row.title,
     agentName: row.agent?.name ?? null,
     alive: row.alive,
-    lifecycle: row.lifecycle ?? null
+    lifecycle: row.lifecycle ?? null,
+    ...(customTitle !== null ? { customTitle } : {})
   }
+}
+
+/** A tab after its row was read again: the row's facts, through the folder the tab's calls go through. A row with a name a
+ *  person gave the session carries that name as its title too (release step 7), so the tab keeps its own title then, the
+ *  one shown again once the name is cleared. */
+export function withAcpRow(tab: AcpTabRef, row: AcpSessionRow): AcpTabRef {
+  const next = acpTabOf(row, tab.route)
+  return next.customTitle ? { ...next, title: tab.title } : next
+}
+
+/** The mark an ACP session's tab shows in its dot's place (release step 7): a live session waiting on the person, which
+ *  is a card (its row's `waiting`, only in awaitingApproval), as an agent terminal's tab marks a permission prompt. Null
+ *  otherwise, and always once it ended. */
+export function acpTabNeedsYou(tab: Pick<AcpTabRef, 'alive' | 'lifecycle'>, status: RemoteFacts['status'] | undefined): 'permission' | null {
+  return tab.alive && !acpTabEnded(tab.lifecycle, tab.alive) && status === 'waiting' ? 'permission' : null
 }
 
 /** Whether a session's tab is drawn as ended (struck through): only once it is, closed or failed (app check D3). One
@@ -178,12 +200,20 @@ export function acpTabEnded(lifecycle: AcpLifecycle | null | undefined, alive: b
 }
 
 export const sameAcpTab = (a: AcpTabRef, b: AcpTabRef): boolean =>
-  a.id === b.id && a.route === b.route && a.cwd === b.cwd && a.title === b.title && a.agentName === b.agentName && a.alive === b.alive && a.lifecycle === b.lifecycle
+  a.id === b.id &&
+  a.route === b.route &&
+  a.cwd === b.cwd &&
+  a.title === b.title &&
+  a.agentName === b.agentName &&
+  a.alive === b.alive &&
+  a.lifecycle === b.lifecycle &&
+  (a.customTitle ?? null) === (b.customTitle ?? null)
 
-/** A tab's name: its title and the agent it talks to. */
-export function acpTabTitle(r: Pick<AcpTabRef, 'id' | 'title' | 'agentName'>): string {
+/** A tab's name: the name a person gave the session alone (release step 7), else its title and the agent it talks to. */
+export function acpTabTitle(r: Pick<AcpTabRef, 'title' | 'agentName'> & { id?: string; customTitle?: string | null }): string {
+  if (r.customTitle) return r.customTitle
   if (r.title && r.agentName) return `${r.title} · ${r.agentName}`
-  return r.title || r.agentName || r.id
+  return r.title || r.agentName || r.id || ''
 }
 
 /** What a refusal of an ACP session's command says, in the app's words, from its code, its reason or its status. The
@@ -291,7 +321,7 @@ export async function watchAcpSessions(o: {
     const found = known.get(tab.id)
     o.onStatus(tab.id, found ? statusOfRow(found.row) : 'unknown')
     if (!found) continue
-    const next = acpTabOf(found.row, tab.route)
+    const next = withAcpRow(tab, found.row)
     if (!sameAcpTab(tab, next)) o.onUpdate(next)
   }
   // Nothing listed: nothing is known to have moved on, so nothing is forgotten

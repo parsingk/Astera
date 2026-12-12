@@ -1,6 +1,14 @@
 /** The arithmetic behind a pane's tab bar (WorkbenchTabs.tsx): how far a tab may shrink, what a wheel
  *  does over the bar, and where the scroll thumb sits. Kept out of the component so each rule has a
  *  test — the component only measures the DOM and hands the numbers here. */
+import type { WorkbenchTab } from './WorkbenchTabs'
+
+/** Whether a double-click on a tab opens its name editor: a session tab the pane grid marks renamable (a local Claude or
+ *  Codex session's, and an Antigravity or OpenCode session's since release step 7), never a Runtime's session or another
+ *  kind of tab, whose label is not a name to change here. */
+export function renamesOnDoubleClick(tab: WorkbenchTab): boolean {
+  return tab.kind === 'session' && tab.renamable === true
+}
 
 /** The narrowest a tab may get: everything but its name at full width, and at least half the name.
  *

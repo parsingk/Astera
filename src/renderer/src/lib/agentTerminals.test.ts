@@ -8,8 +8,10 @@ import { acpRowsOf, localAcpCall } from './acpSessions'
 import {
   agentBodyFocusesOnMount,
   agentEndErrorsOf,
+  agentRenameValue,
   agentTabAfterSync,
   agentTabDraw,
+  agentTabLabel,
   agentTerminalRefusalMessage,
   agentTerminalRowsOf,
   agentTerminalTabOf,
@@ -18,6 +20,7 @@ import {
   createAgentTerminalArgs,
   endAgentTerminal,
   openAgentTab,
+  renameAgentSession,
   resumeAgentTerminal,
   startAgentTerminal,
   stopAgentTerminal,
@@ -367,5 +370,84 @@ describe('agentTerminalRefusalMessage', () => {
     expect(agentTerminalRefusalMessage(r(404, { error: 'no session' }), {})).toEqual({ key: 'acp.session.notFound' })
     expect(agentTerminalRefusalMessage(r(409, { code: 'HOST_NOT_RUNNING' }), {})).toEqual({ key: 'acp.session.hostDown' })
     expect(agentTerminalRefusalMessage(r(500, {}), {})).toEqual({ key: 'acp.session.failed', params: { status: 500 } })
+  })
+})
+
+// Release step 7, Task 2: an Antigravity or OpenCode tab is renamed as a Claude tab is. The Host keeps the name
+// (`customTitle`, Task 1); the tab reads it from its rows and main's pushes, shows it as its label alone, starts its editor
+// from the session's own name (never the agent's label) and asks the Host through the folder its calls go through.
+describe('a name the person gives an agent session', () => {
+  const words = (key: string, params?: Record<string, unknown>): string => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`
+
+  it('agentTabLabel shows the name alone, and else the agent’s label with the session’s title after it', () => {
+    expect(agentTabLabel({ customTitle: 'README 정리', title: 'Fix the login', name: 'OpenCode' }, words)).toEqual({ title: 'README 정리', hint: null })
+    expect(agentTabLabel({ title: 'Fix the login', name: 'OpenCode' }, words)).toEqual({ title: 'session.pick.agentAccount {"name":"OpenCode"}', hint: 'Fix the login' })
+    expect(agentTabLabel({ customTitle: null, title: null, name: 'OpenCode' }, words)).toEqual({ title: 'session.pick.agentAccount {"name":"OpenCode"}', hint: null })
+    expect(agentTabLabel({ customTitle: '', title: '', name: 'OpenCode' }, words)).toEqual({ title: 'session.pick.agentAccount {"name":"OpenCode"}', hint: null })
+    // In the app's own words
+    expect(agentTabLabel({ title: 'Fix', name: 'OpenCode' }, (k, p) => translate('ko', k, p))).toEqual({ title: 'OpenCode 계정', hint: 'Fix' })
+  })
+
+  it('the editor starts from the name, else the session’s title, else nothing', () => {
+    expect(agentRenameValue({ customTitle: 'README 정리', title: 'Fix the login' })).toBe('README 정리')
+    expect(agentRenameValue({ customTitle: null, title: 'Fix the login' })).toBe('Fix the login')
+    expect(agentRenameValue({ title: 'Fix the login' })).toBe('Fix the login')
+    expect(agentRenameValue({ customTitle: null, title: null })).toBe('')
+  })
+
+  it('a row carries the name, and a row without one has none', () => {
+    expect(agentTerminalTabOf(row({ title: 'README 정리', customTitle: 'README 정리' }), AGT)).toMatchObject({ customTitle: 'README 정리' })
+    expect(agentTerminalTabOf(row(), AGT).customTitle ?? null).toBeNull()
+    // Anything but a name is none
+    expect(agentTerminalTabOf(row({ customTitle: '' }), AGT).customTitle ?? null).toBeNull()
+    expect(agentTerminalTabOf(row({ customTitle: 7 as never }), AGT).customTitle ?? null).toBeNull()
+  })
+
+  it('a row with a name keeps the tab’s own title, so a cleared name shows it again; a row without one takes the row’s', () => {
+    const t = tabOf({ title: 'Fix the login' })
+    const named = withAgentRow(t, row({ title: 'README 정리', customTitle: 'README 정리' }))
+    expect(named).toMatchObject({ customTitle: 'README 정리', title: 'Fix the login' })
+    const cleared = withAgentRow(named, row({ title: 'Fix the login' }))
+    expect(cleared.customTitle ?? null).toBeNull()
+    expect(cleared.title).toBe('Fix the login')
+    // The same facts: the same tab
+    expect(withAgentRow(named, row({ title: 'README 정리', customTitle: 'README 정리' }))).toBe(named)
+  })
+
+  it('a push sets or clears the name, and one without the key (an older Host) keeps it', () => {
+    const t = tabOf()
+    const named = withAgentState(t, { id: AGT, state: 'working', prompt: null, alive: true, customTitle: 'README 정리' })
+    expect(named).toMatchObject({ customTitle: 'README 정리', title: 'Fix the login' })
+    expect(withAgentState(named, { id: AGT, state: 'working', prompt: null, alive: true })).toBe(named)
+    expect(withAgentState(named, { id: AGT, state: 'working', prompt: null, alive: true, customTitle: 'README 정리' })).toBe(named)
+    expect(withAgentState(named, { id: AGT, state: 'working', prompt: null, alive: true, customTitle: null }).customTitle).toBeNull()
+  })
+
+  it('opening a tab that is open takes its name', () => {
+    const t = tabOf()
+    const [again] = openAgentTab([t], { ...t, customTitle: 'README 정리' })
+    expect(again.customTitle).toBe('README 정리')
+  })
+
+  it('renames through agent-rename on the folder the tab’s calls go through, and says a refusal in the app’s words', async () => {
+    let reply: { status: number; body: unknown } = { status: 200, body: { ok: true, title: 'README 정리' } }
+    const command = vi.fn(async (..._a: unknown[]) => reply)
+    vi.stubGlobal('window', { api: { orch: { command } } })
+    const say = (m: Message): string => translate('en', m.key, m.params)
+    expect(await renameAgentSession(localAcpCall('D:/work'), AGT, ' README 정리 ', { agent: 'OpenCode', words: say })).toEqual({ customTitle: 'README 정리' })
+    expect(command).toHaveBeenLastCalledWith('D:/work', 'agent-rename', { id: AGT, title: ' README 정리 ' })
+    // A chat session's tab goes the same way
+    expect(await renameAgentSession(localAcpCall('D:/p'), 'acp_0123456789ab', 'Chat', { agent: null, words: say })).toEqual({ customTitle: 'README 정리' })
+    expect(command).toHaveBeenLastCalledWith('D:/p', 'agent-rename', { id: 'acp_0123456789ab', title: 'Chat' })
+    // Blank clears it: the Host answers null
+    reply = { status: 200, body: { ok: true, title: null } }
+    expect(await renameAgentSession(localAcpCall('D:/work'), AGT, '', { agent: 'OpenCode', words: say })).toEqual({ customTitle: null })
+    reply = { status: 404, body: { code: 'NOT_FOUND', error: 'no agent session agt_0123456789ab' } }
+    expect(await renameAgentSession(localAcpCall('D:/work'), AGT, 'x', { agent: 'OpenCode', words: say })).toEqual({ error: translate('en', 'acp.session.notFound') })
+    reply = { status: 409, body: { code: 'HOST_NOT_RUNNING' } }
+    expect(await renameAgentSession(localAcpCall('D:/work'), AGT, 'x', { agent: 'OpenCode', words: say })).toEqual({ error: translate('en', 'acp.session.hostDown') })
+    // A call that failed before any Host answered is its own words
+    command.mockRejectedValueOnce(new Error("Error invoking remote method 'orch.command': Error: orchestration router failed"))
+    expect(await renameAgentSession(localAcpCall('D:/work'), AGT, 'x', { agent: 'OpenCode', words: say })).toEqual({ error: 'orchestration router failed' })
   })
 })
