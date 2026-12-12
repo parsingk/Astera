@@ -505,6 +505,7 @@ export function PaneGrid({
                 <AcpConversationPane
                   sessionId={a.id}
                   call={localAcpCall(a.route)}
+                  route={a.route}
                   agentName={a.agentName}
                   schedState={schedStates[a.id] ?? null}
                   onOpen={(row) => onOpenAcp?.(row, null, a.route)}

@@ -8763,10 +8763,8 @@ export function registerIpc(
     if (!info) return { models: [], error: 'SESSION_GONE' }
     return modelsForAccount(info.accountId, false)
   })
-  // What `/` offers in the composer. Read on demand rather than watched: the folders change when a
-  // person installs something, which is not while they are typing, and the pane asks once when it
-  // opens. Answers an empty list rather than throwing for a session whose account has gone.
-  // What `@` offers. The walk behind it is cached per project (main/fileIndex.ts), so this is one
+  // What `@` offers in a Claude or Codex chat's composer (useComposerCompletion, which an agent chat shares and fills from
+  // `files.quickOpen` instead). The walk behind it is cached per project (main/fileIndex.ts), so this is one
   // in-memory filter per keystroke rather than one tree walk. While the first walk of a project is
   // still under way this answers at once with what it has found, and says it is still indexing.
   ipcMain.handle('conversation.files', async (_e, sessionId: string, query: string) => {

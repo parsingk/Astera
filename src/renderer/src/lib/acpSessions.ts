@@ -28,6 +28,9 @@ export interface AcpFacts {
   trimmed: boolean
   incomplete: boolean
   exitObserved?: boolean
+  /** Rises each time the agent sends a new list of its commands, and never goes back: what `sessions-commands` answers is
+   *  kept until it changes. */
+  commandsRev?: number
 }
 
 /** `sessions-facts` of an ACP session: a chat's facts, with `acp` beside them. */

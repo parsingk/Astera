@@ -40,7 +40,8 @@ export function AcpConversationPane({
   sessionKey,
   agentName,
   onOpen,
-  schedState = null
+  schedState = null,
+  route
 }: {
   sessionId: string;
   call: AcpCall;
@@ -56,6 +57,9 @@ export function AcpConversationPane({
   onOpen?: (row: AcpSessionRow) => void;
   /** The session's schedule, when it has a live one (release step 5): the banner a Claude chat wears, in a strip of its own. */
   schedState?: SchedStateEvent | null;
+  /** The folder this computer's Host's session was opened through (`call`'s route): its `@` list searches it. A paired
+   *  Runtime's chat has none, and no `@` or `/` list. */
+  route?: string;
 }): ReactNode {
   const { t, tm } = useI18n();
   const callRef = useRef(call);
@@ -257,6 +261,7 @@ export function AcpConversationPane({
           canInterrupt={actions.cancel}
           canSend={actions.send}
           agentName={name || undefined}
+          completionRoute={remote || readOnly ? undefined : route}
         />
       </div>
     </div>

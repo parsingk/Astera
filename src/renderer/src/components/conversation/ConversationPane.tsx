@@ -32,8 +32,7 @@ import { BypassRetryDialog } from "./BypassRetryDialog";
 import { ModelControl, type ModelControlProps } from "./ModelControl";
 import { effortChoicesOf, modelChoicesOf } from "../../../../core/models/cliModels";
 import type { ModelDescriptor } from "../../../../core/models/types";
-import { CompletionMenu, type CompletionRow } from "./CompletionMenu";
-import { fileTokenAt } from "../../../../core/files/fileMatch";
+import { useComposerCompletion } from "./useComposerCompletion";
 import { draftOf, forgetDraft, keepDraft } from "./drafts";
 import {
   isAwaitingReply,
@@ -53,7 +52,6 @@ import { useI18n } from "../../i18n/I18nProvider";
 import type { ConvPart, ConvTurn } from "../../../../core/history/convTypes";
 import type { RollStateEvent, SandboxStartWarning, SchedStateEvent } from "../../../../core/types";
 import { chatBannerFor, composerLockedFor } from "./paneTransport";
-import { pollFileIndex } from "../../lib/fileIndexPoll";
 import { SessionStateBanners, stateBannerHeight } from "../SessionStateBanners";
 import { SandboxWarningLine } from "../SandboxWarningLine";
 
@@ -337,9 +335,6 @@ const PENDING_SWEEP_MS = 5_000
  *  and short enough that a change the CLI quietly refused stops pretending. */
 const MODEL_BUSY_MAX_MS = 6_000
 
-/** How soon the `@` menu asks again while main says the project's first walk is still under way. */
-const FILE_INDEX_POLL_MS = 400
-
 /** How often a pane with nothing to show asks again whether a transcript has appeared. */
 const UNAVAILABLE_RETRY_MS = 2_000;
 
@@ -495,13 +490,6 @@ export function ConversationPane({
   const [loadingMore, setLoadingMore] = useState(false);
   // What the composer holds right now, tracked by listening to it rather than asking the runtime: the
   // input is assistant-ui's, `input` events bubble to this pane's own root, and that is the whole of it.
-  const [composerText, setComposerText] = useState("");
-  const [composerCaret, setComposerCaret] = useState(0);
-  const [fileMatches, setFileMatches] = useState<readonly string[]>([]);
-  /** The project's first `@` walk is still under way — the menu says so instead of sitting empty. */
-  const [fileIndexing, setFileIndexing] = useState(false);
-  const [fileUnavailable, setFileUnavailable] = useState(false);
-  const [slashActive, setSlashActive] = useState(0);
   /** What this session's CLI says it can run. Asked once per session — see conversation.models. */
   const [models, setModels] = useState<readonly ModelDescriptor[]>([]);
   /** The model this session's own settings choose, for the composer to name before the first turn —
@@ -542,9 +530,6 @@ export function ConversationPane({
     const ta = paneRef.current?.querySelector("textarea");
     if (ta && !ta.disabled) ta.focus();
   }, [active]);
-  // Whether the last keystroke left the composer in a state a menu cares about — see the input
-  // listener, which uses it to stay silent for ordinary typing.
-  const triggerArmedRef = useRef(false);
   /**
    * What the composer holds right now, or null when this mount has not seen it hold anything.
    *
@@ -582,12 +567,7 @@ export function ConversationPane({
     setTurns([]);
     setFrom(0);
     setMore(false);
-    setComposerText("");
     composerValueRef.current = null;
-    setComposerCaret(0);
-    setFileMatches([]);
-    setSlashActive(0);
-    setSlashDismissed(false);
 
     // Subscribed before `open()` resolves, on general principle rather than because a race is
     // plausible here: main starts following a session only from `open` (main/conversation.ts), and
@@ -902,62 +882,19 @@ export function ConversationPane({
     [t, status]
   );
 
-  // Escape closes the menu without closing anything else; it reopens the moment the text changes,
-  // which is what a person means by dismissing a suggestion rather than abandoning the command.
-  // State, not a ref: the listener below sets it, and only a state change redraws the banner slot.
-  const [slashDismissed, setSlashDismissed] = useState(false);
-  // No `/` rows here: those commands are the CLI's own, run by typing them at a prompt this session
-  // does not have. `@` file rows stay — they are only text, and the path they put in the message is
-  // read by whatever is on the other end either way.
-  const fileToken = slashDismissed ? null : fileTokenAt(composerText, composerCaret);
-  const fileQuery = fileToken === null ? null : fileToken.query;
+  // The `@` list over the composer, shared with the agent chat's pane (useComposerCompletion). No `/` rows here: those
+  // commands are the CLI's own, run by typing them at a prompt this session does not have. `@` file rows stay — they are
+  // only text, and the path they put in the message is read by whatever is on the other end either way.
+  const completion = useComposerCompletion({
+    enabled: true,
+    slashRows: async () => [],
+    fileRows: (query) => window.api.conversation.files(sessionId, query),
+    getInput: () => paneRef.current?.querySelector("textarea") ?? null,
+    scope: sessionId
+  });
+  const completionRef = useRef(completion);
+  completionRef.current = completion;
 
-  // What `@` is asking for, fetched per keystroke. Cheap after the first one: main walks the project
-  // once and keeps the list (main/fileIndex.ts), so this is an in-memory filter and a round trip.
-  // While the first walk of a large project (or a slow share) is under way, main answers with what it
-  // has found so far and `indexing`; this asks again shortly, so the menu fills in as the walk goes.
-  // It stops asking once the walk failed or ran out of time (a dead share: `unavailable`), and says so
-  // (lib/fileIndexPoll.ts).
-  useEffect(() => {
-    if (fileQuery === null) {
-      setFileMatches([]);
-      setFileIndexing(false);
-      setFileUnavailable(false);
-      return;
-    }
-    const generation = generationRef.current;
-    const stop = pollFileIndex(
-      () => window.api.conversation.files(sessionId, fileQuery),
-      ({ paths, indexing, unavailable }) => {
-        if (generationRef.current !== generation) {
-          stop();
-          return;
-        }
-        setFileMatches(paths);
-        setFileIndexing(indexing);
-        setFileUnavailable(unavailable);
-      },
-      () => setFileIndexing(false),
-      { pollMs: FILE_INDEX_POLL_MS }
-    );
-    return stop;
-  }, [sessionId, fileQuery]);
-
-  const rows: CompletionRow[] =
-    fileToken === null ? [] : fileMatches.map((p) => ({ key: p, label: p }));
-  const slashOpen = rows.length > 0;
-  const fileIndexingShown = fileToken !== null && fileIndexing;
-  const fileUnavailableShown = fileToken !== null && fileUnavailable;
-  const slashOpenRef = useRef(slashOpen);
-  slashOpenRef.current = slashOpen;
-  const rowsRef = useRef(rows);
-  rowsRef.current = rows;
-  const slashActiveRef = useRef(slashActive);
-  slashActiveRef.current = slashActive;
-
-  /** Puts a chosen command on the line, in place of the token that was being typed. Written through
-   *  `insertText` rather than by setting `value`: the input belongs to assistant-ui's own store, and
-   *  only a real edit event reaches it. */
   /** Put text into the composer as though it had been typed. `insertText` rather than an assignment
    *  for the reason the completion menu gives: the composer is a controlled input, and only a real
    *  edit reaches the store behind it. */
@@ -1029,26 +966,6 @@ export function ConversationPane({
     [attachFile]
   );
 
-  const takeRow = useCallback((row: CompletionRow): void => {
-    const input = paneRef.current?.querySelector("textarea");
-    if (!input) return;
-    input.focus();
-    const token = fileTokenAt(input.value, input.selectionStart ?? input.value.length);
-    if (row.label.startsWith("/")) {
-      // A command is the whole line, so the whole line is what it replaces.
-      input.setSelectionRange(0, input.value.length);
-      document.execCommand("insertText", false, `${row.label} `);
-    } else if (token !== null) {
-      // A file reference is one word inside a sentence: only the `@…` being typed is replaced.
-      input.setSelectionRange(token.start, input.selectionStart ?? input.value.length);
-      document.execCommand("insertText", false, `@${row.label} `);
-    }
-    setSlashDismissed(true);
-  }, []);
-
-  const takeRowRef = useRef(takeRow);
-  takeRowRef.current = takeRow;
-
   // The composer is assistant-ui's, so this listens to it from the outside: `input` bubbles up to this
   // pane's root, and the keys the menu needs are caught on the way down, before the composer's own
   // Enter can send a half-typed command as a message.
@@ -1058,25 +975,8 @@ export function ConversationPane({
     const onInput = (e: Event): void => {
       const target = e.target;
       if (!(target instanceof HTMLTextAreaElement)) return;
-      // A key that cannot open, close or narrow a menu changes nothing here, so it sets no state and
-      // causes no render. That is most of what anyone types, and every render this pane makes while a
-      // character is on its way into the composer is a chance to hand the composer back the value it
-      // had a moment ago.
-      const value = target.value;
-      composerValueRef.current = value; // see the ref's own note: no render, and the draft needs it
-      const caret = target.selectionStart ?? value.length;
-      const couldTrigger = value.startsWith("/") || fileTokenAt(value, caret) !== null;
-      if (!couldTrigger && !triggerArmedRef.current) return;
-      triggerArmedRef.current = couldTrigger;
-      // Deferred: this listener sits on the pane, which is inside React's own root, so a state update
-      // made here lands in the middle of the keystroke's dispatch. A microtask puts it after every
-      // handler for that event, which is where a bystander belongs.
-      queueMicrotask(() => {
-        setSlashDismissed(false);
-        setComposerText(value);
-        setComposerCaret(caret);
-        setSlashActive(0);
-      });
+      composerValueRef.current = target.value; // see the ref's own note: no render, and the draft needs it
+      completionRef.current.rootHandlers.onInput(e);
     };
     const onKeyDown = (e: KeyboardEvent): void => {
       // Escape goes to the CLI, the same key that stops it in the terminal — unless our own menu is
@@ -1092,7 +992,7 @@ export function ConversationPane({
         !e.altKey &&
         !e.metaKey &&
         !e.ctrlKey &&
-        !slashOpenRef.current &&
+        !completionRef.current.isOpen() &&
         isRunningRef.current
       ) {
         const box = e.target instanceof HTMLTextAreaElement ? e.target : null;
@@ -1106,40 +1006,13 @@ export function ConversationPane({
           return;
         }
       }
-      if (e.key === "Escape" && !slashOpenRef.current) {
+      if (e.key === "Escape" && !completionRef.current.isOpen()) {
         e.preventDefault();
         e.stopPropagation();
         void interruptRef.current();
         return;
       }
-      if (!slashOpenRef.current) return;
-      const matches = rowsRef.current;
-      if (matches.length === 0) return;
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        e.stopPropagation();
-        const step = e.key === "ArrowDown" ? 1 : -1;
-        setSlashActive((i) => (i + step + matches.length) % matches.length);
-        return;
-      }
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        takeRowRef.current(matches[Math.min(slashActiveRef.current, matches.length - 1)]);
-        return;
-      }
-      if (e.key === "Tab") {
-        e.preventDefault();
-        e.stopPropagation();
-        takeRowRef.current(matches[Math.min(slashActiveRef.current, matches.length - 1)]);
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setSlashDismissed(true);
-        setSlashActive(0);
-      }
+      completionRef.current.rootHandlers.onKeyDownCapture(e);
     };
     // A click on the conversation puts the caret back in the composer. Without it the focus sits on
     // whatever was clicked — the thread, a tool row, the toggle — and the next thing typed goes
@@ -1364,23 +1237,6 @@ export function ConversationPane({
     }),
     [pending.length, cliBusy, chatStatus]
   );
-  /** The `@` menu. */
-  const completionMenu: ReactNode = (
-    <CompletionMenu
-      rows={rows}
-      active={Math.min(slashActive, Math.max(rows.length - 1, 0))}
-      onPick={takeRow}
-      onHover={setSlashActive}
-      status={
-        fileIndexingShown
-          ? t("conversation.indexingFiles")
-          : fileUnavailableShown
-            ? t("conversation.filesUnavailable")
-            : undefined
-      }
-      statusBusy={fileIndexingShown}
-    />
-  );
   /** What the banner slot is for, in the order paneTransport.ts sets out. */
   const lastPart = turns.at(-1)?.parts.at(-1);
   const chatBanner = chatBannerFor(chat, lastPart?.kind === "failure" ? lastPart.message : null);
@@ -1418,9 +1274,9 @@ export function ConversationPane({
     <ChatNotice text={t("chat.notice.checking")} />
   ) : chatBanner.kind === "endsWithApp" ? (
     <ChatNotice text={t("chat.notice.endsWithApp")} />
-  ) : slashOpen || fileIndexingShown || fileUnavailableShown ? (
-    completionMenu
-  ) : null;
+  ) : (
+    completion.menu
+  );
 
   const components = useMemo<ThreadComponents>(
     () => ({
