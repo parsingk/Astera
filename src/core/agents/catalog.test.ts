@@ -234,8 +234,24 @@ describe('catalog reasons and keys', () => {
     }
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.terminalSession.status).toBe('unsupported')
   })
+  it('limitResume is unverified with the preview reason for google-antigravity', () => {
+    expect(catalogEntry('google-antigravity')!.capabilities.limitResume).toMatchObject({
+      status: 'unverified',
+      reason: 'Preview: Antigravity terminal sessions; a resume through a real reset is not observed yet',
+    })
+    expect(catalogEntry('google-antigravity')!.capabilities.limitResume.evidence?.some(e => e.kind === 'contract')).toBe(true)
+  })
+  it('limitResume is unsupported for OpenCode and the other ACP agents', () => {
+    for (const id of ['opencode', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli']) {
+      expect(catalogEntry(id)!.capabilities.limitResume, id).toMatchObject({ status: 'unsupported', reason: 'the agent reports no quota' })
+    }
+    expect(customEntry('ext_0123abcd', 'Mine').capabilities.limitResume.status).toBe('unsupported')
+  })
+  it('limitResume is supported for claude and codex', () => {
+    for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.limitResume.status, id).toBe('supported')
+  })
   it('every entry has exactly the contract capability keys', () => {
-    const keys = ['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'mcp', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage']
+    const keys = ['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'limitResume', 'mcp', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage']
     for (const e of BUILTIN_CATALOG) expect(Object.keys(e.capabilities).sort()).toEqual(keys)
   })
 })

@@ -43,6 +43,8 @@ export interface AgentCapabilities {
   usage: Capability<UsageKind>
   accountSelection: Capability
   accountRolling: Capability
+  /** The agent waits out a usage limit and goes on by itself when it resets (the limit-resume choice). */
+  limitResume: Capability
   mcp: Capability
   attachments: Capability<string[]>
   cancel: Capability

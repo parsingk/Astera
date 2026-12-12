@@ -28,6 +28,9 @@ const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'opencode']
 const NO_REASONING_AGENTS: readonly string[] = ['opencode']
 const NO_REASONING_REASON = 'OpenCode 2.5.1 offered no thought_level config option (R8 real check, 2026-12-12)'
 
+/** What Antigravity's limit auto-resume is short of: built and contract tested, but no resume through a real reset was observed. */
+const LIMIT_RESUME_PREVIEW = 'Preview: Antigravity terminal sessions; a resume through a real reset is not observed yet'
+
 function nativeCaps(id: string, usageReported: boolean): AgentCapabilities {
   const roles = Object.fromEntries(ROLES.map(r => [r, cap(id, `role:${r}`, true)])) as Record<Role, Capability>
   return {
@@ -45,6 +48,8 @@ function nativeCaps(id: string, usageReported: boolean): AgentCapabilities {
     usage: usageReported ? cap(id, 'usage', true, 'reported' as const) : cap(id, 'usage', false, 'unavailable' as const),
     accountSelection: cap(id, 'accountSelection', true),
     accountRolling: cap(id, 'accountRolling', true),
+    // The same shipped native feature as account rolling.
+    limitResume: cap(id, 'limitResume', true),
     mcp: cap(id, 'mcp', true),
     attachments: cap(id, 'attachments', false),
     cancel: cap(id, 'cancel', true),
@@ -78,6 +83,8 @@ function acpCaps(id: string): AgentCapabilities {
     usage: cap(id, 'usage', false, 'unavailable' as const),
     accountSelection: cap(id, 'accountSelection', false),
     accountRolling: cap(id, 'accountRolling', false),
+    // Only Antigravity's terminal sessions are built to wait out a limit; with no real record it reads unverified, and the other ACP agents report no quota.
+    limitResume: id === 'google-antigravity' ? cap<boolean>(id, 'limitResume', true, undefined, LIMIT_RESUME_PREVIEW) : cap<boolean>(id, 'limitResume', false, undefined, 'the agent reports no quota'),
     mcp: cap(id, 'mcp', false),
     // Files go as resource_link and a pasted image as an image block only when the agent's prompt capabilities say image.
     attachments: cap(id, 'attachments', true),

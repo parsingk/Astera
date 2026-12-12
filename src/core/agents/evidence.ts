@@ -1,5 +1,5 @@
 // The evidence records the catalog's statuses come from (provider-capability-baseline.json, measured 2026-12-09). Only
-// real-account records make a status supported. Of the ACP agents, Antigravity has real-account records for its worker role (PoC-A), seven conversation-session capabilities (S5 real run) and its terminal session (S5b real run). OpenCode has them for cancel, its terminal session (S5b), and, from release step 3's real role runs, its worker, reviewer, coordinator and interactive roles, structured chat, streaming and tool calls. Every other ACP status stays unverified, as does Antigravity's coordinator role: its record waits for its app-started run. The S5c real run added records for both agents' terminal sessions and Antigravity's conversation, each opened from New Session's account list. Release step 3 (2026-12-11) ran real role runs B, A', C, D and F' on a scratch Host (coordinator, worker and reviewer, and an OpenCode chat); Antigravity's run E and Antigravity as worker and reviewer again wait for its weekly quota reset. Release step 8 (2026-12-12) built the model, thought level and mode pickers and attachments of the agent chat, shown as contract records for every ACP agent; its real check on a scratch Host adds real-account records for Antigravity's thought level and mode and OpenCode's model and mode, and none for attachments, since nothing was sent.
+// real-account records make a status supported. Of the ACP agents, Antigravity has real-account records for its worker role (PoC-A), seven conversation-session capabilities (S5 real run) and its terminal session (S5b real run). OpenCode has them for cancel, its terminal session (S5b), and, from release step 3's real role runs, its worker, reviewer, coordinator and interactive roles, structured chat, streaming and tool calls. Every other ACP status stays unverified, as does Antigravity's coordinator role: its record waits for its app-started run. The S5c real run added records for both agents' terminal sessions and Antigravity's conversation, each opened from New Session's account list. Release step 3 (2026-12-11) ran real role runs B, A', C, D and F' on a scratch Host (coordinator, worker and reviewer, and an OpenCode chat); Antigravity's run E and Antigravity as worker and reviewer again wait for its weekly quota reset. Release step 8 (2026-12-12) built the model, thought level and mode pickers and attachments of the agent chat, shown as contract records for every ACP agent; its real check on a scratch Host adds real-account records for Antigravity's thought level and mode and OpenCode's model and mode, and none for attachments, since nothing was sent. Release step 9 (2026-12-12) built the limit auto-resume of Antigravity's terminal sessions (limitResume), shown as a contract record only: no resume through a real reset was observed.
 import type { AgentCapabilities, Capability, Evidence, Role } from './types'
 
 export interface EvidenceRecord {
@@ -24,6 +24,7 @@ const NATIVE_FEATURES: [Cap, string][] = [
   ['permission', 'interactive tool approval in the CLI session (shipped)'],
   ['resume', 'CLI resume (shipped)'],
   ['accountRolling', 'src/core/rolling (account rolling, shipped)'],
+  ['limitResume', 'src/core/rolling (account rolling, shipped)'],
   ['cancel', 'session process end (shipped)'],
   ['modelSelection', 'model choice per session (shipped)'],
   ['filesystemIsolation', "the CLI's own sandbox (sandbox design 6, shipped)"],
@@ -168,6 +169,10 @@ const RECORDS: readonly EvidenceRecord[] = [
   { agentId: 'google-antigravity', capability: 'configOptions', evidence: r8Run('acp_35ff47e1e032', '1.5.29', 'mode Plan, then Default, picked from the chat\'s mode button while ready; the agent confirmed') },
   { agentId: 'opencode', capability: 'modelSelection', evidence: r8Run('acp_6680e2f9733f', '2.5.1', 'gpt-oss:20b picked in the chat\'s model control and back; the agent confirmed; local Ollama models; no prompt sent') },
   { agentId: 'opencode', capability: 'configOptions', evidence: r8Run('acp_6680e2f9733f', '2.5.1', 'mode Build, Plan, Build picked from the chat\'s mode button; the agent confirmed') },
+  // Release step 9: the limit wait's pure logic and the Host's timers and sends, driven with fakes; no real agent, account or reset.
+  ...(['src/core/agentTerminals/limitResume.test.ts', 'src/host/agentLimitResume.test.ts'] as const).map((ref): EvidenceRecord => ({
+    agentId: 'google-antigravity', capability: 'limitResume', evidence: { kind: 'contract', ref, date: '2026-12-12', note: 'fake terminal and fake clock; no real agent or account, and no real limit reset' }
+  })),
 ]
 
 const CONTRACT_SUITE = 'src/core/orchestration/collabContract.test.ts'
