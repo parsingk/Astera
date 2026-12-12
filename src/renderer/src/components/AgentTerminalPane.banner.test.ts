@@ -34,6 +34,21 @@ describe('an agent terminal pane’s waiting banner', () => {
     expect(draw(null)).not.toContain('roll-banner')
   })
 
+  // The absolute banners sit over the top of the pane: an ended session's head ("이어서 하기") is moved below them
+  it('an ended session’s head sits below the roll banner, and not without one', () => {
+    const ended = { ...tab, alive: false, state: 'unknown' as const }
+    const drawEnded = (rollState: unknown, schedState: unknown = null): string =>
+      renderToStaticMarkup(React.createElement(AgentTerminalPane, { tab: ended, body: undefined, active: true, onOpenUrl: () => {}, onOpenFile: () => {}, rollState, schedState } as never))
+    const waiting = { sessionId: 'agt_x', state: 'waiting', scope: 'weekly', nextRetryAt: Date.UTC(2026, 11, 20, 3, 0) }
+    expect(drawEnded(waiting)).toMatch(/class="remote-chat-head agent-terminal-head" style="margin-top:25px"/)
+    expect(drawEnded(waiting, { sessionId: 'agt_x', state: 'active' })).toContain('style="margin-top:50px"')
+    const bare = drawEnded(null)
+    expect(bare).toContain('class="remote-chat-head agent-terminal-head"')
+    expect(bare).not.toContain('margin-top')
+    // A banner that is not drawn (none, nudged, stalled) reserves nothing
+    expect(drawEnded({ sessionId: 'agt_x', state: 'none' })).not.toContain('margin-top')
+  })
+
   it('PaneGrid hands each agent terminal pane the state kept under its session id', () => {
     expect(grid).toMatch(/schedState=\{schedStates\[a\.sessionId\] \?\? null\}\s+rollState=\{rollStates\[a\.sessionId\] \?\? null\}/)
   })

@@ -211,8 +211,6 @@ interface Live {
   lastText: string | null
 }
 
-/** The manager as the Host holds it: the command layer's port, and which of its sessions holds a conversation, for the
- *  Host's agent chat sessions (round 3, R10). */
 /** What `onAgyEvent` tells. `stop` is the person's (or a caller's) explicit stop of a session, running or already closed:
  *  it ends a limit wait, which a pty's end alone does not. */
 export type AgyEvent =
@@ -220,16 +218,19 @@ export type AgyEvent =
   | { t: 'osc'; state: ProgramState; kind?: 'permission' | 'question' | 'auth' }
   | { t: 'stop' }
 
+/** The manager as the Host holds it: the command layer's port, and which of its sessions holds a conversation, for the
+ *  Host's agent chat sessions (round 3, R10). */
 export interface AgentTerminalManager extends AgentTerminalsPort {
   /** What the limit-resume module reads (release step 9). `status`: each newly parsed status text of an Antigravity
    *  session; `osc`: each top-level OSC 7501 record of one; `stop`: `stop()` of any session that it does not refuse, before
-   *  the kill, and for a session already closed too (a tab closed on an ended session, ruling R9). A refused stop (BUSY,
-   *  NOT_FOUND) tells nothing. Each subscriber is isolated as `subscribe`'s are. Returns the unsubscribe. */
+   *  the kill, for a session already closed too (a tab closed on an ended session, ruling R9), and for a session being
+   *  resumed (the stop is refused BUSY, but the person's intent for its wait stands). An unknown id (NOT_FOUND) tells nothing. Each subscriber is isolated as `subscribe`'s are. Returns the unsubscribe. */
   onAgyEvent(cb: (id: string, e: AgyEvent) => void): () => void
   /** What the limit-resume module needs of a session's record; undefined for an unknown id. */
   limitOf(id: string): { agentId: string; preset: string; conversationId?: string; limitResume?: AgentLimitChoice; limitWait?: AgentLimitWait } | undefined
-  /** Writes the session's limit wait to its record; null removes it. An unknown id is ignored, a failed write is logged. */
-  setLimitWait(id: string, w: AgentLimitWait | null): void
+  /** Writes the session's limit wait to its record; null removes it. An unknown id is ignored, a failed write is logged. The
+   *  promise settles once the registry write has (never rejects): a caller that must not go on before it awaits it. */
+  setLimitWait(id: string, w: AgentLimitWait | null): Promise<void>
 
   /** The session of this manager that holds the conversation: running, being resumed, or starting on it; undefined for
    *  none. Its own sessions alone: it never asks the chat sessions back. */
@@ -803,7 +804,12 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   async function stop(id: string): Promise<{ via: 'killed' | 'already-closed' }> {
     const s = sessions.get(id)
     if (s === undefined) throw noSession(id)
-    if (s.resuming) throw coded(`session ${id} is being resumed: it can be stopped once it has started`, 'BUSY')
+    if (s.resuming) {
+      // Refused, but still the person's stop for its limit wait: else a tab closed while the limit resume reopens the session
+      // would get the continue text typed into a session no tab shows
+      tellAgy(s, { t: 'stop' })
+      throw coded(`session ${id} is being resumed: it can be stopped once it has started`, 'BUSY')
+    }
     // Both callers are explicit stops (the `sessions-stop` port, a coordinator's stop); the Host's own way out never
     // comes here. So a session already closed is told stopped too: its limit wait ends with it, else the wait would
     // reopen the session the person closed (ruling R9)
@@ -993,7 +999,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     },
     setLimitWait: (id, w) => {
       const s = sessions.get(id)
-      if (s === undefined) return
+      if (s === undefined) return Promise.resolve()
       const put = (r: AgentTerminalRecord): AgentTerminalRecord => {
         const next = { ...r }
         if (w === null) delete next.limitWait
@@ -1001,8 +1007,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
         return next
       }
       s.rec = put(s.rec)
-      updateAgentTerminalRegistry(d.profileDir, (records) => records.map((r) => (r.id === id ? put(r) : r))).catch((e) =>
-        log(`agent terminal ${id}: its limit wait could not be written to its record (${codeOf(e)})`)
+      return updateAgentTerminalRegistry(d.profileDir, (records) => records.map((r) => (r.id === id ? put(r) : r))).then(
+        () => undefined,
+        (e) => log(`agent terminal ${id}: its limit wait could not be written to its record (${codeOf(e)})`)
       )
     },
     lastAnswer: async (id) => {

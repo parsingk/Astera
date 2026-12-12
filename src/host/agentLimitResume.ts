@@ -173,22 +173,25 @@ export function createAgentLimitResume(d: AgentLimitResumeDeps): AgentLimitResum
       log(`agent terminal ${e.sessionId}: its limit state ${e.state} could not be told (${messageOf(err)})`)
     }
   }
-  const writeWait = (id: string, wait: AgentLimitWait | null): void => {
+  /** The record's write, settled once the manager's registry write has: callers that must not go on before it await it;
+   *  the rest let it run. Never rejects. */
+  const writeWait = async (id: string, wait: AgentLimitWait | null): Promise<void> => {
     try {
-      d.terminals.setLimitWait(id, wait)
+      await d.terminals.setLimitWait(id, wait)
     } catch (err) {
       log(`agent terminal ${id}: its limit wait could not be written (${messageOf(err)})`)
     }
   }
   const recordWait = (id: string, w: Watch, wait: AgentLimitWait): void => {
-    writeWait(id, wait)
+    void writeWait(id, wait)
     w.recorded = true
   }
-  /** The record's wait goes, once: a record already cleared (before a send) is not written again. */
-  const clearRecord = (id: string, w: Watch): void => {
-    if (!w.recorded) return
-    writeWait(id, null)
+  /** The record's wait goes, once: a record already cleared (before a send) is not written again. Settles when the write
+   *  has. */
+  const clearRecord = (id: string, w: Watch): Promise<void> => {
+    if (!w.recorded) return Promise.resolve()
     w.recorded = false
+    return writeWait(id, null)
   }
 
   function clearTimer(w: Watch): void {
@@ -214,7 +217,19 @@ export function createAgentLimitResume(d: AgentLimitResumeDeps): AgentLimitResum
     }
     step(Math.max(0, due - d.now()))
   }
-  const recheck = (id: string, w: Watch): void => setTimer(w, d.now() + LIMIT_RECHECK_MS, (due) => void fire(id, w, due))
+  /** The waiting state told again with the time the session will next be looked at, as the same stop (`reattach`: no new
+   *  Slack post or notice): a banner must not keep a retry time that has passed. */
+  function republishWaiting(id: string, w: Watch, at: number): void {
+    const wait = w.wait
+    if (wait === null) return
+    w.wait = { ...wait, retryAt: new Date(at).toISOString() }
+    publish({ sessionId: id, state: 'waiting', nextRetryAt: new Date(at).toISOString(), scope: wait.weekly ? 'weekly' : 'session', reattach: true })
+  }
+  const recheck = (id: string, w: Watch): void => {
+    const at = d.now() + LIMIT_RECHECK_MS
+    republishWaiting(id, w, at)
+    setTimer(w, at, (due) => void fire(id, w, due))
+  }
 
   /** The wait is over: its record and timer go, and `states` are told in order. */
   function finish(id: string, w: Watch, states: Array<'stalled' | 'none'>): void {
@@ -223,7 +238,7 @@ export function createAgentLimitResume(d: AgentLimitResumeDeps): AgentLimitResum
     w.phase = 'idle'
     w.wait = null
     pendingText.delete(id)
-    clearRecord(id, w)
+    void clearRecord(id, w)
     for (const state of states) publish({ sessionId: id, state })
   }
   const giveUp = (id: string, w: Watch, why: string): void => {
@@ -283,8 +298,16 @@ export function createAgentLimitResume(d: AgentLimitResumeDeps): AgentLimitResum
     const gen = w.gen
     const wait = w.wait
     w.phase = 'typing'
-    clearRecord(id, w)
     publish({ sessionId: id, state: 'nudged' })
+    // The record's wait is cleared, and the clear has settled, before the text goes (ruling R6): a Host that dies once the
+    // text is in finds nothing to type again
+    await clearRecord(id, w)
+    // A stop, or the Host leaving, during the write: nothing is typed
+    if (w.gen !== gen) return
+    if (disposed) {
+      if (wait !== null) recordWait(id, w, wait)
+      return
+    }
     let r: AgentInputResult | null = null
     try {
       r = await d.deliver(id, text)
@@ -315,10 +338,7 @@ export function createAgentLimitResume(d: AgentLimitResumeDeps): AgentLimitResum
       // Nothing went in: the wait goes back into the record and on, and the banner the `nudged` took down comes back, as
       // the same stop (no new Slack post or notice)
       w.phase = 'waiting'
-      if (wait !== null) {
-        recordWait(id, w, wait)
-        publish({ sessionId: id, state: 'waiting', nextRetryAt: new Date(d.now() + LIMIT_RECHECK_MS).toISOString(), scope: wait.weekly ? 'weekly' : 'session', reattach: true })
-      }
+      if (wait !== null) recordWait(id, w, wait)
       recheck(id, w)
       return
     }
@@ -352,7 +372,10 @@ export function createAgentLimitResume(d: AgentLimitResumeDeps): AgentLimitResum
         log(`agent terminal ${id}: its limit wait is dropped: the session or its choice is gone`)
         return finish(id, w, ['none'])
       }
-      const buckets = before.alive && w.buckets !== null ? w.buckets : await d.storedBuckets(c.agentId).catch(() => null)
+      const buckets = before.alive && w.buckets !== null ? w.buckets : await d.storedBuckets(c.agentId).catch((e) => {
+            log(`agent terminal ${id}: the stored quota could not be read (${messageOf(e)}); the reset is taken as not known`)
+            return null
+          })
       if (!current(w, gen)) return
       // Where it stands now, after the read
       const turn = d.terminals.turnOf(id)
@@ -496,7 +519,7 @@ export function createAgentLimitResume(d: AgentLimitResumeDeps): AgentLimitResum
           if (w.phase !== 'idle') continue
           if (!wellFormedWait(c.limitWait)) {
             log(`agent terminal ${row.id}: its limit wait in the record could not be read; it is cleared and not armed`)
-            writeWait(row.id, null)
+            void writeWait(row.id, null)
             continue
           }
           const wait: AgentLimitWait = { resetTime: c.limitWait.resetTime, weekly: c.limitWait.weekly, retryAt: c.limitWait.retryAt, outputAtArm: c.limitWait.outputAtArm }

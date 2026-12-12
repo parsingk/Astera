@@ -38,6 +38,8 @@ function rig(o: {
   resume?: () => Promise<void>
   /** Every timer fires this many ms early on the clock, as Node's can (review I1). */
   early?: number
+  /** Settles each record write, as the manager's registry write does (default: at once). */
+  write?: (w: AgentLimitWait | null) => Promise<void>
 } = {}) {
   // Each rig starts three hours before the reset, whatever an earlier rig in the same test advanced the clock to
   vi.setSystemTime(T0)
@@ -69,9 +71,12 @@ function rig(o: {
     tell({ state: 'unknown', prompt: null, alive: true, notify: false })
     return { id: AGT, kind: 'terminal', title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown' }
   })
-  const setLimitWait = vi.fn((_id: string, w: AgentLimitWait | null) => {
+  const writes: Array<AgentLimitWait | null> = []
+  const setLimitWait = vi.fn(async (_id: string, w: AgentLimitWait | null): Promise<void> => {
     if (w === null) delete rec.limitWait
     else rec.limitWait = w
+    writes.push(w)
+    if (o.write) await o.write(w)
   })
   const storedBuckets = vi.fn(async (_agentId: string) => o.stored ?? null)
   const terminals = {
@@ -126,7 +131,7 @@ function rig(o: {
   const untilRetry = async (): Promise<void> => {
     await vi.advanceTimersByTimeAsync(Date.parse(rec.limitWait!.retryAt) - Date.now())
   }
-  return { m, rec, published, states, logs, deliver, recAtSend, resume, setLimitWait, storedBuckets, signal, ended, agyEvent, status, refusedTurn, armed, untilRetry }
+  return { m, rec, writes, published, states, logs, deliver, recAtSend, resume, setLimitWait, storedBuckets, signal, ended, agyEvent, status, refusedTurn, armed, untilRetry }
 }
 
 beforeEach(() => {
@@ -290,14 +295,17 @@ describe('createAgentLimitResume', () => {
     r.signal('waiting', 'question')
     await r.untilRetry()
     expect(r.deliver).not.toHaveBeenCalled()
-    expect(r.states()).toEqual(['waiting'])
+    // The banner is told the next look, not the retry time that has passed
+    expect(r.states()).toEqual(['waiting', 'waiting'])
+    expect(r.published[1]).toMatchObject({ state: 'waiting', reattach: true, nextRetryAt: new Date(Date.now() + LIMIT_RECHECK_MS).toISOString() })
+    expect(r.m.stateOf(AGT)?.nextRetryAt).toBe(new Date(Date.now() + LIMIT_RECHECK_MS).toISOString())
     await vi.advanceTimersByTimeAsync(LIMIT_RECHECK_MS)
     expect(r.deliver).not.toHaveBeenCalled()
     // The card cleared to an idle input box: the next re-check types
     r.signal('waiting')
     await vi.advanceTimersByTimeAsync(LIMIT_RECHECK_MS)
     expect(r.deliver).toHaveBeenCalledTimes(1)
-    expect(r.states()).toEqual(['waiting', 'nudged', 'none'])
+    expect(r.states().filter((x) => x !== 'waiting')).toEqual(['nudged', 'none'])
   })
 
   it('re-checks a BUSY with nothing typed, and the banner comes back meanwhile', async () => {
@@ -306,7 +314,7 @@ describe('createAgentLimitResume', () => {
     await r.armed()
     await r.untilRetry()
     expect(r.states()).toEqual(['waiting', 'nudged', 'waiting'])
-    expect(r.published[2]).toMatchObject({ state: 'waiting', reattach: true, scope: 'weekly' })
+    expect(r.published[2]).toMatchObject({ state: 'waiting', reattach: true, scope: 'weekly', nextRetryAt: new Date(Date.now() + LIMIT_RECHECK_MS).toISOString() })
     expect(r.m.stateOf(AGT)?.state).toBe('waiting')
     // Nothing went in: the wait cleared before the send is written back, for a Host that dies meanwhile
     expect(r.recAtSend).toEqual([undefined])
@@ -314,6 +322,43 @@ describe('createAgentLimitResume', () => {
     await vi.advanceTimersByTimeAsync(LIMIT_RECHECK_MS)
     expect(r.deliver).toHaveBeenCalledTimes(2)
     expect(r.states()).toEqual(['waiting', 'nudged', 'waiting', 'nudged', 'none'])
+  })
+
+  // M4 (ruling R6): the clear has settled before the text goes
+  it('the record is cleared, and the write has settled, before the text is sent', async () => {
+    const order: string[] = []
+    let release = (): void => {}
+    const r = rig({
+      write: async (w) => {
+        if (w !== null) return
+        order.push('clear-start')
+        await new Promise<void>((resolve) => (release = resolve))
+        order.push('clear-done')
+      },
+      deliver: async () => {
+        order.push('send')
+        return { ok: true }
+      }
+    })
+    await r.armed()
+    await r.untilRetry()
+    expect(order).toEqual(['clear-start'])
+    expect(r.deliver).not.toHaveBeenCalled()
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(order).toEqual(['clear-start', 'clear-done', 'send'])
+  })
+
+  it('a stop while the record is being cleared types nothing', async () => {
+    let release = (): void => {}
+    const r = rig({ write: async (w) => (w === null ? new Promise<void>((resolve) => (release = resolve)) : undefined) })
+    await r.armed()
+    await r.untilRetry()
+    r.agyEvent({ t: 'stop' })
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.deliver).not.toHaveBeenCalled()
+    expect(r.states()).toEqual(['waiting', 'nudged', 'none'])
   })
 
   it('rewaits when the bucket still reads 0 with a new future reset', async () => {
@@ -504,6 +549,61 @@ describe('createAgentLimitResume', () => {
     expect(r.resume).not.toHaveBeenCalled()
     expect(r.deliver).not.toHaveBeenCalled()
     expect(r.states()).toEqual(['waiting', 'none'])
+  })
+
+  // M5: a stop refused BUSY by the manager during the module's own reopen is still told
+  it('a stop while the session is being reopened types nothing when it comes up idle', async () => {
+    let release = (): void => {}
+    const r = rig({ conversationId: 'conv-1', stored: ZERO, resume: () => new Promise<void>((resolve) => (release = resolve)) })
+    await r.armed()
+    r.ended()
+    await r.untilRetry()
+    expect(r.resume).toHaveBeenCalledTimes(1)
+    r.agyEvent({ t: 'stop' })
+    expect(r.states()).toEqual(['waiting', 'none'])
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    r.signal('waiting')
+    await vi.advanceTimersByTimeAsync(LIMIT_READY_MS)
+    expect(r.deliver).not.toHaveBeenCalled()
+    expect(r.rec.limitWait).toBeUndefined()
+    expect(r.states()).toEqual(['waiting', 'none'])
+  })
+
+  // M8
+  it('a stop while the text is being typed ends the wait and types no second time', async () => {
+    let finishSend = (): void => {}
+    const r = rig({ deliver: () => new Promise<AgentInputResult>((resolve) => (finishSend = () => resolve({ ok: false, code: 'BUSY', reason: 'working' }))) })
+    await r.armed()
+    await r.untilRetry()
+    expect(r.deliver).toHaveBeenCalledTimes(1)
+    r.agyEvent({ t: 'stop' })
+    expect(r.states()).toEqual(['waiting', 'nudged', 'none'])
+    finishSend()
+    await vi.advanceTimersByTimeAsync(10 * LIMIT_RECHECK_MS)
+    expect(r.deliver).toHaveBeenCalledTimes(1)
+    expect(r.states()).toEqual(['waiting', 'nudged', 'none'])
+    expect(r.rec.limitWait).toBeUndefined()
+  })
+
+  // M8: a send that throws may have typed something, so it is never tried again; the person is told it stalled
+  it('a deliver that throws ends the wait as stalled and types no second time', async () => {
+    const r = rig({ deliver: async () => Promise.reject(new Error('pty gone')) })
+    await r.armed()
+    await r.untilRetry()
+    expect(r.states()).toEqual(['waiting', 'nudged', 'stalled', 'none'])
+    expect(r.rec.limitWait).toBeUndefined()
+    expect(r.logs.some((l) => l.includes('could not be sent') && l.includes('pty gone'))).toBe(true)
+    await vi.advanceTimersByTimeAsync(10 * LIMIT_RECHECK_MS + LIMIT_HEALTHY_MS)
+    expect(r.deliver).toHaveBeenCalledTimes(1)
+  })
+
+  it('a stored quota that cannot be read is logged, and the session is reopened as with none', async () => {
+    const r = rig({ alive: false, conversationId: 'conv-1', limitWait: { resetTime: RESET, weekly: true, retryAt: RETRY, outputAtArm: 0 } })
+    r.storedBuckets.mockRejectedValue(new Error('disk gone'))
+    await r.m.boot()
+    await vi.advanceTimersByTimeAsync(Date.parse(RETRY) - Date.now())
+    expect(r.logs.some((l) => l.includes(AGT) && l.includes('disk gone'))).toBe(true)
   })
 
   it('publishes stalled then none when no turn starts within 60 s of the send', async () => {

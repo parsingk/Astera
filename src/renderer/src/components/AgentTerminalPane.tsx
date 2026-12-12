@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useI18n } from '../i18n/I18nProvider'
 import { TerminalBody } from './TerminalBody'
-import { SessionStateBanners } from './SessionStateBanners'
+import { SessionStateBanners, stateBannerHeight } from './SessionStateBanners'
 import type { RollStateEvent, SchedStateEvent } from '../../../core/types'
 import { localAcpCall } from '../lib/acpSessions'
 import { callErrorText } from '../lib/remoteSessions'
@@ -23,17 +23,20 @@ export function AgentTerminalHead({
   resuming,
   error,
   onResume,
-  onEnd
+  onEnd,
+  offsetTop = 0
 }: {
   tab: AgentTerminalTab
   resuming: boolean
   error: string | null
   onResume: () => void
   onEnd?: () => void
+  /** The height of the state banners drawn over the top of the pane (`stateBannerHeight`), so the head sits below them. */
+  offsetTop?: number
 }): ReactNode {
   const { t } = useI18n()
   return (
-    <div className="remote-chat-head agent-terminal-head">
+    <div className="remote-chat-head agent-terminal-head" {...(offsetTop > 0 ? { style: { marginTop: offsetTop } } : {})}>
       <span className="remote-session-name">{tab.name}</span>
       {!tab.alive && <span className="remote-chat-status">{t('agentTerminal.ended')}</span>}
       {error !== null && (
@@ -140,7 +143,14 @@ export function AgentTerminalPane({
     <>
       <SessionStateBanners sessionId={tab.sessionId} rollState={rollState} schedState={schedState} />
       {(!tab.alive || said !== null) && (
-        <AgentTerminalHead tab={tab} resuming={resuming} error={said} onResume={() => void resume()} {...(endSaid !== null && onEnd ? { onEnd } : {})} />
+        <AgentTerminalHead
+          tab={tab}
+          resuming={resuming}
+          error={said}
+          onResume={() => void resume()}
+          offsetTop={stateBannerHeight(rollState, schedState)}
+          {...(endSaid !== null && onEnd ? { onEnd } : {})}
+        />
       )}
       {body && (
         <TerminalBody

@@ -2321,7 +2321,7 @@ describe('agent terminals: limit resume (release step 9)', () => {
 
   // Ruling R9: a tab closed on an ended session (every session after a Host restart) ends its limit wait, which only a
   // `stop` event tells
-  it('a stop of an ended session tells stop; a refused stop tells nothing', async () => {
+  it('a stop of an ended session tells stop; a stop of an unknown id tells nothing, one during a resume is refused and told', async () => {
     const { profileDir, cwd } = folders()
     const before = managerOf(profileDir, [AGY])
     const row = await before.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
@@ -2339,15 +2339,18 @@ describe('agent terminals: limit resume (release step 9)', () => {
     expect(await after.m.stop(row.id)).toEqual({ via: 'already-closed' })
     expect(told).toEqual([[row.id, { t: 'stop' }]])
     expect(after.ptys.killed).toEqual([])
-    // An unknown id, and a session being resumed, are refused and tell nothing
+    // An unknown id is refused and tells nothing
     expect((await errorOf(after.m.stop('agt_000000000000'))).code).toBe('NOT_FOUND')
+    expect(told).toEqual([[row.id, { t: 'stop' }]])
     let release = (): void => {}
     hold = new Promise<void>((resolve) => (release = resolve))
     const resuming = after.m.resume(row.id, { callerBoxed: false })
+    // M5: the stop is refused BUSY, and still told, so the limit wait of a tab closed during a reopen ends
     expect((await errorOf(after.m.stop(row.id))).code).toBe('BUSY')
+    expect(told).toEqual([[row.id, { t: 'stop' }], [row.id, { t: 'stop' }]])
     release()
     expect(await resuming).toMatchObject({ id: row.id, alive: true })
-    expect(told).toEqual([[row.id, { t: 'stop' }]])
+    expect(after.ptys.killed).toEqual([])
   })
 
   it('a subscriber that throws stops neither the others nor the session', async () => {
@@ -2385,13 +2388,15 @@ describe('agent terminals: limit resume (release step 9)', () => {
     const { m } = managerOf(profileDir, [AGY])
     const row = await m.create({ agentId: AGY.id, cwd, limitResume: {} }, { callerBoxed: false })
     const w = { resetTime: '2026-12-13T00:00:00Z', weekly: true, retryAt: '2026-12-13T00:01:00.000Z', outputAtArm: null }
-    m.setLimitWait(row.id, w)
-    m.setLimitWait('agt_000000000000', w) // an unknown id is ignored
+    const written = m.setLimitWait(row.id, w)
+    await m.setLimitWait('agt_000000000000', w) // an unknown id is ignored
     expect(m.limitOf(row.id)?.limitWait).toEqual(w)
-    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.limitWait !== undefined)
-    m.setLimitWait(row.id, null)
+    // The promise settles once the registry has the wait (M4)
+    await written
+    expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.limitWait).toEqual(w)
+    await m.setLimitWait(row.id, null)
     expect(m.limitOf(row.id)).not.toHaveProperty('limitWait')
-    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.limitWait === undefined)
+    expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.limitWait).toBeUndefined()
   })
 
   it('a limitResume for an OpenCode registration is refused and nothing is written', async () => {
