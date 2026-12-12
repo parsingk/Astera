@@ -81,6 +81,7 @@ vi.mock('../lib/toast', () => ({ toast: { error: toastError, info: vi.fn(), succ
 import { AgentRegistrationSelect, ResumeDialog } from './ResumeDialog'
 import { AccountSelect } from './AccountSelect'
 import { SessionAccountSelect } from './SessionAccountSelect'
+import { LimitResumeRow } from './LimitResumeRow'
 
 const acct = (id: string, label: string, provider?: 'codex'): Account => ({ id, label, configDir: `C:/${id}`, color: '#fff', createdAt: '2026-01-01T00:00:00Z', ...(provider ? { provider } : {}) })
 const a1 = acct('a1', 'Work')
@@ -197,6 +198,24 @@ async function open(entry: HistoryEntry, o: { accounts?: Account[]; kind?: 'term
     },
     kind: async (k: 'session.kind.terminal' | 'session.kind.chat'): Promise<void> => {
       ;(button(k).props.onClick as () => void)()
+      await again()
+    },
+    /** The Antigravity limit row's element, when the window draws it. */
+    limit: (): El | undefined => all().find((e) => e.type === LimitResumeRow),
+    /** Ticks it and types the text, as a person does. */
+    tickLimit: async (text: string): Promise<void> => {
+      const row = all().find((e) => e.type === LimitResumeRow)
+      if (!row) throw new Error('no limit row')
+      ;(row.props.onOn as (v: boolean) => void)(true)
+      ;(row.props.onPrompt as (v: string) => void)(text)
+      await again()
+    },
+    /** Ticks Claude's own rolling box, as a person does. */
+    tickRoll: async (): Promise<void> => {
+      const label = all().find((e) => e.type === 'label' && JSON.stringify(e.props.children).includes('session.new.rollLabel'))
+      const input = label && elements(label.props.children).find((e) => e.type === 'input')
+      if (!input) throw new Error('no roll box')
+      ;(input.props.onChange as (e: unknown) => void)({ target: { checked: true } })
       await again()
     },
     chatDisabled: (): boolean => button('session.kind.chat').props.disabled === true,
@@ -676,3 +695,84 @@ describe('the words', () => {
   })
 })
 
+
+// Release step 9 Task 4, fix round 1: the choice is the window's for one target only, and it is what the start sends
+describe('세션 이어하기’s Antigravity limit row', () => {
+  const sessionsCreate = (): Record<string, unknown>[] =>
+    (api.orch.command.mock.calls as unknown as [string, string, Record<string, unknown>][]).filter((c) => c[1] === 'sessions-create').map((c) => c[2])
+
+  it('starts unticked again once the pick or the kind changes', async () => {
+    world.loggedIn = new Set(['a1'])
+    world.reviewers = [agy, oc]
+    const d = await open(claudeEntry, { accounts: [a1] })
+    await d.pick({ kind: 'agent', id: agy.id })
+    await d.tickLimit('go on')
+    expect(d.html()).toContain('checked=""/>session.new.rollLabel<span class="check-note">')
+    expect(d.html()).toContain('value="go on"')
+    await d.pick({ kind: 'agent', id: oc.id })
+    expect(d.limit()).toBeUndefined()
+    await d.pick({ kind: 'agent', id: agy.id })
+    expect(d.html()).toContain(LIMIT_ROW)
+    expect(d.html()).not.toContain('value="go on"')
+    // 대화 and back
+    await d.tickLimit('again')
+    await d.kind('session.kind.chat')
+    expect(d.limit()).toBeUndefined()
+    await d.kind('session.kind.terminal')
+    expect(d.html()).toContain(LIMIT_ROW)
+    expect(d.html()).not.toContain('value="again"')
+  })
+
+  it('sends limitResume with the typed text for the entry’s own Antigravity conversation when ticked, none when unticked', async () => {
+    world.reviewers = [agy]
+    const ticked = await open(agentEntry, { accounts: [a1] })
+    await ticked.tickLimit('go on')
+    await ticked.confirm()
+    expect(sessionsCreate()).toHaveLength(1)
+    expect(sessionsCreate()[0]).toMatchObject({ conversation: 'c1', limitResume: { prompt: 'go on' } })
+    api.orch.command.mockClear()
+    hooks.reset()
+    const plain = await open(agentEntry, { accounts: [a1] })
+    await plain.confirm()
+    expect(sessionsCreate()).toHaveLength(1)
+    expect(sessionsCreate()[0]).not.toHaveProperty('limitResume')
+  })
+
+  it('sends a blank text as {} and, from another agent’s conversation, only to an Antigravity terminal', async () => {
+    world.loggedIn = new Set(['a1'])
+    world.reviewers = [agy, oc]
+    const d = await open(claudeEntry, { accounts: [a1] })
+    await d.pick({ kind: 'agent', id: agy.id })
+    await d.tickLimit('   ')
+    await d.confirm()
+    expect(sessionsCreate()[0]).toMatchObject({ firstPrompt: 'PTR', limitResume: {} })
+    api.orch.command.mockClear()
+    hooks.reset()
+    // ticked for Antigravity, then OpenCode picked: nothing goes along
+    const e = await open(claudeEntry, { accounts: [a1] })
+    await e.pick({ kind: 'agent', id: agy.id })
+    await e.tickLimit('go on')
+    await e.pick({ kind: 'agent', id: oc.id })
+    world.host = { status: 200, body: ACP_ROW }
+    await e.confirm()
+    expect(sessionsCreate()).toHaveLength(1)
+    expect(sessionsCreate()[0]).not.toHaveProperty('limitResume')
+  })
+
+  it('draws the row as Claude’s own ticked row, apart from the preview mark', async () => {
+    world.loggedIn = new Set(['a1'])
+    world.reviewers = [agy]
+    const claude = await open(claudeEntry, { accounts: [a1] })
+    await claude.tickRoll()
+    const block = (html: string): string => {
+      const m = html.match(/<label class="row check-small"><input type="checkbox" checked=""\/>session\.new\.rollLabel.*?session\.new\.rollPromptHint<\/span><\/div>/)
+      if (!m) throw new Error('no ticked row')
+      return m[0]
+    }
+    const claudeRow = block(claude.html())
+    expect(claudeRow).toContain('class="roll-prompt-input"')
+    expect(claudeRow).toContain('maxLength="500"')
+    const agyRow = renderToStaticMarkup(createElement(LimitResumeRow, { on: true, onOn: () => {}, prompt: '', onPrompt: () => {} }))
+    expect(agyRow.replace('<span class="check-note">session.new.previewMark</span>', '')).toBe(claudeRow)
+  })
+})

@@ -345,7 +345,7 @@ describe('New Session › a picked Antigravity terminal › the limit-resume row
   it('sends limitResume with the typed text when ticked, and none when unticked', () => {
     const form = dialog.slice(dialog.indexOf('export function AgentTerminalStart('))
     expect(form).toContain("const [limitOn, setLimitOn] = useState(false)")
-    expect(form).toContain("...(limitOn && preset === 'antigravity' ? { limitResume: { prompt: limitPrompt } } : {})")
+    expect(form).toContain("...limitResumeFields(preset === 'antigravity', limitOn, limitPrompt)")
     // it is not one of the remembered choices
     expect(form).not.toMatch(/setDefaultAgent\([^)]*limit/)
   })

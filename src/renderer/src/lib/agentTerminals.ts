@@ -310,6 +310,12 @@ export function createAgentTerminalArgs(f: {
   }
 }
 
+/** The `limitResume` a start carries: only where the row is offered (an Antigravity terminal) and ticked, with the typed text
+ *  (createAgentTerminalArgs drops a blank one). Anything else sends none, whatever was ticked before. */
+export function limitResumeFields(offered: boolean, on: boolean, prompt: string): { limitResume?: AgentLimitChoice } {
+  return offered && on ? { limitResume: { prompt } } : {}
+}
+
 /** What a refusal of an agent terminal session's command says, in the app's words: its own codes (UNSUPPORTED_AGENT,
  *  NO_CONVERSATION, BUSY), then an agent session's (Enforce, the sandbox, the folder, a failed start, the Host down, the
  *  session gone). `agent` names the session's agent where the answer does not. */

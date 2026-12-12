@@ -23,7 +23,7 @@ import {
   continuePickGroups, continueTargetChat, continueTargetLabel, continueTargets, refusalIsFinal, resumeScheduleHintKey, type ContinueTarget
 } from '../lib/agentHistory'
 import { registerAgentScheduleAfterStart } from '../lib/agentSchedule'
-import type { AgentTerminalTab } from '../lib/agentTerminals'
+import { limitResumeFields, type AgentTerminalTab } from '../lib/agentTerminals'
 import { callErrorText } from '../lib/remoteSessions'
 import type { SessionPick } from '../lib/sessionPick'
 import { toast } from '../lib/toast'
@@ -402,7 +402,13 @@ export function ResumeDialog({
   const toAgent = otherPick !== null ? otherPick.pick.kind === 'agent' : entry.agent !== undefined
   // The row is an Antigravity terminal's: its own conversation, or another agent's conversation continued there, never 대화
   const limitOffered = kind === 'terminal' && (otherPick !== null ? otherPick.pick.kind === 'agent' && otherPick.kind === 'antigravity' : entry.agent?.kind === 'antigravity')
-  const limitFields = limitOffered && limitOn ? { limitResume: { prompt: limitPrompt } } : {}
+  const limitFields = limitResumeFields(limitOffered, limitOn, limitPrompt)
+  // Another registration, another kind of target, or 대화: what was ticked for the last one is not this one's
+  const limitKey = limitOffered ? (otherPick !== null ? otherPick.pick.id : agentId) : ''
+  useEffect(() => {
+    setLimitOn(false)
+    setLimitPrompt('')
+  }, [limitKey])
   // Another kind picked: 대화 only where it can start one, the Host's answer awaited as the rules above await it
   const otherChat = otherPick !== null && continueTargetChat(otherPick, { chatEnabled, agentSessions: agentSessions && onOpenAgentSession !== undefined })
   useEffect(() => {

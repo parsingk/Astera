@@ -19,6 +19,7 @@ import {
   agentTerminalTabOfHeld,
   closeAgentTerminal,
   createAgentTerminalArgs,
+  limitResumeFields,
   endAgentTerminal,
   openAgentTab,
   renameAgentSession,
@@ -193,6 +194,13 @@ describe('the Host’s commands of an agent terminal', () => {
     vi.stubGlobal('window', { api: { orch: { command } } })
     return command
   }
+
+  it('limitResumeFields sends the choice only where the row is offered and ticked', () => {
+    expect(limitResumeFields(true, true, 'go on')).toEqual({ limitResume: { prompt: 'go on' } })
+    expect(limitResumeFields(true, false, 'go on')).toEqual({})
+    // ticked before an OpenCode pick: nothing goes
+    expect(limitResumeFields(false, true, 'go on')).toEqual({})
+  })
 
   it('createAgentTerminalArgs passes limitResume only when set, and a blank prompt as {}', () => {
     const base = { agentId: 'ext_0000000a', cwd: 'D:/w', title: '' }

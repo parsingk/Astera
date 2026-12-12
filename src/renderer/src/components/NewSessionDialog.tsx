@@ -49,7 +49,7 @@ import { defaultAgentPick, hasAccountGroup, loadAgentPickData, pickAfterKindSwit
 import { SessionAccountSelect } from './SessionAccountSelect'
 import { acpRefusalMessage, acpRowsOf, acpTabOf, createAgentSessionArgs, localAcpCall, type AcpTabRef } from '../lib/acpSessions'
 import { callErrorText } from '../lib/remoteSessions'
-import { startAgentTerminal, type AgentTerminalTab } from '../lib/agentTerminals'
+import { limitResumeFields, startAgentTerminal, type AgentTerminalTab } from '../lib/agentTerminals'
 import { LimitResumeRow } from './LimitResumeRow'
 
 const SOFT_LIMIT = 12
@@ -1216,7 +1216,7 @@ export function AgentTerminalStart({
       if (folder.kind === 'failed') return setError(tm(spawnErrorMessage(folder.raw)))
       kept = folder.worktreeName
       // Through the folder it starts in (a new worktree's path once made), which main allows; its tab's calls go through it too
-      const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}), ...(limitOn && preset === 'antigravity' ? { limitResume: { prompt: limitPrompt } } : {}) })
+      const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}), ...limitResumeFields(preset === 'antigravity', limitOn, limitPrompt) })
       if (!mounted.current) return
       // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
       if ('tab' in r) await registerAgentScheduleAfterStart({ id: r.tab.sessionId, kind: 'terminal', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
