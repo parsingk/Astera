@@ -11922,14 +11922,16 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
         expect(m.pairs).toHaveLength(8 * 8)
         // makeDeps' one account is a Codex account: claude has none, and its pairs say so
         expect(pair(m, 'claude', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: AUTH_REQUIRED/) })
-        // Antigravity coordinates from its terminal session (unverified): its pair follows the worker side, and no run was recorded
-        expect(pair(m, 'google-antigravity', 'codex')).toMatchObject({ status: 'eligible', verified: 'none' })
+        // Antigravity coordinates from its terminal session: its pair follows the worker side, and release step 3's real
+        // run run_b1bad5c82ad2c7ef (Antigravity coordinating, Codex working, OpenCode reviewing) is recorded for it
+        expect(pair(m, 'google-antigravity', 'codex')).toMatchObject({ status: 'eligible', verified: 'real-account' })
         expect(pair(m, 'custom.ext_00c0ffee', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: /) })
         expect(pair(m, 'codex', 'custom.ext_00c0ffee')).toMatchObject({ status: 'eligible', verified: 'contract' })
         // codex coordinates codex, google-antigravity and the custom agent; the contract suite drove all three (the ACP
-        // ones with the fake ACP agent, recorded as the class `acp`); the one real-account run (PoC-A) was coordinated by
-        // claude, which this setup has no account for. Antigravity coordinates the same three, none of them recorded
-        expect(m.counts).toEqual({ eligiblePairs: 6, contractPassed: 3, realPassed: 0, unverified: 3 })
+        // ones with the fake ACP agent, recorded as the class `acp`); the claude-coordinated real-account runs (PoC-A and
+        // release step 3's) need a claude account this setup has none of. Antigravity coordinates the same three: its run
+        // with Codex is recorded, the other two are not
+        expect(m.counts).toEqual({ eligiblePairs: 6, contractPassed: 3, realPassed: 1, unverified: 2 })
         expect(m.triples).toHaveLength(6 * 3)
         // Each role over the eligible agents, from their role evidence
         expect(m.roles).toEqual({

@@ -17,7 +17,9 @@ describe('index.ts gives the app’s pty driver the session’s last output', ()
   it('passes lastOutputAt from the session manager to ptyDriver', () => {
     const start = src.indexOf('ptyDriver({')
     expect(start).toBeGreaterThan(-1)
-    const call = src.slice(start, src.indexOf('}),', start))
+    // Up to the call's own close, at its indent: its `write` is itself a call (ptyWriteOrThrow) that closes first
+    const call = src.slice(start, src.indexOf('\n    }),', start))
+    expect(call).toContain('write: ptyWriteOrThrow({')
     expect(call).toContain('lastOutputAt: (id) => core!.sessions.lastOutput(id)')
   })
 })
@@ -35,8 +37,11 @@ describe('ipc.ts gives the orchestration’s typing the session’s last output'
     expect(deps).toContain('lastOutputAt: (sid) => core!.sessions.lastOutput(sid)')
   })
   it('passes lastOutputAt beside the dispatch loop’s typeInto', () => {
-    expect(ipc).toMatch(
-      /typeInto: \(id, text\) => core\.sessions\.write\(id, text\),\s*lastOutputAt: \(id\) => core\.sessions\.lastOutput\(id\),/
-    )
+    // Both in the dispatch loop's own deps, up to their close at its indent (other deps sit between them)
+    const start = ipc.indexOf('const loop = createDispatchLoop({')
+    expect(start).toBeGreaterThan(-1)
+    const deps = ipc.slice(start, ipc.indexOf('\n    })', start))
+    expect(deps).toContain('typeInto: (id, text) => core.sessions.write(id, text),')
+    expect(deps).toContain('lastOutputAt: (id) => core.sessions.lastOutput(id),')
   })
 })

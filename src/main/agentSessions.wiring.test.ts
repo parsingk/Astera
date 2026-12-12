@@ -22,7 +22,7 @@ describe('ipc.ts marks the sessions an agent starts', () => {
   })
 
   it('a Job’s coordinator (startCoordinator’s spawn)', () => {
-    const coordinator = between('      startCoordinator: (a) =>', "send('session:created', info)")
+    const coordinator = between('      startCoordinator: async (a) =>', "send('session:created', info)")
     // Final fix pass (C3): and in the sandbox when its Job was made by a sandboxed session
     expect(coordinator).toMatch(/spawnSession\(\{ \.\.\.o, startedBy: 'agent', \.\.\.\(sandbox \? \{ forceSandbox: true \} : \{\}\) \}\)/)
   })

@@ -205,7 +205,7 @@ describe('ipc.ts takes the sandbox from the profile, or from a sandboxed session
   it('a worker and a coordinator of a sandboxed session’s work are started with forceSandbox', () => {
     const worker = between('      spawnSession: async (o) => {', "send('session:created', info)")
     expect(worker).toMatch(/\.\.\.\(o\.sandbox \? \{ forceSandbox: true \} : \{\}\)/)
-    const coord = between('      startCoordinator: (a) =>', '      stopCoordinator:')
+    const coord = between('      startCoordinator: async (a) =>', '      stopCoordinator:')
     expect(coord).toMatch(/\.\.\.\(sandbox \? \{ forceSandbox: true \} : \{\}\)/)
   })
 })
