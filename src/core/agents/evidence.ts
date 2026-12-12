@@ -1,5 +1,5 @@
 // The evidence records the catalog's statuses come from (provider-capability-baseline.json, measured 2026-12-09). Only
-// real-account records make a status supported. Of the ACP agents, Antigravity has real-account records for its worker role (PoC-A), seven conversation-session capabilities (S5 real run) and its terminal session (S5b real run). OpenCode has them for cancel, its terminal session (S5b), and, from release step 3's real role runs, its worker, reviewer, coordinator and interactive roles, structured chat, streaming and tool calls. Every other ACP status stays unverified, as does Antigravity's coordinator role: its record waits for its app-started run. The S5c real run added records for both agents' terminal sessions and Antigravity's conversation, each opened from New Session's account list. Release step 3 (2026-12-11) ran real role runs B, A', C, D and F' on a scratch Host (coordinator, worker and reviewer, and an OpenCode chat); Antigravity's run E and Antigravity as worker and reviewer again wait for its weekly quota reset.
+// real-account records make a status supported. Of the ACP agents, Antigravity has real-account records for its worker role (PoC-A), seven conversation-session capabilities (S5 real run) and its terminal session (S5b real run). OpenCode has them for cancel, its terminal session (S5b), and, from release step 3's real role runs, its worker, reviewer, coordinator and interactive roles, structured chat, streaming and tool calls. Every other ACP status stays unverified, as does Antigravity's coordinator role: its record waits for its app-started run. The S5c real run added records for both agents' terminal sessions and Antigravity's conversation, each opened from New Session's account list. Release step 3 (2026-12-11) ran real role runs B, A', C, D and F' on a scratch Host (coordinator, worker and reviewer, and an OpenCode chat); Antigravity's run E and Antigravity as worker and reviewer again wait for its weekly quota reset. Release step 8 (2026-12-12) built the model, thought level and mode pickers and attachments of the agent chat, shown as contract records for every ACP agent; its real check on a scratch Host adds real-account records for Antigravity's thought level and mode and OpenCode's model and mode, and none for attachments, since nothing was sent.
 import type { AgentCapabilities, Capability, Evidence, Role } from './types'
 
 export interface EvidenceRecord {
@@ -38,6 +38,12 @@ export const ACP_CONTRACT: readonly { capability: Cap; evidence: Evidence }[] = 
   { capability: 'structuredChat', evidence: contract('src/core/acpSessions/conversation.test.ts') },
   { capability: 'configOptions', evidence: contract('src/core/acp/connection.test.ts') },
   { capability: 'resume', evidence: contract('src/host/acpResume.test.ts') },
+  // Step 8: the chat's model, thought level and mode come from the config options (acpModelControlOf, the Host's sessions-option and its BUSY hold); files go as resource_link and an image as an image block (prompt blocks, app-only attachments).
+  { capability: 'modelSelection', evidence: contract('src/renderer/src/lib/acpModelControl.test.ts') },
+  { capability: 'modelSelection', evidence: contract('src/host/remoteSessions.acp.test.ts') },
+  { capability: 'attachments', evidence: contract('src/core/acp/connection.test.ts') },
+  { capability: 'attachments', evidence: contract('src/host/acpSessions.test.ts') },
+  { capability: 'attachments', evidence: contract('src/core/orchestration/command.acpSessions.test.ts') },
 ]
 
 /** The records a capability of an agent rests on: its own, or, for a registered custom agent, which has none of its own,
@@ -93,6 +99,9 @@ const TERMINAL_CONTRACT = [
   'src/host/agentTerminals.test.ts',
   'src/renderer/src/lib/agentTerminals.test.ts',
 ]
+
+/** The release step 8 real check's records: one per picker the agent confirmed. */
+const r8Run = (session: string, version: string, note: string): Evidence => ({ kind: 'real-account', ref: `R8 real run 2026-12-12, ${session}`, date: '2026-12-12', version, platform: 'win32', note })
 
 const RECORDS: readonly EvidenceRecord[] = [
   { agentId: 'claude', capability: 'role:interactive', evidence: real('existing terminal and chat sessions') },
@@ -153,6 +162,11 @@ const RECORDS: readonly EvidenceRecord[] = [
   { agentId: 'opencode', capability: 'structuredChat', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, acp_92d9897af8f0', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'turns, messages and tool cards showed in sessions read; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
   { agentId: 'opencode', capability: 'streaming', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, acp_92d9897af8f0', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'message.delta events (100) were in the journal; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
   { agentId: 'opencode', capability: 'toolCalls', evidence: { kind: 'real-account', ref: 'R3 real run 2026-12-11, acp_92d9897af8f0', date: '2026-12-11', version: '2.5.1', platform: 'win32', note: 'tool.requested and tool.result (9 each) for read, edit and execute; yolo; model: ollama gpt-oss-20b-32k (gpt-oss:20b, num_ctx 32768), Ollama 0.40.21' } },
+  // Release step 8 real check (2026-12-12, scratch Host): the chat's pickers, each landing on the agent while ready. No prompt was sent, so attachments have no real record.
+  { agentId: 'google-antigravity', capability: 'reasoningSelection', evidence: r8Run('acp_35ff47e1e032', '1.5.29', 'thought level Medium picked in the chat\'s model control while ready; the agent confirmed (journal thought_level high, medium, high)') },
+  { agentId: 'google-antigravity', capability: 'configOptions', evidence: r8Run('acp_35ff47e1e032', '1.5.29', 'mode Plan, then Default, picked from the chat\'s mode button while ready; the agent confirmed') },
+  { agentId: 'opencode', capability: 'modelSelection', evidence: r8Run('acp_6680e2f9733f', '2.5.1', 'gpt-oss:20b picked in the chat\'s model control and back; the agent confirmed; local Ollama models; no prompt sent') },
+  { agentId: 'opencode', capability: 'configOptions', evidence: r8Run('acp_6680e2f9733f', '2.5.1', 'mode Build, Plan, Build picked from the chat\'s mode button; the agent confirmed') },
 ]
 
 const CONTRACT_SUITE = 'src/core/orchestration/collabContract.test.ts'

@@ -24,6 +24,9 @@ const TERMINAL_COORDINATOR = 'terminal sessions only; contract tests only'
 
 const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'opencode']
 
+/** The ACP agents measured to offer a `thought_level` config option (R8 real check, 2026-12-12); the chat's thought level row shows for no other. OpenCode offers none. */
+const REASONING_AGENTS: readonly string[] = ['google-antigravity']
+
 function nativeCaps(id: string, usageReported: boolean): AgentCapabilities {
   const roles = Object.fromEntries(ROLES.map(r => [r, cap(id, `role:${r}`, true)])) as Record<Role, Capability>
   return {
@@ -67,14 +70,16 @@ function acpCaps(id: string): AgentCapabilities {
     permission: cap(id, 'permission', true, 'host-mediated' as const),
     resume: cap(id, 'resume', true, 'native' as const),
     fork: cap(id, 'fork', false),
-    modelSelection: cap(id, 'modelSelection', false),
-    reasoningSelection: cap(id, 'reasoningSelection', false),
+    // The chat picks the model, thought level and mode from the agent's own config options (session/set_config_option); a row the agent does not offer is absent.
+    modelSelection: cap(id, 'modelSelection', true),
+    reasoningSelection: cap<boolean>(id, 'reasoningSelection', REASONING_AGENTS.includes(id), undefined, 'the agent offers no thought_level config option'),
     configOptions: cap(id, 'configOptions', true),
     usage: cap(id, 'usage', false, 'unavailable' as const),
     accountSelection: cap(id, 'accountSelection', false),
     accountRolling: cap(id, 'accountRolling', false),
     mcp: cap(id, 'mcp', false),
-    attachments: cap(id, 'attachments', false),
+    // Files go as resource_link and a pasted image as an image block only when the agent's prompt capabilities say image.
+    attachments: cap(id, 'attachments', true),
     cancel: cap(id, 'cancel', true),
     remote: cap(id, 'remote', false),
     // Not enforced by Astera for an ACP agent, and never shown: unverified, not supported.
