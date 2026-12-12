@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { ACP_IMAGE_MAX_BYTES } from '../acp/attachmentLimits'
 import { handleCommand, type AcpSessionsPort, type ChatTurnState, type HostSession, type OrchServerDeps } from './command'
 import { emptyState, type OrchState } from './state'
 import type { ChatPrompt, ChatTurn } from '../sessions/chatRead'
@@ -404,16 +405,16 @@ describe('sessions send with attachments', () => {
     expect(acp.send).not.toHaveBeenCalled()
   })
 
-  it('an image over 6 MiB is refused', async () => {
+  it('an image over 5.5 MiB is refused', async () => {
     const acp = stubAcp()
     const read = vi.spyOn(fs.promises, 'readFile')
-    const big = png('big.png', 6 * 1024 * 1024 + 1)
+    const big = png('big.png', ACP_IMAGE_MAX_BYTES + 1)
     const r = await send(acp, app, [{ kind: 'image', path: big, mime: 'image/png' }])
     expect(r.status).toBe(400)
-    expect(error(r)).toContain('6 MiB')
+    expect(error(r)).toContain('5.5 MiB')
     expect(read).not.toHaveBeenCalled()
     expect(acp.send).not.toHaveBeenCalled()
-    expect((await send(acp, app, [{ kind: 'image', path: png('ok.png', 6 * 1024 * 1024), mime: 'image/png' }])).status).toBe(200)
+    expect((await send(acp, app, [{ kind: 'image', path: png('ok.png', ACP_IMAGE_MAX_BYTES), mime: 'image/png' }])).status).toBe(200)
   })
 
   it('an image of another type is refused', async () => {

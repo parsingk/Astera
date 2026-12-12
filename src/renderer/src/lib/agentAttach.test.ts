@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { ACP_IMAGE_MAX_BYTES } from '../../../core/acp/attachmentLimits'
 import { agentAttachmentOf, attachmentsForSend, composerPathText } from './agentAttach'
 
 const MIB = 1024 * 1024
@@ -10,6 +11,15 @@ describe('what an agent chat makes of a dropped, pasted or picked file', () => {
 
   it('a pasted 1 MiB png to an agent that takes images is an image', () => {
     expect(agentAttachmentOf({ path: null, size: MIB, type: 'image/png' }, '/ud/attachments/x.png', true)).toEqual({ kind: 'image', path: '/ud/attachments/x.png', mime: 'image/png' })
+  })
+
+  it('a pasted png at exactly the cap is an image, one byte over is a link', () => {
+    expect(agentAttachmentOf({ path: null, size: ACP_IMAGE_MAX_BYTES, type: 'image/png' }, '/ud/attachments/x.png', true).kind).toBe('image')
+    expect(agentAttachmentOf({ path: null, size: ACP_IMAGE_MAX_BYTES + 1, type: 'image/png' }, '/ud/attachments/x.png', true).kind).toBe('link')
+  })
+
+  it('an image at the cap, as base64 in its line, stays well under the incoming line limit', () => {
+    expect(Math.ceil(ACP_IMAGE_MAX_BYTES / 3) * 4 + 64 * 1024).toBeLessThan(8 * MIB) // JSONRPC_LINE_MAX_CHARS (core/acp/jsonRpc.ts)
   })
 
   it('a pasted 7 MiB png is a link', () => {

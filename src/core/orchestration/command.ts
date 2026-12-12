@@ -12,6 +12,7 @@ import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type StopResult, type WaitEndi
 import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
+import { ACP_IMAGE_MAX_BYTES } from '../acp/attachmentLimits'
 import { promises as fsp, statSync } from 'node:fs'
 import nodePath from 'node:path'
 import {
@@ -1793,8 +1794,6 @@ const personSendOf = (caller: RuleCaller): { person: true } | undefined =>
 
 /** The most attachments one send to an agent chat session carries. */
 const ATTACHMENTS_MAX = 20
-/** The most bytes of one image attachment: it is sent inline, as base64. */
-const ACP_IMAGE_MAX_BYTES = 6 * 1024 * 1024
 const ACP_IMAGE_MIMES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
 /** `sessions send`'s app-only `attachments` read and checked, before any file is touched: links by location only, images
