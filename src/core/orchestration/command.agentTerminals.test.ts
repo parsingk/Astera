@@ -366,6 +366,43 @@ describe('sessions create --agent --kind terminal', () => {
       expect(terminals.create).not.toHaveBeenCalled()
     })
 
+    it("forwards an app's limitResume (release step 9)", async () => {
+      const { r, terminals } = await create(app, { limitResume: { prompt: '  keep going  ' } })
+      expect(r.status).toBe(200)
+      expect(terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', limitResume: { prompt: 'keep going' } }, { callerBoxed: false })
+      expect((await create(app, { limitResume: {} })).terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', limitResume: {} }, { callerBoxed: false })
+      expect((await create(app, { limitResume: { prompt: 'x'.repeat(500) } })).r.status).toBe(200)
+    })
+
+    it('refuses limitResume from an agent caller, and any caller but the app', async () => {
+      for (const who of [shell, agent, { sessionId: '', role: 'mcp' as const }, { sessionId: '', role: 'controller' as const }, { sessionId: 'sess_agent', role: 'app' as const }]) {
+        const { r, terminals } = await create(who, { limitResume: {} })
+        expect(r.status, JSON.stringify(who)).toBe(403)
+        expect(error(r)).toContain('limitResume')
+        expect(terminals.create).not.toHaveBeenCalled()
+      }
+    })
+
+    it('refuses a prompt over 500 characters, and a limitResume that is no object', async () => {
+      for (const v of [{ prompt: 'x'.repeat(501) }, { prompt: 7 }, 'on', true, null, []]) {
+        const { r, terminals } = await create(app, { limitResume: v })
+        expect(r.status, JSON.stringify(v)).toBe(400)
+        expect(error(r)).toContain('limitResume')
+        expect(terminals.create).not.toHaveBeenCalled()
+      }
+    })
+
+    it('drops a blank prompt', async () => {
+      const { terminals } = await create(app, { limitResume: { prompt: '   ' } })
+      expect(terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', limitResume: {} }, { callerBoxed: false })
+    })
+
+    it("answers the manager's LIMIT_RESUME_UNSUPPORTED as 409", async () => {
+      const terminals = stubTerminals({ create: async () => { throw Object.assign(new Error('no'), { code: 'LIMIT_RESUME_UNSUPPORTED' }) } })
+      const { r } = await create(app, { limitResume: {} }, terminals)
+      expect(r).toEqual({ status: 409, body: { error: 'no', code: 'LIMIT_RESUME_UNSUPPORTED' } })
+    })
+
     it("the CLI's --prompt on a terminal agent stays refused, from the app too", async () => {
       for (const who of [shell, app]) {
         const { r, terminals } = await create(who, { prompt: 'run the tests' })

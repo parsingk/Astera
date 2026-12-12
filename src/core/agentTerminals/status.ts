@@ -10,6 +10,8 @@ export interface AgentTerminalStatus {
   conversationId?: string
   model?: string
   usage?: SessionUsage
+  /** agy's `context_window.total_output_tokens`: a finite number of at least 0, else absent. */
+  outputTokens?: number
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -47,6 +49,8 @@ function readAgy(j: Record<string, unknown>): AgentTerminalStatus {
   }
   let context: SessionUsage['context'] = null
   const cw = j.context_window
+  const outTokens = isObj(cw) ? num(cw.total_output_tokens) : undefined
+  if (outTokens !== undefined && outTokens >= 0) out.outputTokens = outTokens
   const pct = isObj(cw) ? num(cw.used_percentage) : undefined
   if (isObj(cw) && pct !== undefined) {
     context = {

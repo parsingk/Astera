@@ -52,9 +52,9 @@ import { isAgentTerminalId, newAgentTerminalId, newOpencodeSessionId, TERMINAL_P
 import { GUIDE_STUB_FILE, guidePathsOf } from '../core/agentTerminals/guide'
 import { AGY_CAPTURE_SCRIPT, opencodeMajor, terminalLaunchOf, type TerminalLaunch } from '../core/agentTerminals/launch'
 import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
-import { agentSessionTitle, readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentTerminalRecord } from '../core/agentTerminals/registry'
+import { agentSessionTitle, readAgentTerminalRegistry, updateAgentTerminalRegistry, type AgentLimitChoice, type AgentLimitWait, type AgentTerminalRecord } from '../core/agentTerminals/registry'
 import { readAgentStatus } from '../core/agentTerminals/status'
-import { agyQuotaOf, usageWriteDue, type AgentUsageRecord } from '../core/agentTerminals/usage'
+import { agyQuotaOf, usageWriteDue, type AgentUsageBuckets, type AgentUsageRecord } from '../core/agentTerminals/usage'
 import { recordAgentUsage } from '../core/agentTerminals/usageFile'
 import { writeThroughTmp } from '../core/accounts/fileQueue'
 import { enforceUnavailable } from '../core/audit/enforce'
@@ -62,7 +62,7 @@ import type { AuditMode } from '../core/audit/types'
 import { gatewayTokenEnv } from '../core/extensions/resolve'
 import type { SessionState } from '../core/hooks/sessionState'
 import type { AgentTerminalCreate, AgentTerminalSignal, AgentTerminalsPort, HostSession } from '../core/orchestration/command'
-import { agentStateOf, createProgramStatusScanner } from '../core/terminal/programStatus'
+import { agentStateOf, createProgramStatusScanner, type ProgramState } from '../core/terminal/programStatus'
 import type { SessionUsage } from '../core/types'
 import { profilePaths } from '../core/profile/paths'
 import { sandboxUnavailable } from '../core/sandbox/unavailable'
@@ -213,7 +213,21 @@ interface Live {
 
 /** The manager as the Host holds it: the command layer's port, and which of its sessions holds a conversation, for the
  *  Host's agent chat sessions (round 3, R10). */
+export type AgyEvent =
+  | { t: 'status'; outputTokens: number | null; buckets: AgentUsageBuckets | null }
+  | { t: 'osc'; state: ProgramState; kind?: 'permission' | 'question' | 'auth' }
+  | { t: 'stop' }
+
 export interface AgentTerminalManager extends AgentTerminalsPort {
+  /** What the limit-resume module reads (release step 9). `status`: each newly parsed status text of an Antigravity
+   *  session; `osc`: each top-level OSC 7501 record of one; `stop`: `stop()` of any session, before the kill, only when it
+   *  kills. Each subscriber is isolated as `subscribe`'s are. Returns the unsubscribe. */
+  onAgyEvent(cb: (id: string, e: AgyEvent) => void): () => void
+  /** What the limit-resume module needs of a session's record; undefined for an unknown id. */
+  limitOf(id: string): { agentId: string; preset: string; conversationId?: string; limitResume?: AgentLimitChoice; limitWait?: AgentLimitWait } | undefined
+  /** Writes the session's limit wait to its record; null removes it. An unknown id is ignored, a failed write is logged. */
+  setLimitWait(id: string, w: AgentLimitWait | null): void
+
   /** The session of this manager that holds the conversation: running, being resumed, or starting on it; undefined for
    *  none. Its own sessions alone: it never asks the chat sessions back. */
   conversationHolder(conversationId: string): string | undefined
@@ -254,6 +268,18 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   const listeners = new Set<(id: string, s: AgentTerminalSignal) => void>()
   /** The last usage record written per registration, so a status line that changed nothing writes nothing (R1). */
   const lastUsage = new Map<string, AgentUsageRecord>()
+
+  const agyListeners = new Set<(id: string, e: AgyEvent) => void>()
+  /** Tells every Antigravity subscriber, each apart as `tell` does. */
+  function tellAgy(s: Live, e: AgyEvent): void {
+    for (const cb of [...agyListeners]) {
+      try {
+        cb(s.rec.id, e)
+      } catch (err) {
+        log(`agent terminal ${s.rec.id}: an agy subscriber failed: ${messageOf(err)}`)
+      }
+    }
+  }
 
   /** Tells every subscriber, each apart: one that throws stops neither the others nor the session. */
   function tell(s: Live, signal: AgentTerminalSignal): void {
@@ -350,7 +376,10 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       if (state !== undefined && (s.scanner === null || !s.osc)) report(s, state, prompt, false, { at: st.at, changesOnly: s.rec.preset === 'opencode' })
       if (st.usage !== undefined) s.usage = st.usage
       if (st.model !== undefined) s.model = st.model
-      if (s.rec.preset === 'antigravity') keepUsage(s, json)
+      if (s.rec.preset === 'antigravity') {
+        keepUsage(s, json)
+        tellAgy(s, { t: 'status', outputTokens: st.outputTokens ?? null, buckets: agyQuotaOf(json) })
+      }
       if (st.conversationId !== undefined && st.conversationId !== s.rec.conversationId) keepConversation(s, st.conversationId)
     } catch (e) {
       log(`agent terminal ${s.rec.id}: its status could not be read (${codeOf(e)})`)
@@ -407,6 +436,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     if (s === undefined || s.scanner === null) return
     try {
       for (const r of s.scanner.push(data)) {
+        // Told raw, before it is read as a state: a record of agy's own (a child's carries an `id`)
+        if (s.rec.preset === 'antigravity' && r.id === undefined) tellAgy(s, { t: 'osc', state: r.state, ...(r.kind !== undefined ? { kind: r.kind } : {}) })
         const next = agentStateOf(r)
         if (next === null) continue // a child's record
         s.osc = true
@@ -677,6 +708,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     // Hidden after its Job was made: a Run's coordinator is refused as a deleted one is (release step 2)
     if (o.coordinator === true && reg.hidden === true) throw coded(`${reg.name} is hidden, so it cannot coordinate a Run`, 'NOT_FOUND')
     const preset = terminalPresetOf(reg)
+    // Antigravity's alone: refused before anything is written
+    if (o.limitResume !== undefined && preset !== 'antigravity')
+      throw coded(`${reg.name} cannot be asked to go on when its limit lifts: that is for Google Antigravity`, 'LIMIT_RESUME_UNSUPPORTED', reg.name)
     let id = newAgentTerminalId()
     while (sessions.has(id)) id = newAgentTerminalId()
     const conversation = o.conversation?.id
@@ -716,6 +750,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       ...(o.startedBy !== undefined ? { startedBy: o.startedBy } : {}),
       ...(o.slack === true ? { slack: true } : {}),
       ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}),
+      ...(o.limitResume !== undefined ? { limitResume: o.limitResume } : {}),
       ask: p.ask,
       status: p.launch.status,
       ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {}),
@@ -766,6 +801,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     if (s === undefined) throw noSession(id)
     if (s.resuming) throw coded(`session ${id} is being resumed: it can be stopped once it has started`, 'BUSY')
     if (!s.alive || s.ptyId === null) return { via: 'already-closed' }
+    tellAgy(s, { t: 'stop' })
     // Its end comes through the pty's exit, as any end does. A second stop before it sends the registry's second kill,
     // which ends the process tree
     d.ptys.kill(s.ptyId)
@@ -929,6 +965,37 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       s.rec = { ...s.rec, slackThread: t }
       updateAgentTerminalRegistry(d.profileDir, (records) => records.map((r) => (r.id === id ? { ...r, slackThread: t } : r))).catch((e) =>
         log(`agent terminal ${id}: its Slack thread could not be written to its record (${codeOf(e)})`)
+      )
+    },
+    onAgyEvent: (cb) => {
+      agyListeners.add(cb)
+      return () => {
+        agyListeners.delete(cb)
+      }
+    },
+    limitOf: (id) => {
+      const r = sessions.get(id)?.rec
+      if (r === undefined) return undefined
+      return {
+        agentId: r.agentId,
+        preset: r.preset,
+        ...(r.conversationId !== undefined ? { conversationId: r.conversationId } : {}),
+        ...(r.limitResume !== undefined ? { limitResume: r.limitResume } : {}),
+        ...(r.limitWait !== undefined ? { limitWait: r.limitWait } : {})
+      }
+    },
+    setLimitWait: (id, w) => {
+      const s = sessions.get(id)
+      if (s === undefined) return
+      const put = (r: AgentTerminalRecord): AgentTerminalRecord => {
+        const next = { ...r }
+        if (w === null) delete next.limitWait
+        else next.limitWait = w
+        return next
+      }
+      s.rec = put(s.rec)
+      updateAgentTerminalRegistry(d.profileDir, (records) => records.map((r) => (r.id === id ? put(r) : r))).catch((e) =>
+        log(`agent terminal ${id}: its limit wait could not be written to its record (${codeOf(e)})`)
       )
     },
     lastAnswer: async (id) => {

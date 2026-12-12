@@ -346,3 +346,19 @@ describe('index.ts hands the command layer its agent terminals', () => {
     expect(call).toMatch(/\n {4}agentTerminals,\n/)
   })
 })
+
+// Release step 9, Task 1: the app's limitResume reaches the record of an Antigravity session; an OpenCode one is a 409
+describe("the app's limitResume through the Host (release step 9, Task 1)", () => {
+  it("is kept in an agy session's record, trimmed, and an OpenCode registration answers 409", async () => {
+    const h = rig('2.5.1')
+    const ok = await h.appCall('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, limitResume: { prompt: ' go on ' } })
+    expect(ok.status).toBe(200)
+    expect(h.agentTerminals.limitOf((ok.body as HostSession).id)).toMatchObject({ preset: 'antigravity', limitResume: { prompt: 'go on' } })
+    const before = h.spawned.length
+    const refused = await h.appCall('sessions-create', { agent: OPENCODE.id, kind: 'terminal', cwd: h.cwd, limitResume: {} })
+    expect(refused.status).toBe(409)
+    expect(refused.body).toMatchObject({ code: 'LIMIT_RESUME_UNSUPPORTED' })
+    expect(h.spawned).toHaveLength(before)
+    expect((await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, limitResume: {} })).status).toBe(403)
+  })
+})

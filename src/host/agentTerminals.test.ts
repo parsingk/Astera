@@ -2257,3 +2257,118 @@ describe('agent terminals: the name a person gives a session (release step 7, Ta
     expect(listed).not.toHaveProperty('customTitle')
   })
 })
+
+// Release step 9, Task 1: what the limit-resume module reads from the manager, and the choice and the wait it keeps
+describe('agent terminals: limit resume (release step 9)', () => {
+  it('an Antigravity status read tells onAgyEvent its output tokens and buckets', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY])
+    const told: Array<[string, unknown]> = []
+    m.onAgyEvent((id, e) => told.push([id, e]))
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const resetTime = '2026-12-13T00:00:00Z'
+    await writeStatus(statusFileOf(profileDir, row.id), { agent_state: 'idle', context_window: { total_output_tokens: 7 }, quota: { 'gemini-weekly': { remaining_fraction: 0, reset_time: resetTime } } })
+    await until(() => told.some(([, e]) => (e as { t: string }).t === 'status'))
+    expect(told.find(([, e]) => (e as { t: string }).t === 'status')).toEqual([
+      row.id,
+      { t: 'status', outputTokens: 7, buckets: { 'gemini-weekly': { remainingFraction: 0, resetTime } } }
+    ])
+  })
+
+  it('an OpenCode status read tells nothing', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [OPENCODE])
+    const told: unknown[] = []
+    m.onAgyEvent((_id, e) => told.push(e))
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    await writeStatus(statusFileOf(profileDir, row.id), { at: 1, state: 'working', prompt: null, sessionId: null })
+    await until(() => m.turnOf(row.id)?.state === 'working')
+    expect(told).toEqual([])
+  })
+
+  it('an OSC 7501 record is told raw', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const told: Array<{ t: string }> = []
+    m.onAgyEvent((_id, e) => told.push(e))
+    await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    ptys.data(ptys.opened[0].id, osc('state=error'))
+    expect(told).toEqual([{ t: 'osc', state: 'error' }])
+    ptys.data(ptys.opened[0].id, osc('state=blocked:kind=auth'))
+    expect(told[1]).toEqual({ t: 'osc', state: 'blocked', kind: 'auth' })
+    // A child's record (it carries an id) is not agy's own
+    ptys.data(ptys.opened[0].id, osc('state=working:id=child-1'))
+    expect(told).toHaveLength(2)
+    const id = m.list()[0].id
+    expect(m.turnOf(id)?.state).toBe('waiting')
+  })
+
+  it('stop tells onAgyEvent stop before it kills, and only when it kills', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE])
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    const killedWhenTold: number[] = []
+    m.onAgyEvent((_id, e) => e.t === 'stop' && killedWhenTold.push(ptys.killed.length))
+    await m.stop(row.id)
+    expect(killedWhenTold).toEqual([0])
+    expect(ptys.killed).toHaveLength(1)
+    ptys.exit(ptys.opened[0].id)
+    await m.stop(row.id)
+    expect(killedWhenTold).toEqual([0])
+  })
+
+  it('a subscriber that throws stops neither the others nor the session', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const told: unknown[] = []
+    const off = m.onAgyEvent(() => {
+      throw new Error('boom')
+    })
+    m.onAgyEvent((_id, e) => told.push(e))
+    await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    ptys.data(ptys.opened[0].id, osc('state=working'))
+    expect(told).toEqual([{ t: 'osc', state: 'working' }])
+    off()
+  })
+
+  it('limitResume is kept in the record and survives a resume', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd, limitResume: { prompt: 'go on' } }, { callerBoxed: false })
+    expect(m.limitOf(row.id)).toEqual({ agentId: AGY.id, preset: 'antigravity', limitResume: { prompt: 'go on' } })
+    expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.limitResume).toEqual({ prompt: 'go on' })
+    m.setLimitWait(row.id, { resetTime: null, weekly: false, retryAt: '2026-12-13T00:00:00.000Z', outputAtArm: 5 })
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-1')
+    await m.resume(row.id, { callerBoxed: false })
+    expect(m.limitOf(row.id)).toMatchObject({ conversationId: 'conv-1', limitResume: { prompt: 'go on' }, limitWait: { retryAt: '2026-12-13T00:00:00.000Z' } })
+    // On, with no prompt
+    const bare = await m.create({ agentId: AGY.id, cwd, limitResume: {} }, { callerBoxed: false })
+    expect(m.limitOf(bare.id)?.limitResume).toEqual({})
+    expect(m.limitOf('agt_000000000000')).toBeUndefined()
+  })
+
+  it('setLimitWait writes and clears the record field', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY])
+    const row = await m.create({ agentId: AGY.id, cwd, limitResume: {} }, { callerBoxed: false })
+    const w = { resetTime: '2026-12-13T00:00:00Z', weekly: true, retryAt: '2026-12-13T00:01:00.000Z', outputAtArm: null }
+    m.setLimitWait(row.id, w)
+    m.setLimitWait('agt_000000000000', w) // an unknown id is ignored
+    expect(m.limitOf(row.id)?.limitWait).toEqual(w)
+    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.limitWait !== undefined)
+    m.setLimitWait(row.id, null)
+    expect(m.limitOf(row.id)).not.toHaveProperty('limitWait')
+    await untilAsync(async () => (await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.limitWait === undefined)
+  })
+
+  it('a limitResume for an OpenCode registration is refused and nothing is written', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, versions } = managerOf(profileDir, [OPENCODE])
+    const e = await errorOf(m.create({ agentId: OPENCODE.id, cwd, limitResume: {} }, { callerBoxed: false }))
+    expect(e.code).toBe('LIMIT_RESUME_UNSUPPORTED')
+    expect(ptys.opened).toEqual([])
+    expect(versions).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+    expect(m.list()).toEqual([])
+  })
+})

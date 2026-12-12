@@ -51,4 +51,13 @@ describe('readAgentStatus', () => {
     for (const bad of [null, 'x', 3, [], undefined]) expect(readAgentStatus('opencode', bad)).toEqual({})
     expect(readAgentStatus('copilot', { state: 'working' })).toEqual({})
   })
+
+  it('readAgy keeps total_output_tokens as outputTokens', () => {
+    expect(readAgentStatus('antigravity', { context_window: { total_output_tokens: 0 } })).toMatchObject({ outputTokens: 0 })
+    expect(readAgentStatus('antigravity', { context_window: { total_output_tokens: 7 } })).toMatchObject({ outputTokens: 7 })
+    for (const bad of ['7', -1, null, Number.NaN]) {
+      expect(readAgentStatus('antigravity', { context_window: { total_output_tokens: bad } })).not.toHaveProperty('outputTokens')
+    }
+    expect(readAgentStatus('antigravity', { at: 1 })).not.toHaveProperty('outputTokens')
+  })
 })

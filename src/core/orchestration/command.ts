@@ -89,7 +89,7 @@ import type { AcpLifecycle } from '../acpSessions/lifecycle'
 import { isAcpSessionId } from '../acpSessions/ids'
 import { isUnder } from '../context/contextRef'
 import { isAgentTerminalId } from '../agentTerminals/ids'
-import { agentSessionTitle } from '../agentTerminals/registry'
+import { agentSessionTitle, type AgentLimitChoice } from '../agentTerminals/registry'
 import type { ChatAnswer, ChatRequest } from '../chat/types'
 import {
   CHAT_TURNS_DEFAULT,
@@ -347,6 +347,9 @@ export interface AgentTerminalCreate {
    *  agent's own flag that approves without asking (true), or its asking launch (false), at the start and at every resume,
    *  whatever the app-wide mode says. Absent, the app-wide mode is read at each start, as before. */
   bypassPermissions?: boolean
+  /** The app's choice to ask a session that hit its quota limit to go on once it lifts (release step 9). Antigravity only:
+   *  the manager refuses it for any other preset, before anything is written, with `code: 'LIMIT_RESUME_UNSUPPORTED'`. */
+  limitResume?: AgentLimitChoice
   /** The session's first prompt, on the agent's command line (release step 2: an agent coordinator's one-line launch
    *  prompt, coordinatorLaunchPrompt; release step 7: the app's `firstPrompt`, the continue memo's pointer). Never given
    *  again on a resume. */
@@ -1730,6 +1733,21 @@ const FIRST_PROMPT_MAX = 1000
 // eslint-disable-next-line no-control-regex
 const FIRST_PROMPT_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
 
+/** The longest prompt a limit-resume choice carries, in characters. */
+const LIMIT_RESUME_PROMPT_MAX = 500
+
+/** `sessions-create`'s app-only `limitResume` read: an object whose optional `prompt` is a string of at most 500
+ *  characters, trimmed; a blank one is dropped. */
+function limitChoiceOf(v: unknown): { value: AgentLimitChoice } | { error: string } {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return { error: 'limitResume is an object: { prompt? }' }
+  const prompt = (v as { prompt?: unknown }).prompt
+  if (prompt === undefined) return { value: {} }
+  if (typeof prompt !== 'string') return { error: 'limitResume.prompt is text' }
+  if (prompt.length > LIMIT_RESUME_PROMPT_MAX) return { error: `limitResume.prompt is at most ${LIMIT_RESUME_PROMPT_MAX} characters` }
+  const trimmed = prompt.trim()
+  return { value: trimmed === '' ? {} : { prompt: trimmed } }
+}
+
 /** `sessions-create`'s app-only `firstPrompt` (release step 7, Task 5) read: one line of 1 to FIRST_PROMPT_MAX characters,
  *  not blank, with no control character; else what is wrong with it. */
 function firstPromptOf(v: unknown): string | { error: string } {
@@ -1759,6 +1777,7 @@ function agentTerminalStartRefusal(e: unknown): Reply {
   const code = (e as { code?: unknown } | null)?.code
   const message = e instanceof Error ? e.message : String(e)
   if (code === 'UNSUPPORTED_AGENT') return { status: 400, body: { error: message, code } }
+  if (code === 'LIMIT_RESUME_UNSUPPORTED') return coded(409, message, code)
   return conversationStartRefusal(e) ?? acpStartRefusal(e)
 }
 
@@ -6985,6 +7004,16 @@ export async function handleCommand(
           if (typeof line !== 'string') return bad(line.error)
           firstPrompt = line
         }
+        // Release step 9: the app's limit-resume choice for an Antigravity terminal, held to the app as firstPrompt is
+        let limitResume: AgentLimitChoice | undefined
+        if (args.limitResume !== undefined) {
+          if (caller.role !== 'app' || caller.sessionId !== '')
+            return denied('limitResume is the app’s own argument: a session started elsewhere does not ask to go on when its limit lifts')
+          if (!inTerminal) return bad('limitResume is for a terminal agent session (--kind terminal)')
+          const choice = limitChoiceOf(args.limitResume)
+          if ('error' in choice) return bad(choice.error)
+          limitResume = choice.value
+        }
         // The S5 ruling: MCP reaches no ACP session, so it starts none either; held here, not only by the tool's schema
         if (caller.role === 'mcp') return denied('MCP clients do not start agent sessions (--agent): start one with the astera CLI or in Astera')
         // A past conversation (release step 6, Task 3; a chat's too since round 3, R10): both flags or neither, in the shape
@@ -7024,7 +7053,9 @@ export async function handleCommand(
           ...(args.title !== undefined ? { title: str(args.title)! } : {}),
           ...(creator !== undefined ? { createdBy: creator } : {}),
           ...(fromAgent ? { startedBy: 'agent' as const } : {}),
-          ...(conversation !== null ? { conversation } : {})
+          ...(conversation !== null ? { conversation } : {}),
+          // A chat session never has one: it is refused above
+          ...(limitResume !== undefined ? { limitResume } : {})
         }
         if (terminals) {
           try {

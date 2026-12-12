@@ -9,6 +9,9 @@ import { oneAtATime, writeThroughTmp } from '../accounts/fileQueue'
 import type { PresetKey } from '../settings/externalReviewers'
 import type { TerminalLaunch } from './launch'
 import type { NotedThread } from '../slack/threadNote'
+import type { AgentLimitChoice, AgentLimitWait } from './limitChoice'
+
+export type { AgentLimitChoice, AgentLimitWait } from './limitChoice'
 
 /** One agent terminal session. `agentId`, `name`, `preset` and `command` are its registration's as it was started.
  *  `ask`: it asks before acting, as it was last started (by its own choice, else Astera's permission mode). `status`:
@@ -36,6 +39,10 @@ export interface AgentTerminalRecord {
    *  which every resume takes again. Absent for a session started without one (by the Host, the CLI, a Run): each of its
    *  starts reads Astera's permission mode. */
   bypass?: boolean
+  /** The session's limit-resume choice (release step 9, Antigravity only), which every resume keeps; absent for off. */
+  limitResume?: AgentLimitChoice
+  /** The limit the session is waiting out, while it waits (release step 9); absent for none. */
+  limitWait?: AgentLimitWait
   ask: boolean
   status: TerminalLaunch['status']
   statusReason?: string
