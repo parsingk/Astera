@@ -34,6 +34,8 @@ export interface AcpFacts {
   commandsRev?: number
   /** The options the agent offers (its model, thought level, mode), their text redacted by the Host. */
   configOptions?: AcpConfigOptionFact[]
+  /** What the agent's prompt takes besides text; null before it answered at initialize. */
+  prompt?: { image: boolean; embeddedContext: boolean } | null
 }
 
 /** `sessions-facts` of an ACP session: a chat's facts, with `acp` beside them. */

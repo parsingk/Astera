@@ -451,3 +451,23 @@ describe('the @ list of a Claude chat is unchanged', () => {
     expect(pane).toContain('slashRows: async () => []')
   })
 })
+
+describe('the + button', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const attach = readFileSync(path.join(here, '../assistant-ui/elements/attachment.aui.tsx'), 'utf8')
+  const thread = readFileSync(path.join(here, '../assistant-ui/elements/thread.aui.tsx'), 'utf8')
+  const pane = readFileSync(path.join(here, 'ConversationPane.tsx'), 'utf8')
+
+  it('the + button hands its files to the same handler as a drop', () => {
+    expect(attach).toContain('type="file"')
+    expect(attach).toContain('multiple')
+    expect(attach).toContain('aui-composer-add-attachment')
+    expect(attach).toContain('ComposerAttachContext')
+    expect(thread).toContain('ComposerAttachContext.Provider')
+    expect(pane).toMatch(/onComposerFiles\(files\)[\s\S]*onAttachFiles=\{onComposerFiles\}/)
+  })
+
+  it('with no handler the button is not drawn', () => {
+    expect(attach).toMatch(/onPick === null\) return null/)
+  })
+})

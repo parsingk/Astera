@@ -24,6 +24,7 @@ import { ModelControl, type ModelControlProps } from "./ModelControl";
 import { acpModelControlOf, acpPickOutcome, headShowsModel, holdAcpOption, nextAcpPick, settledAcpPicks, type AcpConfigOptionFact } from "../../lib/acpModelControl";
 import { useComposerCompletion } from "./useComposerCompletion";
 import { linksForSend, relativeToRoot } from "./agentCompletion";
+import { agentAttachmentOf, attachmentsForSend, attachRefusalText, composerPathText, type AgentAttachment } from "@/lib/agentAttach";
 import type { SlashRow } from "../../../../core/commands/slashFilter";
 
 const MemoThread = memo(Thread);
@@ -283,22 +284,67 @@ export function RemoteConversationPane({
     getInput: () => rootRef.current?.querySelector("textarea") ?? null,
     scope: sessionId
   });
+  // The files dropped, pasted or picked with "+": remembered by the path text that went into the composer, and sent with
+  // the `@` picks only while that text is still there.
+  const attached = useRef(new Map<string, AgentAttachment>());
   useEffect(() => {
     picked.current = new Map();
+    attached.current = new Map();
   }, [sessionId]);
+  const addFile = useCallback(
+    async (file: File): Promise<void> => {
+      const input = rootRef.current?.querySelector("textarea");
+      if (!input || input.disabled) return;
+      const onDisk = window.api.files.pathForFile(file);
+      let saved: string | null = null;
+      if (onDisk === "") {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+        saved = await window.api.conversation.attach(sessionId, file.name, file.type, dataUrl.slice(dataUrl.indexOf(",") + 1));
+      }
+      const canImage = (factsRef.current as AcpFactsReply | null)?.acp?.prompt?.image === true;
+      const a = agentAttachmentOf({ path: onDisk === "" ? null : onDisk, size: file.size, type: file.type }, saved, canImage);
+      const text = composerPathText(a.path);
+      input.focus();
+      if (document.activeElement === input && document.execCommand("insertText", false, text)) attached.current.set(text.trimEnd(), a);
+    },
+    [sessionId]
+  );
+  /** Files out of a drop, a paste or the "+": a path in the composer, as the Claude chat does. One that cannot be saved is skipped. */
+  const onFiles = useCallback(
+    (files: readonly File[]): void => {
+      if (files.length === 0) return;
+      void (async () => {
+        for (const file of files) {
+          try {
+            await addFile(file);
+          } catch {
+            // skipped; the rest still go in
+          }
+        }
+      })();
+    },
+    [addFile]
+  );
 
   const onNew = useCallback(
     async (message: AppendMessage) => {
       const text = composerTextOf(message.content);
       if (text.trim() === "") return;
       // The files picked from `@` whose `@path` is still in the text go as links; a path only typed is text alone.
-      const links = linksForSend(text, picked.current);
-      picked.current = new Map();
+      const links = attachmentsForSend(text, attached.current, linksForSend(text, picked.current));
       const r = await run("sessions-send", { id: sessionId, text, ...(links.length > 0 ? { attachments: links } : {}) }).catch((err: unknown) => {
         toast.error(callErrorText(err));
         return null;
       });
-      if (r !== null && r.status !== 200) toast.error(refused(r));
+      if (r !== null && r.status !== 200) return void toast.error(attachRefusalText(r) ?? refused(r));
+      // Kept until the Host took the send, so a refused one keeps them
+      picked.current = new Map();
+      attached.current = new Map();
     },
     [run, sessionId, refused]
   );
@@ -371,6 +417,33 @@ export function RemoteConversationPane({
         ref={rootRef}
         data-slot="remote-conversation-pane"
         className="relative flex h-full min-h-0 flex-col"
+        onDragOver={
+          completionRoute === undefined
+            ? undefined
+            : (e) => {
+                if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+              }
+        }
+        onDrop={
+          completionRoute === undefined
+            ? undefined
+            : (e) => {
+                const files = Array.from(e.dataTransfer.files);
+                if (files.length === 0) return;
+                e.preventDefault();
+                onFiles(files);
+              }
+        }
+        onPaste={
+          completionRoute === undefined
+            ? undefined
+            : (e) => {
+                const files = Array.from(e.clipboardData.files);
+                if (files.length === 0) return; // ordinary text goes through untouched
+                e.preventDefault();
+                onFiles(files);
+              }
+        }
         onInput={completion.rootHandlers.onInput}
         onKeyDownCapture={completion.rootHandlers.onKeyDownCapture}
       >
@@ -402,7 +475,7 @@ export function RemoteConversationPane({
             <RunningContext.Provider value={status === "working"}>
               <ModelSlotContext.Provider value={modelSlot}>
                 <AssistantRuntimeProvider runtime={runtime}>
-                  <MemoThread components={components} composerPlaceholder={t(acp ? "conversation.composer.placeholder" : "remote.session.composer")} />
+                  <MemoThread components={components} composerPlaceholder={t(acp ? "conversation.composer.placeholder" : "remote.session.composer")} onAttachFiles={completionRoute === undefined ? undefined : onFiles} />
                 </AssistantRuntimeProvider>
               </ModelSlotContext.Provider>
             </RunningContext.Provider>

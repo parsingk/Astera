@@ -67,4 +67,10 @@ describe('the agent pane wiring', () => {
     expect(remote).toContain('linksForSend(')
     expect(remote).toMatch(/"sessions-send",\s*\{\s*id: sessionId,\s*text,\s*\.\.\.\(links\.length > 0/)
   })
+
+  it('a paired-Runtime chat draws no + button', () => {
+    expect(remote).toMatch(/onAttachFiles=\{completionRoute === undefined \? undefined : onFiles\}/)
+    expect(remote).toContain('attachmentsForSend(')
+    expect(remote).toContain('agentAttachmentOf(')
+  })
 })

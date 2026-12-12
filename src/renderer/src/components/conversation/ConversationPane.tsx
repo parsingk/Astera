@@ -1384,6 +1384,7 @@ export function ConversationPane({
               <MemoThread
               components={components}
               composerPlaceholder={t("conversation.composer.placeholder")}
+              onAttachFiles={onComposerFiles}
             />
           </AssistantRuntimeProvider>
           </ModelSlotContext.Provider>
