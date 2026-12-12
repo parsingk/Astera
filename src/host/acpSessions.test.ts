@@ -796,6 +796,36 @@ describe('createAcpSessionManager', () => {
     // The live options, as the connection holds them, not the journal's redacted copy
     expect(m.record(id)!.configOptions.map((o) => [o.id, o.currentValue])).toEqual([['model', 'b']])
   })
+  it('facts carry the prompt capabilities, the config options and the commands count', async () => {
+    const { reg } = registered({
+      promptCapabilities: { image: true },
+      newSession: { configOptions: [MODEL] },
+      turns: [[{ update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'init', description: 'd' }] } }, { stop: 'end_turn' }]]
+    })
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(m.facts(id)).toMatchObject({ prompt: { image: true, embeddedContext: false }, commandsRev: 0 })
+    expect(m.facts(id)!.configOptions).toEqual([MODEL])
+    // a copy: the record is not changed through it
+    m.facts(id)!.configOptions.pop()
+    expect(m.facts(id)!.configOptions).toHaveLength(1)
+    await m.send(id, 'go')
+    await until(() => m.facts(id)!.commandsRev === 1)
+  })
+
+  it('current_mode_update moves the mode option\'s current value', async () => {
+    const mode = { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'ask', options: [{ value: 'ask', name: 'Ask' }, { value: 'plan', name: 'Plan' }] }
+    const { reg } = registered({
+      newSession: { configOptions: [MODEL, mode] },
+      turns: [[{ update: { sessionUpdate: 'current_mode_update', currentModeId: 'plan' } }, { stop: 'end_turn' }]]
+    })
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'go')
+    await until(() => m.facts(id)!.configOptions.find((o) => o.id === 'mode')?.currentValue === 'plan')
+    expect(m.record(id)!.configOptions.map((o) => [o.id, o.currentValue])).toEqual([['model', 'a'], ['mode', 'plan']])
+  })
+
   describe('fix round 1', () => {
     it('a send while a stop is in flight is refused, and the stop ends closed', async () => {
       // The cancel inside the stop makes the session ready; a send in that moment must not start a turn

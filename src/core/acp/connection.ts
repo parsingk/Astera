@@ -20,6 +20,34 @@ export interface AcpConfigOption {
   currentValue: string | boolean
   options?: { value: string; name: string; description?: string }[]
 }
+/** One slash command an agent offers (`available_commands_update`). `hint` is the agent's `input.hint`, when it sends one. */
+export interface AcpCommand {
+  name: string
+  description: string
+  hint?: string
+}
+export const ACP_COMMANDS_MAX = 300
+const ACP_COMMAND_NAME_MAX = 100
+const ACP_COMMAND_DESCRIPTION_MAX = 200
+const ACP_COMMAND_HINT_MAX = 100
+
+/** The commands an `available_commands_update` carries: at most ACP_COMMANDS_MAX, a name without its leading `/`, a
+ *  description cut to its first line, a row without a name left out. */
+export function commandsOf(v: unknown): AcpCommand[] {
+  const out: AcpCommand[] = []
+  for (const x of Array.isArray(v) ? v : []) {
+    if (out.length >= ACP_COMMANDS_MAX) break
+    const o = obj(x)
+    const raw = str(o?.name)
+    const name = raw?.replace(/^\//, '').slice(0, ACP_COMMAND_NAME_MAX)
+    if (!o || name === undefined || name === '') continue
+    const description = (str(o.description) ?? '').split(/\r?\n/, 1)[0].slice(0, ACP_COMMAND_DESCRIPTION_MAX)
+    const hint = str(obj(o.input)?.hint)?.split(/\r?\n/, 1)[0].slice(0, ACP_COMMAND_HINT_MAX)
+    out.push({ name, description, ...(hint !== undefined && hint !== '' ? { hint } : {}) })
+  }
+  return out
+}
+
 export interface AcpUpdate {
   update: { sessionUpdate: string } & Record<string, unknown>
   /** True exactly for an update that arrived while session/load was in flight: the history the agent replays, for the
@@ -81,6 +109,10 @@ export interface AcpConnection {
   readonly modes: AcpModes
   /** The options the agent offered, as last answered or updated; a copy. */
   configOptions(): AcpConfigOption[]
+  /** The commands the agent last offered, replaced by each update, replayed ones too; a copy. */
+  commands(): AcpCommand[]
+  /** Goes up by one each time a command list lands. */
+  commandsRev(): number
   /** `usage` is the prompt response's own `usage` field as the agent sent it, unread here (the one-turn client reads its
    *  token counts); absent when the response had none. */
   prompt(text: string): Promise<{ stopReason: string; usage?: unknown }>
@@ -199,6 +231,8 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   let early: Array<Record<string, unknown>> | null = []
   /** While session/load is in flight: every update is a replay of the history. */
   let replaying = false
+  let commandList: AcpCommand[] = []
+  let commandsRevision = 0
   /** The session/load or session/resume in flight, if one is: a permission asked then is answered cancelled without
    *  asking anyone, since nothing past is approved again (UA-21). */
   let reopening: 'load' | 'resume' | null = null
@@ -285,6 +319,16 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       return
     }
     if (u.sessionUpdate === 'config_option_update' && Array.isArray(u.configOptions)) options = configOptionsOf(u.configOptions)
+    // Before the replay is told apart: a list sent while session/load replays is the agent's list all the same
+    if (u.sessionUpdate === 'available_commands_update' && Array.isArray(u.availableCommands)) {
+      commandList = commandsOf(u.availableCommands)
+      commandsRevision += 1
+    }
+    // The mode the agent moved to is the current value of its mode option, which a later answer replaces whole
+    if (u.sessionUpdate === 'current_mode_update' && typeof u.currentModeId === 'string') {
+      const id = u.currentModeId
+      options = options.map((o) => (o.type === 'select' && (o.category === 'mode' || o.id === 'mode') ? { ...o, currentValue: id } : o))
+    }
     a.onUpdate({ update: u as AcpUpdate['update'], replaying: replay })
   }
 
@@ -464,6 +508,8 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       providerSessionId,
       modes,
       configOptions: () => structuredClone(options),
+      commands: () => structuredClone(commandList),
+      commandsRev: () => commandsRevision,
       async prompt(text) {
         if (turn !== null) throw new Error('a turn is already running')
         if (terminal) throw terminal

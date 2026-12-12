@@ -54,7 +54,8 @@ const stubManager = (o: { stopVia?: 'session/close' | 'kill' | 'already-closed' 
     rows: () => [row(ACP), row(THEIRS)],
     has: (id: string) => id === ACP || id === THEIRS,
     record: (id: string) => (id === ACP || id === THEIRS ? { createdBy: createdBy[id], configOptions: options } : undefined),
-    facts: (id: string) => (id === ACP || id === THEIRS ? { lifecycle: 'ready' as const, uncertain: false, agentName: 'Gemini', resume: false, load: true, trimmed: false, incomplete: false } : undefined),
+    facts: (id: string) => (id === ACP || id === THEIRS ? { lifecycle: 'ready' as const, uncertain: false, agentName: 'Gemini', resume: false, load: true, trimmed: false, incomplete: false, prompt: { image: true, embeddedContext: false }, configOptions: options, commandsRev: 1 } : undefined),
+    commands: (id: string) => (id === ACP || id === THEIRS ? [{ name: 'init', description: 'OPENAI_API_KEY: sk-abc123 set up', hint: 'a path' }, { name: 'help', description: 'h' }] : undefined),
     turnOf: () => ({ alive: true, status: 'waiting' as const, error: null, prompt: null }),
     conversation: vi.fn(async () => ({ turns: [{ role: 'assistant' as const, text: 'done' }] as never[], from: 0, more: false, available: true as const, version: 'v1' })),
     cancel: vi.fn(async () => ({ outcome: 'confirmed' as const })),
@@ -178,6 +179,22 @@ describe('ACP sessions through remoteSessions (S5 Task 9)', () => {
       id === ACP ? { createdBy: 'controller:c1', configOptions: [{ id: 'model', name: 'Model', type: 'select', category: 'model', currentValue: 'OPENAI_API_KEY: sk-abc', options: [] }] as never } : undefined
     const facts = await h.remote.read('sessions-facts', { id: ACP })
     expect((facts?.body as { model: unknown }).model).toBe('OPENAI_API_KEY: [redacted]')
+  })
+
+  it('sessions-commands answers the session\'s redacted list', async () => {
+    const h = rig()
+    const r = await h.remote.read('sessions-commands', { id: ACP })
+    expect(r?.status).toBe(200)
+    const commands = (r?.body as { commands: Array<{ name: string; description: string; hint?: string }> }).commands
+    expect(commands.map((c) => c.name)).toEqual(['init', 'help'])
+    expect(commands[0].description).not.toContain('sk-abc123')
+    expect(commands[0].hint).toBe('a path')
+  })
+
+  it('sessions-commands answers 404 for an unknown id', async () => {
+    const h = rig()
+    expect((await h.remote.read('sessions-commands', { id: 'acp_ffffffffffff' }))?.status).toBe(404)
+    expect((await h.remote.read('sessions-commands', { id: 'ses-1' }))?.status).toBe(404)
   })
 
   it('sessions-conversation and sessions-facts of an ACP id answer from the manager, facts with acp', async () => {

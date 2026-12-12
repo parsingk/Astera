@@ -58,7 +58,7 @@ import { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX } from '../core/remote/sessions'
 import { redactAgentText } from '../core/acp/shared'
 export { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX }
 
-export const REMOTE_SESSION_READS: ReadonlySet<string> = new Set(['sessions-facts', 'sessions-conversation'])
+export const REMOTE_SESSION_READS: ReadonlySet<string> = new Set(['sessions-facts', 'sessions-conversation', 'sessions-commands'])
 export const REMOTE_SESSION_CHANGES: ReadonlySet<string> = new Set([
   'sessions-input',
   'sessions-resize',
@@ -79,7 +79,7 @@ export interface RemoteSessionCaller {
 }
 
 /** The Host's ACP session manager as these reads and changes use it (host/acpSessions.ts). */
-export type RemoteAcpSessions = Pick<AcpSessionManager, 'has' | 'rows' | 'facts' | 'turnOf' | 'conversation' | 'cancel' | 'stop' | 'setOption' | 'resume'> & {
+export type RemoteAcpSessions = Pick<AcpSessionManager, 'has' | 'rows' | 'facts' | 'commands' | 'turnOf' | 'conversation' | 'cancel' | 'stop' | 'setOption' | 'resume'> & {
   record(id: string): { createdBy?: string; configOptions?: AcpConfigOption[] } | undefined
   gate: Pick<AcpPermissionGate, 'open' | 'answer'>
 }
@@ -194,6 +194,13 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
   /** An ACP session's facts and conversation (S5 Task 9), from its manager: the facts a chat's are, with `acp` beside
    *  them (lifecycle, uncertainty, what the agent offers, what the journal knows), and the conversation page as its
    *  journal holds it. */
+  const acpFactsOf = (acp: RemoteAcpSessions, id: string): Omit<NonNullable<ReturnType<RemoteAcpSessions['facts']>>, 'configOptions'> | undefined => {
+    const f = acp.facts(id)
+    if (f === undefined) return undefined
+    const { configOptions: _held, ...rest } = f
+    return rest
+  }
+
   const acpReads = async (acp: RemoteAcpSessions, cmd: string, id: string, args: Record<string, unknown>): Promise<Reply> => {
     if (cmd === 'sessions-facts') {
       const row = acp.rows().find((r) => r.id === id)
@@ -212,7 +219,23 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
           model: typeof model === 'string' ? redactAgentText(model, ACP_MODEL_MAX) : null,
           sources: row?.sources ?? { ...ACP_SOURCES },
           requests,
-          acp: acp.facts(id)
+          // The options are the agent's text and are served by their own read, redacted; the facts leave them out
+          acp: acpFactsOf(acp, id)
+        }
+      }
+    }
+    if (cmd === 'sessions-commands') {
+      const list = acp.commands(id)
+      if (list === undefined) return notFound(id)
+      // The agent's own text, redacted as every agent text shown is
+      return {
+        status: 200,
+        body: {
+          commands: list.map((c) => ({
+            name: redactAgentText(c.name, 100),
+            description: redactAgentText(c.description, 200),
+            ...(c.hint !== undefined ? { hint: redactAgentText(c.hint, 100) } : {})
+          }))
         }
       }
     }
@@ -229,6 +252,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       const refused = caller ? acpScopeRefusal(acp, caller.rule, args.id) : null
       return refused ?? acpReads(acp, cmd, args.id, args)
     }
+    if (cmd === 'sessions-commands') return notFound(args.id)
     if (cmd === 'sessions-facts') {
       const f = await facts.factsOf(args.id)
       return f ? { status: 200, body: f } : notFound(args.id)

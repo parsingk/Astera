@@ -106,7 +106,11 @@ async function load(id) {
 function capabilities() {
   const session = {}
   for (const [k, v] of Object.entries(s.sessionCapabilities ?? {})) if (v === true) session[k] = {}
-  return { loadSession: s.loadSession === true, ...(Object.keys(session).length > 0 ? { sessionCapabilities: session } : {}) }
+  return {
+    loadSession: s.loadSession === true,
+    ...(Object.keys(session).length > 0 ? { sessionCapabilities: session } : {}),
+    ...(s.promptCapabilities ? { promptCapabilities: s.promptCapabilities } : {})
+  }
 }
 
 function onRequest(msg) {

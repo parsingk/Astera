@@ -349,6 +349,47 @@ const LOAD: AcpOpen = { kind: 'load', providerSessionId: 'p-old' }
 const RESUME: AcpOpen = { kind: 'resume', providerSessionId: 'p-old' }
 const replayOf = (us: AcpUpdate[]): Array<[string, boolean]> => us.map((u) => [textOf(u), u.replaying])
 
+const commandsUpdate = (rows: unknown[]): Record<string, unknown> => ({ sessionUpdate: 'available_commands_update', availableCommands: rows })
+
+describe('the agent\'s command list', () => {
+  it('keeps the agent\'s command list and replaces it on the next update', async () => {
+    const { c } = await start({
+      turns: [[{ update: commandsUpdate([{ name: '/init', description: 'set up', input: { hint: 'a path' } }, { name: 'help', description: 'h' }]) }, { update: commandsUpdate([{ name: 'compact', description: 'shrink' }]) }, { stop: 'end_turn' }]]
+    })
+    await bounded(c.prompt('go'))
+    expect(c.commands()).toEqual([{ name: 'compact', description: 'shrink' }])
+    expect(c.commandsRev()).toBe(2)
+    // a copy: changing it changes nothing held
+    c.commands().pop()
+    expect(c.commands()).toHaveLength(1)
+  })
+
+  it('keeps a command list sent during a load replay', async () => {
+    const { c, updates } = await start(
+      { loadSession: true, history: [commandsUpdate([{ name: '/init', description: 'set up', input: { hint: 'a path' } }])], turns: [] },
+      { open: LOAD }
+    )
+    expect(updates.map((u) => u.replaying)).toEqual([true])
+    expect(c.commands()).toEqual([{ name: 'init', description: 'set up', hint: 'a path' }])
+    expect(c.commandsRev()).toBe(1)
+  })
+
+  it('caps the command list', async () => {
+    const rows = Array.from({ length: 400 }, (_, i) => ({ name: `c${i}`, description: i === 0 ? `first line\n${'x'.repeat(1500)}` : 'd' }))
+    rows.push({ name: 'long', description: 'y'.repeat(1500) })
+    const { c } = await start({ turns: [[{ update: commandsUpdate(rows) }, { stop: 'end_turn' }]] })
+    await bounded(c.prompt('go'))
+    const got = c.commands()
+    expect(got).toHaveLength(300)
+    expect(got[0].description).toBe('first line')
+    expect(got.every((x) => x.description.length <= 200 && !x.description.includes('\n'))).toBe(true)
+    const { c: c2 } = await start({ turns: [[{ update: commandsUpdate([{ name: 'z'.repeat(300), description: 'y'.repeat(1500) }]) }, { stop: 'end_turn' }]] })
+    await bounded(c2.prompt('go'))
+    expect(c2.commands()[0].name).toHaveLength(100)
+    expect(c2.commands()[0].description).toHaveLength(200)
+  })
+})
+
 describe('openAcpConnection by session/load and session/resume', () => {
   it('load replays history as replaying updates, then later updates are live', async () => {
     const shown: HandshakeFacts[] = []

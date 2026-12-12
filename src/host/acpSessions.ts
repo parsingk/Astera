@@ -42,6 +42,7 @@ import path from 'node:path'
 import type { ProcFactory, ProcLike } from '../core/sessions/proc'
 import {
   openAcpConnection,
+  type AcpCommand,
   type AcpConfigOption,
   type AcpConnection,
   type AcpConnectionOptions,
@@ -109,6 +110,12 @@ export interface AcpFacts {
   /** The journal could not record everything (a failed write, an event it had to replace), also before a Host restart. */
   incomplete: boolean
   exitObserved?: boolean
+  /** What the agent's prompt accepts besides text (its initialize answer); null before it answered. */
+  prompt: { image: boolean; embeddedContext: boolean } | null
+  /** The options the record holds, a copy. */
+  configOptions: AcpConfigOption[]
+  /** How many command lists the live connection has taken; the `/` list is read again when it moves. */
+  commandsRev: number
 }
 
 export interface AcpSessionDeps {
@@ -145,6 +152,8 @@ export interface AcpSessionManager {
   has(id: string): boolean
   record(id: string): AcpSessionRecord | undefined
   facts(id: string): AcpFacts | undefined
+  /** The commands the agent last offered, as its connection holds them; undefined for an unknown id. */
+  commands(id: string): AcpCommand[] | undefined
   send(id: string, text: string, by?: { person: true }): Promise<ChatSendResult>
   turnOf(id: string): ChatTurnState | undefined
   cancel(id: string): Promise<{ outcome: 'confirmed' | 'unconfirmed' | 'not-running' }>
@@ -706,7 +715,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       put(s, draft)
     }
     // The live options, as the connection holds them; never the journal's redacted copy
-    if (u.update.sessionUpdate === 'config_option_update' && s.conn !== null) {
+    if ((u.update.sessionUpdate === 'config_option_update' || u.update.sessionUpdate === 'current_mode_update') && s.conn !== null) {
       s.rec.configOptions = s.conn.configOptions()
       void persist(s)
     }
@@ -1516,8 +1525,16 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         ...(r.restartOf !== undefined ? { restartOf: r.restartOf } : {}),
         trimmed: s.conv.trimmed,
         incomplete: r.journalIncomplete === true || s.journal?.incomplete === true,
-        ...(r.exitObserved !== undefined ? { exitObserved: r.exitObserved } : {})
+        ...(r.exitObserved !== undefined ? { exitObserved: r.exitObserved } : {}),
+        prompt: r.capabilities === null ? null : { image: r.capabilities.prompt.image, embeddedContext: r.capabilities.prompt.embeddedContext },
+        configOptions: structuredClone(r.configOptions),
+        commandsRev: s.conn?.commandsRev() ?? 0
       }
+    },
+
+    commands(id) {
+      const s = sessions.get(id)
+      return s === undefined ? undefined : (s.conn?.commands() ?? [])
     },
 
     async send(id, text) {

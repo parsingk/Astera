@@ -25,6 +25,8 @@ const ROUTED: [string, Record<string, unknown>, boolean][] = [
   ['sessions-read', { id: 'sess_1' }, false],
   ['sessions-conversation', { id: ACP }, true],
   ['sessions-conversation', { id: 'sess_1' }, false],
+  ['sessions-commands', { id: ACP }, true],
+  ['sessions-commands', { id: 'sess_1' }, false],
   ['sessions-facts', { id: ACP }, true],
   ['sessions-facts', { id: 'sess_1' }, false],
   ['sessions-stop', { id: ACP }, true],

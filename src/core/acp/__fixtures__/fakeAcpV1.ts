@@ -11,6 +11,7 @@ export interface FakeScenario {
   agentInfo?: { name: string; version: string } // default { name: 'fake-v1', version: '1.0.0' }
   loadSession?: boolean
   sessionCapabilities?: { resume?: boolean; close?: boolean }
+  promptCapabilities?: { image?: boolean; embeddedContext?: boolean }
   newSession?: { sessionId?: string; configOptions?: unknown[]; error?: { code: number; message: string } }
   history?: Record<string, unknown>[] // updates replayed by session/load (Task 3)
   loadPermission?: boolean // asks one permission during session/load (Task 3)

@@ -34,6 +34,7 @@ export function needsHostAcpSessions(cmd: string, args: Record<string, unknown>)
     case 'sessions-stop':
       return isAcpSessionId(args.id) || agentTerminal(args.id)
     case 'sessions-conversation':
+    case 'sessions-commands':
     case 'sessions-answer':
       return isAcpSessionId(args.id)
     case 'chats-pending':
