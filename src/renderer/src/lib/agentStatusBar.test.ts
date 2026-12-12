@@ -238,7 +238,6 @@ describe('App.tsx’s status bar', () => {
   it('shows an agent tab with the Claude bar’s items, its badge where the dot is, and no 5-hour chip', () => {
     const agent = between(') : agentBar ? (', ') : (', bar)
     expect(agent).toContain('<span className="status-account">\n              {agentBar.badge && <AgentBadge kind={agentBar.badge} />}\n              {agentBar.account}\n            </span>')
-    expect(agent).toContain('<span className="status-item">{agentBar.title}</span>')
     expect(agent).toContain('<span className="status-item status-path">{agentBar.cwd}</span>')
     expect(agent).toContain('{agentChipsShown(agentBarFacts) && (')
     expect(agent).toContain('<span className="status-metrics">')
@@ -254,6 +253,15 @@ describe('App.tsx’s status bar', () => {
     expect(agent).not.toContain('fiveHour')
     expect(agent).not.toContain('status-dot')
     expect(agent.match(/<UsageChip/g)).toHaveLength(2)
+  })
+
+  // Final review M-1: a session continued from History starts untitled, and an empty item doubled the bar's gap between the
+  // account and the folder. A Claude bar never draws an empty item, so the agent's draws its title only when it has one.
+  it('draws an agent tab’s title item only when it has a title', () => {
+    const agent = between(') : agentBar ? (', ') : (', bar)
+    expect(agent).toContain("{agentBar.title !== '' && <span className=\"status-item\">{agentBar.title}</span>}")
+    expect(agent.match(/<span className="status-item">\{agentBar\.title\}<\/span>/g)).toHaveLength(1)
+    expect(agent).not.toMatch(/^\s*<span className="status-item">\{agentBar\.title\}<\/span>$/m)
   })
 
   it('takes the agent tab on screen, terminal or chat, and only the facts read for that tab', () => {

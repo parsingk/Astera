@@ -7468,7 +7468,8 @@ export default function App(): React.JSX.Element {
               {agentBar.badge && <AgentBadge kind={agentBar.badge} />}
               {agentBar.account}
             </span>
-            <span className="status-item">{agentBar.title}</span>
+            {/* An untitled session (one continued from History starts so) draws no empty item: the bar's gap stays single, as a Claude bar's */}
+            {agentBar.title !== '' && <span className="status-item">{agentBar.title}</span>}
             <span className="status-item status-path">{agentBar.cwd}</span>
             {/* Only the chips the agent fills (Antigravity: no 5-hour bucket); none for OpenCode or a chat */}
             {agentChipsShown(agentBarFacts) && (
