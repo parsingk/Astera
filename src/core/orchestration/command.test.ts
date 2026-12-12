@@ -12104,6 +12104,23 @@ describe('run-create --coordinator-agent and --worker-account', () => {
     expect(deps.getState().jobs).toEqual([])
   })
 
+  it('jobs-create from the app carries coordinatorLimitResume to the Job, hides it from the public Job, and refuses any other caller', async () => {
+    const { deps, as } = setup()
+    const app = { sessionId: '', role: 'app' as const }
+    const r = await as(app, { ...base, coordinatorAgent: 'ext_agy', coordinatorLimitResume: { prompt: 'go on' } }, 'jobs-create')
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(deps.getState().jobs[0].coordinatorLimitResume).toEqual({ prompt: 'go on' })
+    // The Job as a script reads it (jobs create, jobs get, run-create) does not carry the app's own choice
+    expect(publicFor('jobs-create', r.body)).not.toHaveProperty('coordinatorLimitResume')
+    expect(publicFor('jobs-get', deps.getState().jobs[0])).not.toHaveProperty('coordinatorLimitResume')
+    expect(publicFor('jobs-get', deps.getState().jobs[0])).toMatchObject({ coordinatorAgentId: 'ext_agy' })
+    for (const caller of [person, { sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'controller' as const }]) {
+      const refused = await as(caller, { ...base, coordinatorAgent: 'ext_agy', coordinatorLimitResume: {} }, 'jobs-create')
+      expect(refused.status).toBe(403)
+    }
+    expect(deps.getState().jobs).toHaveLength(1)
+  })
+
   it('refuses --worker-account without --coordinator-agent (1)', async () => {
     const { deps, as } = setup()
     expect(said(await as(person, { ...base, workerAccount: 'acc_c' }))).toEqual([400, '--worker-account goes with --coordinator-agent'])

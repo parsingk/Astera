@@ -49,6 +49,43 @@ describe('startAgentCoordinator', () => {
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ coordinator: true, limitResume: { prompt: 'go on' } }), { callerBoxed: false })
   })
 
+  // The manager refuses a limit resume for any agent but Antigravity (LIMIT_RESUME_UNSUPPORTED), as the real one does
+  const managerCreate = (preset: string) =>
+    vi.fn(async (o: { limitResume?: unknown }): Promise<HostSession> => {
+      if (o.limitResume !== undefined && preset !== 'antigravity')
+        throw Object.assign(new Error('cannot be asked to go on when its limit lifts'), { code: 'LIMIT_RESUME_UNSUPPORTED' })
+      return row
+    })
+
+  it('a Job\'s choice is dropped, with one log line, when the agent is no longer Antigravity: the Run still starts', async () => {
+    const create = managerCreate('opencode')
+    const log = vi.fn()
+    expect(await startAgentCoordinator({ specsDir: dir, terminals: { create }, log }, { ...run, limitResume: { prompt: 'go on' } })).toEqual({ sessionId: row.id })
+    const last = create.mock.calls[create.mock.calls.length - 1][0]
+    expect(last).not.toHaveProperty('limitResume')
+    expect(last).toMatchObject({ coordinator: true, agentId: 'ext_0000a9a9' })
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(log).toHaveBeenCalledWith('agent coordinator ext_0000a9a9: limit resume dropped, the agent is no longer Antigravity')
+  })
+
+  it('an Antigravity coordinator still gets the choice, and nothing is logged', async () => {
+    const create = managerCreate('antigravity')
+    const log = vi.fn()
+    await startAgentCoordinator({ specsDir: dir, terminals: { create }, log }, { ...run, limitResume: { prompt: 'go on' } })
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(create.mock.calls[0][0]).toMatchObject({ limitResume: { prompt: 'go on' } })
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  it('another refusal with a choice still rejects', async () => {
+    const refused = Object.assign(new Error('hidden'), { code: 'NOT_FOUND' })
+    const create = vi.fn(async (): Promise<HostSession> => {
+      throw refused
+    })
+    await expect(startAgentCoordinator({ specsDir: dir, terminals: { create } }, { ...run, limitResume: {} })).rejects.toBe(refused)
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
   it('a create that fails rejects with its error', async () => {
     const refused = Object.assign(new Error('no agent is registered as ext_0000a9a9'), { code: 'NOT_FOUND' })
     const create = vi.fn(async (): Promise<HostSession> => {

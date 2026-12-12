@@ -1478,7 +1478,7 @@ export function hostOrchDeps(a: {
     if ((s as { sandbox?: unknown }).sandbox !== undefined) throw new Error('an Antigravity or OpenCode coordinator never starts in a sandbox')
     if (!agentTerminals || a.specsDir === undefined)
       throw new Error('this Astera Host cannot start an Antigravity or OpenCode coordinator: it was started without the astera command')
-    return startAgentCoordinator({ specsDir: a.specsDir, terminals: agentTerminals }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief, ...(s.limitResume !== undefined ? { limitResume: s.limitResume } : {}) })
+    return startAgentCoordinator({ specsDir: a.specsDir, terminals: agentTerminals, log: a.log }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief, ...(s.limitResume !== undefined ? { limitResume: s.limitResume } : {}) })
   }
 
   return {

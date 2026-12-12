@@ -22,6 +22,37 @@ export function coordinatorLimitOffered(agentsOffered: boolean, groups: readonly
   return agentsOffered && value?.kind === 'agent' && pickItemOf(groups, value)?.kind === 'antigravity'
 }
 
+type LimitState = { on: boolean; onOn: (v: boolean) => void; prompt: string; onPrompt: (v: string) => void }
+
+/** A tick and its text do not outlive the pick they were made for: they are cleared where the row is not offered. */
+export function resetLimitUnlessOffered(offered: boolean, limit: LimitState): void {
+  if (offered) return
+  if (limit.on) limit.onOn(false)
+  if (limit.prompt !== '') limit.onPrompt('')
+}
+
+/** The limit auto-resume row of an Antigravity coordinator (release step 9, preview), drawn below the worker-account row. */
+export function CoordinatorLimit({
+  agentsOffered, groups, value, limit
+}: {
+  agentsOffered: boolean
+  groups: readonly PickGroup[]
+  value: SessionPick | null
+  limit: LimitState
+}): React.JSX.Element | null {
+  const offered = coordinatorLimitOffered(agentsOffered, groups, value)
+  const { on, onOn, prompt, onPrompt } = limit
+  useEffect(() => {
+    resetLimitUnlessOffered(offered, { on, onOn, prompt, onPrompt })
+  }, [offered, on, onOn, prompt, onPrompt])
+  if (!offered) return null
+  return (
+    <div className="field">
+      <LimitResumeRow on={on} onOn={onOn} prompt={prompt} onPrompt={onPrompt} />
+    </div>
+  )
+}
+
 /** The coordinator of a new Job, as New Session picks its account: Claude and Codex accounts, and, where the Host offers
  *  them, the terminal-capable Antigravity and OpenCode agents with the catalog's "unverified" beside them. An agent is
  *  given the Claude/Codex account it may hand work to. With no agent to list the field is the plain account list it always
@@ -38,7 +69,7 @@ export function CoordinatorField({
   onWorkerAccount: (id: string) => void
   door: Pick<OrchDoor, 'command' | 'runtimeId' | 'projectKey'>
   /** The limit auto-resume choice an Antigravity coordinator is started with: whether it is ticked and its text. */
-  limit?: { on: boolean; onOn: (v: boolean) => void; prompt: string; onPrompt: (v: string) => void }
+  limit?: LimitState
   /** Drawn at the end of the field (a note about the account list). */
   children?: React.ReactNode
 }): React.JSX.Element {
@@ -87,13 +118,6 @@ export function CoordinatorField({
     if (agent === null || accounts.length === 0) return
     if (workerAccountId === null || !accounts.some((a) => a.id === workerAccountId)) onWorkerAccount(accounts[0].id)
   }, [agent, accounts, workerAccountId, onWorkerAccount])
-  const limitOffered = limit !== undefined && coordinatorLimitOffered(agentsOffered, groups, value)
-  // A tick does not outlive the pick it was made for: it is sent only for an Antigravity coordinator
-  const limitOn = limit?.on === true
-  const limitOnOn = limit?.onOn
-  useEffect(() => {
-    if (limitOn && !limitOffered) limitOnOn?.(false)
-  }, [limitOn, limitOffered, limitOnOn])
   const listsAgents = coordinatorListsAgents(agentsOffered, groups, value)
   const agentName = item !== undefined && item.kind !== 'custom' ? PICK_KIND_LABEL[item.kind].replace('(Gemini)', '') : (item?.name ?? '')
 
@@ -121,11 +145,7 @@ export function CoordinatorField({
           {agentName !== '' && <p className="modal-hint">{t('jobs.new.workerAccountHint', { agent: agentName })}</p>}
         </div>
       )}
-      {limitOffered && (
-        <div className="field">
-          <LimitResumeRow on={limit.on} onOn={limit.onOn} prompt={limit.prompt} onPrompt={limit.onPrompt} />
-        </div>
-      )}
+      {limit !== undefined && <CoordinatorLimit agentsOffered={agentsOffered} groups={groups} value={value} limit={limit} />}
     </>
   )
 }

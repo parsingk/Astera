@@ -421,6 +421,18 @@ describe('jobs-create-from-source and jobs-create-from-issue with an agent coord
     expect(fromPlugin.body).toMatchObject({ coordinatorAgentId: 'ext_agy', workerAccountId: 'acc_c' })
   })
 
+  it('jobs-create-from-source forwards the app\'s coordinatorLimitResume to the Job, and refuses it from another caller', async () => {
+    const { deps, projectId } = withAgents()
+    const app = { sessionId: '', role: 'app' as const }
+    const agent = { coordinatorAgent: 'ext_agy', workerAccount: 'acc_c', coordinatorLimitResume: { prompt: 'go on' } }
+    const made = await handleCommand(deps, app, 'jobs-create-from-source', { source: 'github', item: '12', project: projectId, ...agent })
+    expect(made.status, JSON.stringify(made.body)).toBe(200)
+    expect(deps.getState().jobs[0]).toMatchObject({ coordinatorAgentId: 'ext_agy', coordinatorLimitResume: { prompt: 'go on' } })
+    const refused = await handleCommand(deps, { sessionId: 'sess_agent', role: 'cli' }, 'jobs-create-from-source', { source: 'github', item: '12', project: projectId, ...agent })
+    expect(refused.status).toBe(403)
+    expect(deps.getState().jobs).toHaveLength(1)
+  })
+
   it('refuses an agent coordinator beside an account, and a worker account alone, making no Job', async () => {
     const { deps, projectId } = withAgents()
     const item = { source: LINEAR, item: 'ENG-1', project: projectId }

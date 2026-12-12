@@ -7,7 +7,7 @@ import { CATALOGS, LANGS } from '../../../core/i18n'
 import type { Account } from '../../../core/types'
 import { sessionPickGroups } from '../lib/sessionPick'
 import { AccountSelect } from './AccountSelect'
-import { CoordinatorField, coordinatorLimitOffered, coordinatorListsAgents } from './CoordinatorField'
+import { CoordinatorField, CoordinatorLimit, coordinatorLimitOffered, coordinatorListsAgents, resetLimitUnlessOffered } from './CoordinatorField'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key) })
@@ -75,6 +75,52 @@ describe('CoordinatorField', () => {
     const limit = { on: true, onOn: () => {}, prompt: '', onPrompt: () => {} }
     expect(field({ limit })).toBe(field())
     expect(field({ value: { kind: 'agent', id: 'ext_0000000a' }, limit })).not.toContain('session.new.rollLabel')
+  })
+
+  describe('the limit row, drawn with the registrations the field reads', () => {
+    const regs = [
+      { id: 'ext_0000000a', name: 'Antigravity', command: 'agy', args: [], preset: 'antigravity' as const },
+      { id: 'ext_0000000b', name: 'OpenCode', command: 'opencode', args: [], preset: 'opencode' as const }
+    ]
+    const g = sessionPickGroups({ sessionKind: 'terminal', accounts, regs, commandExists: {}, usage: {}, now: 0, terminalAgents: true, chatAccounts: false, chatAgents: false })
+    const limit = { on: false, onOn: () => {}, prompt: '', onPrompt: () => {} }
+    const row = (value: React.ComponentProps<typeof CoordinatorLimit>['value'], agentsOffered = true, over = limit): string =>
+      renderToStaticMarkup(React.createElement(CoordinatorLimit, { agentsOffered, groups: g, value, limit: over }))
+    it('an Antigravity pick draws the row, unticked and with the preview mark, and no text input', () => {
+      const html = row({ kind: 'agent', id: 'ext_0000000a' })
+      expect(html).toContain('session.new.rollLabel')
+      expect(html).toContain('session.new.previewMark')
+      expect(html).toContain('type="checkbox"')
+      expect(html).not.toContain('checked')
+      expect(html).not.toContain('roll-prompt-input')
+      expect(row({ kind: 'agent', id: 'ext_0000000a' }, true, { ...limit, on: true, prompt: 'go on' })).toContain('value="go on"')
+    })
+    it('an OpenCode, Claude or Codex (account) pick, no pick, and a remote runtime draw none', () => {
+      expect(row({ kind: 'agent', id: 'ext_0000000b' })).toBe('')
+      expect(row({ kind: 'account', id: 'acc_1' })).toBe('')
+      expect(row(null)).toBe('')
+      // A remote runtime offers no agents (agentCoordinatorsOffered), so even an Antigravity pick draws none
+      expect(row({ kind: 'agent', id: 'ext_0000000a' }, false)).toBe('')
+    })
+    it('the pick changing away clears the tick and the text; an Antigravity pick keeps them', () => {
+      const clear = () => ({ on: true, onOn: vi.fn(), prompt: 'go on', onPrompt: vi.fn() })
+      const gone = clear()
+      resetLimitUnlessOffered(false, gone)
+      expect(gone.onOn).toHaveBeenCalledWith(false)
+      expect(gone.onPrompt).toHaveBeenCalledWith('')
+      const kept = clear()
+      resetLimitUnlessOffered(true, kept)
+      expect(kept.onOn).not.toHaveBeenCalled()
+      expect(kept.onPrompt).not.toHaveBeenCalled()
+      // Text left without a tick is cleared too, and an untouched row is not written to
+      const text = { on: false, onOn: vi.fn(), prompt: 'x', onPrompt: vi.fn() }
+      resetLimitUnlessOffered(false, text)
+      expect(text.onPrompt).toHaveBeenCalledWith('')
+      const idle = { on: false, onOn: vi.fn(), prompt: '', onPrompt: vi.fn() }
+      resetLimitUnlessOffered(false, idle)
+      expect(idle.onOn).not.toHaveBeenCalled()
+      expect(idle.onPrompt).not.toHaveBeenCalled()
+    })
   })
 
   it('reads its label as c102087c did in every language', () => {

@@ -79,6 +79,14 @@ describe('createSourcesRoute', () => {
     ])
   })
 
+  it('sends the coordinator agent\'s limit-resume choice as the window gave it', async () => {
+    const { route, sent } = host({ ...found, 'jobs-create-from-source': { status: 200, body: { id: 'job_1' } } })
+    await route.create({ source: 'github', item: '12', projectPath: 'D:/p', coordinatorAgent: 'ext_ag', coordinatorLimitResume: { prompt: 'go on' } })
+    expect(sent.filter((s) => s.cmd === 'jobs-create-from-source').map((s) => s.args)).toEqual([
+      { source: 'github', item: '12', project: 'proj_1', coordinatorAgent: 'ext_ag', coordinatorLimitResume: { prompt: 'go on' } }
+    ])
+  })
+
   it('makes a Job in the project, convergence only when asked for, and none for a folder the Host does not know', async () => {
     const { route, sent } = host({ ...found, 'jobs-create-from-source': { status: 200, body: { id: 'job_1' } } })
     expect(await route.create({ source: 'github', item: '12', projectPath: 'D:/p', coordinatorAccount: 'acc_1', convergence: true })).toEqual({ ok: true, body: { id: 'job_1' } })
