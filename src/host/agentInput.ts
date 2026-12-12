@@ -1,4 +1,5 @@
-// The Host's one input path into agent sessions for the scheduler and Slack (release step 5). An Enter at a confirm
+// The Host's one input path into agent sessions for the scheduler, Slack (release step 5) and the app's browser send
+// (release step 7, a person's, as a Slack reply is). An Enter at a confirm
 // prompt approves it, so nothing is typed unless the agent is free right now (agentTerminalBusy: alive, waiting, no
 // prompt; working, a prompt, an unread state and a gone session all refuse), and the Enter is not sent when a prompt
 // opened while the text was being drawn. An `acp_` chat session takes the text as one structured prompt through its
@@ -6,7 +7,7 @@
 import { agentTerminalBusy } from '../core/agentTerminals/busy'
 import type { SessionState } from '../core/hooks/sessionState'
 import { untilEnter } from '../core/sessions/sessionDriver'
-import { agentInputText, type AgentInput, type AgentInputResult } from '../core/sessions/agentInput'
+import { agentInputText, type AgentInput, type AgentInputBy, type AgentInputResult } from '../core/sessions/agentInput'
 import type { AcpSessionManager } from './acpSessions'
 
 type Turn = { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null }
@@ -49,14 +50,15 @@ export function createAgentInput(d: {
     }
   }
 
-  const toTerminal = async (id: string, text: string, by: 'schedule' | 'slack'): Promise<AgentInputResult> => {
+  const toTerminal = async (id: string, text: string, by: AgentInputBy): Promise<AgentInputResult> => {
     const before = d.agentTurn(id)
     if (before === null) return { ok: false, code: 'NOT_FOUND' }
     if (!before.alive) return { ok: false, code: 'ENDED' }
     if (agentTerminalBusy(before)) return { ok: false, code: 'BUSY', reason: busyReason(before) }
     const pty = d.agentPty(id)
     if (pty === null) return { ok: false, code: 'ENDED' }
-    const person = by === 'slack' ? ({ person: true } as const) : undefined
+    // A Slack reply and the app's send are a person's typing; a schedule's round is not
+    const person = by === 'slack' || by === 'person' ? ({ person: true } as const) : undefined
     const wroteAt = now()
     d.write(pty, text, person)
     await untilEnter({

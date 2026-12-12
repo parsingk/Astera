@@ -1,11 +1,43 @@
 import { useEffect, useState } from 'react'
+import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
 import { backdropProps } from '../lib/backdrop'
-import { Select } from './Select'
+import { Select, type SelectOption } from './Select'
 
 /** What attaching did: put in the session's input, refused because the session is holding a dialog, refused because
  *  it cannot take this paste now (or no longer fits), or refused because the file changed since the piece was taken. */
 export type AttachOutcome = 'sent' | 'waiting' | 'notReady' | 'changed'
+
+/** A session the piece may go to, named with its account (sessions in one folder are all named after it), marked when it
+ *  is a chat session and when an agent or Astera started it. An Antigravity or OpenCode session's tab (`agentTab`, release
+ *  step 7) comes after the Claude/Codex sessions: its title is its name, else its title, else '' (then its account, the
+ *  registration label, names it alone), and `prompt` says it shows a confirmation prompt now. */
+export interface ContextTarget {
+  id: string
+  title: string
+  account: string
+  chat: boolean
+  agent: boolean
+  agentTab?: { prompt: boolean }
+}
+
+/** The picker's rows. The account is in the label itself: the closed picker shows the label only, and that is the choice
+ *  that counts. A Claude/Codex session's row is what it always was. An agent tab's is in the same form, without a leading
+ *  " · " when it has no title, and cannot be picked while it shows a prompt (a paste there would answer it), which its row
+ *  says at its right edge. */
+export function contextTargetItems(sessions: ReadonlyArray<ContextTarget>, t: (key: MessageKey) => string): SelectOption[] {
+  return sessions.map((s) => ({
+    value: s.id,
+    label: `${s.agentTab && s.title === '' ? s.account : `${s.title} · ${s.account}`}${s.chat ? ` · ${t('context.preview.chatSession')}` : ''}${s.agent ? ` · ${t('context.preview.agentSession')}` : ''}`,
+    ...(s.agentTab?.prompt ? { disabled: true, meta: t('context.preview.promptOpen') } : {})
+  }))
+}
+
+/** A target as a refusal names it: its title, or an agent tab's registration label when it has none. */
+export function contextTargetName(s: ContextTarget | undefined): string {
+  if (!s) return ''
+  return s.agentTab && s.title === '' ? s.account : s.title
+}
 
 /**
  * The step between a piece of the workbench and an agent (spec W4: the person sees the scope before it is sent). It
@@ -42,15 +74,13 @@ export function ContextPreview({
   dirty: boolean
   /** Several ranges were selected; only the main one goes. */
   mainOnly: boolean
-  /** The sessions that may receive it (sessionFits), the first chosen, each named with its account (sessions in one
-   *  folder are all named after it), marked when it is a chat session and when an agent or Astera started it. Never
-   *  empty. */
-  sessions: ReadonlyArray<{ id: string; title: string; account: string; chat: boolean; agent: boolean }>
+  /** The sessions that may receive it (sessionFits), the first that can be picked chosen (ContextTarget). Never empty. */
+  sessions: ReadonlyArray<ContextTarget>
   onAttach: (sessionId: string) => Promise<AttachOutcome>
   onClose: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
-  const [target, setTarget] = useState(sessions[0]?.id ?? '')
+  const [target, setTarget] = useState(sessions.find((s) => s.agentTab?.prompt !== true)?.id ?? '')
   const [problem, setProblem] = useState<string | null>(null)
   const [changed, setChanged] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -78,7 +108,7 @@ export function ContextPreview({
       setProblem(null)
       return
     }
-    const name = sessions.find((s) => s.id === target)?.title ?? ''
+    const name = contextTargetName(sessions.find((s) => s.id === target))
     setProblem(outcome === 'waiting' ? t('preview.design.sendWaiting', { name }) : t('context.preview.notReady'))
   }
 
@@ -90,8 +120,7 @@ export function ContextPreview({
         <div className="field">
           <label>{t('context.preview.session')}</label>
           <Select
-            // The account in the label itself: the closed picker shows the label only, and that is the choice that counts
-            items={sessions.map((s) => ({ value: s.id, label: `${s.title} · ${s.account}${s.chat ? ` · ${t('context.preview.chatSession')}` : ''}${s.agent ? ` · ${t('context.preview.agentSession')}` : ''}` }))}
+            items={contextTargetItems(sessions, t)}
             value={target}
             onChange={(v) => {
               setTarget(v)

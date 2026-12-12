@@ -91,6 +91,25 @@ describe('createAgentInput', () => {
     expect(c.writes.map((w) => w.by)).toEqual([undefined, undefined])
   })
 
+  // Release step 7: the browser's send from the app is a person's, under the same checks as every other delivery
+  it("a person's delivery from the app writes as a person, and only when the agent is free", async () => {
+    const p = rig()
+    expect(await p.input.deliver(AGT, 'look at this', 'person')).toEqual({ ok: true })
+    expect(p.writes).toEqual([
+      { data: 'look at this', by: { person: true } },
+      { data: '\r', by: { person: true } }
+    ])
+    const prompt = rig([{ alive: true, state: 'waiting', prompt: 'permission' }])
+    expect(await prompt.input.deliver(AGT, 'go', 'person')).toEqual({ ok: false, code: 'BUSY', reason: 'prompt' })
+    const working = rig([{ alive: true, state: 'working', prompt: null }])
+    expect(await working.input.deliver(AGT, 'go', 'person')).toEqual({ ok: false, code: 'BUSY', reason: 'working' })
+    expect(prompt.writes.length + working.writes.length).toBe(0)
+    // A prompt that opened while the text was drawn gets no Enter
+    const late = rig([FREE, { alive: true, state: 'waiting', prompt: 'question' }])
+    expect(await late.input.deliver(AGT, 'go', 'person')).toEqual({ ok: false, code: 'BUSY', reason: 'prompt', typed: true })
+    expect(late.writes).toEqual([{ data: 'go', by: { person: true } }])
+  })
+
   it('agentInputText', async () => {
     expect(agentInputText('a\r\nb\n\nc')).toBe('a b c')
     expect(agentInputText('a\x1bb\x03c')).toBe('abc')

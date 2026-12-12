@@ -152,6 +152,8 @@ export function AgentTerminalPane({
           onOpenUrl={onOpenUrl}
           onOpenFile={onOpenFile}
           onOpenFolder={onOpenFolder}
+          // The editor's and the problems list's text for this session pastes here (release step 7, lib/agentSendHold.ts)
+          pasteId={tab.sessionId}
         />
       )}
     </>

@@ -35,7 +35,7 @@ import { KeyedRunDetail } from './components/RunDetail'
 import { NewRunModal } from './components/NewRunModal'
 import { CommandPalette } from './components/CommandPalette'
 import { TitlebarSearch, titlebarSearchTarget } from './components/TitlebarSearch'
-import { ContextPreview, type AttachOutcome } from './components/ContextPreview'
+import { ContextPreview, type AttachOutcome, type ContextTarget } from './components/ContextPreview'
 import { contentRevision, contextText, isUnder, sessionFits, type ContextRef } from '../../core/context/contextRef'
 import { logContext, problemsContext, selectionContext } from './lib/contextSources'
 import { problemsObjective } from './lib/problemsDraft'
@@ -207,6 +207,7 @@ import {
   agentRenameValue,
   agentTabAfterSync,
   agentTitleAfterClear,
+  agentTerminalRefusalMessage,
   agentTerminalRowsOf,
   agentTerminalTabOfHeld,
   closeAgentTerminal,
@@ -222,6 +223,20 @@ import {
   type AgentTerminalTab
 } from './lib/agentTerminals'
 import { agentBarOf, agentChipsShown, sessionCountText, sessionFactsOf, type SessionFacts } from './lib/agentStatusBar'
+import {
+  acpSendNow,
+  agentSendAnswer,
+  agentSendLabel,
+  agentSendName,
+  agentSendTargetOf,
+  agentSendTargets,
+  agentTerminalSendNow,
+  createAgentSendHold,
+  pasteWhenFree,
+  type AgentSendOutcome,
+  type AgentSendTarget,
+  type HeldSend
+} from './lib/agentSendHold'
 import { AgentBadge } from './components/ProviderBadge'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
 import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
@@ -727,6 +742,21 @@ export default function App(): React.JSX.Element {
     })
   /** The open tabs after a state of one session. */
   const applyAgentState = (s: AgentTerminalState): void => mapAgentTabs((a) => withAgentState(a, s))
+  // Release step 7: a send from the editor, the problems list or the browser to an Antigravity or OpenCode session waits
+  // here while its agent is not free (the person's answer: put it in when it is done), one per session, the newest in place
+  // of the one waiting, and none once its tab closes or its session ends. In memory only, so nothing outlives a quit. Its
+  // delivery and its words are set where they can read the tabs (deliverAgentSend, sayAgentSend).
+  const agentSendDeliverRef = useRef<(id: string, item: HeldSend) => Promise<AgentSendOutcome>>(async () => 'gone')
+  const agentSendNotifyRef = useRef<(id: string, what: 'held' | 'replaced' | 'dropped' | 'sent') => void>(() => {})
+  const [agentSendHold] = useState(() =>
+    createAgentSendHold({
+      deliver: (id, item) => agentSendDeliverRef.current(id, item),
+      notify: (id, what) => agentSendNotifyRef.current(id, what)
+    })
+  )
+  /** What a delivery said for each session, shown by the next word of the hold: which input it went into, or why the Host
+   *  refused it. */
+  const agentSendSaidRef = useRef(new Map<string, string>())
   /** 이름을 고치고 있는 세션 탭. 더블클릭과 우클릭 메뉴가 같은 자리를 연다 */
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null)
   /** 이름 고치기가 끝났다. title 이 null 이면 취소다.
@@ -924,7 +954,7 @@ export default function App(): React.JSX.Element {
     stripped: number
     dirty: boolean
     mainOnly: boolean
-    sessions: Array<{ id: string; title: string; account: string; chat: boolean; agent: boolean }>
+    sessions: ContextTarget[]
   } | null>(null)
   /** 레일의 탐색기 버튼 툴팁. 사용자가 키를 바꿨으면 바꾼 키가 나와야 하므로 기본값이 아니라 해석된
    *  바인딩에서 읽는다. 그 액션의 키를 모두 지운 사용자에게는 이름만 남는다 */
@@ -2146,6 +2176,9 @@ export default function App(): React.JSX.Element {
         ...(s.customTitle === undefined && held?.customTitle !== undefined ? { customTitle: held.customTitle } : {})
       })
       applyAgentState(s)
+      // A send waiting for this session goes by what it now is: its end drops it, a free agent takes it
+      if (!s.alive) agentSendHold.drop(s.id)
+      else agentSendHold.state(s.id, agentTerminalSendNow(s) === 'free')
     })
     return () => {
       offCreated()
@@ -2764,12 +2797,16 @@ export default function App(): React.JSX.Element {
     setAcpTabs((prev) => prev.filter((a) => a.id !== id))
     setAcpStatus(({ [id]: _s, ...rest }) => rest)
     dropTabFromTree(tabId)
+    // A send waiting for it goes with its tab
+    agentSendHold.drop(id)
   }
   /** An agent terminal session's tab, gone with its terminal. */
   const dropAgentTab = (id: string, tabId: string = sessionTab(id)): void => {
     updateAgentTabs((prev) => prev.filter((a) => a.sessionId !== id))
     setAgentBodies(({ [id]: _b, ...rest }) => rest)
     dropTabFromTree(tabId)
+    // A send waiting for it goes with its tab
+    agentSendHold.drop(id)
   }
   /** An agent terminal session's end: its tab menu's End session and the End its head row offers after a refusal (a tab's
    *  close ends it in the background since round 3, G5: closeWorkbenchTab). Through the Host's stop, which ends the agent
@@ -4052,11 +4089,23 @@ export default function App(): React.JSX.Element {
         seen: acpSeenRef.current,
         callOf: localAcpCall,
         stopped: () => stopped,
-        onUpdate: (next) => setAcpTabs((prev) => prev.map((a) => (a.id === next.id ? next : a))),
+        onUpdate: (next) => {
+          // The ref at once too, so a send waiting for a chat goes by this look (below) and its delivery reads it
+          acpTabsRef.current = acpTabsRef.current.map((a) => (a.id === next.id ? next : a))
+          setAcpTabs((prev) => prev.map((a) => (a.id === next.id ? next : a)))
+        },
         onStatus: (id, status) => setAcpStatus((prev) => (prev[id] === status ? prev : { ...prev, [id]: status })),
         onWaiting: (row, route) => window.api.notify.remoteWaiting({ key: row.id, title: acpTabTitle(acpTabOf(row, route)) })
       })
       if (!stopped && known.size > 0) acpKnownRef.current = known
+      // A send waiting for a chat goes by this look (release step 7): one that ended drops it, one ready takes it, and one
+      // this look did not list is not known to be free
+      if (!stopped)
+        for (const tab of acpTabsRef.current) {
+          const now = known.has(tab.id) ? acpSendNow(tab) : 'busy'
+          if (now === 'gone') agentSendHold.drop(tab.id)
+          else agentSendHold.state(tab.id, now === 'free')
+        }
       // G2: a session started from a shell or by an agent, running and never tabbed here, gets a tab in the background, as a
       // Claude/Codex one does through session:created; only once the restore said which tabs come back
       if (!stopped && layoutRestoredRef.current) for (const tab of acpTabsToAdopt(known, acpTabbedRef.current)) openAcpSessionRef.current(tab, null, true)
@@ -4711,10 +4760,25 @@ export default function App(): React.JSX.Element {
           if (pane) setActivePaneId(pane.id)
         }}
         onOpenExternal={(url) => void window.api.system.openExternal(url)}
-        sessions={sessions
-          .filter((s) => s.cwd === b.projectRoot && s.status !== 'exited')
-          .map((s) => ({ id: s.id, title: s.title, busy: busy[s.id] === true }))}
+        sessions={[
+          ...sessions
+            .filter((s) => s.cwd === b.projectRoot && s.status !== 'exited')
+            .map((s) => ({ id: s.id, title: s.title, busy: busy[s.id] === true })),
+          // An Antigravity or OpenCode session's tab in this project (release step 7), after them, named as in the send window
+          ...agentSendTargets({ terminals: agentTabs, chats: acpTabs, status: acpStatus, t })
+            .filter((a) => a.cwd === b.projectRoot)
+            .map((a) => ({ id: a.id, title: agentSendLabel(a), busy: a.busy, prompt: a.now === 'prompt' }))
+        ]}
         onSendToSession={(sessionId, text) => {
+          // An Antigravity or OpenCode session (release step 7): never while it shows a prompt; else through the hold, which
+          // submits it by the Host's agent-send now when the agent is free and else once it is, and says which
+          if (isAgentTerminalId(sessionId) || isAcpSessionId(sessionId)) {
+            const target = agentSendTargetNow(sessionId)
+            if (target === null || target.now === 'gone') return 'no-terminal'
+            if (target.now === 'prompt') return 'waiting'
+            agentSendHold.send(sessionId, { text, submit: true }, target.now === 'free')
+            return 'handed'
+          }
           // A session showing a dialog swallows the paste and answers the dialog with the Enter that
           // follows it, leaving no sign the batch was ever sent. Checked before anything is written.
           const screen = sessionBus.screenOf(sessionId)
@@ -5642,7 +5706,12 @@ export default function App(): React.JSX.Element {
       // A session an agent or Astera started (a Job's coordinator, a worker) is typed into and submitted by Astera, which
       // would send the pasted context with its own message: offered last, marked, never the default
       .sort((a, b) => Number(a.startedBy === 'agent') - Number(b.startedBy === 'agent'))
-    if (fitting.length === 0) {
+    // An Antigravity or OpenCode session's tab in the piece's folder (release step 7), offered after them; none open, the
+    // list is what it was
+    const agents = agentSendTargets({ terminals: agentTabsRef.current, chats: acpTabsRef.current, status: acpStatus, t }).filter((a) =>
+      sessionFits(ref, { cwd: a.cwd, alive: true })
+    )
+    if (fitting.length === 0 && agents.length === 0) {
       // A row of a Job's worker folder fits only a session working there: say which folder (final review I3)
       toast.info(currentProject && isUnder(currentProject, ref.root) ? t('context.noSession') : t('context.noSessionIn', { folder: ref.root }))
       return
@@ -5655,13 +5724,16 @@ export default function App(): React.JSX.Element {
       stripped: made.stripped,
       dirty: more.dirty === true,
       mainOnly: more.mainOnly === true,
-      sessions: fitting.map((s) => ({
-        id: s.id,
-        title: s.title,
-        account: accounts.find((a) => a.id === s.accountId)?.label ?? s.accountId,
-        chat: sessionKindOf(s) === 'chat',
-        agent: s.startedBy === 'agent'
-      }))
+      sessions: [
+        ...fitting.map((s) => ({
+          id: s.id,
+          title: s.title,
+          account: accounts.find((a) => a.id === s.accountId)?.label ?? s.accountId,
+          chat: sessionKindOf(s) === 'chat',
+          agent: s.startedBy === 'agent'
+        })),
+        ...agents.map((a) => ({ id: a.id, title: a.title, account: a.account, chat: a.chat, agent: false, agentTab: { prompt: a.now === 'prompt' } }))
+      ]
     })
   }
   const openSelectionContext = (): void => {
@@ -5702,6 +5774,18 @@ export default function App(): React.JSX.Element {
         return 'changed' // gone, or no longer readable: it is not what was taken
       }
     }
+    // An Antigravity or OpenCode session's tab (release step 7): the same checks, then through the hold, which puts the text
+    // in its input now when the agent is free and else once it is, never submitted
+    if (isAgentTerminalId(sessionId) || isAcpSessionId(sessionId)) {
+      const target = agentSendTargetNow(sessionId)
+      if (target === null || target.now === 'gone' || !sessionFits(p.ref, { cwd: target.cwd, alive: true })) return 'notReady'
+      if (target.now === 'prompt') return 'waiting'
+      // A terminal's paste is asked now, as a Claude terminal's is; a chat's composer is there only while its tab shows
+      if (!target.chat && !sessionBus.canPaste(sessionId, p.text)) return 'notReady'
+      agentSendHold.send(sessionId, { text: p.text, submit: false }, target.now === 'free')
+      setContextPreview(null)
+      return 'sent'
+    }
     const s = sessionsRef.current.find((x) => x.id === sessionId)
     if (!s || !sessionFits(p.ref, { cwd: s.cwd, alive: s.status !== 'exited' })) return 'notReady'
     const screen = sessionBus.screenOf(sessionId)
@@ -5715,6 +5799,67 @@ export default function App(): React.JSX.Element {
     setContextPreview(null)
     return 'sent'
   }
+  /** An open Antigravity or OpenCode tab as a send reads it now (lib/agentSendHold.ts), or null when none is open for it. */
+  const agentSendTargetNow = (id: string): AgentSendTarget | null => {
+    const terminal = agentTabsRef.current.find((a) => a.sessionId === id)
+    if (terminal) return agentSendTargetOf({ terminal }, t)
+    const chat = acpTabsRef.current.find((a) => a.id === id)
+    return chat ? agentSendTargetOf({ chat }, t) : null
+  }
+  /** A send the hold puts in (lib/agentSendHold.ts), the session read again now, at the moment it goes (spec §2: never while
+   *  it is not free or shows a prompt). The editor's and the problems list's text goes into the tab's input as a Claude
+   *  session's does, its tab first, never submitted: a terminal's xterm paste, a chat's composer, each read again before the
+   *  paste. The browser's is submitted by the Host's `agent-send` as the person's, which types only while the agent is free
+   *  and holds the Enter back when a prompt opens meanwhile. */
+  const deliverAgentSend = async (id: string, item: HeldSend): Promise<AgentSendOutcome> => {
+    const target = agentSendTargetNow(id)
+    if (target === null) return 'gone'
+    if (target.now !== 'free') return target.now
+    const name = agentSendName(target)
+    if (!item.submit) {
+      // A chat's composer mounts with its tab and opens once its facts are read: tried again until it is there
+      selectWorkbenchTabRef.current(sessionTab(id))
+      const outcome = await pasteWhenFree({
+        now: () => agentSendTargetNow(id)?.now ?? 'gone',
+        paste: () => sessionBus.pasteInto(id, item.text),
+        wait: () => new Promise((resolve) => setTimeout(resolve, 50)),
+        tries: 60
+      })
+      if (outcome === 'sent') agentSendSaidRef.current.set(id, t('context.preview.attached', { name }))
+      return outcome
+    }
+    let r: { status: number; body: unknown }
+    try {
+      r = await localAcpCall(target.route)('agent-send', { id, text: item.text, by: 'person' })
+    } catch (err) {
+      // No Host answered: said in its own words
+      agentSendSaidRef.current.set(id, callErrorText(err))
+      return 'gone'
+    }
+    const answer = agentSendAnswer(r)
+    if (answer === null) {
+      agentSendSaidRef.current.set(id, tm(agentTerminalRefusalMessage(r, { agent: target.agent })) ?? '')
+      return 'gone'
+    }
+    if (answer.outcome === 'sent') {
+      selectWorkbenchTabRef.current(sessionTab(id))
+      // Typed with its Enter held back (a prompt opened while it was drawn): it is in the input, not sent
+      agentSendSaidRef.current.set(id, t(answer.typed ? 'context.preview.attached' : 'preview.design.sent', { name }))
+    }
+    return answer.outcome
+  }
+  agentSendDeliverRef.current = deliverAgentSend
+  /** What the hold says of a send: it waits for the agent to be free, it replaced the one waiting, it went in, or it could
+   *  not; a delivery's own words first when it had some (which input it went into, or why the Host refused it). */
+  const sayAgentSend = (id: string, what: 'held' | 'replaced' | 'dropped' | 'sent'): void => {
+    const said = agentSendSaidRef.current.get(id)
+    agentSendSaidRef.current.delete(id)
+    if (what === 'held') toast.info(t('context.preview.heldUntilFree'))
+    else if (what === 'replaced') toast.info(t('context.preview.heldReplaced'))
+    else if (what === 'dropped') toast.error(said ?? t('context.preview.heldDropped'))
+    else if (said !== undefined) toast.info(said)
+  }
+  agentSendNotifyRef.current = sayAgentSend
   /** A hunk of a Job's diff to a repair Job draft (spec W4): the detail closes and the new Job form opens with the
    *  objective filled in; nothing is created until the person presses Create there. The form makes a Job in the
    *  explorer's project, so a Run of another project drafts nothing and says to open that project first. */
@@ -8399,7 +8544,8 @@ export default function App(): React.JSX.Element {
           stripped={contextPreview.stripped}
           dirty={contextPreview.dirty}
           mainOnly={contextPreview.mainOnly}
-          sessions={contextPreview.sessions}
+          // An agent tab's row is disabled while it shows a prompt, read as it is now (release step 7)
+          sessions={contextPreview.sessions.map((s) => (s.agentTab ? { ...s, agentTab: { prompt: agentSendTargetNow(s.id)?.now === 'prompt' } } : s))}
           onAttach={attachContext}
           onClose={() => setContextPreview(null)}
         />

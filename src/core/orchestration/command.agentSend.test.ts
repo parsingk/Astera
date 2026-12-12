@@ -56,12 +56,22 @@ describe('agent-send', () => {
     expect((r.body as { error: string }).error).toContain('boom')
   })
 
+  // Release step 7: the browser's send from the app is the person's own
+  it("takes a person's send from the app", async () => {
+    const { deps, deliver } = depsWith()
+    expect(await handleCommand(deps, shell, 'agent-send', { id: AGT, text: 'go', by: 'person' })).toEqual({ status: 200, body: { ok: true } })
+    expect(deliver).toHaveBeenCalledWith(AGT, 'go', 'person')
+  })
+
   it('refuses missing or wrong arguments with 400', async () => {
     const { deps, deliver } = depsWith()
     expect((await handleCommand(deps, shell, 'agent-send', { text: 'go', by: 'slack' })).status).toBe(400)
     expect((await handleCommand(deps, shell, 'agent-send', { id: AGT, by: 'slack' })).status).toBe(400)
-    expect((await handleCommand(deps, shell, 'agent-send', { id: AGT, text: 'go', by: 'person' })).status).toBe(400)
+    expect((await handleCommand(deps, shell, 'agent-send', { id: AGT, text: 'go', by: 'agent' })).status).toBe(400)
+    expect((await handleCommand(deps, shell, 'agent-send', { id: AGT, text: 'go', by: 'Person' })).status).toBe(400)
     expect((await handleCommand(deps, shell, 'agent-send', { id: AGT, text: 'go' })).status).toBe(400)
+    const bad = await handleCommand(deps, shell, 'agent-send', { id: AGT, text: 'go', by: 'agent' })
+    expect((bad.body as { error: string }).error).toContain("'person'")
     expect(deliver).not.toHaveBeenCalled()
   })
 

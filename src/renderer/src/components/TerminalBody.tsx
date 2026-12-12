@@ -11,6 +11,8 @@ import { attachConsoleLinks } from '../terminalLinks'
 import { activationFocusHeld } from '../lib/focusHold'
 import { selectionCopy } from '../lib/terminalCopy'
 import { attachFilePaste, isFilePasteKey } from '../lib/terminalFilePaste'
+import * as sessionBus from '../lib/sessionBus'
+import { stripControls } from '../../../core/context/contextRef'
 
 /**
  * Project terminal body. Subscribes to terminal:data, and input goes to the PTY via terminal.write.
@@ -30,6 +32,8 @@ import { attachFilePaste, isFilePasteKey } from '../lib/terminalFilePaste'
  * focusOnMount: whether it takes the keyboard as it mounts (default true, the bottom panel's shells). An agent terminal's
  * tab (S5b) mounts it again on events the person did not cause, a reconnect or a resume from elsewhere, and passes false
  * then: it takes the keyboard only when its tab is activated later.
+ * pasteId: an agent terminal's session id (release step 7): text the editor or the problems list sends to that session is
+ * pasted here, as a Claude terminal's is (TerminalView). Absent for the bottom panel's shells, which take no such send.
  */
 export function TerminalBody({
   id,
@@ -40,7 +44,8 @@ export function TerminalBody({
   onOpenUrl,
   onOpenFile,
   onOpenFolder,
-  focusOnMount = true
+  focusOnMount = true,
+  pasteId
 }: {
   id: string
   initialBuffer?: string
@@ -56,6 +61,8 @@ export function TerminalBody({
   onOpenFolder?: (path: string) => void
   /** Whether it takes the keyboard as it mounts; absent is yes. */
   focusOnMount?: boolean
+  /** The agent session whose sends paste here (release step 7); absent for a shell. */
+  pasteId?: string
 }): React.JSX.Element {
   const { family } = useTerminalFont()
   const { theme } = useTheme()
@@ -146,6 +153,24 @@ export function TerminalBody({
       term.dispose()
     }
   }, [id])
+
+  // An agent session's text from the editor or the problems list (release step 7) comes in through xterm's own paste, as a
+  // Claude terminal's does (TerminalView): bracketed and unsubmitted, with its line breaks. Never a control character (an
+  // ESC[201~ in a pasted file would end bracketed paste early and the next line break would be an Enter), never several
+  // lines while bracketed paste is off, when each line break is an Enter, and never an Enter of its own (`submits: false`:
+  // the browser's send submits through the Host instead). After the effect above, so the terminal is there.
+  useEffect(() => {
+    if (pasteId === undefined) return
+    return sessionBus.registerPaste(
+      pasteId,
+      (text) => {
+        const term = termRef.current
+        if (!term) return false
+        term.paste(stripControls(text).text)
+      },
+      { accepts: (text) => !/[\r\n]/.test(text) || termRef.current?.modes.bracketedPasteMode === true, submits: false }
+    )
+  }, [pasteId, id])
 
   // Same rationale as TerminalView's font effect: mutate options rather than widen the construction
   // effect's deps, then refit. This file has no onResize wiring — the ResizeObserver above sends the

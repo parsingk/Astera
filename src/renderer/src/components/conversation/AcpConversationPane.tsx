@@ -10,6 +10,7 @@ import type { SchedStateEvent } from "../../../../core/types";
 import { RemoteConversationPane, REMOTE_CHAT_POLL_MS } from "./RemoteConversationPane";
 import { useI18n } from "../../i18n/I18nProvider";
 import { toast } from "../../lib/toast";
+import * as sessionBus from "../../lib/sessionBus";
 import { confirmModal } from "../../lib/confirm";
 import type { Message } from "../../../../core/i18n";
 import { callErrorText, pollEvery, sameOrNext, type RemoteSessionRef } from "../../lib/remoteSessions";
@@ -59,6 +60,25 @@ export function AcpConversationPane({
   // A resume the Host refused or that failed: Restart from record is then the way on, and offered
   const [resumeFailed, setResumeFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const paneRef = useRef<HTMLDivElement>(null);
+
+  /** Puts text into the composer as though it had been typed, as a Claude chat's ConversationPane does: `insertText`, since
+   *  the composer is a controlled input and only a real edit reaches the store behind it. */
+  const insertIntoComposer = useCallback((text: string): boolean => {
+    const input = paneRef.current?.querySelector("textarea");
+    if (!input || input.disabled) return false;
+    input.focus();
+    // A hidden pane's composer cannot take focus, and then nothing is inserted: say so rather than claim it landed
+    if (document.activeElement !== input) return false;
+    return document.execCommand("insertText", false, text);
+  }, []);
+  // Text the editor or the problems list sends to this session (release step 7, lib/agentSendHold.ts) lands in the
+  // composer, unsent, as a Claude chat's does: only for a session on this computer's Host that this window may change, and
+  // never submitting (the browser's send goes through the Host's agent-send instead).
+  useEffect(
+    () => (remote || readOnly ? undefined : sessionBus.registerPaste(sessionId, insertIntoComposer, { submits: false })),
+    [sessionId, remote, readOnly, insertIntoComposer]
+  );
 
   // The header's own read of the facts: the pane reads them too, through the same shared reader (one read serves both).
   useEffect(() => {
@@ -182,7 +202,7 @@ export function AcpConversationPane({
   // The wrapper is always there, so the pane below it is not mounted again when a schedule starts or ends.
   const bannerHeight = stateBannerHeight(null, schedState);
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <div ref={paneRef} className="relative flex h-full min-h-0 flex-col">
       {bannerHeight > 0 && (
         <div className="relative shrink-0" style={{ height: bannerHeight }}>
           <SessionStateBanners sessionId={sessionId} rollState={null} schedState={schedState} />

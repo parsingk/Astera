@@ -2791,15 +2791,16 @@ export async function handleCommand(
     const outcome = await deps.browserRun(caller.sessionId, script, await sandboxedCaller(deps, caller))
     return outcome.ok ? okBody(outcome.result) : { status: outcome.status, body: { error: outcome.error } }
   }
-  // 스케줄러와 Slack 이 에이전트 세션(`agt_`·`acp_`)에 글을 넣는 하나뿐인 길 — 내부 명령이다(앱과 Host 의 Slack 이 부르고,
-  // CLI 사용법에는 없다: 스키마 밖이라 아래 switch 가 아니라 여기서 답한다). 에이전트가 일하는 중이거나 확인 창이 떠 있거나
-  // 상태를 모르면 치지 않는다: 확인 창의 Enter 는 승인이다. 막힌 이유는 `AGENT_BUSY` 의 details.reason 이다.
+  // 스케줄러와 Slack, 앱의 브라우저 보내기(release step 7, `person`)가 에이전트 세션(`agt_`·`acp_`)에 글을 넣는 하나뿐인 길 —
+  // 내부 명령이다(앱과 Host 의 Slack 이 부르고, CLI 사용법에는 없다: 스키마 밖이라 아래 switch 가 아니라 여기서 답한다).
+  // 에이전트가 일하는 중이거나 확인 창이 떠 있거나 상태를 모르면 치지 않는다: 확인 창의 Enter 는 승인이다. 막힌 이유는
+  // `AGENT_BUSY` 의 details.reason 이다.
   if (cmd === 'agent-send') {
     const id = str(args.id)
     if (id === null) return bad('--id is required: an agent session id')
     const text = str(args.text)
     if (text === null) return bad('--text is required: what to type')
-    if (args.by !== 'schedule' && args.by !== 'slack') return bad("--by must be 'schedule' or 'slack'")
+    if (args.by !== 'schedule' && args.by !== 'slack' && args.by !== 'person') return bad("--by must be 'schedule', 'slack' or 'person'")
     if (!deps.agentInput) return conflict('agent sessions are answered by the Astera Host, and this caller is not one')
     let r
     try {
