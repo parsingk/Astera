@@ -81,7 +81,7 @@ import { LOCAL, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, 
 import { startSerialPoll } from './lib/serialPoll'
 import { pollWhileVisible } from './lib/visiblePoll'
 import { dropKeys } from './lib/dropKeys'
-import { forgetDrafts } from './components/conversation/drafts'
+import { draftOf, forgetDraft, forgetDrafts, keepDraft } from './components/conversation/drafts'
 import { localDoor, remoteDoor, type OrchDoor } from './lib/orchDoor'
 import { deleteRun, pauseRun, restartCoordinator as restartRunCoordinator, resumeRun, type ActionUi } from './lib/jobActions'
 import { ResumeStrategySettings } from './components/ResumeStrategySettings'
@@ -226,13 +226,13 @@ import { agentBarOf, agentChipsShown, sessionCountText, sessionFactsOf, type Ses
 import {
   acpSendNow,
   agentSendAnswer,
-  agentSendLabel,
   agentSendName,
   agentSendTargetOf,
   agentSendTargets,
   agentTerminalSendNow,
   createAgentSendHold,
   pasteWhenFree,
+  withHeldText,
   type AgentSendOutcome,
   type AgentSendTarget,
   type HeldSend
@@ -746,11 +746,11 @@ export default function App(): React.JSX.Element {
   // here while its agent is not free (the person's answer: put it in when it is done), one per session, the newest in place
   // of the one waiting, and none once its tab closes or its session ends. In memory only, so nothing outlives a quit. Its
   // delivery and its words are set where they can read the tabs (deliverAgentSend, sayAgentSend).
-  const agentSendDeliverRef = useRef<(id: string, item: HeldSend) => Promise<AgentSendOutcome>>(async () => 'gone')
+  const agentSendDeliverRef = useRef<(id: string, item: HeldSend, atSend: boolean) => Promise<AgentSendOutcome>>(async () => 'gone')
   const agentSendNotifyRef = useRef<(id: string, what: 'held' | 'replaced' | 'dropped' | 'sent') => void>(() => {})
   const [agentSendHold] = useState(() =>
     createAgentSendHold({
-      deliver: (id, item) => agentSendDeliverRef.current(id, item),
+      deliver: (id, item, atSend) => agentSendDeliverRef.current(id, item, atSend),
       notify: (id, what) => agentSendNotifyRef.current(id, what)
     })
   )
@@ -2797,8 +2797,9 @@ export default function App(): React.JSX.Element {
     setAcpTabs((prev) => prev.filter((a) => a.id !== id))
     setAcpStatus(({ [id]: _s, ...rest }) => rest)
     dropTabFromTree(tabId)
-    // A send waiting for it goes with its tab
+    // A send waiting for it goes with its tab, and so does a held text waiting as its draft
     agentSendHold.drop(id)
+    forgetDraft(id)
   }
   /** An agent terminal session's tab, gone with its terminal. */
   const dropAgentTab = (id: string, tabId: string = sessionTab(id)): void => {
@@ -4764,10 +4765,11 @@ export default function App(): React.JSX.Element {
           ...sessions
             .filter((s) => s.cwd === b.projectRoot && s.status !== 'exited')
             .map((s) => ({ id: s.id, title: s.title, busy: busy[s.id] === true })),
-          // An Antigravity or OpenCode session's tab in this project (release step 7), after them, named as in the send window
+          // An Antigravity or OpenCode session's tab in this project (release step 7), after them, in their form: its name, else
+          // its title, else its registration label
           ...agentSendTargets({ terminals: agentTabs, chats: acpTabs, status: acpStatus, t })
             .filter((a) => a.cwd === b.projectRoot)
-            .map((a) => ({ id: a.id, title: agentSendLabel(a), busy: a.busy, prompt: a.now === 'prompt' }))
+            .map((a) => ({ id: a.id, title: agentSendName(a), busy: a.busy, prompt: a.now === 'prompt' }))
         ]}
         onSendToSession={(sessionId, text) => {
           // An Antigravity or OpenCode session (release step 7): never while it shows a prompt; else through the hold, which
@@ -5807,18 +5809,28 @@ export default function App(): React.JSX.Element {
     return chat ? agentSendTargetOf({ chat }, t) : null
   }
   /** A send the hold puts in (lib/agentSendHold.ts), the session read again now, at the moment it goes (spec §2: never while
-   *  it is not free or shows a prompt). The editor's and the problems list's text goes into the tab's input as a Claude
-   *  session's does, its tab first, never submitted: a terminal's xterm paste, a chat's composer, each read again before the
-   *  paste. The browser's is submitted by the Host's `agent-send` as the person's, which types only while the agent is free
-   *  and holds the Enter back when a prompt opens meanwhile. */
-  const deliverAgentSend = async (id: string, item: HeldSend): Promise<AgentSendOutcome> => {
+   *  it is not free or shows a prompt). Only at the person's own send (`atSend`) does its tab come forward, where a Claude
+   *  session's does: the editor's first, the browser's once sent. A held send that goes in later moves neither the view
+   *  nor the keyboard (fix round 1). The editor's and the problems list's text goes into the tab's input, never submitted:
+   *  a terminal's xterm paste, which takes it hidden or not, or a chat's composer, read again before each paste; a chat's
+   *  held text that goes in later waits as its draft, which its pane puts in once the person is in its composer. The
+   *  browser's is submitted by the Host's `agent-send` as the person's, which types only while the agent is free and holds
+   *  the Enter back when a prompt opens meanwhile. */
+  const deliverAgentSend = async (id: string, item: HeldSend, atSend: boolean): Promise<AgentSendOutcome> => {
     const target = agentSendTargetNow(id)
     if (target === null) return 'gone'
     if (target.now !== 'free') return target.now
     const name = agentSendName(target)
     if (!item.submit) {
-      // A chat's composer mounts with its tab and opens once its facts are read: tried again until it is there
-      selectWorkbenchTabRef.current(sessionTab(id))
+      if (!atSend && target.chat) {
+        // Its composer is there only while its tab shows, and takes text only with the focus: the text waits as its draft
+        keepDraft(id, withHeldText(draftOf(id), item.text))
+        agentSendSaidRef.current.set(id, t('context.preview.attached', { name }))
+        return 'sent'
+      }
+      // At the send, its tab first, as a Claude session's; a chat's composer mounts with its tab and opens once its facts
+      // are read: tried again until it is there
+      if (atSend) selectWorkbenchTabRef.current(sessionTab(id))
       const outcome = await pasteWhenFree({
         now: () => agentSendTargetNow(id)?.now ?? 'gone',
         paste: () => sessionBus.pasteInto(id, item.text),
@@ -5842,7 +5854,8 @@ export default function App(): React.JSX.Element {
       return 'gone'
     }
     if (answer.outcome === 'sent') {
-      selectWorkbenchTabRef.current(sessionTab(id))
+      // At the send, its tab once sent, as a Claude session's
+      if (atSend) selectWorkbenchTabRef.current(sessionTab(id))
       // Typed with its Enter held back (a prompt opened while it was drawn): it is in the input, not sent
       agentSendSaidRef.current.set(id, t(answer.typed ? 'context.preview.attached' : 'preview.design.sent', { name }))
     }

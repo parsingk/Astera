@@ -11,6 +11,8 @@ import { RemoteConversationPane, REMOTE_CHAT_POLL_MS } from "./RemoteConversatio
 import { useI18n } from "../../i18n/I18nProvider";
 import { toast } from "../../lib/toast";
 import * as sessionBus from "../../lib/sessionBus";
+import { takeHeldText } from "../../lib/agentSendHold";
+import { draftOf, forgetDraft } from "./drafts";
 import { confirmModal } from "../../lib/confirm";
 import type { Message } from "../../../../core/i18n";
 import { callErrorText, pollEvery, sameOrNext, type RemoteSessionRef } from "../../lib/remoteSessions";
@@ -24,6 +26,11 @@ import {
   type AcpFactsReply,
   type AcpSessionRow
 } from "../../lib/acpSessions";
+
+/** How long, and how often, the pane looks for its composer to take a held text as it opens: the composer is a child of
+ *  the thread, which mounts a moment after this pane (as ConversationPane puts a draft back). */
+const HELD_DRAFT_MS = 80;
+const HELD_DRAFT_TRIES = 25;
 
 export function AcpConversationPane({
   sessionId,
@@ -79,6 +86,38 @@ export function AcpConversationPane({
     () => (remote || readOnly ? undefined : sessionBus.registerPaste(sessionId, insertIntoComposer, { submits: false })),
     [sessionId, remote, readOnly, insertIntoComposer]
   );
+  /** A held send that went in later, when the person's view was elsewhere (fix round 1), waits as this chat's draft
+   *  (./drafts): it goes into the composer once, at the end of what is written there, and only into a composer that has
+   *  the focus already (lib/agentSendHold.ts `takeHeldText`). True once there is nothing left to take. */
+  const takeHeldDraft = useCallback((): boolean => {
+    const input = paneRef.current?.querySelector("textarea") ?? null;
+    return takeHeldText({
+      held: draftOf(sessionId),
+      input,
+      focused: input !== null && document.activeElement === input,
+      insert: (text) => document.execCommand("insertText", false, text),
+      forget: () => forgetDraft(sessionId)
+    });
+  }, [sessionId]);
+  // The held text waits for the composer: looked for as the pane opens (the composer appears a moment after it, and takes
+  // the focus by the thread's own autoFocus), and taken whenever the person next goes into it. A local, writable chat only.
+  useEffect(() => {
+    if (remote || readOnly) return;
+    const pane = paneRef.current;
+    if (!pane) return;
+    const onFocus = (e: FocusEvent): void => {
+      if (e.target instanceof HTMLTextAreaElement) takeHeldDraft();
+    };
+    pane.addEventListener("focusin", onFocus);
+    let tries = 0;
+    const timer = setInterval(() => {
+      if (takeHeldDraft() || ++tries >= HELD_DRAFT_TRIES) clearInterval(timer);
+    }, HELD_DRAFT_MS);
+    return () => {
+      pane.removeEventListener("focusin", onFocus);
+      clearInterval(timer);
+    };
+  }, [remote, readOnly, takeHeldDraft]);
 
   // The header's own read of the facts: the pane reads them too, through the same shared reader (one read serves both).
   useEffect(() => {

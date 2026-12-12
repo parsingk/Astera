@@ -9,15 +9,17 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CATALOGS, LANGS, t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
+import { draftOf, forgetDraft, keepDraft } from '../components/conversation/drafts'
 import {
   acpSendNow,
   agentSendAnswer,
-  agentSendLabel,
   agentSendName,
   agentSendTargets,
   agentTerminalSendNow,
   createAgentSendHold,
   pasteWhenFree,
+  takeHeldText,
+  withHeldText,
   type AgentSendNow,
   type AgentSendOutcome,
   type HeldSend
@@ -56,6 +58,44 @@ describe('createAgentSendHold', () => {
     await flush()
     expect(r.delivered).toEqual([[AGT, item('a')]])
     expect(r.said).toEqual([[AGT, 'sent']])
+  })
+
+  // Fix round 1: only a delivery made inside the person's own send may bring its tab forward; one made on a later state
+  // (a held send landing minutes after the click) must not move the view or the keyboard
+  it("tells a delivery whether it runs at the person's send or later", async () => {
+    const at: Array<[string, boolean]> = []
+    let release: (v: AgentSendOutcome) => void = () => {}
+    const answers: AgentSendOutcome[] = ['busy', 'sent']
+    let n = 0
+    const hold = createAgentSendHold({
+      deliver: (_id, it, atSend) => {
+        at.push([it.text, atSend])
+        if (it.text === 'c') return new Promise((r) => (release = r))
+        return Promise.resolve(it.text === 'a' ? answers[n++] : 'sent')
+      },
+      notify: () => {}
+    })
+    // At the send: `a` finds the agent busy and is held; the free state that follows is later
+    hold.send(AGT, item('a'), true)
+    await flush()
+    hold.state(AGT, true)
+    await flush()
+    // Held from the start, then free: later
+    hold.send(ACP, item('b'), false)
+    hold.state(ACP, true)
+    await flush()
+    // One that waited behind one going: later
+    hold.send('agt_ffffffffffff', item('c'), true)
+    hold.send('agt_ffffffffffff', item('d'), true)
+    release('sent')
+    await flush()
+    expect(at).toEqual([
+      ['a', true],
+      ['a', false],
+      ['b', false],
+      ['c', true],
+      ['d', false]
+    ])
   })
 
   it('holds a send while the agent is not free, and says so', async () => {
@@ -298,14 +338,13 @@ describe('the targets an agent session offers', () => {
       { id: AGT, title: 'Mine', account: 'OpenCode 계정', agent: 'OpenCode', chat: false, cwd: 'D:/p', route: 'D:/p', now: 'free', busy: false },
       { id: ACP, title: 'Review', account: 'Antigravity 계정', agent: 'Antigravity', chat: true, cwd: 'D:/p', route: 'D:/p', now: 'free', busy: false }
     ])
-    expect(agentSendLabel(got[0])).toBe('Mine · OpenCode 계정')
     expect(agentSendName(got[0])).toBe('Mine')
+    expect(agentSendName(got[1])).toBe('Review')
   })
 
-  it('an untitled one is its registration label alone, never with a leading " · "', () => {
+  it('an untitled one is named by its registration label alone', () => {
     const [a] = agentSendTargets({ terminals: [terminal({ title: null })], chats: [], status: {}, t: ko })
     expect(a.title).toBe('')
-    expect(agentSendLabel(a)).toBe('OpenCode 계정')
     expect(agentSendName(a)).toBe('OpenCode 계정')
   })
 
@@ -430,7 +469,7 @@ describe('the wiring', () => {
   }
 
   it('App holds one hold for the window, its delivery and words set where they can read the tabs', () => {
-    expect(app).toMatch(/const \[agentSendHold\] = useState\(\(\) =>\s*createAgentSendHold\(\{\s*deliver: \(id, item\) => agentSendDeliverRef\.current\(id, item\),\s*notify: \(id, what\) => agentSendNotifyRef\.current\(id, what\)\s*\}\)\s*\)/)
+    expect(app).toMatch(/const \[agentSendHold\] = useState\(\(\) =>\s*createAgentSendHold\(\{\s*deliver: \(id, item, atSend\) => agentSendDeliverRef\.current\(id, item, atSend\),\s*notify: \(id, what\) => agentSendNotifyRef\.current\(id, what\)\s*\}\)\s*\)/)
     expect(app).toContain('agentSendDeliverRef.current = deliverAgentSend')
     expect(app).toContain('agentSendNotifyRef.current = sayAgentSend')
   })
@@ -442,6 +481,8 @@ describe('the wiring', () => {
     expect(watch).toContain('acpTabsRef.current = acpTabsRef.current.map((a) => (a.id === next.id ? next : a))')
     expect(watch).toMatch(/for \(const tab of acpTabsRef\.current\) \{\s*const now = known\.has\(tab\.id\) \? acpSendNow\(tab\) : 'busy'\s*if \(now === 'gone'\) agentSendHold\.drop\(tab\.id\)\s*else agentSendHold\.state\(tab\.id, now === 'free'\)/)
     expect(slice('const dropAcpTab = ', '\n  }\n')).toContain('agentSendHold.drop(id)')
+    // A held chat text waiting as its draft goes with its tab too (fix round 1)
+    expect(slice('const dropAcpTab = ', '\n  }\n')).toContain('forgetDraft(id)')
     expect(slice('const dropAgentTab = ', '\n  }\n')).toContain('agentSendHold.drop(id)')
   })
 
@@ -472,17 +513,28 @@ describe('the wiring', () => {
     expect(agent).not.toMatch(/pasteAndSubmit|pasteInto/)
     // A Claude/Codex session's send is as it was
     expect(send).toContain("if (!sessionBus.pasteAndSubmit(sessionId, text)) return 'no-terminal'")
-    expect(app).toMatch(/\.\.\.agentSendTargets\(\{ terminals: agentTabs, chats: acpTabs, status: acpStatus, t \}\)\s*\.filter\(\(a\) => a\.cwd === b\.projectRoot\)\s*\.map\(\(a\) => \(\{ id: a\.id, title: agentSendLabel\(a\), busy: a\.busy, prompt: a\.now === 'prompt' \}\)\)/)
+    // Fix round 1: in the form of a Claude row there, `{● }{title}`: the name, else the title, else the registration label
+    expect(app).toMatch(/\.\.\.agentSendTargets\(\{ terminals: agentTabs, chats: acpTabs, status: acpStatus, t \}\)\s*\.filter\(\(a\) => a\.cwd === b\.projectRoot\)\s*\.map\(\(a\) => \(\{ id: a\.id, title: agentSendName\(a\), busy: a\.busy, prompt: a\.now === 'prompt' \}\)\)/)
+    expect(app).not.toContain('agentSendLabel')
     expect(app).toMatch(/\.filter\(\(s\) => s\.cwd === b\.projectRoot && s\.status !== 'exited'\)\s*\.map\(\(s\) => \(\{ id: s\.id, title: s\.title, busy: busy\[s\.id\] === true \}\)\)/)
   })
 
   it("a held send is read again as it goes: the editor's pasted as a Claude session's, the browser's by the Host's agent-send as the person's", () => {
     const deliver = slice('const deliverAgentSend = async (', '\n  }\n')
+    expect(deliver).toMatch(/const deliverAgentSend = async \(id: string, item: HeldSend, atSend: boolean\): Promise<AgentSendOutcome> => \{/)
     expect(deliver).toMatch(/const target = agentSendTargetNow\(id\)\s*if \(target === null\) return 'gone'\s*if \(target\.now !== 'free'\) return target\.now/)
     expect(deliver).toMatch(/now: \(\) => agentSendTargetNow\(id\)\?\.now \?\? 'gone',\s*paste: \(\) => sessionBus\.pasteInto\(id, item\.text\)/)
     expect(deliver).toContain("localAcpCall(target.route)('agent-send', { id, text: item.text, by: 'person' })")
     expect(deliver).toContain('const answer = agentSendAnswer(r)')
     expect(deliver).not.toMatch(/pasteAndSubmit|submitInto|sessions\.write/)
+    // Fix round 1: its tab comes forward only at the person's own send; a held send that lands later moves neither the
+    // view nor the keyboard. A terminal's xterm pastes where it is; a chat's text waits as its draft.
+    expect(deliver.match(/selectWorkbenchTab/g)).toHaveLength(2)
+    expect(deliver.match(/if \(atSend\) selectWorkbenchTabRef\.current\(sessionTab\(id\)\)/g)).toHaveLength(2)
+    expect(deliver).toMatch(/if \(atSend\) selectWorkbenchTabRef\.current\(sessionTab\(id\)\)\s*const outcome = await pasteWhenFree\(/)
+    expect(deliver).toMatch(/if \(answer\.outcome === 'sent'\) \{\s*(?:\/\/[^\n]*\n\s*)*if \(atSend\) selectWorkbenchTabRef\.current\(sessionTab\(id\)\)/)
+    expect(deliver).toMatch(/if \(!atSend && target\.chat\) \{\s*(?:\/\/[^\n]*\n\s*)*keepDraft\(id, withHeldText\(draftOf\(id\), item\.text\)\)\s*agentSendSaidRef\.current\.set\(id, t\('context\.preview\.attached', \{ name \}\)\)\s*return 'sent'\s*\}/)
+    expect(deliver).not.toMatch(/focus\(|holdActivationFocus/)
     const say = slice('const sayAgentSend = (', '\n  }\n')
     expect(say).toContain("toast.info(t('context.preview.heldUntilFree'))")
     expect(say).toContain("toast.info(t('context.preview.heldReplaced'))")
@@ -506,5 +558,77 @@ describe('the wiring', () => {
     const chat = read('../components/conversation/AcpConversationPane.tsx')
     expect(chat).toContain('remote || readOnly ? undefined : sessionBus.registerPaste(sessionId, insertIntoComposer, { submits: false })')
     expect(chat).toMatch(/if \(!input \|\| input\.disabled\) return false;\s*input\.focus\(\);\s*(?:\/\/[^\n]*\n\s*)*if \(document\.activeElement !== input\) return false;\s*return document\.execCommand\("insertText", false, text\);/)
+  })
+
+  // Fix round 1: a chat's held text that landed while its composer was not there waits as the chat's draft
+  // (conversation/drafts.ts). The pane puts it in once, and only into a composer that already has the focus (the thread's
+  // own autoFocus as the tab opens, or the person's click), at its end; it never focuses anything for it.
+  it("a chat's held text reaches its composer once, when the person is in it", () => {
+    const chat = read('../components/conversation/AcpConversationPane.tsx')
+    expect(chat).toContain('import { draftOf, forgetDraft } from "./drafts";')
+    const take = slice('const takeHeldDraft = useCallback(', '}, [sessionId]);', chat)
+    expect(take).toMatch(/const input = paneRef\.current\?\.querySelector\("textarea"\) \?\? null;\s*return takeHeldText\(\{\s*held: draftOf\(sessionId\),\s*input,\s*focused: input !== null && document\.activeElement === input,\s*insert: \(text\) => document\.execCommand\("insertText", false, text\),\s*forget: \(\) => forgetDraft\(sessionId\)\s*\}\);/)
+    expect(take).not.toContain('focus(')
+    const effect = slice('// The held text waits for the composer', '}, [remote, readOnly, takeHeldDraft]);', chat)
+    expect(effect).toContain('if (remote || readOnly) return;')
+    expect(effect).toContain('pane.addEventListener("focusin", onFocus);')
+    expect(effect).toContain('pane.removeEventListener("focusin", onFocus);')
+    expect(effect).not.toContain('focus()')
+  })
+})
+
+describe('takeHeldText', () => {
+  const ID = 'acp_take0000000'
+  const composer = (value: string, disabled = false) => {
+    const box = { value, disabled, caret: -1, setSelectionRange: (a: number) => void (box.caret = a) }
+    return box
+  }
+  const insertInto = (box: { value: string; caret: number }, log: string[]) => (text: string) => {
+    log.push(text)
+    box.value = box.value.slice(0, box.caret) + text + box.value.slice(box.caret)
+    return true
+  }
+
+  it("puts a chat's held text into its focused composer once, at the end of what is written, and never again", () => {
+    forgetDraft(ID)
+    keepDraft(ID, withHeldText(draftOf(ID), 'ctx one'))
+    keepDraft(ID, withHeldText(draftOf(ID), 'ctx two'))
+    const box = composer('mine')
+    const log: string[] = []
+    const take = () => takeHeldText({ held: draftOf(ID), input: box, focused: true, insert: insertInto(box, log), forget: () => forgetDraft(ID) })
+    expect(take()).toBe(true)
+    expect(box.value).toBe('mine\n\nctx one\n\nctx two')
+    expect(draftOf(ID)).toBe('')
+    // The next entry into it, or a second mount, finds nothing left
+    expect(take()).toBe(true)
+    expect(log).toEqual(['\n\nctx one\n\nctx two'])
+  })
+
+  it('waits, keeping it, while there is no composer, it is shut, it has not the focus, or the insert did not land', () => {
+    forgetDraft(ID)
+    keepDraft(ID, 'ctx')
+    const log: string[] = []
+    const forget = () => forgetDraft(ID)
+    expect(takeHeldText({ held: draftOf(ID), input: null, focused: false, insert: () => true, forget })).toBe(false)
+    const shut = composer('', true)
+    expect(takeHeldText({ held: draftOf(ID), input: shut, focused: true, insert: insertInto(shut, log), forget })).toBe(false)
+    const away = composer('')
+    expect(takeHeldText({ held: draftOf(ID), input: away, focused: false, insert: insertInto(away, log), forget })).toBe(false)
+    expect(takeHeldText({ held: draftOf(ID), input: composer(''), focused: true, insert: () => false, forget })).toBe(false)
+    expect(log).toEqual([])
+    expect(draftOf(ID)).toBe('ctx')
+    // Nothing held: nothing to do
+    forgetDraft(ID)
+    expect(takeHeldText({ held: draftOf(ID), input: null, focused: false, insert: () => true, forget })).toBe(true)
+  })
+})
+
+describe('withHeldText', () => {
+  it('is the held text alone in an empty draft or composer, else after what is there with a blank line between', () => {
+    expect(withHeldText('', 'ctx')).toBe('ctx')
+    expect(withHeldText('  \n', 'ctx')).toBe('  \nctx')
+    expect(withHeldText('mine', 'ctx')).toBe('mine\n\nctx')
+    expect(withHeldText('mine\n', 'ctx')).toBe('mine\n\nctx')
+    expect(withHeldText('a\n\nb', 'c')).toBe('a\n\nb\n\nc')
   })
 })

@@ -27,10 +27,13 @@ export interface AgentSendHold {
 
 /** The hold. `deliver` puts one in, reading the session again first, and answers what happened: `sent` and `gone` end it
  *  (said as `sent` and `dropped`), `busy` and `prompt` keep it held for the next free state. A delivery that throws is
- *  `busy`. One delivery at a time per session: a send made while one goes waits for it, and goes after it when the agent
- *  was free when last heard of. `notify` says what became of a send: held, replaced by a newer one, dropped, or sent. */
+ *  `busy`. `atSend` is true only for a delivery made inside `send` itself, the person's own act: only that one may bring
+ *  its tab forward, and one made on a later state (a held send landing minutes after) must move neither the view nor the
+ *  keyboard (fix round 1). One delivery at a time per session: a send made while one goes waits for it, and goes after it
+ *  when the agent was free when last heard of. `notify` says what became of a send: held, replaced by a newer one,
+ *  dropped, or sent. */
 export function createAgentSendHold(d: {
-  deliver(id: string, item: HeldSend): Promise<AgentSendOutcome>
+  deliver(id: string, item: HeldSend, atSend: boolean): Promise<AgentSendOutcome>
   notify(id: string, what: 'held' | 'replaced' | 'dropped' | 'sent'): void
 }): AgentSendHold {
   /** The send waiting for each session. */
@@ -46,15 +49,15 @@ export function createAgentSendHold(d: {
     if (!held.has(id) && !going.has(id)) lastFree.delete(id)
   }
 
-  /** Puts in what is held for `id`, unless one is going. `said`: that it waits was said already. */
-  const attempt = async (id: string, said: boolean): Promise<void> => {
+  /** Puts in what is held for `id`, unless one is going. `said`: that it waits was said already. `atSend`: inside `send`. */
+  const attempt = async (id: string, said: boolean, atSend: boolean): Promise<void> => {
     const item = held.get(id)
     if (item === undefined || going.has(id)) return
     held.delete(id)
     going.set(id, item)
     let outcome: AgentSendOutcome
     try {
-      outcome = await d.deliver(id, item)
+      outcome = await d.deliver(id, item, atSend)
     } catch {
       outcome = 'busy'
     }
@@ -76,7 +79,7 @@ export function createAgentSendHold(d: {
       }
     }
     // A newer one sent while this went: it goes now when the agent was free when last heard of (the delivery reads it again)
-    if (outcome === 'sent' && held.has(id) && lastFree.get(id) === true) void attempt(id, true)
+    if (outcome === 'sent' && held.has(id) && lastFree.get(id) === true) void attempt(id, true, false)
     forget(id)
   }
 
@@ -86,13 +89,13 @@ export function createAgentSendHold(d: {
       held.set(id, item)
       lastFree.set(id, free)
       if (before !== undefined) d.notify(id, 'replaced')
-      if (free && !going.has(id)) void attempt(id, before !== undefined)
+      if (free && !going.has(id)) void attempt(id, before !== undefined, true)
       else if (before === undefined) d.notify(id, 'held')
     },
     state(id, free) {
       if (!held.has(id) && !going.has(id)) return
       lastFree.set(id, free)
-      if (free) void attempt(id, true)
+      if (free) void attempt(id, true, false)
     },
     drop(id) {
       const had = held.delete(id)
@@ -183,12 +186,37 @@ export function agentSendTargets(o: {
   ].filter((a) => a.now !== 'gone')
 }
 
-/** A target's row: `{title} · {account}`, as a Claude/Codex session's in the send window, or the account alone when the
- *  session has no name or title. */
-export const agentSendLabel = (a: Pick<AgentSendTarget, 'title' | 'account'>): string => [a.title, a.account].filter((x) => x !== '').join(' · ')
-
-/** A target as a toast names it: its name, else its registration label. */
+/** A target by its name alone: the one a person gave the session, else its title, else its registration label. The
+ *  browser's send menu row (in the form of a Claude row there, `{● }{title}`) and a toast name it so. */
 export const agentSendName = (a: Pick<AgentSendTarget, 'title' | 'account'>): string => a.title || a.account
+
+/** `held` after `before` (a chat's draft, or what its composer holds): alone when nothing is written there yet, else after
+ *  it with one blank line between. Always starts with `before` itself, so what to add is the rest past its length. */
+export function withHeldText(before: string, held: string): string {
+  if (before.trim() === '') return before + held
+  const trailing = /\n*$/.exec(before)?.[0].length ?? 0
+  return before + '\n'.repeat(Math.max(0, 2 - trailing)) + held
+}
+
+/** A chat's held text (its draft, `held`) into its composer (fix round 1): only into one that is there, open and has the
+ *  focus already, at the end of what is written in it, and taken once (`forget`) when the insert landed. Nothing here
+ *  moves the focus: a text arriving on its own never takes the keyboard. True once there is nothing left to take. */
+export function takeHeldText(d: {
+  held: string
+  input: { value: string; disabled: boolean; setSelectionRange(start: number, end: number): void } | null
+  focused: boolean
+  insert: (text: string) => boolean
+  forget: () => void
+}): boolean {
+  if (d.held === '') return true
+  if (d.input === null || d.input.disabled || !d.focused) return false
+  const end = d.input.value.length
+  // At the end of whatever the person has written, never in the middle of it
+  d.input.setSelectionRange(end, end)
+  if (!d.insert(withHeldText(d.input.value, d.held).slice(end))) return false
+  d.forget()
+  return true
+}
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
