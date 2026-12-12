@@ -33,7 +33,7 @@ import { startAgentCoordinator } from './agentCoordinator'
  *  so the copy is of the state the command that asked for it just saw. */
 // `resumeStopWaitMs` is a number, not a call: the Host leaves it unset (RESUME_STOP_WAIT_MS) and only
 // tests set it, so it is never forwarded. `cancelWaitMs` (universal agents Task 14) is the same, for CANCEL_SEEN_WAIT_MS.
-const OWNED = ['getState', 'setState', 'now', 'log', 'runningSessions', 'appVersion', 'backup', 'resumeStopWaitMs', 'cancelWaitMs', 'canStartAgentCoordinator'] as const
+const OWNED = ['getState', 'setState', 'now', 'log', 'runningSessions', 'appVersion', 'backup', 'resumeStopWaitMs', 'cancelWaitMs', 'canStartAgentCoordinator', 'attachmentsDir'] as const
 
 /**
  * **Forwarded, and a refusal reaches the caller.** `handleCommand` either awaits these and lets the
@@ -521,6 +521,7 @@ const EFFECTFUL: Record<Classified, boolean> = {
   resumeStopWaitMs: false,
   cancelWaitMs: false,
   canStartAgentCoordinator: false,
+  attachmentsDir: false,
   // HOST_LOCAL — the same values these names had in PROPAGATES and SWALLOWED before S2 (the six), and
   // in PROPAGATES before S3 (the three worktree names).
   startWorker: true,
@@ -801,6 +802,8 @@ export function hostOrchDeps(a: {
   /** The spec folder this Host writes into (`<profile>/orch/specs`), given with its spawner as `createHostOrch`'s is: an
    *  agent coordinator's brief goes there (release step 2). Absent: no agent coordinator is started. */
   specsDir?: string
+  /** `<profile>/attachments`: where the app keeps pasted images, the only place an image sent to an agent chat may lie. */
+  attachmentsDir?: string
   /** The Host's own session work units (HOST_TRACKS, E2 §5), asked whether it is their writer at every
    *  call. Null or absent (no spawner): `trackingEnabled` and `sessionTasks.*` only forward, as before. */
   workUnits?: (Pick<HostWorkUnits, 'isWriter' | 'trackingEnabled'> & {
@@ -974,9 +977,10 @@ export function hostOrchDeps(a: {
         throw err
       }
     },
-    send: async (id, text, by) => {
+    promptCapabilities: (id) => a.acpSessions!.promptCapabilities?.(id),
+    send: async (id, text, by, attachments) => {
       try {
-        const r = await a.acpSessions!.send(id, text, by)
+        const r = await (attachments ? a.acpSessions!.send(id, text, by, attachments) : a.acpSessions!.send(id, text, by))
         a.onEffect?.()
         return r
       } catch (err) {
@@ -1521,6 +1525,7 @@ export function hostOrchDeps(a: {
           }
         }
       : {}),
+    ...(a.attachmentsDir ? { attachmentsDir: a.attachmentsDir } : {}),
     canStartAgentCoordinator: agentTerminals !== undefined && a.specsDir !== undefined,
     ...(a.checkWaits
       ? {

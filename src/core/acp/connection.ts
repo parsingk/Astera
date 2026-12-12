@@ -6,6 +6,9 @@
 // refused, since no client capability is advertised (S5 Ruling). It holds no policy of its own: what an update or a
 // permission means is the session layer's. It imports only shared.ts, handshake.ts and jsonRpc.ts, so client.ts may build
 // on it without a cycle.
+import { promises as fsp } from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { ProcLike } from '../sessions/proc'
 import { parseInitialize, type HandshakeFacts } from './handshake'
 import { createJsonRpcPeer, JsonRpcError, JsonRpcTimeout, JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS, JSONRPC_PENDING_MAX, type JsonRpcAnswer } from './jsonRpc'
@@ -97,6 +100,25 @@ export interface AcpConnectionOptions {
 }
 /** The session modes an open answer offered: its current mode and the ids of every mode it offered (none when it offered
  *  no modes). */
+/** What the app's chat pane attaches to a prompt (release step 8): a file by its location only (its contents are never read
+ *  and sent), or a pasted image kept under the profile's attachments folder, sent as its bytes. */
+export type AcpAttachment = { kind: 'link'; path: string } | { kind: 'image'; path: string; mime: string }
+
+/** A content block after the prompt's text block, as session/prompt carries it. */
+export type AcpPromptBlock =
+  | { type: 'resource_link'; uri: string; name: string }
+  | { type: 'image'; mimeType: string; data: string }
+
+/** The blocks of `attachments`, in order. An image's file is read here, so a caller runs every check before it. */
+export async function promptBlocksOf(attachments: readonly AcpAttachment[]): Promise<AcpPromptBlock[]> {
+  const blocks: AcpPromptBlock[] = []
+  for (const a of attachments) {
+    if (a.kind === 'link') blocks.push({ type: 'resource_link', uri: pathToFileURL(a.path).href, name: path.basename(a.path) })
+    else blocks.push({ type: 'image', mimeType: a.mime, data: (await fsp.readFile(a.path)).toString('base64') })
+  }
+  return blocks
+}
+
 export interface AcpModes {
   currentModeId?: string
   availableModeIds: string[]
@@ -115,7 +137,7 @@ export interface AcpConnection {
   commandsRev(): number
   /** `usage` is the prompt response's own `usage` field as the agent sent it, unread here (the one-turn client reads its
    *  token counts); absent when the response had none. */
-  prompt(text: string): Promise<{ stopReason: string; usage?: unknown }>
+  prompt(text: string, extra?: readonly AcpPromptBlock[]): Promise<{ stopReason: string; usage?: unknown }>
   /** session/set_mode: a timeout (`timeouts.configMs`) or the agent's error rejects and leaves the connection open. */
   setMode(modeId: string): Promise<void>
   /** Sends session/cancel and answers every open permission request cancelled at once; 'confirmed' when the prompt's
@@ -510,13 +532,13 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       configOptions: () => structuredClone(options),
       commands: () => structuredClone(commandList),
       commandsRev: () => commandsRevision,
-      async prompt(text) {
+      async prompt(text, extra) {
         if (turn !== null) throw new Error('a turn is already running')
         if (terminal) throw terminal
         let settle: (how: 'answered' | 'ended') => void = () => {}
         turn = new Promise((r) => (settle = r))
         try {
-          const r = obj(await peer.request('session/prompt', { sessionId: providerSessionId, prompt: [{ type: 'text', text }] }))
+          const r = obj(await peer.request('session/prompt', { sessionId: providerSessionId, prompt: [{ type: 'text', text }, ...(extra ?? [])] }))
           settle('answered')
           return { stopReason: str(r?.stopReason) ?? 'unknown', ...(r?.usage !== undefined ? { usage: r.usage } : {}) }
         } catch (e) {

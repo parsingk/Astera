@@ -4,6 +4,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 // The journal reader is watched, so a test can see when the manager goes to the disk for a conversation
 vi.mock('../core/acpSessions/journal', async (importOriginal) => {
@@ -811,6 +812,28 @@ describe('createAcpSessionManager', () => {
     expect(m.facts(id)!.configOptions).toHaveLength(1)
     await m.send(id, 'go')
     await until(() => m.facts(id)!.commandsRev === 1)
+  })
+
+  it('journals an attachment as a placeholder, never its bytes', async () => {
+    const { reg, rec } = registered({ promptCapabilities: { image: true }, turns: [[{ stop: 'end_turn' }]] })
+    const { m } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    const pic = path.join(root, 'pasted.png')
+    const bytes = Buffer.from('PNGBYTES-NOT-FOR-THE-JOURNAL')
+    fs.writeFileSync(pic, bytes)
+    const doc = path.join(root, 'doc.md')
+    await m.send(id, 'see these', { person: true }, [
+      { kind: 'link', path: doc },
+      { kind: 'image', path: pic, mime: 'image/png' }
+    ])
+    await until(() => m.record(id)!.lifecycle === 'ready')
+    const user = ofKind<{ role: string; text: string }>(id, 'message.delta').find((d) => d.role === 'user')!
+    expect(user.text).toBe(`see these\n[resource: ${pathToFileURL(doc).href}]\n[image]`)
+    expect(JSON.stringify(journal(id))).not.toContain(bytes.toString('base64'))
+    // The agent got the text as the person typed it, then the blocks
+    const sent = ins(rec()).find((x) => x.method === 'session/prompt')!.params as { prompt: Array<{ type: string }> }
+    expect(sent.prompt.map((b) => b.type)).toEqual(['text', 'resource_link', 'image'])
+    expect((sent.prompt[0] as { text?: string }).text).toBe('see these')
   })
 
   it('current_mode_update moves the mode option\'s current value', async () => {

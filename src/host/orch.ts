@@ -990,6 +990,7 @@ export function createHostOrch(a: {
       // Where an Antigravity or OpenCode coordinator's brief is written (release step 2): this Host's spec folder, given
       // with its spawner, whose load sweep then keeps the brief while its session lives
       ...(a.specsDir ? { specsDir: a.specsDir } : {}),
+      attachmentsDir: path.join(a.profileDir, 'attachments'),
       workUnits: a.workUnits?.() ?? null,
       ...(a.journal ? { journalTimeline: (runId: string, st: OrchState) => a.journal!.timeline(runId, st) } : {}),
       onEffect: () => {

@@ -126,7 +126,7 @@ import { orchAccountsFor } from '../core/accounts/accountsFile'
 import { descriptorOf } from '../core/providers/descriptor'
 import { readGeneratorSettings } from '../core/understanding/generatorSettings'
 import type { ModelListResult } from '../core/models/types'
-import { attachmentNameOf } from '../core/files/attachmentName'
+import { attachmentNameOf, isAttachmentSessionId } from '../core/files/attachmentName'
 import { installCommandFor } from '../core/install/cliInstall'
 import { addToProfile, findAfterInstall, locateCli, runInstallCommand } from './cliLocate'
 import { mcpClientsStatus, registerMcpClientNow } from './mcpClients'
@@ -8742,8 +8742,8 @@ export function registerIpc(
       if (bytes.byteLength === 0) throw new Error('EMPTY_ATTACHMENT')
       if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new Error('ATTACHMENT_TOO_LARGE')
       // The session id comes from the renderer and is a folder name here, so it is checked rather
-      // than trusted — every id this app makes is a uuid, and nothing else may name a directory.
-      if (!/^[0-9a-fA-F-]{36}$/.test(sessionId)) throw new Error('INVALID_SESSION_ID')
+      // than trusted — every id this app makes is a uuid or an `acp_` id, and nothing else may name a directory.
+      if (!isAttachmentSessionId(sessionId)) throw new Error('INVALID_SESSION_ID')
       const dir = path.join(app.getPath('userData'), 'attachments', sessionId)
       await fs.mkdir(dir, { recursive: true })
       const file = path.join(dir, attachmentNameOf(name, mime, new Date(), ++attachmentNonce))

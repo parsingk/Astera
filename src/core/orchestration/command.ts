@@ -12,7 +12,8 @@ import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type StopResult, type WaitEndi
 import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { promises as fsp, statSync } from 'node:fs'
+import nodePath from 'node:path'
 import {
   ackDelivery,
   applyReply,
@@ -82,8 +83,10 @@ import { TAIL_UNTRACKED, TAIL_EMPTY, EXTERNAL_REVIEW_NO_OUTPUT, EXTERNAL_WORK_NO
 import { eventCountFor, timelineWith } from './timeline'
 import { workerDoneFieldError } from './sendArgs'
 import type { SessionState } from '../hooks/sessionState'
+import type { AcpAttachment } from '../acp/connection'
 import type { AcpLifecycle } from '../acpSessions/lifecycle'
 import { isAcpSessionId } from '../acpSessions/ids'
+import { isUnder } from '../context/contextRef'
 import { isAgentTerminalId } from '../agentTerminals/ids'
 import { agentSessionTitle } from '../agentTerminals/registry'
 import type { ChatAnswer, ChatRequest } from '../chat/types'
@@ -317,7 +320,9 @@ export interface AcpSessionsPort {
    *  not open, leaves no session at all. */
   create(o: AcpSessionCreate, c: { callerBoxed: boolean }): Promise<HostSession>
   /** Rejects `code: 'BUSY'`, naming the lifecycle, unless the session is ready; nothing is sent then. */
-  send(id: string, text: string, by?: { person: true }): Promise<ChatSendResult>
+  send(id: string, text: string, by?: { person: true }, attachments?: readonly AcpAttachment[]): Promise<ChatSendResult>
+  /** What the agent's prompt accepts besides text; null before its initialize answered, undefined for an unknown id. */
+  promptCapabilities?(id: string): { image: boolean; embeddedContext: boolean } | null | undefined
   turnOf(id: string): ChatTurnState | undefined
   chatTurns(id: string, last: number): Promise<ChatTurn[]>
   /** Gives the session the name a person chose (release step 7), as agentSessionTitle leaves it; null or a blank name clears
@@ -522,6 +527,9 @@ export type CoordinatorStart = { runId: string; cwd: string; brief: string } & (
 
 export interface OrchServerDeps {
   getState(): OrchState
+  /** The folder the app keeps pasted images in (`<profile>/attachments`); an image attachment to an agent chat session must
+   *  lie under it. Absent: no image is sent. */
+  attachmentsDir?: string
   /** `rollsBack`: this commit undoes an earlier commit of **the same command**, and the command left
    *  nothing else behind either (Host S3 follow-up A36). Only worker-start's failure rollback says
    *  so, after its own `openDispatch`, and only when `startWorker`'s error says the start left
@@ -1783,6 +1791,57 @@ function sendFromAgent(caller: RuleCaller): boolean {
 const personSendOf = (caller: RuleCaller): { person: true } | undefined =>
   !sendFromAgent(caller) && caller.sessionId !== HOST_CALLER ? { person: true } : undefined
 
+/** The most attachments one send to an agent chat session carries. */
+const ATTACHMENTS_MAX = 20
+/** The most bytes of one image attachment: it is sent inline, as base64. */
+const ACP_IMAGE_MAX_BYTES = 6 * 1024 * 1024
+const ACP_IMAGE_MIMES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
+/** `sessions send`'s app-only `attachments` read and checked, before any file is touched: links by location only, images
+ *  only from the app's attachments folder, within the size cap, of a type an agent takes, and only for an agent whose
+ *  prompt accepts images. Each failure is a reply; nothing is sent then. */
+async function acpAttachmentsOf(
+  v: unknown,
+  acp: NonNullable<OrchServerDeps['acpSessions']>,
+  id: string,
+  attachmentsDir: string | undefined
+): Promise<AcpAttachment[] | Reply> {
+  if (!Array.isArray(v) || v.length === 0) return bad('attachments is a list of {kind, path} to attach, at least one')
+  if (v.length > ATTACHMENTS_MAX) return bad(`at most ${ATTACHMENTS_MAX} attachments go with one message`)
+  const out: AcpAttachment[] = []
+  for (const raw of v as unknown[]) {
+    const a = raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+    if (typeof a.path !== 'string' || !nodePath.isAbsolute(a.path)) return bad('every attachment names an absolute path')
+    if (a.kind === 'link') out.push({ kind: 'link', path: a.path })
+    else if (a.kind === 'image') {
+      if (typeof a.mime !== 'string' || !ACP_IMAGE_MIMES.has(a.mime)) return bad('an image attachment is image/png, image/jpeg, image/gif or image/webp')
+      out.push({ kind: 'image', path: a.path, mime: a.mime })
+    } else return bad("an attachment's kind is link or image")
+  }
+  const images = out.filter((a) => a.kind === 'image')
+  if (images.length === 0) return out
+  const dir = attachmentsDir
+  if (dir === undefined) return conflict('image attachments are not available here')
+  for (const a of images) {
+    const resolved = nodePath.resolve(a.path)
+    if (!isUnder(dir, resolved)) return bad('an image attachment lies in the app’s attachments folder')
+  }
+  if (acp.promptCapabilities?.(id)?.image !== true)
+    return { status: 409, body: { error: `session ${id}'s agent does not take images`, code: 'ATTACHMENT_UNSUPPORTED' } }
+  for (const a of images) {
+    let size: number
+    try {
+      const st = await fsp.stat(a.path)
+      if (!st.isFile()) return bad('an image attachment is a file')
+      size = st.size
+    } catch {
+      return bad('an image attachment could not be found')
+    }
+    if (size > ACP_IMAGE_MAX_BYTES) return bad(`an image attachment is at most ${ACP_IMAGE_MAX_BYTES / 1024 / 1024} MiB`)
+  }
+  return out
+}
+
 /** `sessions send` to an ACP agent session (S5 Task 9): one prompt through the Host's manager, which refuses it (BUSY,
  *  naming the lifecycle) unless the session is ready; nothing is queued. `--wait` reads the manager's turn as a chat's
  *  adapter is read: `idle` ends the wait once `working` was seen, a card (`waiting`) at once. An agent caller reaches
@@ -1794,10 +1853,17 @@ async function sendToAcp(
   id: string,
   text: string,
   args: Record<string, unknown>,
-  inSandbox: (() => boolean | Promise<boolean>) | null
+  inSandbox: (() => boolean | Promise<boolean>) | null,
+  attachmentsDir?: string
 ): Promise<Reply> {
   const refused = acpScopeRefusal(acp, caller, id)
   if (refused) return refused
+  let attachments: AcpAttachment[] | undefined
+  if (args.attachments !== undefined) {
+    const checked = await acpAttachmentsOf(args.attachments, acp, id, attachmentsDir)
+    if (!Array.isArray(checked)) return checked
+    attachments = checked
+  }
   if (args.noEnter !== undefined) return bad(`--no-enter is for terminal sessions; ${id} is a chat session, where a send is one turn`)
   if (inSandbox && !(await inSandbox())) return outsideSandbox(`session ${id}`)
   const wait = args.wait === true
@@ -1818,7 +1884,7 @@ async function sendToAcp(
   }
   if (resuming) return okBody({ id, sent: true, turn: await pollTurn(waitFor, timeoutMs) })
   try {
-    await acp.send(id, text, personSendOf(caller))
+    await (attachments ? acp.send(id, text, personSendOf(caller), attachments) : acp.send(id, text, personSendOf(caller)))
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
     const code = (e as { code?: unknown } | null)?.code
@@ -6728,8 +6794,14 @@ export async function handleCommand(
       if (wait && args.noEnter !== undefined)
         return bad('--no-enter starts no turn, so there is nothing to --wait for; press Enter or leave out --wait')
       // An ACP agent session (S5 Task 9) takes one prompt at a time, through the Host's manager, never forwarded to an app
+      // `attachments` are the app's own argument (release step 8), the test `firstPrompt` is held to: a shell or an agent
+      // never hands the Host a path to read
+      if (args.attachments !== undefined && (caller.role !== 'app' || caller.sessionId !== ''))
+        return denied('attachments are the app’s own argument: a shell sends a message with `sessions send --text`')
       const acpSessions = deps.acpSessions
-      if (acpSessions?.has(id)) return sendToAcp(acpSessions, caller, id, text, args, callerBoxed ? () => sessionInSandbox(deps, id) : null)
+      if (acpSessions?.has(id))
+        return sendToAcp(acpSessions, caller, id, text, args, callerBoxed ? () => sessionInSandbox(deps, id) : null, deps.attachmentsDir)
+      if (args.attachments !== undefined) return bad('attachments are for an agent chat session (an ACP agent)')
       const session = (await deps.listSessions()).find((x) => x.id === id)
       if (!session) return notFound(`unknown session: ${id}`)
       if (session.kind === 'chat' && args.noEnter !== undefined)

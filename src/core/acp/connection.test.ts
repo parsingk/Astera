@@ -2,13 +2,14 @@ import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { nodeProcFactory } from '../sessions/nodeProcFactory'
 import type { ProcLike } from '../sessions/proc'
 import { agentErrorOf } from '../agents/errors'
 import { JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { AcpFailure } from './shared'
 import type { HandshakeFacts } from './handshake'
-import { openAcpConnection, pastOpenOf, type AcpConnection, type AcpConnectionOptions, type AcpOpen, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
+import { openAcpConnection, pastOpenOf, promptBlocksOf, type AcpConnection, type AcpConnectionOptions, type AcpOpen, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
 import { fakeAgent, recorded, type FakeScenario } from './__fixtures__/fakeAcpV1.js'
 
 // 20 s: a real child process on a loaded machine.
@@ -175,6 +176,29 @@ describe('openAcpConnection over the scenario fake', () => {
     expect(events).toEqual(['update one', 'resolved end_turn', 'update two', 'resolved end_turn', 'update three', 'resolved max_tokens'])
     expect(updates.map((u) => u.replaying)).toEqual([false, false, false])
     expect(sentOf(rec(), 'session/prompt')).toEqual(['first', 'second', 'third'].map((t) => ({ sessionId: 'p1', prompt: [{ type: 'text', text: t }] })))
+  })
+
+  it('sends the text block, then a resource link and an image block', async () => {
+    const { c, rec } = await start({ turns: [[{ stop: 'end_turn' }]] })
+    const doc = path.join(dir, 'notes', 'a b.md')
+    const pic = path.join(dir, 'shot.png')
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff])
+    fs.writeFileSync(pic, bytes)
+    const blocks = await promptBlocksOf([
+      { kind: 'link', path: doc },
+      { kind: 'image', path: pic, mime: 'image/png' }
+    ])
+    await bounded(c.prompt('look', blocks))
+    expect(sentOf(rec(), 'session/prompt')).toEqual([
+      {
+        sessionId: 'p1',
+        prompt: [
+          { type: 'text', text: 'look' },
+          { type: 'resource_link', uri: pathToFileURL(doc).href, name: 'a b.md' },
+          { type: 'image', mimeType: 'image/png', data: bytes.toString('base64') }
+        ]
+      }
+    ])
   })
 
   it('a multibyte character split across two writes arrives whole', async () => {

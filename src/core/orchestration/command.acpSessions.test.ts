@@ -2,7 +2,10 @@
 // Host's ACP session manager, and `sessions list/read/send` and `chats pending/answer` reach it by its `acp_` id, gated
 // as a chat session is. An agent caller reaches only the ACP sessions it created (ADR-UA-11). The manager is a stub here
 // (the port is command.ts's AcpSessionsPort); its own behaviour is host/acpSessions.test.ts's.
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { handleCommand, type AcpSessionsPort, type ChatTurnState, type HostSession, type OrchServerDeps } from './command'
 import { emptyState, type OrchState } from './state'
 import type { ChatPrompt, ChatTurn } from '../sessions/chatRead'
@@ -36,6 +39,7 @@ const stubAcp = (o: {
   turns?: Array<ChatTurnState | undefined>
   prompts?: ChatPrompt[]
   answer?: Gate['answer']
+  prompt?: { image: boolean; embeddedContext: boolean } | null
 } = {}) => {
   const rows = o.rows ?? [acpRow()]
   const turns = [...(o.turns ?? [])]
@@ -46,6 +50,7 @@ const stubAcp = (o: {
     record: vi.fn((id: string) => (rows.some((r) => r.id === id) ? { ...(o.createdBy?.[id] !== undefined ? { createdBy: o.createdBy[id] } : {}) } : undefined)),
     create: vi.fn(o.create ?? (async () => acpRow())),
     send: vi.fn(o.send ?? (async () => ({ sent: true as const }))),
+    promptCapabilities: vi.fn((): { image: boolean; embeddedContext: boolean } | null | undefined => (o.prompt === undefined ? { image: true, embeddedContext: false } : o.prompt)),
     turnOf: vi.fn((): ChatTurnState | undefined => (turns.length > 1 ? turns.shift() : turns[0])),
     chatTurns: vi.fn(async () => replies),
     gate: {
@@ -342,5 +347,106 @@ describe('an agent caller and the ACP sessions it created (ADR-UA-11)', () => {
     const remote = { sessionId: '', role: 'controller' as const, principal: { clientId: 'cli_ab12', name: 'laptop', permission: 'full-control', kind: 'agent' } as never }
     await handleCommand(makeDeps(acp, {}, state), remote, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p' })
     expect(acp.create).toHaveBeenLastCalledWith({ agentId: 'ext_0000abcd', cwd: 'D:/p', createdBy: 'controller:cli_ab12', startedBy: 'agent' }, { callerBoxed: false })
+  })
+})
+
+describe('sessions send with attachments', () => {
+  const app = { sessionId: '', role: 'app' as const }
+  let dir = ''
+  let attachments = ''
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-attach-'))
+    attachments = path.join(dir, 'attachments')
+    fs.mkdirSync(path.join(attachments, 'sid'), { recursive: true })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const png = (name = 'a.png', bytes = 10): string => {
+    const f = path.join(attachments, 'sid', name)
+    fs.writeFileSync(f, Buffer.alloc(bytes, 1))
+    return f
+  }
+  const send = (acp: ReturnType<typeof stubAcp>, caller: { sessionId: string; role: 'app' | 'cli' }, attach: unknown) =>
+    handleCommand(makeDeps(acp, { attachmentsDir: attachments }), caller, 'sessions-send', { id: ACP, text: 'look', attachments: attach })
+
+  it('the app sends links and an image, in order, and the manager gets them', async () => {
+    const acp = stubAcp()
+    const f = png()
+    const link = path.join(dir, 'src', 'x.ts')
+    const r = await send(acp, app, [{ kind: 'link', path: link }, { kind: 'image', path: f, mime: 'image/png' }])
+    expect(r.status).toBe(200)
+    expect(acp.send).toHaveBeenCalledWith(ACP, 'look', { person: true }, [{ kind: 'link', path: link }, { kind: 'image', path: f, mime: 'image/png' }])
+  })
+
+  it("attachments from an agent's shell are refused and no file is read", async () => {
+    const read = vi.spyOn(fs.promises, 'readFile')
+    const stat = vi.spyOn(fs.promises, 'stat')
+    const acp = stubAcp({ createdBy: { [ACP]: 'sess_agent' } })
+    for (const caller of [agent, shell, { sessionId: 'sess_agent', role: 'app' as const }]) {
+      const r = await send(acp, caller, [{ kind: 'image', path: png(), mime: 'image/png' }])
+      expect(r.status).toBe(403)
+      expect(error(r)).toContain('attachments are the app’s own argument')
+    }
+    expect(read).not.toHaveBeenCalled()
+    expect(stat).not.toHaveBeenCalled()
+    expect(acp.send).not.toHaveBeenCalled()
+  })
+
+  it('an image outside the attachments folder is refused', async () => {
+    const acp = stubAcp()
+    const outside = path.join(dir, 'secret.png')
+    fs.writeFileSync(outside, 'x')
+    for (const p of [outside, path.join(attachments, '..', 'secret.png'), 'relative.png']) {
+      expect((await send(acp, app, [{ kind: 'image', path: p, mime: 'image/png' }])).status).toBe(400)
+    }
+    expect(acp.send).not.toHaveBeenCalled()
+  })
+
+  it('an image over 6 MiB is refused', async () => {
+    const acp = stubAcp()
+    const read = vi.spyOn(fs.promises, 'readFile')
+    const big = png('big.png', 6 * 1024 * 1024 + 1)
+    const r = await send(acp, app, [{ kind: 'image', path: big, mime: 'image/png' }])
+    expect(r.status).toBe(400)
+    expect(error(r)).toContain('6 MiB')
+    expect(read).not.toHaveBeenCalled()
+    expect(acp.send).not.toHaveBeenCalled()
+    expect((await send(acp, app, [{ kind: 'image', path: png('ok.png', 6 * 1024 * 1024), mime: 'image/png' }])).status).toBe(200)
+  })
+
+  it('an image of another type is refused', async () => {
+    const acp = stubAcp()
+    expect((await send(acp, app, [{ kind: 'image', path: png(), mime: 'image/svg+xml' }])).status).toBe(400)
+    expect(acp.send).not.toHaveBeenCalled()
+  })
+
+  it('an image to an agent without promptCapabilities.image is refused with ATTACHMENT_UNSUPPORTED', async () => {
+    for (const prompt of [{ image: false, embeddedContext: false }, null]) {
+      const acp = stubAcp({ prompt })
+      const r = await send(acp, app, [{ kind: 'image', path: png(), mime: 'image/png' }])
+      expect(r.status).toBe(409)
+      expect(r.body).toMatchObject({ code: 'ATTACHMENT_UNSUPPORTED' })
+      expect(acp.send).not.toHaveBeenCalled()
+    }
+    // A link needs no capability
+    expect((await send(stubAcp({ prompt: null }), app, [{ kind: 'link', path: path.join(dir, 'x.ts') }])).status).toBe(200)
+  })
+
+  it('21 attachments are refused', async () => {
+    const acp = stubAcp()
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ kind: 'link', path: path.join(dir, `f${i}.ts`) }))
+    expect((await send(acp, app, many(21))).status).toBe(400)
+    expect(acp.send).not.toHaveBeenCalled()
+    expect((await send(acp, app, many(20))).status).toBe(200)
+  })
+
+  it('a link with a relative path, or an entry that is neither kind, is refused', async () => {
+    const acp = stubAcp()
+    expect((await send(acp, app, [{ kind: 'link', path: 'src/x.ts' }])).status).toBe(400)
+    expect((await send(acp, app, [{ kind: 'file', path: path.join(dir, 'x') }])).status).toBe(400)
+    expect((await send(acp, app, 'nope')).status).toBe(400)
+    expect(acp.send).not.toHaveBeenCalled()
   })
 })

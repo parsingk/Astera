@@ -39,9 +39,11 @@
 //   answered cancelled. Never an option the agent did not offer.
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { ProcFactory, ProcLike } from '../core/sessions/proc'
 import {
   openAcpConnection,
+  type AcpAttachment,
   type AcpCommand,
   type AcpConfigOption,
   type AcpConnection,
@@ -50,7 +52,8 @@ import {
   type AcpPermissionAsk,
   type AcpPermissionOutcome,
   type AcpUpdate,
-  pastOpenOf
+  pastOpenOf,
+  promptBlocksOf
 } from '../core/acp/connection'
 import type { HandshakeFacts } from '../core/acp/handshake'
 import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
@@ -154,7 +157,10 @@ export interface AcpSessionManager {
   facts(id: string): AcpFacts | undefined
   /** The commands the agent last offered, as its connection holds them; undefined for an unknown id. */
   commands(id: string): AcpCommand[] | undefined
-  send(id: string, text: string, by?: { person: true }): Promise<ChatSendResult>
+  /** `attachments` (release step 8) go after the text as the blocks they make; the journal's user line holds the text and
+   *  one placeholder line each, never a file's bytes. An image file that cannot be read rejects before the turn starts. */
+  promptCapabilities(id: string): { image: boolean; embeddedContext: boolean } | null | undefined
+  send(id: string, text: string, by?: { person: true }, attachments?: readonly AcpAttachment[]): Promise<ChatSendResult>
   turnOf(id: string): ChatTurnState | undefined
   cancel(id: string): Promise<{ outcome: 'confirmed' | 'unconfirmed' | 'not-running' }>
   stop(id: string): Promise<{ via: 'session/close' | 'kill' | 'already-closed' }>
@@ -199,6 +205,9 @@ const NO_PROCESS: ReadonlySet<AcpLifecycle> = new Set(['disconnected', 'unknown'
 /** How long an ended agent is waited for: the POSIX group kill's SIGTERM-to-SIGKILL grace, then time for the exit to be
  *  reported, so an agent that ignores SIGTERM is still seen to end. */
 const EXIT_WAIT_MS = GROUP_KILL_GRACE_MS + 2_000
+/** An attachment as the journal's user line holds it: where a link points, or that an image went; never bytes. */
+const placeholderOf = (a: AcpAttachment): string => (a.kind === 'link' ? `[resource: ${pathToFileURL(a.path).href}]` : '[image]')
+
 /** How long a lifecycle change waits for the journal to write what came before it. */
 const FLUSH_WAIT_MS = 2_000
 /** An agent's last words kept in a log line: their end, where a crash says why. */
@@ -1541,8 +1550,14 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       return s === undefined ? undefined : (s.conn?.commands() ?? [])
     },
 
-    async send(id, text) {
+    promptCapabilities(id) {
+      return manager.facts(id)?.prompt
+    },
+
+    async send(id, text, _by, attachments) {
       const s = need(id)
+      // Read before the checks below, which run synchronously up to the prompt (Review Focus 2)
+      const blocks = attachments !== undefined && attachments.length > 0 ? await promptBlocksOf(attachments) : undefined
       const conn = s.conn
       // Synchronous up to the prompt: a second send in the same instant finds the session running (Review Focus 2)
       if (disposed || s.rec.lifecycle !== 'ready' || conn === null || conn.hasExited())
@@ -1558,7 +1573,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       s.lastError = null
       put(s, { kind: 'turn.started', payload: { turnId }, turnId })
       // The person's words are the conversation's questions: the agent does not echo them outside a load
-      put(s, { kind: 'message.delta', payload: { messageId: turnId, role: 'user', text }, turnId })
+      put(s, { kind: 'message.delta', payload: { messageId: turnId, role: 'user', text: attachments !== undefined && attachments.length > 0 ? [text, ...attachments.map(placeholderOf)].join('\n') : text }, turnId })
       // A turn reads as over (ready, idle) only once its lines are written: whoever waits for idle then reads the
       // conversation finds the whole turn there (it is kept from what the journal wrote, and deltas are held 100 ms)
       const settled = async (reason: string): Promise<void> => {
@@ -1566,7 +1581,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         if (s.rec.lifecycle === 'running') transition(s, 'ready', reason)
       }
       conn
-        .prompt(text)
+        .prompt(text, blocks)
         .then(
           async (r) => {
             if (s.turn !== t) return

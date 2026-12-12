@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { attachmentNameOf } from './attachmentName'
+import { attachmentNameOf, isAttachmentSessionId } from './attachmentName'
 
 const at = new Date(2026, 8, 12, 19, 45, 3) // 2026-09-12 19:45:03
 
@@ -38,5 +38,14 @@ describe('attachmentNameOf', () => {
 
   it('keeps a name that is nothing but unsafe characters from becoming a stray dash', () => {
     expect(attachmentNameOf('///', 'image/png', at, 5)).toBe('pasted-20260912-194503-5.png')
+  })
+})
+
+describe('isAttachmentSessionId', () => {
+  it('accepts a uuid and an acp_ session id, nothing that could name another folder', () => {
+    expect(isAttachmentSessionId('0123abcd-0123-4abc-8abc-0123456789ab')).toBe(true)
+    expect(isAttachmentSessionId('acp_0123456789ab')).toBe(true)
+    for (const bad of ['acp_0123456789AB', 'acp_0123456789a', 'acp_0123456789abc', '../acp_0123456789ab', 'acp_0123456789ab/..', '', 'sess_1'])
+      expect(isAttachmentSessionId(bad), bad).toBe(false)
   })
 })
