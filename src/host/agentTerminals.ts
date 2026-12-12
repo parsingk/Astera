@@ -13,7 +13,7 @@
 //   없이 실행"), kept in its record for every resume: ticked, the agent's own flag that approves without asking (none for an OpenCode whose version could not be read); unticked,
 //   it asks. A session started without one (by the Host, the CLI, a Run) follows Astera's permission mode, the value a
 //   Claude terminal's bypass is read from, at each start: anything but bypass, and the session asks before acting; bypass,
-//   and the agent runs in its own mode.
+//   and the agent gets its own flag that approves without asking (none for an OpenCode whose version could not be read).
 // - **The environment**: the agent's own (agentChildEnv: without Astera's keys, the parent session's identity and the
 //   Host's switches), then what a Claude terminal gets from Astera (the CLI with its shuttle on PATH, the profile, the
 //   skills, the session id), a workload token with no shared server granted, and the launch's own variables.
@@ -578,8 +578,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     const { resume, initialPrompt } = o
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
     const ask = o.bypass !== undefined ? !o.bypass : !(await d.bypass())
-    // Only the session's own tick is the agent's flag; the app-wide bypass alone leaves the agent in its own mode
-    const ticked = o.bypass === true
+    // The agent's own flag follows the session's tick, or with no choice of its own Astera's permission mode ("앱 설정을 따라
+    // 모두 적용", amending ADR-UA-21); a session's own false still asks
+    const ticked = o.bypass === true || (o.bypass === undefined && !ask)
     const base = d.env(cwd)
     // Every start, so an agent downgraded since it was added is caught before it runs
     let version = await checkVersion(reg, base)
@@ -603,7 +604,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     // An unreadable OpenCode is never forced into a flag it may not have: a ticked box gives it no --auto there
     const skip = ticked && !unreadable
     if (isOpencode) {
-      if (unreadable) log(`agent terminal ${id}: opencode version unreadable: ${reg.command}; started without Astera's commands, ${ask ? 'asking through both permission variables' : ticked ? "the session's bypass gives no --auto on an unreadable version: OpenCode's own mode" : 'permission mode bypass'}`)
+      if (unreadable) log(`agent terminal ${id}: opencode version unreadable: ${reg.command}; started without Astera's commands, ${ask ? 'asking through both permission variables' : o.bypass === true ? "the session's bypass gives no --auto on an unreadable version: OpenCode's own mode" : 'permission mode bypass'}`)
       else log(`agent terminal ${id}: opencode ${version?.version ?? ''} → ${(opencodeMajor(version?.version ?? null) ?? 0) >= 2 ? '2.x' : '1.x'} launch`)
     }
     const guide = unreadable ? undefined : await readGuide()

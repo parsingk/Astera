@@ -134,7 +134,7 @@ function managerOf(profileDir: string, agents: ExternalReviewer[], over: Partial
     platform: process.platform,
     ptys,
     agents: async () => agents,
-    bypass: async () => true,
+    bypass: async () => false,
     policyMode: async () => 'compatibility',
     env: () => ({ PATH: '/usr/bin' }),
     nodePath: () => '/opt/node/bin/node',
@@ -173,7 +173,7 @@ const terminalsDir = (profileDir: string): string => path.join(profileDir, 'agen
 describe('agent terminals: create', () => {
   it("create starts the pty with the agy args, the agent env and an 'agent' note, records the session and lists it as a terminal row with accountId null and agent adapter pty", async () => {
     const { profileDir, cwd } = folders()
-    const { m, ptys, asked, versions } = managerOf(profileDir, [AGY])
+    const { m, ptys, asked, versions } = managerOf(profileDir, [AGY], { bypass: async () => true })
     const row = await m.create({ agentId: AGY.id, cwd, title: 'agy work' }, { callerBoxed: false })
 
     expect(row.id).toMatch(AGENT_TERMINAL_ID)
@@ -183,11 +183,11 @@ describe('agent terminals: create', () => {
     const capturePath = path.join(terminalsDir(profileDir), 'astera-agy-status.cjs')
     // The version was asked, and the command looked up with the terminal launch's arguments, not the ACP ones
     expect(versions).toEqual([AGY.id])
-    expect(asked).toEqual([{ command: 'agy', args: ['--settings', settingsPath] }])
+    expect(asked).toEqual([{ command: 'agy', args: ['--settings', settingsPath, '--dangerously-skip-permissions'] }])
     // One pty: the agent's own command, its arguments, the folder, and the note the app will adopt it by
     expect(ptys.opened).toHaveLength(1)
     const o = ptys.opened[0]
-    expect(o).toMatchObject({ file: 'agy', args: ['--settings', settingsPath], opts: { cwd } })
+    expect(o).toMatchObject({ file: 'agy', args: ['--settings', settingsPath, '--dangerously-skip-permissions'], opts: { cwd } })
     expect(o.meta).toEqual({ kind: 'agent', id, restore: { agentId: AGY.id, cwd, title: 'agy work' } })
     // The statusLine as the Host's platform runs it: through cmd on Windows, its paths in the environment (fix B)
     const win = process.platform === 'win32'
@@ -413,11 +413,11 @@ describe('agent terminals: create', () => {
 
   it('opencode starts with the profile\'s shared config folder holding the status plugin', async () => {
     const { profileDir, cwd } = folders()
-    const { m, ptys, asked } = managerOf(profileDir, [OPENCODE])
+    const { m, ptys, asked } = managerOf(profileDir, [OPENCODE], { bypass: async () => true })
     const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
     const sessionDir = path.join(terminalsDir(profileDir), row.id)
     const configDir = path.join(terminalsDir(profileDir), 'opencode')
-    expect(asked).toEqual([{ command: 'opencode', args: [] }])
+    expect(asked).toEqual([{ command: 'opencode', args: ['--auto'] }])
     expect(ptys.opened[0].opts.env).toMatchObject({ OPENCODE_CONFIG_DIR: configDir, ASTERA_AGENT_STATUS_OUT: path.join(sessionDir, 'status.json') })
     expect(ptys.opened[0].opts.env).not.toHaveProperty('OPENCODE_PERMISSION')
     expect(fs.readFileSync(path.join(configDir, 'plugins', 'astera-status.js'), 'utf8')).toBe(OPENCODE_STATUS_PLUGIN)
@@ -606,6 +606,58 @@ describe("agent terminals: the session's own permission choice", () => {
     await after.m.resume(row.id, { callerBoxed: false })
     expect(after.ptys.opened[0].args).not.toContain('--dangerously-skip-permissions')
     expect(agySettings(profileDir, row.id).agentMode).toBe('')
+  })
+
+  describe('the app-wide "run without permission checks" reaches a session that made no choice', () => {
+    const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+    const NOREAD = { checkVersion: async () => ({ version: null, min: null, refusal: null }) }
+
+    it("with it on, an agy start and an OpenCode 2.x start carry the agent's own flag", async () => {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, bypass: async () => true })
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened[0].args).toContain('--dangerously-skip-permissions')
+      expect(ptys.opened[1].args).toContain('--auto')
+    })
+
+    it("with it on, the session's own false still asks", async () => {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, bypass: async () => true })
+      const agy = await m.create({ agentId: AGY.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+      await m.create({ agentId: OPENCODE.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+      expect(ptys.opened[0].args).not.toContain('--dangerously-skip-permissions')
+      expect(ptys.opened[1].args).not.toContain('--auto')
+      expect(agySettings(profileDir, agy.id).agentMode).toBe('')
+      expect(JSON.stringify(ptys.opened[1].opts.env)).toContain('ask')
+    })
+
+    it('with it off and no choice, neither flag is passed', async () => {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, bypass: async () => false })
+      await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened[0].args).not.toContain('--dangerously-skip-permissions')
+      expect(ptys.opened[1].args).not.toContain('--auto')
+    })
+
+    it('an OpenCode whose version is unreadable gets no --auto even with it on', async () => {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...NOREAD, bypass: async () => true })
+      await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+      expect(ptys.opened[0].args).not.toContain('--auto')
+    })
+
+    it('a resume of a record with no choice follows the mode read at that resume', async () => {
+      const { profileDir, cwd } = folders()
+      let bypass = false
+      const { m, ptys } = managerOf(profileDir, [AGY], { bypass: async () => bypass })
+      const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+      await endedWith(profileDir, ptys, row, 'antigravity', 'conv-r')
+      bypass = true
+      await m.resume(row.id, { callerBoxed: false })
+      expect(ptys.opened[1].args).toContain('--dangerously-skip-permissions')
+    })
   })
 })
 
