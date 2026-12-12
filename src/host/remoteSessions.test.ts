@@ -420,7 +420,7 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
         kill: (id) => void killed.push(id)
       },
       agents: async () => [AGY],
-      bypass: async () => true,
+      bypass: async () => false,
       policyMode: async () => policy,
       env: () => ({ PATH: '/usr/bin' }),
       nodePath: () => 'node',
