@@ -328,9 +328,15 @@ describe('testAgentRegistration', () => {
   it('answers the gate refusal as refused, without a probe', async () => {
     const refusal = { code: 'AGENT_SECRET_MISSING' as const, message: 'missing MY_API_KEY', nextSteps: [], details: { registrationId: NEW.id, name: 'New', missing: ['MY_API_KEY'] } }
     const { out, probe, gate } = await run({ id: NEW.id }, { ok: false, refusal })
-    expect(out).toEqual({ ok: false, kind: 'refused', code: 'AGENT_SECRET_MISSING', message: 'missing MY_API_KEY' })
+    // Ruling R6: the names of the missing secrets go with it (never a value), for the screen to name them
+    expect(out).toEqual({ ok: false, kind: 'refused', code: 'AGENT_SECRET_MISSING', message: 'missing MY_API_KEY', missing: ['MY_API_KEY'] })
     expect(gate.check).toHaveBeenCalledWith(NEW)
     expect(probe).not.toHaveBeenCalled()
+  })
+  it('answers a refusal that names no missing secrets without the field', async () => {
+    const refusal = { code: 'AGENT_UNTRUSTED' as const, message: 'not confirmed', nextSteps: [], details: { registrationId: NEW.id, name: 'New' } }
+    const { out } = await run({ id: NEW.id }, { ok: false, refusal })
+    expect(out).toEqual({ ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: 'not confirmed' })
   })
   it('probes the saved registration with its values over the base environment', async () => {
     const { out, probe } = await run({ id: NEW.id }, ok)

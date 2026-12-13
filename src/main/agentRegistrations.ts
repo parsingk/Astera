@@ -220,6 +220,10 @@ export async function testAgentRegistration(a: {
   const r = a.registrations().find((x) => x.id === id)
   if (r === undefined) return { ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: `No saved agent has the id ${id}: save it in Settings, Reviewers first.` }
   const check = await a.gate.check(r)
-  if (!check.ok) return { ok: false, kind: 'refused', code: check.refusal.code, message: check.refusal.message }
+  if (!check.ok) {
+    const { code, message, details } = check.refusal
+    // The names of the secrets missing (never a value), for the screen to name them (ruling R6)
+    return { ok: false, kind: 'refused', code, message, ...(details.missing !== undefined ? { missing: [...details.missing] } : {}) }
+  }
   return a.probe(r, applyRegistrationEnv({ ...a.baseEnv }, check.env, a.platform))
 }

@@ -117,7 +117,9 @@ beforeEach(() => {
         setReviewerSettings: async (v: Settings) => {
           saves.push(v)
           return v
-        }
+        },
+        // Custom agents (Task 10): the group reads which registrations are confirmed on mount and after every save
+        agentStates: async () => ({ trusted: [OC.id, AGY.id, CUSTOM.id], stored: {} })
       },
       agentAccounts: { state: async () => ({}) }
     }

@@ -11,5 +11,6 @@ export type AgentProbe =
   | { ok: false; kind: 'not-found' | 'unsupported-version' | 'sign-in' | 'timeout' | 'exited' | 'violation' | 'protocol' | 'unsupported-capability' | 'agent-error'; message: string }
 
 /** What the Test button gets (settings.testExternalReviewer): the probe's answer, or `refused` when the launch gate refused
- *  the registration (not confirmed, a secret missing, or the confirmations unreadable) and nothing started. */
-export type ReviewerProbe = AgentProbe | { ok: false; kind: 'refused'; code: LaunchRefusalCode; message: string }
+ *  the registration (not confirmed, a secret missing, or the confirmations unreadable) and nothing started. `missing`: the
+ *  names of the secret variables with no stored value (ruling R6), names only, when the refusal gives them. */
+export type ReviewerProbe = AgentProbe | { ok: false; kind: 'refused'; code: LaunchRefusalCode; message: string; missing?: string[] }

@@ -5,6 +5,7 @@ import {
   lineOfReviewer,
   lineOfArgs,
   probeText,
+  addedReviewerOf,
   reviewerChipName,
   showsOpencodeHint,
   externalNameOf,
@@ -121,6 +122,37 @@ describe('withReviewerAdded over a hidden registration of the same agent', () =>
     if ('error' in again) throw new Error(again.error)
     expect(again.reviewers).toHaveLength(2)
   })
+  // Custom agents: the variables are the registration's, so one shown again keeps them (and main keeps their secret values)
+  it('keeps the variables of the one shown again, whichever command line it takes', () => {
+    const env: ExternalReviewer['env'] = [{ name: 'MY_API_KEY', secret: true }, { name: 'MODE', secret: false, value: 'fast' }]
+    for (const command of ['agy', 'D:\\tools\\agy.exe']) {
+      const r = withReviewerAdded({ reviewers: [{ ...AGY, env }], reviewBy: null }, { name: 'Antigravity', command, args: ['acp'], preset: 'antigravity' })
+      if ('error' in r) throw new Error(r.error)
+      expect(r.reviewers[0].env, command).toEqual(env)
+      expect(narrowed(r)).toEqual(r)
+    }
+  })
+})
+
+// The registration an add makes, for its confirm: a new id, or a hidden one shown again
+describe('addedReviewerOf', () => {
+  const AGY: ExternalReviewer = { id: 'ext_0000000a', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity', hidden: true }
+  it('finds the new registration of an add', () => {
+    const s: ReviewerSettings = { reviewers: [rv(1)], reviewBy: null }
+    const r = withReviewerAdded(s, { name: 'Mine', command: 'mine', args: [] })
+    if ('error' in r) throw new Error(r.error)
+    expect(addedReviewerOf(s, r)).toBe(r.reviewers[1])
+  })
+  it('finds a hidden registration an add shows again', () => {
+    const s: ReviewerSettings = { reviewers: [rv(1), AGY], reviewBy: null }
+    const r = withReviewerAdded(s, { name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' })
+    if ('error' in r) throw new Error(r.error)
+    expect(addedReviewerOf(s, r)).toMatchObject({ id: AGY.id, name: 'Antigravity' })
+  })
+  it('finds none when nothing was added', () => {
+    const s: ReviewerSettings = { reviewers: [rv(1), AGY], reviewBy: null }
+    expect(addedReviewerOf(s, s)).toBeUndefined()
+  })
 })
 
 // Final fix wave E3: a saved edit drops the reviewer's shown Test result
@@ -174,6 +206,30 @@ describe('withReviewerEdited', () => {
     const r = withReviewerEdited({ reviewers: [oc], reviewBy: null }, { id: oc.id, name: 'OpenCode', command: 'opencode', args: ['acp', '--print-logs'] })
     expect(r).toEqual({ reviewers: [{ ...oc, args: ['acp', '--print-logs'] }], reviewBy: null })
     expect(narrowed(r as ReviewerSettings)).toEqual(r)
+  })
+  // Custom agents (Task 8 left it behind): the row's edit, which carries no variables, used to drop them in `cleaned`,
+  // and main then tidied the secret values of the variables gone
+  it('an edit keeps the registration’s env', () => {
+    const R = rv(1, { env: [{ name: 'MY_API_KEY', secret: true }, { name: 'MY_REGION', secret: false, value: 'ap-northeast-2' }] })
+    const S: ReviewerSettings = { reviewers: [R], reviewBy: null }
+    expect((withReviewerEdited(S, { id: R.id, name: 'X', command: R.command, args: R.args }) as ReviewerSettings).reviewers[0].env).toEqual(R.env)
+    // A command line edited keeps them too, and the result survives the store narrowing
+    const moved = withReviewerEdited(S, { id: R.id, name: R.name, command: 'other', args: ['--acp'] }) as ReviewerSettings
+    expect(moved.reviewers[0]).toEqual({ ...R, command: 'other' })
+    expect(narrowed(moved)).toEqual(moved)
+  })
+  it('an edit that carries variables (the 자세히 dialog) sets them, and an empty list removes them', () => {
+    const R = rv(1, { env: [{ name: 'MY_API_KEY', secret: true }] })
+    const S: ReviewerSettings = { reviewers: [R], reviewBy: null }
+    const env: ExternalReviewer['env'] = [{ name: 'MODE', secret: false, value: 'fast' }, { name: 'MY_API_KEY', secret: true }]
+    const set = withReviewerEdited(S, { ...R, env }) as ReviewerSettings
+    expect(set.reviewers[0]).toEqual({ ...R, env })
+    expect(narrowed(set)).toEqual(set)
+    const none = withReviewerEdited(S, { ...R, env: [] }) as ReviewerSettings
+    expect(none.reviewers[0]).toEqual(rv(1))
+    expect(none.reviewers[0]).not.toHaveProperty('env')
+    // A registration with none stays with none through a row edit
+    expect((withReviewerEdited({ reviewers: [rv(2)], reviewBy: null }, { ...rv(2), name: 'Y' }) as ReviewerSettings).reviewers[0]).not.toHaveProperty('env')
   })
   it.each([
     [{ name: '', command: 'x' }, 'name'],
@@ -284,6 +340,12 @@ describe('probeText', () => {
   })
   it('words a refusal with an empty name when the caller does not know it', () => {
     expect(probeText({ ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: 'm' }, t as never)).toBe('agents.refusal.untrusted {"agent":""}')
+  })
+  // Ruling R6: the refusal names the secrets that are missing
+  it('names the missing secrets of a refusal, joined with a comma', () => {
+    expect(probeText({ ok: false, kind: 'refused', code: 'AGENT_SECRET_MISSING', message: 'm', missing: ['MY_API_KEY', 'OTHER_TOKEN'] }, t as never, 'My agent')).toBe(
+      'agents.refusal.secretMissing {"agent":"My agent","names":"MY_API_KEY, OTHER_TOKEN"}'
+    )
   })
 })
 
