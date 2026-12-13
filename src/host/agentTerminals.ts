@@ -123,6 +123,8 @@ export interface AgentTerminalDeps {
   now?(): Date
   /** The home folder agy's history is under; absent, the OS's. Test seam. */
   homedir?(): string
+  /** How an OpenCode session's usage is read from its store; absent, readOpencodeUsage. Test seam. */
+  readModelUsage?: typeof readOpencodeUsage
   /** The model profiles an OpenCode start names (model profiles design 3.3): read, and the profile's Ollama checked, at each
    *  such start. Absent, a start that names one is refused as MODEL_PROFILE_UNKNOWN. */
   modelProfiles?: ModelProfilesPort
@@ -571,10 +573,13 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   }
 
   /** AgentTerminalsPort.modelUsageOf. OpenCode reads the environment its session was started with (its XDG_DATA_HOME /
-   *  OPENCODE_DB), not the Host's bare one, so the store is found as lastAnswer finds it. A session that ended has its store
-   *  read once more, whatever the 15 s (unless it has not changed since the read held), so the answers it gave after the
-   *  last read count; what that read gave is held and served from then on, the store not read again. A read after the end
-   *  that gave null is tried again only once the store changed. */
+   *  OPENCODE_DB), not the Host's bare one, so the store is found as lastAnswer finds it. Each read copies the whole
+   *  database, so a read stands while the store has not changed, and for USAGE_READ_MIN_MS although it has, unless asked
+   *  fresh. A session that ended has its store read once more, whatever that bound (unless it has not changed since the
+   *  read held), so the answers it gave after the last read count; what that read gave is held and served from then on,
+   *  never read again. One that gave null (a store it cannot read, or a read that threw) is tried again within the same
+   *  bound only: the store changed, and USAGE_READ_MIN_MS passed unless asked fresh. A resume drops what is held, so its
+   *  run's end reads once more of its own. */
   async function modelUsageOf(id: string, o: { fresh?: boolean } = {}): Promise<OpencodeUsage | null> {
     const s = sessions.get(id)
     const conversation = s?.rec.conversationId
@@ -582,7 +587,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     const ended = !s.alive
     const held = usageReads.get(id)
     const same = held !== undefined && held.conversation === conversation
-    if (ended && same && held.final && held.value !== null) return held.value
+    // `final` counts only while the session is ended: it is the read after this end
+    const final = ended && same && held.final
+    if (final && held.value !== null) return held.value
     const dbPath = opencodeDbPath(d.env(s.rec.cwd), d.homedir?.() ?? osHomedir())
     const stamp = await storeStamp(dbPath)
     if (stamp === null) return null
@@ -593,34 +600,49 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
         if (ended) held.final = true
         return held.value
       }
-      if (!ended && o.fresh !== true && at - held.at < USAGE_READ_MIN_MS) return held.value
+      // Changed: within the bound, the read held stands; the first read after an end does not wait for it
+      const recent = o.fresh !== true && at - held.at < USAGE_READ_MIN_MS
+      if (recent && (!ended || final)) return held.value
     }
     const pending = usagePending.get(id)
     if (pending !== undefined) return pending
     const binding = modelBindingOf(s.rec.modelBinding)
-    const read = readOpencodeUsage(dbPath, conversation, {
+    const tellOnce = (m: string): void => {
+      if (usageUnread.has(id)) return
+      usageUnread.add(id)
+      log(`agent terminal ${id}: ${m}`)
+    }
+    /** What a read gave, held unless a resume dropped this read since it began. */
+    const hold = (value: OpencodeUsage | null): OpencodeUsage | null => {
+      if (usagePending.get(id) === read) usageReads.set(id, { dbPath, conversation, stamp, at, value, final: ended })
+      return value
+    }
+    const read: Promise<OpencodeUsage | null> = (d.readModelUsage ?? readOpencodeUsage)(dbPath, conversation, {
       agentId: s.rec.agentId,
       ...(binding !== undefined ? { binding } : {}),
-      log: (m) => {
-        if (usageUnread.has(id)) return
-        usageUnread.add(id)
-        log(`agent terminal ${id}: ${m}`)
-      }
+      log: tellOnce
     })
-      .then((read) => {
-        if (read !== null) usageUnread.delete(id)
-        const value = read && redactedUsage(read)
-        usageReads.set(id, { dbPath, conversation, stamp, at, value, final: ended })
-        return value
+      .then((got) => {
+        if (got !== null) usageUnread.delete(id)
+        return hold(got && redactedUsage(got))
       })
       .catch((e: unknown) => {
-        // withDbSnapshot answers null for what it cannot read; anything else is told and answered null the same way
-        log(`agent terminal ${id}: its usage could not be read (${codeOf(e)})`)
-        return null
+        // withDbSnapshot answers null for what it cannot read; anything else is told once and held null the same way
+        tellOnce(`its usage could not be read (${codeOf(e)})`)
+        return hold(null)
       })
-      .finally(() => usagePending.delete(id))
+      .finally(() => {
+        if (usagePending.get(id) === read) usagePending.delete(id)
+      })
     usagePending.set(id, read)
     return read
+  }
+
+  /** A resume's new run: what was read of the last one is not its own. */
+  function forgetUsage(id: string): void {
+    usageReads.delete(id)
+    usagePending.delete(id)
+    usageUnread.delete(id)
   }
 
   function rowOf(s: Live): HostSession {
@@ -1094,6 +1116,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     s.rec = updated(s.rec)
     s.ptyId = ptyId
     s.alive = true
+    // Usage by model (design 3.9): its new run's end reads the store once more of its own
+    forgetUsage(id)
     s.state = 'unknown'
     s.prompt = null
     s.auth = false

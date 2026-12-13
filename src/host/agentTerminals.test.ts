@@ -29,6 +29,7 @@ import type { ModelProfile, ModelProfilesPort } from '../core/modelProfiles/type
 import type { OllamaFailure } from '../core/modelProfiles/ollama'
 import { bindingOf } from '../core/modelProfiles/store'
 import { opencodeProfileConfig } from '../core/modelProfiles/opencodeConfig'
+import { readOpencodeUsage } from '../core/agentHistory/opencodeUsage'
 
 const FAKE_TUI = fileURLToPath(new URL('../core/agentTerminals/__fixtures__/fakeTui.mjs', import.meta.url))
 const AT = new Date('2026-12-10T09:00:00.000Z')
@@ -2339,19 +2340,109 @@ describe('agent terminals: usage by model from OpenCode’s store (model profile
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
     const logs: string[] = []
-    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere'), log: (l) => logs.push(l) })
+    let at = AT.getTime()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, now: () => new Date(at), env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere'), log: (l) => logs.push(l) })
     const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
     ptys.exit(ptys.opened[0].id)
     await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
     expect(await m.modelUsageOf(row.id)).toBeNull()
     expect(await m.modelUsageOf(row.id, { fresh: true })).toBeNull()
     expect(logs.filter((l) => l.includes('could not read opencode.db'))).toHaveLength(1)
-    // The store is a database now: it changed, so it is read, and what it gave is held
+    // The store is a database now: it changed (and the 15 s passed), so it is read, and what it gave is held
     fs.rmSync(file)
     seed(dataHome, [['gpt-oss:20b', 10]])
+    at += 15_000
     expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
     append(file, 'gpt-oss:20b', 1)
     expect(attemptsOf(await m.modelUsageOf(row.id, { fresh: true }))).toBe(1)
+  })
+
+  // Fix round 3: a store other OpenCodes keep writing changes at every poll; an ended session holding null still copies it
+  // at most once per 15 s, unless asked fresh
+  it('an ended session holding null reads again only once the store changed and 15 s passed, unless asked fresh', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = path.join(dataHome, 'opencode', 'opencode.db')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    let at = AT.getTime()
+    let reads = 0
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], {
+      ...V2,
+      now: () => new Date(at),
+      env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }),
+      homedir: () => path.join(root, 'nowhere'),
+      readModelUsage: (...a) => ((reads += 1), readOpencodeUsage(...a))
+    })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    ptys.exit(ptys.opened[0].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    expect(reads).toBe(1)
+    for (let i = 0; i < 14; i++) {
+      fs.appendFileSync(file, `write ${i}`)
+      at += 1_000
+      expect(await m.modelUsageOf(row.id)).toBeNull()
+    }
+    expect(reads).toBe(1)
+    fs.appendFileSync(file, 'write 14')
+    at += 1_000
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    expect(reads).toBe(2)
+    // Fresh (`sessions read`) reads a changed store at once, and never an unchanged one
+    expect(await m.modelUsageOf(row.id, { fresh: true })).toBeNull()
+    expect(reads).toBe(2)
+    fs.appendFileSync(file, 'write 15')
+    expect(await m.modelUsageOf(row.id, { fresh: true })).toBeNull()
+    expect(reads).toBe(3)
+  })
+
+  it('a read that throws is held as null with its time: not tried again before 15 s, and told once', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = seed(dataHome, [['gpt-oss:20b', 10]])
+    let at = AT.getTime()
+    let reads = 0
+    const logs: string[] = []
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], {
+      ...V2,
+      now: () => new Date(at),
+      env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }),
+      homedir: () => path.join(root, 'nowhere'),
+      log: (l) => logs.push(l),
+      readModelUsage: async () => {
+        reads += 1
+        throw new Error('boom')
+      }
+    })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    ptys.exit(ptys.opened[0].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    append(file, 'gpt-oss:20b', 1)
+    at += 5_000
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    expect(reads).toBe(1)
+    at += 10_000
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    expect(reads).toBe(2)
+    expect(logs.filter((l) => l.includes('its usage could not be read'))).toHaveLength(1)
+  })
+
+  it('a resumed session counts its new run: its second end reads the store once more', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = seed(dataHome, [['gpt-oss:20b', 10]])
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    ptys.exit(ptys.opened[0].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
+    await m.resume(row.id, { callerBoxed: false })
+    append(file, 'gpt-oss:20b', 5)
+    ptys.exit(ptys.opened[1].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(2)
   })
 
   it("redacts the store's model names, as a chat's are: the totals and the last answer's", async () => {
