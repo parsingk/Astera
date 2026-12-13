@@ -6470,11 +6470,14 @@ export default function App(): React.JSX.Element {
 
   // An Antigravity or OpenCode tab on screen, terminal or chat (release step 7): the status bar shows it as it shows a
   // Claude tab
-  const agentBar = agentBarOf({ terminal: activeAgentId ? agentTabs.find((a) => a.sessionId === activeAgentId) : null, chat: activeAcpId ? acpTabs.find((a) => a.id === activeAcpId) : null }, t)
-  const agentBarId = agentBar?.id ?? null
-  const agentBarRoute = agentBar?.route ?? null
+  const agentBarTerminal = activeAgentId ? (agentTabs.find((a) => a.sessionId === activeAgentId) ?? null) : null
+  const agentBarChat = activeAcpId ? (acpTabs.find((a) => a.id === activeAcpId) ?? null) : null
+  const agentBarId = agentBarTerminal !== null ? agentBarTerminal.sessionId : (agentBarChat?.id ?? null)
+  const agentBarRoute = agentBarTerminal !== null ? agentBarTerminal.route : (agentBarChat?.route ?? null)
   // Facts read for another tab are not this one's: the frame drawn before the poll below starts again for this tab
   const agentBarFacts = agentFacts?.id === agentBarId ? agentFacts : null
+  // An OpenCode tab's facts also give the model it runs on and its tokens (model profiles design 3.6, 3.9)
+  const agentBar = agentBarOf({ terminal: agentBarTerminal, chat: agentBarChat, facts: agentBarFacts }, t)
   // The facts of the Antigravity or OpenCode tab on screen, for its chips: asked as the Claude usage above is, every 3 s
   // while the window shows and again as it takes focus, through the folder the tab's calls go through, and only while
   // that tab is the one shown
@@ -7505,6 +7508,7 @@ export default function App(): React.JSX.Element {
             {agentBar.title !== '' && <span className="status-item">{agentBar.title}</span>}
             <span className="status-item status-path">{agentBar.cwd}</span>
             {agentBar.model !== undefined && <span className="status-item">{agentBar.model}</span>}
+            {agentBar.tokens !== undefined && <span className="status-item">{t('modelProfiles.bar.tokens', { n: agentBar.tokens.toLocaleString() })}</span>}
             {agentBar.skipsChecks === true && <span className="status-item">{t('session.usage.agentSkipsChecks')}</span>}
             {/* Only the chips the agent fills (Antigravity: no 5-hour bucket); none for OpenCode or a chat */}
             {agentChipsShown(agentBarFacts) && (

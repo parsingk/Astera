@@ -890,8 +890,8 @@ describe('createReviewStarter with an external reviewer', () => {
     await h.start.externalIdle()
     expect(h.state().dispatches.some((d) => d.review)).toBe(false)
     const run = h.state().runs[0]
-    expect(run.externalUsageCarried).toEqual([{ agentId: REVIEWER.id, attempts: 1, costs: [{ currency: 'USD', amount: 0.42 }] }])
-    expect(externalUsageOf(h.state(), run.id)).toEqual([{ agentId: REVIEWER.id, attempts: 1, costs: [{ currency: 'USD', amount: 0.42 }] }])
+    expect(run.externalUsageCarried).toEqual([{ agentId: REVIEWER.id, modelProviderId: 'unknown', modelId: null, modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, costs: [{ currency: 'USD', amount: 0.42 }] }])
+    expect(externalUsageOf(h.state(), run.id)).toEqual([{ agentId: REVIEWER.id, modelProviderId: 'unknown', modelId: null, modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, costs: [{ currency: 'USD', amount: 0.42 }] }])
   })
 
   it('a review closed under a running turn keeps the usage its agent had reported (Task 21c, fix round 1)', async () => {

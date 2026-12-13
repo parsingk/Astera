@@ -249,9 +249,16 @@ export interface Run {
 /** What one external agent (an ACP agent registered in Settings, Agents) reported about its attempts at a Run, in the
  *  units it reported: nothing here is priced or estimated by Astera. `attempts` counts the attempts that reported any;
  *  `tokens` and `costs` are sums of what was sent (`costs` has one entry per currency the agent named), and are absent
- *  when the agent sent none. */
+ *  when the agent sent none. One entry per agent and model: the model provider, model, model profile and runtime its
+ *  attempts ran on (`modelProviderId` `unknown` and the others null for attempts on no model profile). Astera before
+ *  model profiles sent no model fields. */
 export interface ExternalAgentUsage {
   readonly agentId: string
+  readonly modelProviderId?: string
+  readonly modelId?: string | null
+  readonly modelProfileId?: string | null
+  readonly runtimeId?: string
+  readonly billingKind?: 'subscription' | 'metered-api' | 'local' | 'unknown'
   readonly attempts: number
   readonly tokens?: {
     readonly input?: number

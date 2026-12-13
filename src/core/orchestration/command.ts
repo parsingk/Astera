@@ -163,6 +163,7 @@ import type { AgentProfile, AgentProfileStore } from '../agentProfiles/types'
 import type { AgentHistoryStore } from '../agentHistory/types'
 import { findModelProfile } from '../modelProfiles/store'
 import type { ModelBinding, ModelProfile, ModelProfileStore, ModelProfilesPort } from '../modelProfiles/types'
+import { modelUsageRowsOf, type ModelUsageTotal, type ObservedModel } from '../modelProfiles/usage'
 import { archivedProfilesOfJob, profileIdsOfJob } from './archivedProfiles'
 import { parseRunGitHubPatch, type RunGitHubPatch } from '../github/runState'
 import { sanitize } from './checkpoint'
@@ -329,7 +330,8 @@ export interface AcpSessionsPort {
    *  read once for the whole list. Optional: a port without it lists `rows`. */
   listRows?(): Promise<HostSession[]>
   has(id: string): boolean
-  record(id: string): { createdBy?: string } | undefined
+  /** `usage`: what an OpenCode chat's turns reported, by model (model profiles design 3.9), as its record keeps it. */
+  record(id: string): { createdBy?: string; usage?: ModelUsageTotal[] } | undefined
   /** Rejects, before anything is written or spawned: `ENFORCE_UNAVAILABLE: acp-agent` / `SANDBOX_UNAVAILABLE:
    *  acp-agent`; `code: 'NOT_FOUND'` for an unknown registration; `CWD_MISSING: …` for a folder that is not there;
    *  `code: 'UNSUPPORTED_VERSION'` (and `agent`) below the preset's minimum; `code: 'COMMAND_REFUSED'` (and `agent`) for a
@@ -457,6 +459,13 @@ export interface AgentTerminalsPort {
   usageOf(id: string): SessionUsage | null
   /** The model agy's statusLine last named; null before it has, and always for OpenCode. */
   modelOf(id: string): string | null
+  /** An OpenCode session's usage by model and the model of its last answer (model profiles design 3.6, 3.9), read from
+   *  OpenCode's own store, a copy of it, by its conversation. Null for an id this Host does not hold, any other agent, a
+   *  session with no conversation yet, and a store that is not there or cannot be read (told in the Host's log, once):
+   *  never rejects. A store that has not changed since the last read is not read again, and one read less than 15 s ago
+   *  stands, for the status bar's polls; `fresh` reads it again whenever it changed (`sessions read`). Optional: a port
+   *  without it reads none. */
+  modelUsageOf?(id: string, o?: { fresh?: boolean }): Promise<{ totals: ModelUsageTotal[]; last: ObservedModel | null } | null>
   /** Each change of a session's state or prompt, and its end: one signal with `alive: false`, whatever came before it.
    *  A resume is told as one signal with `alive: true` and state `unknown`. Returns the unsubscribe. */
   subscribe(cb: (id: string, s: AgentTerminalSignal) => void): () => void
@@ -978,8 +987,9 @@ export interface OrchServerDeps {
    *  read, send and turn are a terminal's, through `listSessions`, `readSession`, `sendSession` and `sessionTurn`, which
    *  the Host joins them into. **Only the Host injects it**; absent, `--agent --kind terminal` answers 409. `stop` ends an
    *  agent coordinator (release step 2): the Host's `stopCoordinator` sends it an `agt_` id. `rename` is `agent-rename`'s
-   *  (release step 7). */
-  agentTerminals?: Pick<AgentTerminalsPort, 'create' | 'list' | 'stop' | 'rename'>
+   *  (release step 7). `modelUsageOf` is an OpenCode terminal's usage by model, for `sessions read` (model profiles
+   *  design 3.9). */
+  agentTerminals?: Pick<AgentTerminalsPort, 'create' | 'list' | 'stop' | 'rename' | 'modelUsageOf'>
   /** The Host's one input path into agent sessions (release step 5, host/agentInput.ts): the scheduler's and Slack's text,
    *  typed only when the agent is free. **Only the Host injects it**; absent, `agent-send` answers 409. */
   agentInput?: AgentInput
@@ -1731,6 +1741,16 @@ export function acpScopeRefusal(acp: Pick<AcpSessionsPort, 'has' | 'record'>, ca
   const creator = acpCreatorOf(caller)
   if (creator !== undefined && acp.record(id)?.createdBy === creator) return null
   return denied(withUnsaidNote(caller, `agent session ${id} was not started by this caller: an agent reaches only the agent sessions it started`))
+}
+
+/** An OpenCode terminal's usage by model as `sessions read` answers it (model profiles design 3.9): read fresh from
+ *  OpenCode's store by the Host's manager. [] for none, and for a read that failed, which never fails the answer. */
+async function terminalUsageOf(deps: Pick<OrchServerDeps, 'agentTerminals'>, id: string): Promise<ModelUsageTotal[]> {
+  try {
+    return (await deps.agentTerminals?.modelUsageOf?.(id, { fresh: true }))?.totals ?? []
+  } catch {
+    return []
+  }
 }
 
 /** What `sessions create --agent` answers when the Host's ACP session manager refused or the agent did not start (S5
@@ -7055,9 +7075,19 @@ export async function handleCommand(
         if (args.lines !== undefined) return bad(`--lines is for terminal sessions; ${id} is a chat session, which reads in turns (--turns)`)
         const row = acp.rows().find((x) => x.id === id)
         const alive = row?.alive ?? false
-        // The model profile it started on (model profiles design 3.10), when it has one
+        // The model profile it started on (model profiles design 3.10), when it has one, and what its turns reported, by
+        // model (3.9), when they reported any
         const model = row?.model
-        return okBody({ id, kind: 'chat', alive, ...(model !== undefined ? { model } : {}), turns: await acp.chatTurns(id, turns), pending: chatPendingOf(acp.gate.open(id)[0] ?? null) })
+        const modelUsage = modelUsageRowsOf(acp.record(id)?.usage)
+        return okBody({
+          id,
+          kind: 'chat',
+          alive,
+          ...(model !== undefined ? { model } : {}),
+          ...(modelUsage.length > 0 ? { modelUsage } : {}),
+          turns: await acp.chatTurns(id, turns),
+          pending: chatPendingOf(acp.gate.open(id)[0] ?? null)
+        })
       }
       const session = (await deps.listSessions()).find((x) => x.id === id)
       if (!session) return notFound(`unknown session: ${id}`)
@@ -7076,8 +7106,17 @@ export async function handleCommand(
         return okBody({ id, kind: 'chat', alive: session.alive, turns: read, ...(pending === undefined ? {} : { pending }) })
       }
       // 화면은 Host 가 그린다 — 흐름에서 escape 만 벗기면 ConPTY 가 커서로 옮긴 줄이 한 줄로 붙는다.
-      // An OpenCode terminal started on a model profile names it (model profiles design 3.10)
-      return okBody({ id, kind: 'terminal', alive: session.alive, ...(session.model !== undefined ? { model: session.model } : {}), ...(await deps.readSession(id, lines)) })
+      // An OpenCode terminal started on a model profile names it (model profiles design 3.10), and its usage by model is read
+      // fresh from OpenCode's own store (3.9); a store that cannot be read leaves it out and fails nothing
+      const modelUsage = session.agent?.id === 'opencode' ? await terminalUsageOf(deps, id) : []
+      return okBody({
+        id,
+        kind: 'terminal',
+        alive: session.alive,
+        ...(session.model !== undefined ? { model: session.model } : {}),
+        ...(modelUsage.length > 0 ? { modelUsage } : {}),
+        ...(await deps.readSession(id, lines))
+      })
     }
     /**
      * 세션에 친다 — 공개 이름(phase C). 터미널은 글자와 Enter, 대화는 한 턴이다.

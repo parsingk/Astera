@@ -1128,7 +1128,7 @@ permission prompt: the number of those Tasks, read from the same hook events as 
 `waiting`. With none it is left out. A person answers the prompt in Astera, in the worker's terminal
 ([mcp.md](mcp.md) says more).
 
-**`runs get` carries `externalUsage`** when an external agent reported its own usage (`usage_update` or token counts over ACP): one entry per agent with how many attempts reported, the tokens and costs it sent in its own units, apart from `tokens`, and `worker-show` shows the same on the attempt; nothing is priced or added to an account's tokens, and an agent that reported none leaves it out.
+**`runs get` carries `externalUsage`** when an external agent reported its own usage (`usage_update` or token counts over ACP): one entry per agent and model (`modelProviderId`, `modelId`, `modelProfileId`, `runtimeId` and `billingKind`: the model profile its attempts ran on, or `unknown` with no model for attempts on none) with how many attempts reported, the tokens and costs it sent in its own units, apart from `tokens`, and `worker-show` shows the same on the attempt; nothing is priced or added to an account's tokens, and an agent that reported none leaves it out. Usage kept before model profiles reads as the `unknown` entry.
 
 **`runs get` carries `tokens` and `coordinatorTokens`**: the tokens the run's Tasks' sessions spent (every attempt,
 and each session a roll moved one to, counted once), and apart from them what the coordinator Astera started for the
@@ -2633,6 +2633,14 @@ astera tasks add --run <runId> --spec "fix the parser" --external-agent ext_0a1b
 - The reviewer Settings choose reviews on the model profile picked for it under Settings › Reviewer when it is
   OpenCode; a task's own reviewer reviews on the one the task gave it. `tasks review --reviewer` keeps that profile when
   it names the same agent again, and drops it for another.
+
+**An OpenCode session's usage is kept by model.** `sessions read` of an OpenCode chat or terminal carries
+`modelUsage`: one entry per model it ran on (the fields of `runs get`'s `externalUsage`), with the answers that
+reported and their tokens. A chat's comes from what OpenCode reported at the end of each turn; a terminal's is read from
+OpenCode's own conversation store, never written. `sessions facts` carries the same, and `observedModel`, the model
+OpenCode says the session runs on now (a chat's model setting, a terminal's last answer), which can differ from its
+profile's after `/models`. Each is left out when nothing is known or the store cannot be read; `sessions list` rows and
+any other agent's sessions carry neither.
 
 **`runs stop` is reversible, which is why it is not called cancel.** It closes the run's open worker
 dispatches, stops the run's coordinator session when it has one, and pauses the run. A run that has

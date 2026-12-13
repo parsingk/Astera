@@ -259,6 +259,8 @@ export const es: Catalog = {
   'modelProfiles.changed.continueWith': 'Continuar con {model}',
   'modelProfiles.changed.continue': 'Continuar',
   'modelProfiles.changed.continueAsIs': 'Continuar con los ajustes de OpenCode tal cual',
+  'modelProfiles.bar.observedDiffers': '{observed} (perfil: {profile})',
+  'modelProfiles.bar.tokens': '{n} tokens',
   'settings.agentProfiles.hint': 'Un perfil guarda cuentas, los servidores MCP que usar y la comprobación de permisos con un solo nombre. Elígelo al iniciar una sesión o crear un trabajo.',
   'settings.agentProfiles.new': 'Nuevo perfil',
   'settings.agentProfiles.none': 'Aún no hay perfiles.',

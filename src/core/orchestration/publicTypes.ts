@@ -47,11 +47,12 @@ import type {
   TaskCompletion as TaskCompletionDto,
   Task as TaskDto,
   GitHubLifecycle as GitHubLifecycleDto,
-  TokenTotals as TokenTotalsDto
+  TokenTotals as TokenTotalsDto,
+  ExternalAgentUsage as ExternalAgentUsageDto
 } from '../publicContract'
 import type { GitHubLifecycleView } from '../github/view'
 import type { TokenTotals } from '../types'
-import type { runTokensOf, taskTokensOf } from './publicViews'
+import type { ExternalUsageTotal, externalUsageOf, runTokensOf, taskTokensOf } from './publicViews'
 import type { HostSession } from './command'
 import type { HostSession as HostSessionDto, SESSION_FIELDS } from '../publicContract'
 
@@ -86,6 +87,9 @@ type _githubLifecycle = Check<Fits<GitHubLifecycleView, GitHubLifecycleDto>>
 type _tokenTotals = Check<Fits<TokenTotals, TokenTotalsDto>>
 type _tokenTotalsKeys = Check<SameKeys<TokenTotalsDto, keyof TokenTotals>>
 type _runTokens = Check<Fits<ReturnType<typeof runTokensOf>, Pick<RunDto, 'tokens' | 'coordinatorTokens'>>>
+// `runs get`'s external usage, one entry per agent and model (model profiles design 3.9)
+type _externalUsage = Check<Fits<ExternalUsageTotal, ExternalAgentUsageDto>>
+type _runExternalUsage = Check<Fits<ReturnType<typeof externalUsageOf>, RunDto['externalUsage']>>
 type _taskTokens = Check<Fits<ReturnType<typeof taskTokensOf>, TaskDetailDto['tokens']>>
 type _task = Check<Fits<Pick<Task, Fields<typeof TASK_FIELDS>>, Omit<TaskDto, 'spec_truncated'>>>
 type _taskKeys = Check<SameKeys<Omit<TaskDto, 'spec_truncated'>, Fields<typeof TASK_FIELDS>>>

@@ -581,6 +581,26 @@ function sessionModelOf(x: Record<string, unknown>): { name: string; modelProvid
   return typeof name === 'string' && typeof modelProviderId === 'string' && typeof modelId === 'string' ? { name, modelProviderId, modelId } : null
 }
 
+const TOKEN_WORDS = ['input', 'output', 'total', 'thought', 'cachedRead', 'cachedWrite'] as const
+
+/** One row of a Run's external usage (model profiles design 3.9): the agent, the model it ran on (`unknown` for a run on no
+ *  profile whose model nobody reported), the profile or `-`, the runtime, the attempts, the tokens and the costs. */
+function usageRow(u: Record<string, unknown>): string[] {
+  const model = u.modelProviderId === 'unknown' || typeof u.modelProviderId !== 'string' ? 'unknown' : `${u.modelProviderId} · ${str(u.modelId)}`
+  const attempts = typeof u.attempts === 'number' ? u.attempts : 0
+  const tokens = u.tokens !== null && typeof u.tokens === 'object' ? (u.tokens as Record<string, unknown>) : {}
+  const costs = Array.isArray(u.costs) ? (u.costs as Record<string, unknown>[]) : []
+  return [
+    str(u.agentId),
+    model,
+    typeof u.modelProfileId === 'string' ? u.modelProfileId : '-',
+    str(u.runtimeId),
+    `${attempts} ${attempts === 1 ? 'attempt' : 'attempts'}`,
+    TOKEN_WORDS.filter((k) => typeof tokens[k] === 'number').map((k) => `${k} ${String(tokens[k])}`).join(', '),
+    costs.map((c) => `${str(c.currency)} ${str(c.amount)}`).join(', ')
+  ]
+}
+
 /** `args`: the flags the command was typed with, as the parser keys them, for an answer that names how to ask again;
  *  `shell`, the family a hint is quoted for (this machine's). The CLI's words differ from the screen's (strings in
  *  en.ts) for decisions, coverage classes and levels: they are the flag words and terse column heads a script reads back. */
@@ -1246,8 +1266,14 @@ ${data.repeated === true ? `cancelled before, by ${String(record.by)} at ${Strin
 left pending: ${dependents.join(', ')}` : ''
       }`
     }
+    // Model profiles Task 9 (design 3.9): a Run's external usage, a line per agent and the model it ran on, under its fields
+    case 'runs-get': {
+      const { externalUsage, ...run } = data
+      const usage = Array.isArray(externalUsage) ? (externalUsage as Record<string, unknown>[]) : []
+      if (usage.length === 0) return fields(data)
+      return [fields(run), '', 'external usage:', ...columns(usage.map(usageRow)).split('\n').map((l) => `  ${l}`)].join('\n')
+    }
     case 'projects-find':
-    case 'runs-get':
     case 'questions-get':
     case 'jobs-create':
     case 'jobs-create-from-source':

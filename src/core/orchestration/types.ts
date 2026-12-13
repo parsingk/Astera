@@ -9,6 +9,7 @@ import type { SandboxKind } from '../types'
 import type { AgentLimitChoice } from '../agentTerminals/limitChoice'
 import type { RunReport } from '../runReport/types'
 import type { ModelBinding } from '../modelProfiles/types'
+import type { ModelUsageTotal } from '../modelProfiles/usage'
 
 export type TaskStatus = 'pending' | 'ready' | 'dispatched' | 'validating' | 'reviewing' | 'completed' | 'failed' | 'blocked'
 export type Outcome = 'succeeded' | 'failed'
@@ -385,14 +386,12 @@ export interface GitRange {
   head?: string
 }
 
-/** One external agent's usage over a Run (universal agents Task 21c): `attempts` is how many of its attempts reported any,
- *  `tokens` the sum of the token counts it sent and `costs` the sum of its cost, one entry per currency it named. */
-export interface ExternalUsageTotal {
-  agentId: string
-  attempts: number
-  tokens?: { input?: number; output?: number; total?: number; thought?: number; cachedRead?: number; cachedWrite?: number }
-  costs?: { currency: string; amount: number }[]
-}
+/** One external agent's usage over a Run (universal agents Task 21c), on one model (model profiles design 3.9): one row per
+ *  agent, model provider, model, model profile and runtime. `attempts` is how many of its attempts reported any, `tokens`
+ *  the sum of the token counts it sent and `costs` the sum of its cost, one entry per currency it named. An attempt with no
+ *  binding is the `unknown` provider's row. A row stored before model profiles has only the old fields, and reads as that
+ *  key (modelProfiles/usage.ts modelUsageRowsOf). */
+export type ExternalUsageTotal = ModelUsageTotal
 
 export interface JobRun {
   id: string

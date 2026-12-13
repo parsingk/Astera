@@ -8,6 +8,7 @@ import type { Dispatch, ExternalUsageTotal, Job, JobRun, Task } from './types'
 import { outcomeOf, progressOf } from './view'
 import { githubLifecycleOf } from '../github/view'
 import { lifecycleFactsOf } from './lifecycleTask'
+import { addModelUsage, addModelUsageTotal, modelUsageKeyOf, modelUsageRowsOf } from '../modelProfiles/usage'
 
 /**
  * 계획과 회차에 붙는 파생값 — 공개 읽기 표면이 상태를 말하는 방식(공개 CLI 설계 §6).
@@ -117,46 +118,26 @@ export const runTokensOf = (
 
 export type { ExternalUsageTotal }
 
-/** Adds one attempt's reported usage to its agent's row of `by`. */
-const addUsage = (by: Map<string, ExternalUsageTotal>, u: NonNullable<Dispatch['externalUsage']>): void => {
-  let row = by.get(u.agentId)
-  if (!row) by.set(u.agentId, (row = { agentId: u.agentId, attempts: 0 }))
-  row.attempts++
-  if (u.tokens) {
-    const tokens = (row.tokens ??= {})
-    for (const [k, v] of Object.entries(u.tokens) as [keyof NonNullable<typeof u.tokens>, number][]) tokens[k] = (tokens[k] ?? 0) + v
-  }
-  if (u.cost) addCost(row, u.cost.currency, u.cost.amount)
+/** Adds one attempt's reported usage to the row of its agent and of the model it ran on: the profile its Dispatch was bound
+ *  to, else the unknown provider (model profiles design 3.9). */
+const addAttempt = (totals: ExternalUsageTotal[], d: Dispatch): ExternalUsageTotal[] => {
+  const { agentId, ...usage } = d.externalUsage!
+  return addModelUsage(totals, modelUsageKeyOf(agentId, d.modelBinding), usage)
 }
-const addCost = (row: ExternalUsageTotal, currency: string, amount: number): void => {
-  const costs = (row.costs ??= [])
-  const same = costs.find((c) => c.currency === currency)
-  if (same) same.amount = Math.round((same.amount + amount) * 1e9) / 1e9
-  else costs.push({ currency, amount })
-}
-/** The rows of a Run's carry, copied into `by`, so the live attempts add to them. */
-const addRow = (by: Map<string, ExternalUsageTotal>, r: ExternalUsageTotal): void => {
-  let row = by.get(r.agentId)
-  if (!row) by.set(r.agentId, (row = { agentId: r.agentId, attempts: 0 }))
-  row.attempts += r.attempts
-  if (r.tokens) {
-    const tokens = (row.tokens ??= {})
-    for (const [k, v] of Object.entries(r.tokens) as [keyof NonNullable<typeof r.tokens>, number][]) tokens[k] = (tokens[k] ?? 0) + v
-  }
-  for (const c of r.costs ?? []) addCost(row, c.currency, c.amount)
-}
+/** A Run's carry as rows to add to: one stored before model profiles reads as the unknown key. */
+const carriedOf = (s: OrchState, runId: string): ExternalUsageTotal[] =>
+  modelUsageRowsOf(s.runs.find((x) => x.id === runId)?.externalUsageCarried).reduce<ExternalUsageTotal[]>((t, r) => addModelUsageTotal(t, r), [])
 
-/** `runs get`'s `externalUsage`: what the external agents of the Run's attempts reported, per agent, apart from `tokens`
- *  (accounts' sessions) and `coordinatorTokens`; never added to either. The live attempts' usage plus the Run's carry
- *  (attempts whose Dispatch was removed). Undefined when no attempt reported any. `attempts` counts those that reported;
- *  what an agent reported as context occupancy is a level, not an amount spent, so it is read per attempt (`worker-show`)
- *  and not added. */
+/** `runs get`'s `externalUsage`: what the external agents of the Run's attempts reported, per agent and model (provider,
+ *  model, model profile and runtime), apart from `tokens` (accounts' sessions) and `coordinatorTokens`; never added to
+ *  either. The live attempts' usage plus the Run's carry (attempts whose Dispatch was removed). Undefined when no attempt
+ *  reported any. `attempts` counts those that reported; what an agent reported as context occupancy is a level, not an
+ *  amount spent, so it is read per attempt (`worker-show`) and not added. */
 export const externalUsageOf = (s: OrchState, runId: string): ExternalUsageTotal[] | undefined => {
   const taskIds = new Set(s.tasks.filter((t) => t.runId === runId).map((t) => t.id))
-  const by = new Map<string, ExternalUsageTotal>()
-  for (const r of s.runs.find((x) => x.id === runId)?.externalUsageCarried ?? []) addRow(by, r)
-  for (const d of s.dispatches) if (d.externalUsage && taskIds.has(d.taskId)) addUsage(by, d.externalUsage)
-  return by.size > 0 ? [...by.values()] : undefined
+  let totals = carriedOf(s, runId)
+  for (const d of s.dispatches) if (d.externalUsage && taskIds.has(d.taskId)) totals = addAttempt(totals, d)
+  return totals.length > 0 ? totals : undefined
 }
 
 /** The state with the usage the `removed` Dispatches reported folded into their Runs' carry, to be written in the commit that
@@ -165,20 +146,14 @@ export const carryExternalUsage = (s: OrchState, removed: readonly Dispatch[]): 
   const used = removed.filter((d) => d.externalUsage !== undefined)
   if (used.length === 0) return s
   const runOf = new Map(s.tasks.map((t) => [t.id, t.runId]))
-  const byRun = new Map<string, Map<string, ExternalUsageTotal>>()
+  const byRun = new Map<string, ExternalUsageTotal[]>()
   for (const d of used) {
     const runId = runOf.get(d.taskId)
     if (runId === undefined) continue
-    let by = byRun.get(runId)
-    if (!by) {
-      by = new Map()
-      for (const r of s.runs.find((x) => x.id === runId)?.externalUsageCarried ?? []) addRow(by, r)
-      byRun.set(runId, by)
-    }
-    addUsage(by, d.externalUsage!)
+    byRun.set(runId, addAttempt(byRun.get(runId) ?? carriedOf(s, runId), d))
   }
   if (byRun.size === 0) return s
-  return { ...s, runs: s.runs.map((r) => (byRun.has(r.id) ? { ...r, externalUsageCarried: [...byRun.get(r.id)!.values()] } : r)) }
+  return { ...s, runs: s.runs.map((r) => (byRun.has(r.id) ? { ...r, externalUsageCarried: byRun.get(r.id)! } : r)) }
 }
 
 /** A spec longer than this is cut in a brief Task (`tasks list --brief`, and every Task an event carries). */

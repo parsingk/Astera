@@ -11,7 +11,9 @@
 //   event it sent (Claude; Codex chats send none). Only events seen since these facts began count: a chat whose last
 //   turn ended before (a Host restarted under it) has no usage until its next turn ends, rather than a stale figure.
 // - Agent terminal (S5b): status and prompt from its manager's turn (agy's OSC 7501 records, OpenCode's status plugin),
-//   through `sessionTurn`; agy's usage and model from its statusLine as the manager last read it. OpenCode has neither.
+//   through `sessionTurn`; agy's usage and model from its statusLine as the manager last read it. OpenCode has neither,
+//   but its usage by model and the model of its last answer, read from OpenCode's own store by its manager (model profiles
+//   design 3.6, 3.9: `modelUsage`, `observedModel`), each left out when the store says nothing or cannot be read.
 import { stat } from 'node:fs/promises'
 import type { AgentTerminalsPort, HostSession, SessionSources } from '../core/orchestration/command'
 import type { SessionUsage } from '../core/types'
@@ -24,6 +26,7 @@ import { limitStateFromLines } from '../core/rolling/codexSignal'
 import { extractCodexModel } from '../core/history/codexConversation'
 import { chatSessionUsage } from '../core/usage/chatSession'
 import { tailLines } from '../core/rolling/tailLines'
+import type { ModelUsageTotal, ObservedModel } from '../core/modelProfiles/usage'
 
 export interface SessionFacts {
   id: string
@@ -35,6 +38,10 @@ export interface SessionFacts {
   sources: SessionSources
   /** A chat's open approval or question cards, for a controller to show and answer (sessions-answer). */
   requests?: ChatRequest[]
+  /** An OpenCode session's usage by model (model profiles design 3.9). Absent for every other session, and when none is known. */
+  modelUsage?: ModelUsageTotal[]
+  /** The model OpenCode reports the session runs on (design 3.6). Absent for every other session, and when none is known. */
+  observedModel?: ObservedModel
 }
 
 export interface SessionFactsDeps {
@@ -47,8 +54,9 @@ export interface SessionFactsDeps {
   /** When a person last wrote to this pty (registry `lastWrite`). */
   lastWrite(ptyId: string): number | null
   chats: Pick<HostChats, 'turnOf' | 'requests' | 'chosenModelOf' | 'subscribe'> | null
-  /** The Host's agent terminal sessions (S5b): agy's usage and model. Absent: an agent terminal has neither. */
-  agentTerminals?: Pick<AgentTerminalsPort, 'usageOf' | 'modelOf'> | null
+  /** The Host's agent terminal sessions (S5b): agy's usage and model, and an OpenCode one's usage by model. Absent: an agent
+   *  terminal has none of them. */
+  agentTerminals?: Pick<AgentTerminalsPort, 'usageOf' | 'modelOf' | 'modelUsageOf'> | null
   /** The end of a file as whole lines, and its modification time; null when it cannot be read. Test seam. */
   readTail?(path: string): Promise<{ lines: string[]; mtimeMs: number } | null>
 }
@@ -121,12 +129,29 @@ export function createSessionFacts(d: SessionFactsDeps): { factsOf(id: string): 
     }
   }
 
-  /** Usage and model only where the row says agy's statusLine is the source; status and prompt where it has one. */
+  /** An OpenCode terminal's usage by model and the model of its last answer, from its manager; each left out when unknown.
+   *  A read that fails leaves both out and never fails the facts (the manager tells it in the Host's log). */
+  const opencodeUsage = async (id: string): Promise<Pick<SessionFacts, 'modelUsage' | 'observedModel'>> => {
+    const terminals = d.agentTerminals
+    if (!terminals?.modelUsageOf) return {}
+    let got: Awaited<ReturnType<NonNullable<AgentTerminalsPort['modelUsageOf']>>> = null
+    try {
+      got = await terminals.modelUsageOf(id)
+    } catch {
+      got = null
+    }
+    if (got === null) return {}
+    return { ...(got.totals.length > 0 ? { modelUsage: got.totals } : {}), ...(got.last !== null ? { observedModel: got.last } : {}) }
+  }
+
+  /** Usage and model only where the row says agy's statusLine is the source; status and prompt where it has one; an
+   *  OpenCode terminal's usage by model. */
   const agentTerminal = async (s: HostSession, base: SessionFacts): Promise<SessionFacts> => {
     const statusLine = base.sources.usage === 'agent-statusline'
     const read = {
       usage: statusLine ? (d.agentTerminals?.usageOf(s.id) ?? null) : null,
-      model: statusLine ? (d.agentTerminals?.modelOf(s.id) ?? null) : null
+      model: statusLine ? (d.agentTerminals?.modelOf(s.id) ?? null) : null,
+      ...(s.agent?.id === 'opencode' ? await opencodeUsage(s.id) : {})
     }
     if (base.sources.status === 'none') return { ...base, ...read }
     return { ...base, ...turnFacts(await d.sessionTurn(s.id)), ...read }

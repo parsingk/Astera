@@ -19,7 +19,9 @@ function hasTable(db: DatabaseSync, name: string): boolean {
   return db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) !== undefined
 }
 
-function storeOf(db: DatabaseSync): AgentHistoryStore | null {
+/** Which OpenCode wrote the store: 2.x has `session_v2` (1.19.6 also has an empty `session_message`, so that one does not
+ *  tell), 1.x `session`; null for neither. The usage reader (opencodeUsage.ts) tells them apart the same way. */
+export function storeOf(db: DatabaseSync): AgentHistoryStore | null {
   if (hasTable(db, 'session_v2')) return 'opencode-v2'
   if (hasTable(db, 'session')) return 'opencode-v1'
   return null
@@ -29,7 +31,8 @@ function folderOf(directory: string, platform: NodeJS.Platform): string {
   return platform === 'win32' ? directory.replace(/\//g, '\\') : directory
 }
 
-function jsonOf(data: unknown): Record<string, unknown> {
+/** A row's JSON `data` as an object; {} for anything else, a line that is not JSON included. */
+export function jsonOf(data: unknown): Record<string, unknown> {
   if (typeof data !== 'string') return {}
   try {
     const v = JSON.parse(data) as unknown

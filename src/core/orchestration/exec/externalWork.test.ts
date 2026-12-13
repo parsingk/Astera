@@ -299,7 +299,7 @@ describe('external agent work', () => {
     await r.works.idle()
     expect(r.dispatch(id).externalUsage).toEqual({ agentId: AGENT.id, context: { used: 500, size: 1000 }, cost: { amount: 0.42, currency: 'USD' } })
     const run = await handleCommand(r.deps, { sessionId: '', role: 'cli' as const }, 'runs-get', { id: r.state().runs[0].id })
-    expect((run.body as { externalUsage: unknown }).externalUsage).toEqual([{ agentId: AGENT.id, attempts: 1, costs: [{ currency: 'USD', amount: 0.42 }] }])
+    expect((run.body as { externalUsage: unknown }).externalUsage).toEqual([{ agentId: AGENT.id, modelProviderId: 'unknown', modelId: null, modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, costs: [{ currency: 'USD', amount: 0.42 }] }])
   })
 
   it('a crashed agent keeps the usage it had reported', async () => {

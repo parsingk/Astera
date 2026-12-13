@@ -24,6 +24,9 @@
 //   terminal manager, answered as an ACP session's are: a stop kills its pty, a resume starts the agent again on its own
 //   conversation in the same session (no --checkpoint), each refusal a 409 with its code. Held to the same agent rule: an
 //   agent caller reaches only the agent sessions it started.
+// - An OpenCode session's facts (model profiles design 3.6, 3.9) carry its usage by model (`modelUsage`: a chat's from its
+//   record, a terminal's read from OpenCode's own store) and the model OpenCode reports it runs on (`observedModel`: a
+//   chat's model option, a terminal's last answer). Any other session's facts are as they were.
 // - A session started on a model profile that changed or went since (model profiles design 3.5): either kind's resume is
 //   a 409 MODEL_PROFILE_CHANGED with what changed in `details`, until `acceptModelChange` (`--accept-model-change`) says a
 //   person accepted it. An agent caller may not accept it for them: a 403.
@@ -60,6 +63,7 @@ import { findClaudeTranscript } from '../core/history/strategies/claude'
 
 import { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX } from '../core/remote/sessions'
 import { redactAgentText } from '../core/acp/shared'
+import { modelUsageRowsOf, observedModelOfOptions, type ModelUsageTotal } from '../core/modelProfiles/usage'
 export { SESSION_INPUT_MAX, ANSWER_MESSAGE_MAX }
 
 export const REMOTE_SESSION_READS: ReadonlySet<string> = new Set(['sessions-facts', 'sessions-conversation', 'sessions-commands'])
@@ -84,12 +88,13 @@ export interface RemoteSessionCaller {
 
 /** The Host's ACP session manager as these reads and changes use it (host/acpSessions.ts). */
 export type RemoteAcpSessions = Pick<AcpSessionManager, 'has' | 'rows' | 'facts' | 'commands' | 'turnOf' | 'conversation' | 'cancel' | 'stop' | 'setOption' | 'resume'> & {
-  record(id: string): { createdBy?: string; configOptions?: AcpConfigOption[] } | undefined
+  /** `usage`: an OpenCode chat's usage by model, as its record keeps it (model profiles design 3.9). */
+  record(id: string): { createdBy?: string; configOptions?: AcpConfigOption[]; usage?: ModelUsageTotal[] } | undefined
   gate: Pick<AcpPermissionGate, 'open' | 'answer'>
 }
 
 /** The Host's agent terminal manager as these reads and changes use it (host/agentTerminals.ts, S5b). */
-export type RemoteAgentTerminals = Pick<AgentTerminalsPort, 'has' | 'record' | 'stop' | 'resume' | 'usageOf' | 'modelOf'>
+export type RemoteAgentTerminals = Pick<AgentTerminalsPort, 'has' | 'record' | 'stop' | 'resume' | 'usageOf' | 'modelOf' | 'modelUsageOf'>
 
 /** What refuses an agent terminal's resume before it starts, each answered 409 with its code (S5b Task 6). */
 const AGENT_TERMINAL_RESUME_REFUSALS: ReadonlySet<string> = new Set(['NO_CONVERSATION', 'BUSY', 'NOT_FOUND', 'UNSUPPORTED_AGENT', 'CONVERSATION_OPEN', 'MODEL_PROFILE_CHANGED'])
@@ -228,7 +233,13 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       const row = acp.rows().find((r) => r.id === id)
       const turn = acp.turnOf(id)
       const requests = acp.gate.open(id)
-      const model = (acp.record(id)?.configOptions ?? []).find((o) => o.category === 'model' && typeof o.currentValue === 'string')?.currentValue
+      const rec = acp.record(id)
+      const model = (rec?.configOptions ?? []).find((o) => o.category === 'model' && typeof o.currentValue === 'string')?.currentValue
+      // An OpenCode chat's usage by model and the model it runs now (model profiles design 3.6, 3.9); no other agent's
+      const opencode = row?.agent?.id === 'opencode'
+      // The record keeps its rows redacted already (host/acpSessions.ts keepTurnUsage)
+      const modelUsage = opencode ? modelUsageRowsOf(rec?.usage) : []
+      const observed = opencode ? observedModelOfOptions(rec?.configOptions) : null
       return {
         status: 200,
         body: {
@@ -240,6 +251,9 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
           // The agent's own text, redacted as every agent text shown is
           model: typeof model === 'string' ? redactAgentText(model, ACP_MODEL_MAX) : null,
           sources: row?.sources ?? { ...ACP_SOURCES },
+          ...(modelUsage.length > 0 ? { modelUsage } : {}),
+          // The agent's own text, redacted as every agent text shown is
+          ...(observed !== null ? { observedModel: { modelProviderId: redactAgentText(observed.modelProviderId, ACP_MODEL_MAX), modelId: redactAgentText(observed.modelId, ACP_MODEL_MAX) } } : {}),
           requests,
           // The agent's own text, redacted as every agent text shown is
           acp: acpFactsOf(acp, id)

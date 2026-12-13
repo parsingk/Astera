@@ -271,6 +271,9 @@ export const ko = {
   'modelProfiles.changed.continueWith': '{model}로 이어 가기',
   'modelProfiles.changed.continue': '이어 가기',
   'modelProfiles.changed.continueAsIs': 'OpenCode 설정 그대로 이어 가기',
+  // The status bar of an OpenCode tab (model profiles Task 9): the model OpenCode reports beside its profile's, and its tokens
+  'modelProfiles.bar.observedDiffers': '{observed} (프로필: {profile})',
+  'modelProfiles.bar.tokens': '{n} 토큰',
   'settings.agentProfiles.hint': '계정, 쓸 MCP 서버, 권한 확인을 이름 하나로 묶어 둡니다. 새 세션이나 작업을 만들 때 고를 수 있습니다.',
   'settings.agentProfiles.new': '새 프로필',
   'settings.agentProfiles.none': '아직 만든 프로필이 없습니다.',

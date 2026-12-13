@@ -296,10 +296,26 @@ describe('App.tsx’s status bar', () => {
   })
 
   it('takes the agent tab on screen, terminal or chat, and only the facts read for that tab', () => {
-    expect(app).toContain(
-      'const agentBar = agentBarOf({ terminal: activeAgentId ? agentTabs.find((a) => a.sessionId === activeAgentId) : null, chat: activeAcpId ? acpTabs.find((a) => a.id === activeAcpId) : null }, t)'
-    )
+    expect(app).toContain('const agentBarTerminal = activeAgentId ? (agentTabs.find((a) => a.sessionId === activeAgentId) ?? null) : null')
+    expect(app).toContain('const agentBarChat = activeAcpId ? (acpTabs.find((a) => a.id === activeAcpId) ?? null) : null')
+    // The terminal first, as agentBarOf takes it
+    expect(app).toContain('const agentBarId = agentBarTerminal !== null ? agentBarTerminal.sessionId : (agentBarChat?.id ?? null)')
+    expect(app).toContain('const agentBarRoute = agentBarTerminal !== null ? agentBarTerminal.route : (agentBarChat?.route ?? null)')
     expect(app).toContain('const agentBarFacts = agentFacts?.id === agentBarId ? agentFacts : null')
+    // Model profiles Task 9: the bar reads the model OpenCode reports and its tokens from those facts
+    expect(app).toContain('const agentBar = agentBarOf({ terminal: agentBarTerminal, chat: agentBarChat, facts: agentBarFacts }, t)')
+  })
+
+  it('draws the tokens after the model item, before the skipsChecks item, only in the agent branch and only when the bar has them', () => {
+    const agent = between(') : agentBar ? (', ') : (', bar)
+    expect(agent).toContain("{agentBar.tokens !== undefined && <span className=\"status-item\">{t('modelProfiles.bar.tokens', { n: agentBar.tokens.toLocaleString() })}</span>}")
+    expect(agent.match(/agentBar\.tokens/g)).toHaveLength(2)
+    expect(agent.indexOf('agentBar.model')).toBeLessThan(agent.indexOf('agentBar.tokens'))
+    expect(agent.indexOf('agentBar.tokens')).toBeLessThan(agent.indexOf('agentBar.skipsChecks'))
+    expect(bar.replace(agent, '')).not.toContain('agentBar.tokens')
+    expect(bar.replace(agent, '')).not.toContain('modelProfiles.bar')
+    expect(translate('ko', 'modelProfiles.bar.tokens', { n: '1,234' })).toBe('1,234 토큰')
+    for (const lang of LANGS) expect(translate(lang, 'modelProfiles.bar.tokens', { n: 5 }), lang).toContain('5')
   })
 
   it('reads its facts only while that tab is on screen and the window shows, as the Claude usage is read', () => {
@@ -333,5 +349,59 @@ describe('the model item', () => {
     expect(agentBarOf({ chat: { ...chat, model: { modelProviderId: 'other', modelId: 'm' } } }, ko)?.model).toBe('other · m')
     const { model: _m, ...without } = chat
     expect(agentBarOf({ chat: without }, ko)?.model).toBeUndefined()
+  })
+})
+
+// Model profiles Task 9 (design 3.6, 3.9): the model OpenCode reports it runs on, beside the profile's when they differ,
+// and the session's tokens, from the facts the Host read for that tab
+describe('the observed model and the tokens', () => {
+  const tab = (over: Partial<AgentTerminalTab> = {}): AgentTerminalTab => ({
+    key: 'k', sessionId: 'agt_0123456789ab', termId: 'agt_0123456789ab', name: 'OpenCode', preset: 'opencode', cwd: 'D:/w', title: null, alive: true, state: 'unknown', prompt: null, route: 'D:/w', ...over
+  })
+  const chat: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/w', cwd: 'D:/w', title: null, agentName: 'OpenCode', alive: true, lifecycle: 'ready', agentId: 'opencode' }
+  const GPT = { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }
+  const QWEN = { modelProviderId: 'ollama', modelId: 'qwen3:4b' }
+  const of = (id: string, over: Partial<SessionFacts>): SessionFacts => facts('none', { id, ...over })
+  const row = (tokens: Record<string, number> | undefined, modelId = 'gpt-oss:20b') => ({
+    agentId: 'ext_0000c0de', modelProviderId: 'ollama', modelId, modelProfileId: null, runtimeId: 'local', billingKind: 'unknown' as const, attempts: 1, ...(tokens ? { tokens } : {})
+  })
+
+  it('says the observed model and the profile’s when they differ, and the profile’s alone when they agree', () => {
+    const term = tab({ model: GPT })
+    expect(agentBarOf({ terminal: term, facts: of(term.sessionId, { observedModel: QWEN }) }, ko)?.model).toBe('Ollama · qwen3:4b (프로필: Ollama · gpt-oss:20b)')
+    expect(translate('ko', 'modelProfiles.bar.observedDiffers', { observed: 'A', profile: 'B' })).toBe('A (프로필: B)')
+    expect(agentBarOf({ terminal: term, facts: of(term.sessionId, { observedModel: GPT }) }, ko)?.model).toBe('Ollama · gpt-oss:20b')
+    expect(agentBarOf({ chat: { ...chat, model: GPT }, facts: of(chat.id, { observedModel: QWEN }) }, ko)?.model).toBe('Ollama · qwen3:4b (프로필: Ollama · gpt-oss:20b)')
+  })
+
+  it('with no profile, the observed model alone; with neither, no model item', () => {
+    expect(agentBarOf({ terminal: tab(), facts: of('agt_0123456789ab', { observedModel: QWEN }) }, ko)?.model).toBe('Ollama · qwen3:4b')
+    expect(agentBarOf({ chat, facts: of(chat.id, { observedModel: QWEN }) }, ko)?.model).toBe('Ollama · qwen3:4b')
+    const none = agentBarOf({ terminal: tab(), facts: of('agt_0123456789ab', {}) }, ko)
+    expect(none?.model).toBeUndefined()
+    expect('model' in (none ?? {})).toBe(false)
+  })
+
+  it('gives the tokens: each row’s total, or its input and output when it has no total', () => {
+    const term = tab()
+    const bar = agentBarOf({ terminal: term, facts: of(term.sessionId, { modelUsage: [row({ total: 12, input: 10, output: 2 }), row({ input: 5, output: 3 }, 'qwen3:4b')] }) }, ko)
+    expect(bar?.tokens).toBe(20)
+  })
+
+  it('has no tokens when none are known, and never takes facts read for another session', () => {
+    const term = tab()
+    for (const f of [null, of(term.sessionId, {}), of(term.sessionId, { modelUsage: [row(undefined)] })]) {
+      const bar = agentBarOf({ terminal: term, facts: f }, ko)
+      expect('tokens' in (bar ?? {})).toBe(false)
+    }
+    const other = agentBarOf({ terminal: tab({ model: GPT }), facts: of('agt_ffffffffffff', { observedModel: QWEN, modelUsage: [row({ total: 9 })] }) }, ko)
+    expect(other?.model).toBe('Ollama · gpt-oss:20b')
+    expect('tokens' in (other ?? {})).toBe(false)
+  })
+
+  it('an Antigravity tab with its chips gets no model item and no tokens from its facts', () => {
+    const agy = agentBarOf({ terminal: tab({ preset: 'antigravity', name: 'Google Antigravity' }), facts: facts('agent-statusline', { model: 'Gemini 3 Pro' }) }, ko)
+    expect(agy).not.toHaveProperty('model')
+    expect(agy).not.toHaveProperty('tokens')
   })
 })

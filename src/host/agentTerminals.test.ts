@@ -1160,7 +1160,8 @@ describe('agent terminals: state', () => {
 
   it("agy usage reaches sessions facts; an opencode row's usage is null", async () => {
     const { profileDir, cwd } = folders()
-    const { m } = managerOf(profileDir, [AGY, OPENCODE])
+    // Its OpenCode store is under a home that holds none: the person's own is never read by a test
+    const { m } = managerOf(profileDir, [AGY, OPENCODE], { homedir: () => path.join(profileDir, 'nowhere') })
     const agy = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
     const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
     await writeStatus(statusFileOf(profileDir, agy.id), {
@@ -2232,6 +2233,96 @@ describe('agent terminals: the last answer of a terminal (release step 6, Task 5
     const { m } = managerOf(profileDir, [AGY], { homedir: () => path.join(root, 'nowhere') })
     const row = await m.create({ agentId: AGY.id, cwd, conversation: { id: '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10', store: 'agy' } }, { callerBoxed: false })
     expect(await m.lastAnswer(row.id)).toBeNull()
+  })
+})
+
+// Model profiles Task 9 (design 3.9): an OpenCode terminal's usage by model, and the model of its last answer, read from
+// OpenCode's own store (a copy of it) by its conversation; read again only once the store changed, and at most every so
+// often unless asked fresh, since the status bar asks every few seconds and each read copies the whole database.
+describe('agent terminals: usage by model from OpenCode’s store (model profiles Task 9)', () => {
+  const SES = 'ses_a1B2c3D4e5F6g7H8i9J0k1L2m3'
+  const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+  const answer = (modelId: string, input: number): string => JSON.stringify({ model: { id: modelId, providerID: 'ollama' }, tokens: { input, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 })
+
+  /** An OpenCode 2.x database under a scratch data folder, `ses` holding the answers `inputs` (one model each). */
+  function seed(dataHome: string, rows: Array<[modelId: string, input: number]>): string {
+    fs.mkdirSync(path.join(dataHome, 'opencode'), { recursive: true })
+    const file = path.join(dataHome, 'opencode', 'opencode.db')
+    const db = new DatabaseSync(file)
+    db.exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+      CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, session_id TEXT, type TEXT, data TEXT, PRIMARY KEY (message_id, ordinal))`)
+    rows.forEach(([modelId, input], i) => db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run(`msg_${i}`, SES, 'assistant', i, i, i, answer(modelId, input)))
+    db.close()
+    return file
+  }
+  /** One more answer, written as OpenCode writes it: the file changes. */
+  function append(file: string, modelId: string, input: number): void {
+    const db = new DatabaseSync(file)
+    const n = (db.prepare('SELECT count(*) AS n FROM session_message').get() as { n: number }).n
+    db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run(`msg_${n}`, SES, 'assistant', n, n, n, answer(modelId, input))
+    db.close()
+  }
+  const attemptsOf = (u: { totals: Array<{ attempts: number }> } | null | undefined): number => (u?.totals ?? []).reduce((a, r) => a + r.attempts, 0)
+
+  it('reads an OpenCode terminal’s usage by model and its last answer’s model from the store its environment names', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    seed(dataHome, [['gpt-oss:20b', 10], ['qwen3:4b', 3]])
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.modelUsageOf(row.id)).toEqual({
+      totals: [
+        { agentId: OPENCODE.id, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { input: 10, output: 1, thought: 0, cachedRead: 0, cachedWrite: 0 } },
+        { agentId: OPENCODE.id, modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { input: 3, output: 1, thought: 0, cachedRead: 0, cachedWrite: 0 } }
+      ],
+      last: { modelProviderId: 'ollama', modelId: 'qwen3:4b' }
+    })
+  })
+
+  it('is null for an id it does not hold, an Antigravity session, and a store that is not there', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { m } = managerOf(profileDir, [AGY, OPENCODE], {
+      checkVersion: async (a) => ({ version: a.preset === 'opencode' ? '2.5.1' : '1.19.6', min: null, refusal: null }),
+      homedir: () => path.join(root, 'nowhere')
+    })
+    expect(await m.modelUsageOf('agt_000000000000')).toBeNull()
+    const agy = await m.create({ agentId: AGY.id, cwd, conversation: { id: '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10', store: 'agy' } }, { callerBoxed: false })
+    expect(await m.modelUsageOf(agy.id)).toBeNull()
+    const oc = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.modelUsageOf(oc.id)).toBeNull()
+  })
+
+  it('reads the store again only once it changed, and at most every 15 s unless asked fresh', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = seed(dataHome, [['gpt-oss:20b', 10]])
+    let at = AT.getTime()
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, now: () => new Date(at), env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
+    append(file, 'gpt-oss:20b', 5)
+    at += 5_000
+    // Changed, but read 5 s ago: the last read stands
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
+    // `sessions read` asks fresh
+    expect(attemptsOf(await m.modelUsageOf(row.id, { fresh: true }))).toBe(2)
+    append(file, 'gpt-oss:20b', 1)
+    at += 15_000
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(3)
+  })
+
+  it('a store that cannot be read gives null, told in the Host’s log once for the session', async () => {
+    const { profileDir, cwd, root } = folders()
+    const db = path.join(root, 'broken.db')
+    fs.writeFileSync(db, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    const logs: string[] = []
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', OPENCODE_DB: db }), log: (l) => logs.push(l) })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.modelUsageOf(row.id, { fresh: true })).toBeNull()
+    fs.appendFileSync(db, 'more text')
+    expect(await m.modelUsageOf(row.id, { fresh: true })).toBeNull()
+    expect(logs.filter((l) => l.includes('could not read broken.db'))).toHaveLength(1)
   })
 })
 

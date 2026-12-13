@@ -39,6 +39,8 @@
 //   turns, or late from a cancelled turn) ACP v1 gives a request no use and no card can wait: it is refused (reject_once,
 //   else cancelled), in yolo too, and under a session's own tick. During a cancel, a close or the agent's end it is
 //   answered cancelled. Never an option the agent did not offer.
+// - **Usage** (model profiles design 3.9): an OpenCode chat's record keeps what each turn's prompt result reported, by
+//   model (keepTurnUsage); `sessions facts` and `sessions read` carry it, never a list row.
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -102,6 +104,8 @@ import { mergeOpencodeContent } from '../core/modelProfiles/opencodeConfig'
 import { modelProfileReopen, modelProfileStart, type ConversationModel, type ModelProfileStart } from '../core/modelProfiles/start'
 import { modelBindingOf } from '../core/modelProfiles/store'
 import type { ModelBinding, ModelProfilesPort } from '../core/modelProfiles/types'
+import { addModelUsage, modelUsageKeyOf, modelUsageRowsOf, observedModelOfOptions } from '../core/modelProfiles/usage'
+import { tokensOf } from '../core/acp/client'
 
 export type { AcpSessionCreate } from '../core/orchestration/command'
 
@@ -219,6 +223,10 @@ const CONVERSATION_MEMORY_MAX = 2 * JOURNAL_SEGMENT_MAX_BYTES
 const NOTICED_MAX = 100
 const NAME_MAX = 100
 const ROW_SOURCES: SessionSources = { status: 'chat', prompt: 'chat', usage: 'none', conversation: 'chat' }
+/** OpenCode's catalog id (core/agents/catalog.ts): the one agent whose chats keep their usage by model. */
+const OPENCODE_CATALOG_ID = 'opencode'
+/** The longest model name a usage row keeps, as the chat facts' `model` (remoteSessions.ts ACP_MODEL_MAX). */
+const MODEL_MAX = 200
 /** The lifecycles with no agent process behind them: a signal says the session ended there. */
 const NO_PROCESS: ReadonlySet<AcpLifecycle> = new Set(['disconnected', 'unknown', 'failed', 'closed'])
 /** How long an ended agent is waited for: the POSIX group kill's SIGTERM-to-SIGKILL grace, then time for the exit to be
@@ -654,6 +662,21 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     void persist(s)
     signal(s)
     return true
+  }
+
+  /** What an OpenCode chat's turn reported of its usage in its prompt result, added to its record by model (model profiles
+   *  design 3.9): under the binding it was started on, else under the model its model option names now (`provider/model`
+   *  split at the first `/`), else under the unknown provider. A result with no `usage` adds nothing. Another agent's chat
+   *  keeps none: the new fields are OpenCode's alone, and its option need not name a provider. */
+  function keepTurnUsage(s: Live, reported: unknown): void {
+    if (reported === undefined || s.rec.agent.id !== OPENCODE_CATALOG_ID) return
+    const tokens = tokensOf(reported)
+    // The option is the agent's own text: kept redacted, as every agent text shown is, so each reader serves the same
+    const seen = observedModelOfOptions(s.rec.configOptions)
+    const observed = seen && { modelProviderId: redactAgentText(seen.modelProviderId, MODEL_MAX), modelId: redactAgentText(seen.modelId, MODEL_MAX) }
+    const key = modelUsageKeyOf(s.rec.agent.instanceId, modelBindingOf(s.rec.modelBinding), observed)
+    s.rec.usage = addModelUsage(modelUsageRowsOf(s.rec.usage), key, tokens ? { tokens } : {})
+    void persist(s)
   }
 
   /** Ends the running turn in the journal: every message it carried completed, then its end. */
@@ -1715,6 +1738,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
             // A card the agent did not wait for closes with its turn (awaitingApproval goes back to running, then ready)
             gate.closeAll(s.id, 'cancel')
             finishTurn(s, redactAgentText(r.stopReason, NAME_MAX))
+            keepTurnUsage(s, r.usage)
             await settled('turn-finished')
           },
           async (e: unknown) => {

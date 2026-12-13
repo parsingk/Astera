@@ -3,9 +3,11 @@
 // is, and its registration label. Its title follows the tab's naming rule (Task 2). The chips are only the ones the
 // Host's facts say the agent fills: Context and weekly, from agy's statusLine. There is no 5-hour chip, because
 // Antigravity has no 5-hour bucket. OpenCode and a chat get no chips. The session count keeps its old words while no
-// agent tab is open. Node-free.
+// agent tab is open. An OpenCode tab (model profiles design 3.6, 3.9) also says the model it runs on, the profile's beside
+// the one OpenCode reports when the two differ, and its tokens, from the Host's facts. Node-free.
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { SessionUsage } from '../../../core/types'
+import { modelUsageTokens, type ModelUsageTotal, type ObservedModel } from '../../../core/modelProfiles/usage'
 import { acpTabTitle, type AcpTabRef } from './acpSessions'
 import type { AgentTerminalTab } from './agentTerminals'
 import { modelLineOf } from './modelProfilesText'
@@ -23,6 +25,10 @@ export interface SessionFacts extends Omit<RemoteFacts, 'usage'> {
     usage: 'statusline' | 'rollout' | 'chat' | 'agent-statusline' | 'none'
     conversation: string
   }
+  /** An OpenCode session's usage by model (model profiles design 3.9); absent for any other session and when none is known. */
+  modelUsage?: ModelUsageTotal[]
+  /** The model OpenCode reports the session runs on (design 3.6); absent for any other session and when none is known. */
+  observedModel?: ObservedModel
 }
 
 /** The bar's session count: the Claude and Codex sessions, and the agent tabs open (`agt_` and `acp_`). With no agent tab
@@ -74,13 +80,37 @@ export interface AgentBar {
   cwd: string
   /** The session runs without permission checks: the bar draws one more item. Absent otherwise. */
   skipsChecks?: true
-  /** The provider and model of the profile the session runs on, as 'Ollama · gpt-oss:20b': the bar draws one more item. Absent otherwise. */
+  /** The model the session runs on, as 'Ollama · gpt-oss:20b': its profile's, or the one OpenCode reports when it has no
+   *  profile, or the reported one with the profile's beside it when the two differ. The bar draws one more item. Absent
+   *  when neither is known. */
   model?: string
+  /** The session's tokens as OpenCode reported them (model profiles design 3.9): the bar draws them after the model. Absent
+   *  when none are known, never 0 for unknown. */
+  tokens?: number
+}
+
+type ModelRef = { modelProviderId: string; modelId: string }
+
+/** The model item: the profile's model, the observed one, or the observed one with the profile's beside it. */
+function modelItemOf(profile: ModelRef | undefined, observed: ModelRef | undefined, t: Words): string | undefined {
+  if (profile && observed && (profile.modelProviderId !== observed.modelProviderId || profile.modelId !== observed.modelId))
+    return t('modelProfiles.bar.observedDiffers', { observed: modelLineOf(observed), profile: modelLineOf(profile) })
+  const shown = profile ?? observed
+  return shown ? modelLineOf(shown) : undefined
+}
+
+/** What the facts add to the bar: the model and the tokens, from facts read for this session alone. */
+function factsItemsOf(id: string, profile: ModelRef | undefined, facts: SessionFacts | null | undefined, t: Words): Pick<AgentBar, 'model' | 'tokens'> {
+  const own = facts?.id === id ? facts : null
+  const model = modelItemOf(profile, own?.observedModel, t)
+  const tokens = modelUsageTokens(own?.modelUsage)
+  return { ...(model !== undefined ? { model } : {}), ...(tokens !== undefined ? { tokens } : {}) }
 }
 
 /** The bar of the agent tab on screen, a terminal or a chat one; null for none. The title follows the tab's rule with the
- *  agent's label left out, because the account item already shows it. */
-export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTabRef | null }, t: Words): AgentBar | null {
+ *  agent's label left out, because the account item already shows it. `facts`: the Host's facts of the session, which
+ *  give the model OpenCode reports and the tokens; facts of another session are not taken. */
+export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTabRef | null; facts?: SessionFacts | null }, t: Words): AgentBar | null {
   const term = o.terminal
   if (term) {
     return {
@@ -91,7 +121,7 @@ export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTa
       title: acpTabTitle({ title: term.title, agentName: null, customTitle: term.customTitle }),
       cwd: term.cwd,
       ...(term.skipsChecks === true ? { skipsChecks: true as const } : {}),
-      ...(term.model ? { model: modelLineOf(term.model) } : {})
+      ...factsItemsOf(term.sessionId, term.model ?? undefined, o.facts, t)
     }
   }
   const chat = o.chat
@@ -104,7 +134,7 @@ export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTa
       title: acpTabTitle({ title: chat.title, agentName: null, customTitle: chat.customTitle }),
       cwd: chat.cwd,
       ...(chat.skipsChecks === true ? { skipsChecks: true as const } : {}),
-      ...(chat.model ? { model: modelLineOf(chat.model) } : {})
+      ...factsItemsOf(chat.id, chat.model ?? undefined, o.facts, t)
     }
   }
   return null

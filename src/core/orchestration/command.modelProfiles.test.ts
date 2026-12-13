@@ -231,6 +231,39 @@ describe('sessions read of a session on a model profile', () => {
   })
 })
 
+// Task 9 (design 3.9): `sessions read` of an OpenCode session carries its usage by model: a terminal's read fresh from
+// OpenCode's store by its manager, a chat's from its record. Never in `sessions list` rows: each would copy the database.
+describe('sessions read carries usage by model', () => {
+  const TOTALS = [{ agentId: OPENCODE, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: GPT.id, runtimeId: 'local', billingKind: 'local', attempts: 2, tokens: { input: 10, output: 2 } }]
+
+  it('a terminal’s from its manager, asked fresh; a chat’s from its record; and the list rows carry none', async () => {
+    const term = makeDeps({ terminal: termRow({ model: BINDING }) })
+    const modelUsageOf = vi.fn(async () => ({ totals: TOTALS, last: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' } }))
+    Object.assign(term.terminals, { modelUsageOf })
+    expect(body(await handleCommand(term.deps, shell, 'sessions-read', { id: 'agt_0123456789ab' }))).toMatchObject({ kind: 'terminal', model: BINDING, modelUsage: TOTALS })
+    expect(modelUsageOf).toHaveBeenCalledWith('agt_0123456789ab', { fresh: true })
+    const chat = makeDeps({ chat: chatRow({ model: BINDING }) })
+    chat.acp.record.mockReturnValue({ usage: TOTALS } as never)
+    expect(body(await handleCommand(chat.deps, shell, 'sessions-read', { id: 'acp_0123456789ab' }))).toMatchObject({ kind: 'chat', model: BINDING, modelUsage: TOTALS })
+    const listed = (await handleCommand(term.deps, shell, 'sessions-list', { acp: true })).body as Record<string, unknown>[]
+    for (const r of listed) expect(r).not.toHaveProperty('modelUsage')
+  })
+
+  it('leaves it out when there is none: no rows, a store it could not read, a record with none', async () => {
+    const term = makeDeps()
+    for (const answer of [null, { totals: [], last: null }]) {
+      Object.assign(term.terminals, { modelUsageOf: vi.fn(async () => answer) })
+      expect(body(await handleCommand(term.deps, shell, 'sessions-read', { id: 'agt_0123456789ab' }))).not.toHaveProperty('modelUsage')
+    }
+    Object.assign(term.terminals, { modelUsageOf: vi.fn(async () => Promise.reject(new Error('disk gone'))) })
+    const r = await handleCommand(term.deps, shell, 'sessions-read', { id: 'agt_0123456789ab' })
+    expect(r.status).toBe(200)
+    expect(body(r)).not.toHaveProperty('modelUsage')
+    const chat = makeDeps()
+    expect(body(await handleCommand(chat.deps, shell, 'sessions-read', { id: 'acp_0123456789ab' }))).not.toHaveProperty('modelUsage')
+  })
+})
+
 // Task 7 (design 3.5): a session reopened on a conversation whose model profile changed is refused MODEL_PROFILE_CHANGED
 // with what changed; the app resends a person's acceptance as `acceptModelChange`. An agent may not accept it for them.
 describe('acceptModelChange', () => {

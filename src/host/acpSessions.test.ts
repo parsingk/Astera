@@ -2953,4 +2953,72 @@ describe('a model profile', () => {
       expect(configOf(h.spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(other)))
     })
   })
+
+  // Task 9 (design 3.9): what OpenCode's prompt result reports of each turn adds to the record, by model
+  describe('usage by model', () => {
+    const OC_MODEL = { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'ollama/qwen3:4b', options: [{ value: 'ollama/qwen3:4b', name: 'qwen3:4b' }] }
+    /** The scripted agent offering OpenCode's model option at session/new, each prompt answering the next of `usages` as
+     *  its result's `usage` (none for undefined). `opencode`: registered as OpenCode's preset, else as another agent. */
+    function reporting(usages: Array<Record<string, unknown> | undefined>, opencode = true) {
+      let n = 0
+      const a = scriptedAgent({
+        on: (msg, say) => {
+          if (msg.method === 'session/new') {
+            setImmediate(() => say({ id: msg.id, result: { sessionId: 's1', configOptions: [OC_MODEL] } }))
+            return true
+          }
+          if (msg.method === 'session/prompt') {
+            const usage = usages[n++]
+            setImmediate(() => say({ id: msg.id, result: { stopReason: 'end_turn', ...(usage !== undefined ? { usage } : {}) } }))
+            return true
+          }
+          return undefined
+        }
+      })
+      if (!opencode) return a
+      const program = path.join(fakes, 'opencode.exe')
+      fs.writeFileSync(program, '')
+      const reg: ExternalReviewer = { id: AGENT_ID, name: 'OpenCode', command: program, args: ['acp'], preset: 'opencode' }
+      return { ...a, reg }
+    }
+    const turn = async (m: AcpSessionManager, id: string): Promise<void> => {
+      await m.send(id, 'go')
+      await until(() => m.record(id)?.lifecycle === 'ready')
+    }
+
+    it("adds each turn's prompt-result usage under the session's binding, and keeps it in the record on the disk", async () => {
+      const a = reporting([{ inputTokens: 10, outputTokens: 2, totalTokens: 12 }, { inputTokens: 5, outputTokens: 1, thoughtTokens: 3 }])
+      const { m } = managerOf([a.reg], { spawn: a.factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH }), modelProfiles: portOf([GPT]).port })
+      const row = await m.create({ agentId: AGENT_ID, cwd, modelProfile: GPT.id }, { callerBoxed: false })
+      expect(m.record(row.id)).not.toHaveProperty('usage')
+      await turn(m, row.id)
+      await turn(m, row.id)
+      const usage = [{ agentId: AGENT_ID, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: GPT.id, runtimeId: 'local', billingKind: 'local', attempts: 2, tokens: { input: 15, output: 3, total: 12, thought: 3 } }]
+      expect(m.record(row.id)?.usage).toEqual(usage)
+      await until(async () => JSON.stringify((await onDisk(row.id))?.usage) === JSON.stringify(usage))
+      await m.stop(row.id)
+    })
+
+    it('with no binding, under the current model option split at the first /; a turn whose result has no usage adds nothing', async () => {
+      const a = reporting([undefined, { inputTokens: 7, outputTokens: 1 }])
+      const { m } = managerOf([a.reg], { spawn: a.factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH }) })
+      const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await turn(m, row.id)
+      expect(m.record(row.id)).not.toHaveProperty('usage')
+      await turn(m, row.id)
+      expect(m.record(row.id)?.usage).toEqual([
+        { agentId: AGENT_ID, modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { input: 7, output: 1 } }
+      ])
+      await m.stop(row.id)
+    })
+
+    it("another agent's chat records none: the new fields are OpenCode's alone", async () => {
+      const a = reporting([{ inputTokens: 7, outputTokens: 1 }], false)
+      const { m } = managerOf([a.reg], { spawn: a.factory })
+      const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await turn(m, row.id)
+      expect(m.record(row.id)).not.toHaveProperty('usage')
+      await m.stop(row.id)
+    })
+  })
 })

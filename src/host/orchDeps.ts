@@ -1032,7 +1032,9 @@ export function hostOrchDeps(a: {
       const held = await a.agentTerminals!.rename(id, title)
       if (held) a.onEffect?.()
       return held
-    }
+    },
+    // An OpenCode terminal's usage by model, for `sessions read` (model profiles Task 9): a read, unmarked
+    ...(a.agentTerminals.modelUsageOf ? { modelUsageOf: (id: string, o?: { fresh?: boolean }) => a.agentTerminals!.modelUsageOf!(id, o) } : {})
   }
   /** An `acp_` id the Host's ACP sessions hold: answered by them before any chat name forwards it to an app. */
   const acpHolds = (id: string | undefined): boolean => id !== undefined && acpSessions !== undefined && acpSessions.has(id)

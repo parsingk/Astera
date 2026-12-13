@@ -378,6 +378,29 @@ describe('humanFor', () => {
     expect(out).toBe(['id        run_1', 'ordinal   2', 'progress  1/4'].join('\n'))
   })
 
+  // Model profiles Task 9 (design 3.9): a Run's external usage, one line per agent, model, profile and runtime; a run on
+  // no profile says unknown, never another model
+  it('runs get prints the external usage under the fields, one line per agent and model', () => {
+    const out = humanFor('runs-get', {
+      id: 'run_1',
+      ordinal: 2,
+      externalUsage: [
+        { agentId: 'ext_a', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: 'mp_0123456789ab', runtimeId: 'local', billingKind: 'local', attempts: 2, tokens: { input: 10, output: 2, total: 12 }, costs: [{ currency: 'USD', amount: 0.75 }] },
+        { agentId: 'ext_b', modelProviderId: 'unknown', modelId: null, modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1 }
+      ]
+    })
+    expect(out).toBe(
+      [
+        'id       run_1',
+        'ordinal  2',
+        '',
+        'external usage:',
+        '  ext_a  ollama · gpt-oss:20b  mp_0123456789ab  local  2 attempts  input 10, output 2, total 12  USD 0.75',
+        '  ext_b  unknown               -                local  1 attempt'
+      ].join('\n')
+    )
+  })
+
   // features 는 배열이다 — fields() 가 객체를 다루는 자리(단건 칸)를 그대로 타므로 [object
   // Object] 가 아니라 읽을 수 있는 모양으로 나와야 한다.
   it('host status 는 배열 칸(features)도 읽을 수 있게 편다', () => {

@@ -38,6 +38,10 @@
 //   first state is.
 // - **A Host restart** (`boot`): ptys die with the Host, so every record an earlier Host left is listed as ended, and is
 //   resumed like any ended session.
+// - **Usage by model** (model profiles design 3.9): an OpenCode session's is read from OpenCode's own store, a copy of it,
+//   by its conversation (modelUsageOf), never written. Each read copies the whole database and the status bar asks every
+//   few seconds, so a store that has not changed is not read again, and one read in the last USAGE_READ_MIN_MS stands
+//   unless the caller asks fresh (`sessions read`).
 // - **A name a person gives it** (release step 7, `rename`) is its record's `customTitle`, the row's title while it is set;
 //   the title it was started with stays in the record and in its pty's note.
 import { randomUUID } from 'node:crypto'
@@ -49,6 +53,7 @@ import { checkAgentVersion, findOnPosixPath, isExecutableFile, type VersionCheck
 import { catalogIdOf } from '../core/agents/catalog'
 import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
 import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
+import { readOpencodeUsage, type OpencodeUsage } from '../core/agentHistory/opencodeUsage'
 import type { AgentHistoryStore } from '../core/agentHistory/types'
 import { agentErrorOf } from '../core/agents/errors'
 import { isAgentTerminalId, newAgentTerminalId, newOpencodeSessionId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
@@ -165,6 +170,9 @@ const STATUS_POLL_MS = 1000
  *  rename), and a writer may write twice in a moment; one read after them holds the file open once, not each time. On
  *  Windows a writer's rename over a file being read is refused, so every read is a chance to lose a write. */
 const WATCH_SETTLE_MS = 30
+/** How long an OpenCode session's store read stands although the store changed since, for the status bar's polls: each
+ *  read copies the whole database. */
+const USAGE_READ_MIN_MS = 15_000
 const TERMINAL_NAMES = REVIEWER_PRESETS.filter((p) => TERMINAL_PRESETS.has(p.key))
   .map((p) => p.name)
   .join(' and ')
@@ -251,6 +259,9 @@ export interface AgentTerminalManager extends AgentTerminalsPort {
   /** The session of this manager started last on a conversation, whether or not on a model profile (design 3.5): its
    *  profile, the earlier models it keeps and its last start; undefined for none. Its own sessions alone. */
   conversationBinding(conversationId: string): ConversationModel | undefined
+
+  /** AgentTerminalsPort.modelUsageOf, which this manager always has. */
+  modelUsageOf(id: string, o?: { fresh?: boolean }): Promise<OpencodeUsage | null>
 }
 
 export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager {
@@ -288,6 +299,14 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   const listeners = new Set<(id: string, s: AgentTerminalSignal) => void>()
   /** The last usage record written per registration, so a status line that changed nothing writes nothing (R1). */
   const lastUsage = new Map<string, AgentUsageRecord>()
+
+  /** The last read of each OpenCode session's store (model profiles design 3.9): where, which conversation, the store's size
+   *  and times then, when, and what it gave. */
+  const usageReads = new Map<string, { dbPath: string; conversation: string; stamp: string; at: number; value: OpencodeUsage | null }>()
+  /** A read under way per session: a second ask meanwhile waits for it. */
+  const usagePending = new Map<string, Promise<OpencodeUsage | null>>()
+  /** The sessions whose store could not be read, told once in the log until a read succeeds again. */
+  const usageUnread = new Set<string>()
 
   const agyListeners = new Set<(id: string, e: AgyEvent) => void>()
   /** Tells every `onAgyEvent` subscriber, each apart as `tell` does. The callers keep `status` and `osc` to Antigravity
@@ -530,6 +549,54 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
 
   /** A session folder whose start failed, removed as far as it can be. */
   const discard = (dir: string): Promise<void> => fs.rm(dir, { recursive: true, force: true }).catch(() => {})
+
+  /** The store's size and modification times, its WAL's too: what changes when OpenCode writes. Null when it is not there. */
+  async function storeStamp(dbPath: string): Promise<string | null> {
+    const db = await fs.stat(dbPath).catch(() => null)
+    if (db === null) return null
+    const wal = await fs.stat(`${dbPath}-wal`).catch(() => null)
+    return `${db.size}:${db.mtimeMs}:${wal === null ? '-' : `${wal.size}:${wal.mtimeMs}`}`
+  }
+
+  /** AgentTerminalsPort.modelUsageOf. OpenCode reads the environment its session was started with (its XDG_DATA_HOME /
+   *  OPENCODE_DB), not the Host's bare one, so the store is found as lastAnswer finds it. */
+  async function modelUsageOf(id: string, o: { fresh?: boolean } = {}): Promise<OpencodeUsage | null> {
+    const s = sessions.get(id)
+    const conversation = s?.rec.conversationId
+    if (s === undefined || s.rec.preset !== 'opencode' || !conversation) return null
+    const dbPath = opencodeDbPath(d.env(s.rec.cwd), d.homedir?.() ?? osHomedir())
+    const stamp = await storeStamp(dbPath)
+    if (stamp === null) return null
+    const at = now().getTime()
+    const held = usageReads.get(id)
+    if (held !== undefined && held.dbPath === dbPath && held.conversation === conversation && (held.stamp === stamp || (o.fresh !== true && at - held.at < USAGE_READ_MIN_MS)))
+      return held.value
+    const pending = usagePending.get(id)
+    if (pending !== undefined) return pending
+    const binding = modelBindingOf(s.rec.modelBinding)
+    const read = readOpencodeUsage(dbPath, conversation, {
+      agentId: s.rec.agentId,
+      ...(binding !== undefined ? { binding } : {}),
+      log: (m) => {
+        if (usageUnread.has(id)) return
+        usageUnread.add(id)
+        log(`agent terminal ${id}: ${m}`)
+      }
+    })
+      .then((value) => {
+        if (value !== null) usageUnread.delete(id)
+        usageReads.set(id, { dbPath, conversation, stamp, at, value })
+        return value
+      })
+      .catch((e: unknown) => {
+        // withDbSnapshot answers null for what it cannot read; anything else is told and answered null the same way
+        log(`agent terminal ${id}: its usage could not be read (${codeOf(e)})`)
+        return null
+      })
+      .finally(() => usagePending.delete(id))
+    usagePending.set(id, read)
+    return read
+  }
 
   function rowOf(s: Live): HostSession {
     const r = s.rec
@@ -1157,6 +1224,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     },
     usageOf: (id) => sessions.get(id)?.usage ?? null,
     modelOf: (id) => sessions.get(id)?.model ?? null,
+    modelUsageOf,
     subscribe: (cb) => {
       listeners.add(cb)
       return () => {

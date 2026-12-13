@@ -85,4 +85,13 @@ describe('model profiles catalog', () => {
     for (const key of ['title', 'model', 'keepsLast', 'address', 'mayNotAnswer', 'gone', 'continueWith', 'continue', 'continueAsIs'])
       for (const lang of LANGS) expect(CATALOGS[lang].messages[`modelProfiles.changed.${key}` as keyof typeof ko], `${lang} ${key}`).toBeTruthy()
   })
+
+  // Task 9: the status bar's observed model and tokens
+  it('has the status bar copy, and every language says it', () => {
+    const ko = CATALOGS.ko.messages
+    expect(ko['modelProfiles.bar.observedDiffers']).toBe('{observed} (프로필: {profile})')
+    expect(ko['modelProfiles.bar.tokens']).toBe('{n} 토큰')
+    for (const key of ['observedDiffers', 'tokens'] as const)
+      for (const lang of LANGS) expect(CATALOGS[lang].messages[`modelProfiles.bar.${key}`], `${lang} ${key}`).toBeTruthy()
+  })
 })

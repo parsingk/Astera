@@ -8730,7 +8730,7 @@ describe('handleCommand — tokens on runs-get and tasks-get', () => {
     const deps = Object.assign(makeDeps(st), { spentTokens: () => [{ sessionId: 'sess_b', dispatchId: 'd1', input: 20, output: 2 }] })
     const run = (await call(deps, 'runs-get', { id: 'r1' })).body as Record<string, unknown>
     expect(run.tokens).toEqual({ input: 20, output: 2, total: 22 })
-    expect(run.externalUsage).toEqual([{ agentId: 'ext_a', attempts: 1, tokens: { input: 7, output: 3 }, costs: [{ currency: 'USD', amount: 0.5 }] }])
+    expect(run.externalUsage).toEqual([{ agentId: 'ext_a', modelProviderId: 'unknown', modelId: null, modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { input: 7, output: 3 }, costs: [{ currency: 'USD', amount: 0.5 }] }])
     expect((await call(deps, 'worker-show', { dispatch: 'd2' })).body).toMatchObject({ externalUsage: { agentId: 'ext_a', tokens: { input: 7, output: 3 } } })
     expect((await call(makeDeps(seeded()), 'runs-get', { id: 'r1' })).body).not.toHaveProperty('externalUsage')
   })

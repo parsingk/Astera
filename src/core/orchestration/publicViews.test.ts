@@ -2,7 +2,8 @@
 import { describe, it, expect } from 'vitest'
 import { briefTask, carryExternalUsage, externalUsageOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { emptyState, type OrchState } from './state'
-import type { Dispatch, Gate, Task } from './types'
+import type { Dispatch, Gate, JobRun, Task } from './types'
+import type { ModelBinding } from '../modelProfiles/types'
 
 const task = (spec: string): Task => ({
   id: 't1',
@@ -159,6 +160,20 @@ describe('taskTokensOf and runTokensOf', () => {
   })
 })
 
+/** The key of a run on no model profile (model profiles design 3.9): never another model's, never zeros. */
+const UNKNOWN = { modelProviderId: 'unknown', modelId: null, modelProfileId: null, runtimeId: 'local', billingKind: 'unknown' } as const
+const GPT: ModelBinding = {
+  profileId: 'mp_0123456789ab',
+  revision: 2,
+  name: 'GPT OSS',
+  modelProviderId: 'ollama',
+  modelId: 'gpt-oss:20b',
+  baseUrl: 'http://127.0.0.1:11434',
+  runtimeId: 'local',
+  billingKind: 'local',
+  authKind: 'local-no-auth'
+}
+
 // Universal agents Task 21c: what external agents reported, per agent, apart from every account's tokens
 describe('externalUsageOf', () => {
   const t = (id: string, runId: string): Task => ({ ...task('s'), id, runId })
@@ -179,13 +194,38 @@ describe('externalUsageOf', () => {
   }
   it('sums per agent the units each reported, counting only the attempts that reported, one currency at a time', () => {
     expect(externalUsageOf(s, 'run_1')).toEqual([
-      { agentId: 'ext_a', attempts: 2, tokens: { input: 15, output: 2, total: 7 }, costs: [{ currency: 'USD', amount: 0.75 }] },
-      { agentId: 'ext_b', attempts: 1 }
+      { agentId: 'ext_a', ...UNKNOWN, attempts: 2, tokens: { input: 15, output: 2, total: 7 }, costs: [{ currency: 'USD', amount: 0.75 }] },
+      { agentId: 'ext_b', ...UNKNOWN, attempts: 1 }
     ])
   })
   it('is undefined for a Run none of whose attempts reported usage, never zeros', () => {
     expect(externalUsageOf(s, 'run_3')).toBeUndefined()
     expect(externalUsageOf({ ...s, dispatches: [d('d9', 't1')] }, 'run_1')).toBeUndefined()
+  })
+
+  // Model profiles design 3.9: one row per agent, model provider, model, model profile and runtime
+  it('gives two Dispatches of one agent on two profiles two totals, and one without a binding the unknown row', () => {
+    const qwen: ModelBinding = { ...GPT, profileId: 'mp_aaaaaaaaaaaa', name: 'Qwen', modelId: 'qwen3:4b', revision: 1 }
+    const on = {
+      ...s,
+      dispatches: [
+        d('d1', 't1', { modelBinding: GPT, externalUsage: { agentId: 'ext_a', tokens: { input: 10 } } }),
+        d('d2', 't1', { modelBinding: qwen, externalUsage: { agentId: 'ext_a', tokens: { input: 3 } } }),
+        d('d3', 't1', { modelBinding: GPT, externalUsage: { agentId: 'ext_a', tokens: { input: 5, output: 1 } } }),
+        d('d4', 't1', { externalUsage: { agentId: 'ext_a', tokens: { input: 1 } } })
+      ]
+    }
+    expect(externalUsageOf(on, 'run_1')).toEqual([
+      { agentId: 'ext_a', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: GPT.profileId, runtimeId: 'local', billingKind: 'local', attempts: 2, tokens: { input: 15, output: 1 } },
+      { agentId: 'ext_a', modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: 'mp_aaaaaaaaaaaa', runtimeId: 'local', billingKind: 'local', attempts: 1, tokens: { input: 3 } },
+      { agentId: 'ext_a', ...UNKNOWN, attempts: 1, tokens: { input: 1 } }
+    ])
+  })
+
+  it('reads a carried row stored before model profiles, with only the old fields, as the unknown key', () => {
+    const old = { agentId: 'ext_a', attempts: 2, tokens: { input: 4 }, costs: [{ currency: 'USD', amount: 0.25 }] } as unknown as NonNullable<JobRun['externalUsageCarried']>[number]
+    const carried: OrchState = { ...s, runs: [{ ...s.runs[0], externalUsageCarried: [old] }, s.runs[1]], dispatches: [d('d1', 't1', { externalUsage: { agentId: 'ext_a', tokens: { input: 1 } } })] }
+    expect(externalUsageOf(carried, 'run_1')).toEqual([{ agentId: 'ext_a', ...UNKNOWN, attempts: 3, tokens: { input: 5 }, costs: [{ currency: 'USD', amount: 0.25 }] }])
   })
 })
 
@@ -200,10 +240,16 @@ describe('carryExternalUsage', () => {
   it('folds a removed Dispatch’s usage into its Run, adds to an earlier carry, and externalUsageOf counts it with the live ones', () => {
     const gone = dsp('d1', { agentId: 'ext_a', tokens: { input: 4 }, cost: { amount: 0.25, currency: 'USD' } })
     const once = carryExternalUsage(s, [gone])
-    expect(once.runs[0].externalUsageCarried).toEqual([{ agentId: 'ext_a', attempts: 1, tokens: { input: 4 }, costs: [{ currency: 'USD', amount: 0.25 }] }])
+    expect(once.runs[0].externalUsageCarried).toEqual([{ agentId: 'ext_a', ...UNKNOWN, attempts: 1, tokens: { input: 4 }, costs: [{ currency: 'USD', amount: 0.25 }] }])
     const twice = carryExternalUsage(once, [dsp('d2', { agentId: 'ext_a', cost: { amount: 0.5, currency: 'USD' } })])
     const live = { ...twice, dispatches: [dsp('d3', { agentId: 'ext_a', cost: { amount: 1, currency: 'USD' } })] }
-    expect(externalUsageOf(live, 'run_1')).toEqual([{ agentId: 'ext_a', attempts: 3, tokens: { input: 4 }, costs: [{ currency: 'USD', amount: 1.75 }] }])
+    expect(externalUsageOf(live, 'run_1')).toEqual([{ agentId: 'ext_a', ...UNKNOWN, attempts: 3, tokens: { input: 4 }, costs: [{ currency: 'USD', amount: 1.75 }] }])
+  })
+  it('carries a removed Dispatch under the profile it ran on', () => {
+    const gone = { ...dsp('d1', { agentId: 'ext_a', tokens: { input: 4 } }), modelBinding: GPT }
+    expect(carryExternalUsage(s, [gone]).runs[0].externalUsageCarried).toEqual([
+      { agentId: 'ext_a', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: GPT.profileId, runtimeId: 'local', billingKind: 'local', attempts: 1, tokens: { input: 4 } }
+    ])
   })
   it('leaves the state alone when nothing removed reported usage, and hides the carry from the Run view', () => {
     expect(carryExternalUsage(s, [dsp('d1')])).toBe(s)

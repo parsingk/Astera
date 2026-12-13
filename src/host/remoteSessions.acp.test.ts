@@ -197,6 +197,29 @@ describe('ACP sessions through remoteSessions (S5 Task 9)', () => {
     expect((facts?.body as { model: unknown }).model).toBe('OPENAI_API_KEY: [redacted]')
   })
 
+  // Model profiles Task 9 (design 3.6, 3.9): an OpenCode chat's facts carry what its record kept of each turn's usage, by
+  // model, and the model it runs now, its model option split at the first '/'. Another agent's chat carries neither.
+  it("an OpenCode chat's facts carry its usage by model and the model it runs now; another agent's chat neither", async () => {
+    const h = rig()
+    const usage = [{ agentId: 'ext_0000abcd', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: 'mp_0123456789ab', runtimeId: 'local', billingKind: 'local', attempts: 1, tokens: { input: 3 } }]
+    const model = [{ id: 'model', name: 'Model', type: 'select', category: 'model', currentValue: 'ollama/qwen3:4b', options: [] }] as never
+    const opencode = (id: string): HostSession => ({ ...row(id), agent: { id: 'opencode', instanceId: 'ext_0000abcd', name: 'OpenCode', adapter: 'acp' } })
+    h.acp.record = ((id: string) => (id === ACP || id === THEIRS ? { createdBy: 'controller:c1', configOptions: model, usage } : undefined)) as never
+    // Gemini (the rig's rows): nothing new
+    const gemini = (await h.remote.read('sessions-facts', { id: ACP }))?.body as Record<string, unknown>
+    expect(gemini).not.toHaveProperty('modelUsage')
+    expect(gemini).not.toHaveProperty('observedModel')
+    h.acp.rows = () => [opencode(ACP), opencode(THEIRS)]
+    const facts = (await h.remote.read('sessions-facts', { id: ACP }))?.body as Record<string, unknown>
+    expect(facts.modelUsage).toEqual(usage)
+    expect(facts.observedModel).toEqual({ modelProviderId: 'ollama', modelId: 'qwen3:4b' })
+    // A record with no usage yet and no model option says neither
+    h.acp.record = (id: string) => (id === ACP ? { createdBy: 'controller:c1', configOptions: [] } : undefined)
+    const bare = (await h.remote.read('sessions-facts', { id: ACP }))?.body as Record<string, unknown>
+    expect(bare).not.toHaveProperty('modelUsage')
+    expect(bare).not.toHaveProperty('observedModel')
+  })
+
   it('sessions-facts serves the options with the agent\'s text redacted', async () => {
     const h = rig()
     h.acp.record = (id: string) => (id === ACP ? { createdBy: 'controller:c1', configOptions: [] } : undefined)
