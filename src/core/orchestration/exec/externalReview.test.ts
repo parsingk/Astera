@@ -29,6 +29,7 @@ import { sweepStaleSpecFiles } from './specFiles'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import type { ModelBinding, ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
 import { DIFFERENT_MODEL_ADVICE, DIFFERENT_MODEL_REFUSAL } from '../reviewer'
+import { launchRefusalNextSteps } from '../../agents/trustView'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const AGENT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -789,7 +790,7 @@ describe('createReviewStarter with an external reviewer', () => {
             refusal: {
               code: 'AGENT_UNTRUSTED' as const,
               message: `The agent ${r.name} is not allowed to run yet: a person has not confirmed its current command and environment.`,
-              nextSteps: [],
+              nextSteps: launchRefusalNextSteps('AGENT_UNTRUSTED', r.name),
               details: { registrationId: r.id, name: r.name }
             }
           }
@@ -800,7 +801,9 @@ describe('createReviewStarter with an external reviewer', () => {
     await h.run()
     expect(h.task().status).toBe('blocked')
     expect(h.gateText()).toContain(
-      'the external reviewer Fake Agent could not be started: The agent Fake Agent is not allowed to run yet: a person has not confirmed its current command and environment. (code AGENT_UNTRUSTED)'
+      // Ruling R12: with the gate's next step, which says where in the app the person confirms the agent
+      'the external reviewer Fake Agent could not be started: The agent Fake Agent is not allowed to run yet: a person has not confirmed its current command and environment. ' +
+        'Ask the person to confirm Fake Agent in the Astera app (Settings › Agents › Reviewers), then try again. (code AGENT_UNTRUSTED)'
     )
     expect(h.spawned).toEqual([])
     expect(versionAsked).toBe(0)

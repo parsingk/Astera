@@ -1648,6 +1648,26 @@ describe('the session and output tools (MCP P1)', () => {
     expect(r.structuredContent).toBeUndefined()
     expect(errorOf(r)).toMatchObject({ code: 'PERMISSION_DENIED', message: error })
   })
+
+  // Ruling R12: a launch refusal goes through the CLI's envelope builder (refusalDetailsOf, nextStepsFor), so its next
+  // step is the gate's sentence, saying where in the app the person confirms, and not `astera status`
+  it("a launch refusal's next step says where in the app the person confirms the agent", async () => {
+    const refusal = (status: number, code: string) => ({
+      status,
+      body: { error: `The agent My Agent is refused (${code}).`, code, agent: 'My Agent', details: { registrationId: 'ext_0000000a', name: 'My Agent' } }
+    })
+    const expected: Array<[number, string, string, string]> = [
+      [409, 'AGENT_UNTRUSTED', 'CONFLICT', 'Ask the person to confirm My Agent in the Astera app (Settings › Agents › Reviewers), then try again.'],
+      [409, 'AGENT_SECRET_MISSING', 'CONFLICT', 'Ask the person to enter the missing secret values for My Agent in the Astera app (Settings › Agents › Reviewers › Details), then try again.'],
+      [424, 'AGENT_TRUST_UNAVAILABLE', 'FAILED', 'Run astera doctor, or ask the person to open Settings › Agents › Reviewers in the Astera app.']
+    ]
+    for (const [status, code, envelope, step] of expected) {
+      const client = await connected(answering({ ...PROJECT, ...ACCOUNTS, 'sessions-create': refusal(status, code) }).link)
+      const r = await client.callTool({ name: 'create_session', arguments: { projectId: 'p1', kind: 'chat' } })
+      expect(r.isError).toBe(true)
+      expect(errorOf(r)).toMatchObject({ code: envelope, nextSteps: [step], details: { agent: 'My Agent', code, registrationId: 'ext_0000000a' } })
+    }
+  })
 })
 
 describe('the session and output tools: final review fixes', () => {

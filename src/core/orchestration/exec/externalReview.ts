@@ -20,6 +20,7 @@
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { codeSuffix } from '../../agents/errors'
+import { launchRefusalWords } from '../../agents/launchGate'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpSession } from '../../acp/client'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
@@ -341,7 +342,8 @@ export function createExternalReviews(c: {
           ...(run ? { jobId: run.jobId } : {})
         })
         if (dropped()) return
-        if (!verdict.ok) return await fail(`the external reviewer ${name} could not be started: ${verdict.refusal.message} (code ${verdict.refusal.code})`)
+        // With the refusal's first next step, which says where in the app the person fixes it (ruling R12)
+        if (!verdict.ok) return await fail(`the external reviewer ${name} could not be started: ${launchRefusalWords(verdict.refusal)}`)
         registrationEnv = verdict.env
       } catch (e) {
         return await fail(`the external reviewer ${name} could not be started: ${agentWords(e instanceof Error ? e.message : String(e))}`)

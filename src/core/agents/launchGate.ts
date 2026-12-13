@@ -9,7 +9,7 @@ import type { ExternalReviewer } from '../settings/externalReviewers'
 import type { AgentSecrets } from './agentSecrets'
 import { plainEnvOf, secretNamesOf } from './registrationEnv'
 import { AgentTrustUnavailable, type AgentTrust } from './trust'
-import type { LaunchRefusalCode, TrustProblem } from './trustView'
+import { launchRefusalNextSteps, type LaunchRefusalCode, type TrustProblem } from './trustView'
 
 export type { LaunchRefusalCode } from './trustView'
 
@@ -48,21 +48,13 @@ export function createLaunchGate(a: {
   const base = (r: ExternalReviewer) => ({ registrationId: r.id, name: r.name })
   const refuse = (r: ExternalReviewer, code: LaunchRefusalCode, extra: { missing?: string[]; problem?: TrustProblem } = {}): LaunchCheck => {
     const name = r.name
-    const text: Record<LaunchRefusalCode, { message: string; nextSteps: string[] }> = {
-      AGENT_UNTRUSTED: {
-        message: `The agent ${name} is not allowed to run yet: a person has not confirmed its current command and environment.`,
-        nextSteps: [`Ask the person to confirm ${name} in the Astera app (Settings, Reviewers), then try again.`]
-      },
-      AGENT_SECRET_MISSING: {
-        message: `The agent ${name} needs a secret value that is not stored: ${(extra.missing ?? []).join(', ')}.`,
-        nextSteps: [`Ask the person to enter it again in the Astera app (Settings, Reviewers, Details of ${name}).`]
-      },
-      AGENT_TRUST_UNAVAILABLE: {
-        message: `Astera could not read what was confirmed for its agents (${extra.problem ?? 'failed'}), so it does not start ${name}.`,
-        nextSteps: ['Run astera doctor, or ask the person to open Settings, Reviewers in the Astera app.']
-      }
+    const message: Record<LaunchRefusalCode, string> = {
+      AGENT_UNTRUSTED: `The agent ${name} is not allowed to run yet: a person has not confirmed its current command and environment.`,
+      AGENT_SECRET_MISSING: `The agent ${name} needs a secret value that is not stored: ${(extra.missing ?? []).join(', ')}.`,
+      AGENT_TRUST_UNAVAILABLE: `Astera could not read what was confirmed for its agents (${extra.problem ?? 'failed'}), so it does not start ${name}.`
     }
-    return { ok: false, refusal: { code, ...text[code], details: { ...base(r), ...extra } } }
+    // Where the person fixes it, in the one sentence the CLI, MCP and a Task's failure say too (launchRefusalNextSteps)
+    return { ok: false, refusal: { code, message: message[code], nextSteps: launchRefusalNextSteps(code, name), details: { ...base(r), ...extra } } }
   }
   return {
     async check(r, ctx = {}) {
@@ -95,6 +87,13 @@ export function createLaunchGate(a: {
       return { ok: true, env: { ...plainEnvOf(r), ...secretValues }, secretNames }
     }
   }
+}
+
+/** A refusal as a Task's failure reason says it: the message, then its first next step (where in the app the person fixes
+ *  it, ruling R12), then the code. */
+export function launchRefusalWords(r: Pick<LaunchRefusal, 'code' | 'message' | 'nextSteps'>): string {
+  const next = r.nextSteps[0]
+  return `${r.message}${next !== undefined ? ` ${next}` : ''} (code ${r.code})`
 }
 
 export type LaunchRefusalError = Error & { code: LaunchRefusalCode; agent: string; details: LaunchRefusal['details']; nextSteps: string[] }

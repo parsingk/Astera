@@ -231,7 +231,7 @@ export async function testAgentRegistration(a: {
   const id = a.input !== null && typeof a.input === 'object' ? (a.input as Record<string, unknown>).id : undefined
   if (typeof id !== 'string' || !EXTERNAL_AGENT_ID.test(id)) return { ok: false, kind: 'protocol', message: 'invalid reviewer' }
   const r = a.registrations().find((x) => x.id === id)
-  if (r === undefined) return { ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: `No saved agent has the id ${id}: save it in Settings, Reviewers first.` }
+  if (r === undefined) return { ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: `No saved agent has the id ${id}: save it in Settings › Agents › Reviewers first.` }
   const check = await a.gate.check(r)
   if (!check.ok) {
     const { code, message, details } = check.refusal

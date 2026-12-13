@@ -11,6 +11,20 @@ export type AgentSecretWrite = { id: string; name: string; value: string }
 export type AgentConfirmAnswer = { ok: true; states: AgentStates } | { ok: false; changed: true; states: AgentStates }
 export type LaunchRefusalCode = 'AGENT_UNTRUSTED' | 'AGENT_SECRET_MISSING' | 'AGENT_TRUST_UNAVAILABLE'
 
+/** What to do about a launch refusal of the agent named `agent` (ruling R12): only a person fixes one, in the Astera app,
+ *  so it says where. One sentence for the gate's refusals (launchGate.ts), the CLI and MCP (cliOutput's nextStepsFor) and
+ *  a Task's failure. */
+export function launchRefusalNextSteps(code: LaunchRefusalCode, agent: string): string[] {
+  switch (code) {
+    case 'AGENT_UNTRUSTED':
+      return [`Ask the person to confirm ${agent} in the Astera app (Settings › Agents › Reviewers), then try again.`]
+    case 'AGENT_SECRET_MISSING':
+      return [`Ask the person to enter the missing secret values for ${agent} in the Astera app (Settings › Agents › Reviewers › Details), then try again.`]
+    case 'AGENT_TRUST_UNAVAILABLE':
+      return ['Run astera doctor, or ask the person to open Settings › Agents › Reviewers in the Astera app.']
+  }
+}
+
 /** The content a confirmation covers: id, command, args in order, and each env item's name, kind and plain value (env by
  *  name, so reordering rows changes nothing). Not the display name, preset, source, hidden flag or any secret value. */
 export function canonicalOf(r: Pick<ExternalReviewer, 'id' | 'command' | 'args' | 'env'>): string {

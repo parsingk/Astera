@@ -23,6 +23,7 @@ import type { AgentPermissionMode } from '../../types'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import type { ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
 import type { LaunchGate } from '../../agents/launchGate'
+import { launchRefusalNextSteps } from '../../agents/trustView'
 
 const NOW = '2026-11-27T00:00:00.000Z'
 const AGENT_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -209,7 +210,7 @@ describe('external agent work — the launch gate', () => {
   const REFUSAL = {
     code: 'AGENT_UNTRUSTED' as const,
     message: 'The agent My Agent is not allowed to run yet: a person has not confirmed its current command and environment.',
-    nextSteps: [],
+    nextSteps: launchRefusalNextSteps('AGENT_UNTRUSTED', 'My Agent'),
     details: { registrationId: AGENT.id, name: 'My Agent' }
   }
   it('fails an attempt of an untrusted agent with the code and starts nothing', async () => {
@@ -222,7 +223,9 @@ describe('external agent work — the launch gate', () => {
     await r.start()
     await until(() => r.task().status === 'blocked', 'the Gate')
     expect(r.state().gates[0].question).toContain(
-      'the external agent My Agent could not be started: The agent My Agent is not allowed to run yet: a person has not confirmed its current command and environment. (code AGENT_UNTRUSTED)'
+      // Ruling R12: with the gate's next step, which says where in the app the person confirms the agent
+      'the external agent My Agent could not be started: The agent My Agent is not allowed to run yet: a person has not confirmed its current command and environment. ' +
+        'Ask the person to confirm My Agent in the Astera app (Settings › Agents › Reviewers), then try again. (code AGENT_UNTRUSTED)'
     )
     expect(r.spawned).toHaveLength(0)
     expect(versionAsked).toBe(0)

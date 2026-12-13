@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createLaunchGate, launchRefusalError, isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS, type LaunchGate } from './launchGate'
+import { createLaunchGate, launchRefusalError, launchRefusalWords, isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS, type LaunchGate } from './launchGate'
 import { AgentTrustUnavailable, agentTrust, type AgentTrust } from './trust'
+import { launchRefusalNextSteps } from './trustView'
 import { agentSecrets, type AgentSecrets } from './agentSecrets'
 import { openSecretStore } from '../secrets/secretStore'
 import { profilePaths } from '../profile/paths'
@@ -71,6 +72,24 @@ describe('launch gate', () => {
   it('does not fail the start when recording the use throws', async () => {
     const g = gateOf(fakeTrust(true), fakeSecrets(Promise.resolve({ ok: true, env: { MY_API_KEY: 'sk-test-throw-1' } })), { recordUse: (() => { throw new Error('disk') }) as never })
     expect(await g.check(R)).toMatchObject({ ok: true })
+  })
+  // Ruling R12: the refusals' next step is launchRefusalNextSteps's sentence, so the CLI, MCP and a Task's failure say the same
+  it('gives each refusal the sentence that says where the person fixes it', async () => {
+    const secrets = fakeSecrets(Promise.resolve({ ok: false, missing: ['MY_API_KEY'] }))
+    const untrusted = await gateOf(fakeTrust(false), secrets).check(R)
+    const missing = await gateOf(fakeTrust(true), secrets).check(R)
+    const unavailable = await gateOf(fakeTrust(new AgentTrustUnavailable('busy')), secrets).check(R)
+    expect(untrusted).toMatchObject({ ok: false, refusal: { nextSteps: launchRefusalNextSteps('AGENT_UNTRUSTED', 'My Agent') } })
+    expect(missing).toMatchObject({ ok: false, refusal: { nextSteps: launchRefusalNextSteps('AGENT_SECRET_MISSING', 'My Agent') } })
+    expect(unavailable).toMatchObject({ ok: false, refusal: { nextSteps: launchRefusalNextSteps('AGENT_TRUST_UNAVAILABLE', 'My Agent') } })
+    expect(JSON.stringify([untrusted, missing, unavailable])).toContain('Settings › Agents › Reviewers')
+    // A Task's failure reason says the message, that sentence and the code
+    if (untrusted.ok) throw new Error('expected a refusal')
+    expect(launchRefusalWords(untrusted.refusal)).toBe(
+      'The agent My Agent is not allowed to run yet: a person has not confirmed its current command and environment. ' +
+        'Ask the person to confirm My Agent in the Astera app (Settings › Agents › Reviewers), then try again. (code AGENT_UNTRUSTED)'
+    )
+    expect(launchRefusalWords({ code: 'AGENT_UNTRUSTED', message: 'm.', nextSteps: [] })).toBe('m. (code AGENT_UNTRUSTED)')
   })
   it('maps codes to statuses and builds an error carrying the agent and details', async () => {
     expect(LAUNCH_REFUSAL_STATUS).toEqual({ AGENT_UNTRUSTED: 409, AGENT_SECRET_MISSING: 409, AGENT_TRUST_UNAVAILABLE: 424 })
