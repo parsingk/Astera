@@ -1,4 +1,4 @@
-import { watch as fsWatch } from 'node:fs'
+import { watch as fsWatch, existsSync } from 'node:fs'
 import { dirIdentity, namesAPath } from '../files/watchedDir'
 import path from 'node:path'
 import { comparablePath } from '../files/tree'
@@ -38,6 +38,9 @@ const UPDATE_MAX_WAIT_MS = 1000
  *  watch drops its list at most once per this long. The last change of a burst is dropped at the end of the span, so
  *  the final state still lands; until then the list read last keeps being served. */
 const AGENT_SOURCE_REREAD_MS = 5000
+/** How often the folders of an agent that is not installed yet are looked for again. Slow on purpose: it runs for as long
+ *  as any such folder is missing, and refresh() looks at once. */
+const AGENT_DIR_CHECK_MS = 30_000
 
 /** An agent source's read: its conversations, and whether the read failed (then there are none to show, and none known). */
 interface AgentRead {
@@ -141,6 +144,10 @@ export class HistoryIndex {
   private agentReads = new Map<string, Promise<AgentRead>>()
   // Per source: when its watch last dropped the list, and the trailing drop a burst of changes is waiting on.
   private agentThrottles = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> | null }>()
+  // The agent folders that were not there when their watch was tried: key → what to watch. Looked for again by refresh()
+  // and by agentDirTimer, until each is watched.
+  private missingAgentDirs = new Map<string, { source: AgentHistorySource; dir: string; names: RegExp }>()
+  private agentDirTimer: ReturnType<typeof setInterval> | null = null
   private agentStamp(): number {
     let n = 0
     for (const v of this.agentVersions.values()) n += v
@@ -152,7 +159,7 @@ export class HistoryIndex {
     private descriptors: Record<Provider, ProviderDescriptor> = makeDescriptors(process.platform),
     cwdCache?: CwdStore,
     /** `watch`: a test seam, node's fs.watch when left out. `log`: where a closed watch is told. */
-    private watchDeps: { watch?: typeof fsWatch; log?: (m: string) => void } = {},
+    private watchDeps: { watch?: typeof fsWatch; log?: (m: string) => void; exists?: (dir: string) => boolean } = {},
     /** Agents whose conversations are rows beside the accounts' (never accounts themselves, never deleted). */
     private agentSources: AgentHistorySource[] = []
   ) {
@@ -199,10 +206,6 @@ export class HistoryIndex {
     await this.closeWatchers()
     if (this.updateTimer) clearTimeout(this.updateTimer)
     this.updateTimer = null
-    for (const t of this.agentThrottles.values()) {
-      if (t.timer) clearTimeout(t.timer)
-      t.timer = null
-    }
   }
 
   /** On adding/removing an account — clears the caches and rebuilds the watcher. Serialized even
@@ -223,6 +226,7 @@ export class HistoryIndex {
    *  watcher failure) */
   async refresh(): Promise<void> {
     this.invalidate()
+    this.retryMissingAgentDirs(false) // an agent installed since the last look is watched from now on
     this.emitUpdated()
   }
 
@@ -279,12 +283,31 @@ export class HistoryIndex {
     return (await this.buildProjects()).map((p) => p.projectPath)
   }
 
+  /** The account part of the project list, without the folders only an agent store records. What the Host's run-create
+   *  resolver sees too (host/projectRoots.ts); knownProjectPaths() stays the file guard's list. */
+  async accountProjectPaths(): Promise<string[]> {
+    return (await this.accountProjects(this.generation)).map((p) => p.projectPath)
+  }
+
   /** Builds and caches the project summaries across all accounts (sorted). Reused until the watcher
    *  or refresh invalidates it. */
   private async buildProjects(): Promise<ProjectSummary[]> {
     if (this.projectsCache) return this.projectsCache
     const gen = this.generation
     const stamp = this.agentStamp()
+    const projects = await this.accountProjects(gen)
+    for (const source of this.agentSources) projects.push(...agentProjectsOf(source, await this.agentListOf(source)))
+    projects.sort(byUpdatedDesc)
+    // A build that started before an invalidate must not write its result back. At startup the first
+    // projectsPage is still in flight when the ghost scan lands, and caching that ghost-less list here
+    // made the history:updated re-query hand back exactly the list it was meant to replace.
+    if (gen === this.generation && stamp === this.agentStamp()) this.projectsCache = projects
+    return projects
+  }
+
+  /** Every account's project rows, unsorted. `gen` is the generation the caller started at: rows read before an
+   *  invalidate are not written back. */
+  private async accountProjects(gen: number): Promise<ProjectSummary[]> {
     const projects: ProjectSummary[] = []
     for (const account of this.getAccounts()) {
       // Only an account whose rows are actually gone is read from disk again
@@ -297,12 +320,6 @@ export class HistoryIndex {
       if (gen === this.generation) this.projectsByAccount.set(account.id, rows)
       projects.push(...rows)
     }
-    for (const source of this.agentSources) projects.push(...agentProjectsOf(source, await this.agentListOf(source)))
-    projects.sort(byUpdatedDesc)
-    // A build that started before an invalidate must not write its result back. At startup the first
-    // projectsPage is still in flight when the ghost scan lands, and caching that ghost-less list here
-    // made the history:updated re-query hand back exactly the list it was meant to replace.
-    if (gen === this.generation && stamp === this.agentStamp()) this.projectsCache = projects
     return projects
   }
 
@@ -646,23 +663,58 @@ export class HistoryIndex {
   }
 
   /** A source's own folders, not recursive: the files that change when its list does. A folder that is
-   *  not there yet is skipped, as a scan root is; reload() registers it again. */
+   *  not there yet is kept in missingAgentDirs and looked for again (refresh(), and a slow check while any is missing). */
   private watchAgentSource(source: AgentHistorySource, watch: typeof fsWatch, log: (m: string) => void): void {
-    for (const { dir, names } of source.watch()) {
-      try {
-        const w = watch(dir, {}, (_type, filename) => {
-          // A platform that cannot name the file might have changed any of them
-          if (filename !== null && !names.test(String(filename))) return
-          this.agentStoreChanged(source)
-        })
-        w.on('error', () => {
-          /* the manual refresh is the fallback */
-        })
-        this.watchers.push(w)
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log(`history: could not watch ${dir}: ${(err as Error).message}`)
-      }
+    for (const { dir, names } of source.watch()) this.watchAgentDir(source, dir, names, watch, log)
+    this.syncAgentDirTimer()
+  }
+
+  /** True when the folder is watched now. */
+  private watchAgentDir(source: AgentHistorySource, dir: string, names: RegExp, watch: typeof fsWatch, log: (m: string) => void): boolean {
+    const key = source.id + '\0' + dir
+    try {
+      const w = watch(dir, {}, (_type, filename) => {
+        // A platform that cannot name the file might have changed any of them
+        if (filename !== null && !names.test(String(filename))) return
+        this.agentStoreChanged(source)
+      })
+      w.on('error', () => {
+        /* the manual refresh is the fallback */
+      })
+      this.watchers.push(w)
+      this.missingAgentDirs.delete(key)
+      return true
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.missingAgentDirs.set(key, { source, dir, names })
+      else log(`history: could not watch ${dir}: ${(err as Error).message}`)
+      return false
     }
+  }
+
+  /** Watches the missing folders that are there now. `notify`: tell the source it changed (the slow check; refresh()
+   *  has dropped the lists already). */
+  private retryMissingAgentDirs(notify: boolean): void {
+    if (this.missingAgentDirs.size === 0) return
+    const watch = this.watchDeps.watch ?? fsWatch
+    const log = this.watchDeps.log ?? ((m: string) => console.warn(m))
+    const exists = this.watchDeps.exists ?? existsSync
+    for (const { source, dir, names } of [...this.missingAgentDirs.values()]) {
+      if (!exists(dir)) continue
+      if (this.watchAgentDir(source, dir, names, watch, log) && notify) this.agentStoreChanged(source)
+    }
+    this.syncAgentDirTimer()
+  }
+
+  /** The check runs only while a folder is missing, and never keeps the app alive. */
+  private syncAgentDirTimer(): void {
+    if (this.missingAgentDirs.size === 0) {
+      if (this.agentDirTimer) clearInterval(this.agentDirTimer)
+      this.agentDirTimer = null
+      return
+    }
+    if (this.agentDirTimer) return
+    this.agentDirTimer = setInterval(() => this.retryMissingAgentDirs(true), AGENT_DIR_CHECK_MS)
+    this.agentDirTimer.unref?.()
   }
 
   /** A source's store changed: its list is dropped now when the last drop is AGENT_SOURCE_REREAD_MS old, else once at
@@ -675,7 +727,8 @@ export class HistoryIndex {
     }
     if (t.timer) return // the drop at the end of this span is already due
     const throttle = t
-    const wait = throttle.at + AGENT_SOURCE_REREAD_MS - Date.now()
+    // Clamped: a clock set back since the last drop would otherwise delay this one by the jump
+    const wait = Math.min(AGENT_SOURCE_REREAD_MS, throttle.at + AGENT_SOURCE_REREAD_MS - Date.now())
     if (wait <= 0) {
       this.dropAgentList(source, throttle)
       return
@@ -791,6 +844,13 @@ export class HistoryIndex {
   }
 
   private async closeWatchers(): Promise<void> {
+    // The agent folders' check and trailing drops die with the watches; startWatcher() sets up what is still needed
+    this.missingAgentDirs.clear()
+    this.syncAgentDirTimer()
+    for (const t of this.agentThrottles.values()) {
+      if (t.timer) clearTimeout(t.timer)
+      t.timer = null
+    }
     const open = this.watchers
     this.watchers = []
     for (const w of open) {

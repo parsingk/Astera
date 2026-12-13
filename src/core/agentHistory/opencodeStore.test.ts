@@ -31,6 +31,7 @@ function v1(db: DatabaseSync): void {
 function seedV2(): void {
   const db = new DatabaseSync(dbPath)
   v2(db)
+  db.exec('BEGIN') // one transaction: a commit per row is what made these seeds slow
   const s = db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)')
   s.run('ses_a', null, 'F:/a/b', 'Title A', 1796871072832, null)
   s.run('ses_arch', null, 'F:/a/c', 'archived', 1796871072000, 1796871073000)
@@ -47,13 +48,11 @@ function seedV2(): void {
   p.run('msg_2', 2, 'ses_a', 'text', J({ text: 'second part' }))
   p.run('msg_2', 1, 'ses_a', 'text', J({ text: 'first part' }))
   p.run('msg_5', 0, 'ses_a', 'tool', J({ name: 'shell' }))
+  db.exec('COMMIT')
   db.close()
 }
 
-// Real SQLite files written and read per case: up to 20 s on the full local suite (2026-12-12)
-const SLOW_IO = { timeout: 60_000 }
-
-describe('opencodeDbPath', SLOW_IO, () => {
+describe('opencodeDbPath', () => {
   it('uses an absolute OPENCODE_DB as it is', () => {
     expect(opencodeDbPath({ OPENCODE_DB: 'C:\\x\\a.db' }, 'h')).toBe('C:\\x\\a.db')
   })
@@ -65,7 +64,7 @@ describe('opencodeDbPath', SLOW_IO, () => {
   })
 })
 
-describe('2.x store', SLOW_IO, () => {
+describe('2.x store', () => {
   it('lists live top-level sessions', async () => {
     seedV2()
     const list = await listOpencodeSessions(dbPath)
@@ -79,6 +78,7 @@ describe('2.x store', SLOW_IO, () => {
   it('titles an untitled conversation by its first user message on one line, cut at 80 characters, else its id', async () => {
     const db = new DatabaseSync(dbPath)
     v2(db)
+    db.exec('BEGIN') // one transaction: a commit per row is what made these seeds slow
     const s = db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)')
     s.run('ses_blank', null, 'C:/x', '  ', 5, null)
     s.run('ses_long', null, 'C:/x', null, 4, null)
@@ -88,16 +88,34 @@ describe('2.x store', SLOW_IO, () => {
     m.run('m2', 'ses_blank', 'user', 2, 2, 0, J({ text: '  fix the\n  bug\there ' }))
     m.run('m3', 'ses_blank', 'user', 3, 3, 0, J({ text: 'second' }))
     m.run('m4', 'ses_long', 'user', 1, 1, 0, J({ text: 'x'.repeat(100) }))
+    db.exec('COMMIT')
     db.close()
     const t = Object.fromEntries((await listOpencodeSessions(dbPath)).map((c) => [c.id, c.title]))
     expect(t).toEqual({ ses_blank: 'fix the bug here', ses_long: `${'x'.repeat(80)}…`, ses_none: 'ses_none' })
   })
 
+  it('never cuts a title through an emoji, and the platform passed in decides the folder separators', async () => {
+    const db = new DatabaseSync(dbPath)
+    v2(db)
+    db.exec('BEGIN') // one transaction: a commit per row is what made these seeds slow
+    db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)').run('ses_emoji', null, 'C:/x/y', '', 5, null)
+    db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run('m1', 'ses_emoji', 'user', 1, 1, 0, J({ text: `${'x'.repeat(79)}\u{1F600}tail` }))
+    db.exec('COMMIT')
+    db.close()
+    const [c] = await listOpencodeSessions(dbPath, { platform: 'linux' })
+    expect(c.title).not.toMatch(/[\uD800-\uDBFF]…?$/)
+    expect(c.title).toBe(`${'x'.repeat(79)}…`)
+    expect(c.folder).toBe('C:/x/y')
+    expect((await listOpencodeSessions(dbPath, { platform: 'win32' }))[0].folder).toBe('C:\\x\\y')
+  })
+
   it('still lists its rows under their ids when the first-message query fails', async () => {
     const db = new DatabaseSync(dbPath)
     v2(db)
+    db.exec('BEGIN') // one transaction: a commit per row is what made these seeds slow
     db.exec('DROP TABLE session_message')
     db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)').run('ses_x', null, 'C:/x', '', 5, null)
+    db.exec('COMMIT')
     db.close()
     expect((await listOpencodeSessions(dbPath)).map((c) => c.title)).toEqual(['ses_x'])
   })
@@ -125,10 +143,11 @@ describe('2.x store', SLOW_IO, () => {
   })
 })
 
-describe('1.x store', SLOW_IO, () => {
+describe('1.x store', () => {
   it('lists sessions and joins text parts to the message role', async () => {
     const db = new DatabaseSync(dbPath)
     v1(db)
+    db.exec('BEGIN') // one transaction: a commit per row is what made these seeds slow
     db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)').run('ses_o', null, 'F:/old', 'Old one', 1796871072832, null)
     const m = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)')
     m.run('msg_1', 'ses_o', 1000, 0, J({ role: 'user' }))
@@ -138,6 +157,7 @@ describe('1.x store', SLOW_IO, () => {
     p.run('prt_2', 'msg_2', 'ses_o', 2000, 0, J({ type: 'step-start' }))
     p.run('prt_3', 'msg_2', 'ses_o', 2001, 0, J({ type: 'text', text: 'one' }))
     p.run('prt_4', 'msg_2', 'ses_o', 2002, 0, J({ type: 'text', text: 'two' }))
+    db.exec('COMMIT')
     db.close()
     const list = await listOpencodeSessions(dbPath)
     expect(list).toHaveLength(1)
@@ -148,12 +168,14 @@ describe('1.x store', SLOW_IO, () => {
   })
 })
 
-describe('mixed and unknown stores', SLOW_IO, () => {
+describe('mixed and unknown stores', () => {
   it('reads v2 only when both table sets exist', async () => {
     seedV2()
     const db = new DatabaseSync(dbPath)
     v1(db)
+    db.exec('BEGIN') // one transaction: a commit per row is what made these seeds slow
     db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)').run('ses_legacy', null, 'F:/old', 'legacy', 1796871072832, null)
+    db.exec('COMMIT')
     db.close()
     const list = await listOpencodeSessions(dbPath)
     expect(list.every((c) => c.store === 'opencode-v2')).toBe(true)
@@ -189,11 +211,12 @@ describe('mixed and unknown stores', SLOW_IO, () => {
 })
 
 // The quote is this turn's answer or nothing: an earlier turn's answer posted as "응답 완료" reads as this one's.
-describe('opencodeLastAnswer stops at the newest question', SLOW_IO, () => {
+describe('opencodeLastAnswer stops at the newest question', () => {
   type Msg = { role: 'user' | 'assistant'; text?: string; tool?: boolean }
   function turnsV2(msgs: Msg[]): void {
     const db = new DatabaseSync(dbPath)
     v2(db)
+    db.exec('BEGIN') // one transaction: a commit per row is what made these seeds slow
     db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)').run('ses_t', null, 'C:/x', 'T', 1, null)
     const m = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)')
     const p = db.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?)')
@@ -202,11 +225,13 @@ describe('opencodeLastAnswer stops at the newest question', SLOW_IO, () => {
       if (x.tool) p.run(`msg_${i}`, 0, 'ses_t', 'tool', J({ name: 'shell' }))
       if (x.role === 'assistant' && x.text) p.run(`msg_${i}`, 1, 'ses_t', 'text', J({ text: x.text }))
     })
+    db.exec('COMMIT')
     db.close()
   }
   function turnsV1(msgs: Msg[]): void {
     const db = new DatabaseSync(dbPath)
     v1(db)
+    db.exec('BEGIN') // one transaction: a commit per row is what made these seeds slow
     db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)').run('ses_t', null, 'C:/x', 'T', 1, null)
     const m = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)')
     const p = db.prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)')
@@ -215,6 +240,7 @@ describe('opencodeLastAnswer stops at the newest question', SLOW_IO, () => {
       if (x.tool) p.run(`prt_${i}_t`, `msg_${i}`, 'ses_t', 1000 + i, 0, J({ type: 'tool' }))
       if (x.text) p.run(`prt_${i}_x`, `msg_${i}`, 'ses_t', 1000 + i, 0, J({ type: 'text', text: x.text }))
     })
+    db.exec('COMMIT')
     db.close()
   }
 
@@ -242,10 +268,11 @@ describe('opencodeLastAnswer stops at the newest question', SLOW_IO, () => {
   })
 })
 
-describe('1.x store untitled conversations', SLOW_IO, () => {
+describe('1.x store untitled conversations', () => {
   it('titles them by the first user message, else the id', async () => {
     const db = new DatabaseSync(dbPath)
     v1(db)
+    db.exec('BEGIN') // one transaction: a commit per row is what made these seeds slow
     const s = db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)')
     s.run('ses_u', null, 'C:/x', '', 5, null)
     s.run('ses_n', null, 'C:/x', '', 4, null)
@@ -258,6 +285,7 @@ describe('1.x store untitled conversations', SLOW_IO, () => {
     p.run('p1', 'm1', 'ses_u', 2, 0, J({ type: 'tool' }))
     p.run('p2', 'm1', 'ses_u', 3, 0, J({ type: 'text', text: 'hello\nthere' }))
     p.run('p3', 'm2', 'ses_u', 4, 0, J({ type: 'text', text: 'later' }))
+    db.exec('COMMIT')
     db.close()
     const t = Object.fromEntries((await listOpencodeSessions(dbPath)).map((c) => [c.id, c.title]))
     expect(t).toEqual({ ses_u: 'hello there', ses_n: 'ses_n' })

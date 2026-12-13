@@ -59,7 +59,10 @@ interface SessionRow {
 
 function oneLine(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim()
-  return line.length > 80 ? `${line.slice(0, 80)}…` : line
+  if (line.length <= 80) return line
+  // A cut between the two halves of a surrogate pair would leave a broken glyph
+  const high = line.charCodeAt(79)
+  return `${line.slice(0, high >= 0xd800 && high <= 0xdbff ? 79 : 80)}…`
 }
 
 /** The first user message that has text, by name and with a limit, so a conversation with a long history costs little. */
@@ -92,7 +95,7 @@ function firstUserText(db: DatabaseSync, store: AgentHistoryStore, id: string): 
 
 /** The conversations of the store, [] when there is no store; rejects when the store is there but cannot be read, or holds
  *  no tables this reader knows. */
-export async function listOpencodeSessions(dbPath: string, o: { log?: (m: string) => void } = {}): Promise<AgentConversation[]> {
+export async function listOpencodeSessions(dbPath: string, o: { log?: (m: string) => void; platform?: NodeJS.Platform } = {}): Promise<AgentConversation[]> {
   let unknown = false
   const found = await withDbSnapshot(
     dbPath,
@@ -136,7 +139,7 @@ export async function listOpencodeSessions(dbPath: string, o: { log?: (m: string
       store: found.store,
       id: r.id,
       title: r.title?.trim() || r.first || r.id,
-      folder: folderOf(r.directory, process.platform),
+      folder: folderOf(r.directory, o.platform ?? process.platform),
       updatedAt
     })
   }

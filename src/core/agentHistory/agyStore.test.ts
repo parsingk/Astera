@@ -55,6 +55,10 @@ describe('fileUriToPath', () => {
   it('keeps POSIX paths as they are elsewhere', () => {
     expect(fileUriToPath('file:///home/u/a%20b', 'linux')).toBe('/home/u/a b')
   })
+  it('keeps the host of a UNC folder on Windows, and drops localhost', () => {
+    expect(fileUriToPath('file://server/share/proj', 'win32')).toBe('\\\\server\\share\\proj')
+    expect(fileUriToPath('file://localhost/C:/x', 'win32')).toBe('C:\\x')
+  })
   it('answers null for a URI that is not a file URI', () => {
     expect(fileUriToPath('https://example.com/x', 'win32')).toBeNull()
     expect(fileUriToPath('not a uri', 'win32')).toBeNull()
