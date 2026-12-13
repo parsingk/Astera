@@ -2,6 +2,7 @@
 
 import {
   ComposerAddAttachment,
+  ComposerAttachDisabledContext,
   ComposerAttachContext,
   type AttachFiles,
   ComposerAttachments,
@@ -99,6 +100,8 @@ export type ThreadProps = {
   composerPlaceholder?: string | undefined;
   /** Where the composer's "+" hands the files picked; absent, the button is not drawn. */
   onAttachFiles?: AttachFiles | undefined;
+  /** An agent chat's "+" is shut while its composer takes no prompt; absent, it never is. */
+  attachDisabled?: boolean | undefined;
 };
 
 const EMPTY_COMPONENTS: ThreadComponents = {};
@@ -145,17 +148,20 @@ export const Thread: FC<ThreadProps> = ({
   autoFocus = true,
   composerPlaceholder,
   onAttachFiles,
+  attachDisabled,
 }) => {
   const isEmpty = useAuiState(isNewChatView);
 
   return (
     <ThreadComponentsContext.Provider value={components}>
       <ComposerAttachContext.Provider value={onAttachFiles ?? null}>
+        <ComposerAttachDisabledContext.Provider value={attachDisabled === true}>
         <ThreadRoot
           isEmpty={isEmpty}
           autoFocus={autoFocus}
           composerPlaceholder={composerPlaceholder}
         />
+        </ComposerAttachDisabledContext.Provider>
       </ComposerAttachContext.Provider>
     </ThreadComponentsContext.Provider>
   );

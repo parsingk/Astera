@@ -73,6 +73,15 @@ describe('the agent pane wiring', () => {
     expect(remote).not.toContain('attachRefusalText')
   })
 
+  it('the + is shut while the composer takes no prompt, as the composer is', () => {
+    expect(remote).toContain('attachDisabled={view.composerDisabled || (canSend === false && !running)}')
+  })
+
+  it('a refused file index gives the @ list no rows, not the previous query\'s', () => {
+    const rows = remote.slice(remote.indexOf('const fileRows = useCallback('), remote.indexOf('const onPickFile'))
+    expect(rows).toContain('.catch(() => ({ paths: [], indexing: false, unavailable: true }))')
+  })
+
   it('a paired-Runtime chat draws no + button', () => {
     expect(remote).toMatch(/onAttachFiles=\{completionRoute === undefined \? undefined : onFiles\}/)
     expect(remote).toContain('attachmentsForSend(')

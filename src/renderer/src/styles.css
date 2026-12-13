@@ -973,14 +973,16 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .remote-sessions-new { margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 13px; font-weight: 600; color: var(--text); }
 /* A session's head row: in a narrow pane it wraps onto more lines, as the other pane bars do, and never grows wider than
    its pane (S5 app check D2, an ACP session's buttons over the next pane's header at about 175 px). */
-.remote-chat-head { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--text-dim); }
-.remote-chat-head > * { min-width: 0; overflow-wrap: anywhere; }
+.remote-chat-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--text-dim); }
+.remote-chat-head.acp-chat-head, .remote-chat-head.agent-terminal-head { flex: none; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.remote-chat-head.acp-chat-head > *, .remote-chat-head.agent-terminal-head > * { min-width: 0; overflow-wrap: anywhere; }
+.remote-chat-head.acp-chat-head .remote-chat-button, .remote-chat-head.agent-terminal-head .remote-chat-button { max-width: 100%; }
 .remote-chat-spacer { flex: 1; }
 .remote-chat-status.is-waiting { color: var(--warn); }
 .remote-chat-status.is-working { color: var(--accent); }
 .remote-chat-note { color: var(--text-faint); font-size: 12px; }
 .remote-chat-note.is-block { padding: 6px 12px; border-bottom: 1px solid var(--line-soft); }
-.remote-chat-button { font-size: 12px; padding: 2px 8px; max-width: 100%; }
+.remote-chat-button { font-size: 12px; padding: 2px 8px; }
 .remote-chat-button.is-danger { color: var(--danger); }
 /* the rolling progress banner — an overlay at the top of the terminal */
 .roll-banner {
