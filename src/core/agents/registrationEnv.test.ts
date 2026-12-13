@@ -13,6 +13,7 @@ describe('registration env rules', () => {
     expect(envListProblem([{ name: 'A', secret: false, value: 'x' }, { name: 'a', secret: true }])).toEqual({ index: 1, problem: 'duplicate' })
     expect(envListProblem(Array.from({ length: 21 }, (_, i) => ({ name: `V${i}`, secret: true as const })))).toEqual({ index: 20, problem: 'too-many' })
     expect(envListProblem([{ name: 'A', secret: false, value: 'a\nb' }])).toEqual({ index: 0, problem: 'value' })
+    expect(envListProblem([{ name: 'A', secret: false, value: 'a\u0000b' }])).toEqual({ index: 0, problem: 'value' })
     expect(envListProblem([{ name: 'A', secret: false, value: 'x'.repeat(4097) }])).toEqual({ index: 0, problem: 'value' })
     expect(envListProblem([{ name: 'A', secret: false, value: 'x'.repeat(4096) }, { name: 'B', secret: true }])).toBeNull()
   })
@@ -20,11 +21,13 @@ describe('registration env rules', () => {
     expect(secretValueProblem('가'.repeat(2730))).toBeNull()
     expect(secretValueProblem('가'.repeat(2731))).toBe('too-long')
     expect(secretValueProblem('')).toBe('empty')
+    expect(secretValueProblem('a\u0000b')).toBe('invalid')
   })
   it('drops each bad item of a hand-edited list and keeps the rest', () => {
     expect(cleanEnv([{ name: 'OK', secret: false, value: 'v' }, { name: 'ASTERA_HOST_X', secret: false, value: 'v' }, { name: 'ok', secret: true }, { name: 'S', secret: true, value: 'leaked' }, 'junk']))
       .toEqual([{ name: 'OK', secret: false, value: 'v' }, { name: 'S', secret: true }])
     expect(cleanEnv(Array.from({ length: 25 }, (_, i) => ({ name: `V${i}`, secret: true })))).toHaveLength(20)
+    expect(cleanEnv([{ name: 'N', secret: false, value: 'a\u0000b' }])).toEqual([])
     expect(cleanEnv('x')).toEqual([])
   })
   it('splits plain values and secret names', () => {

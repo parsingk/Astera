@@ -17,6 +17,7 @@ const RESERVED: ReadonlySet<string> = new Set(
 )
 
 const LINE_BREAK = /[\r\n]/
+const NUL = /\u0000/
 
 export function envNameProblem(name: string): 'name' | 'reserved' | null {
   if (!ENV_NAME.test(name)) return 'name'
@@ -24,7 +25,7 @@ export function envNameProblem(name: string): 'name' | 'reserved' | null {
   return null
 }
 
-const plainValueOk = (v: string): boolean => !LINE_BREAK.test(v) && v.length <= MAX_PLAIN_VALUE
+const plainValueOk = (v: string): boolean => !LINE_BREAK.test(v) && !NUL.test(v) && v.length <= MAX_PLAIN_VALUE
 
 /** The first problem of a list as the person typed it, with the index of the item that has it. */
 export function envListProblem(env: readonly AgentEnvVar[]): { index: number; problem: EnvProblem } | null {
@@ -63,8 +64,9 @@ export function cleanEnv(raw: unknown): AgentEnvVar[] {
   return kept
 }
 
-export function secretValueProblem(value: string): 'empty' | 'too-long' | null {
+export function secretValueProblem(value: string): 'empty' | 'invalid' | 'too-long' | null {
   if (value === '') return 'empty'
+  if (NUL.test(value)) return 'invalid'
   return new TextEncoder().encode(value).length > MAX_SECRET_BYTES ? 'too-long' : null
 }
 
