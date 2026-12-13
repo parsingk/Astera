@@ -562,15 +562,43 @@ describe('humanFor', () => {
     expect(quietFor({ task: { id: 't1' }, review: { reviewer: 'acc_x1', independence } }, 'tasks-review')).toBe('t1')
   })
 
-  // Model profiles design 3.11: the model word beside the label, and a Host from before it prints the label alone
-  it('tasks review says whether the reviewer runs a different model beside the label', () => {
+  // Model profiles design 3.11 and the person's ruling 26: the model word beside the label only when a model profile is in
+  // the review, the work's (the Task's `modelProfileId`, which each attempt's Dispatch records its binding from) or the
+  // reviewer's (its `reviewer.modelProfileId`). A review where neither side runs on one prints the line from before the
+  // feature, and a Host from before it prints the label alone; the JSON keeps `independence.model` on every review
+  it('tasks review says whether the reviewer runs a different model beside the label, when a model profile is in the review', () => {
     const independence = { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'different-model' }
-    expect(humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'ext_0000000b', independence } })).toBe(
-      ['id  t1', 'reviewer ext_0000000b (cross-agent, different-model): the review starts now'].join('\n')
+    const work = { id: 't1', modelProfileId: 'mp_0123456789ab' }
+    expect(humanFor('tasks-review', { task: work, review: { reviewer: 'ext_0000000b', independence } })).toBe(
+      ['id              t1', 'modelProfileId  mp_0123456789ab', 'reviewer ext_0000000b (cross-agent, different-model): the review starts now'].join('\n')
     )
     const unknown = { ...independence, model: 'model-unknown' }
-    expect(humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'acc_x1', independence: unknown, queued: true } })).toBe(
-      ['id  t1', 'reviewer acc_x1 (cross-agent, model-unknown): it takes the review still to come'].join('\n')
+    const byProfile = { id: 't1', reviewer: { agentId: 'ext_0000000b', modelProfileId: 'mp_0123456789ab' } }
+    expect(humanFor('tasks-review', { task: byProfile, review: { reviewer: 'ext_0000000b', independence: unknown, queued: true } })).toContain(
+      'reviewer ext_0000000b (cross-agent, model-unknown): it takes the review still to come'
+    )
+    const same = { ...independence, model: 'same-model' }
+    expect(humanFor('tasks-review', { task: work, review: { reviewer: 'ext_0000000b', independence: same } })).toContain('reviewer ext_0000000b (cross-agent, same-model): the review starts now')
+  })
+
+  it('a review with no model profile on either side (Claude to Codex) prints the line from before model profiles', () => {
+    const independence = { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'different-model' }
+    const task = { id: 't1', status: 'reviewing', reviewer: { accountIds: ['acc_x1'] } }
+    const before = humanFor('tasks-review', { task, review: { reviewer: 'acc_x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' } } })
+    expect(humanFor('tasks-review', { task, review: { reviewer: 'acc_x1', independence } })).toBe(before)
+    expect(before).toContain('reviewer acc_x1 (cross-agent): the review starts now')
+    // An external agent on no model profile, reviewed by one on none: no word either
+    expect(humanFor('tasks-review', { task: { id: 't1', reviewer: { agentId: 'ext_0000000b' } }, review: { reviewer: 'ext_0000000b', independence: { ...independence, model: 'model-unknown' } } })).toContain(
+      'reviewer ext_0000000b (cross-agent): the review starts now'
+    )
+    // A refusal for a different model still says its reason
+    const refused = humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'acc_x2', independence: { ...independence, model: 'model-unknown' }, modelRefusal: 'the reviewer runs the same model as the work, or its model is unknown (model-unknown), and this review requires a different model.' } })
+    expect(refused).toBe(
+      [
+        'id  t1',
+        'reviewer acc_x2 (cross-agent): the review starts now',
+        'the review will be refused when it starts: the reviewer runs the same model as the work, or its model is unknown (model-unknown), and this review requires a different model.'
+      ].join('\n')
     )
   })
 

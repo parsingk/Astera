@@ -345,6 +345,12 @@ describe('cliUsage — --require-different-model', () => {
     expect(unknownFlagError('tasks-add', ['--run', 'r', '--spec', 's', '--require-different-model'])).toBeNull()
     expect(unknownFlagError('tasks-add', ['--require-different-model=yes'])).toContain('takes no value')
   })
+  // The person's ruling 26: the human line says the model word only when the work or the reviewer runs on a model profile
+  it('docs/cli.md says the human line names the model only when a model profile is in the review', () => {
+    const flat = readFileSync(docPath, 'utf8').replace(/\s+/g, ' ')
+    expect(flat).toContain('The human output puts it beside the label when the work or the reviewer runs on a model profile: `reviewer ext_0a1b2c3d (cross-agent, different-model)`')
+    expect(flat).toContain('a review where neither does (Claude Code and Codex accounts) prints the label alone, `reviewer acc_x1 (cross-agent)`')
+  })
   it('tasks review says the model word beside the label', () => {
     for (const word of ['same-model', 'different-model', 'model-unknown']) expect(USAGE['tasks-review'].detail, word).toContain(word)
   })

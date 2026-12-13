@@ -1409,8 +1409,10 @@ external agent's entry), and the `label`, `cross-agent` or `same-agent-separate-
 models behind them differ. The review records the label, and `tasks result` shows it beside the review. `model` says
 whether the models differ: `different-model`, `same-model` or `model-unknown`, from the work's model and the
 reviewer's (see *A review says whether its reviewer ran a different model* below); a model profile that is archived
-or deleted names no model, so it is `model-unknown`. The human output puts it beside the label: `reviewer acc_x1
-(cross-agent, different-model)`. When the task or Astera's settings require a different model and `model` is not
+or deleted names no model, so it is `model-unknown`. The human output puts it beside the label when the work or the
+reviewer runs on a model profile: `reviewer ext_0a1b2c3d (cross-agent, different-model)`; a review where neither does
+(Claude Code and Codex accounts) prints the label alone, `reviewer acc_x1 (cross-agent)`, and the JSON says `model`
+on every review. When the task or Astera's settings require a different model and `model` is not
 `different-model`, the answer's `review.modelRefusal` says the review will be refused when it starts, and why (the
 human output adds `the review will be refused when it starts: …`); the task still goes to reviewing, and the refusal
 comes as a question then.

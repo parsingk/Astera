@@ -1220,8 +1220,14 @@ ${data.deduplicated === true ? `revised before with this key: still revision ${S
       const independence = review.independence !== null && typeof review.independence === 'object' ? (review.independence as Record<string, unknown>) : {}
       // A Run a person drives by hand: the note says what a verdict sends back is theirs to start
       const note = typeof data.note === 'string' && data.note !== '' ? `\n${data.note}` : ''
-      // Whether the reviewer runs another model (model profiles design 3.11), beside the label; an older Host says none
-      const model = typeof independence.model === 'string' ? `, ${independence.model}` : ''
+      // Whether the reviewer runs another model (model profiles design 3.11), beside the label; an older Host says none. Said
+      // only when a model profile is in the review (the person's ruling 26): the work's, the Task's modelProfileId, from
+      // which each attempt's Dispatch records its binding, or the reviewer's, its reviewer.modelProfileId. A review where
+      // neither side runs on one (Claude to Codex) prints the line as it was before model profiles; the JSON keeps
+      // independence.model on every review
+      const reviewerOfTask = task.reviewer !== null && typeof task.reviewer === 'object' ? (task.reviewer as Record<string, unknown>) : {}
+      const onProfile = typeof task.modelProfileId === 'string' || typeof reviewerOfTask.modelProfileId === 'string'
+      const model = onProfile && typeof independence.model === 'string' ? `, ${independence.model}` : ''
       // A review that will be refused for its reviewer's model says so (model profiles design 3.11, fix round 1)
       const refused = typeof review.modelRefusal === 'string' ? `\nthe review will be refused when it starts: ${review.modelRefusal}` : ''
       return `${fields(task)}
