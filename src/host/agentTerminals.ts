@@ -72,7 +72,7 @@ import { sandboxUnavailable } from '../core/sandbox/unavailable'
 import { prependToPath } from '../core/sessions/manager'
 import { checkCwd } from '../core/sessions/pathProbe'
 import { EXTERNAL_AGENT_ID, presetOf, REVIEWER_PRESETS, type ExternalReviewer, type PresetKey } from '../core/settings/externalReviewers'
-import { modelProfileReopen, modelProfileStart, type ModelProfileStart } from '../core/modelProfiles/start'
+import { keptModelsOf, modelProfileReopen, modelProfileStart, type ConversationModel, type ModelProfileStart } from '../core/modelProfiles/start'
 import { modelBindingOf } from '../core/modelProfiles/store'
 import type { ModelBinding, ModelProfilesPort } from '../core/modelProfiles/types'
 import { checkConversationStore, conversationOpen } from './agentConversation'
@@ -104,6 +104,9 @@ export interface AgentTerminalDeps {
   /** The Host's agent chat session that holds a conversation, live or starting on it (round 3, R10): a start or a resume on
    *  it is refused as CONVERSATION_OPEN naming that session. Absent, none. */
   conversationHolder?(conversationId: string): string | undefined
+  /** The last agent chat session on a conversation (model profiles design 3.5): a new terminal on it is compared against
+   *  whichever of the two kinds was started last. Absent, none. */
+  conversationBinding?(conversationId: string): ConversationModel | undefined
   /** What to hand the pty for the agent's command and arguments, `env` being the environment the agent gets before
    *  agentChildEnv; absent, resolveTerminalCommand. */
   resolveCommand?(r: { command: string; args: string[] }, platform: NodeJS.Platform, env?: NodeJS.ProcessEnv): Promise<TerminalCommand>
@@ -244,6 +247,10 @@ export interface AgentTerminalManager extends AgentTerminalsPort {
   /** The session of this manager that holds the conversation: running, being resumed, or starting on it; undefined for
    *  none. Its own sessions alone: it never asks the chat sessions back. */
   conversationHolder(conversationId: string): string | undefined
+
+  /** The session of this manager started last on a conversation, whether or not on a model profile (design 3.5): its
+   *  profile, the earlier models it keeps and its last start; undefined for none. Its own sessions alone. */
+  conversationBinding(conversationId: string): ConversationModel | undefined
 }
 
 export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager {
@@ -612,12 +619,16 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     guide?: string
     /** The model profile the agent is started on, which its record keeps; absent for none. */
     modelBinding?: ModelBinding
+    /** The earlier models of its conversation its record keeps beside that profile (modelProfileReopen); absent for none. */
+    modelKept?: string[]
   }
 
   /** A conversation reopened on the profile its session started on (model profiles design 3.5): the binding of the session
    *  it was last open in, and whether the person accepted a change of it. */
   interface Reopen {
     binding: ModelBinding
+    /** The earlier models of the conversation that session's record keeps. */
+    kept: readonly string[]
     accept: boolean
   }
 
@@ -667,13 +678,15 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     if (o.conversationStore !== undefined) checkConversationStore(reg, o.conversationStore, version?.version ?? null)
     let model = o.model
     let modelBinding = o.model?.binding
+    let modelKept: string[] | undefined
     if (o.reopen !== undefined) {
       // OpenCode 2.x reopened on a conversation goes on with its last model, whatever the config says (measured, r12); a
       // version that could not be read is taken for 2.x, the cautious reading
       const keepsLast = isOpencode && (opencodeMajor(version?.version ?? null) ?? 2) >= 2
-      const reopened = await modelProfileReopen(d.modelProfiles, o.reopen.binding, { name: reg.name, opencode: isOpencode }, { accept: o.reopen.accept, keepsLast })
+      const reopened = await modelProfileReopen(d.modelProfiles, o.reopen.binding, { name: reg.name, opencode: isOpencode }, { accept: o.reopen.accept, keepsLast, kept: o.reopen.kept })
       model = reopened.start
       modelBinding = reopened.binding
+      modelKept = reopened.kept
     }
     // An unreadable OpenCode is never forced into a flag it may not have: a ticked box gives it no --auto there
     const skip = ticked && !unreadable
@@ -704,7 +717,18 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       prependToPath(env, path.dirname(orch.cliPath))
     }
     Object.assign(env, unreadable ? {} : mintGateway(), launch.env)
-    return { ask, skip, sessionDir, launch, file: resolved.file, args: resolved.args, env, ...(guide !== undefined ? { guide } : {}), ...(modelBinding !== undefined ? { modelBinding } : {}) }
+    return {
+      ask,
+      skip,
+      sessionDir,
+      launch,
+      file: resolved.file,
+      args: resolved.args,
+      env,
+      ...(guide !== undefined ? { guide } : {}),
+      ...(modelBinding !== undefined ? { modelBinding } : {}),
+      ...(modelBinding !== undefined && modelKept !== undefined && modelKept.length > 0 ? { modelKept } : {})
+    }
   }
 
   /** The session's files, each written whole through a temp file of its own, and agy's capture script or OpenCode's shared plugin beside them. */
@@ -764,10 +788,10 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     const conversation = o.conversation?.id
     if (conversation === undefined) return start(o, reg, preset, id, model)
     refuseHeldConversation(conversation, id)
-    // A conversation a session of a profile was last open in is held to that profile as it is now (design 3.5), unless
-    // the start names a profile itself
-    const past = model === undefined ? bindingOfConversation(conversation) : undefined
-    const reopen = past !== undefined ? { binding: past, accept: o.acceptModelChange === true } : undefined
+    // A conversation whose last session, of either kind, was on a profile is held to that profile as it is now (design
+    // 3.5), unless the start names a profile itself. One whose last session was on OpenCode's own settings starts as ever
+    const last = model === undefined ? lastOnConversation(conversation) : undefined
+    const reopen = last?.binding !== undefined ? { binding: last.binding, kept: last.kept ?? [], accept: o.acceptModelChange === true } : undefined
     // Claimed until the session is held (or its start failed): two starts at once would each pass the other's check
     opening.set(conversation, id)
     try {
@@ -777,13 +801,27 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     }
   }
 
-  /** The binding of the session of this manager a conversation was last open in, when it was one of a model profile: the
-   *  latest started such session whose record holds a binding (one an edit spoiled holds none). */
-  function bindingOfConversation(conversationId: string): ModelBinding | undefined {
+  /** The session of this manager started last on a conversation (its `startedAt`, else its `createdAt`; of two at the same
+   *  time the one listed later), with or without a profile: its binding (none for one an edit spoiled), its earlier models
+   *  and its last start. */
+  function ownLastOn(conversationId: string): ConversationModel | undefined {
+    const startOf = (r: AgentTerminalRecord): string => (typeof r.startedAt === 'string' ? r.startedAt : r.createdAt)
     let latest: AgentTerminalRecord | undefined
-    for (const s of sessions.values())
-      if (s.rec.conversationId === conversationId && modelBindingOf(s.rec.modelBinding) !== undefined && (latest === undefined || s.rec.createdAt > latest.createdAt)) latest = s.rec
-    return latest === undefined ? undefined : modelBindingOf(latest.modelBinding)
+    for (const s of sessions.values()) {
+      if (s.rec.conversationId !== conversationId) continue
+      if (latest === undefined || startOf(s.rec) >= startOf(latest)) latest = s.rec
+    }
+    if (latest === undefined) return undefined
+    const binding = modelBindingOf(latest.modelBinding)
+    const kept = keptModelsOf(latest.modelKept)
+    return { ...(binding !== undefined ? { binding } : {}), ...(binding !== undefined && kept.length > 0 ? { kept } : {}), at: startOf(latest) }
+  }
+
+  /** The last session on a conversation of either kind: this manager's, or the chats' when that one was started later. */
+  function lastOnConversation(conversationId: string): ConversationModel | undefined {
+    const own = ownLastOn(conversationId)
+    const chat = d.conversationBinding?.(conversationId)
+    return chat !== undefined && (own === undefined || chat.at > own.at) ? chat : own
   }
 
   /** A create past the refusals of the request itself: a start's own refusals, then the files, the pty and the record.
@@ -802,6 +840,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
 
     // A start's own minted id (OpenCode 2.x), or the past conversation it is opened on (agy's own id arrives later)
     const conversationId = o.conversation?.id ?? p.launch.conversationId
+    const at = now().toISOString()
     const rec: AgentTerminalRecord = {
       id,
       agentId: reg.id,
@@ -810,7 +849,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       command: reg.command,
       cwd: o.cwd,
       title: o.title ?? null,
-      createdAt: now().toISOString(),
+      createdAt: at,
+      startedAt: at,
       ...(o.createdBy !== undefined ? { createdBy: o.createdBy } : {}),
       ...(o.startedBy !== undefined ? { startedBy: o.startedBy } : {}),
       ...(o.slack === true ? { slack: true } : {}),
@@ -818,6 +858,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       ...(o.limitResume !== undefined ? { limitResume: o.limitResume } : {}),
       ...(p.skip ? { skipsChecks: true as const } : {}),
       ...(p.modelBinding !== undefined ? { modelBinding: p.modelBinding } : {}),
+      ...(p.modelKept !== undefined ? { modelKept: p.modelKept } : {}),
       ask: p.ask,
       status: p.launch.status,
       ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {}),
@@ -925,7 +966,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     const own = typeof s.rec.bypass === 'boolean' ? s.rec.bypass : undefined
     // A record without one (or with one an edit spoiled) resumes as it always has, on OpenCode's own settings
     const binding = modelBindingOf(s.rec.modelBinding)
-    const p = await prepare(reg, id, s.rec.cwd, { resume: conversation, ...(own !== undefined ? { bypass: own } : {}), ...(binding !== undefined ? { reopen: { binding, accept } } : {}) })
+    const p = await prepare(reg, id, s.rec.cwd, { resume: conversation, ...(own !== undefined ? { bypass: own } : {}), ...(binding !== undefined ? { reopen: { binding, kept: keptModelsOf(s.rec.modelKept), accept } } : {}) })
 
     // The last run's status goes, and its reading with it (S5b ruling R8): the first read is the new run's, and a read
     // the last run began is not taken
@@ -934,11 +975,12 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     await writeFiles(preset, p)
     const ptyId = openPty(reg, id, s.rec.cwd, p, { agentId: reg.id, cwd: s.rec.cwd, title: s.rec.title, conversationId: conversation })
 
-    // As it is started now: its registration's name and command, asking, and where its status comes from
+    // As it is started now: its registration's name and command, asking, where its status comes from, and when
     const patch = {
       name: reg.name,
       command: reg.command,
       conversationId: conversation,
+      startedAt: now().toISOString(),
       ...(p.skip ? { skipsChecks: true as const } : {}),
       ask: p.ask,
       status: p.launch.status,
@@ -952,6 +994,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       if (binding !== undefined) {
         if (p.modelBinding !== undefined) next.modelBinding = p.modelBinding
         else delete next.modelBinding
+        if (p.modelKept !== undefined) next.modelKept = p.modelKept
+        else delete next.modelKept
       }
       return next
     }
@@ -1042,6 +1086,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     rename,
     boot,
     conversationHolder: (conversationId) => ownHolderOf(conversationId, ''),
+    conversationBinding: (conversationId) => ownLastOn(conversationId),
     list: () => [...sessions.values()].map(rowOf),
     has: (id) => sessions.has(id),
     record: (id) => {

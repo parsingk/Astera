@@ -862,6 +862,8 @@ async function main(): Promise<void> {
     orchEnv: () => spawner?.orchEnvNow(),
     // A past conversation an agent chat session holds is continued there (round 3, R10); `acpSessions` is made below
     conversationHolder: (c) => acpSessions?.conversationHolder(c),
+    // A new terminal on a conversation is compared against its last session, a chat's too (model profiles design 3.5)
+    conversationBinding: (c) => acpSessions?.conversationBinding(c),
     modelProfiles: modelProfilePort,
     log: (m) => log.write(m)
   })
@@ -916,6 +918,8 @@ async function main(): Promise<void> {
     },
     // A past conversation an agent terminal session holds is continued there (round 3, R10)
     conversationHolder: (c) => agentTerminals.conversationHolder(c),
+    // A new chat on a conversation is compared against its last session, a terminal's too (model profiles design 3.5)
+    conversationBinding: (c) => agentTerminals.conversationBinding(c),
     modelProfiles: modelProfilePort,
     log: (m) => log.write(m)
   })

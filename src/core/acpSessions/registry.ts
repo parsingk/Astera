@@ -52,6 +52,10 @@ export interface AcpSessionRecord {
   /** The model profile an OpenCode chat was started on (model profiles design 3.10), as it was then; absent for one started
    *  on OpenCode's own settings. Beside `binding`, never in it: bindingMismatch compares that one. */
   modelBinding?: ModelBinding
+  /** When it was last started: its create, then each native resume that opened it (design 3.5: a new session on its
+   *  conversation is compared against the one started last). Absent in a record from before it; `createdAt` stands for it
+   *  then. */
+  startedAt?: string
   restartOf?: string
   uncertain?: true
   journalIncomplete?: true

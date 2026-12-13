@@ -99,7 +99,7 @@ import type { ConvTurn } from '../core/history/convTypes'
 import type { ChatTurn } from '../core/sessions/chatRead'
 import type { NotedThread } from '../core/slack/threadNote'
 import { mergeOpencodeContent } from '../core/modelProfiles/opencodeConfig'
-import { modelProfileReopen, modelProfileStart, type ModelProfileStart } from '../core/modelProfiles/start'
+import { modelProfileReopen, modelProfileStart, type ConversationModel, type ModelProfileStart } from '../core/modelProfiles/start'
 import { modelBindingOf } from '../core/modelProfiles/store'
 import type { ModelBinding, ModelProfilesPort } from '../core/modelProfiles/types'
 
@@ -148,6 +148,9 @@ export interface AcpSessionDeps {
   /** The Host's agent terminal session that holds a conversation, running, being resumed or starting on it (round 3,
    *  R10): a create on it is refused as CONVERSATION_OPEN naming that session. Absent, none. */
   conversationHolder?(conversationId: string): string | undefined
+  /** The last agent terminal session on a conversation (model profiles design 3.5): a new chat on it is compared against
+   *  whichever of the two kinds was started last. Absent, none. */
+  conversationBinding?(conversationId: string): ConversationModel | undefined
   /** The model profiles an OpenCode create names (model profiles design 3.3): read, and the profile's Ollama checked, at
    *  each such create. Absent, a create that names one is refused as MODEL_PROFILE_UNKNOWN. */
   modelProfiles?: ModelProfilesPort
@@ -194,6 +197,9 @@ export interface AcpSessionManager {
    *  starting or resuming on it; undefined for none. Its own sessions alone, for the Host's agent terminals: it never asks
    *  them back. */
   conversationHolder(conversationId: string): string | undefined
+  /** The session of this manager started last on a conversation, whether or not on a model profile (design 3.5): its
+   *  profile and its last start; undefined for none. Its own sessions alone, for the Host's agent terminals. */
+  conversationBinding(conversationId: string): ConversationModel | undefined
   /** The sessions' open permission cards (Task 8): what the app shows and `chats pending`/`chats answer` reach. */
   readonly gate: Pick<AcpPermissionGate, 'open' | 'prompts' | 'answer'>
   /** Disposes connections, flushes journals; records stay as they are. */
@@ -803,13 +809,26 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     accept: boolean
   }
 
-  /** The binding of the session of this manager a conversation was last open in, when it was one of a model profile: the
-   *  latest updated such session whose record holds a binding (one an edit spoiled holds none). */
-  function bindingOfConversation(conversationId: string): ModelBinding | undefined {
+  /** The session of this manager started last on a conversation (its `startedAt`, else its `createdAt`; of two at the same
+   *  time the one listed later), with or without a profile: its binding (none for one an edit spoiled) and its last start.
+   *  A chat keeps no earlier models: it takes the config's model at each open (measured). */
+  function ownLastOn(conversationId: string): ConversationModel | undefined {
+    const startOf = (r: AcpSessionRecord): string => (typeof r.startedAt === 'string' ? r.startedAt : r.createdAt)
     let latest: AcpSessionRecord | undefined
-    for (const s of sessions.values())
-      if (s.rec.binding.providerSessionId === conversationId && modelBindingOf(s.rec.modelBinding) !== undefined && (latest === undefined || s.rec.updatedAt > latest.updatedAt)) latest = s.rec
-    return latest === undefined ? undefined : modelBindingOf(latest.modelBinding)
+    for (const s of sessions.values()) {
+      if (s.rec.binding.providerSessionId !== conversationId) continue
+      if (latest === undefined || startOf(s.rec) >= startOf(latest)) latest = s.rec
+    }
+    if (latest === undefined) return undefined
+    const binding = modelBindingOf(latest.modelBinding)
+    return { ...(binding !== undefined ? { binding } : {}), at: startOf(latest) }
+  }
+
+  /** The last session on a conversation of either kind: this manager's, or the terminals' when that one was started later. */
+  function lastOnConversation(conversationId: string): ConversationModel | undefined {
+    const own = ownLastOn(conversationId)
+    const terminal = d.conversationBinding?.(conversationId)
+    return terminal !== undefined && (own === undefined || terminal.at > own.at) ? terminal : own
   }
 
   /** ACP is no OS sandbox (spec 4.4, UA-18): an Enforce profile, or a caller in its CLI's sandbox, starts no agent, for a
@@ -1024,9 +1043,9 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
   /** A create on a past conversation (round 3, R10), in an agent terminal's order: Enforce and a sandboxed caller, the
    *  registration, a session of either manager that holds the conversation (claimed from then on), then the spawn path's
-   *  own refusals with the store's checks, and the start, which opens the conversation (`past`). A conversation a session
-   *  of a model profile was last open in is held to that profile as it is now (design 3.5), unless the create names a
-   *  profile itself. */
+   *  own refusals with the store's checks, and the start, which opens the conversation (`past`). A conversation whose last
+   *  session of either kind was on a model profile is held to that profile as it is now (design 3.5), unless the create
+   *  names a profile itself. */
   async function createOnConversation(o: AcpSessionCreate, conversation: { id: string; store: AgentHistoryStore }, callerBoxed: boolean): Promise<HostSession> {
     await refuseUnsandboxed(callerBoxed)
     const registration = await registrationOf(o.agentId)
@@ -1040,11 +1059,12 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     claims.set(conversation.id, id)
     try {
       const model = await modelOf(registration, o.modelProfile)
-      const past = model === undefined ? bindingOfConversation(conversation.id) : undefined
+      // The conversation's last session of either kind: one on OpenCode's own settings leaves nothing to compare
+      const last = model === undefined ? lastOnConversation(conversation.id) : undefined
       const p = await startable(registration, o.cwd, {
         store: conversation.store,
         ...(model !== undefined ? { model } : {}),
-        ...(past !== undefined ? { reopen: { binding: past, accept: o.acceptModelChange === true } } : {})
+        ...(last?.binding !== undefined ? { reopen: { binding: last.binding, accept: o.acceptModelChange === true } } : {})
       })
       return await startNew(o, p, undefined, { id, conversationId: conversation.id })
     } finally {
@@ -1261,7 +1281,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       ...(p.modelBinding !== undefined ? { modelBinding: p.modelBinding } : {}),
       ...(o.restartOf !== undefined ? { restartOf: o.restartOf } : {}),
       createdAt: at,
-      updatedAt: at
+      updatedAt: at,
+      startedAt: at
     }
     // The record first: a Host that dies before the spawn leaves one its next start fails (Created→Failed)
     await updateAcpRegistry(d.profileDir, (records) => [...records.filter((r) => r.id !== id), structuredClone(rec)])
@@ -1474,9 +1495,12 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       }
       s.lastError = null
       // What the record said of the last end is over now
+      const startedAt = now().toISOString()
       transition(s, 'ready', 'resumed', (r) => {
         delete r.uncertain
         delete r.exitObserved
+        // Started again: a new session on its conversation is compared against the one started last
+        r.startedAt = startedAt
         // The profile it runs on now: the same, the changed one accepted, or none for one gone and accepted
         if (binding !== undefined) {
           if (p.modelBinding !== undefined) r.modelBinding = p.modelBinding
@@ -1610,6 +1634,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     },
 
     conversationHolder: (conversationId) => ownHolderOf(conversationId),
+    conversationBinding: (conversationId) => ownLastOn(conversationId),
 
     rows: () => [...sessions.values()].map((s) => rowOf(s)),
     listRows: async () => {

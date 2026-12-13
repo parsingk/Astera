@@ -50,6 +50,13 @@ export interface AgentTerminalRecord {
   /** The model profile an OpenCode session was started on (model profiles design 3.10), as it was then; absent for one
    *  started on OpenCode's own settings. */
   modelBinding?: ModelBinding
+  /** The earlier models its conversation may still be on (design 3.5): an OpenCode 2.x terminal goes on with the
+   *  conversation's last model, so a profile change it accepted keeps the model it left, listed after the profile's at
+   *  each start. Never the binding's own model; beside `modelBinding`, never in it. Absent for none. */
+  modelKept?: string[]
+  /** When it was last started: its create, then each resume (design 3.5: a new session on its conversation is compared
+   *  against the one started last). Absent in a record from before it; `createdAt` stands for it then. */
+  startedAt?: string
   ask: boolean
   status: TerminalLaunch['status']
   statusReason?: string

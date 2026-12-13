@@ -2779,7 +2779,7 @@ describe('a model profile', () => {
     }
     /** A chat started on STARTED (or on nothing) by a Host that has ended since; the store then holds `now`, and the next
      *  Host is up with the session disconnected. */
-    async function leftBehind(now: ModelProfile[], o: { profile?: boolean; conversation?: boolean } = {}) {
+    async function leftBehind(now: ModelProfile[], o: { profile?: boolean; conversation?: boolean; deps?: Partial<AcpSessionDeps> } = {}) {
       const a = opencodeScripted({ loadSession: true })
       const live = livePort([STARTED])
       const deps = { spawn: a.factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH }), modelProfiles: live.port }
@@ -2792,7 +2792,7 @@ describe('a model profile', () => {
       live.set(now)
       live.checks.length = 0
       live.reads.length = 0
-      const next = managerOf([a.reg], deps)
+      const next = managerOf([a.reg], { ...deps, ...o.deps })
       await next.m.start()
       expect(next.m.record(row.id)?.lifecycle).toBe('disconnected')
       return { ...next, ...live, id: row.id }
@@ -2875,6 +2875,74 @@ describe('a model profile', () => {
       expect(row.model).toEqual(bindingOf(MOVED))
       expect(configOf(h.spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(MOVED)))
       expect((await onDisk(row.id))?.modelBinding).toEqual(bindingOf(MOVED))
+    })
+
+    // Fix round 1 of Task 7 (the controller's rulings 2 to 4)
+    it('History compares against the conversation’s last session, with or without a profile', async () => {
+      const h = await leftBehind([], { conversation: true })
+      const conversation = { id: CONV, store: 'opencode-v2' as const }
+      const open = (accept = false) => h.m.create({ agentId: AGENT_ID, cwd, conversation, ...(accept ? { acceptModelChange: true } : {}) }, { callerBoxed: false })
+      expect((await errorOf(open())).code).toBe('MODEL_PROFILE_CHANGED')
+      const gone = await open(true)
+      expect(gone).not.toHaveProperty('model')
+      expect((await onDisk(gone.id))?.startedAt).toBeDefined()
+      await h.m.stop(gone.id)
+      // The last session ran on OpenCode's own settings: nothing to compare
+      const readsBefore = h.reads.length
+      const again = await open()
+      expect(again).not.toHaveProperty('model')
+      expect(h.reads.length).toBe(readsBefore)
+      await h.m.stop(again.id)
+      // The profile restored: still none, and no question, since the last session ran without one
+      h.set([STARTED])
+      const restored = await open()
+      expect(restored).not.toHaveProperty('model')
+      expect(h.spawns.at(-1)?.opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    })
+
+    it('a conversation last open in a terminal on a profile is held to it in a new chat, which lists no earlier model; a later chat wins', async () => {
+      const later = new Date(Date.now() + 3_600_000).toISOString()
+      const earlier = new Date(Date.now() - 3_600_000).toISOString()
+      const conversation = { id: CONV, store: 'opencode-v2' as const }
+      // No chat ever held it; a terminal on STARTED did, and kept an earlier model
+      const fromTerminal = await leftBehind([MOVED], { profile: false, deps: { conversationBinding: () => ({ binding: bindingOf(STARTED), kept: ['llama3:8b'], at: later }) } })
+      const e = (await errorOf(fromTerminal.m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))) as Error & { code?: string; details?: unknown }
+      expect(e.code).toBe('MODEL_PROFILE_CHANGED')
+      expect(e.details).toEqual(CHANGED)
+      expect(fromTerminal.spawns).toEqual([])
+      const row = await fromTerminal.m.create({ agentId: AGENT_ID, cwd, conversation, acceptModelChange: true }, { callerBoxed: false })
+      expect(row.model).toEqual(bindingOf(MOVED))
+      expect(configOf(fromTerminal.spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(MOVED)))
+      await fromTerminal.m.dispose()
+      // A terminal session before the chat on a profile: the chat's own is compared
+      const terminalEarlier = await leftBehind([MOVED], { conversation: true, deps: { conversationBinding: () => ({ at: earlier }) } })
+      expect((await errorOf(terminalEarlier.m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))).code).toBe('MODEL_PROFILE_CHANGED')
+      await terminalEarlier.m.dispose()
+      // A terminal session after it on OpenCode's own settings: nothing to compare
+      const terminalLater = await leftBehind([MOVED], { conversation: true, deps: { conversationBinding: () => ({ at: later }) } })
+      expect(await terminalLater.m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false })).not.toHaveProperty('model')
+    })
+
+    it('tells the terminals the profile and the start of its last session on a conversation', async () => {
+      const h = await leftBehind([STARTED], { conversation: true })
+      const first = h.m.record(h.id)?.startedAt
+      expect(first).toBeDefined()
+      expect(h.m.conversationBinding(CONV)).toEqual({ binding: bindingOf(STARTED), at: first })
+      expect(h.m.conversationBinding('ses_' + 'zzzzzzzzzzzzzzzzzzzzzzzzzz')).toBeUndefined()
+      // A native resume starts it again
+      await h.m.resume(h.id, { checkpoint: false }, { callerBoxed: false })
+      const second = h.m.record(h.id)?.startedAt
+      expect(h.m.conversationBinding(CONV)?.at).toBe(second)
+      expect(second! > first!).toBe(true)
+    })
+
+    it('a profile edited and edited back to the same model and address is no change: put on again, the record on the new revision', async () => {
+      const back = profileOf({ revision: 3 })
+      const h = await leftBehind([back])
+      const row = await h.m.resume(h.id, { checkpoint: false }, { callerBoxed: false })
+      expect(h.checks).toEqual([`${back.id}@3`])
+      expect(row.model).toEqual(bindingOf(back))
+      expect((await onDisk(h.id))?.modelBinding).toEqual(bindingOf(back))
     })
 
     it('a new chat on the conversation that names a profile itself starts on that one, with nothing compared', async () => {

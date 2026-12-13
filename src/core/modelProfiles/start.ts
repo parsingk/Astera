@@ -66,11 +66,32 @@ export interface ModelProfileChangeDetails {
 
 /** A reopen's profile, resolved: `start` is what the session starts on (the same profile again, or the changed one the
  *  person accepted), absent for a profile gone and accepted, which starts on OpenCode's own settings; `binding` is what its
- *  record keeps, absent when the record is to keep none. */
+ *  record keeps, absent when the record is to keep none; `kept`, with a binding, the earlier models of the conversation a
+ *  terminal record keeps (never the binding's own model). */
 export interface ModelProfileReopen {
   start?: ModelProfileStart
   binding?: ModelBinding
+  kept?: string[]
 }
+
+/** The last session on a conversation, of either manager (design 3.5): the profile it started on (absent for OpenCode's
+ *  own settings), the earlier models a terminal's record keeps, and when it was last started. A new session on the
+ *  conversation is compared against the latest of the two managers' (host/agentTerminals.ts, host/acpSessions.ts). */
+export interface ConversationModel {
+  binding?: ModelBinding
+  kept?: string[]
+  /** ISO time of its last start: its create, or its last resume. */
+  at: string
+}
+
+/** A record's earlier models as it keeps them, read whole: model ids, each once; anything else reads as none. */
+export function keptModelsOf(v: unknown): string[] {
+  if (!Array.isArray(v)) return []
+  return [...new Set(v.filter((m): m is string => typeof m === 'string' && m !== ''))]
+}
+
+/** `kept` with `add` after them, each once, without the model the session is on now. */
+const keptBeside = (current: string, kept: readonly string[], add: readonly string[] = []): string[] => [...new Set([...kept, ...add])].filter((m) => m !== current)
 
 /** A binding's model and address as the CLI's sentence says them: never a revision. */
 const whereOf = (m: { modelId: string; baseUrl: string }): string => `${m.modelId} at ${m.baseUrl}`
@@ -83,9 +104,14 @@ const whereOf = (m: { modelId: string; baseUrl: string }): string => `${m.modelI
  * - Changed, archived or deleted, not `accept`ed: rejects MODEL_PROFILE_CHANGED with `details` (ModelProfileChangeDetails),
  *   before anything is written or started.
  * - Changed and accepted: the profile as it is now, its binding the record's from then on. A terminal that `keepsLast`
- *   (OpenCode 2.x goes on with the conversation's last model, measured) gets that model in its menu too when the model
- *   moved; an address that moved adds none.
+ *   (OpenCode 2.x goes on with the conversation's last model, measured) keeps the model it leaves (`kept`); an address that
+ *   moved adds none.
+ * - Edited and edited back (a new revision with the same model and address): no change. Put on again as it is now, the
+ *   record on the new revision, with nothing asked.
  * - Gone and accepted: no profile, and the record drops its binding.
+ * `kept`: the earlier models of the conversation its last terminal record keeps. A terminal that `keepsLast` lists them
+ * after the binding's model whenever a binding is put on, so a conversation still on one answers; a 1.x terminal and a
+ * chat take the config's model and list none.
  * A Host that keeps no store (`port` absent) rejects MODEL_PROFILE_UNKNOWN, as a start on a profile does; a store that
  * cannot be read rejects with its own error; a profile put on for an agent that is not OpenCode rejects
  * MODEL_PROFILE_UNSUPPORTED. Never a fallback the person did not accept.
@@ -94,28 +120,34 @@ export async function modelProfileReopen(
   port: ModelProfilesPort | undefined,
   binding: ModelBinding,
   agent: { name: string; opencode: boolean },
-  o: { accept: boolean; keepsLast: boolean }
+  o: { accept: boolean; keepsLast: boolean; kept?: readonly string[] }
 ): Promise<ModelProfileReopen> {
   if (port === undefined) throw refusal(`no model profile is named ${binding.name}: this Host keeps none`, 'MODEL_PROFILE_UNKNOWN')
   const store = await port.read()
   const profile = store.profiles.find((p) => p.id === binding.profileId) ?? null
   const change = bindingChange(binding, profile)
-  if (change === null) {
-    // Null only for the profile itself, active and of the same revision: put on again as it is
+  const kept = keptModelsOf(o.kept)
+  /** The profile put on as it is now, with the earlier models a 2.x terminal lists after its own. */
+  const putOn = (p: ModelProfile, b: ModelBinding, add: readonly string[] = []): ModelProfileReopen => {
     if (!agent.opencode) throw unsupported(agent)
-    return { start: { binding, config: opencodeProfileConfig(binding), check: checkOf(port, profile!, store) }, binding }
+    const nextKept = keptBeside(b.modelId, kept, add)
+    return { start: { binding: b, config: opencodeProfileConfig(b, o.keepsLast ? nextKept : []), check: checkOf(port, p, store) }, binding: b, kept: nextKept }
   }
+  // Null only for the profile itself, active and of the same revision: put on again as it is
+  if (change === null) return putOn(profile!, binding)
+  // Edited and edited back: the same model at the same address is no change, whatever the revision says
+  if (change.kind === 'changed' && profile !== null && change.from.modelId === change.to.modelId && change.from.baseUrl === change.to.baseUrl) return putOn(profile, bindingOf(profile))
   if (!o.accept) {
     const details: ModelProfileChangeDetails = { change, terminalKeepsLast: o.keepsLast }
+    // Whoever reads it, the choice is a person's: an agent is refused --accept-model-change (command.ts modelChangeAcceptRefusal)
+    const who = 'The change must be accepted by a person, in Astera or with `astera sessions resume --accept-model-change`: an agent cannot accept it'
     const said =
       change.kind === 'gone'
-        ? `model profile ${change.name}, which this conversation started on (${whereOf(change.from)}), is archived or gone: accept the change to go on with OpenCode's own settings (--accept-model-change)`
-        : `model profile ${change.name} changed since this conversation started: ${whereOf(change.from)} is now ${whereOf(change.to)}. Accept the change to go on (--accept-model-change)`
+        ? `model profile ${change.name}, which this conversation started on (${whereOf(change.from)}), is archived or gone: going on uses OpenCode's own settings. ${who}`
+        : `model profile ${change.name} changed since this conversation started: ${whereOf(change.from)} is now ${whereOf(change.to)}. ${who}`
     throw Object.assign(new Error(said), { code: 'MODEL_PROFILE_CHANGED' as const, details })
   }
   if (change.kind === 'gone' || profile === null) return {}
-  if (!agent.opencode) throw unsupported(agent)
-  const next = bindingOf(profile)
-  const extra = o.keepsLast && change.from.modelId !== change.to.modelId ? [change.from.modelId] : []
-  return { start: { binding: next, config: opencodeProfileConfig(next, extra), check: checkOf(port, profile, store) }, binding: next }
+  // The model it leaves, which a 2.x terminal's conversation may still be on; an address that moved leaves none
+  return putOn(profile, bindingOf(profile), o.keepsLast && change.from.modelId !== change.to.modelId ? [change.from.modelId] : [])
 }
