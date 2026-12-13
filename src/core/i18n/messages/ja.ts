@@ -1502,6 +1502,10 @@ export const ja: Catalog = {
   'settings.reviewer.test.unsupported-version': 'エージェントの ACP のバージョンは Astera が対応していません。',
   'settings.reviewer.test.too-old': 'このエージェントはバージョン {version} です。Astera には {min} 以降が必要です。更新してからもう一度テストしてください。',
   'settings.reviewer.test.failed': 'テストに失敗しました: {message}',
+  // The launch gate's refusals of a registered agent (custom agents, ruling R1), by LaunchRefusalCode
+  'agents.refusal.untrusted': '{agent} はまだ実行が許可されていません。設定 › レビュアーで確認してください。',
+  'agents.refusal.secretMissing': '{agent} に必要な秘密の値がありません: {names}。設定 › レビュアー › 詳細でもう一度入力してください。',
+  'agents.refusal.unavailable': 'エージェントの確認情報を読み取れなかったため、{agent} を起動しませんでした。',
   'settings.reviewer.remove': '削除',
   'settings.reviewer.edit': '編集',
   'settings.reviewer.save': '保存',

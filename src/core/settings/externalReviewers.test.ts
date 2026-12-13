@@ -8,6 +8,7 @@ import {
   OPENCODE_MIN_VERSION,
   REVIEWER_PRESETS,
   chosenReviewer,
+  narrowedReviewerSettings,
   newExternalReviewerId,
   presetOf,
   reviewerSettingsOf
@@ -152,6 +153,24 @@ describe('reviewerSettingsOf', () => {
     for (const bad of [false, 'true', 1, null, {}])
       expect(reviewerSettingsOf({ externalReviewers: [oc], reviewRequireDifferentModel: bad }), String(bad)).toEqual({ reviewers: [oc], reviewBy: null })
     expect(reviewerSettingsOf({ externalReviewers: [oc] })).not.toHaveProperty('reviewRequireDifferentModel')
+  })
+})
+
+// What a save keeps (AppSettingsStore.setReviewerSettings, and what the app signs before it saves: agentRegistrations.ts)
+describe('narrowedReviewerSettings', () => {
+  const oc = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
+  it('keeps what reviewerSettingsOf would read back from the saved file', () => {
+    const v = { reviewers: [entry(), entry({ id: 'bad' }), oc], reviewBy: oc.id, reviewByModelProfile: 'mp_0123456789ab', reviewRequireDifferentModel: true as const }
+    expect(narrowedReviewerSettings(v as never)).toEqual({ reviewers: [entry(), oc], reviewBy: oc.id, reviewByModelProfile: 'mp_0123456789ab', reviewRequireDifferentModel: true })
+    expect(narrowedReviewerSettings({ reviewers: [entry()], reviewBy: 'ext_ffffffff' } as never)).toEqual({ reviewers: [entry()], reviewBy: null })
+  })
+  it('drops a secret value a caller put on a secret variable', () => {
+    const r = entry({ env: [{ name: 'K', secret: true, value: 'sk-leak' }] })
+    expect(JSON.stringify(narrowedReviewerSettings({ reviewers: [r], reviewBy: null } as never))).not.toContain('sk-leak')
+  })
+  it('never throws, whatever it is given', () => {
+    for (const bad of [null, undefined, 5, 'x', [], { reviewers: 'x' }])
+      expect(narrowedReviewerSettings(bad as never), String(bad)).toEqual({ reviewers: [], reviewBy: null })
   })
 })
 

@@ -1634,6 +1634,10 @@ export const ko = {
   'settings.reviewer.test.unsupported-version': '에이전트의 ACP 버전을 Astera 가 지원하지 않습니다.',
   'settings.reviewer.test.too-old': '이 에이전트는 {version} 버전입니다. Astera 는 {min} 이상이 필요합니다. 업데이트한 뒤 다시 테스트해 주세요.',
   'settings.reviewer.test.failed': '테스트에 실패했습니다: {message}',
+  // The launch gate's refusals of a registered agent (custom agents, ruling R1), by LaunchRefusalCode
+  'agents.refusal.untrusted': '{agent} 은(는) 아직 실행이 허용되지 않았습니다. 설정 › 검토자에서 확인하세요.',
+  'agents.refusal.secretMissing': '{agent} 에 필요한 비밀 값이 없습니다: {names}. 설정 › 검토자 › 자세히에서 다시 넣으세요.',
+  'agents.refusal.unavailable': '에이전트 확인 정보를 읽지 못해 {agent} 을(를) 시작하지 않았습니다.',
   'settings.reviewer.remove': '삭제',
   'settings.reviewer.edit': '편집',
   'settings.reviewer.save': '저장',

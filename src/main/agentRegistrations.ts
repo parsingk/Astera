@@ -1,0 +1,225 @@
+// The app's side of registered agents (custom agents design): saving the registrations with their secret values, a
+// person's confirmation of each, signing what the agent search registers itself, and the launch gate everything main
+// starts passes. main is the only writer of confirmations besides the Host's one-time marking (trust.ts createKey). Secret
+// values go into the agent store and never come back: what this answers carries names only.
+import type { ReviewerProbe } from '../core/acp/probeTypes'
+import { agentSecrets } from '../core/agents/agentSecrets'
+import { agentSecretStore } from '../core/agents/agentStore'
+import { createLaunchGate, type LaunchGate } from '../core/agents/launchGate'
+import { applyRegistrationEnv, secretNamesOf, secretValueProblem } from '../core/agents/registrationEnv'
+import { AgentTrustUnavailable, agentTrust } from '../core/agents/trust'
+import type { AgentSecretWrite, AgentStates } from '../core/agents/trustView'
+import type { CredentialUse } from '../core/audit/types'
+import type { SecretStore } from '../core/secrets/secretStore'
+import {
+  EXTERNAL_AGENT_ID, MAX_EXTERNAL_REVIEWERS, narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings
+} from '../core/settings/externalReviewers'
+
+export type AgentUse = Omit<CredentialUse, 'id' | 'at' | 'requestId'>
+/** A command to the Host, as registerIpc's orch-call sends it (the same one appPullRequests.ts is given). */
+export type HostCall = (m: { cmd: string; args: Record<string, unknown>; sessionId: string }) => Promise<{ status: number; body: unknown }>
+
+export interface AgentRegistrations {
+  gate: LaunchGate
+  /** Which registrations are confirmed and which secret names are held, or the store's problem. Never a value. */
+  states(): Promise<AgentStates>
+  /** Saves the settings (the old Settings save), then tidies what a removed registration left. It never confirms. */
+  setSettings(next: ReviewerSettings): Promise<ReviewerSettings>
+  save(next: ReviewerSettings, o: { confirm: string[]; secrets: AgentSecretWrite[] }): Promise<{ settings: ReviewerSettings; states: AgentStates }>
+  confirm(id: string): Promise<AgentStates>
+  /** Before detection saves `next`: confirms each registration it added, and carries a confirmed one it moved. */
+  signDetected(before: ReviewerSettings, next: ReviewerSettings): Promise<void>
+}
+
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+const sameArgs = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
+
+export function createAgentRegistrations(d: {
+  profileDir: string
+  appSettings: { getReviewerSettings(): ReviewerSettings; setReviewerSettings(v: ReviewerSettings): Promise<ReviewerSettings> }
+  recordUse?: (u: AgentUse) => void
+  log(m: string): void
+  /** Test injection: the agent store, else the profile's (agentSecretStore). */
+  store?: SecretStore
+}): AgentRegistrations {
+  const store = d.store ?? agentSecretStore(d.profileDir)
+  const trust = agentTrust(store)
+  const secrets = agentSecrets(store)
+  const saved = (): ExternalReviewer[] => d.appSettings.getReviewerSettings().reviewers
+  const gate = createLaunchGate({ actor: 'app', registrations: async () => saved(), trust, secrets, ...(d.recordUse ? { recordUse: d.recordUse } : {}) })
+
+  // One change at a time: a save's tidy reads the list it saved, so a second save running beside it could have its new
+  // secret values and confirmation tidied away
+  let chain: Promise<unknown> = Promise.resolve()
+  const queued = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = chain.then(fn, fn)
+    chain = run.catch(() => undefined)
+    return run
+  }
+
+  const states = async (): Promise<AgentStates> => {
+    const all = saved()
+    try {
+      const trusted = await trust.trusted(all)
+      return { trusted: all.filter((r) => trusted.has(r.id)).map((r) => r.id), stored: await secrets.stored(all) }
+    } catch (e) {
+      if (e instanceof AgentTrustUnavailable) return { trusted: [], stored: {}, problem: e.problem }
+      throw e
+    }
+  }
+
+  /** The secret values and fingerprints of registrations no longer saved go. The settings are saved already, so a store
+   *  that fails here is logged and the leftovers wait for the next save: a fingerprint whose id is gone matches nothing. */
+  const tidy = async (kept: readonly ExternalReviewer[]): Promise<void> => {
+    try {
+      await secrets.tidy(kept)
+      await trust.tidy(kept.map((r) => r.id))
+    } catch (e) {
+      d.log(`agent registrations: what removed agents left could not be tidied (${messageOf(e)})`)
+    }
+  }
+
+  /** Each write first reads the trust of the list in the settings file before the change (ruling R3), so the one-time
+   *  marking (design 5.3) runs with that list and never with one a change added to. */
+  const markBefore = async (before: readonly ExternalReviewer[]): Promise<void> => {
+    await trust.trusted(before)
+  }
+
+  return {
+    gate,
+    states,
+
+    setSettings: (next) => queued(async () => {
+      // A store that fails does not stop the plain save, so Settings stays usable: nothing is confirmed here
+      try {
+        await markBefore(saved())
+      } catch (e) {
+        d.log(`agent registrations: the confirmations are not available before a save (${messageOf(e)})`)
+      }
+      const settings = await d.appSettings.setReviewerSettings(next)
+      await tidy(settings.reviewers)
+      return settings
+    }),
+
+    save: (next, o) => queued(async () => {
+      const narrowed = narrowedReviewerSettings(next)
+      const byId = new Map(narrowed.reviewers.map((r) => [r.id, r]))
+      // Every secret write is checked before anything is written. The refusal names the variable, never its value
+      for (const w of o.secrets) {
+        const r = byId.get(w.id)
+        if (r === undefined) throw new Error(`a secret value is for ${w.id}, which is not among the saved agents`)
+        if (!secretNamesOf(r).includes(w.name)) throw new Error(`${w.name} is not a secret variable of ${r.name}`)
+        const bad = secretValueProblem(w.value)
+        if (bad !== null) throw new Error(`the secret value of ${w.name} is refused (${bad})`)
+      }
+      await markBefore(saved())
+      await secrets.put(o.secrets)
+      // The fingerprint before the file, so no start ever reads the new file without it
+      const confirmed = narrowed.reviewers.filter((r) => o.confirm.includes(r.id))
+      if (confirmed.length > 0) await trust.confirm(confirmed)
+      const settings = await d.appSettings.setReviewerSettings(next)
+      await tidy(settings.reviewers)
+      return { settings, states: await states() }
+    }),
+
+    confirm: (id) => queued(async () => {
+      const all = saved()
+      const r = all.find((x) => x.id === id)
+      if (r === undefined) throw new Error(`no saved agent has the id ${id}`)
+      await markBefore(all)
+      await trust.confirm([r])
+      return states()
+    }),
+
+    signDetected: (before, next) => queued(async () => {
+      await markBefore(before.reviewers)
+      const was = new Map(before.reviewers.map((r) => [r.id, r]))
+      const added: ExternalReviewer[] = []
+      // Signed as it will be saved: the narrowed value, the same one AppSettingsStore keeps
+      for (const r of narrowedReviewerSettings(next).reviewers) {
+        if (r.source !== 'detected') continue
+        const old = was.get(r.id)
+        if (old === undefined) added.push(r)
+        else if (old.command !== r.command || !sameArgs(old.args, r.args)) {
+          if (!(await trust.carry(old, r))) d.log(`agent search: ${r.name} (${r.id}) moved and was not confirmed before, so it still needs a confirm`)
+        }
+      }
+      if (added.length > 0) await trust.confirm(added)
+    })
+  }
+}
+
+/** The options of settings.saveAgentRegistrations, as the renderer sends them: at most MAX_EXTERNAL_REVIEWERS ids to
+ *  confirm, and at most 200 secret writes of three strings. Anything else is refused, without quoting a value. */
+export const MAX_SECRET_WRITES = 200
+
+export function saveOptionsOf(raw: unknown): { confirm: string[]; secrets: AgentSecretWrite[] } {
+  const o = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+  if (o === null) throw new Error('INVALID_AGENT_SAVE: the options are { confirm, secrets }')
+  const { confirm, secrets } = o
+  if (!Array.isArray(confirm) || confirm.length > MAX_EXTERNAL_REVIEWERS || !confirm.every((id) => typeof id === 'string' && EXTERNAL_AGENT_ID.test(id)))
+    throw new Error(`INVALID_AGENT_SAVE: confirm is a list of at most ${MAX_EXTERNAL_REVIEWERS} agent ids`)
+  const isWrite = (w: unknown): w is AgentSecretWrite => {
+    if (w === null || typeof w !== 'object' || Array.isArray(w)) return false
+    const x = w as Record<string, unknown>
+    return typeof x.id === 'string' && typeof x.name === 'string' && typeof x.value === 'string'
+  }
+  if (!Array.isArray(secrets) || secrets.length > MAX_SECRET_WRITES || !secrets.every(isWrite))
+    throw new Error(`INVALID_AGENT_SAVE: secrets is a list of at most ${MAX_SECRET_WRITES} { id, name, value } strings`)
+  return { confirm: [...confirm], secrets: secrets.map((w) => ({ id: w.id, name: w.name, value: w.value })) }
+}
+
+/** The id settings.confirmAgent names, as the renderer sends it. */
+export function agentIdOf(raw: unknown): string {
+  if (typeof raw !== 'string' || !EXTERNAL_AGENT_ID.test(raw)) throw new Error('INVALID_AGENT_ID: an agent id is ext_ and 8 hex')
+  return raw
+}
+
+/** main's recordUse for the launch gate: each use goes to the Host (credentials-record), the one writer of credential uses,
+ *  as the worktree panel's Create PR's do (appPullRequests.ts). Never waits and never rejects (the gate calls it
+ *  synchronously): a use the Host does not take is logged by what it was. `call`: the Host call registerIpc attaches,
+ *  null before it does. */
+export function hostAgentUseRecorder(d: { call: () => HostCall | null; log(m: string): void }): (u: AgentUse) => void {
+  return (u) => {
+    const what = `${u.action} ${u.entryId ?? '-'} ${u.outcome}`
+    const failed = (why: string): void => d.log(`credential uses could not be recorded (${why}): ${what}`)
+    const use = {
+      action: u.action, ...(u.entryId !== undefined ? { entryId: u.entryId } : {}), resource: u.resource, outcome: u.outcome,
+      ...(u.taskId !== undefined ? { taskId: u.taskId } : {}),
+      ...(u.runId !== undefined ? { runId: u.runId } : {}),
+      ...(u.jobId !== undefined ? { jobId: u.jobId } : {})
+    }
+    const call = d.call()
+    if (call === null) return failed('the Host is not connected yet')
+    try {
+      void call({ cmd: 'credentials-record', args: { uses: [use] }, sessionId: '' }).then(
+        (r) => {
+          if (r.status !== 200) failed(`the Host answered ${r.status}`)
+        },
+        (e: unknown) => failed(messageOf(e))
+      )
+    } catch (e) {
+      failed(messageOf(e))
+    }
+  }
+}
+
+/** settings.testExternalReviewer: the saved registration `{ id }` names, through the launch gate first. A malformed
+ *  argument, an id not saved and a refusal answer without anything started; otherwise `probe` runs with the registration's
+ *  values over `baseEnv`, as a review's start has them. */
+export async function testAgentRegistration(a: {
+  input: unknown
+  registrations: () => readonly ExternalReviewer[]
+  gate: Pick<LaunchGate, 'check'>
+  baseEnv: NodeJS.ProcessEnv
+  platform: NodeJS.Platform
+  probe: (r: ExternalReviewer, env: NodeJS.ProcessEnv) => Promise<ReviewerProbe>
+}): Promise<ReviewerProbe> {
+  const id = a.input !== null && typeof a.input === 'object' ? (a.input as Record<string, unknown>).id : undefined
+  if (typeof id !== 'string' || !EXTERNAL_AGENT_ID.test(id)) return { ok: false, kind: 'protocol', message: 'invalid reviewer' }
+  const r = a.registrations().find((x) => x.id === id)
+  if (r === undefined) return { ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: `No saved agent has the id ${id}: save it in Settings, Reviewers first.` }
+  const check = await a.gate.check(r)
+  if (!check.ok) return { ok: false, kind: 'refused', code: check.refusal.code, message: check.refusal.message }
+  return a.probe(r, applyRegistrationEnv({ ...a.baseEnv }, check.env, a.platform))
+}

@@ -4,7 +4,7 @@ import type { ProcFactory, ProcLike } from '../sessions/proc'
 import { killOnce, openAcpSession, type AcpFailureKind } from './client'
 import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
-import type { ReviewerProbe } from './probeTypes'
+import type { AgentProbe } from './probeTypes'
 import { checkAgentVersion } from './version'
 import type { PresetKey } from '../settings/externalReviewers'
 
@@ -26,7 +26,7 @@ export async function probeReviewer(a: {
   version?: typeof checkAgentVersion
   /** Tests shorten these. */
   timeouts?: { initializeMs?: number; newSessionMs?: number }
-}): Promise<ReviewerProbe> {
+}): Promise<AgentProbe> {
   let proc: ProcLike | undefined
   try {
     const resolved = await (a.resolve ?? resolveAgentCommand)(a.reviewer, a.platform)

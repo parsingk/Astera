@@ -34,13 +34,20 @@ describe('the app runs external reviews as its own child', () => {
 
 describe('settings.testExternalReviewer', () => {
   const handler = between("ipcMain.handle('settings.testExternalReviewer'", "ipcMain.handle('settings.getMcpAccess'")
-  it('answers a malformed reviewer before any folder is made or process started', () => {
-    const invalid = handler.indexOf("message: 'invalid reviewer'")
-    expect(invalid).toBeGreaterThan(0)
-    expect(invalid).toBeLessThan(handler.indexOf('mkdtemp'))
-    expect(invalid).toBeLessThan(handler.indexOf('probeReviewer('))
-    expect(handler).toMatch(/r\.args\.length <= 20/)
-    expect(handler).toMatch(/typeof x === 'string'/)
+  // Custom agents design: the saved registration `{ id }` names, through the launch gate, never a command the renderer sends
+  it('tests only the saved registration it names, through the launch gate', () => {
+    expect(handler).toMatch(/testAgentRegistration\(\{\s*input: reviewer,/)
+    expect(handler).toMatch(/registrations: \(\) => core\.appSettings\.getReviewerSettings\(\)\.reviewers/)
+    expect(handler).toMatch(/gate: core\.agentRegistrations\.gate/)
+    expect(handler).toMatch(/baseEnv: process\.env/)
+    expect(handler).not.toMatch(/typeof r\.command|r\.args\.length/)
+  })
+  it('makes its folder and starts the agent only in the probe, which runs once the gate answers ok', () => {
+    const probe = handler.indexOf('probe: async (r, env) =>')
+    expect(probe).toBeGreaterThan(0)
+    expect(probe).toBeLessThan(handler.indexOf('mkdtemp'))
+    expect(probe).toBeLessThan(handler.indexOf('probeReviewer('))
+    expect(handler).toMatch(/baseEnv: env,/)
   })
   it('removes its temporary folder in a finally and uses the core factory', () => {
     expect(handler).toMatch(/finally \{\s*await fs\.rm\(cwd/)

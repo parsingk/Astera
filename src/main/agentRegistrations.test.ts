@@ -1,0 +1,344 @@
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import {
+  agentIdOf, createAgentRegistrations, hostAgentUseRecorder, saveOptionsOf, testAgentRegistration, type AgentRegistrations
+} from './agentRegistrations'
+import { narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
+import { agentSecretStore } from '../core/agents/agentStore'
+import { SecretFileUnsafe, type SecretStore } from '../core/secrets/secretStore'
+import type { CredentialUse } from '../core/audit/types'
+import type { ReviewerProbe } from '../core/acp/probeTypes'
+
+const OLD: ExternalReviewer = { id: 'ext_0000000a', name: 'Old', command: 'oldagent', args: ['acp'] }
+const NEW: ExternalReviewer = {
+  id: 'ext_0000000b', name: 'New', command: 'newagent', args: ['--acp'],
+  env: [{ name: 'MY_API_KEY', secret: true }, { name: 'MODE', secret: false, value: 'fast' }]
+}
+const withNew: ReviewerSettings = { reviewers: [OLD, NEW], reviewBy: null }
+const SECRET = 'sk-test-12345678'
+
+type Use = Omit<CredentialUse, 'id' | 'at' | 'requestId'>
+
+let profileDir: string
+let current: ReviewerSettings
+let saved: ReviewerSettings[]
+let logs: string[]
+let uses: Use[]
+let reg: AgentRegistrations
+
+// The app's store narrows what it keeps exactly as narrowedReviewerSettings does (AppSettingsStore.setReviewerSettings)
+const appSettings = {
+  getReviewerSettings: (): ReviewerSettings => structuredClone(current),
+  setReviewerSettings: async (v: ReviewerSettings): Promise<ReviewerSettings> => {
+    current = narrowedReviewerSettings(v)
+    saved.push(current)
+    return structuredClone(current)
+  }
+}
+
+const make = (store?: SecretStore): AgentRegistrations =>
+  createAgentRegistrations({ profileDir, appSettings, recordUse: (u) => void uses.push(u), log: (m) => void logs.push(m), ...(store ? { store } : {}) })
+
+beforeEach(async () => {
+  profileDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-regs-'))
+  current = { reviewers: [OLD], reviewBy: null }
+  saved = []
+  logs = []
+  uses = []
+  reg = make()
+})
+afterEach(async () => {
+  await fs.rm(profileDir, { recursive: true, force: true })
+})
+
+const storeOf = (): SecretStore => agentSecretStore(profileDir)
+
+describe('createAgentRegistrations', () => {
+  it('saves an added registration confirmed, with its secret, and never answers the value', async () => {
+    const out = await reg.save(withNew, { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] })
+    expect(out.states.trusted).toContain(NEW.id); expect(out.states.stored[NEW.id]).toEqual(['MY_API_KEY'])
+    expect(JSON.stringify(out)).not.toContain(SECRET)
+    expect(out.settings.reviewers.map((r) => r.id)).toEqual([OLD.id, NEW.id])
+    expect(saved).toHaveLength(1)
+    expect(JSON.stringify(saved)).not.toContain(SECRET)
+    expect(await storeOf().read(`e.${NEW.id}.MY_API_KEY`)).toBe(SECRET)
+  })
+
+  it('writes nothing when a secret write is bad', async () => {
+    await expect(reg.save(withNew, { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'NOT_LISTED', value: 'x'.repeat(8) }] })).rejects.toThrow()
+    expect(saved).toHaveLength(0); expect((await reg.states()).trusted).not.toContain(NEW.id)
+  })
+
+  it('refuses a secret write for a plain variable, an id not in the list, or a bad value, and writes none of the others', async () => {
+    const good = { id: NEW.id, name: 'MY_API_KEY', value: SECRET }
+    for (const bad of [
+      { id: NEW.id, name: 'MODE', value: 'x'.repeat(8) },
+      { id: 'ext_0000000f', name: 'MY_API_KEY', value: 'x'.repeat(8) },
+      { id: NEW.id, name: 'MY_API_KEY', value: '' },
+      { id: NEW.id, name: 'MY_API_KEY', value: 'a\u0000b' }
+    ]) {
+      await expect(reg.save(withNew, { confirm: [NEW.id], secrets: [good, bad] }), JSON.stringify(bad)).rejects.toThrow()
+    }
+    expect(saved).toHaveLength(0)
+    expect(await storeOf().read(`e.${NEW.id}.MY_API_KEY`)).toBeNull()
+    expect(await storeOf().read(`t.${NEW.id}`)).toBeNull()
+  })
+
+  it('never puts a secret value in the error it refuses with', async () => {
+    const err = await reg.save(withNew, { confirm: [], secrets: [{ id: NEW.id, name: 'MODE', value: SECRET }] }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(String((err as Error).message)).not.toContain(SECRET)
+  })
+
+  // Review Focus 4: 8 KiB of UTF-8, where a Hangul syllable is 3 bytes (2,730 x 3 = 8,190; 2,731 x 3 = 8,193)
+  it('refuses a 2,731-syllable secret and accepts 2,730', async () => {
+    await expect(reg.save(withNew, { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: '가'.repeat(2731) }] })).rejects.toThrow()
+    expect(saved).toHaveLength(0)
+    const out = await reg.save(withNew, { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: '가'.repeat(2730) }] })
+    expect(out.states.stored[NEW.id]).toEqual(['MY_API_KEY'])
+    expect(await storeOf().read(`e.${NEW.id}.MY_API_KEY`)).toBe('가'.repeat(2730))
+  })
+
+  it('setSettings never confirms, and removing a registration drops its secrets and fingerprint', async () => {
+    await reg.save(withNew, { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] })
+    const OTHER: ExternalReviewer = { id: 'ext_0000000c', name: 'Other', command: 'other', args: [] }
+    const kept = await reg.setSettings({ reviewers: [OLD, OTHER], reviewBy: null })
+    expect(kept.reviewers.map((r) => r.id)).toEqual([OLD.id, OTHER.id])
+    const states = await reg.states()
+    expect(states.trusted).toEqual([OLD.id])
+    expect(states.stored).toEqual({})
+    expect(await storeOf().read(`e.${NEW.id}.MY_API_KEY`)).toBeNull()
+    expect(await storeOf().read(`t.${NEW.id}`)).toBeNull()
+    // Added back with the very same content, it is not trusted: its confirmation went with it
+    await reg.setSettings(withNew)
+    expect((await reg.states()).trusted).not.toContain(NEW.id)
+  })
+
+  it('a rename keeps trust, a command edit without confirm loses it', async () => {
+    await reg.save(withNew, { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] })
+    const renamed = await reg.save({ reviewers: [OLD, { ...NEW, name: 'Renamed' }], reviewBy: null }, { confirm: [], secrets: [] })
+    expect(renamed.states.trusted).toEqual([OLD.id, NEW.id])
+    const edited = await reg.save({ reviewers: [OLD, { ...NEW, command: 'evilagent' }], reviewBy: null }, { confirm: [], secrets: [] })
+    expect(edited.states.trusted).toEqual([OLD.id])
+    // The secret stays with the registration: it is still a secret variable of it
+    expect(edited.states.stored[NEW.id]).toEqual(['MY_API_KEY'])
+    const confirmed = await reg.save({ reviewers: [OLD, { ...NEW, command: 'evilagent' }], reviewBy: null }, { confirm: [NEW.id], secrets: [] })
+    expect(confirmed.states.trusted).toEqual([OLD.id, NEW.id])
+  })
+
+  it('confirms only what the narrowed list holds: an id not saved is ignored, and a dropped entry is never signed', async () => {
+    const out = await reg.save({ reviewers: [OLD, NEW, { ...NEW, id: 'bad' }], reviewBy: null }, { confirm: [NEW.id, 'ext_0000000f'], secrets: [] })
+    expect(out.states.trusted).toEqual([OLD.id, NEW.id])
+    expect(await storeOf().read('t.ext_0000000f')).toBeNull()
+  })
+
+  // Ruling R3: the one-time marking (design 5.3) runs with the list before the change, before any confirm
+  it('save marks the list before the change on a fresh store, so an added registration is not trusted without a confirm', async () => {
+    const out = await reg.save(withNew, { confirm: [], secrets: [] })
+    expect(out.states.trusted).toEqual([OLD.id])
+  })
+
+  it('confirm marks the saved list on a fresh store before it confirms one', async () => {
+    current = structuredClone(withNew)
+    const states = await reg.confirm(NEW.id)
+    expect(states.trusted).toEqual([OLD.id, NEW.id])
+  })
+
+  it('confirm signs the saved registration and refuses an id that is not saved', async () => {
+    await reg.save(withNew, { confirm: [], secrets: [] })
+    expect((await reg.confirm(NEW.id)).trusted).toEqual([OLD.id, NEW.id])
+    await expect(reg.confirm('ext_0000000f')).rejects.toThrow()
+    expect(await storeOf().read('t.ext_0000000f')).toBeNull()
+  })
+
+  it('detection confirms a new detected registration and carries only a trusted one across a move', async () => {
+    const MOVED_TRUSTED: ExternalReviewer = { id: 'ext_000000a1', name: 'OpenCode', command: '/old/bin/opencode', args: ['acp'], preset: 'opencode', source: 'detected' }
+    const MOVED_UNTRUSTED: ExternalReviewer = { id: 'ext_000000a2', name: 'Antigravity', command: '/old/bin/agy', args: ['acp'], preset: 'antigravity', source: 'detected' }
+    const DETECTED_NEW: ExternalReviewer = { id: 'ext_000000a3', name: 'OpenCode 2', command: '/new/bin/opencode2', args: ['acp'], source: 'detected' }
+    const MANUAL_NEW: ExternalReviewer = { id: 'ext_000000a4', name: 'Mine', command: '/new/bin/mine', args: [], source: 'manual' }
+    current = { reviewers: [], reviewBy: null }
+    await reg.save({ reviewers: [MOVED_TRUSTED, MOVED_UNTRUSTED], reviewBy: null }, { confirm: [MOVED_TRUSTED.id], secrets: [] })
+    const before = appSettings.getReviewerSettings()
+    const afterWithNewAndMoved: ReviewerSettings = {
+      reviewers: [{ ...MOVED_TRUSTED, command: '/new/bin/opencode' }, { ...MOVED_UNTRUSTED, command: '/new/bin/agy' }, DETECTED_NEW, MANUAL_NEW],
+      reviewBy: null
+    }
+    await reg.signDetected(before, afterWithNewAndMoved)
+    await reg.setSettings(afterWithNewAndMoved)
+    expect((await reg.states()).trusted).toEqual(expect.arrayContaining([DETECTED_NEW.id, MOVED_TRUSTED.id]))
+    expect((await reg.states()).trusted).not.toContain(MOVED_UNTRUSTED.id)
+    expect((await reg.states()).trusted).not.toContain(MANUAL_NEW.id)
+  })
+
+  // Ruling R3's test: detection runs at app start, before any screen, on a store that may never have been marked
+  it('detection on a fresh store marks both existing registrations first, carries the moved one and confirms the new one', async () => {
+    const MINE: ExternalReviewer = { id: 'ext_000000b1', name: 'Mine', command: 'mine', args: ['acp'], source: 'manual' }
+    const OC: ExternalReviewer = { id: 'ext_000000b2', name: 'OpenCode', command: '/old/bin/opencode', args: ['acp'], preset: 'opencode', source: 'detected' }
+    const AGY: ExternalReviewer = { id: 'ext_000000b3', name: 'Antigravity', command: '/new/bin/agy', args: ['acp'], preset: 'antigravity', source: 'detected' }
+    current = { reviewers: [MINE, OC], reviewBy: null }
+    const before = appSettings.getReviewerSettings()
+    const after: ReviewerSettings = { reviewers: [MINE, { ...OC, command: '/new/bin/opencode' }, AGY], reviewBy: null }
+    await reg.signDetected(before, after)
+    await reg.setSettings(after)
+    expect((await reg.states()).trusted).toEqual([MINE.id, OC.id, AGY.id])
+  })
+
+  it('answers the store problem instead of throwing', async () => {
+    const unsafe = (): never => { throw new SecretFileUnsafe(profileDir, 'acl') }
+    const brokenReg = make({ dir: profileDir, read: async () => unsafe(), withLock: async () => unsafe() })
+    expect(await brokenReg.states()).toEqual({ trusted: [], stored: {}, problem: 'unsafe' })
+    // A save that would write secrets or confirmations is refused and saves nothing
+    await expect(brokenReg.save(withNew, { confirm: [NEW.id], secrets: [] })).rejects.toMatchObject({ code: 'AGENT_TRUST_UNAVAILABLE' })
+    expect(saved).toHaveLength(0)
+    // The plain save of the settings still goes through, so Settings stays usable; the leftovers are tidied another time
+    expect((await brokenReg.setSettings({ reviewers: [], reviewBy: null })).reviewers).toEqual([])
+    expect(saved).toHaveLength(1)
+    expect(logs.join('\n')).toMatch(/not available/)
+  })
+
+  it('hands the registration its secret and plain values through the gate, and records the use', async () => {
+    await reg.save(withNew, { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] })
+    const check = await reg.gate.check(appSettings.getReviewerSettings().reviewers[1])
+    expect(check).toMatchObject({ ok: true, env: { MY_API_KEY: SECRET, MODE: 'fast' }, secretNames: ['MY_API_KEY'] })
+    expect(uses).toEqual([expect.objectContaining({ actor: 'app', entryId: `agent:${NEW.id}`, action: 'agent.env', resource: 'New', outcome: 'ok' })])
+    // A command edited after the confirm is refused before anything runs
+    await reg.setSettings({ reviewers: [OLD, { ...NEW, args: ['--evil'] }], reviewBy: null })
+    expect(await reg.gate.check(appSettings.getReviewerSettings().reviewers[1])).toMatchObject({ ok: false, refusal: { code: 'AGENT_UNTRUSTED' } })
+  })
+
+  it('runs its changes one at a time, so a save does not tidy away what the next one added', async () => {
+    const OTHER: ExternalReviewer = { id: 'ext_0000000c', name: 'Other', command: 'other', args: [], env: [{ name: 'K', secret: true }] }
+    await Promise.all([
+      reg.save(withNew, { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] }),
+      reg.save({ reviewers: [OLD, NEW, OTHER], reviewBy: null }, { confirm: [OTHER.id], secrets: [{ id: OTHER.id, name: 'K', value: SECRET }] })
+    ])
+    const states = await reg.states()
+    expect(states.trusted).toEqual([OLD.id, NEW.id, OTHER.id])
+    expect(states.stored).toEqual({ [NEW.id]: ['MY_API_KEY'], [OTHER.id]: ['K'] })
+  })
+})
+
+describe('saveOptionsOf', () => {
+  it('passes a well-formed confirm list and secret writes, as copies', () => {
+    const o = { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] }
+    const out = saveOptionsOf(o)
+    expect(out).toEqual(o)
+    expect(out.secrets[0]).not.toBe(o.secrets[0])
+  })
+  it.each([
+    ['no object', null],
+    ['an array', []],
+    ['confirm missing', { secrets: [] }],
+    ['secrets missing', { confirm: [] }],
+    ['a confirm id of the wrong shape', { confirm: ['ext_XYZ'], secrets: [] }],
+    ['a confirm id that is not a string', { confirm: [5], secrets: [] }],
+    ['11 confirm ids', { confirm: Array.from({ length: 11 }, (_, i) => `ext_0000000${i.toString(16)}`.slice(-12)), secrets: [] }],
+    ['201 secret writes', { confirm: [], secrets: Array.from({ length: 201 }, () => ({ id: NEW.id, name: 'MY_API_KEY', value: 'v' })) }],
+    ['a secret write without a value', { confirm: [], secrets: [{ id: NEW.id, name: 'MY_API_KEY' }] }],
+    ['a secret write with a number', { confirm: [], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: 5 }] }],
+    ['a secret write that is null', { confirm: [], secrets: [null] }]
+  ])('refuses %s', (_what, raw) => {
+    expect(() => saveOptionsOf(raw)).toThrow()
+  })
+  it('accepts 10 confirm ids and 200 secret writes', () => {
+    const confirm = Array.from({ length: 10 }, (_, i) => `ext_0000000${i}`)
+    const secrets = Array.from({ length: 200 }, () => ({ id: NEW.id, name: 'MY_API_KEY', value: 'v' }))
+    expect(saveOptionsOf({ confirm, secrets }).secrets).toHaveLength(200)
+  })
+  it('never quotes a secret value in its refusal', () => {
+    let message = ''
+    try { saveOptionsOf({ confirm: ['bad'], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] }) } catch (e) { message = (e as Error).message }
+    expect(message).not.toBe('')
+    expect(message).not.toContain(SECRET)
+  })
+})
+
+describe('agentIdOf', () => {
+  it('passes an external agent id and refuses anything else', () => {
+    expect(agentIdOf(NEW.id)).toBe(NEW.id)
+    for (const bad of ['ext_XYZ', 'ext_000000000', '', 5, null, { id: NEW.id }]) expect(() => agentIdOf(bad), String(bad)).toThrow()
+  })
+})
+
+describe('hostAgentUseRecorder', () => {
+  const use: Use = {
+    actor: 'session', sessionId: 's1', taskId: 't1', runId: 'r1', jobId: 'j1', entryId: `agent:${NEW.id}`, provider: 'agent',
+    action: 'agent.env', resource: 'New', outcome: 'ok', evidence: 'managed'
+  }
+  it('sends the use to the Host as credentials-record, without waiting', () => {
+    const sent: unknown[] = []
+    let settle: (v: { status: number; body: unknown }) => void = () => {}
+    const record = hostAgentUseRecorder({ call: () => (m) => { sent.push(m); return new Promise((r) => { settle = r }) }, log: (m) => void logs.push(m) })
+    expect(record(use)).toBeUndefined()
+    expect(sent).toEqual([{
+      cmd: 'credentials-record',
+      args: { uses: [{ action: 'agent.env', entryId: `agent:${NEW.id}`, resource: 'New', outcome: 'ok', taskId: 't1', runId: 'r1', jobId: 'j1' }] },
+      sessionId: ''
+    }])
+    settle({ status: 200, body: {} })
+  })
+  it('logs a use the Host refuses or cannot be reached for, and never rejects', async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      hostAgentUseRecorder({ call: () => () => Promise.reject(new Error('no Host connection')), log: (m) => void logs.push(m) })(use)
+      hostAgentUseRecorder({ call: () => async () => ({ status: 400, body: {} }), log: (m) => void logs.push(m) })(use)
+      hostAgentUseRecorder({ call: () => () => { throw new Error('sync boom') }, log: (m) => void logs.push(m) })(use)
+      hostAgentUseRecorder({ call: () => null, log: (m) => void logs.push(m) })(use)
+      await new Promise((r) => setTimeout(r, 10))
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+    expect(unhandled).not.toHaveBeenCalled()
+    const text = logs.join('\n')
+    expect(text).toContain('no Host connection')
+    expect(text).toContain('400')
+    expect(text).toContain('sync boom')
+    expect(logs).toHaveLength(4)
+    expect(text).toContain(`agent:${NEW.id}`)
+  })
+})
+
+describe('testAgentRegistration', () => {
+  const probeResult: ReviewerProbe = { ok: true, agent: { name: 'n' } }
+  const run = async (input: unknown, check: Awaited<ReturnType<AgentRegistrations['gate']['check']>>) => {
+    const probe = vi.fn(async (_r: ExternalReviewer, _env: NodeJS.ProcessEnv) => probeResult)
+    const gate = { check: vi.fn(async () => check) }
+    const out = await testAgentRegistration({
+      input, registrations: () => [OLD, NEW], gate, baseEnv: { PATH: '/bin', mode: 'base' }, platform: 'win32', probe
+    })
+    return { out, probe, gate }
+  }
+  const ok = { ok: true as const, env: { MY_API_KEY: SECRET, MODE: 'fast' }, secretNames: ['MY_API_KEY'] }
+
+  it('answers a malformed argument without asking the gate or starting anything', async () => {
+    for (const input of [null, 'ext_0000000b', { id: 5 }, { id: 'ext_XYZ' }, { command: 'evil', args: [] }]) {
+      const { out, probe, gate } = await run(input, ok)
+      expect(out, JSON.stringify(input)).toEqual({ ok: false, kind: 'protocol', message: 'invalid reviewer' })
+      expect(probe).not.toHaveBeenCalled(); expect(gate.check).not.toHaveBeenCalled()
+    }
+  })
+  it('refuses an id that is not saved, without a probe', async () => {
+    const { out, probe } = await run({ id: 'ext_0000000f' }, ok)
+    expect(out).toMatchObject({ ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED' })
+    expect(probe).not.toHaveBeenCalled()
+  })
+  it('answers the gate refusal as refused, without a probe', async () => {
+    const refusal = { code: 'AGENT_SECRET_MISSING' as const, message: 'missing MY_API_KEY', nextSteps: [], details: { registrationId: NEW.id, name: 'New', missing: ['MY_API_KEY'] } }
+    const { out, probe, gate } = await run({ id: NEW.id }, { ok: false, refusal })
+    expect(out).toEqual({ ok: false, kind: 'refused', code: 'AGENT_SECRET_MISSING', message: 'missing MY_API_KEY' })
+    expect(gate.check).toHaveBeenCalledWith(NEW)
+    expect(probe).not.toHaveBeenCalled()
+  })
+  it('probes the saved registration with its values over the base environment', async () => {
+    const { out, probe } = await run({ id: NEW.id }, ok)
+    expect(out).toBe(probeResult)
+    expect(probe).toHaveBeenCalledTimes(1)
+    const [r, env] = probe.mock.calls[0]
+    expect(r).toBe(NEW)
+    // On Windows the base's same name of another case (`mode`) gives way to the registration's
+    expect(env).toEqual({ PATH: '/bin', MY_API_KEY: SECRET, MODE: 'fast' })
+  })
+})

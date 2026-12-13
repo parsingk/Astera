@@ -1514,6 +1514,10 @@ export const es: Catalog = {
   'settings.reviewer.test.unsupported-version': 'El agente usa una versión de ACP que Astera no admite.',
   'settings.reviewer.test.too-old': 'Este agente tiene la versión {version}. Astera necesita la {min} o posterior: actualízalo y vuelve a probar.',
   'settings.reviewer.test.failed': 'La prueba falló: {message}',
+  // The launch gate's refusals of a registered agent (custom agents, ruling R1), by LaunchRefusalCode
+  'agents.refusal.untrusted': '{agent} todavía no tiene permiso para ejecutarse. Confírmalo en Ajustes › Revisor.',
+  'agents.refusal.secretMissing': 'A {agent} le falta un valor secreto que necesita: {names}. Vuelve a introducirlo en Ajustes › Revisor › Detalles.',
+  'agents.refusal.unavailable': 'No se pudo leer la información de confirmación de los agentes, así que {agent} no se inició.',
   'settings.reviewer.remove': 'Quitar',
   'settings.reviewer.edit': 'Editar',
   'settings.reviewer.save': 'Guardar',

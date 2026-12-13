@@ -68,11 +68,8 @@ import { createHostDriverView, type HostDriverView } from './host/hostDriver'
 import { createHostWorkspaceView, type HostWorkspaceView } from './host/hostWorkspace'
 import { clampAppSize } from '../core/workspace/size'
 import { createHostMcpHttpView, type HostMcpHttpView } from './host/hostMcpHttp'
-import { REVIEWER_PRESETS, type ReviewerSettings } from '../core/settings/externalReviewers'
-import { createLaunchGate } from '../core/agents/launchGate'
-import { agentSecretStore } from '../core/agents/agentStore'
-import { agentTrust } from '../core/agents/trust'
-import { agentSecrets } from '../core/agents/agentSecrets'
+import type { ReviewerSettings } from '../core/settings/externalReviewers'
+import { agentIdOf, saveOptionsOf, testAgentRegistration } from './agentRegistrations'
 import { mcpHttpHostsProblem, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
 import { appProfileSpawn, profileSpawn } from '../core/agentProfiles/permission'
 import { readAgentProfiles } from '../core/agentProfiles/store'
@@ -1400,6 +1397,8 @@ export function registerIpc(
         reject(new Error(NO_HOST_CONNECTION))
       }
     })
+  // The credential uses of the secret values main's launch gate hands a registered agent go to the Host through it
+  core.credentialUseCall.use((m) => orchCall(m))
   // A Job's Antigravity or OpenCode coordinator: made, started and stopped by the Host (release step 2,
   // `needsHostAgentCoordinator`), whose agent terminals it is; this process's copy of the command layer has none and
   // answered New Run with one 409. The window's commands (orchLocalCommand) and the dispatch loop's fire (bootOrch) both
@@ -3539,15 +3538,6 @@ export function registerIpc(
      *  한다. `deps` 는 이 아래에서 정의되지만 여기의 화살표 함수는 부를 때 읽으므로 순서 문제는 없다
      *  (orchTails·repairDeps 와 같은 모양). startWorker 는 **deps.startWorker** 다 — 코디네이터를 직접
      *  부르면 체인과 tail 이 붙지 않는다(그 이유는 review.ts 의 그 호출 자리에 있다). */
-    // The launch gate of the registered agents a Task attempt or a review starts (custom agents design), one for both
-    // `external:` objects below: no program runs before a person confirmed its command, args and env
-    const agentStore = agentSecretStore(app.getPath('userData'))
-    const launch = createLaunchGate({
-      actor: 'app',
-      registrations: async () => (await core.appSettings.getReviewerSettings()).reviewers,
-      trust: agentTrust(agentStore),
-      secrets: agentSecrets(agentStore)
-    })
     const startReview = createReviewStarter({
       getState: () => store.get(),
       setState: (next) => deps.setState(next),
@@ -3569,7 +3559,9 @@ export function registerIpc(
         settings: async () => core.appSettings.getReviewerSettings(),
         handle: (cmd, args) => orchHandleCommand(deps, { sessionId: UI_CALLER }, cmd, args),
         spawn: nodeProcFactory,
-        launch,
+        // The launch gate of the registered agents this process starts (custom agents design): no program runs before a
+        // person confirmed its command, args and env
+        launch: core.agentRegistrations.gate,
         // What the checks in that folder start from: the app's environment without what the Credentials list hides there
         env: (cwd) => core.sessions.checkEnv(process.env, cwd).env,
         platform: process.platform,
@@ -3590,7 +3582,7 @@ export function registerIpc(
         settings: async () => core.appSettings.getReviewerSettings(),
         handle: (cmd, args) => orchHandleCommand(deps, { sessionId: UI_CALLER }, cmd, args),
         spawn: nodeProcFactory,
-        launch,
+        launch: core.agentRegistrations.gate,
         env: (cwd) => core.sessions.checkEnv(process.env, cwd).env,
         platform: process.platform,
         clientVersion: app.getVersion(),
@@ -7078,39 +7070,45 @@ export function registerIpc(
   })
 
   // External reviewers (spec 3.1). The store narrows what it is given and returns what it kept; the Host
-  // reads the file when a Task is reviewed, so saving it is the whole effect.
+  // reads the file when a Task is reviewed, so saving it is the whole effect. A save also tidies the secret values and
+  // confirmations of the registrations it removes, and never confirms (custom agents design).
   ipcMain.handle('settings.getReviewerSettings', () => core.appSettings.getReviewerSettings())
-  ipcMain.handle('settings.setReviewerSettings', (_e, next: unknown) => core.appSettings.setReviewerSettings(next as ReviewerSettings))
-  // "Test this reviewer" (spec section 4): initialize and session/new in a temporary folder, with a review's own
-  // resolution and environment. A malformed argument answers without spawning.
-  ipcMain.handle('settings.testExternalReviewer', async (_e, reviewer: unknown): Promise<ReviewerProbe> => {
-    const r = reviewer as { command?: unknown; args?: unknown } | null
-    const valid =
-      typeof r === 'object' &&
-      r !== null &&
-      typeof r.command === 'string' &&
-      r.command.trim() !== '' &&
-      !/[\r\n]/.test(r.command) &&
-      Array.isArray(r.args) &&
-      r.args.length <= 20 &&
-      r.args.every((x) => typeof x === 'string')
-    if (!valid) return { ok: false, kind: 'protocol', message: 'invalid reviewer' }
-    // The preset it was added from, when it names one: its version gate applies (acp/version.ts)
-    const preset = REVIEWER_PRESETS.find((p) => p.key === (r as { preset?: unknown }).preset)?.key
-    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-reviewer-test-'))
-    try {
-      return await probeReviewer({
-        reviewer: { command: r.command as string, args: r.args as string[], ...(preset ? { preset } : {}) },
-        cwd,
-        spawn: nodeProcFactory,
-        baseEnv: process.env,
-        platform: process.platform,
-        clientVersion: app.getVersion()
-      })
-    } finally {
-      await fs.rm(cwd, { recursive: true, force: true }).catch(() => {})
-    }
-  })
+  ipcMain.handle('settings.setReviewerSettings', (_e, next: unknown) => core.agentRegistrations.setSettings(next as ReviewerSettings))
+  // Which registrations a person confirmed and which secret names are held (never a value); saving them with their secret
+  // values and the confirms the person gave; confirming one saved registration. The options are checked here: the ids to
+  // confirm and the secret writes, as strings within their limits.
+  ipcMain.handle('settings.agentStates', () => core.agentRegistrations.states())
+  ipcMain.handle('settings.saveAgentRegistrations', (_e, next: unknown, o: unknown) => core.agentRegistrations.save(next as ReviewerSettings, saveOptionsOf(o)))
+  ipcMain.handle('settings.confirmAgent', (_e, id: unknown) => core.agentRegistrations.confirm(agentIdOf(id)))
+  // "Test this reviewer" (spec section 4): the saved registration `{ id }` names, through the launch gate first (nothing
+  // runs, `--version` included, before a person confirmed it); then initialize and session/new in a temporary folder, with
+  // a review's own resolution and environment and the registration's values. A malformed argument, an id not saved and a
+  // refusal answer without anything started.
+  ipcMain.handle('settings.testExternalReviewer', (_e, reviewer: unknown): Promise<ReviewerProbe> =>
+    testAgentRegistration({
+      input: reviewer,
+      registrations: () => core.appSettings.getReviewerSettings().reviewers,
+      gate: core.agentRegistrations.gate,
+      baseEnv: process.env,
+      platform: process.platform,
+      probe: async (r, env) => {
+        const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-reviewer-test-'))
+        try {
+          // The preset it was added from, when it names one: its version gate applies (acp/version.ts)
+          return await probeReviewer({
+            reviewer: { command: r.command, args: r.args, ...(r.preset ? { preset: r.preset } : {}) },
+            cwd,
+            spawn: nodeProcFactory,
+            baseEnv: env,
+            platform: process.platform,
+            clientVersion: app.getVersion()
+          })
+        } finally {
+          await fs.rm(cwd, { recursive: true, force: true }).catch(() => {})
+        }
+      }
+    })
+  )
 
   // MCP access (MCP design M5). The Host reads the file on every MCP call (readMcpAccess), so saving it
   // is the whole effect.

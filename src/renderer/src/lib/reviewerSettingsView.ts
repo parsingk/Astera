@@ -3,6 +3,7 @@
 // (reviewerSettingsOf in core/settings/externalReviewers.ts): name trimmed, 1 to 40 characters, one line; command
 // trimmed, non-empty, one line, not a relative path; at most 20 args.
 import type { ReviewerProbe } from '../../../core/acp/probeTypes'
+import type { LaunchRefusalCode } from '../../../core/agents/trustView'
 import {
   MAX_EXTERNAL_REVIEWERS,
   REVIEWER_PRESETS,
@@ -207,14 +208,23 @@ export function reviewerChipName(name: string): string {
 
 type Translate = (key: MessageKey, params?: MessageParams) => string
 
-/** What the Test button's answer says, in the person's language by `kind` */
-export function probeText(p: ReviewerProbe, t: Translate): string {
+const REFUSAL_KEY: Readonly<Record<LaunchRefusalCode, MessageKey>> = {
+  AGENT_UNTRUSTED: 'agents.refusal.untrusted',
+  AGENT_SECRET_MISSING: 'agents.refusal.secretMissing',
+  AGENT_TRUST_UNAVAILABLE: 'agents.refusal.unavailable'
+}
+
+/** What the Test button's answer says, in the person's language by `kind`. `agentName`: the registration's name, which a
+ *  launch gate refusal names (empty when not known); the refusal carries no missing names, so `{names}` is empty. */
+export function probeText(p: ReviewerProbe, t: Translate, agentName = ''): string {
   if (p.ok) {
     const { title, name, version } = p.agent
     const agent = [title ?? name, version ?? p.cliVersion].filter((x): x is string => !!x).join(' ')
     return t('settings.reviewer.test.ok', { agent })
   }
   switch (p.kind) {
+    case 'refused':
+      return t(REFUSAL_KEY[p.code], p.code === 'AGENT_SECRET_MISSING' ? { agent: agentName, names: '' } : { agent: agentName })
     case 'too-old':
       return t('settings.reviewer.test.too-old', { version: p.version, min: p.min })
     case 'not-found':

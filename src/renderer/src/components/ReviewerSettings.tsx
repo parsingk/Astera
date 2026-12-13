@@ -5,7 +5,6 @@ import {
   OPENCODE_MIN_VERSION,
   presetOf,
   REVIEWER_PRESETS,
-  type PresetKey,
   type ReviewerSettings as Settings
 } from '../../../core/settings/externalReviewers'
 import { capabilityGaps, EXTERNAL_AGENT_CAPABILITIES } from '../../../core/providers/capabilities'
@@ -147,16 +146,17 @@ export function ReviewerSettings(): React.JSX.Element {
     save(next)
   }
 
-  const test = (id: string, command: string, args: string[], presetKey?: PresetKey): void => {
+  // Main tests the saved registration `id` names, through the launch gate; a refusal names the agent by `name`
+  const test = (id: string, name: string): void => {
     setTesting((s) => ({ ...s, [id]: true }))
     setResults((r) => {
       const { [id]: _gone, ...rest } = r
       return rest
     })
     window.api.settings
-      .testExternalReviewer({ command, args, ...(presetKey ? { preset: presetKey } : {}) })
+      .testExternalReviewer({ id })
       .then((p) => {
-        if (alive.current) setResults((r) => ({ ...r, [id]: { ok: p.ok, text: probeText(p, t) } }))
+        if (alive.current) setResults((r) => ({ ...r, [id]: { ok: p.ok, text: probeText(p, t, name) } }))
       })
       .catch((err) => {
         if (alive.current)
@@ -277,7 +277,7 @@ export function ReviewerSettings(): React.JSX.Element {
                 >
                   {t('settings.reviewer.edit')}
                 </button>
-                <button disabled={testing[r.id] === true} onClick={() => test(r.id, r.command, r.args, r.preset)}>
+                <button disabled={testing[r.id] === true} onClick={() => test(r.id, r.name)}>
                   {t('settings.reviewer.test')}
                 </button>
                 <button

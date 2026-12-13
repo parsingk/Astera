@@ -131,6 +131,19 @@ export function reviewerSettingsOf(obj: Record<string, unknown> | null): Reviewe
   }
 }
 
+/** What a save of `v` keeps: the value as reviewerSettingsOf reads it back from the file. AppSettingsStore saves it, and the
+ *  app signs a registration's confirmation from it (src/main/agentRegistrations.ts), so the two cannot differ. Never throws,
+ *  whatever a caller sends. */
+export function narrowedReviewerSettings(v: ReviewerSettings): ReviewerSettings {
+  const o: Partial<ReviewerSettings> = v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {}
+  return reviewerSettingsOf({
+    externalReviewers: o.reviewers,
+    reviewBy: o.reviewBy,
+    reviewByModelProfile: o.reviewByModelProfile,
+    reviewRequireDifferentModel: o.reviewRequireDifferentModel
+  })
+}
+
 export function newExternalReviewerId(): string {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(4))
   return 'ext_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')

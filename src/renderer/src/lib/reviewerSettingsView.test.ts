@@ -274,6 +274,17 @@ describe('probeText', () => {
   ] as const)('words %s', (kind, text) => {
     expect(probeText({ ok: false, kind, message: 'm' }, t as never)).toBe(text)
   })
+  // Ruling R1: the launch gate's refusal, by its code, naming the registration
+  it.each([
+    ['AGENT_UNTRUSTED', 'agents.refusal.untrusted {"agent":"My agent"}'],
+    ['AGENT_SECRET_MISSING', 'agents.refusal.secretMissing {"agent":"My agent","names":""}'],
+    ['AGENT_TRUST_UNAVAILABLE', 'agents.refusal.unavailable {"agent":"My agent"}']
+  ] as const)('words a refusal %s with the registration name', (code, text) => {
+    expect(probeText({ ok: false, kind: 'refused', code, message: 'm' }, t as never, 'My agent')).toBe(text)
+  })
+  it('words a refusal with an empty name when the caller does not know it', () => {
+    expect(probeText({ ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: 'm' }, t as never)).toBe('agents.refusal.untrusted {"agent":""}')
+  })
 })
 
 describe('showsOpencodeHint', () => {

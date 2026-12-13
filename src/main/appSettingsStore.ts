@@ -24,7 +24,7 @@ import { agentPermissionModeOf } from '../core/settings/agentPermissionMode'
 import { mcpAccessOf } from '../core/settings/mcpAccess'
 import { mcpSessionsOf } from '../core/settings/mcpSessions'
 import { mcpGithubWriteOf } from '../core/settings/mcpGithubWrite'
-import { EMPTY_REVIEWER_SETTINGS, reviewerSettingsOf, type ReviewerSettings } from '../core/settings/externalReviewers'
+import { EMPTY_REVIEWER_SETTINGS, narrowedReviewerSettings, reviewerSettingsOf, type ReviewerSettings } from '../core/settings/externalReviewers'
 import { githubLifecycleDefaultsOf, type GitHubLifecycleDefaults } from '../core/github/lifecycleDefaults'
 import { GITHUB_LIFECYCLE_DEFAULTS } from '../core/github/lifecycle'
 import { MCP_HTTP_DEFAULT_PORT, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
@@ -510,12 +510,7 @@ export class AppSettingsStore {
    *  reviewer, so it is kept as the save says whatever `reviewBy` becomes. */
   async setReviewerSettings(v: ReviewerSettings): Promise<ReviewerSettings> {
     const sameReviewer = v?.reviewBy === this.reviewerSettings.reviewBy
-    this.reviewerSettings = reviewerSettingsOf({
-      externalReviewers: v?.reviewers,
-      reviewBy: v?.reviewBy,
-      ...(sameReviewer ? { reviewByModelProfile: v?.reviewByModelProfile } : {}),
-      reviewRequireDifferentModel: v?.reviewRequireDifferentModel
-    })
+    this.reviewerSettings = narrowedReviewerSettings(sameReviewer ? v : { ...v, reviewByModelProfile: undefined })
     await this.persist()
     return this.getReviewerSettings()
   }

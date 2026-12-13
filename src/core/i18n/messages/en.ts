@@ -1575,6 +1575,10 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.reviewer.test.unsupported-version': 'The agent speaks a version of ACP that Astera does not support.',
   'settings.reviewer.test.too-old': 'This agent is version {version}. Astera needs {min} or later: update it, then test again.',
   'settings.reviewer.test.failed': 'The test failed: {message}',
+  // The launch gate's refusals of a registered agent (custom agents, ruling R1), by LaunchRefusalCode
+  'agents.refusal.untrusted': '{agent} is not allowed to run yet. Confirm it in Settings › Reviewer.',
+  'agents.refusal.secretMissing': '{agent} is missing a secret value it needs: {names}. Enter it again in Settings › Reviewer › Details.',
+  'agents.refusal.unavailable': 'The agent confirmations could not be read, so {agent} was not started.',
   'settings.reviewer.remove': 'Remove',
   'settings.reviewer.edit': 'Edit',
   'settings.reviewer.save': 'Save',
