@@ -57,7 +57,8 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key) })
 }))
 let profiles: ModelProfile[] = []
-vi.mock('../lib/modelProfiles', () => ({ useModelProfiles: () => ({ profiles, allowedEndpoints: [] }), reloadModelProfiles: async () => {} }))
+let loaded = true
+vi.mock('../lib/modelProfiles', () => ({ useModelProfiles: () => ({ profiles, allowedEndpoints: [], loaded }), reloadModelProfiles: async () => {} }))
 
 const { ReviewerSettings } = await import('./ReviewerSettings')
 const { ModelProfileField } = await import('./ModelProfileField')
@@ -171,8 +172,15 @@ describe('Settings › 검토자 model profile field', () => {
     const html = renderToStaticMarkup(field!)
     expect(html).toContain('GPT OSS')
     expect(html).toContain('settings.modelProfiles.status.archived')
+    // Deleted: once the list is read (loaded), its id with the deleted word; before that, nothing special
     profiles = []
-    expect(renderToStaticMarkup(fieldOf(hooks.render(() => ReviewerSettings()))!)).toContain(MP)
+    loaded = true
+    const deleted = renderToStaticMarkup(fieldOf(hooks.render(() => ReviewerSettings()))!)
+    expect(deleted).toContain(MP)
+    expect(deleted).toContain('modelProfiles.pick.deleted')
+    loaded = false
+    expect(renderToStaticMarkup(fieldOf(hooks.render(() => ReviewerSettings()))!)).toBe('')
+    loaded = true
   })
 
   it('a pick saves reviewByModelProfile beside reviewBy, and choosing another reviewer drops it', async () => {

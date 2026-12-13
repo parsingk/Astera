@@ -241,6 +241,7 @@ export const es: Catalog = {
   'modelProfiles.pick.none': 'Ajustes de OpenCode tal cual',
   'modelProfiles.pick.followJob': 'Seguir el perfil de modelo del trabajo ({name})',
   'modelProfiles.pick.hint': '{provider} · {where} · {auth}',
+  'modelProfiles.pick.deleted': 'Perfil eliminado',
   'modelProfiles.pick.jobHint': 'Las tareas de OpenCode de este trabajo usan este perfil de modelo salvo que una tarea elija otro. El agente que gestiona el trabajo no lo usa.',
   'modelProfiles.billing.local': 'Local',
   'modelProfiles.refused.unknown': 'Este perfil de modelo no existe',

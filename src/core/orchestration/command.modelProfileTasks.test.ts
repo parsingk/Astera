@@ -50,7 +50,7 @@ const jobState = (job: Partial<Job> = {}): OrchState => ({
   runs: [{ id: 'rD', jobId: 'jD', ordinal: 1, createdAt: NOW, externalCoordinatorSessionId: 'sess_agent' }]
 })
 
-function setup(initial: OrchState = jobState(), o: { port?: false; agents?: false } = {}) {
+function setup(initial: OrchState = jobState(), o: { port?: false; agents?: false | 'list-fails' } = {}) {
   const box = { state: initial }
   const read = vi.fn(async () => ({ version: 1 as const, profiles: [GPT, PRIVATE, OLD], allowedEndpoints: [] }))
   const port: ModelProfilesPort = { read, check: vi.fn(async () => ({ ok: true as const })) }
@@ -61,7 +61,9 @@ function setup(initial: OrchState = jobState(), o: { port?: false; agents?: fals
     listAccounts: () => [{ id: 'acc1', label: 'one', provider: 'codex' as const }],
     ...(o.agents === false
       ? {}
-      : {
+      : o.agents === 'list-fails'
+        ? { agents: { command: async () => ({ status: 500, body: { error: 'the agents could not be read' } }) } }
+        : {
           agents: createHostAgents({
             registrations: async () => [OPENCODE, AGY],
             platform: 'win32',
@@ -343,6 +345,44 @@ describe('a command layer without the agents', () => {
 
   it('makes it as before in a Job without one', async () => {
     const { as } = setup(jobState(), { agents: false })
+    const r = await as(person, 'task-create', { runId: 'rD', spec: 's', externalAgent: OPENCODE.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(taskOf(r)).not.toHaveProperty('modelProfileId')
+  })
+})
+
+// Fix round 2: on the Host too, an agent list that cannot be read (agents-list answers 500), or that does not list the
+// agent, cannot confirm whether the agent is OpenCode: a Task that would run on a model profile, its Job's or one it
+// names, is refused rather than stored without it. A Task in a Job without one is not asked.
+describe('an agent whose registration cannot be confirmed', () => {
+  it("refuses a Task for it in a Job with a model profile when the agent list cannot be read, and stores nothing", async () => {
+    const { as, tasks } = setup(jobState({ modelProfileId: GPT.id }), { agents: 'list-fails' })
+    const r = await as(person, 'task-create', { runId: 'rD', spec: 's', externalAgent: OPENCODE.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(409)
+    expect(String(body(r).error)).toContain('the agent list could not be read')
+    expect(tasks()).toHaveLength(0)
+  })
+
+  it('refuses a Task naming a model profile when the agent list cannot be read', async () => {
+    const { as, tasks } = setup(jobState(), { agents: 'list-fails' })
+    const r = await as(person, 'task-create', { runId: 'rD', spec: 's', externalAgent: OPENCODE.id, modelProfile: GPT.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(409)
+    expect(String(body(r).error)).toContain('the agent list could not be read')
+    expect(tasks()).toHaveLength(0)
+  })
+
+  it('refuses a Task for an agent the list does not have, in a Job with a model profile or naming one', async () => {
+    const { as, tasks } = setup(jobState({ modelProfileId: GPT.id }))
+    for (const extra of [{}, { modelProfile: GPT.id }]) {
+      const r = await as(person, 'task-create', { runId: 'rD', spec: 's', externalAgent: 'ext_0000dead', ...extra })
+      expect(r.status, JSON.stringify(extra)).toBe(409)
+      expect(String(body(r).error), JSON.stringify(extra)).toContain('ext_0000dead')
+    }
+    expect(tasks()).toHaveLength(0)
+  })
+
+  it('makes a Task in a Job without a model profile as before, the list unread', async () => {
+    const { as } = setup(jobState(), { agents: 'list-fails' })
     const r = await as(person, 'task-create', { runId: 'rD', spec: 's', externalAgent: OPENCODE.id })
     expect(r.status, JSON.stringify(r.body)).toBe(200)
     expect(taskOf(r)).not.toHaveProperty('modelProfileId')

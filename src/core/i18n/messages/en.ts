@@ -249,6 +249,7 @@ export const en: Record<keyof typeof ko, string> = {
   'modelProfiles.pick.none': 'OpenCode settings as they are',
   'modelProfiles.pick.followJob': "Follow the job's model profile ({name})",
   'modelProfiles.pick.hint': '{provider} · {where} · {auth}',
+  'modelProfiles.pick.deleted': 'Deleted profile',
   'modelProfiles.pick.jobHint': "This job's OpenCode tasks run on this model profile unless a task picks another. The agent that manages the job does not use it.",
   'modelProfiles.billing.local': 'Local',
   'modelProfiles.refused.unknown': 'This model profile does not exist',

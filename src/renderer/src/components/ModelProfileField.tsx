@@ -62,7 +62,8 @@ export function useModelProfileChoice(preset: string | undefined, rememberAt: st
  *  decides, only while one is picked. In a Job with a model profile the empty choice follows it by name (`followName`). A
  *  form may say what its field decides (`hint`, the New Job form's), under the Select, before that line. A stored pick that
  *  is no longer an active profile reads as the empty choice, unless the form keeps it (`keepUnusable`, Settings › 검토자,
- *  whose reviews then fail on it): selected, by its name or, deleted, its id, marked archived. */
+ *  whose reviews then fail on it): selected, by its name marked archived, or by its id marked deleted, once the list has
+ *  been read (`loaded`), so a pick is never called deleted before anything is known. */
 export function ModelProfileField({
   preset,
   value,
@@ -82,18 +83,21 @@ export function ModelProfileField({
   keepUnusable?: boolean
 }): React.JSX.Element | null {
   const { t } = useI18n()
-  const { profiles } = useModelProfiles()
+  const { profiles, loaded } = useModelProfiles()
   if (preset !== 'opencode') return null
   const active = activeModelProfiles(profiles)
   const picked = active.find((p) => p.id === value)
   // A kept pick that can no longer be used (archived or deleted since): shown as it is, so the form says why it fails
-  const unusable = keepUnusable === true && value !== '' && picked === undefined
+  const unusable = keepUnusable === true && loaded && value !== '' && picked === undefined
+  const kept = unusable ? profiles.find((p) => p.id === value) : undefined
   // No profile to pick (or none read yet): the form looks exactly as it did before profiles, unless it follows a Job's
   if (active.length === 0 && followName === undefined && !unusable) return null
   const name = label ?? t('modelProfiles.pick.label')
   const items: SelectOption[] = [
     { value: '', label: followName !== undefined ? t('modelProfiles.pick.followJob', { name: followName }) : t('modelProfiles.pick.none') },
-    ...(unusable ? [{ value, label: profiles.find((p) => p.id === value)?.name ?? value, triggerMeta: t('settings.modelProfiles.status.archived') }] : []),
+    ...(unusable
+      ? [kept ? { value, label: kept.name, triggerMeta: t('settings.modelProfiles.status.archived') } : { value, label: value, triggerMeta: t('modelProfiles.pick.deleted') }]
+      : []),
     ...active.map((p) => ({ value: p.id, label: p.name, triggerMeta: t('modelProfiles.billing.local') }))
   ]
   return (

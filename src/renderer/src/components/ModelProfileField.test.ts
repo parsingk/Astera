@@ -16,7 +16,8 @@ const profile = (over: Partial<ModelProfile>): ModelProfile => ({
   authKind: 'local-no-auth', endpoint: { baseUrl: 'http://127.0.0.1:11434' }, billingKind: 'local', allowInCollaboration: false, status: 'active', createdAt: '', updatedAt: '', ...over
 })
 let list: ModelProfile[] = []
-vi.mock('../lib/modelProfiles', () => ({ useModelProfiles: () => ({ profiles: list, allowedEndpoints: [] }), reloadModelProfiles: async () => {} }))
+let loaded = true
+vi.mock('../lib/modelProfiles', () => ({ useModelProfiles: () => ({ profiles: list, allowedEndpoints: [], loaded }), reloadModelProfiles: async () => {} }))
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key) })
 }))
@@ -92,16 +93,20 @@ describe('ModelProfileField', () => {
 
   // Fix round 1: Settings › 검토자 keeps a stored profile that was archived or deleted since as its selected item, so the
   // person sees why its reviews fail and can pick another; every other form reads it as the empty choice, as before
-  it('with keepUnusable, shows an archived pick by its name and a deleted one by its id, selected and marked archived', () => {
+  it('with keepUnusable, shows an archived pick by its name marked archived, and a deleted one by its id marked deleted, selected', () => {
+    loaded = true
     const archivedWord = 'settings.modelProfiles.status.archived'
+    const deletedWord = 'modelProfiles.pick.deleted'
     list = [profile({ id: 'mp_aaaaaaaaaaaa', name: 'Other' }), profile({ status: 'archived' })]
     const archived = draw({ preset: 'opencode', value: 'mp_0a1b2c3d4e5f', keepUnusable: true })
     expect(archived).toContain('Gpt oss')
     expect(archived).toContain(archivedWord)
+    expect(archived).not.toContain(deletedWord)
     expect(archived).not.toContain('modelProfiles.pick.hint')
     const deleted = draw({ preset: 'opencode', value: 'mp_ffffffffffff', keepUnusable: true })
     expect(deleted).toContain('mp_ffffffffffff')
-    expect(deleted).toContain(archivedWord)
+    expect(deleted).toContain(deletedWord)
+    expect(deleted).not.toContain(archivedWord)
     // Even with no active profile left to pick, the field stays to say so
     list = [profile({ status: 'archived' })]
     expect(draw({ preset: 'opencode', value: 'mp_0a1b2c3d4e5f', keepUnusable: true })).toContain('Gpt oss')
@@ -112,6 +117,19 @@ describe('ModelProfileField', () => {
     expect(draw({ preset: 'opencode', value: 'mp_0a1b2c3d4e5f' })).not.toContain(archivedWord)
     // An active pick is shown as it always was
     expect(draw({ preset: 'opencode', value: 'mp_aaaaaaaaaaaa', keepUnusable: true })).not.toContain(archivedWord)
+  })
+
+  // Fix round 2: before the list is read, a stored pick is nothing special: not called deleted while nothing is known
+  it('with keepUnusable, marks nothing before the list is read', () => {
+    loaded = false
+    list = []
+    expect(draw({ preset: 'opencode', value: 'mp_0a1b2c3d4e5f', keepUnusable: true })).toBe('')
+    list = [profile({ id: 'mp_aaaaaaaaaaaa', name: 'Other' })]
+    const html = draw({ preset: 'opencode', value: 'mp_0a1b2c3d4e5f', keepUnusable: true })
+    expect(html).not.toContain('modelProfiles.pick.deleted')
+    expect(html).not.toContain('settings.modelProfiles.status.archived')
+    expect(html).not.toContain('mp_0a1b2c3d4e5f')
+    loaded = true
   })
 
   it('has no colour literal and no style of its own', () => {

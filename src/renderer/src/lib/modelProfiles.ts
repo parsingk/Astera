@@ -1,22 +1,25 @@
 // This computer's model profiles as the screens last read them: one list the Settings tab and the session forms share, so
 // a profile made or renamed in one place shows in the others without each asking the Host again. A read that fails keeps
-// the last list. The Host answers `{ profiles, allowedEndpoints }`; both are kept.
+// the last list. The Host answers `{ profiles, allowedEndpoints }`; both are kept, and `loaded` says whether any read has
+// succeeded yet, so a form can tell a profile deleted since from a list not read yet.
 import { useEffect, useSyncExternalStore } from 'react'
 import type { ModelProfile } from '../../../core/modelProfiles/types'
 
 export interface ModelProfilesState {
   profiles: ModelProfile[]
   allowedEndpoints: string[]
+  /** False until the first read that succeeded (or a list a screen handed over); a failed read leaves it as it was. */
+  loaded: boolean
 }
 
-let state: ModelProfilesState = { profiles: [], allowedEndpoints: [] }
+let state: ModelProfilesState = { profiles: [], allowedEndpoints: [], loaded: false }
 const listeners = new Set<() => void>()
 /** One read at a time: every screen that mounts asks at once. */
 let reading: Promise<void> | null = null
 
 /** Whoever changes a profile hands over what it read, so the rest of the app follows. */
-export function publishModelProfiles(next: ModelProfilesState): void {
-  state = next
+export function publishModelProfiles(next: Omit<ModelProfilesState, 'loaded'>): void {
+  state = { ...next, loaded: true }
   for (const l of listeners) l()
 }
 
@@ -43,6 +46,8 @@ const subscribe = (l: () => void): (() => void) => {
 }
 
 const snapshot = (): ModelProfilesState => state
+/** The list as last read, outside React (tests, and a caller that reads it once). */
+export const modelProfilesSnapshot = snapshot
 
 /** The list as last read, read again once when the caller mounts. */
 export function useModelProfiles(): ModelProfilesState {

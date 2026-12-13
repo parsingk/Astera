@@ -1877,21 +1877,42 @@ async function reviewerOnModelProfile(
   if (!('agentId' in reviewer)) return { ok: false, reply: notOpencodeRefusal(flag, 'a reviewer on accounts runs on their own models') }
   const found = await namedModelProfile(deps, caller, named, flag)
   if (!found.ok) return found
-  if ((await registrationIsOpencode(deps, reviewer.agentId)) !== true) return { ok: false, reply: notOpencodeRefusal(flag, onlyOpencode(reviewer.agentId)) }
+  const registration = await registrationOf(deps, reviewer.agentId)
+  const unconfirmed = unconfirmedRefusal(registration, reviewer.agentId)
+  if (unconfirmed) return { ok: false, reply: unconfirmed }
+  if (registration !== 'opencode') return { ok: false, reply: notOpencodeRefusal(flag, onlyOpencode(reviewer.agentId)) }
   const notAllowed = collabProfileRefusal(caller, found.profile, true)
   if (notAllowed) return { ok: false, reply: notAllowed }
   return { ok: true, reviewer: { agentId: reviewer.agentId, modelProfileId: found.profile.id } }
 }
 
+/** What `agents list` says of the registration `agentId` names: OpenCode, another agent, or not confirmed, because the
+ *  list could not be read (no agents here, or an answer that is not the list) or does not list it. */
+type Registration = 'opencode' | 'other' | 'unread' | 'unlisted'
+
+async function registrationOf(deps: OrchServerDeps, agentId: string): Promise<Registration> {
+  if (!deps.agents) return 'unread'
+  const rows = await agentRows(deps)
+  if (!Array.isArray(rows)) return 'unread'
+  for (const row of rows)
+    for (const i of row.instances) if (i.kind === 'external' && i.id === agentId) return presetOf(i) === 'opencode' ? 'opencode' : 'other'
+  return 'unlisted'
+}
+
 /** Whether the registration `agentId` names is OpenCode, as `agents list` answers it; undefined when this caller cannot
  *  tell (no agents, an answer that is not the list, an id it does not list), which the manager then decides. */
 async function registrationIsOpencode(deps: OrchServerDeps, agentId: string): Promise<boolean | undefined> {
-  if (!deps.agents) return undefined
-  const rows = await agentRows(deps)
-  if (!Array.isArray(rows)) return undefined
-  for (const row of rows)
-    for (const i of row.instances) if (i.kind === 'external' && i.id === agentId) return presetOf(i) === 'opencode'
-  return undefined
+  const r = await registrationOf(deps, agentId)
+  return r === 'opencode' ? true : r === 'other' ? false : undefined
+}
+
+/** The refusal of work that would run on a model profile for an agent whose registration is not confirmed (fix round 2):
+ *  never made without the profile, and not refused as "not OpenCode" either, since that is not known. Null for a
+ *  confirmed one. */
+function unconfirmedRefusal(r: Registration, agentId: string): Reply | null {
+  if (r === 'unread') return conflict(`the agent list could not be read, so whether ${agentId} is OpenCode is not known and the model profile cannot be applied: try again in a moment`)
+  if (r === 'unlisted') return conflict(`the agent list does not list ${agentId}, so the model profile cannot be applied: name an agent registered in Settings, Agents`)
+  return null
 }
 
 const AGY_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -2703,20 +2724,25 @@ async function newTaskTarget(
     // The model profile it runs on (model profiles design 3.7), after the cheap refusals above: one named, by id or name,
     // checked as sessions create checks it (namedModelProfile, collabProfileRefusal); none, and the agent is OpenCode,
     // its Job's, unchecked, since the person picked it for the Job. Stored as the id, read again at each attempt.
-    const opencode = modelProfileArg !== null || ownerJob?.modelProfileId !== undefined ? await registrationIsOpencode(deps, externalAgentArg) : undefined
+    // An agent whose registration is not confirmed (the list unread, here or on the Host, or not listing it) is refused
+    // rather than given a Task without the profile (fix rounds 1 and 2); the app's own copy of the command layer has no
+    // agents and sends such a Task to the Host (needsHostModelProfiles)
+    const registration = modelProfileArg !== null || ownerJob?.modelProfileId !== undefined ? await registrationOf(deps, externalAgentArg) : undefined
     let modelProfileId: string | undefined
     if (modelProfileArg !== null) {
       const found = await namedModelProfile(deps, caller, modelProfileArg, '--model-profile')
       if (!found.ok) return found
-      if (opencode !== true) return no(notOpencodeRefusal('--model-profile', onlyOpencode(externalAgentArg)))
+      const unconfirmed = unconfirmedRefusal(registration!, externalAgentArg)
+      if (unconfirmed) return no(unconfirmed)
+      if (registration !== 'opencode') return no(notOpencodeRefusal('--model-profile', onlyOpencode(externalAgentArg)))
       const notAllowed = collabProfileRefusal(caller, found.profile, true)
       if (notAllowed) return no(notAllowed)
       modelProfileId = found.profile.id
-    } else if (opencode === true) modelProfileId = ownerJob?.modelProfileId
-    // A copy of the command layer with no agents (the app's own, which sends such a Task to the Host, needsHostModelProfiles)
-    // cannot tell whether the agent takes its Job's profile: refused rather than made without it (fix round 1)
-    else if (ownerJob?.modelProfileId !== undefined && !deps.agents)
-      return no(conflict(`this Job runs its OpenCode Tasks on a model profile, and whether ${externalAgentArg} is OpenCode cannot be told here: make the Task through the Astera Host`))
+    } else if (registration !== undefined) {
+      const unconfirmed = unconfirmedRefusal(registration, externalAgentArg)
+      if (unconfirmed) return no(unconfirmed)
+      if (registration === 'opencode') modelProfileId = ownerJob?.modelProfileId
+    }
     return {
       ok: true,
       externalAgentId: externalAgentArg,
