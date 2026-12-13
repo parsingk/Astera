@@ -2810,6 +2810,10 @@ describe('a model profile', () => {
       expect(await onDisk(h.id)).toEqual(before)
       const row = await h.m.resume(h.id, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false })
       expect(row).toMatchObject({ lifecycle: 'ready', model: bindingOf(MOVED) })
+      // Task 12 real run, check 3: the rows any list reads carry the new revision as soon as the resume answers (the app's
+      // chat tab takes the answer itself, AcpConversationPane onRow)
+      expect(h.m.rows().find((r) => r.id === h.id)?.model).toEqual(bindingOf(MOVED))
+      expect((await h.m.listRows()).find((r) => r.id === h.id)?.model?.revision).toBe(2)
       expect(h.checks).toEqual([`${MOVED.id}@2`])
       // No extra model: the chat takes the config's model
       expect(configOf(h.spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(MOVED)))

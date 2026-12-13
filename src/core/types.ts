@@ -574,7 +574,8 @@ export interface AgentTerminalInfo {
  *  `waiting` (on a person, with `prompt` when that is a permission or a question) or `unknown`; `alive` is false once
  *  its pty ended, and true again after a resume. `title` is the agent's own, when its report carried one. `customTitle` is
  *  the name a person gave the session (release step 7, `agent-rename`), null once it is cleared; absent from an older
- *  Host, which has none. Two in a row can be the same. */
+ *  Host, which has none. `model` is the provider and model of an OpenCode session's model profile as the Host says it now
+ *  (Task 12 real run), null for none; absent for another agent and from an older Host. Two in a row can be the same. */
 export interface AgentTerminalState {
   id: string
   state: 'working' | 'waiting' | 'unknown'
@@ -582,6 +583,7 @@ export interface AgentTerminalState {
   alive: boolean
   title?: string
   customTitle?: string | null
+  model?: { modelProviderId: string; modelId: string } | null
 }
 
 /** An agent terminal session main holds, with its replay buffer (what `terminal.list` is to a shell) and the state the

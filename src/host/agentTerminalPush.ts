@@ -17,7 +17,10 @@ export interface AgentTerminalPush {
 
 const holdsAgents = (y: ReadonlySet<string>): boolean => y.has(HOST_YIELD_AGENT_TERMINALS)
 
-/** `row` is the session's row as the manager lists it: its agent's name, folder and Slack choice ride along, none for a session the manager no longer lists. `rec` is its record: the conversation (once it has one), the agent's kind, and the name a person gave it (release step 7), null for none, so a clear is told too. */
+/** The catalog id of OpenCode, the one agent a model profile runs (core/agents/catalog.ts). */
+const OPENCODE = 'opencode'
+
+/** `row` is the session's row as the manager lists it: its agent's name, folder and Slack choice ride along, none for a session the manager no longer lists, and an OpenCode session's model profile (null for none), so the app's tab follows a resume made anywhere (Task 12 real run). `rec` is its record: the conversation (once it has one), the agent's kind, and the name a person gave it (release step 7), null for none, so a clear is told too. */
 const stateMessage = (id: string, s: AgentTerminalSignal, row?: HostSession, rec?: { preset?: string; conversationId?: string; customTitle?: string }): HostMessage => ({
   t: 'agent-terminal-state',
   id,
@@ -26,7 +29,12 @@ const stateMessage = (id: string, s: AgentTerminalSignal, row?: HostSession, rec
   alive: s.alive,
   ...(s.title !== undefined ? { title: s.title } : {}),
   ...(row !== undefined
-    ? { ...(row.agent !== undefined ? { name: row.agent.name } : {}), ...(row.cwd !== null ? { cwd: row.cwd } : {}), slack: row.slack === true }
+    ? {
+        ...(row.agent !== undefined ? { name: row.agent.name } : {}),
+        ...(row.cwd !== null ? { cwd: row.cwd } : {}),
+        slack: row.slack === true,
+        ...(row.agent?.id === OPENCODE ? { model: row.model ?? null } : {})
+      }
     : {}),
   ...(rec?.conversationId ? { conversationId: rec.conversationId } : {}),
   ...(rec?.preset === 'antigravity' || rec?.preset === 'opencode' ? { agentKind: rec.preset } : {}),

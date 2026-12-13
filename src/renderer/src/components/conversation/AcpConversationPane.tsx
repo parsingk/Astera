@@ -42,6 +42,7 @@ export function AcpConversationPane({
   sessionKey,
   agentName,
   onOpen,
+  onRow,
   schedState = null,
   route
 }: {
@@ -57,6 +58,8 @@ export function AcpConversationPane({
   agentName?: string | null;
   /** A session restarted from this one's record, to open beside it. */
   onOpen?: (row: AcpSessionRow) => void;
+  /** This session's row, as its native resume answered it: the tab takes it at once (the profile the resume put on). */
+  onRow?: (row: AcpSessionRow) => void;
   /** The session's schedule, when it has a live one (release step 5): the banner a Claude chat wears, in a strip of its own. */
   schedState?: SchedStateEvent | null;
   /** The folder this computer's Host's session was opened through (`call`'s route): its `@` list searches it. A paired
@@ -187,6 +190,10 @@ export function AcpConversationPane({
     const r = await act("sessions-resume", {}, { askModelChange: true });
     // A canceled resume failed at nothing: no restart is offered for it
     if (r === null) setResumeFailed(true);
+    // What it answered is the session's row: its tab takes it now, not at the next look at the list (Task 12 real run: the
+    // status bar named the old profile until then)
+    const resumed = r === null || r === "canceled" ? undefined : acpRowsOf([r.body])[0];
+    if (resumed?.id === sessionId) onRow?.(resumed);
   };
   const checkpoint = async (): Promise<void> => {
     const ok = await confirmModal({ title: t("acp.session.checkpoint"), body: t("acp.session.checkpointBody"), confirmLabel: t("acp.session.checkpoint") });

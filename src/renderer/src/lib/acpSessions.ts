@@ -208,6 +208,21 @@ export function withAcpRow(tab: AcpTabRef, row: AcpSessionRow): AcpTabRef {
   return next.customTitle ? { ...next, title: tab.title } : next
 }
 
+/** The tabs after a row of one of them, the answer of its resume (Task 12 real run): that tab through withAcpRow at once,
+ *  so the status bar names the profile the resume put on without waiting for the next look at the list. The same list when
+ *  no tab is the row's or nothing changed. */
+export function acpTabsWithRow(tabs: readonly AcpTabRef[], row: AcpSessionRow): AcpTabRef[] {
+  let changed = false
+  const next = tabs.map((tab) => {
+    if (tab.id !== row.id) return tab
+    const after = withAcpRow(tab, row)
+    if (sameAcpTab(tab, after)) return tab
+    changed = true
+    return after
+  })
+  return changed ? next : (tabs as AcpTabRef[])
+}
+
 /** The mark an ACP session's tab shows in its dot's place (release step 7): a live session waiting on the person, which
  *  is a card (its row's `waiting`, only in awaitingApproval), as an agent terminal's tab marks a permission prompt. Null
  *  otherwise, and always once it ended. */

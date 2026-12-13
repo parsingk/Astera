@@ -171,17 +171,24 @@ const sameTab = (a: AgentTerminalTab, b: AgentTerminalTab): boolean =>
 
 /** A tab after main's push for its session: its state, its prompt and whether it lives. A push carries the agent's title
  *  only now and then, so one without keeps the tab's; the name a person gave the session (release step 7) is set or
- *  cleared (null) by a push that carries it, and kept through one from an older Host, which does not. The tab itself when
- *  the push is another session's or changes nothing (each push is the current state: two in a row can be the same). */
+ *  cleared (null) by a push that carries it, and kept through one from an older Host, which does not. An OpenCode
+ *  session's model profile is the same (Task 12 real run): a push sets it, or clears it with null, so the status bar
+ *  follows a resume made anywhere. The tab itself when the push is another session's or changes nothing (each push is the
+ *  current state: two in a row can be the same). */
 export function withAgentState(tab: AgentTerminalTab, s: AgentTerminalState): AgentTerminalTab {
   if (s.id !== tab.sessionId) return tab
-  const next = {
+  const next: AgentTerminalTab = {
     ...tab,
     state: s.state,
     prompt: s.prompt,
     alive: s.alive,
     ...(s.title !== undefined ? { title: s.title } : {}),
     ...(s.customTitle !== undefined ? { customTitle: nameOf(s.customTitle) } : {})
+  }
+  if (s.model !== undefined) {
+    const model = modelOf(s.model)
+    if (model !== null) next.model = model
+    else delete next.model
   }
   return sameTab(tab, next) ? tab : next
 }

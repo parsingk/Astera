@@ -1,6 +1,10 @@
 // A conversation reopened on the profile its session started on (design 3.5, modelProfileReopen): what is put on again,
 // what is refused MODEL_PROFILE_CHANGED and how the refusal says it, and the earlier models a 2.x terminal keeps listing.
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ko } from '../i18n/messages/ko'
 import type { ModelProfile, ModelProfilesPort } from './types'
 import { bindingOf } from './store'
 import { opencodeProfileConfig } from './opencodeConfig'
@@ -96,5 +100,32 @@ describe('a caller with no model profiles', () => {
     await expect(start).rejects.not.toMatchObject({ message: expect.stringContaining('keeps none') })
     const reopen = modelProfileReopen(undefined, bindingOf(STARTED), { name: 'OpenCode', opencode: true }, { accept: false, keepsLast: false })
     await expect(reopen).rejects.toMatchObject({ code: 'MODEL_PROFILE_UNKNOWN', message: expect.stringContaining('model profiles are not available to this caller') })
+  })
+})
+
+// Task 12 real run, controller ruling 7: the jobs guide's model profiles paragraph says what a reopen does, sentence by
+// sentence as modelProfileReopen and the app's dialog (renderer lib/modelProfileChange.ts, the ko strings) do it: the
+// dialog's words about the last model and the model kept in the list are a 2.x terminal's whose profile changed its model;
+// a profile gone offers OpenCode's own settings and keeps nothing; an address that moved warns, on a 2.x terminal, that the
+// new Ollama may not have the last model. And the chat's model menu, and which model usage counts under
+describe('docs/jobs.md on a reopen after a model profile changed', () => {
+  const doc = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../docs/jobs.md'), 'utf8')
+  const start = doc.indexOf('**모델 프로필.**')
+  const para = doc.slice(start, doc.indexOf('\n', start))
+  it('narrows the last-model words and the kept model to a 2.x terminal whose profile changed its model', () => {
+    expect(start).toBeGreaterThan(0)
+    expect(para).toContain('2.x 터미널의 프로필이 모델을 바꿨을 때')
+    expect(para).toContain('터미널에서 `/models` 로 고르라고')
+    // The old sentence put the 2.x words on every change, an archived or deleted profile included
+    expect(para).not.toContain('그 사이 프로필이 바뀌었거나 보관되었거나 없어졌으면 Astera 가 먼저 사람에게 묻습니다. 묻는 창은 터미널이 마지막에 쓴 모델로 이어진다고')
+  })
+  it("says a profile gone offers OpenCode's own settings and keeps nothing, and an address that moved warns", () => {
+    expect(para).toContain(`\`${ko['modelProfiles.changed.continueAsIs']}\``)
+    expect(para).toContain('아무 모델도 남겨 두지 않습니다')
+    expect(para).toContain('바뀐 주소의 Ollama 에 마지막에 쓰던 모델이 없으면 답하지 않을 수 있다고')
+  })
+  it("says the chat's model menu can list OpenCode's own models, and that usage counts under the model that answered", () => {
+    expect(para).toContain("채팅의 모델 메뉴에는 프로필의 모델 말고도 OpenCode 자신의 설정에 있는 다른 모델이 보일 수 있습니다")
+    expect(para).toContain('답한 모델 아래에')
   })
 })

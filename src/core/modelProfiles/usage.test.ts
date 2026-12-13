@@ -2,7 +2,7 @@
 // in the units the agent reported. Nothing is priced and nothing is filled in: a usage with no tokens counts an attempt
 // and no zeros, and a run with no binding is the `unknown` row, never another model's.
 import { describe, it, expect } from 'vitest'
-import { addModelUsage, addModelUsageTotal, answerUsageKeyOf, modelUsageKeyOf, modelUsageRowsOf, modelUsageTokens, observedModelOf, observedModelOfOptions, type ModelUsageTotal } from './usage'
+import { addModelUsage, addModelUsageTotal, answerUsageKeyOf, modelUsageKeyOf, modelUsageRowsOf, modelUsageTokens, observedModelOf, observedModelOfOptions, tokensTotalOf, type ModelUsageTotal } from './usage'
 import type { ModelBinding } from './types'
 
 const BINDING: ModelBinding = {
@@ -89,6 +89,17 @@ describe('addModelUsage', () => {
     expect(addModelUsage([], key, undefined)).toEqual([{ ...key, attempts: 1 }])
     expect(addModelUsage([], key, { tokens: {}, context: { used: 10, size: 100 } })).toEqual([{ ...key, attempts: 1 }])
   })
+  // Task 12 real run, check 4: OpenCode keeps a cost of 0 for a model it has no price for, which says nothing about what the
+  // answer cost. The terminal's store reader left it out and a run's external usage kept it; here every path drops it
+  it('leaves out a cost of 0, from a report and from a carried row, and keeps the attempt and its tokens', () => {
+    const zero = addModelUsage([], key, { tokens: { input: 2046, output: 25, total: 2075 }, cost: { amount: 0, currency: 'USD' } })
+    expect(zero).toEqual([{ ...key, attempts: 1, tokens: { input: 2046, output: 25, total: 2075 } }])
+    const priced = addModelUsage(addModelUsage([], key, { cost: { amount: 0.25, currency: 'USD' } }), key, { cost: { amount: 0, currency: 'USD' } })
+    expect(priced[0].costs).toEqual([{ currency: 'USD', amount: 0.25 }])
+    const carried: ModelUsageTotal = { ...key, attempts: 1, costs: [{ currency: 'USD', amount: 0 }, { currency: 'EUR', amount: 1 }] }
+    expect(addModelUsageTotal([], carried)).toEqual([{ ...key, attempts: 1, costs: [{ currency: 'EUR', amount: 1 }] }])
+    expect(addModelUsageTotal([], { ...key, attempts: 1, costs: [{ currency: 'USD', amount: 0 }] })).toEqual([{ ...key, attempts: 1 }])
+  })
   it('keeps another key on a row of its own and leaves what it was given as it was', () => {
     const one = addModelUsage([], key, { tokens: { input: 1 } })
     const frozen = structuredClone(one)
@@ -133,21 +144,36 @@ describe('modelUsageRowsOf', () => {
   })
 })
 
+describe('tokensTotalOf', () => {
+  // Task 12 real run, check 5: OpenCode's own totals (ACP totalTokens, 1.19.6's stored total) count every kind, cached reads
+  // included; a 2.x store row keeps no total, so Astera's is the sum of the counts it has, by the same rule
+  it('is the total reported, else the sum of input, output, thought and the cache reads and writes there are', () => {
+    expect(tokensTotalOf({ total: 2052, input: 1, output: 2, cachedRead: 2049 })).toBe(2052)
+    expect(tokensTotalOf({ input: 2046, output: 11, thought: 0, cachedRead: 4, cachedWrite: 0 })).toBe(2061)
+    expect(tokensTotalOf({ cachedRead: 9 })).toBe(9)
+    expect(tokensTotalOf({})).toBeUndefined()
+    expect(tokensTotalOf(undefined)).toBeUndefined()
+  })
+})
+
 describe('modelUsageTokens', () => {
   const key = modelUsageKeyOf('ext_a')
-  it('sums each row’s total, or its input and output when it has no total', () => {
+  it('sums each row’s total, or the sum of its counts when it has no total', () => {
     expect(modelUsageTokens([{ ...key, attempts: 1, tokens: { total: 12, input: 10, output: 2 } }, { ...key, modelProviderId: 'x', attempts: 1, tokens: { input: 5, output: 3 } }])).toBe(20)
     expect(modelUsageTokens([{ ...key, attempts: 1, tokens: { input: 5 } }])).toBe(5)
+    // Cached reads and writes and reasoning count, as they do in OpenCode's own totals
+    expect(modelUsageTokens([{ ...key, attempts: 1, tokens: { input: 2046, output: 11, thought: 1, cachedRead: 4, cachedWrite: 2 } }])).toBe(2064)
+    expect(modelUsageTokens([{ ...key, attempts: 1, tokens: { cachedRead: 9 } }])).toBe(9)
   })
-  it('takes input and output over a total smaller than them: a total only some of the answers reported', () => {
-    expect(modelUsageTokens([{ ...key, attempts: 2, tokens: { input: 15, output: 3, total: 12, thought: 3 } }])).toBe(18)
-    // A total over them (reasoning counted in it) stands
+  it('takes the sum of the counts over a total smaller than it: a total only some of the answers reported', () => {
+    expect(modelUsageTokens([{ ...key, attempts: 2, tokens: { input: 15, output: 3, total: 12, thought: 3 } }])).toBe(21)
+    // A total over them stands
     expect(modelUsageTokens([{ ...key, attempts: 1, tokens: { input: 10, output: 2, total: 15 } }])).toBe(15)
   })
   it('is undefined when no row knows a count, never 0', () => {
     expect(modelUsageTokens(undefined)).toBeUndefined()
     expect(modelUsageTokens([])).toBeUndefined()
     expect(modelUsageTokens([{ ...key, attempts: 2 }])).toBeUndefined()
-    expect(modelUsageTokens([{ ...key, attempts: 1, tokens: { cachedRead: 9 } }])).toBeUndefined()
+    expect(modelUsageTokens([{ ...key, attempts: 1, tokens: {} }])).toBeUndefined()
   })
 })

@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { BUILTIN_CATALOG, catalogEntry, catalogIdOf, customEntry } from './catalog'
 import { statusFrom } from './evidence'
 import { ROLES, type Capability } from './types'
@@ -248,6 +251,20 @@ describe('catalog reasons and keys', () => {
   })
   it('limitResume is supported for claude and codex', () => {
     for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.limitResume.status, id).toBe('supported')
+  })
+  // Task 12 real run, controller ruling 8: a real-account record makes a status supported (statusFrom), and the support
+  // row may read supported only once every Model Profile Gate item passed. Two profiles at once and the full suite have
+  // not run, so the 2026-12-13 real run adds no real-account record for either capability; the comment beside the
+  // contract rows says what it showed and what the gate still lacks
+  it('model profiles and usage: the 2026-12-13 real run is named beside the contract rows, and no real-account record is added', () => {
+    const oc = catalogEntry('opencode')!
+    for (const cap of ['modelProfiles', 'usage'] as const) expect(oc.capabilities[cap].evidence!.every(e => e.kind === 'contract'), cap).toBe(true)
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'evidence.ts'), 'utf8')
+    const comment = src.slice(src.indexOf('// Model profiles (Ollama) for OpenCode'), src.indexOf("agentId: 'opencode', capability: 'modelProfiles'"))
+    expect(comment).toContain('2026-12-13 real run')
+    expect(comment).toContain('OpenCode 2.5.1 and 1.19.6')
+    expect(comment).toContain('two profiles at once')
+    expect(comment).toContain('the full suite')
   })
   it('model profiles: OpenCode only, contract tests only; its usage is the reported kind, also unverified', () => {
     const oc = catalogEntry('opencode')!

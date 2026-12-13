@@ -2274,8 +2274,8 @@ describe('agent terminals: usage by model from OpenCode’s store (model profile
     const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
     expect(await m.modelUsageOf(row.id)).toEqual({
       totals: [
-        { agentId: OPENCODE.id, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { input: 10, output: 1, thought: 0, cachedRead: 0, cachedWrite: 0 } },
-        { agentId: OPENCODE.id, modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { input: 3, output: 1, thought: 0, cachedRead: 0, cachedWrite: 0 } }
+        { agentId: OPENCODE.id, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { total: 11, input: 10, output: 1, thought: 0, cachedRead: 0, cachedWrite: 0 } },
+        { agentId: OPENCODE.id, modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { total: 4, input: 3, output: 1, thought: 0, cachedRead: 0, cachedWrite: 0 } }
       ],
       last: { modelProviderId: 'ollama', modelId: 'qwen3:4b' }
     })
@@ -2987,6 +2987,26 @@ describe('agent terminals: reopening a conversation whose model profile changed'
     expect(configOf(ptys.opened[0])).toEqual(opencodeProfileConfig(bindingOf(MOVED), ['gpt-oss:20b']))
     expect(row.model).toEqual(bindingOf(MOVED))
     expect((await readAgentTerminalRegistry(profileDir))[0].modelBinding).toEqual(bindingOf(MOVED))
+  })
+
+  // Task 12 real run, check 3: the app's status bar names a session's profile from its tab, which only a row or a push
+  // tells, and a resume from the CLI or another window answers no tab. The push the resume makes, and the list right after
+  // it, carry the profile it runs on now: the moved one (its new revision) once accepted, and null for one gone and accepted
+  it('the push a resume makes, and the row listed after it, carry the profile it runs on now: the moved one, or none for one gone', async () => {
+    for (const [profiles, model] of [[[MOVED], bindingOf(MOVED)], [[], null]] as const) {
+      const { profileDir, cwd } = folders()
+      await leftBehind(profileDir, cwd)
+      const { m } = await booted(profileDir, [...profiles])
+      const sent: HostMessage[] = []
+      const push = attachAgentTerminalPush({ terminals: m, broadcast: (msg) => sent.push(msg) })
+      await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+      const resumed = sent.filter((x): x is Extract<HostMessage, { t: 'agent-terminal-state' }> => x.t === 'agent-terminal-state' && x.id === ID && x.alive)
+      expect(resumed).not.toHaveLength(0)
+      for (const x of resumed) expect(x.model).toEqual(model)
+      if (model !== null) expect(resumed[0].model?.revision).toBe(2)
+      expect(m.list().find((r) => r.id === ID)?.model ?? null).toEqual(model)
+      push.dispose()
+    }
   })
 
   it('on 1.x the refusal says the terminal does not keep its last model, and the accepted start lists the new model alone', async () => {

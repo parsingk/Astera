@@ -383,10 +383,10 @@ export interface Task {
 }
 
 /** What `tasks.result` answers: the worker's words (`report`, always untrusted) apart from what Astera observed. The
- *  attempt's fields (`attempt`, `agentId`, `instance`, `modelProviderId`, `modelId`, `sessionId`, `report`,
- *  `observed.baseCommit`, `observed.resultCommit`, `observed.review` and `refs.diff`) are absent only for a Task cancelled
- *  before the revision's first attempt, which had none: its `status` is `cancelled` (`unknown` while the cancel is not
- *  confirmed). */
+ *  attempt's fields (`attempt`, `agentId`, `instance`, `modelProviderId`, `modelId`, `modelProfileId`, `modelProfileName`,
+ *  `sessionId`, `report`, `observed.baseCommit`, `observed.resultCommit`, `observed.review` and `refs.diff`) are absent
+ *  only for a Task cancelled before the revision's first attempt, which had none: its `status` is `cancelled` (`unknown`
+ *  while the cancel is not confirmed). */
 export interface CollaborationResult {
   readonly jobId: string
   readonly runId: string
@@ -396,8 +396,13 @@ export interface CollaborationResult {
   readonly attempt?: number
   readonly agentId?: string
   readonly instance?: AgentInstance
-  readonly modelProviderId?: 'unknown'
+  /** The model profile the attempt ran on, as recorded at its start: its model provider (`ollama`), model id, profile id
+   *  and name. An attempt on no model profile is `unknown`, with none of the other three, as every attempt was before
+   *  model profiles. */
+  readonly modelProviderId?: string
   readonly modelId?: string
+  readonly modelProfileId?: string
+  readonly modelProfileName?: string
   readonly sessionId?: string
   /** Astera's reading of the Task, never taken from the report. `unknown` is not a success. */
   readonly status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'blocked' | 'unknown'

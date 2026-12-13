@@ -50,6 +50,28 @@ describe('collaborationResultOf', () => {
     expect(collaborationResultOf(s, 'tsk_1', 2)!.refs.transcript).toBe('astera tasks-output --id tsk_1')
   })
 
+  // Task 12 real run, check 4 (design 3.7: the CLI shows each attempt's model): an attempt that ran on a model profile
+  // names it, from its Dispatch's binding; one on no profile is the unknown provider with no model
+  it("names the attempt's model from its Dispatch's binding, and the unknown provider only when it has none", () => {
+    const modelBinding = {
+      profileId: 'mp_0c8918e9f6a1',
+      revision: 2,
+      name: 'MP-A llama3.2ko',
+      modelProviderId: 'ollama',
+      modelId: 'timHan/llama3.2korean3B4QKM',
+      baseUrl: 'http://127.0.0.1:11434',
+      runtimeId: 'local',
+      billingKind: 'local' as const,
+      authKind: 'local-no-auth' as const
+    }
+    const bound = collaborationResultOf(state([task()], [dsp({ id: 'dsp_1', outcome: 'failed' }), dsp({ id: 'dsp_2', modelBinding })]), 'tsk_1')!
+    expect(bound).toMatchObject({ attempt: 2, modelProviderId: 'ollama', modelId: 'timHan/llama3.2korean3B4QKM', modelProfileId: 'mp_0c8918e9f6a1', modelProfileName: 'MP-A llama3.2ko' })
+    // The last attempt's binding, never an earlier one's
+    const unbound = collaborationResultOf(state([task()], [dsp({ id: 'dsp_1', outcome: 'failed', modelBinding }), dsp({ id: 'dsp_2' })]), 'tsk_1')!
+    expect(unbound.modelProviderId).toBe('unknown')
+    for (const k of ['modelId', 'modelProfileId', 'modelProfileName']) expect(unbound, k).not.toHaveProperty(k)
+  })
+
   it('a superseded revision whose attempt failed reads failed, not succeeded', () => {
     const s = state([task({ revision: 2 })], [dsp({ outcome: 'failed' }), dsp({ id: 'dsp_2', revision: 2 })])
     expect(collaborationResultOf(s, 'tsk_1', 1)!.status).toBe('failed')
@@ -197,7 +219,7 @@ describe('collaborationResultOf', () => {
     const s = state([t], [dsp({ report: 'first' })])
     const now = collaborationResultOf(s, 'tsk_1')!
     expect(now).toMatchObject({ revision: 2, status: 'cancelled' })
-    for (const k of ['attempt', 'agentId', 'instance', 'modelProviderId', 'sessionId', 'report']) expect(now, k).not.toHaveProperty(k)
+    for (const k of ['attempt', 'agentId', 'instance', 'modelProviderId', 'modelId', 'modelProfileId', 'modelProfileName', 'sessionId', 'report']) expect(now, k).not.toHaveProperty(k)
     expect(now.observed).toEqual({ changedPaths: [], checks: [] })
     expect(now.refs).not.toHaveProperty('diff')
     expect(collaborationResultOf(s, 'tsk_1', 1)).toMatchObject({ revision: 1, attempt: 1, report: { text: 'first' }, refs: { diff: expect.any(String) } })

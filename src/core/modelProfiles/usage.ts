@@ -36,6 +36,26 @@ export const UNKNOWN_MODEL_PROVIDER = 'unknown'
 const LOCAL_RUNTIME = 'local'
 const BILLING_KINDS: readonly ModelBillingKind[] = ['subscription', 'metered-api', 'local', 'unknown']
 const TOKEN_FIELDS = ['input', 'output', 'total', 'thought', 'cachedRead', 'cachedWrite'] as const
+/** What a total is made of: every count but the total itself. */
+const TOKEN_PARTS = ['input', 'output', 'thought', 'cachedRead', 'cachedWrite'] as const
+
+/** The sum of the counts of `tokens` that are there, the total left out; undefined for none. */
+function tokenPartsOf(tokens: AcpUsage['tokens']): number | undefined {
+  let sum: number | undefined
+  for (const k of TOKEN_PARTS) {
+    const n = tokens?.[k]
+    if (typeof n === 'number') sum = (sum ?? 0) + n
+  }
+  return sum
+}
+
+/** A total, by one rule for every reader: the one reported, else the sum of input, output, thought, cached reads and cached
+ *  writes, each that is there. OpenCode's own totals (its ACP `totalTokens`, 1.19.6's stored `total`) count every kind,
+ *  cached reads included, so one its 2.x store keeps no total for is summed the same way (Task 12 real run). Undefined
+ *  when no count is there, never 0. */
+export function tokensTotalOf(tokens: AcpUsage['tokens']): number | undefined {
+  return typeof tokens?.total === 'number' ? tokens.total : tokenPartsOf(tokens)
+}
 
 /** The row a run's usage goes to: its binding's, when it has one; else the model it reported, on no profile and with
  *  billing unknown; else the unknown provider, with no model. */
@@ -112,15 +132,19 @@ function addTokens(row: ModelUsageTotal, tokens: AcpUsage['tokens']): void {
   }
 }
 
+/** A cost added to the row's own in its currency. A cost of 0 is left out, on every path: it is also what OpenCode keeps
+ *  for a model it has no price for, so it does not say the answer was free (the terminal's store reader leaves it out too). */
 function addCost(row: ModelUsageTotal, currency: string, amount: number): void {
+  if (amount === 0) return
   const costs = (row.costs ??= [])
   const same = costs.find((c) => c.currency === currency)
   if (same) same.amount = Math.round((same.amount + amount) * 1e9) / 1e9
   else costs.push({ currency, amount })
 }
 
-/** One report added to its key's row: an attempt, and its tokens per field and its cost per currency. A report with no
- *  tokens (or none at all) adds the attempt alone. What an agent says of its context is a level, not an amount: not added. */
+/** One report added to its key's row: an attempt, and its tokens per field and its cost per currency (a cost of 0 left
+ *  out, addCost). A report with no tokens (or none at all) adds the attempt alone. What an agent says of its context is a
+ *  level, not an amount: not added. */
 export function addModelUsage(totals: readonly ModelUsageTotal[], key: ModelUsageKey, usage: AcpUsage | undefined): ModelUsageTotal[] {
   return withRow(totals, key, (row) => {
     row.attempts += 1
@@ -173,16 +197,16 @@ export function modelUsageRowsOf(v: unknown): ModelUsageTotal[] {
   return out
 }
 
-/** The tokens of all the rows, as one number for the status bar: each row's total, or its input and output when it kept no
- *  total or a smaller one (a row's total sums only the answers that reported one, its input and output every answer's).
- *  Undefined when no row knows a count, never 0. */
+/** The tokens of all the rows, as one number for the status bar: each row's total by tokensTotalOf's rule, and the sum of
+ *  its counts where that is more than the total it kept (a row's total sums only the answers that reported one, its counts
+ *  every answer's). Undefined when no row knows a count, never 0. */
 export function modelUsageTokens(totals: readonly ModelUsageTotal[] | undefined): number | undefined {
   let sum: number | undefined
   for (const r of totals ?? []) {
     const t = r.tokens
     if (!t) continue
-    const inOut = t.input !== undefined || t.output !== undefined ? (t.input ?? 0) + (t.output ?? 0) : undefined
-    const n = t.total === undefined ? inOut : inOut !== undefined && t.total < inOut ? inOut : t.total
+    const parts = tokenPartsOf(t)
+    const n = parts !== undefined && t.total !== undefined && t.total < parts ? parts : tokensTotalOf(t)
     if (n !== undefined) sum = (sum ?? 0) + n
   }
   return sum

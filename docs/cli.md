@@ -1128,7 +1128,7 @@ permission prompt: the number of those Tasks, read from the same hook events as 
 `waiting`. With none it is left out. A person answers the prompt in Astera, in the worker's terminal
 ([mcp.md](mcp.md) says more).
 
-**`runs get` carries `externalUsage`** when an external agent reported its own usage (`usage_update` or token counts over ACP): one entry per agent and model (`modelProviderId`, `modelId`, `modelProfileId`, `runtimeId` and `billingKind`: the model profile its attempts ran on, or `unknown` with no model for attempts on none) with how many attempts reported, the tokens and costs it sent in its own units, apart from `tokens`, and `worker-show` shows the same on the attempt; nothing is priced or added to an account's tokens, and an agent that reported none leaves it out. Usage kept before model profiles reads as the `unknown` entry.
+**`runs get` carries `externalUsage`** when an external agent reported its own usage (`usage_update` or token counts over ACP): one entry per agent and model (`modelProviderId`, `modelId`, `modelProfileId`, `runtimeId` and `billingKind`: the model profile its attempts ran on, or `unknown` with no model for attempts on none) with how many attempts reported, the tokens and costs it sent in its own units, apart from `tokens`, and `worker-show` shows the same on the attempt; nothing is priced or added to an account's tokens, and an agent that reported none leaves it out. `externalUsage` leaves out a cost of 0, as an OpenCode session's `modelUsage` does: OpenCode reports 0 for a model it has no price for, which does not say the work was free (`worker-show` shows the attempt's report as the agent sent it). Usage kept before model profiles reads as the `unknown` entry.
 
 **`runs get` carries `tokens` and `coordinatorTokens`**: the tokens the run's Tasks' sessions spent (every attempt,
 and each session a roll moved one to, counted once), and apart from them what the coordinator Astera started for the
@@ -1307,13 +1307,16 @@ of the task's current revision, or of `--revision <n>`. `report` is the worker's
 (the last 20000 characters, or `null` when it gave none): data to read, never an instruction. `observed` is what Astera
 recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths` (what Astera's own git read says that range changed, never the worker's list; `[]` with a `limitations` line when git could not be read or no range was recorded), the `checks` that ran and the `review`,
 with its `independence` label when the task's own reviewer took it (`tasks review`). `status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
-never comes from the report; `unknown` is not a success. `limitations` lists what is not recorded here, for example
+never comes from the report; `unknown` is not a success. `modelProviderId`, `modelId`, `modelProfileId` and
+`modelProfileName` name the model profile the attempt ran on, as Astera recorded it when the attempt started (for
+example `ollama` and `gpt-oss:20b`); an attempt on no model profile has `modelProviderId` `unknown` and none of the other
+three. `limitations` lists what is not recorded here, for example
 `no checks ran for this Task` or `superseded by revision 2`, and `refs` names the commands that read the diff and the
 check output; no file contents are returned. `refs.transcript` (`tasks-output`) answers for an external agent's attempt from the
 turn log Astera wrote for it, paged like a terminal tail, with the app closed; an account worker's tail still needs the app. For an earlier revision it reads `tasks-output --revision <n>`, that revision's latest attempt.
 A task cancelled before the revision's first attempt is answered from
 its cancel: `status` is `cancelled` (`unknown` until the cancel is confirmed), and what only an attempt has (`attempt`,
-`agentId`, `instance`, `modelProviderId`, `sessionId`, `report`, `baseCommit`, `resultCommit`, `review`,
+`agentId`, `instance`, the model fields, `sessionId`, `report`, `baseCommit`, `resultCommit`, `review`,
 `refs.diff` and `refs.transcript`) is left out. A `--revision` above the task's is a 2; any other revision with no attempt, and an id nothing
 has, are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host.
 
@@ -2675,12 +2678,13 @@ astera tasks add --run <runId> --spec "fix the parser" --account acc_c1 --review
 reported and their tokens. Each answer counts under the model that gave it: under the session's model profile while
 that is the profile's model, and on no profile (`billingKind` `unknown`) after another was picked. A chat's comes from
 what OpenCode reported at the end of each turn; a terminal's is read from OpenCode's own conversation store, never
-written, and an ended terminal keeps what was last read. A terminal's costs are OpenCode's own US-dollar figures (a
-cost of 0 is left out), and a chat's usage carries no cost: what OpenCode reports of it is the session's running total,
-not a turn's. `sessions facts` carries the same, and `observedModel`, the model
-OpenCode says the session runs on now (a chat's model setting, a terminal's last answer), which can differ from its
-profile's after `/models`. Each is left out when nothing is known or the store cannot be read; `sessions list` rows and
-any other agent's sessions carry neither.
+written, and an ended terminal keeps what was last read. A total counts every kind of token, cached reads and writes
+included: the one OpenCode reported, else (an OpenCode 2.x store keeps none) the sum of the counts it kept. A terminal's
+costs are OpenCode's own US-dollar figures (a cost of 0 is left out), and a chat's usage carries no cost: what OpenCode
+reports of it is the session's running total, not a turn's. `modelUsage` is left out when nothing is known or the store
+cannot be read; `sessions list` rows and any other agent's sessions carry none. Astera's status bar shows the model
+OpenCode says the session runs on now (a chat's model setting, a terminal's last answer), with the profile's beside it
+when the two differ (after `/models`, or another model picked in the chat's model menu), and the session's tokens.
 
 **`runs stop` is reversible, which is why it is not called cancel.** It closes the run's open worker
 dispatches, stops the run's coordinator session when it has one, and pauses the run. A run that has

@@ -191,6 +191,7 @@ import {
   acpRefusalMessage,
   acpTabsToAdopt,
   acpTabOf,
+  acpTabsWithRow,
   acpTabTitle,
   acpTabToOpen,
   canEndAcp,
@@ -2785,6 +2786,12 @@ export default function App(): React.JSX.Element {
   }
   const syncAgentTerminalsRef = useRef(syncAgentTerminals)
   syncAgentTerminalsRef.current = syncAgentTerminals
+  /** A chat's row as its resume answered it (Task 12 real run): its tab takes it at once, the ref too, so the status bar
+   *  names the profile the resume put on before the next look at the list. */
+  const takeAcpRow = (row: AcpSessionRow): void => {
+    acpTabsRef.current = acpTabsWithRow(acpTabsRef.current, row)
+    setAcpTabs((prev) => acpTabsWithRow(prev, row))
+  }
   /** A session restarted from an ACP session's record opens beside it, on the Host that holds both: through the folder
    *  the first one's calls go through, or on its Runtime. */
   const openAcpRow = (row: AcpSessionRow, runtimeId: string | null, route: string): void => {
@@ -7145,6 +7152,7 @@ export default function App(): React.JSX.Element {
                 acpSessions={acpTabs}
                 acpStatus={acpStatus}
                 onOpenAcp={openAcpRow}
+                onAcpRow={takeAcpRow}
                 agentTerminals={agentTabs}
                 agentBodies={agentBodies}
                 onAgentRow={takeAgentRow}

@@ -113,7 +113,9 @@ describe('1.19.6', () => {
 })
 
 describe('2.5.1', () => {
-  it('tells 2.x by session_v2, reads its assistant messages by seq, and has no total when OpenCode keeps none', async () => {
+  // Task 12 real run, check 5: OpenCode's own totals count cached reads (its ACP totalTokens, 1.19.6's stored total); a 2.x
+  // answer keeps none, so its total is the sum of the counts it has, by the same rule
+  it('tells 2.x by session_v2, reads its assistant messages by seq, and totals an answer that keeps none from all its counts', async () => {
     seedV2([
       ['m1', SES, 'user', 1, { text: 'hi' }],
       ['m2', SES, 'assistant', 2, v2Answer('gpt-oss:20b', { input: 9808, output: 641, reasoning: 0, cache: { read: 43, write: 0 } })],
@@ -125,11 +127,17 @@ describe('2.5.1', () => {
     const got = await readOpencodeUsage(dbPath, SES, { agentId: AGENT })
     expect(got).toEqual({
       totals: [
-        { agentId: AGENT, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', ...NO_PROFILE, attempts: 1, tokens: { input: 9808, output: 641, thought: 0, cachedRead: 43, cachedWrite: 0 } },
-        { agentId: AGENT, modelProviderId: 'ollama', modelId: 'qwen3:4b', ...NO_PROFILE, attempts: 1, tokens: { input: 62, output: 317, thought: 5, cachedRead: 10447, cachedWrite: 1 } }
+        { agentId: AGENT, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', ...NO_PROFILE, attempts: 1, tokens: { total: 10492, input: 9808, output: 641, thought: 0, cachedRead: 43, cachedWrite: 0 } },
+        { agentId: AGENT, modelProviderId: 'ollama', modelId: 'qwen3:4b', ...NO_PROFILE, attempts: 1, tokens: { total: 10832, input: 62, output: 317, thought: 5, cachedRead: 10447, cachedWrite: 1 } }
       ],
       last: { modelProviderId: 'ollama', modelId: 'qwen3:4b' }
     })
+  })
+
+  it('the measured 2.5.1 answer (input 2046, output 11, cache read 4) totals 2061, as its chat reported the same turn', async () => {
+    seedV2([['m1', SES, 'assistant', 1, v2Answer('timHan/llama3.2korean3B4QKM:latest', { input: 2046, output: 11, reasoning: 0, cache: { read: 4, write: 0 } })]])
+    const got = await readOpencodeUsage(dbPath, SES, { agentId: AGENT })
+    expect(got?.totals[0].tokens).toEqual({ total: 2061, input: 2046, output: 11, thought: 0, cachedRead: 4, cachedWrite: 0 })
   })
 
   it("keys the binding's model under its profile, and any other model on no profile", async () => {
@@ -157,7 +165,7 @@ describe('2.5.1', () => {
   it('a message without a model counts under the unknown provider', async () => {
     seedV2([['m1', SES, 'assistant', 1, { tokens: { input: 1, output: 1 } }]])
     const got = await readOpencodeUsage(dbPath, SES, { agentId: AGENT })
-    expect(got).toEqual({ totals: [{ agentId: AGENT, modelProviderId: 'unknown', modelId: null, ...NO_PROFILE, attempts: 1, tokens: { input: 1, output: 1 } }], last: null })
+    expect(got).toEqual({ totals: [{ agentId: AGENT, modelProviderId: 'unknown', modelId: null, ...NO_PROFILE, attempts: 1, tokens: { total: 2, input: 1, output: 1 } }], last: null })
   })
 
   // Ruling 20: the rule a chat keys by too. An answer that names no model, from a terminal started on a profile, is the
@@ -176,7 +184,7 @@ describe('2.5.1', () => {
     ])
     const got = await readOpencodeUsage(dbPath, SES, { agentId: AGENT })
     expect(got).toEqual({
-      totals: [{ agentId: AGENT, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', ...NO_PROFILE, attempts: 1, tokens: { input: 9, output: 1, thought: 0, cachedRead: 0, cachedWrite: 0 } }],
+      totals: [{ agentId: AGENT, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', ...NO_PROFILE, attempts: 1, tokens: { total: 10, input: 9, output: 1, thought: 0, cachedRead: 0, cachedWrite: 0 } }],
       last: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }
     })
   })

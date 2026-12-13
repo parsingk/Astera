@@ -41,7 +41,10 @@ describe('agentTerminalStateOf: the Host push, narrowed (never trust the wire)',
       { ...good, notify: 1 },
       { ...good, title: 5 },
       { ...good, customTitle: 5 },
-      { ...good, customTitle: { name: 'x' } }
+      { ...good, customTitle: { name: 'x' } },
+      { ...good, model: 'ollama/qwen3:4b' },
+      { ...good, model: { modelProviderId: 'ollama' } },
+      { ...good, model: { modelProviderId: 'ollama', modelId: '' } }
     ])
       expect(agentTerminalStateOf(bad), JSON.stringify(bad)).toBeNull()
   })
@@ -52,6 +55,16 @@ describe('agentTerminalStateOf: the Host push, narrowed (never trust the wire)',
     expect(agentTerminalStateOf({ ...good, customTitle: '쿠폰 고치기' })).toEqual({ id: ID, state: 'working', prompt: null, alive: true, notify: false, customTitle: '쿠폰 고치기' })
     expect(agentTerminalStateOf({ ...good, customTitle: null })).toEqual({ id: ID, state: 'working', prompt: null, alive: true, notify: false, customTitle: null })
     expect(agentTerminalStateOf(good)).not.toHaveProperty('customTitle')
+  })
+
+  // Task 12 real run, check 3: an OpenCode session's model profile rides on its states, so its tab follows a resume made
+  // anywhere; the provider and model are what the tab shows, and null clears it. An older Host says nothing of it
+  it("reads an OpenCode session's model profile as its provider and model, and a clear of it", () => {
+    const good = { t: 'agent-terminal-state', id: ID, state: 'working', prompt: null, alive: true, notify: false }
+    const binding = { profileId: 'mp_0123456789ab', revision: 2, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'qwen3:4b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' }
+    expect(agentTerminalStateOf({ ...good, model: binding })).toEqual({ id: ID, state: 'working', prompt: null, alive: true, notify: false, model: { modelProviderId: 'ollama', modelId: 'qwen3:4b' } })
+    expect(agentTerminalStateOf({ ...good, model: null })).toEqual({ id: ID, state: 'working', prompt: null, alive: true, notify: false, model: null })
+    expect(agentTerminalStateOf(good)).not.toHaveProperty('model')
   })
 })
 
@@ -123,6 +136,20 @@ describe("createAgentTerminalStates: the person's name for a session (release st
     expect(states.stateOf(ID)?.customTitle).toBe('쿠폰 고치기')
     states.pushed({ t: 'agent-terminal-state', id: ID, state: 'waiting', prompt: null, alive: true, notify: false, customTitle: null })
     expect(states.stateOf(ID)?.customTitle).toBeNull()
+  })
+})
+
+describe("createAgentTerminalStates: an OpenCode session's model profile (Task 12 real run)", () => {
+  it('forwards the model and keeps it, takes a clear, and keeps it through a push from a Host that says nothing of it', () => {
+    const sent: unknown[] = []
+    const states = createAgentTerminalStates({ attention: createAttentionState(), send: (_c, p) => void sent.push(p) })
+    const model = { modelProviderId: 'ollama', modelId: 'qwen3:4b' }
+    states.pushed({ t: 'agent-terminal-state', id: ID, state: 'unknown', prompt: null, alive: true, notify: false, model: { ...model, profileId: 'mp_0123456789ab', revision: 2, name: 'GPT OSS', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' } })
+    expect(sent.at(-1)).toEqual({ id: ID, state: 'unknown', prompt: null, alive: true, model })
+    states.pushed({ t: 'agent-terminal-state', id: ID, state: 'working', prompt: null, alive: true, notify: false })
+    expect(states.stateOf(ID)?.model).toEqual(model)
+    states.pushed({ t: 'agent-terminal-state', id: ID, state: 'working', prompt: null, alive: true, notify: false, model: null })
+    expect(states.stateOf(ID)?.model).toBeNull()
   })
 })
 

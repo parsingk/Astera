@@ -13,13 +13,16 @@ import type { AgentInstance } from '../agents/resolve'
 import { catalogIdOf } from '../agents/catalog'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { presetOf } from '../settings/externalReviewers'
+import { UNKNOWN_MODEL_PROVIDER } from '../modelProfiles/usage'
 import { independenceOf } from './reviewer'
 import type { OrchState } from './state'
 import { revisionOf, type Dispatch, type ModelIndependence, type ReviewIndependence, type Task, type TaskStatus } from './types'
 
 /** What `tasks result` answers. The attempt's fields (`attempt`, `agentId`, `instance`, `modelProviderId`, `modelId`,
- *  `sessionId`, `report`, `observed.baseCommit`, `observed.resultCommit`, `observed.review`, `refs.diff`) are absent
- *  only for a Task cancelled before the revision's first attempt, which had none. */
+ *  `modelProfileId`, `modelProfileName`, `sessionId`, `report`, `observed.baseCommit`, `observed.resultCommit`,
+ *  `observed.review`, `refs.diff`) are absent only for a Task cancelled before the revision's first attempt, which had
+ *  none. The model fields are the attempt's model profile, as its Dispatch recorded it at its start (model profiles design
+ *  3.7): an attempt on no profile is the `unknown` provider, with no model id and no profile. */
 export interface CollaborationResult {
   jobId: string
   runId: string
@@ -29,8 +32,10 @@ export interface CollaborationResult {
   attempt?: number
   agentId?: string
   instance?: AgentInstance
-  modelProviderId?: 'unknown'
+  modelProviderId?: string
   modelId?: string
+  modelProfileId?: string
+  modelProfileName?: string
   sessionId?: string
   status: ResultStatus
   taskStatus: TaskStatus
@@ -211,13 +216,17 @@ export function collaborationResultOf(
   else if (checks.length === 0) limitations.push('no checks ran for this Task')
   const review = reviewOf(s, task, asked, current, last, registrations)
   const { agentId, instance } = workerOf(last, registrations)
+  // The model the attempt ran on: its Dispatch's binding, recorded at its start, else unknown
+  const bound = last.modelBinding
 
   return {
     ...shared,
     attempt: attempts.length,
     agentId,
     instance,
-    modelProviderId: 'unknown',
+    ...(bound !== undefined
+      ? { modelProviderId: bound.modelProviderId, modelId: bound.modelId, modelProfileId: bound.profileId, modelProfileName: bound.name }
+      : { modelProviderId: UNKNOWN_MODEL_PROVIDER }),
     ...(last.sessionId !== '' ? { sessionId: last.sessionId } : {}),
     status: reading.status,
     taskStatus: task.status,

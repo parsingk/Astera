@@ -5,12 +5,13 @@
 // - 1.19.6: `message(session_id, data)`, an answer's `data` being `{ role: 'assistant', modelID, providerID, tokens: { total,
 //   input, output, reasoning, cache: { read, write } }, cost }`.
 // - 2.5.1: `session_message(session_id, type, seq, data)`, an answer (`type` 'assistant') being `{ model: { id, providerID },
-//   tokens: { input, output, reasoning, cache: { read, write } }, cost }`, with no total.
+//   tokens: { input, output, reasoning, cache: { read, write } }, cost }`, with no total. Its total is then the sum of the
+//   counts it has (tokensTotalOf), cached reads included, as OpenCode's own totals count them (Task 12 real run).
 // Each answer is grouped by the model it names, so what a person ran after `/models` counts under that model.
 import type { DatabaseSync } from 'node:sqlite'
 import type { AcpUsage } from '../acp/usage'
 import type { ModelBinding } from '../modelProfiles/types'
-import { addModelUsage, answerUsageKeyOf, type ModelUsageTotal, type ObservedModel } from '../modelProfiles/usage'
+import { addModelUsage, answerUsageKeyOf, tokensTotalOf, type ModelUsageTotal, type ObservedModel } from '../modelProfiles/usage'
 import { jsonOf, storeOf } from './opencodeStore'
 import { withDbSnapshot } from './snapshot'
 
@@ -38,7 +39,8 @@ function modelOf(provider: unknown, id: unknown): ObservedModel | null {
 }
 
 /** An answer's tokens in ACP's names: `reasoning` is `thought`, the cache's `read` and `write` are `cachedRead` and
- *  `cachedWrite`. Only the counts that are there; undefined for none. */
+ *  `cachedWrite`. Only the counts that are there; undefined for none. An answer that keeps no total (2.x) gets the one
+ *  tokensTotalOf makes of its counts, so every reader's total counts the same kinds. */
 function tokensOf(v: unknown): AcpUsage['tokens'] {
   if (!isRecord(v)) return undefined
   const cache = isRecord(v.cache) ? v.cache : {}
@@ -52,7 +54,9 @@ function tokensOf(v: unknown): AcpUsage['tokens'] {
   set('thought', count(v.reasoning))
   set('cachedRead', count(cache.read))
   set('cachedWrite', count(cache.write))
-  return Object.keys(out).length > 0 ? out : undefined
+  if (Object.keys(out).length === 0) return undefined
+  set('total', tokensTotalOf(out))
+  return out
 }
 
 /** A cost OpenCode priced. Zero is left out: it is also what OpenCode keeps for a model it has no price for, so it does not

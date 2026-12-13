@@ -341,6 +341,28 @@ describe('cliUsage — --require-different-model', () => {
   })
 })
 
+// Task 12 real run, check 5: `sessions read` carries an OpenCode session's `modelUsage`, and the usage and docs say so.
+// `sessions facts` is no command, only the Host route the app's status bar reads: the docs name what a person sees there
+// (the model OpenCode reports, and the tokens) and never a `sessions facts` to run. `tasks result` names each attempt's
+// model (design 3.7)
+describe('cliUsage and docs/cli.md — model usage and each attempt’s model', () => {
+  const doc = readFileSync(docPath, 'utf8')
+  const flat = doc.replace(/\s+/g, ' ')
+  it('says sessions read carries modelUsage, and names no sessions facts command', () => {
+    expect(USAGE['sessions-read'].detail).toContain('`modelUsage`')
+    expect(flat).toContain('`sessions read` of an OpenCode chat or terminal carries `modelUsage`')
+    expect(doc).not.toMatch(/sessions facts/)
+    expect(flat).toContain("Astera's status bar shows the model OpenCode says the session runs on now")
+  })
+  it('tasks result names the attempt’s model profile, and unknown only without one', () => {
+    for (const field of ['`modelProfileId`', '`modelProfileName`']) {
+      expect(USAGE['tasks-result'].detail, field).toContain(field)
+      expect(flat, field).toContain(field)
+    }
+    expect(flat).toContain('an attempt on no model profile has `modelProviderId` `unknown`')
+  })
+})
+
 describe('cliUsage — docs/cli.md 의 명령 목록과 같다', () => {
   const lines = commandReferenceBlock(readFileSync(docPath, 'utf8'))
     .split('\n')
