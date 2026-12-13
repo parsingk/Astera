@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { handleCommand, handleExit, PENDING_START_WINDOW_MS, type HostSession, type OrchServerDeps, type SessionScreen } from './command'
+import { acpStartRefusal, handleCommand, handleExit, PENDING_START_WINDOW_MS, type HostSession, type OrchServerDeps, type SessionScreen } from './command'
+import { launchRefusalError, type LaunchRefusal, type LaunchRefusalCode } from '../agents/launchGate'
 import { observeStopEnd } from './cancelTask'
 import type { ChangedFile } from '../git/changes'
 import { SPAWN_DEADLINE_MS } from '../host/unresponsive'
@@ -14104,5 +14105,15 @@ describe('tasks-cancel (task-cancel)', () => {
     expect(JSON.stringify(shaped)).not.toContain('k-secret')
     const again = await setup(seeded({ status: 'failed', cancelled: body(r).cancelled })).as(person, { task: 'tA' })
     expect(publicFor('tasks-cancel', again.body)).toMatchObject({ repeated: true })
+  })
+})
+
+describe('acpStartRefusal: launch refusals', () => {
+  const refusal = (code: LaunchRefusalCode, details: LaunchRefusal['details']): LaunchRefusal => ({ code, message: `m ${code}`, nextSteps: ['n'], details })
+  it('maps launch refusals to 409 and 424 with code, agent and details', () => {
+    expect(acpStartRefusal(launchRefusalError(refusal('AGENT_UNTRUSTED', { registrationId: 'ext_0000000a', name: 'My Agent' }))))
+      .toMatchObject({ status: 409, body: { code: 'AGENT_UNTRUSTED', agent: 'My Agent', details: { registrationId: 'ext_0000000a' }, nextSteps: ['n'] } })
+    expect(acpStartRefusal(launchRefusalError(refusal('AGENT_SECRET_MISSING', { registrationId: 'ext_0000000a', name: 'A', missing: ['K'] }))).status).toBe(409)
+    expect(acpStartRefusal(launchRefusalError(refusal('AGENT_TRUST_UNAVAILABLE', { registrationId: 'ext_0000000a', name: 'A', problem: 'busy' }))).status).toBe(424)
   })
 })

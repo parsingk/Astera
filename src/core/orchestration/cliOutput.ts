@@ -7,6 +7,7 @@
 // **봉투를 서버가 아니라 CLI 가 씌운다.** 서버의 `{status, body}` 는 렌더러도 그대로 받는다
 // (ipc.ts 의 orch.command) — 서버에서 씌우면 화면 쪽 호출자 전부가 한 겹을 벗겨야 한다. 계약은
 // CLI 가 내보내는 것에 대한 것이므로 그 경계에서 씌우는 것이 맞다.
+import { isLaunchRefusalCode } from '../agents/launchGate'
 import { verbsOf } from './cliArgs'
 import { USAGE, spelledCommand } from './cliUsage'
 import {
@@ -79,6 +80,16 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
     out.code = code
     const details = (body as Record<string, unknown>).details
     if (details !== null && typeof details === 'object' && !Array.isArray(details)) out.details = details
+  }
+  // The launch gate's refusals name the registration and what is missing or wrong, beside `agent` and `code`
+  if (isLaunchRefusalCode(code)) {
+    const details = (body as Record<string, unknown>).details
+    if (details !== null && typeof details === 'object' && !Array.isArray(details)) {
+      const d = details as Record<string, unknown>
+      if (typeof d.registrationId === 'string') out.registrationId = d.registrationId
+      if (Array.isArray(d.missing)) out.missing = d.missing.filter((x) => typeof x === 'string')
+      if (typeof d.problem === 'string') out.problem = d.problem
+    }
   }
   return Object.keys(out).length > 0 ? out : undefined
 }

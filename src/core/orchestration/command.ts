@@ -8,6 +8,7 @@
 // — the app's loopback HTTP server was removed once nothing reached it any more (§7). Nothing here
 // knows whether a dependency is answered locally or across a socket, which is what lets the same
 // command layer run in both places.
+import { isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS } from '../agents/launchGate'
 import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type StopResult, type WaitEnding, type WaitTimeout } from '../publicContract'
 import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { lastByState } from './stateMemo'
@@ -1767,6 +1768,12 @@ export function acpStartRefusal(e: unknown): Reply {
   const agent = (e as { agent?: unknown } | null)?.agent
   const model = modelProfileRefusal(e)
   if (model) return model
+  // The launch gate's refusals (an unconfirmed agent, a missing secret, an unreadable trust store): before the generic 424
+  if (isLaunchRefusalCode(code) && typeof agent === 'string')
+    return {
+      status: LAUNCH_REFUSAL_STATUS[code],
+      body: { error: message, code, agent, details: (e as { details?: unknown }).details, nextSteps: (e as { nextSteps?: unknown }).nextSteps }
+    }
   for (const prefix of ['ENFORCE_UNAVAILABLE', 'SANDBOX_UNAVAILABLE'])
     if (message.startsWith(`${prefix}:`)) return { status: 409, body: { error: message, code: prefix } }
   if (code === 'NOT_FOUND') return notFound(message)

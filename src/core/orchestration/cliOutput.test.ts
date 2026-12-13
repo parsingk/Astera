@@ -727,3 +727,12 @@ describe('refusalDetailsOf: a model profile refusal', () => {
     expect(refusalDetailsOf({ error: 'x', code: 'CANCELED', details })).toBeUndefined()
   })
 })
+
+describe('refusalDetailsOf: a launch refusal', () => {
+  it('surfaces a launch refusal’s details', () => {
+    expect(refusalDetailsOf({ code: 'AGENT_SECRET_MISSING', agent: 'A', details: { registrationId: 'ext_0000000a', missing: ['K'] } }))
+      .toMatchObject({ code: 'AGENT_SECRET_MISSING', agent: 'A', registrationId: 'ext_0000000a', missing: ['K'] })
+    expect(refusalDetailsOf({ code: 'AGENT_TRUST_UNAVAILABLE', agent: 'A', details: { registrationId: 'ext_0000000a', problem: 'busy' } }))
+      .toMatchObject({ problem: 'busy' })
+  })
+})
