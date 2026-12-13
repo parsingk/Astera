@@ -74,6 +74,7 @@ import type {
 } from './chat/types'
 import type { ThemeId } from './theme/themes'
 import type { ProfilePermission } from './agentProfiles/types'
+import type { ModelProfileInput } from './modelProfiles/types'
 import type { AuditDecision, AuditMode, AuditRule } from './audit/types'
 import type { Hiding } from './credentials/types'
 import type { RuntimeFacts, RuntimeSnapshot } from './controlPlane/report'
@@ -2602,6 +2603,25 @@ export interface AgentProfilesApi {
   sandboxDefaultRemove(profileId: string, accountId: string): Promise<PluginsCallAnswer>
 }
 
+/** Settings and the session forms' way to the model profiles (a named model an OpenCode session can run on): the Host's
+ *  `model-profiles-*` commands, as the app. A refusal carries the Host's `reason` (name-taken, url-invalid, ...), and a
+ *  failed `models` or `check` the code MODEL_PROFILE_CHECK_FAILED with its `reason`. Saving or listing makes no network
+ *  call; only `models` and `check` reach an Ollama. */
+export interface ModelProfilesApi {
+  /** `{ profiles, allowedEndpoints }` */
+  list(): Promise<PluginsCallAnswer>
+  create(fields: ModelProfileInput): Promise<PluginsCallAnswer>
+  update(id: string, changes: Partial<ModelProfileInput>): Promise<PluginsCallAnswer>
+  archive(id: string): Promise<PluginsCallAnswer>
+  restore(id: string): Promise<PluginsCallAnswer>
+  /** The models an Ollama at `baseUrl` has: `{ models }`. */
+  models(baseUrl: string): Promise<PluginsCallAnswer>
+  /** Whether a stored profile (`id`), or a model not stored yet (`baseUrl` and `modelId`), can be used: `{ ok: true }`. */
+  check(args: { id: string } | { baseUrl: string; modelId: string }): Promise<PluginsCallAnswer>
+  /** The endpoints the person allowed beyond the local default. */
+  setEndpoints(endpoints: string[]): Promise<PluginsCallAnswer>
+}
+
 /** What Audit Logs asks for (observe mode design §8, §11): audit-list's and audit-summary's filters, the period's start,
  *  and the next page's cursor as audit-list's `next` gives it. */
 export interface AuditQuery {
@@ -2832,6 +2852,7 @@ export type RendererApi = CoreApi & {
   extensions: ExtensionsApi
   /** Settings › Agent profiles and the profile pickers: the Host's agent profiles, as the app. */
   agentProfiles: AgentProfilesApi
+  modelProfiles: ModelProfilesApi
   /** Settings › Security & Access and Run detail's token totals: the Host's observe rules, records and tokens, as the app. */
   audit: AuditApi
   /** Settings › Security & Access › Credentials and Audit Logs' credential uses: the Host's Credentials list, as the app. */

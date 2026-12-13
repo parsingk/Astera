@@ -606,6 +606,17 @@ const api = {
     sandboxReadiness: invoke('agentProfiles.sandboxReadiness'),
     sandboxDefaultRemove: invoke('agentProfiles.sandboxDefaultRemove')
   },
+  // Model profiles (a named model an OpenCode session can run on): the Host's profiles, through main's route
+  modelProfiles: {
+    list: invoke('modelProfiles.list'),
+    create: invoke('modelProfiles.create'),
+    update: invoke('modelProfiles.update'),
+    archive: invoke('modelProfiles.archive'),
+    restore: invoke('modelProfiles.restore'),
+    models: invoke('modelProfiles.models'),
+    check: invoke('modelProfiles.check'),
+    setEndpoints: invoke('modelProfiles.setEndpoints')
+  },
   // Settings › Security & Access and Run detail's token totals (observe mode design §11): the Host's observe rules,
   // records and tokens, through main's route
   audit: {

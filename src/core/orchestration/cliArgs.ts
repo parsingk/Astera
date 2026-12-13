@@ -163,6 +163,9 @@ export const NOUNS = {
   // §7, host/findings/commands.ts), and its ignore edits are verbs of their own, as the rule edits of `policies` are
   // (planning ruling 1); the finding's key is the word after them (OPERANDS).
   'agent-profiles': ['list', 'show', 'create', 'update', 'archive', 'restore', 'delete', 'audit', 'audit-ignore', 'audit-unignore'],
+  // **Answered by the Host**, like `agent-profiles`: the model profiles an OpenCode session can run on, read through
+  // cli/modelProfiles.ts. They are changed in the app only.
+  'model-profiles': ['list', 'show'],
   // **Answered by the Host** (observe mode design §12), like `agent-profiles`: the records observe mode kept, read with the
   // decision the rules in force give each (host/audit/auditCommands.ts), through cli/audit.ts. An agent's shell is
   // refused even these reads.

@@ -5,6 +5,7 @@
 // Everything it needs arrives in the environment, because it has no `app.getPath('userData')` to ask.
 import { readGitHubLifecycleDefaults } from '../core/settings/githubLifecycle'
 import childProcess from 'node:child_process'
+import dns from 'node:dns'
 import { createPluginManager } from './plugins/manager'
 import { createPanelBroker } from './plugins/panelBroker'
 import { createPanelNet } from './plugins/panelNet'
@@ -13,6 +14,7 @@ import { AUDIT_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
 import { createPluginCalls } from '../core/plugins/pluginCalls'
 import { createHostExtensions } from './extensions/commands'
 import { agentProfileInUse, createHostAgentProfiles } from './agentProfiles/commands'
+import { createHostModelProfiles } from './modelProfiles/commands'
 import { createHostPolicies } from './audit/policyCommands'
 import { createHostAudit } from './audit/auditCommands'
 import { createAuditRecorder, dispatchOfWithTurns, registrySessionFacts } from './audit/recorder'
@@ -1207,6 +1209,15 @@ async function main(): Promise<void> {
         }
       : {})
   })
+  // Model profiles: model-profiles.json, which this Host alone writes. An Ollama is reached only when the app asks
+  const modelProfiles = createHostModelProfiles({
+    profileDir,
+    ollama: {
+      fetch: (input, init) => fetch(input, init),
+      lookup: async (host) => (await dns.promises.lookup(host, { all: true })).map((a) => a.address)
+    },
+    log: (m) => log.write(m)
+  })
   /** `agent-profiles-touch` as the app would send it, not awaited by the spawn that asks: the command logs its own
    *  failures and answers success, so a stamp never fails or delays a spawn. */
   const touchAgentProfile = (id: string): void => {
@@ -1329,6 +1340,7 @@ async function main(): Promise<void> {
     extensions,
     lsp: { installer: lspInstaller, manager: lspManager },
     agentProfiles,
+    modelProfiles,
     policies,
     credentials,
     audit,

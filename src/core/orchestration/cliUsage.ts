@@ -1031,6 +1031,16 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     detail:
       'Each with its id, name, status (active or archived), accounts in order (an account removed from Astera is left out), `mcpExclude` (the ids of the shared MCP servers it leaves out, as `ext list` names them), `permission` and `sandbox` (whether its sessions, terminal and chat, start in the sandbox of their CLI). Answered by the Host, so it works with Astera closed.'
   },
+  // Answered by the Host, like the agent profiles above; they are changed in the app only.
+  'model-profiles-list': {
+    summary: 'the model profiles: named models an OpenCode session can run on',
+    detail:
+      'Each with its id, name, `modelProviderId` (ollama), `modelId`, `endpoint.baseUrl`, status (active or archived) and whether it may be used in a collaboration (`allowInCollaboration`). Reading them makes no network call. Answered by the Host, so it works with Astera closed. They are made and changed in the app.'
+  },
+  'model-profiles-show': {
+    summary: 'one model profile, by its id or its name',
+    flags: [ID('<profileId|name>', 'the profile (a name is matched without regard to case)')]
+  },
   'agent-profiles-show': {
     summary: 'one agent profile, by its id or its name',
     flags: [ID('<profileId|name>', 'the profile (a name is matched without regard to case)')]

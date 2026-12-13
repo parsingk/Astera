@@ -818,6 +818,14 @@ export function humanFor(
           ]
         })
       )
+    // Model profiles: one line each, what it runs and where, and whether it is archived
+    case 'model-profiles-list':
+      return asList(data, 'profiles')
+        .map((p) => {
+          const endpoint = p.endpoint !== null && typeof p.endpoint === 'object' ? (p.endpoint as Record<string, unknown>) : {}
+          return `${str(p.name)}  ${str(p.modelProviderId)} · ${str(p.modelId)} · ${str(endpoint.baseUrl)}${p.status === 'archived' ? '  [archived]' : ''}`
+        })
+        .join('\n')
     case 'plugins-list': {
       // PE-D part 3: the kept data of removed plugins, under the installed ones
       const keptRows = asList(data, 'kept').map((k) => [
@@ -1137,6 +1145,7 @@ export function humanFor(
     case 'runs-wait':
     case 'projects-get':
     case 'agent-profiles-show':
+    case 'model-profiles-show':
     case 'agent-profiles-create':
     case 'agent-profiles-update':
     case 'agent-profiles-archive':

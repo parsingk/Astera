@@ -89,6 +89,7 @@ import { createPanelAsker } from './plugins/panelAsk'
 import { createPanelFiles } from './plugins/panelFiles'
 import { createExtensionsRoute } from './host/extensionsRoute'
 import { createAgentProfilesRoute } from './host/agentProfilesRoute'
+import { createModelProfilesRoute } from './host/modelProfilesRoute'
 import { forgetReadiness } from '../core/sandbox/windowsReadiness'
 import { claudeUsernsCheck, sandboxWarningMessage } from '../core/sandbox/startWarnings'
 import { createAuditRoute } from './host/auditRoute'
@@ -5440,6 +5441,18 @@ export function registerIpc(
   ipcMain.handle('agentProfiles.sandboxDefaultRemove', (_e, profileId: unknown, accountId: unknown) =>
     agentProfiles.sandboxDefaultRemove(profileId as string, accountId as string)
   )
+  // Model profiles: the Host checks every argument; this only passes them on
+  const modelProfiles = createModelProfilesRoute({ call: (m) => orchCall(m) })
+  ipcMain.handle('modelProfiles.list', () => modelProfiles.list())
+  ipcMain.handle('modelProfiles.create', (_e, fields: unknown) => modelProfiles.create(fields as Parameters<typeof modelProfiles.create>[0]))
+  ipcMain.handle('modelProfiles.update', (_e, id: unknown, changes: unknown) =>
+    modelProfiles.update(id as string, changes as Parameters<typeof modelProfiles.update>[1])
+  )
+  ipcMain.handle('modelProfiles.archive', (_e, id: unknown) => modelProfiles.archive(id as string))
+  ipcMain.handle('modelProfiles.restore', (_e, id: unknown) => modelProfiles.restore(id as string))
+  ipcMain.handle('modelProfiles.models', (_e, baseUrl: unknown) => modelProfiles.models(baseUrl as string))
+  ipcMain.handle('modelProfiles.check', (_e, args: unknown) => modelProfiles.check(args as Parameters<typeof modelProfiles.check>[0]))
+  ipcMain.handle('modelProfiles.setEndpoints', (_e, endpoints: unknown) => modelProfiles.setEndpoints(endpoints as string[]))
   // Settings › Security & Access and Run detail's token totals (observe mode design §11): the Host checks every
   // argument; this only passes them on
   const audit = createAuditRoute({ call: (m) => orchCall(m) })

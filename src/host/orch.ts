@@ -6,6 +6,7 @@ import { PLUGIN_COMMANDS, pluginsCommand } from './plugins/commands'
 import { EXTENSION_COMMANDS, type HostExtensions } from './extensions/commands'
 import { LSP_COMMANDS, lspCommand } from './lsp/commands'
 import { AGENT_PROFILE_COMMANDS, type HostAgentProfiles } from './agentProfiles/commands'
+import { MODEL_PROFILE_COMMANDS, type HostModelProfiles } from './modelProfiles/commands'
 import { POLICY_COMMANDS, type HostPolicies } from './audit/policyCommands'
 import { CREDENTIAL_COMMANDS, type HostCredentials } from './credentials/commands'
 import { AUDIT_COMMANDS, type HostAudit } from './audit/auditCommands'
@@ -662,6 +663,9 @@ export function createHostOrch(a: {
   /** The agent profiles (Agent Profiles design §4): every `agent-profiles-*` command, for this machine's app and CLI,
    *  routed like the extensions. Absent: all of them answer 501. */
   agentProfiles?: Pick<HostAgentProfiles, 'command'>
+  /** The model profiles (a named model an OpenCode session can run on): every `model-profiles-*` command, routed like the
+   *  agent profiles; only the app changes them. Absent: all of them answer 501. */
+  modelProfiles?: Pick<HostModelProfiles, 'command'>
   /** Observe mode's rules and mode (observe mode design §7, §12): every `policies-*` command, for this machine's app
    *  and CLI, routed like the agent profiles. Absent: all of them answer 501. */
   policies?: Pick<HostPolicies, 'command'>
@@ -2437,6 +2441,19 @@ export function createHostOrch(a: {
                 marks
               })
             : { status: 501, body: { error: 'this Host does not keep agent profiles' } }
+          return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+        }
+        // **Model profiles**, the same way. The MCP gate admits only the list, and the plugin gate's closed list names the reads.
+        if (MODEL_PROFILE_COMMANDS.has(cmd)) {
+          const answered = a.modelProfiles
+            ? await a.modelProfiles.command({
+                cmd,
+                args,
+                role: from?.role,
+                ...(agentShell(from, sessionId) ? { agentRefusal: AGENT_REFUSAL(cmd) } : {}),
+                marks
+              })
+            : { status: 501, body: { error: 'this Host does not keep model profiles' } }
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
         }
         // **Observe mode's rules** (observe mode design §7, §12), the same way. No gate lists them.

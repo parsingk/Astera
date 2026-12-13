@@ -999,6 +999,9 @@ astera agent-profiles audit   [--all]
 astera agent-profiles audit-ignore   <key> [--note <text>]
 astera agent-profiles audit-unignore <key>
 
+astera model-profiles list
+astera model-profiles show --id <profileId|name>
+
 astera audit   list    [--session <sessionId>] [--job <jobId>] [--run <runId>] [--task <taskId>] [--agent-profile <id|name>] [--action <action>] [--decision <allow|would-deny|unknown|blocked>] [--since <time>] [--until <time>] [--before-id <recordId>] [--limit <n>]
 astera audit   summary [--session <sessionId>] [--job <jobId>] [--run <runId>] [--task <taskId>] [--agent-profile <id|name>] [--action <action>] [--decision <allow|would-deny|unknown|blocked>] [--since <time>] [--until <time>]
 

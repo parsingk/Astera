@@ -183,6 +183,13 @@ describe('humanFor', () => {
     expect(humanFor('agent-profiles-delete', { id: 'ap_1', name: 'Reviewer', deleted: true })).toContain('ap_1')
   })
 
+  it('prints one line a model profile, with archived ones marked', () => {
+    const p = (name: string, status: string) => ({ name, status, modelProviderId: 'ollama', modelId: 'qwen3:4b', endpoint: { baseUrl: 'http://127.0.0.1:11434' } })
+    expect(humanFor('model-profiles-list', { profiles: [p('Qwen', 'active'), p('Old', 'archived')], allowedEndpoints: [] })).toBe(
+      ['Qwen  ollama · qwen3:4b · http://127.0.0.1:11434', 'Old  ollama · qwen3:4b · http://127.0.0.1:11434  [archived]'].join(String.fromCharCode(10))
+    )
+  })
+
   // Phase 3 Part 1: what a repair request did, or would do
   it('tasks repair says the attempt it opened, or how the Task would take one', () => {
     expect(humanFor('tasks-repair', { taskId: 't1', via: 'reopen', repairDispatchId: 'dsp_2', asked: 3 })).toBe('asked task t1 to fix 3 findings (attempt dsp_2)')

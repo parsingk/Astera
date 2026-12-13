@@ -97,6 +97,7 @@ const LIST_FIELD: Record<string, string> = {
   'sessions-list': 'sessions',
   'understanding-list': 'records',
   'agents-list': 'agents',
+  'model-profiles-list': 'profiles',
   'agents-eligible': 'eligible',
   // 아래 셋은 공개 표면이 아니지만 코디네이터가 읽는다. "약속 밖" 은 무엇을 돌려줄지
   // 고칠 수 있다는 뜻이지, 읽는 쪽에게 일부러 불친절해도 된다는 뜻이 아니다 — 세을 한 이름으로
