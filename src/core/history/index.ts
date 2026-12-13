@@ -686,7 +686,12 @@ export class HistoryIndex {
       return true
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.missingAgentDirs.set(key, { source, dir, names })
-      else log(`history: could not watch ${dir}: ${(err as Error).message}`)
+      else {
+        // A folder that is there but cannot be watched (EPERM, EMFILE) is not looked for again every check: logged once,
+        // and the manual refresh stays the fallback
+        this.missingAgentDirs.delete(key)
+        log(`history: could not watch ${dir}: ${(err as Error).message}`)
+      }
       return false
     }
   }

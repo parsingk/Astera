@@ -2233,7 +2233,9 @@ or Codex, and each chat session. A session's id is the one `ASTERA_SESSION` hold
   whose last start gave the agent its skip flag (a ticked "run without permission checks", or Astera's
   bypass mode when the session made no choice of its own), or a chat agent session whose permission
   requests Astera answers itself. It is left out otherwise, and for an agent's own mode (an OpenCode whose
-  version could not be read starts in OpenCode's own mode).
+  version could not be read starts in OpenCode's own mode). A chat with no choice of its own follows Astera's
+  permission mode, and only `sessions list` settles it for that chat: the answer of `sessions create` or a
+  resume leaves it out.
 - `sources`, where the Host reads each fact of the session: `status`, `prompt`, `usage` and
   `conversation`. Each is `hooks`, `statusline`, `rollout`, `transcript` or `chat`, or `none` when that
   agent and kind give the Host no way to read it. A fact with no source is reported unknown, never idle.

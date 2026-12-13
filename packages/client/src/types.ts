@@ -853,7 +853,8 @@ export interface HostSession {
   readonly id: string
   readonly kind: 'terminal' | 'chat'
   readonly title: string | null
-  /** An agent session that runs without permission checks; absent otherwise. */
+  /** An agent session that runs without permission checks; absent otherwise. A chat with no choice of its own follows
+   *  Astera's permission mode, which only `sessions list` settles for it: a `sessions create` answer leaves it out. */
   readonly skipsChecks?: true
   readonly accountId: string | null
   readonly cwd: string | null

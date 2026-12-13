@@ -129,6 +129,12 @@ describe('an ACP session’s tab and head row', () => {
     expect(ruleOf('.remote-chat-button')).toBe('\n.remote-chat-button { font-size: 12px; padding: 2px 8px; ')
     expect(css).not.toContain('\n.remote-chat-head > * {')
     // The wrap sits on the two agent heads only
+    // and the comment that says it wraps sits above the rule that wraps, not above the Claude and Codex rule
+    const wrapNote = css.indexOf("/* An ACP or agent terminal session's head row: in a narrow pane it wraps")
+    expect(wrapNote).toBeGreaterThan(-1)
+    expect(css.indexOf('\n.remote-chat-head.acp-chat-head, .remote-chat-head.agent-terminal-head {')).toBeGreaterThan(wrapNote)
+    expect(css.indexOf('\n.remote-chat-head {')).toBeLessThan(wrapNote)
+    expect(css).not.toContain("/* A session's head row: in a narrow pane")
     const agentHead = ruleOf('.remote-chat-head.acp-chat-head, .remote-chat-head.agent-terminal-head')
     expect(agentHead).toContain('flex-wrap: wrap')
     expect(agentHead).toContain('gap: 6px 8px')

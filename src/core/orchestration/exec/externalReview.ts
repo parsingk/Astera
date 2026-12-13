@@ -277,7 +277,7 @@ export function createExternalReviews(c: {
           return `the external reviewer ${name} stopped before giving a verdict (exit ${/exited with code (-?\d+)/.exec(e.message)?.[1] ?? '?'}): ${(e.stderrTail ?? '').slice(-STDERR_IN_REASON)}`
         case 'violation':
           // The title is the agent's: a secret in it never reaches a Gate (S5 Task 12 follow-up)
-          return `the external reviewer ${name} changed a file without asking (${agentWords(redactAgentText(e.message, Number.MAX_SAFE_INTEGER))}). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.`
+          return `the external reviewer ${name} changed a file without asking (${agentWords(e.message)}). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.`
         default:
           return `the external reviewer ${name} could not be used: ${agentWords(e.message)}`
       }

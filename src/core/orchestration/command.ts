@@ -242,7 +242,8 @@ export interface HostSession {
   /** An agent session (`agt_`, `acp_`) that runs without permission checks: a terminal whose last start gave the agent its
    *  skip flag, or a chat whose permission requests Astera answers itself (its own bypass, or none and Astera's mode is
    *  bypass). Absent otherwise, for every other row, and for an agent's own mode (Antigravity Auto, an OpenCode whose
-   *  version could not be read). */
+   *  version could not be read). A chat that follows Astera's mode has no choice of its own, so only `sessions list`
+   *  settles it for that chat: a create or resume answer leaves it out. */
   skipsChecks?: true
   accountId: string | null
   cwd: string | null

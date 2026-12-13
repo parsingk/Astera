@@ -206,6 +206,7 @@ import {
   agentEndErrorsOf,
   agentRenameValue,
   agentTabAfterSync,
+  readAgentRow,
   agentTabLabel,
   agentTitleAfterClear,
   agentTerminalRefusalMessage,
@@ -2125,9 +2126,9 @@ export default function App(): React.JSX.Element {
       heardSchedRef.current.add(ev.sessionId)
       // A scheduled round that typed into an Antigravity or OpenCode tab and held its Enter back: said on that tab only (the
       // schedule banner and the Claude and Codex panes do not read it)
-      if (ev.typedHeld === true && isAgentTerminalId(ev.sessionId) && agentTabsRef.current.some((a) => a.sessionId === ev.sessionId)) {
-        toast.info(tRef.current('context.preview.agentTypedHeld'))
-      }
+      const held = ev.typedHeld === true && isAgentTerminalId(ev.sessionId) ? agentTabsRef.current.find((a) => a.sessionId === ev.sessionId) : undefined
+      // It names the tab as the tab bar does: with two agent tabs the person tells which input holds the text
+      if (held) toast.info(tRef.current('context.preview.agentTypedHeld', { name: agentTabLabel(held, tRef.current).title }))
       setSchedStates((prev) => {
         if (ev.state === 'off') {
           const { [ev.sessionId]: _dropped, ...rest } = prev
@@ -2172,10 +2173,13 @@ export default function App(): React.JSX.Element {
   // back does. Each state main pushes is kept by id, a tab open for it or not, and an open tab takes it.
   useEffect(() => {
     const offCreated = window.api.on('agentTerminal:created', (info) => {
-      if (agentTabsRef.current.some((a) => a.sessionId === info.id)) {
+      const open = agentTabsRef.current.find((a) => a.sessionId === info.id)
+      if (open) {
         // It lives, whatever the restore's sync guessed
         mapAgentTabs((a) => withAgentHeld(a, info.id))
         void readAgentBody(info.id, true)
+        // Its session may have been resumed from elsewhere, with other facts than its tab was drawn from
+        void readAgentTabRow(info.id, open.route)
       } else void openHeldAgentTerminalRef.current(info.id, true)
     })
     const offState = window.api.on('agentTerminal:state', (s) => {
@@ -2738,11 +2742,21 @@ export default function App(): React.JSX.Element {
     if (!tab) return
     if (h.state && !agentStatesRef.current.has(id)) agentStatesRef.current.set(id, h.state)
     openAgentTerminal(tab, null, background)
+    void readAgentTabRow(id, tab.route)
   }
   const openHeldAgentTerminalRef = useRef(openHeldAgentTerminal)
   openHeldAgentTerminalRef.current = openHeldAgentTerminal
   /** A tab after its session's row: the Host's facts of it (a resume's answer, a list). */
   const takeAgentRow = (row: AgentTerminalRow): void => mapAgentTabs((a) => withAgentRow(a, row))
+  /** The row of a tab adopted after startup (a pty main held with no tab, a session's pty that came back), read from its
+   *  folder's list without holding the tab back: its facts (no permission checks, no state reported) come from the row
+   *  only. A refused or failed read leaves the tab as it is, and an answer for a tab closed meanwhile is dropped. */
+  const readAgentTabRow = async (id: string, route: string): Promise<void> => {
+    if (route === '') return
+    const row = await readAgentRow(localAcpCall(route), id)
+    if (!agentTabsRef.current.some((a) => a.sessionId === id)) return
+    if (row) takeAgentRow(row)
+  }
   /** Once the restore is done: each agent terminal session main holds gets its tab (in the background, as a session the
    *  Host hands back does) and its terminal, and each restored tab what the Host says of its session now, asked once per
    *  folder the tabs' calls go through. */
@@ -7488,7 +7502,7 @@ export default function App(): React.JSX.Element {
             {/* An untitled session (one continued from History starts so) draws no empty item: the bar's gap stays single, as a Claude bar's */}
             {agentBar.title !== '' && <span className="status-item">{agentBar.title}</span>}
             <span className="status-item status-path">{agentBar.cwd}</span>
-            {agentBar.skipsChecks === true && <span className="status-item">{t('settings.agentProfiles.permission.bypass')}</span>}
+            {agentBar.skipsChecks === true && <span className="status-item">{t('session.usage.agentSkipsChecks')}</span>}
             {/* Only the chips the agent fills (Antigravity: no 5-hour bucket); none for OpenCode or a chat */}
             {agentChipsShown(agentBarFacts) && (
               <span className="status-metrics">

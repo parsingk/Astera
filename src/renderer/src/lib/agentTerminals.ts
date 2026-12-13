@@ -365,6 +365,15 @@ export async function sendAgentTerminalCreate(
   return { refusal: agentTerminalRefusalMessage(r, { agent: f.agentName }) }
 }
 
+/** The Host's row of one agent terminal session, read from its folder's list (`sessions-list`, `acp: true`) for a tab
+ *  adopted after startup, whose row no create or resume answered: null when the list was refused, could not be read or
+ *  holds no such session, and the tab then stays as it is. */
+export async function readAgentRow(call: AcpCall, id: string): Promise<AgentTerminalRow | null> {
+  const r = await call('sessions-list', { acp: true }).catch(() => null)
+  if (r?.status !== 200) return null
+  return agentTerminalRowsOf(r.body).find((x) => x.id === id) ?? null
+}
+
 /** An ended session started again on its own conversation (`sessions-resume`): its row, or the refusal in the app's
  *  words (NO_CONVERSATION when its agent never reported one). */
 export async function resumeAgentTerminal(call: AcpCall, tab: AgentTerminalTab): Promise<{ row: AgentTerminalRow } | { refusal: Message }> {

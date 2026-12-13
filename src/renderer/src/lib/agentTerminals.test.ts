@@ -22,6 +22,7 @@ import {
   limitResumeFields,
   endAgentTerminal,
   openAgentTab,
+  readAgentRow,
   renameAgentSession,
   resumeAgentTerminal,
   startAgentTerminal,
@@ -310,6 +311,18 @@ describe('the Host’s commands of an agent terminal', () => {
   it('a resume that worked hands back the session’s row', async () => {
     stubHost(() => ({ status: 200, body: row({ state: 'unknown' }) }))
     expect(await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }))).toEqual({ row: row({ state: 'unknown' }) })
+  })
+
+  // Final review, Important 1: a tab adopted after startup reads its row through its folder's list
+  it('readAgentRow asks sessions-list for the agent rows and hands back the session\u2019s own, else null', async () => {
+    const command = stubHost(() => ({ status: 200, body: [row({ id: 'agt_ffffffffffff' }), row({ skipsChecks: true })] }))
+    expect(await readAgentRow(localAcpCall('D:/work'), AGT)).toEqual(row({ skipsChecks: true }))
+    expect(command.mock.calls).toEqual([['D:/work', 'sessions-list', { acp: true }]])
+    // A list without it, a refused list and a call that failed leave the tab as it is
+    expect(await readAgentRow(localAcpCall('D:/work'), 'agt_000000000000')).toBeNull()
+    stubHost(() => ({ status: 409, body: { error: 'no' } }))
+    expect(await readAgentRow(localAcpCall('D:/work'), AGT)).toBeNull()
+    expect(await readAgentRow(async () => { throw new Error('gone') }, AGT)).toBeNull()
   })
 
   it('stops through sessions-stop, and says a refusal in the app’s words', async () => {

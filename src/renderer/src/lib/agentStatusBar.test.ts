@@ -273,8 +273,14 @@ describe('App.tsx’s status bar', () => {
 
   it('draws one status-item after the folder, only in the agent branch and only when the bar says so', () => {
     const agent = between(') : agentBar ? (', ') : (', bar)
-    expect(agent).toContain("{agentBar.skipsChecks === true && <span className=\"status-item\">{t('settings.agentProfiles.permission.bypass')}</span>}")
+    expect(agent).toContain("{agentBar.skipsChecks === true && <span className=\"status-item\">{t('session.usage.agentSkipsChecks')}</span>}")
     expect(agent.match(/agentBar\.skipsChecks/g)).toHaveLength(1)
+    // A state-worded key of its own, not the settings toggle's label, which reads as a command
+    expect(agent).not.toContain('permission.bypass')
+    expect(translate('ko', 'session.usage.agentSkipsChecks')).toBe('권한 확인 없이 실행')
+    expect(translate('en', 'session.usage.agentSkipsChecks')).toBe('Running without permission checks')
+    expect(translate('ja', 'session.usage.agentSkipsChecks')).toBe('権限確認なしで実行中')
+    expect(translate('es', 'session.usage.agentSkipsChecks')).toBe('Se ejecuta sin comprobar permisos')
     expect(agent.indexOf('agentBar.cwd')).toBeLessThan(agent.indexOf('agentBar.skipsChecks'))
     // The Claude and Codex branch never reads it
     expect(bar.replace(agent, '')).not.toContain('skipsChecks')

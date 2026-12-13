@@ -431,6 +431,35 @@ describe('HistoryIndex with agent sources', () => {
         }
       })
 
+      it('a folder that appears but cannot be watched is logged once and no longer checked', async () => {
+        vi.useFakeTimers()
+        try {
+          const src = fakeSource(async () => [], { watch: () => [{ dir: later(), names: /./ }] })
+          const { absent, watch: lateWatcher, exists } = lateWatch()
+          absent.add(later())
+          let attempts = 0
+          const watch = ((dir: string, opts: unknown, listener: (ev: string, name: string | null) => void) => {
+            if (!absent.has(dir)) {
+              attempts++
+              throw Object.assign(new Error('denied'), { code: 'EPERM' })
+            }
+            return (lateWatcher as unknown as (...a: unknown[]) => unknown)(dir, opts, listener)
+          }) as unknown as typeof fsWatch
+          const logs: string[] = []
+          index = new HistoryIndex(() => [], undefined, undefined, { watch, exists, log: (m: string) => void logs.push(m) }, [src])
+          await index.startBackground()
+          expect(logs).toEqual([])
+          absent.delete(later())
+          await vi.advanceTimersByTimeAsync(5 * 60_000)
+          expect(attempts).toBe(1)
+          expect(logs).toHaveLength(1)
+          expect(logs[0]).toContain('could not watch')
+          expect(vi.getTimerCount()).toBe(0) // the check is off: the manual refresh stays the fallback
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
       it('refresh() retries a missing folder at once', async () => {
         vi.useFakeTimers()
         try {
