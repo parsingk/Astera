@@ -249,8 +249,30 @@ describe('catalog reasons and keys', () => {
   it('limitResume is supported for claude and codex', () => {
     for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.limitResume.status, id).toBe('supported')
   })
+  it('model profiles: OpenCode only, contract tests only; its usage is the reported kind, also unverified', () => {
+    const oc = catalogEntry('opencode')!
+    expect(oc.modelProviderHints).toEqual(['ollama'])
+    expect(oc.capabilities.modelProfiles).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+    expect(oc.capabilities.modelProfiles.evidence!.every(e => e.kind === 'contract')).toBe(true)
+    expect(oc.capabilities.modelProfiles.evidence!.map(e => e.ref)).toEqual(expect.arrayContaining(['src/core/modelProfiles/store.test.ts', 'src/core/modelProfiles/start.test.ts', 'src/host/agentTerminals.test.ts', 'src/host/acpSessions.test.ts']))
+    expect(oc.capabilities.usage).toMatchObject({ status: 'unverified', reason: 'contract tests only', value: 'reported' })
+    expect(oc.capabilities.usage.evidence!.map(e => e.ref)).toEqual(expect.arrayContaining(['src/core/modelProfiles/usage.test.ts', 'src/core/agentHistory/opencodeUsage.test.ts']))
+    for (const id of ['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli']) {
+      expect(catalogEntry(id)!.capabilities.modelProfiles, id).toEqual({ status: 'unsupported' })
+    }
+    expect(customEntry('ext_0123abcd', 'Mine').capabilities.modelProfiles).toEqual({ status: 'unsupported' })
+    // the other ACP agents still report no usage
+    for (const id of ['google-antigravity', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli']) expect(catalogEntry(id)!.capabilities.usage.value, id).toBe('unavailable')
+  })
+  it('claude and codex keep every capability they had', () => {
+    for (const id of ['claude', 'codex']) {
+      const { modelProfiles, ...rest } = catalogEntry(id)!.capabilities
+      expect(modelProfiles).toEqual({ status: 'unsupported' })
+      expect(Object.keys(rest).sort()).toEqual(['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'limitResume', 'mcp', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage'])
+    }
+  })
   it('every entry has exactly the contract capability keys', () => {
-    const keys = ['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'limitResume', 'mcp', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage']
+    const keys = ['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'limitResume', 'mcp', 'modelProfiles', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage']
     for (const e of BUILTIN_CATALOG) expect(Object.keys(e.capabilities).sort()).toEqual(keys)
   })
 })

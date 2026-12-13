@@ -2661,10 +2661,12 @@ astera tasks add --run <runId> --spec "fix the parser" --account acc_c1 --review
   an account before anything opens, an external agent once its model profile is read and before it is spawned. The
   reviewer never runs, and the task is blocked with a question giving the reason `the reviewer runs the same model as
   the work, or its model is unknown`. A task's own reviewer refused so can be replaced with `tasks review --reviewer`.
-  Work that ran on no model profile has an unknown model, so no reviewer would do: its question says to run the work on
-  a model profile, turn off the box or make the task again without the flag, or complete it by hand.
-- A task's own account reviewer on another provider than the work never needs Settings read; on the same provider,
-  Settings are read for the box, and Settings that cannot be read are a question saying so.
+  An external agent's work that ran on no model profile has an unknown model, so no reviewer would do (account work has a
+  known provider): its question says to run the work on a
+  model profile, turn off the box or make the task again without the flag, or complete it by hand.
+- A task's own account reviewer on another provider than the work never needs Settings read; Settings are read
+  for the box when the reviewer's model is not known to differ from the work's, and Settings that cannot be read are a
+  question saying so.
 - A task added to a job's plan with `--require-different-model` keeps it in the copy every run of the job makes.
 - Without either, every review runs as before; only the recorded `model` is new.
 

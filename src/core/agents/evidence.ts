@@ -175,6 +175,18 @@ const RECORDS: readonly EvidenceRecord[] = [
   { agentId: 'google-antigravity', capability: 'configOptions', evidence: r8Run('acp_35ff47e1e032', '1.5.29', 'mode Plan, then Default, picked from the chat\'s mode button while ready; the agent confirmed') },
   { agentId: 'opencode', capability: 'modelSelection', evidence: r8Run('acp_6680e2f9733f', '2.5.1', 'gpt-oss:20b picked in the chat\'s model control and back; the agent confirmed; local Ollama models; no prompt sent') },
   { agentId: 'opencode', capability: 'configOptions', evidence: r8Run('acp_6680e2f9733f', '2.5.1', 'mode Build, Plan, Build picked from the chat\'s mode button; the agent confirmed') },
+  // Model profiles (Ollama) for OpenCode: contract tests with fakes only (a fake Ollama on 127.0.0.1, a fake OpenCode); no real model or real OpenCode run, so these stay unverified.
+  ...([
+    'src/core/modelProfiles/store.test.ts', 'src/core/modelProfiles/endpoint.test.ts', 'src/core/modelProfiles/ollama.test.ts', 'src/core/modelProfiles/opencodeConfig.test.ts',
+    'src/core/modelProfiles/start.test.ts', 'src/host/agentTerminals.test.ts', 'src/host/acpSessions.test.ts', 'src/core/orchestration/command.modelProfileTasks.test.ts',
+    'src/core/orchestration/exec/externalWork.test.ts', 'src/core/orchestration/exec/externalReview.test.ts',
+  ] as const).map((ref): EvidenceRecord => ({
+    agentId: 'opencode', capability: 'modelProfiles', evidence: { kind: 'contract', ref, date: '2026-12-13', note: 'fake Ollama and fake OpenCode; no real model run' }
+  })),
+  // OpenCode's usage comes from its own reports (ACP prompt results) and its store (terminals), read from fixtures.
+  ...(['src/core/modelProfiles/usage.test.ts', 'src/core/agentHistory/opencodeUsage.test.ts'] as const).map((ref): EvidenceRecord => ({
+    agentId: 'opencode', capability: 'usage', evidence: { kind: 'contract', ref, date: '2026-12-13', note: 'fixture reports and a fixture store; no real OpenCode run' }
+  })),
   // Release step 9: the limit wait's pure logic and the Host's timers and sends, driven with fakes; no real agent, account or reset.
   ...(['src/core/agentTerminals/limitResume.test.ts', 'src/host/agentLimitResume.test.ts'] as const).map((ref): EvidenceRecord => ({
     agentId: 'google-antigravity', capability: 'limitResume', evidence: { kind: 'contract', ref, date: '2026-12-12', note: 'fake terminal and fake clock; no real agent or account, and no real limit reset' }
