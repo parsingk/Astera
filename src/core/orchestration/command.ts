@@ -1781,18 +1781,22 @@ export function acpStartRefusal(e: unknown): Reply {
   return bad(`could not start the session: ${message}`)
 }
 
-/** The status of each model profile refusal (model profiles design 3.3), as the managers and `sessions create` give them. */
+/** The status of each model profile refusal (model profiles design 3.3), as the managers and `sessions create` give them.
+ *  MODEL_PROFILE_NOT_SELECTABLE (ruling 29): a chat reopened on its profile whose agent did not take the profile's model,
+ *  a 424 as a failed check is, with its `reason`. */
 const MODEL_PROFILE_STATUS: Readonly<Record<string, number>> = {
   MODEL_PROFILE_UNKNOWN: 404,
   MODEL_PROFILE_ARCHIVED: 409,
   MODEL_PROFILE_UNSUPPORTED: 400,
   MODEL_PROFILE_CHECK_FAILED: 424,
   MODEL_PROFILE_CHANGED: 409,
-  MODEL_PROFILE_NOT_ALLOWED: 403
+  MODEL_PROFILE_NOT_ALLOWED: 403,
+  MODEL_PROFILE_NOT_SELECTABLE: 424
 }
 
 /** A model profile refusal as the caller is answered: `{ error, code }`, with the `reason` (UNSUPPORTED: `agent` or
- *  `runtime`; CHECK_FAILED: the check's failure) and the `details` (CHANGED) it carries. */
+ *  `runtime`; CHECK_FAILED: the check's failure; NOT_SELECTABLE: `no-model-option`, `model-not-offered` or `refused`) and
+ *  the `details` (CHANGED) it carries. */
 const modelProfileRefused = (status: number, error: string, code: string, extra: { reason?: string; details?: Record<string, unknown> } = {}): Reply => ({
   status,
   body: { error, code, ...(extra.reason !== undefined ? { reason: extra.reason } : {}), ...(extra.details !== undefined ? { details: extra.details } : {}) }

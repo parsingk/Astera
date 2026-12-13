@@ -8,7 +8,7 @@ import { ko } from '../i18n/messages/ko'
 import type { ModelProfile, ModelProfilesPort } from './types'
 import { bindingOf } from './store'
 import { opencodeProfileConfig } from './opencodeConfig'
-import { bindingsHeldAfter, heldBindingsOf, modelProfileReopen, modelProfileStart } from './start'
+import { bindingsHeldAfter, heldBindingsOf, modelNotSelectable, modelOptionOf, modelProfileReopen, modelProfileStart, profileModelPick } from './start'
 
 const T = '2026-12-13T00:00:00.000Z'
 const BASE = 'http://127.0.0.1:11434'
@@ -156,5 +156,50 @@ describe('docs/jobs.md on a reopen after a model profile changed', () => {
   it("says the chat's model menu can list OpenCode's own models, and that usage counts under the model that answered", () => {
     expect(para).toContain("채팅의 모델 메뉴에는 프로필의 모델 말고도 OpenCode 자신의 설정에 있는 다른 모델이 보일 수 있습니다")
     expect(para).toContain('답한 모델 아래에')
+  })
+  // Ruling 29: a reopened chat on a profile answers on the profile's model, and a model picked in it before is not kept
+  it("says a reopened chat answers on the profile's model, a model picked in it before is not kept, and an agent that cannot take it is refused", () => {
+    expect(para).toContain('다시 연 채팅은 언제나 프로필의 모델로 답합니다')
+    expect(para).toContain('그 전에 채팅에서 고른 모델은 이어지지 않습니다')
+    expect(para).toContain('`MODEL_PROFILE_NOT_SELECTABLE`')
+    // The old sentence said only that a chat uses the new model
+    expect(para).not.toContain('채팅과 1.x 터미널은 새 모델을 쓰고')
+  })
+})
+
+// Ruling 29: a chat reopened on a model profile is set to the profile's model through its model option, found as the chat's
+// model menu finds it; an agent that offers none, or not the profile's model, is refused, never fallen back from
+describe("a reopened chat's model pick", () => {
+  const b = bindingOf(MOVED)
+  const option = (o: Record<string, unknown> = {}) => ({ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'ollama/gpt-oss:20b', options: [{ value: 'ollama/gpt-oss:20b', name: 'gpt-oss:20b' }, { value: 'ollama/qwen3:4b', name: 'qwen3:4b' }], ...o })
+  const mode = { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'build', options: [{ value: 'build', name: 'Build' }] }
+  it("finds the model option by its category, else by its id 'model'", () => {
+    expect(modelOptionOf([mode, option()])?.id).toBe('model')
+    expect(modelOptionOf([mode, option({ id: 'llm' })])?.id).toBe('llm')
+    expect(modelOptionOf([mode, option({ category: undefined })])?.id).toBe('model')
+    expect(modelOptionOf([mode])).toBeUndefined()
+  })
+  it("picks the binding's model as OpenCode values it, though the agent is on another one or on it already", () => {
+    expect(profileModelPick([mode, option()], b)).toEqual({ ok: true, configId: 'model', value: 'ollama/qwen3:4b' })
+    expect(profileModelPick([option({ currentValue: 'ollama/qwen3:4b' })], b)).toEqual({ ok: true, configId: 'model', value: 'ollama/qwen3:4b' })
+  })
+  it("says why when there is nothing to pick: no model option, or not the binding's model among its values", () => {
+    expect(profileModelPick([], b)).toEqual({ ok: false, reason: 'no-model-option' })
+    expect(profileModelPick([mode], b)).toEqual({ ok: false, reason: 'no-model-option' })
+    expect(profileModelPick([option({ options: [{ value: 'ollama/gpt-oss:20b', name: 'x' }] })], b)).toEqual({ ok: false, reason: 'model-not-offered' })
+    // A value spelled otherwise is not the binding's model: OpenCode answers on the model it names
+    expect(profileModelPick([option({ options: [{ value: 'qwen3:4b', name: 'x' }] })], b)).toEqual({ ok: false, reason: 'model-not-offered' })
+    expect(profileModelPick([option({ type: 'boolean', currentValue: true, options: undefined })], b)).toEqual({ ok: false, reason: 'model-not-offered' })
+  })
+  it('refuses MODEL_PROFILE_NOT_SELECTABLE with its reason, naming the model and the profile, never a revision', () => {
+    for (const reason of ['no-model-option', 'model-not-offered', 'refused'] as const) {
+      const e = modelNotSelectable({ name: 'OpenCode' }, b, reason, reason === 'refused' ? 'the agent said no' : undefined)
+      expect(e).toBeInstanceOf(Error)
+      expect(e).toMatchObject({ code: 'MODEL_PROFILE_NOT_SELECTABLE', reason })
+      expect(e.message).toContain('ollama/qwen3:4b')
+      expect(e.message).toContain('GPT OSS')
+      expect(e.message).not.toMatch(/revision/)
+    }
+    expect(modelNotSelectable({ name: 'OpenCode' }, b, 'refused', 'the agent said no').message).toContain('the agent said no')
   })
 })

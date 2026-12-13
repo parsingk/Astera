@@ -101,7 +101,7 @@ import type { ConvTurn } from '../core/history/convTypes'
 import type { ChatTurn } from '../core/sessions/chatRead'
 import type { NotedThread } from '../core/slack/threadNote'
 import { mergeOpencodeContent } from '../core/modelProfiles/opencodeConfig'
-import { modelProfileReopen, modelProfileStart, type ConversationModel, type ModelProfileStart } from '../core/modelProfiles/start'
+import { modelNotSelectable, modelOptionOf, modelProfileReopen, modelProfileStart, profileModelPick, type ConversationModel, type ModelProfileStart } from '../core/modelProfiles/start'
 import { modelBindingOf } from '../core/modelProfiles/store'
 import type { ModelBinding, ModelProfilesPort } from '../core/modelProfiles/types'
 import { addModelUsage, answerUsageKeyOf, modelUsageRowsOf, observedModelOfOptions } from '../core/modelProfiles/usage'
@@ -323,6 +323,9 @@ const customTitleOf = (r: AcpSessionRecord): string | undefined => (typeof r.cus
 function coded(message: string, code: string, agent?: string): CodedError {
   return Object.assign(new Error(message), { code, ...(agent !== undefined ? { agent } : {}) })
 }
+
+/** A reopened chat whose agent did not take its profile's model (ruling 29, modelNotSelectable). */
+const notSelectable = (e: unknown): e is Error & { code: 'MODEL_PROFILE_NOT_SELECTABLE' } => e instanceof Error && (e as { code?: unknown }).code === 'MODEL_PROFILE_NOT_SELECTABLE'
 
 /** True once `p` settles, false when `ms` pass first. Never rejects. */
 function settledWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
@@ -1140,6 +1143,61 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     return field !== undefined && e instanceof BindingRefused ? e : coded(message, code, agent)
   }
 
+  /** Options the agent confirmed (a set, `sessions option`'s or a reopen's, ruling 29): the record's from now on, written,
+   *  and journaled shaped and redacted as an update of them would be. */
+  function tookOptions(s: Live, options: AcpConfigOption[]): void {
+    s.rec.configOptions = options
+    s.rec.updatedAt = now().toISOString()
+    void persist(s)
+    for (const draft of normalizeUpdate({ update: { sessionUpdate: 'config_option_update', configOptions: options }, replaying: false }, s.turn?.id)) put(s, draft)
+  }
+
+  /** Ruling 29: a chat reopened on a model profile (a native resume, a new chat on its conversation) is set to the
+   *  profile's model once its conversation is open and before anything is sent to it, through the call `sessions option`
+   *  makes: OpenCode 2.x goes on with the conversation's last model at a load whatever its config says (Run 3), and a
+   *  model picked in the chat before is not kept. Set even when the agent says it is on it already (1.x takes the config's
+   *  model). An agent that offers no model option, does not offer the profile's model, refuses it (its error, or no answer
+   *  in time) or confirms another rejects MODEL_PROFILE_NOT_SELECTABLE with that reason; its end meanwhile rejects as it
+   *  is, the reopen's failure. */
+  async function putProfileModel(s: Live, conn: AcpConnection, binding: ModelBinding): Promise<void> {
+    const agent = { name: s.rec.agent.name }
+    const pick = profileModelPick(conn.configOptions(), binding)
+    if (!pick.ok) throw modelNotSelectable(agent, binding, pick.reason)
+    let options: AcpConfigOption[]
+    try {
+      options = await conn.setConfigOption(pick.configId, pick.value)
+    } catch (e) {
+      const refused = e instanceof RangeError || (e instanceof AcpFailure && (e.kind === 'agent-error' || e.kind === 'timeout'))
+      if (!refused || conn.hasExited()) throw e
+      throw modelNotSelectable(agent, binding, 'refused', bothEnds(messageOf(e), LAST_WORDS_MAX))
+    }
+    if (modelOptionOf(options)?.currentValue !== pick.value) throw modelNotSelectable(agent, binding, 'refused', 'it confirmed another model')
+    tookOptions(s, options)
+  }
+
+  /** A native resume whose chat could not be put on its profile's model (ruling 29, putProfileModel): the refusal
+   *  journaled, the agent it started ended and waited for, and the session as it was before the resume, `from` (disconnected
+   *  or unknown) with the options it had (`options`) and the binding it had (a change accepted is not kept); the refusal
+   *  is what the command layer answers. */
+  async function refuseReopen(s: Live, e: Error & { code: string }, from: AcpLifecycle, options: AcpConfigOption[], agent: string): Promise<Error> {
+    const message = bothEnds(e.message, TOOL_TEXT_MAX)
+    put(s, { kind: 'error', payload: { code: e.code, message, agent } })
+    s.lastError = message
+    // Ended, and waited for, so a resume right after never runs a second agent beside it (spec 12.1)
+    s.conn?.dispose()
+    const seen = await lastAgentEnded(s, { kill: false })
+    s.pendingEnd = null
+    put(s, { kind: 'transport.disconnected', payload: { generation: s.rec.generation } })
+    await flushed(s)
+    transition(s, from, 'model-not-selectable', (r) => {
+      r.configOptions = options
+      // One not seen to end is recorded so, and the next resume kills it before it starts another
+      if (!seen) r.exitObserved = false
+      else if (r.exitObserved === false) delete r.exitObserved
+    })
+    return e
+  }
+
   /** Waits at most EXIT_WAIT_MS for the end of the session's last agent process, killed first with `kill` when it is
    *  not seen to have ended. True once it is seen to end, or when this Host started none (a record left by an earlier
    *  Host: this one holds no handle on its processes). */
@@ -1340,7 +1398,23 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
             })
           }
         })
+        // A past conversation opened on a model profile answers on the profile's model (ruling 29): set before the session
+        // reads ready, so before its first prompt. A new conversation starts on the config's model already
+        if (past !== undefined && p.modelBinding !== undefined) await putProfileModel(s, conn, p.modelBinding)
       } catch (e) {
+        if (past !== undefined && notSelectable(e) && !disposed && !s.stopAsked) {
+          // The agent it opened is ended and waited for first: nothing of the start is left, its process included
+          s.conn?.dispose()
+          await lastAgentEnded(s, { kill: false })
+          await forget(s)
+          log(`acp session ${id}: the past conversation ${past.conversationId} opened, but its agent did not take the model profile's model; nothing is kept`)
+          throw e
+        }
+        // An agent the open left running (its model set failed some other way) is ended before anything is said
+        if (s.conn !== null) {
+          s.conn.dispose()
+          await lastAgentEnded(s, { kill: false })
+        }
         if (past !== undefined) {
           const failure = startFailureOf(s, e)
           // The agent started and answered its session/load or session/resume with an error (round 3 fix round, H2): it
@@ -1484,6 +1558,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         )
       if (disposed) throw shuttingDown()
       if (s.stopAsked) throw stopped()
+      // What a reopen refused for its model (ruling 29) leaves the session as
+      const optionsBefore = structuredClone(s.rec.configOptions)
       transition(s, 'recovering', 'resume')
       let conn: AcpConnection
       try {
@@ -1510,13 +1586,18 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           kind: 'transport.reconnected',
           payload: { generation: s.rec.generation, via: `session/${open.kind}`, ...(open.kind === 'load' ? { replayed: s.replayed } : {}) }
         })
+        // A chat on a model profile answers on the profile's model (ruling 29): set before it reads ready, so before
+        // anything is sent to it, and the options it answers with are the ones the app reads from then on
+        if (p.modelBinding !== undefined) await putProfileModel(s, conn, p.modelBinding)
         // The replay is written before the session reads ready
         await flushed(s)
         if (disposed) throw shuttingDown()
         if (s.stopAsked) throw stopped()
         if (s.pendingEnd !== null || conn.hasExited()) throw new AcpFailure('exited', 'the agent ended while the session resumed')
       } catch (e) {
-        const failure = await failResume(s, e, registration.name)
+        // A model the agent did not take leaves the session as it was; any other failure (a stop, the Host leaving
+        // included) leaves it unknown
+        const failure = notSelectable(e) && !disposed && !s.stopAsked ? await refuseReopen(s, e, l, optionsBefore, registration.name) : await failResume(s, e, registration.name)
         await writes
         throw failure
       }
@@ -1808,11 +1889,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         throw coded(`session ${id} is ${s.stopAsked ? 'being stopped' : s.rec.lifecycle}: an option is set only when it is ready`, 'BUSY')
       // The connection checks the id and the value against the agent's live options, never the journal's copy
       const options = await conn.setConfigOption(configId, value)
-      s.rec.configOptions = options
-      s.rec.updatedAt = now().toISOString()
-      void persist(s)
-      // What the agent confirmed, journaled shaped and redacted as an update of it would be
-      for (const draft of normalizeUpdate({ update: { sessionUpdate: 'config_option_update', configOptions: options }, replaying: false }, s.turn?.id)) put(s, draft)
+      // What the agent confirmed: the record's, journaled shaped and redacted as an update of it would be
+      tookOptions(s, options)
       return structuredClone(options)
     },
 

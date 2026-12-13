@@ -259,6 +259,7 @@ export const en: Record<keyof typeof ko, string> = {
   'modelProfiles.refused.unsupportedRuntime': 'Model profiles cannot be used in this runtime',
   'modelProfiles.refused.checkFailed': 'The model profile cannot be used. {reason}',
   'modelProfiles.refused.notAllowed': 'This model profile points at an address that is not allowed',
+  'modelProfiles.refused.notSelectable': "OpenCode could not switch this conversation to the model profile's model, so it was not reopened",
   'modelProfiles.changed.title': 'The model profile changed',
   'modelProfiles.changed.model': "This conversation started on {from}, and the model of the '{name}' profile has since changed to {to}. If you go on, {to} answers from the middle of the conversation.",
   'modelProfiles.changed.keepsLast': 'This terminal conversation goes on with {from}, the model it last used. To switch to {to}, pick it with /models in the terminal.',

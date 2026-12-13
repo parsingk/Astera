@@ -1,5 +1,7 @@
 // The ACP session lifecycle (spec §3.3 plus the plan's Ruling edges). No imports: the renderer lists this file in
-// tsconfig.web.json, so it must stay free of node:* and of any module that reaches it.
+// tsconfig.web.json, so it must stay free of node:* and of any module that reaches it. Ruling 29 adds recovering →
+// disconnected: a native resume refused once its agent answered (a chat on a model profile whose agent did not take the
+// profile's model) closes that agent and leaves the session disconnected, as it was.
 export type AcpLifecycle =
   | 'created' | 'starting' | 'ready' | 'running' | 'awaitingApproval' | 'canceling'
   | 'disconnected' | 'recovering' | 'unknown' | 'closing' | 'closed' | 'failed'
@@ -12,7 +14,7 @@ export const LIFECYCLE_EDGES: Readonly<Record<AcpLifecycle, readonly AcpLifecycl
   awaitingApproval: ['running', 'canceling', 'disconnected', 'failed'],
   canceling: ['ready', 'unknown'],
   disconnected: ['recovering', 'closing'],
-  recovering: ['ready', 'unknown'],
+  recovering: ['ready', 'unknown', 'disconnected'],
   unknown: ['closing', 'recovering'],
   closing: ['closed'],
   closed: [],

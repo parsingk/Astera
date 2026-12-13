@@ -200,7 +200,9 @@ describe('sessions create --model-profile', () => {
       [coded('MODEL_PROFILE_ARCHIVED'), 409, { code: 'MODEL_PROFILE_ARCHIVED' }],
       [coded('MODEL_PROFILE_UNSUPPORTED', { reason: 'agent' }), 400, { code: 'MODEL_PROFILE_UNSUPPORTED', reason: 'agent' }],
       [coded('MODEL_PROFILE_CHECK_FAILED', { reason: 'model-missing' }), 424, { code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'model-missing' }],
-      [coded('MODEL_PROFILE_NOT_ALLOWED'), 403, { code: 'MODEL_PROFILE_NOT_ALLOWED' }]
+      [coded('MODEL_PROFILE_NOT_ALLOWED'), 403, { code: 'MODEL_PROFILE_NOT_ALLOWED' }],
+      // Ruling 29: a chat reopened on its profile whose agent did not take the profile's model
+      [coded('MODEL_PROFILE_NOT_SELECTABLE', { reason: 'model-not-offered' }), 424, { code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'model-not-offered' }]
     ]
     for (const [e, status, expected] of cases) {
       for (const refusal of [agentTerminalStartRefusal, acpStartRefusal]) {

@@ -722,6 +722,8 @@ describe('refusalDetailsOf: a model profile refusal', () => {
     const details = { kind: 'changed', name: 'GPT OSS' }
     expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_CHANGED', details })).toEqual({ code: 'MODEL_PROFILE_CHANGED', details })
     expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_NOT_ALLOWED', details: 'odd' })).toEqual({ code: 'MODEL_PROFILE_NOT_ALLOWED' })
+    // Ruling 29
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'refused' })).toEqual({ code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'refused' })
     expect(refusalDetailsOf({ error: 'x', code: 'CANCELED', details })).toBeUndefined()
   })
 })

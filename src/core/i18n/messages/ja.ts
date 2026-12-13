@@ -251,6 +251,7 @@ export const ja: Catalog = {
   'modelProfiles.refused.unsupportedRuntime': 'この実行環境ではモデルプロファイルを使えません',
   'modelProfiles.refused.checkFailed': 'モデルプロファイルを使えません。{reason}',
   'modelProfiles.refused.notAllowed': '許可されていないアドレスのモデルプロファイルです',
+  'modelProfiles.refused.notSelectable': 'OpenCode がこの会話をモデルプロファイルのモデルに切り替えられなかったため、開き直しませんでした',
   'modelProfiles.changed.title': 'モデルプロファイルが変わりました',
   'modelProfiles.changed.model': "この会話は {from} で始まりましたが、その後 '{name}' プロファイルのモデルが {to} に変わりました。続けると、会話の途中から {to} が答えます。",
   'modelProfiles.changed.keepsLast': 'このターミナルの会話は、最後に使っていた {from} で続きます。{to} に切り替えるには、ターミナルで /models から選んでください。',

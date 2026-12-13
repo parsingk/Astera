@@ -262,6 +262,12 @@ describe('the refusal words', () => {
     expect(words({ status: 424, body: { code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'unreachable' } })).toBe('모델 프로필을 쓸 수 없습니다. 이 주소에 닿지 않습니다')
     expect(words({ status: 424, body: { code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'private' } })).toBe('모델 프로필을 쓸 수 없습니다. 허용하지 않는 주소입니다')
   })
+  // Ruling 29: a chat reopened on its profile whose agent did not take the profile's model; its 424 is the profile's, not
+  // the agent's own start failure
+  it('says a reopen whose model could not be set in its own words, whatever the reason', () => {
+    for (const reason of ['no-model-option', 'model-not-offered', 'refused'])
+      expect(words({ status: 424, body: { code: 'MODEL_PROFILE_NOT_SELECTABLE', reason, agent: 'OpenCode' } })).toBe('OpenCode가 이 대화를 모델 프로필의 모델로 바꾸지 못해 다시 열지 않았습니다')
+  })
   it('the terminal start falls through to the same words', () => {
     expect(agentTerminalRefusalMessage({ status: 404, body: { code: 'MODEL_PROFILE_UNKNOWN' } }, { agent: 'OpenCode' })).toEqual({ key: 'modelProfiles.refused.unknown' })
   })

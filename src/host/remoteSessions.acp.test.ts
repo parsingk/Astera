@@ -377,6 +377,19 @@ describe('sessions-resume through remoteSessions (S5 Task 10)', () => {
     expect((await h.call('sessions-resume', { id: ACP, acceptModelChange: true }, h.cli)).status).toBe(200)
   })
 
+  // Ruling 29: a chat reopened on its model profile whose agent did not take the profile's model, a 424 with its reason
+  it('answers MODEL_PROFILE_NOT_SELECTABLE as a 424 with its reason, and marks nothing', async () => {
+    const h = rig()
+    let marks = 0
+    const refused = Object.assign(new Error('OpenCode does not offer ollama/qwen3:4b'), { code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'model-not-offered', agent: 'OpenCode' })
+    h.acp.resume.mockRejectedValueOnce(refused)
+    expect(await h.remote.change('sessions-resume', { id: ACP, acceptModelChange: true }, () => void (marks += 1))).toEqual({
+      status: 424,
+      body: { error: refused.message, code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'model-not-offered' }
+    })
+    expect(marks).toBe(0)
+  })
+
   it('sessions-resume from a sandboxed session is passed on as boxed, so the manager refuses it', async () => {
     // UA-18: orch.ts gives every remote change its caller's sandbox (remoteCallerOf)
     const h = rig({ sandboxed: 'ses-1' })

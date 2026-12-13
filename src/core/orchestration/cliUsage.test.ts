@@ -369,6 +369,16 @@ describe('cliUsage and docs/cli.md — model usage and each attempt’s model', 
     expect(doc).not.toMatch(/sessions facts/)
     expect(flat).toContain("Astera's status bar shows the model OpenCode says the session runs on now")
   })
+  // Ruling 29: a chat reopened on its model profile is set to the profile's model, and one whose agent cannot take it is
+  // refused with its own code, in the usage and in docs/cli.md alike
+  it('sessions resume says a reopened chat answers on its profile’s model, and names MODEL_PROFILE_NOT_SELECTABLE', () => {
+    const detail = USAGE['sessions-resume'].detail ?? ''
+    for (const said of ['MODEL_PROFILE_NOT_SELECTABLE', 'no-model-option', 'model-not-offered', 'refused', "set to the profile's model"]) {
+      expect(detail, said).toContain(said)
+      expect(flat, said).toContain(said)
+    }
+    expect(flat).toContain('a model picked in the chat before is not kept')
+  })
   it('tasks result names the attempt’s model profile, and unknown only without one', () => {
     for (const field of ['`modelProfileId`', '`modelProfileName`']) {
       expect(USAGE['tasks-result'].detail, field).toContain(field)

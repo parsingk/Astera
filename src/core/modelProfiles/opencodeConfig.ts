@@ -6,6 +6,13 @@ import type { ModelBinding } from './types'
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
+/** The provider the inline config names a binding's Ollama under (it replaces the one OpenCode would detect). */
+const PROVIDER = 'ollama'
+
+/** The model the inline config starts OpenCode on for a binding, which is also the value OpenCode's `model` config option
+ *  takes for it: `<provider>/<model>` (ruling 29: a reopened chat is set to it). */
+export const opencodeModelOf = (b: Pick<ModelBinding, 'modelId'>): string => `${PROVIDER}/${b.modelId}`
+
 /** The inline config that starts OpenCode on a binding's Ollama model: a provider named `ollama` at the binding's address
  *  (it replaces the Ollama OpenCode would detect by itself, measured), the binding's model to start on, and OpenCode's own
  *  hosted provider turned off. `extraModels` are listed after the binding's own model, for OpenCode's model menu; the
@@ -14,7 +21,7 @@ export function opencodeProfileConfig(b: ModelBinding, extraModels: readonly str
   const ids = [...new Set([b.modelId, ...extraModels])]
   return {
     provider: {
-      ollama: {
+      [PROVIDER]: {
         npm: '@ai-sdk/openai-compatible',
         name: 'Ollama',
         options: { baseURL: `${b.baseUrl}/v1` },
@@ -22,7 +29,7 @@ export function opencodeProfileConfig(b: ModelBinding, extraModels: readonly str
         models: Object.fromEntries(ids.map((id) => [id, { name: id }]))
       }
     },
-    model: `ollama/${b.modelId}`,
+    model: opencodeModelOf(b),
     disabled_providers: ['opencode']
   }
 }

@@ -87,6 +87,13 @@ describe('model profiles catalog', () => {
       for (const lang of LANGS) expect(CATALOGS[lang].messages[`modelProfiles.changed.${key}` as keyof typeof ko], `${lang} ${key}`).toBeTruthy()
   })
 
+  // Ruling 29: a chat reopened on its profile whose agent did not take the profile's model is not reopened
+  it('has the copy of a reopen whose model could not be set, and every language says it', () => {
+    expect(CATALOGS.ko.messages['modelProfiles.refused.notSelectable' as keyof typeof CATALOGS.ko.messages]).toBe('OpenCode가 이 대화를 모델 프로필의 모델로 바꾸지 못해 다시 열지 않았습니다')
+    expect(CATALOGS.en.messages['modelProfiles.refused.notSelectable' as keyof typeof CATALOGS.ko.messages]).toBe("OpenCode could not switch this conversation to the model profile's model, so it was not reopened")
+    for (const lang of LANGS) expect(CATALOGS[lang].messages['modelProfiles.refused.notSelectable' as keyof typeof CATALOGS.ko.messages], lang).toBeTruthy()
+  })
+
   // Task 9: the status bar's observed model and tokens
   it('has the status bar copy, and every language says it', () => {
     const ko = CATALOGS.ko.messages

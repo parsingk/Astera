@@ -44,7 +44,9 @@ const RULING_EDGES: [L, L][] = [
   ['ready', 'failed'],
   ['awaitingApproval', 'failed'],
   ['disconnected', 'closing'],
-  ['unknown', 'recovering']
+  ['unknown', 'recovering'],
+  // Ruling 29: a reopen refused once its agent answered (a chat whose profile's model could not be set) is left as it was
+  ['recovering', 'disconnected']
 ]
 const walk = (s: string): L[] => s.split(' ') as L[]
 const PLAN_PATHS = [
@@ -56,15 +58,16 @@ const PLAN_PATHS = [
   'ready closing closed', 'running canceling ready closing closed', 'running canceling unknown closing closed',
   'recovering unknown closing closed', 'starting closing closed', 'disconnected closing closed',
   'failed closing closed', 'unknown closing closed',
-  'disconnected recovering ready', 'disconnected recovering unknown', 'unknown recovering ready'
+  'disconnected recovering ready', 'disconnected recovering unknown', 'unknown recovering ready',
+  'disconnected recovering disconnected', 'unknown recovering unknown'
 ]
 
 describe('lifecycle table', () => {
-  it('has the 21 spec edges and 7 ruling edges and nothing else', () => {
+  it('has the 21 spec edges and 8 ruling edges and nothing else', () => {
     expect(SPEC_EDGES).toHaveLength(21)
-    expect(RULING_EDGES).toHaveLength(7)
+    expect(RULING_EDGES).toHaveLength(8)
     const all = Object.values(LIFECYCLE_EDGES).reduce((n, t) => n + t.length, 0)
-    expect(all).toBe(28)
+    expect(all).toBe(29)
     expect(LIFECYCLE_EDGES.closed).toEqual([])
   })
   it('has exactly the spec and ruling edges', () => {

@@ -7,7 +7,12 @@
 // A conversation reopened on the profile its session started on (design 3.5, modelProfileReopen) is held to the profile
 // as it is now: the same one is put on again, and one that changed or went is refused MODEL_PROFILE_CHANGED until the
 // person accepts the change.
-import { opencodeProfileConfig } from './opencodeConfig'
+//
+// A chat reopened on a profile (ruling 29) is then set to the profile's model through its model option once its
+// conversation is open (profileModelPick): OpenCode 2.x goes on with the conversation's last model at a load, whatever
+// its config says. An agent that offers no model option, does not offer the profile's model or does not take it is
+// refused MODEL_PROFILE_NOT_SELECTABLE (modelNotSelectable), never left on another model.
+import { opencodeModelOf, opencodeProfileConfig } from './opencodeConfig'
 import { ollamaFailureSentence } from './ollama'
 import { bindingChange, bindingOf, findModelProfile, modelBindingOf } from './store'
 import type { ModelBinding, ModelBindingChange, ModelProfile, ModelProfileStore, ModelProfilesPort } from './types'
@@ -173,4 +178,49 @@ export async function modelProfileReopen(
   if (change.kind === 'gone' || profile === null) return {}
   // The model it leaves, which a 2.x terminal's conversation may still be on; an address that moved leaves none
   return putOn(profile, bindingOf(profile), o.keepsLast && change.from.modelId !== change.to.modelId ? [change.from.modelId] : [])
+}
+
+/** Why a reopened chat could not be set to its profile's model (ruling 29): the agent offers no model option, does not
+ *  offer the profile's model among its values, or did not take it (an error, no answer in time, or another model
+ *  confirmed). */
+export type ModelNotSelectableReason = 'no-model-option' | 'model-not-offered' | 'refused'
+
+/** The model option among a session's config options, found as the chat's model menu finds it (ADR-UA-24,
+ *  acpModelControl.ts): the one in the `model` category, else the one whose id is `model`. */
+export function modelOptionOf<T extends { id: string; category?: string }>(options: readonly T[]): T | undefined {
+  return options.find((o) => o.category === 'model') ?? options.find((o) => o.id === 'model')
+}
+
+/** What a chat reopened on `binding` sets (ruling 29): its model option to the binding's model as OpenCode values it
+ *  (opencodeModelOf), whatever the agent says it is on now, so a 1.x agent already on it is set once more. A value spelled
+ *  otherwise is not the binding's model. Or why there is nothing to set. */
+export function profileModelPick(
+  options: ReadonlyArray<{ id: string; category?: string; type: string; options?: ReadonlyArray<{ value: string }> }>,
+  binding: Pick<ModelBinding, 'modelId'>
+): { ok: true; configId: string; value: string } | { ok: false; reason: Exclude<ModelNotSelectableReason, 'refused'> } {
+  const option = modelOptionOf(options)
+  if (option === undefined) return { ok: false, reason: 'no-model-option' }
+  const value = opencodeModelOf(binding)
+  if (option.type !== 'select' || !(option.options ?? []).some((v) => v.value === value)) return { ok: false, reason: 'model-not-offered' }
+  return { ok: true, configId: option.id, value }
+}
+
+/** The refusal of a chat reopened on `binding` whose agent could not be set to the profile's model (ruling 29), with its
+ *  reason; `why`, for one the agent did not take, says what it answered. The model is named as OpenCode values it, and
+ *  the profile by name, never a revision. */
+export function modelNotSelectable(
+  agent: { name: string },
+  binding: Pick<ModelBinding, 'name' | 'modelId'>,
+  reason: ModelNotSelectableReason,
+  why?: string
+): Error & { code: 'MODEL_PROFILE_NOT_SELECTABLE'; reason: ModelNotSelectableReason } {
+  const model = opencodeModelOf(binding)
+  const what =
+    reason === 'no-model-option'
+      ? `${agent.name} offers no model to pick, so the conversation cannot be put on ${model}, model profile ${binding.name}'s model`
+      : reason === 'model-not-offered'
+        ? `${agent.name} does not offer ${model}, model profile ${binding.name}'s model`
+        : `${agent.name} did not take ${model}, model profile ${binding.name}'s model${why !== undefined && why !== '' ? ` (${why})` : ''}`
+  const message = `${what}: the conversation was not reopened, and the session is left as it was`
+  return Object.assign(new Error(message), { code: 'MODEL_PROFILE_NOT_SELECTABLE' as const, reason })
 }

@@ -263,6 +263,7 @@ export const ko = {
   'modelProfiles.refused.unsupportedRuntime': '이 실행 환경에서는 모델 프로필을 쓸 수 없습니다',
   'modelProfiles.refused.checkFailed': '모델 프로필을 쓸 수 없습니다. {reason}',
   'modelProfiles.refused.notAllowed': '허용하지 않는 주소의 모델 프로필입니다',
+  'modelProfiles.refused.notSelectable': 'OpenCode가 이 대화를 모델 프로필의 모델로 바꾸지 못해 다시 열지 않았습니다',
   'modelProfiles.changed.title': '모델 프로필이 바뀌었습니다',
   'modelProfiles.changed.model': "이 대화는 {from}로 시작했는데, 그 뒤에 '{name}' 프로필의 모델이 {to}로 바뀌었습니다. 이어 가면 대화 중간부터 {to}가 답합니다.",
   'modelProfiles.changed.keepsLast': '이 터미널 대화는 마지막에 쓰던 {from}로 이어집니다. {to}로 바꾸려면 터미널에서 /models로 고르세요.',

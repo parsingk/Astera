@@ -251,6 +251,7 @@ export const es: Catalog = {
   'modelProfiles.refused.unsupportedRuntime': 'Los perfiles de modelo no se pueden usar en este entorno',
   'modelProfiles.refused.checkFailed': 'No se puede usar el perfil de modelo. {reason}',
   'modelProfiles.refused.notAllowed': 'Este perfil de modelo apunta a una dirección no permitida',
+  'modelProfiles.refused.notSelectable': 'OpenCode no pudo cambiar esta conversación al modelo del perfil de modelo, así que no se volvió a abrir',
   'modelProfiles.changed.title': 'El perfil de modelo cambió',
   'modelProfiles.changed.model': "Esta conversación empezó con {from} y después el modelo del perfil '{name}' cambió a {to}. Si continúas, {to} responde desde la mitad de la conversación.",
   'modelProfiles.changed.keepsLast': 'Esta conversación de terminal continúa con {from}, el último modelo que usó. Para cambiar a {to}, elígelo con /models en la terminal.',

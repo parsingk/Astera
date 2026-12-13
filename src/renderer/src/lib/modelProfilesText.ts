@@ -69,6 +69,10 @@ export function modelProfileRefusalMessage(r: { status: number; body: unknown },
       return { key: 'modelProfiles.refused.checkFailed', params: { reason: { key: checkKey(typeof b.reason === 'string' ? b.reason : ''), params: { model } } } }
     case 'MODEL_PROFILE_NOT_ALLOWED':
       return { key: 'modelProfiles.refused.notAllowed' }
+    // A chat reopened on its profile whose agent did not take the profile's model (ruling 29): not reopened, whatever the
+    // reason
+    case 'MODEL_PROFILE_NOT_SELECTABLE':
+      return { key: 'modelProfiles.refused.notSelectable' }
     // A reopening whose profile changed, where no one was asked (modelProfileChange.ts asks where a person reopens it)
     case 'MODEL_PROFILE_CHANGED':
       return { key: 'modelProfiles.changed.title' }

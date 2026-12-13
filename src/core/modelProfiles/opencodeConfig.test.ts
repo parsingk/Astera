@@ -1,7 +1,7 @@
 // The inline config an OpenCode session runs on a model profile with, and its merge into the person's own
 // OPENCODE_CONFIG_CONTENT (model profiles design 3.3, 3.4; measured in r12-model-profile-measured.md).
 import { describe, it, expect } from 'vitest'
-import { mergeOpencodeContent, opencodeProfileConfig } from './opencodeConfig'
+import { mergeOpencodeContent, opencodeModelOf, opencodeProfileConfig } from './opencodeConfig'
 import type { ModelBinding } from './types'
 
 const binding = (over: Partial<ModelBinding> = {}): ModelBinding => ({
@@ -18,6 +18,15 @@ const binding = (over: Partial<ModelBinding> = {}): ModelBinding => ({
 })
 
 const ASK = { edit: 'ask', bash: 'ask', webfetch: 'ask' }
+
+// Ruling 29: the value a reopened chat sets its model option to is the model the inline config starts it on
+describe('opencodeModelOf', () => {
+  it("is the inline config's provider and the binding's model, as OpenCode's model option values it", () => {
+    expect(opencodeModelOf(binding())).toBe('ollama/gpt-oss:20b')
+    expect(opencodeModelOf(binding({ modelId: 'timHan/llama3.2korean3B4QKM:latest' }))).toBe('ollama/timHan/llama3.2korean3B4QKM:latest')
+    expect(opencodeProfileConfig(binding({ modelId: 'qwen3:4b' })).model).toBe(opencodeModelOf(binding({ modelId: 'qwen3:4b' })))
+  })
+})
 
 describe('opencodeProfileConfig', () => {
   it("is the measured config: an `ollama` provider at the binding's address, its model, OpenCode's own provider off", () => {

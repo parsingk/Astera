@@ -2622,23 +2622,50 @@ describe('a model profile', () => {
     return { port, checks }
   }
   /** The scripted agent as a registration of OpenCode's preset: its program is `opencode.exe` in the fakes folder, which
-   *  the scripted factory never runs. `loadSession`: it offers session/load, for a start on a past conversation. */
-  function opencodeScripted(o: { loadSession?: boolean } = {}) {
-    const a = scriptedAgent(
-      o.loadSession === true
-        ? {
-            on: (msg, say) => {
-              if (msg.method !== 'initialize') return undefined
-              setImmediate(() => say({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'opencode', version: '2.5.1' } } }))
-              return true
-            }
+   *  the scripted factory never runs. `loadSession`: it offers session/load, for a start on a past conversation.
+   *  As OpenCode does, it offers its model option (`model`, its values `provider/model`) with every open: `models` its
+   *  values (null: no model option at all), `current` the one it is on at first. It stays on the model it was last on,
+   *  every process of it, as 2.x goes on with a conversation's last model whatever its config says (Run 3). A
+   *  session/set_config_option of a value it offers is confirmed (`set: 'take'`), answered with an error (`'refuse'`), or
+   *  answered with the model it was on (`'ignore'`). `usage`: each prompt result's usage, in order. `lines`: what it was
+   *  sent, oldest first. */
+  function opencodeScripted(
+    o: { loadSession?: boolean; models?: string[] | null; current?: string; set?: 'take' | 'refuse' | 'ignore'; usage?: Array<Record<string, unknown> | undefined> } = {}
+  ) {
+    const lines: AgentLine[] = []
+    const models = o.models === undefined ? ['ollama/gpt-oss:20b', 'ollama/qwen3:4b'] : o.models
+    let current = o.current ?? models?.[0] ?? ''
+    let prompts = 0
+    const optionsNow = (): Array<Record<string, unknown>> =>
+      models === null ? [] : [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: current, options: models.map((m) => ({ value: m, name: m })) }]
+    const a = scriptedAgent({
+      on: (msg, say) => {
+        lines.push(msg)
+        const answer = (result: object): void => void setImmediate(() => say({ id: msg.id, result }))
+        if (msg.method === 'initialize') {
+          if (o.loadSession !== true) return undefined
+          answer({ protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'opencode', version: '2.5.1' } })
+          return true
+        }
+        if (msg.method === 'session/new') answer({ sessionId: 's1', configOptions: optionsNow() })
+        else if (msg.method === 'session/load' || msg.method === 'session/resume') answer({ configOptions: optionsNow() })
+        else if (msg.method === 'session/set_config_option') {
+          if (o.set === 'refuse') setImmediate(() => say({ id: msg.id, error: { code: -32602, message: 'that model cannot be used now' } }))
+          else {
+            if (o.set !== 'ignore') current = String(msg.params?.value)
+            answer({ configOptions: optionsNow() })
           }
-        : {}
-    )
+        } else if (msg.method === 'session/prompt') {
+          const usage = o.usage?.[prompts++]
+          answer({ stopReason: 'end_turn', ...(usage !== undefined ? { usage } : {}) })
+        } else return undefined
+        return true
+      }
+    })
     const program = path.join(fakes, 'opencode.exe')
     fs.writeFileSync(program, '')
     const reg: ExternalReviewer = { id: AGENT_ID, name: 'OpenCode', command: program, args: ['acp'], preset: 'opencode' }
-    return { ...a, reg }
+    return { ...a, reg, lines }
   }
   const configOf = (env: Record<string, string | undefined> | undefined): Record<string, unknown> => JSON.parse(String(env?.OPENCODE_CONFIG_CONTENT)) as Record<string, unknown>
 
@@ -2779,8 +2806,11 @@ describe('a model profile', () => {
     }
     /** A chat started on STARTED (or on nothing) by a Host that has ended since; the store then holds `now`, and the next
      *  Host is up with the session disconnected. */
-    async function leftBehind(now: ModelProfile[], o: { profile?: boolean; conversation?: boolean; deps?: Partial<AcpSessionDeps> } = {}) {
-      const a = opencodeScripted({ loadSession: true })
+    async function leftBehind(
+      now: ModelProfile[],
+      o: { profile?: boolean; conversation?: boolean; deps?: Partial<AcpSessionDeps>; agent?: Parameters<typeof opencodeScripted>[0]; unknown?: boolean } = {}
+    ) {
+      const a = opencodeScripted({ loadSession: true, ...o.agent })
       const live = livePort([STARTED])
       const deps = { spawn: a.factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH }), modelProfiles: live.port }
       const first = managerOf([a.reg], deps)
@@ -2789,13 +2819,15 @@ describe('a model profile', () => {
         { callerBoxed: false }
       )
       await first.m.dispose()
+      // A session whose last end was not seen, left unknown rather than disconnected
+      if (o.unknown === true) await writeAcpRegistry(profileDir, (await readAcpRegistry(profileDir)).map((r) => ({ ...r, lifecycle: 'unknown' as const })))
       live.set(now)
       live.checks.length = 0
       live.reads.length = 0
       const next = managerOf([a.reg], { ...deps, ...o.deps })
       await next.m.start()
-      expect(next.m.record(row.id)?.lifecycle).toBe('disconnected')
-      return { ...next, ...live, id: row.id }
+      expect(next.m.record(row.id)?.lifecycle).toBe(o.unknown === true ? 'unknown' : 'disconnected')
+      return { ...next, ...live, id: row.id, lines: a.lines, procs: a.procs }
     }
 
     it('refuses a native resume as MODEL_PROFILE_CHANGED and spawns, checks and writes nothing; accepted, it opens on the profile as it is now', async () => {
@@ -2955,6 +2987,154 @@ describe('a model profile', () => {
       const row = await h.m.create({ agentId: AGENT_ID, cwd, conversation: { id: CONV, store: 'opencode-v2' }, modelProfile: other.id }, { callerBoxed: false })
       expect(row.model).toEqual(bindingOf(other))
       expect(configOf(h.spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(other)))
+    })
+
+    // Ruling 29 (task-12-run-report.md, Run 3): OpenCode 2.x goes on with a conversation's last model when it loads it,
+    // whatever its config says, so every reopen of a chat on a model profile (a native resume, a new chat on its
+    // conversation from History) sets the chat's model option to the profile's model once the conversation is open and
+    // before anything is sent. A model picked in the chat before is not kept. No silent fallback: an agent that offers no
+    // model option, does not offer the profile's model or does not take it leaves the reopen refused
+    // MODEL_PROFILE_NOT_SELECTABLE, its agent closed and the session as it was
+    describe("a reopened chat answers on its profile's model (ruling 29)", () => {
+      const asked = (lines: AgentLine[]): string[] => lines.flatMap((l) => (l.method !== undefined ? [l.method] : []))
+      const setsOf = (lines: AgentLine[]): Array<Record<string, unknown> | undefined> =>
+        lines.filter((l) => l.method === 'session/set_config_option').map((l) => ({ configId: l.params?.configId, value: l.params?.value }))
+      const modelNow = (options: Array<{ category?: string; currentValue: unknown }> | undefined): unknown => options?.find((o) => o.category === 'model')?.currentValue
+
+      it("sets the model option to the binding's after the load and before the first prompt, though the load named another model", async () => {
+        const h = await leftBehind([MOVED])
+        const from = h.lines.length
+        const row = await h.m.resume(h.id, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false })
+        expect(row).toMatchObject({ lifecycle: 'ready', model: bindingOf(MOVED) })
+        expect(setsOf(h.lines.slice(from))).toEqual([{ configId: 'model', value: 'ollama/qwen3:4b' }])
+        // The options the app reads once the resume answers are the ones after the set, on the record and on the disk
+        expect(modelNow(h.m.facts(h.id)?.configOptions)).toBe('ollama/qwen3:4b')
+        expect(modelNow((await onDisk(h.id))?.configOptions)).toBe('ollama/qwen3:4b')
+        // Journaled as the agent confirmed it
+        expect(ofKind<{ configOptions?: unknown[] }>(h.id, 'config.updated').at(-1)?.configOptions).toEqual([expect.objectContaining({ currentValue: 'ollama/qwen3:4b' })])
+        await h.m.send(h.id, 'go')
+        await until(() => h.m.record(h.id)?.lifecycle === 'ready')
+        expect(asked(h.lines.slice(from))).toEqual(['initialize', 'session/load', 'session/set_config_option', 'session/prompt'])
+      })
+
+      // Requirement 4: the usage follows the model that answers
+      it("keys the reopened chat's next turn under the binding's model, though the load said another model before the set", async () => {
+        const h = await leftBehind([MOVED], { agent: { usage: [{ inputTokens: 3, outputTokens: 1, totalTokens: 4 }] } })
+        await h.m.resume(h.id, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false })
+        await h.m.send(h.id, 'go')
+        await until(() => h.m.record(h.id)?.usage !== undefined && h.m.record(h.id)?.lifecycle === 'ready')
+        expect(h.m.record(h.id)?.usage).toEqual([
+          { agentId: AGENT_ID, modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: MOVED.id, runtimeId: 'local', billingKind: 'local', attempts: 1, tokens: { input: 3, output: 1, total: 4 } }
+        ])
+      })
+
+      it('sets it once again when the agent is already on it (1.x takes the config’s model), and a model picked in the chat before is not kept', async () => {
+        const h = await leftBehind([STARTED])
+        const from = h.lines.length
+        await h.m.resume(h.id, { checkpoint: false }, { callerBoxed: false })
+        expect(setsOf(h.lines.slice(from))).toEqual([{ configId: 'model', value: 'ollama/gpt-oss:20b' }])
+        // A person picks another model in the chat; the agent's process then ends
+        await h.m.setOption(h.id, 'model', 'ollama/qwen3:4b')
+        h.spawns.at(-1)!.proc.kill()
+        await until(() => h.m.record(h.id)?.lifecycle === 'disconnected')
+        const again = h.lines.length
+        await h.m.resume(h.id, { checkpoint: false }, { callerBoxed: false })
+        expect(setsOf(h.lines.slice(again))).toEqual([{ configId: 'model', value: 'ollama/gpt-oss:20b' }])
+        expect(modelNow(h.m.facts(h.id)?.configOptions)).toBe('ollama/gpt-oss:20b')
+      })
+
+      it('a chat on no profile is not touched: no set at its resume', async () => {
+        const h = await leftBehind([MOVED], { profile: false })
+        const from = h.lines.length
+        await h.m.resume(h.id, { checkpoint: false }, { callerBoxed: false })
+        expect(setsOf(h.lines.slice(from))).toEqual([])
+      })
+
+      it('another agent’s chat is not touched, though it offers a model option', async () => {
+        const a = opencodeScripted({ loadSession: true })
+        const program = path.join(fakes, 'other-agent.exe')
+        fs.writeFileSync(program, '')
+        const plain: ExternalReviewer = { id: AGENT_ID, name: 'Other', command: program, args: [] }
+        const first = managerOf([plain], { spawn: a.factory, env: () => ({ PATH: process.env.PATH }) })
+        const row = await first.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+        await first.m.dispose()
+        const next = managerOf([plain], { spawn: a.factory, env: () => ({ PATH: process.env.PATH }) })
+        await next.m.start()
+        const from = a.lines.length
+        expect(await next.m.resume(row.id, { checkpoint: false }, { callerBoxed: false })).toMatchObject({ lifecycle: 'ready' })
+        expect(setsOf(a.lines.slice(from))).toEqual([])
+      })
+
+      it('a fresh start and a checkpoint restart start on the config’s model: no set', async () => {
+        const h = await leftBehind([MOVED])
+        const from = h.lines.length
+        const restarted = await h.m.resume(h.id, { checkpoint: true, acceptModelChange: true }, { callerBoxed: false })
+        expect(restarted.model).toEqual(bindingOf(MOVED))
+        const fresh = await h.m.create({ agentId: AGENT_ID, cwd, modelProfile: MOVED.id }, { callerBoxed: false })
+        expect(fresh.model).toEqual(bindingOf(MOVED))
+        expect(asked(h.lines.slice(from))).not.toContain('session/set_config_option')
+      })
+
+      it.each([
+        ['offers no model option', { models: null }, 'no-model-option', false],
+        ["does not offer the profile's model", { models: ['ollama/gpt-oss:20b'] }, 'model-not-offered', false],
+        ['refuses the set', { set: 'refuse' as const }, 'refused', true],
+        ['confirms another model', { set: 'ignore' as const }, 'refused', true]
+      ])('an agent that %s refuses the reopen MODEL_PROFILE_NOT_SELECTABLE: its agent closed, the session as it was', async (_what, agent, reason, setSent) => {
+        const h = await leftBehind([MOVED], { agent })
+        const rowBefore = h.m.rows().find((r) => r.id === h.id)
+        const before = await onDisk(h.id)
+        const from = h.lines.length
+        const e = (await errorOf(h.m.resume(h.id, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false }))) as Error & { code?: string; reason?: string }
+        expect(e).toMatchObject({ code: 'MODEL_PROFILE_NOT_SELECTABLE', reason })
+        expect(e.message).toContain('qwen3:4b')
+        expect(e.message).not.toMatch(/revision/)
+        expect(setsOf(h.lines.slice(from))).toHaveLength(setSent ? 1 : 0)
+        // Nothing was sent to it, and its process is ended
+        expect(asked(h.lines.slice(from))).not.toContain('session/prompt')
+        expect(h.procs.at(-1)?.killed).toBe(true)
+        await until(() => h.procs.at(-1)?.exitedAt !== null)
+        // The row as it was, the record too: disconnected, on the binding it had, with the options it had
+        expect(h.m.rows().find((r) => r.id === h.id)).toEqual(rowBefore)
+        const after = await onDisk(h.id)
+        expect(after?.lifecycle).toBe('disconnected')
+        expect(after?.modelBinding).toEqual(bindingOf(STARTED))
+        expect(after?.configOptions).toEqual(before?.configOptions)
+        expect(after?.startedAt).toBe(before?.startedAt)
+        expect(after).not.toHaveProperty('uncertain')
+        expect(states(h.id).at(-1)).toBe('recovering>disconnected')
+        expect(ofKind<{ code: string }>(h.id, 'error').at(-1)?.code).toBe('MODEL_PROFILE_NOT_SELECTABLE')
+        // It can be asked again (not busy), and is refused the same way
+        expect(await errorOf(h.m.resume(h.id, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false }))).toMatchObject({ code: 'MODEL_PROFILE_NOT_SELECTABLE', reason })
+      })
+
+      it('a session left unknown stays unknown when the reopen is refused', async () => {
+        const h = await leftBehind([MOVED], { agent: { models: ['ollama/gpt-oss:20b'] }, unknown: true })
+        expect(await errorOf(h.m.resume(h.id, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false }))).toMatchObject({ code: 'MODEL_PROFILE_NOT_SELECTABLE' })
+        expect(h.m.record(h.id)?.lifecycle).toBe('unknown')
+        expect(states(h.id).at(-1)).toBe('recovering>unknown')
+      })
+
+      it('a new chat on the conversation from History is set to the profile’s model before its first prompt', async () => {
+        const h = await leftBehind([MOVED], { conversation: true })
+        const from = h.lines.length
+        const row = await h.m.create({ agentId: AGENT_ID, cwd, conversation: { id: CONV, store: 'opencode-v2' }, acceptModelChange: true, prompt: 'go on' }, { callerBoxed: false })
+        expect(row.model).toEqual(bindingOf(MOVED))
+        expect(asked(h.lines.slice(from))).toEqual(['initialize', 'session/load', 'session/set_config_option', 'session/prompt'])
+        expect(setsOf(h.lines.slice(from))).toEqual([{ configId: 'model', value: 'ollama/qwen3:4b' }])
+        expect(modelNow(h.m.facts(row.id)?.configOptions)).toBe('ollama/qwen3:4b')
+      })
+
+      it('a new chat on the conversation from History whose model cannot be set leaves nothing', async () => {
+        const h = await leftBehind([MOVED], { conversation: true, agent: { models: ['ollama/gpt-oss:20b'] } })
+        const from = h.lines.length
+        const e = await errorOf(h.m.create({ agentId: AGENT_ID, cwd, conversation: { id: CONV, store: 'opencode-v2' }, acceptModelChange: true, prompt: 'go on' }, { callerBoxed: false }))
+        expect(e).toMatchObject({ code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'model-not-offered' })
+        expect(asked(h.lines.slice(from))).not.toContain('session/prompt')
+        expect(h.procs.at(-1)?.killed).toBe(true)
+        expect(h.m.rows().map((r) => r.id)).toEqual([h.id])
+        expect((await readAcpRegistry(profileDir)).map((r) => r.id)).toEqual([h.id])
+      })
     })
   })
 
