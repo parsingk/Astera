@@ -435,6 +435,19 @@ describe('sessions send with attachments', () => {
     expect((await send(stubAcp({ prompt: null }), app, [{ kind: 'link', path: path.join(dir, 'x.ts') }])).status).toBe(200)
   })
 
+  it('images over 20 MiB in all are refused 400 ATTACHMENTS_TOO_LARGE, exactly 20 MiB passes', async () => {
+    const acp = stubAcp()
+    const MIB = 1024 * 1024
+    // three 5 MiB images and one 5 MiB: 20 MiB exactly
+    const four = [0, 1, 2, 3].map((i) => ({ kind: 'image', path: png(`t${i}.png`, 5 * MIB), mime: 'image/png' }))
+    expect((await send(acp, app, four)).status).toBe(200)
+    const over = [...four, { kind: 'image', path: png('t4.png', 1), mime: 'image/png' }]
+    const r = await send(acp, app, over)
+    expect(r.status).toBe(400)
+    expect(r.body).toMatchObject({ code: 'ATTACHMENTS_TOO_LARGE' })
+    expect(acp.send).toHaveBeenCalledTimes(1)
+  })
+
   it('21 attachments are refused', async () => {
     const acp = stubAcp()
     const many = (n: number) => Array.from({ length: n }, (_, i) => ({ kind: 'link', path: path.join(dir, `f${i}.ts`) }))

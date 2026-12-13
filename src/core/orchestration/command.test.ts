@@ -11904,6 +11904,23 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       expect((await s.as({ sessionId: 'coordE', role: 'cli' }, 'agents-eligible', { run: 'rOther' })).status).toBe(200)
       expect((await s.as(s.person, 'agents-eligible', { run: 'rOther' })).status).toBe(200)
     })
+
+    // A Job with no Run yet is no Run id: a worker naming it is out of scope, as for a Run it does not work on
+    it('a worker session naming a Job with no Run yet is refused PERMISSION_DENIED', async () => {
+      const s = setup({ registrations: [CUSTOM] })
+      await withRuns(s, false, {
+        jobs: [
+          { id: 'jE', objective: 'o', cwd: 'D:/p', createdAt: NOW } as never,
+          { id: 'jUnrun', objective: 'o', cwd: 'D:/p', createdAt: NOW } as never
+        ],
+        tasks: [{ id: 'tE', runId: 'rE', title: 't', spec: 's', deps: [], status: 'running', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW } as never],
+        dispatches: [{ id: 'dE', taskId: 'tE', sessionId: 'workE', cwd: 'D:/p', startedAt: NOW } as never]
+      })
+      const refused = await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-eligible', { run: 'jUnrun' })
+      expect(refused.status).toBe(403)
+      expect(JSON.stringify(refused.body)).toContain('run jUnrun is not a Run this session works on')
+      expect((await s.as(s.person, 'agents-eligible', { run: 'jUnrun' })).status).toBe(200)
+    })
   })
 
   // Universal agents Task 19: agents-matrix, every coordinator and worker as a directed pair, with what shows each ran

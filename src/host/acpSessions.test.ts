@@ -1548,7 +1548,7 @@ describe('resume and checkpoint restart', () => {
     expect(promptsOf(rec())).toEqual(['long task'])
   })
 
-  it('resume falls back to session/load; the replay is journaled replayed and opens no card', async () => {
+  it('resume falls back to session/load; the replay is counted, not journaled, and opens no card', async () => {
     // UA-21: the load's permission is answered cancelled by the connection, the history goes to the journal alone
     const history = [
       { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'first' } },

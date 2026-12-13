@@ -12,7 +12,7 @@ import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type StopResult, type WaitEndi
 import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
-import { ACP_IMAGE_MAX_BYTES } from '../acp/attachmentLimits'
+import { ACP_IMAGES_TOTAL_MAX_BYTES, ACP_IMAGE_MAX_BYTES } from '../acp/attachmentLimits'
 import { promises as fsp, statSync } from 'node:fs'
 import nodePath from 'node:path'
 import {
@@ -1847,6 +1847,7 @@ async function acpAttachmentsOf(
   }
   if (acp.promptCapabilities?.(id)?.image !== true)
     return { status: 409, body: { error: `session ${id}'s agent does not take images`, code: 'ATTACHMENT_UNSUPPORTED' } }
+  let total = 0
   for (const a of images) {
     let size: number
     try {
@@ -1857,6 +1858,9 @@ async function acpAttachmentsOf(
       return bad('an image attachment could not be found')
     }
     if (size > ACP_IMAGE_MAX_BYTES) return bad(`an image attachment is at most ${ACP_IMAGE_MAX_BYTES / 1024 / 1024} MiB`)
+    total += size
+    // Defence only: the app sends images past the budget as links, so a send never reaches it
+    if (total > ACP_IMAGES_TOTAL_MAX_BYTES) return coded(400, `the images of one message are at most ${ACP_IMAGES_TOTAL_MAX_BYTES / 1024 / 1024} MiB in all`, 'ATTACHMENTS_TOO_LARGE')
   }
   return out
 }
@@ -1933,7 +1937,7 @@ function taskScopeRefusal(s: OrchState, caller: RuleCaller, taskId: string): Rep
 }
 function runScopeRefusal(s: OrchState, caller: RuleCaller, runId: string): Reply | null {
   const scope = callerScopeOf(s, { sessionId: caller.sessionId, agent: agentCaller(caller) })
-  if (!scopeBinds(scope) || !s.runs.some((r) => r.id === runId) || runInScope(scope, runId)) return null
+  if (!scopeBinds(scope) || (!s.runs.some((r) => r.id === runId) && !s.jobs.some((j) => j.id === runId)) || runInScope(scope, runId)) return null
   return denied(`run ${runId} is not a Run this session works on`)
 }
 
@@ -2915,6 +2919,7 @@ export async function handleCommand(
   if (cmd === 'agent-send') {
     const id = str(args.id)
     if (id === null) return bad('--id is required: an agent session id')
+    if (typeof args.text === 'string' && args.text.trim() === '') return coded(400, 'there is no text to type', 'EMPTY_TEXT')
     const text = str(args.text)
     if (text === null) return bad('--text is required: what to type')
     if (args.by !== 'schedule' && args.by !== 'slack' && args.by !== 'person') return bad("--by must be 'schedule', 'slack' or 'person'")

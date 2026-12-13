@@ -49,6 +49,14 @@ describe('agent-send', () => {
     expect(body.details).toEqual(details)
   })
 
+  it('an empty text answers 400 EMPTY_TEXT, not the uncoded missing-argument 400', async () => {
+    const { deps, deliver } = depsWith()
+    const r = await handleCommand(deps, shell, 'agent-send', { id: AGT, text: '', by: 'slack' })
+    expect(r.status).toBe(400)
+    expect((r.body as { code: string }).code).toBe('EMPTY_TEXT')
+    expect(deliver).not.toHaveBeenCalled()
+  })
+
   it('a delivery that throws is a 409 naming the session', async () => {
     const { deps } = depsWith(new Error('boom'))
     const r = await handleCommand(deps, shell, 'agent-send', { id: AGT, text: 'go', by: 'slack' })
