@@ -617,6 +617,10 @@ export function createHostOrch(a: {
   /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts), passed through to `hostOrchDeps`. Absent:
    *  `sessions create --agent --kind terminal` answers 409. */
   agentTerminals?: OrchServerDeps['agentTerminals']
+  /** This Host's model profile store and its Ollama check (model profiles design 3.3), passed through to `hostOrchDeps` as
+   *  its `modelProfiles` (this `modelProfiles` is the `model-profiles-*` commands'). Absent: `sessions create
+   *  --model-profile` answers MODEL_PROFILE_UNKNOWN. */
+  modelProfilePort?: OrchServerDeps['modelProfiles']
   /** The one input path into agent sessions (release step 5, host/agentInput.ts), passed through to `hostOrchDeps`. */
   agentInput?: OrchServerDeps['agentInput']
   /** How It Works records (MCP P2-C), passed through to `hostOrchDeps`. Absent: the `understanding-*`
@@ -995,6 +999,7 @@ export function createHostOrch(a: {
       ...(a.agents ? { agents: a.agents } : {}),
       ...(a.acpSessions ? { acpSessions: a.acpSessions } : {}),
       ...(a.agentTerminals ? { agentTerminals: a.agentTerminals } : {}),
+      ...(a.modelProfilePort ? { modelProfiles: a.modelProfilePort } : {}),
       ...(a.agentInput ? { agentInput: a.agentInput } : {}),
       // Where an Antigravity or OpenCode coordinator's brief is written (release step 2): this Host's spec folder, given
       // with its spawner, whose load sweep then keeps the brief while its session lives

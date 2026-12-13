@@ -11,6 +11,7 @@ import { hasKeptCopy, keepDamaged, readStoreFile, StoreUnread } from '../storeFi
 import { oneAtATime, writeThroughTmp } from '../accounts/fileQueue'
 import type { AcpLifecycle } from './lifecycle'
 import type { NotedThread } from '../slack/threadNote'
+import type { ModelBinding } from '../modelProfiles/types'
 
 /** `command`/`args` are the registration's own, never the resolved spawn values (a Windows shim would read as changed). */
 export interface AcpBinding {
@@ -48,6 +49,9 @@ export interface AcpSessionRecord {
    *  requests within a turn are answered allow_once at once (true) or put to a card (false). Absent, Astera's permission
    *  mode is read at each request. */
   bypass?: boolean
+  /** The model profile an OpenCode chat was started on (model profiles design 3.10), as it was then; absent for one started
+   *  on OpenCode's own settings. Beside `binding`, never in it: bindingMismatch compares that one. */
+  modelBinding?: ModelBinding
   restartOf?: string
   uncertain?: true
   journalIncomplete?: true

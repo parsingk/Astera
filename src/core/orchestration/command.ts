@@ -157,10 +157,12 @@ import { GITHUB_LIFECYCLE_DEFAULTS, LIFECYCLE_CHECKS_MAX, LIFECYCLE_CHECK_NAME_M
 import { lifecyclePreflight } from '../github/preflight'
 import type { GitHubLifecycleDefaults } from '../github/lifecycleDefaults'
 import { RepairNeeded } from '../settings/repairNeeded'
-import { EXTERNAL_AGENT_ID, type ExternalReviewer } from '../settings/externalReviewers'
+import { EXTERNAL_AGENT_ID, presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 import { findProfile, liveAccounts } from '../agentProfiles/store'
 import type { AgentProfile, AgentProfileStore } from '../agentProfiles/types'
 import type { AgentHistoryStore } from '../agentHistory/types'
+import { findModelProfile } from '../modelProfiles/store'
+import type { ModelBinding, ModelProfile, ModelProfileStore, ModelProfilesPort } from '../modelProfiles/types'
 import { archivedProfilesOfJob, profileIdsOfJob } from './archivedProfiles'
 import { parseRunGitHubPatch, type RunGitHubPatch } from '../github/runState'
 import { sanitize } from './checkpoint'
@@ -282,6 +284,9 @@ export interface HostSession {
   lifecycle?: AcpLifecycle
   /** The ACP session this one was restarted from by checkpoint (S5 Task 10); never shown as that session resumed. */
   restartOf?: string
+  /** The model profile an OpenCode agent session was started on (model profiles design 3.10), its record's binding as it
+   *  is; absent for every other row. JSON carries it whole; the screens never show its revision. */
+  model?: ModelBinding
 }
 
 /** What `sessions create --agent` hands the Host's ACP session manager (S5 Task 7). `agentId` is the registration's
@@ -307,6 +312,9 @@ export interface AcpSessionCreate {
   /** A past conversation of the agent's the session opens instead of a new one (round 3, R10: History's 세션 이어하기 ›
    *  대화): its id and the history store it was read from, checked as an agent terminal's start on it is checked. */
   conversation?: { id: string; store: AgentHistoryStore }
+  /** The model profile an OpenCode chat starts on (model profiles design 3.3), by id or name: `sessions create` hands it
+   *  the id it resolved. The manager reads it and checks its Ollama again; absent, OpenCode's own settings. */
+  modelProfile?: string
 }
 
 /** The members of the Host's ACP session manager (host/acpSessions.ts) the command layer and orchDeps call, as a
@@ -369,6 +377,9 @@ export interface AgentTerminalCreate {
   /** A past conversation the terminal opens on instead of a new one (release step 6): its id and the history store it was
    *  read from. The Host checks the store against the agent and its version. Never with `initialPrompt`. */
   conversation?: { id: string; store: AgentHistoryStore }
+  /** The model profile an OpenCode terminal starts on (model profiles design 3.3), by id or name: `sessions create` hands
+   *  it the id it resolved. The manager reads it and checks its Ollama again; absent, OpenCode's own settings. */
+  modelProfile?: string
 }
 
 /** The Host's agent terminal sessions (host/agentTerminals.ts, S5b) as a structural port, so nothing in core imports the
@@ -1016,6 +1027,11 @@ export interface OrchServerDeps {
    *  CLI's state-file reader with no Host, which writes nothing anyway), a Job or Task named with a profile answers
    *  409. Throws RepairNeeded when the file is damaged. */
   readAgentProfiles?(): Promise<AgentProfileStore>
+  /** The model profile store and its Ollama check (model profiles design 3.3): `sessions create --model-profile` resolves
+   *  the id or name through `read` before anything starts, and the agent managers read it again and check it. **Only the
+   *  Host injects it**, over its profile's model-profiles.json. Absent, a session named with a profile is refused as
+   *  MODEL_PROFILE_UNKNOWN. `read` throws RepairNeeded when the file is damaged. */
+  modelProfiles?: ModelProfilesPort
   /** Whether the app-wide permission mode skips permission checks (app-settings.json's agentPermissionMode is 'yolo'),
    *  read per call when an agent's shell, an MCP client or a plugin starts work as a profile that runs without them
    *  (`profileBypassRefusal`), or an agent session that does (`agentSessionBypassRefusal`). Rejects with RepairNeeded when
@@ -1716,6 +1732,8 @@ export function acpStartRefusal(e: unknown): Reply {
   const message = e instanceof Error ? e.message : String(e)
   const code = (e as { code?: unknown } | null)?.code
   const agent = (e as { agent?: unknown } | null)?.agent
+  const model = modelProfileRefusal(e)
+  if (model) return model
   for (const prefix of ['ENFORCE_UNAVAILABLE', 'SANDBOX_UNAVAILABLE'])
     if (message.startsWith(`${prefix}:`)) return { status: 409, body: { error: message, code: prefix } }
   if (code === 'NOT_FOUND') return notFound(message)
@@ -1728,6 +1746,72 @@ export function acpStartRefusal(e: unknown): Reply {
   // The Host is leaving: nothing was started
   if (code === 'CANCELED') return { status: 409, body: { error: message, code } }
   return bad(`could not start the session: ${message}`)
+}
+
+/** The status of each model profile refusal (model profiles design 3.3), as the managers and `sessions create` give them. */
+const MODEL_PROFILE_STATUS: Readonly<Record<string, number>> = {
+  MODEL_PROFILE_UNKNOWN: 404,
+  MODEL_PROFILE_ARCHIVED: 409,
+  MODEL_PROFILE_UNSUPPORTED: 400,
+  MODEL_PROFILE_CHECK_FAILED: 424,
+  MODEL_PROFILE_CHANGED: 409,
+  MODEL_PROFILE_NOT_ALLOWED: 403
+}
+
+/** A model profile refusal as the caller is answered: `{ error, code }`, with the `reason` (UNSUPPORTED: `agent` or
+ *  `runtime`; CHECK_FAILED: the check's failure) and the `details` (CHANGED) it carries. */
+const modelProfileRefused = (status: number, error: string, code: string, extra: { reason?: string; details?: Record<string, unknown> } = {}): Reply => ({
+  status,
+  body: { error, code, ...(extra.reason !== undefined ? { reason: extra.reason } : {}), ...(extra.details !== undefined ? { details: extra.details } : {}) }
+})
+
+/** What a manager's model profile refusal answers (a start's, host/agentTerminals.ts and host/acpSessions.ts through
+ *  modelProfileStart); null for any other error. */
+function modelProfileRefusal(e: unknown): Reply | null {
+  const code = (e as { code?: unknown } | null)?.code
+  if (typeof code !== 'string' || !Object.hasOwn(MODEL_PROFILE_STATUS, code)) return null
+  const reason = (e as { reason?: unknown }).reason
+  const details = (e as { details?: unknown }).details
+  return modelProfileRefused(MODEL_PROFILE_STATUS[code], e instanceof Error ? e.message : String(e), code, {
+    ...(typeof reason === 'string' ? { reason } : {}),
+    ...(details !== null && typeof details === 'object' && !Array.isArray(details) ? { details: details as Record<string, unknown> } : {})
+  })
+}
+
+/** **An agent may name only a model profile its owner allowed in collaboration** (model profiles design 3.3): an agent
+ *  caller (`agentCaller`: an agent session's shell, an MCP client, a plugin, a remote controller that is not a person) that
+ *  `named` a profile whose `allowInCollaboration` is false is refused with a 403. A person is not bound, and neither is a
+ *  profile the caller did not name itself (a Job's own, which a person chose). Null when the caller may. */
+export function collabProfileRefusal(caller: RuleCaller, p: ModelProfile, named: boolean): Reply | null {
+  if (!named || !agentCaller(caller) || p.allowInCollaboration) return null
+  return modelProfileRefused(
+    403,
+    withUnsaidNote(caller, `model profile ${p.name} is not allowed in collaboration: an agent may name only a profile allowed there. Allow it in Settings, or start the session yourself`),
+    'MODEL_PROFILE_NOT_ALLOWED'
+  )
+}
+
+/** The model profile store, or the reply that refuses: a caller with no store knows no profile (MODEL_PROFILE_UNKNOWN), and
+ *  a store that cannot be read refuses and names the file, as the agent profiles' does. */
+async function modelProfileStore(deps: OrchServerDeps, idOrName: string): Promise<{ ok: true; store: ModelProfileStore } | { ok: false; reply: Reply }> {
+  if (!deps.modelProfiles) return { ok: false, reply: modelProfileRefused(404, `no model profile is named ${idOrName}: this caller keeps none`, 'MODEL_PROFILE_UNKNOWN') }
+  try {
+    return { ok: true, store: await deps.modelProfiles.read() }
+  } catch (e) {
+    const refused = conflict(`the model profiles could not be read: ${e instanceof Error ? e.message : String(e)}`)
+    return { ok: false, reply: e instanceof RepairNeeded ? { ...refused, body: { ...(refused.body as object), repair: e.file } } : refused }
+  }
+}
+
+/** Whether the registration `agentId` names is OpenCode, as `agents list` answers it; undefined when this caller cannot
+ *  tell (no agents, an answer that is not the list, an id it does not list), which the manager then decides. */
+async function registrationIsOpencode(deps: OrchServerDeps, agentId: string): Promise<boolean | undefined> {
+  if (!deps.agents) return undefined
+  const rows = await agentRows(deps)
+  if (!Array.isArray(rows)) return undefined
+  for (const row of rows)
+    for (const i of row.instances) if (i.kind === 'external' && i.id === agentId) return presetOf(i) === 'opencode'
+  return undefined
 }
 
 const AGY_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -1783,7 +1867,7 @@ function conversationOf(args: Record<string, unknown>): { id: string; store: Age
 /** What `sessions create --agent --kind terminal` answers when the Host's agent terminal manager refused or the agent did
  *  not start (S5b Task 7): an ACP start's answers (acpStartRefusal), and a registration whose preset opens no terminal is
  *  a 400 with its code, whose sentence names the presets that do. */
-function agentTerminalStartRefusal(e: unknown): Reply {
+export function agentTerminalStartRefusal(e: unknown): Reply {
   const code = (e as { code?: unknown } | null)?.code
   const message = e instanceof Error ? e.message : String(e)
   if (code === 'UNSUPPORTED_AGENT') return { status: 400, body: { error: message, code } }
@@ -6798,8 +6882,11 @@ export async function handleCommand(
         const refused = acpScopeRefusal(acp, caller, id)
         if (refused) return refused
         if (args.lines !== undefined) return bad(`--lines is for terminal sessions; ${id} is a chat session, which reads in turns (--turns)`)
-        const alive = acp.rows().find((x) => x.id === id)?.alive ?? false
-        return okBody({ id, kind: 'chat', alive, turns: await acp.chatTurns(id, turns), pending: chatPendingOf(acp.gate.open(id)[0] ?? null) })
+        const row = acp.rows().find((x) => x.id === id)
+        const alive = row?.alive ?? false
+        // The model profile it started on (model profiles design 3.10), when it has one
+        const model = row?.model
+        return okBody({ id, kind: 'chat', alive, ...(model !== undefined ? { model } : {}), turns: await acp.chatTurns(id, turns), pending: chatPendingOf(acp.gate.open(id)[0] ?? null) })
       }
       const session = (await deps.listSessions()).find((x) => x.id === id)
       if (!session) return notFound(`unknown session: ${id}`)
@@ -6818,7 +6905,8 @@ export async function handleCommand(
         return okBody({ id, kind: 'chat', alive: session.alive, turns: read, ...(pending === undefined ? {} : { pending }) })
       }
       // 화면은 Host 가 그린다 — 흐름에서 escape 만 벗기면 ConPTY 가 커서로 옮긴 줄이 한 줄로 붙는다.
-      return okBody({ id, kind: 'terminal', alive: session.alive, ...(await deps.readSession(id, lines)) })
+      // An OpenCode terminal started on a model profile names it (model profiles design 3.10)
+      return okBody({ id, kind: 'terminal', alive: session.alive, ...(session.model !== undefined ? { model: session.model } : {}), ...(await deps.readSession(id, lines)) })
     }
     /**
      * 세션에 친다 — 공개 이름(phase C). 터미널은 글자와 Enter, 대화는 한 턴이다.
@@ -7002,6 +7090,10 @@ export async function handleCommand(
        * below. From an agent the session is that agent's (ADR-UA-11): only it reaches an ACP one, and only it stops or
        * resumes a terminal one. `bypassPermissions` (release step 5, Task 7a: the start form's box) is the session's own
        * choice, true or false, for both kinds; from an agent, true only while the app-wide mode skips the checks.
+       * `modelProfile` (model profiles design 3.3, `--model-profile <id|name>`) starts an OpenCode session of either kind on
+       * that profile: refused from a remote controller (this Host would run it on its own computer's profile), then
+       * resolved here, by id or name (unknown, archived, an agent that is not OpenCode, an agent naming one not allowed in
+       * collaboration), and handed to the manager by its id, which reads it and checks its Ollama again.
        */
       if (args.agent !== undefined) {
         const agentId = str(args.agent)
@@ -7046,6 +7138,12 @@ export async function handleCommand(
         }
         // The S5 ruling: MCP reaches no ACP session, so it starts none either; held here, not only by the tool's schema
         if (caller.role === 'mcp') return denied('MCP clients do not start agent sessions (--agent): start one with the astera CLI or in Astera')
+        const namedProfile = args.modelProfile === undefined ? undefined : str(args.modelProfile)
+        if (namedProfile === null) return bad('--model-profile needs a value: a model profile id or name (from `model-profiles list`)')
+        // This Host serving another computer as its remote Runtime: a model profile is the person's on the computer whose
+        // Astera keeps it, and this one would run the session on its own
+        if (namedProfile !== undefined && caller.role === 'controller')
+          return modelProfileRefused(400, 'a model profile is not for a session started on a remote Runtime: start it on the computer whose Astera keeps the profile', 'MODEL_PROFILE_UNSUPPORTED', { reason: 'runtime' })
         // A past conversation (release step 6, Task 3; a chat's too since round 3, R10): both flags or neither, in the shape
         // of its store. The app's arguments: the CLI has no such flags
         if (args.conversation !== undefined || args.conversationStore !== undefined) {
@@ -7073,6 +7171,21 @@ export async function handleCommand(
           const refused = await agentSessionBypassRefusal(deps, caller)
           if (refused) return refused
         }
+        // The model profile, as its id: refused before anything starts, and never a start without it
+        let modelProfile: string | undefined
+        if (namedProfile !== undefined) {
+          const read = await modelProfileStore(deps, namedProfile)
+          if (!read.ok) return read.reply
+          const profile = findModelProfile(read.store, namedProfile)
+          if (profile === null) return modelProfileRefused(404, `no model profile is named ${namedProfile}: \`model-profiles list\` lists them`, 'MODEL_PROFILE_UNKNOWN')
+          if (profile.status === 'archived')
+            return modelProfileRefused(409, `model profile ${profile.name} is archived: restore it to start a session on it`, 'MODEL_PROFILE_ARCHIVED')
+          if ((await registrationIsOpencode(deps, agentId)) === false)
+            return modelProfileRefused(400, `${agentId} does not start on a model profile: only OpenCode does`, 'MODEL_PROFILE_UNSUPPORTED', { reason: 'agent' })
+          const notAllowed = collabProfileRefusal(caller, profile, true)
+          if (notAllowed) return notAllowed
+          modelProfile = profile.id
+        }
         const fromAgent = agentCaller(caller)
         const creator = fromAgent ? acpCreatorOf(caller) : undefined
         const started = {
@@ -7084,6 +7197,7 @@ export async function handleCommand(
           ...(creator !== undefined ? { createdBy: creator } : {}),
           ...(fromAgent ? { startedBy: 'agent' as const } : {}),
           ...(conversation !== null ? { conversation } : {}),
+          ...(modelProfile !== undefined ? { modelProfile } : {}),
           // A chat session never has one: it is refused above
           ...(limitResume !== undefined ? { limitResume } : {})
         }
@@ -7110,6 +7224,9 @@ export async function handleCommand(
         }
       }
       if (!deps.createSession) return conflict('sessions are started by the Astera Host, and this caller is not one')
+      // A model profile is an OpenCode agent session's (--agent): an account's agent CLI runs on its account's own models
+      if (args.modelProfile !== undefined)
+        return bad("--model-profile is for an OpenCode agent session (--agent <ext_id>): a session on an account runs on that account's models")
       if (args.agentProfile !== undefined && str(args.agentProfile) === null) return bad(PROFILE_NEEDS_VALUE)
       if (args.account === undefined && args.agentProfile === undefined)
         return bad('--account is required: the account the session runs on (from `accounts list`)')

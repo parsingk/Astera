@@ -132,6 +132,27 @@ export function bindingOf(p: ModelProfile): ModelBinding {
   }
 }
 
+/** A record's binding as a row shows it: its own fields, copied, when it has them all; undefined for anything else (a
+ *  record an edit spoiled shows none). */
+export function modelBindingOf(v: unknown): ModelBinding | undefined {
+  if (v === null || typeof v !== 'object') return undefined
+  const b = v as Record<string, unknown>
+  const text = ['profileId', 'name', 'modelProviderId', 'modelId', 'baseUrl', 'runtimeId', 'billingKind', 'authKind'] as const
+  if (!text.every((k) => typeof b[k] === 'string') || typeof b.revision !== 'number') return undefined
+  const s = b as unknown as ModelBinding
+  return {
+    profileId: s.profileId,
+    revision: s.revision,
+    name: s.name,
+    modelProviderId: s.modelProviderId,
+    modelId: s.modelId,
+    baseUrl: s.baseUrl,
+    runtimeId: s.runtimeId,
+    billingKind: s.billingKind,
+    authKind: s.authKind
+  }
+}
+
 /** What moved under a binding: null when the profile is the same revision, `gone` when it is deleted or archived. */
 export function bindingChange(b: ModelBinding, now: ModelProfile | null): ModelBindingChange | null {
   const from = { modelId: b.modelId, baseUrl: b.baseUrl }

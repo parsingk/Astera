@@ -140,7 +140,7 @@ export const RUN_CONFIG_FIELDS = Object.freeze(['id', 'name', 'type'] as const)
  *  sandbox, and what protection that is (`sandbox`, or `deny-only` for Claude Code on Windows). `agent`, `lifecycle` and
  *  `restartOf`: an ACP agent session's agent, where its conversation is, and the session it was restarted from; a
  *  terminal or chat session on an account has none of them. `skipsChecks`: an agent session that runs without permission
- *  checks (release step 11). */
+ *  checks (release step 11). `model`: the model profile an OpenCode agent session was started on (model profiles). */
 export const SESSION_FIELDS = Object.freeze([
   'id',
   'kind',
@@ -158,7 +158,8 @@ export const SESSION_FIELDS = Object.freeze([
   'agent',
   'lifecycle',
   'restartOf',
-  'skipsChecks'
+  'skipsChecks',
+  'model'
 ] as const)
 
 export const CHAT_TURN_FIELDS = Object.freeze(['role', 'text', 'tools'] as const)

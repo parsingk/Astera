@@ -1,8 +1,7 @@
 import { isIP } from 'node:net'
+import type { EndpointRefusal } from './types'
 
-export type EndpointRefusal =
-  | 'bad-url' | 'scheme' | 'userinfo' | 'unspecified' | 'link-local' | 'metadata' | 'multicast' | 'broadcast'
-  | 'private' | 'not-allowed' | 'unresolved'
+export type { EndpointRefusal } from './types'
 
 type Verdict = { ok: true } | { ok: false; reason: EndpointRefusal }
 type AddrClass = 'unspecified' | 'link-local' | 'metadata' | 'multicast' | 'broadcast' | 'loopback' | 'private' | 'public'

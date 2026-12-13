@@ -15,6 +15,9 @@ import { createPluginCalls } from '../core/plugins/pluginCalls'
 import { createHostExtensions } from './extensions/commands'
 import { agentProfileInUse, createHostAgentProfiles } from './agentProfiles/commands'
 import { createHostModelProfiles } from './modelProfiles/commands'
+import { checkOllamaProfile, type OllamaDeps } from '../core/modelProfiles/ollama'
+import { readModelProfiles } from '../core/modelProfiles/store'
+import type { ModelProfilesPort } from '../core/modelProfiles/types'
 import { createHostPolicies } from './audit/policyCommands'
 import { createHostAudit } from './audit/auditCommands'
 import { createAuditRecorder, dispatchOfWithTurns, registrySessionFacts } from './audit/recorder'
@@ -831,6 +834,19 @@ async function main(): Promise<void> {
     else agentCaptureNode = resolveNodePath(process.env as { PATH?: string }, existsSync, process.platform)
     return agentCaptureNode
   }
+  // How this Host reaches an Ollama (model profiles): fetch, and every address a name resolves to for the endpoint policy.
+  // Only when asked: the `model-profiles-*` commands' load and try, and a session started on a profile (Task 5)
+  const ollamaDeps: OllamaDeps = {
+    fetch: (input, init) => fetch(input, init),
+    lookup: async (host) => (await dns.promises.lookup(host, { all: true })).map((a) => a.address)
+  }
+  /** The model profiles an OpenCode agent session starts on (model profiles design 3.3): model-profiles.json read at each
+   *  such start and the profile's Ollama checked against the endpoints of that read, by both agent managers and by
+   *  `sessions create`. */
+  const modelProfilePort: ModelProfilesPort = {
+    read: () => readModelProfiles(profileDir),
+    check: (p, allowed) => checkOllamaProfile(p, allowed, ollamaDeps)
+  }
   const agentTerminals = createAgentTerminals({
     profileDir,
     platform: process.platform,
@@ -846,6 +862,7 @@ async function main(): Promise<void> {
     orchEnv: () => spawner?.orchEnvNow(),
     // A past conversation an agent chat session holds is continued there (round 3, R10); `acpSessions` is made below
     conversationHolder: (c) => acpSessions?.conversationHolder(c),
+    modelProfiles: modelProfilePort,
     log: (m) => log.write(m)
   })
   // Their last answers are read from a copy of the agent's store in the temp folder; copies an earlier Host left there (it
@@ -899,6 +916,7 @@ async function main(): Promise<void> {
     },
     // A past conversation an agent terminal session holds is continued there (round 3, R10)
     conversationHolder: (c) => agentTerminals.conversationHolder(c),
+    modelProfiles: modelProfilePort,
     log: (m) => log.write(m)
   })
   const acp = acpSessions
@@ -1212,10 +1230,7 @@ async function main(): Promise<void> {
   // Model profiles: model-profiles.json, which this Host alone writes. An Ollama is reached only when the app asks
   const modelProfiles = createHostModelProfiles({
     profileDir,
-    ollama: {
-      fetch: (input, init) => fetch(input, init),
-      lookup: async (host) => (await dns.promises.lookup(host, { all: true })).map((a) => a.address)
-    },
+    ollama: ollamaDeps,
     log: (m) => log.write(m)
   })
   /** `agent-profiles-touch` as the app would send it, not awaited by the spawn that asks: the command logs its own
@@ -1341,6 +1356,8 @@ async function main(): Promise<void> {
     lsp: { installer: lspInstaller, manager: lspManager },
     agentProfiles,
     modelProfiles,
+    // The same store and check the agent managers start a session on a profile with, for `sessions create`
+    modelProfilePort,
     policies,
     credentials,
     audit,

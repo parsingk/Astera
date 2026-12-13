@@ -777,6 +777,43 @@ describe('humanFor', () => {
     )
   })
 
+  // Model profiles (Task 5): an OpenCode session started on a model profile says its model after its title, and a read of
+  // one says it on its first line; every other row and read prints as before
+  describe('a session on a model profile', () => {
+    const model = {
+      profileId: 'mp_0123456789ab',
+      revision: 2,
+      name: 'GPT OSS',
+      modelProviderId: 'ollama',
+      modelId: 'gpt-oss:20b',
+      baseUrl: 'http://127.0.0.1:11434',
+      runtimeId: 'local',
+      billingKind: 'local',
+      authKind: 'local-no-auth'
+    }
+
+    it('sessions list puts the model after the title, and a Claude row is as it was', () => {
+      expect(
+        humanFor('sessions-list', {
+          sessions: [
+            { id: 'agt_1', kind: 'terminal', title: 'build', alive: true, state: 'working', model },
+            { id: 's1', kind: 'terminal', title: 'repo', alive: true, state: 'working' }
+          ]
+        })
+      ).toBe(['ALIVE  working  agt_1  terminal  -  build [ollama · gpt-oss:20b]', 'ALIVE  working  s1     terminal  -  repo'].join('\n'))
+    })
+
+    it('sessions read starts with the model line, for a terminal and a chat', () => {
+      expect(humanFor('sessions-read', { id: 'agt_1', kind: 'terminal', alive: true, model, screen: ['c'], scrollback: ['a'] })).toBe(
+        'model: GPT OSS (ollama · gpt-oss:20b)\na\nc'
+      )
+      expect(humanFor('sessions-read', { id: 'acp_1', kind: 'chat', alive: true, model, turns: [{ role: 'user', text: 'hi', tools: [] }] })).toBe(
+        'model: GPT OSS (ollama · gpt-oss:20b)\nuser:\n  hi'
+      )
+      expect(humanFor('sessions-read', { id: 'acp_1', kind: 'chat', alive: true, model, turns: [] })).toBe('model: GPT OSS (ollama · gpt-oss:20b)\n(no turns yet)')
+    })
+  })
+
   // 읽으라고 부른 것이므로 화면 그대로다 — 표로 싸면 사람이 읽으려던 것을 가린다.
   it('sessions read 는 화면 글 그대로, sessions send 는 단건이다', () => {
     // 위의 줄들이 먼저, 그 아래 화면 — 터미널에서 보던 순서다.

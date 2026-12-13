@@ -556,6 +556,31 @@ function runtimeDetailText(d: RuntimeDetail): string {
   ].join('\n\n')
 }
 
+/** What `sessions read` reads, as before model profiles: a terminal's screen, its earlier rows first, or a chat's turns. */
+function sessionReadText(data: Record<string, unknown>): string {
+  if (data.kind !== 'chat') return [...asList(data, 'scrollback'), ...asList(data, 'screen')].map(str).join('\n')
+  const turns = asList(data, 'turns').map((t) =>
+    [
+      `${str(t.role)}:`,
+      ...(str(t.text) === '' ? [] : [str(t.text).split('\n').map((l) => (l === '' ? '' : `  ${l}`)).join('\n')]),
+      ...(Array.isArray(t.tools) ? (t.tools as unknown[]).map((x) => `  [tool] ${str(x)}`) : [])
+    ].join('\n')
+  )
+  const p = data.pending !== null && typeof data.pending === 'object' ? (data.pending as Record<string, unknown>) : null
+  const tail = p === null ? [] : [`waiting on ${p.kind === 'approval' ? 'an approval' : 'a question'}: ${str(p.summary)}`]
+  const body = [...turns, ...tail]
+  return body.length === 0 ? '(no turns yet)' : body.join('\n\n')
+}
+
+/** The model profile a session row or read names (`model`, Task 5), when it is one; null otherwise, and the line prints as
+ *  before. */
+function sessionModelOf(x: Record<string, unknown>): { name: string; modelProviderId: string; modelId: string } | null {
+  const m = x.model
+  if (m === null || typeof m !== 'object') return null
+  const { name, modelProviderId, modelId } = m as Record<string, unknown>
+  return typeof name === 'string' && typeof modelProviderId === 'string' && typeof modelId === 'string' ? { name, modelProviderId, modelId } : null
+}
+
 /** `args`: the flags the command was typed with, as the parser keys them, for an answer that names how to ask again;
  *  `shell`, the family a hint is quoted for (this machine's). The CLI's words differ from the screen's (strings in
  *  en.ts) for decisions, coverage classes and levels: they are the flag words and terse column heads a script reads back. */
@@ -1026,17 +1051,21 @@ export function humanFor(
         asList(data, 'runConfigs').map((c) => [str(c.id), str(c.type), str(c.name)])
       )
     // The protection a session has: its CLI's own sandbox (`sandbox`), Claude Code's deny rules on Windows (`deny-only`),
-    // `sandboxed` for a kind this build does not name, `-` outside the sandbox
+    // `sandboxed` for a kind this build does not name, `-` outside the sandbox. An OpenCode session on a model profile says
+    // its model after its title
     case 'sessions-list':
       return columns(
-        asList(data, 'sessions').map((x) => [
-          x.alive === true ? 'ALIVE' : 'ENDED',
-          str(x.state),
-          str(x.id),
-          str(x.kind),
-          x.sandboxed === true ? (typeof x.sandboxKind === 'string' ? x.sandboxKind : 'sandboxed') : '-',
-          str(x.title)
-        ])
+        asList(data, 'sessions').map((x) => {
+          const model = sessionModelOf(x)
+          return [
+            x.alive === true ? 'ALIVE' : 'ENDED',
+            str(x.state),
+            str(x.id),
+            str(x.kind),
+            x.sandboxed === true ? (typeof x.sandboxKind === 'string' ? x.sandboxKind : 'sandboxed') : '-',
+            model === null ? str(x.title) : `${str(x.title)} [${model.modelProviderId} · ${model.modelId}]`
+          ]
+        })
       )
     // 프롬프트 하나에 한 줄. 앱에 묻지 못했으면 목록이 짧을 수 있다고 표 아래에 적는다 — 빈 목록이
     // "열린 것이 없다" 로 읽히면 안 된다.
@@ -1051,18 +1080,10 @@ export function humanFor(
     // 대화 세션은 화면이 아니라 턴이다 — 누가 말했는지 줄을 세우고, 글은 들여 쓰고, 도구는 한 줄씩.
     // 열린 카드는 맨 끝이다: 사람이 그 세션에서 가장 먼저 알아야 할 것이 거기 있다.
     case 'sessions-read': {
-      if (data.kind !== 'chat') return [...asList(data, 'scrollback'), ...asList(data, 'screen')].map(str).join('\n')
-      const turns = asList(data, 'turns').map((t) =>
-        [
-          `${str(t.role)}:`,
-          ...(str(t.text) === '' ? [] : [str(t.text).split('\n').map((l) => (l === '' ? '' : `  ${l}`)).join('\n')]),
-          ...(Array.isArray(t.tools) ? (t.tools as unknown[]).map((x) => `  [tool] ${str(x)}`) : [])
-        ].join('\n')
-      )
-      const p = data.pending !== null && typeof data.pending === 'object' ? (data.pending as Record<string, unknown>) : null
-      const tail = p === null ? [] : [`waiting on ${p.kind === 'approval' ? 'an approval' : 'a question'}: ${str(p.summary)}`]
-      const body = [...turns, ...tail]
-      return body.length === 0 ? '(no turns yet)' : body.join('\n\n')
+      // An OpenCode session on a model profile says it first
+      const model = sessionModelOf(data)
+      const read = sessionReadText(data)
+      return model === null ? read : `model: ${model.name} (${model.modelProviderId} · ${model.modelId})\n${read}`
     }
     // 계정×스킬 한 줄씩. install 은 설정이 꺼져 심지 않은 것과 그것을 켜는 설정, 그리고 이미 열린
     // 세션은 새 스킬을 못 본다는 한 줄을 표 아래에 붙인다(cli/skills.ts).

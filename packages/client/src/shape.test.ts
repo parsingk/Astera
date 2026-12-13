@@ -538,6 +538,34 @@ describe('publicFor', () => {
     expect(publicFor('sessions-create', row)).toEqual(shown)
   })
 
+  // Model profiles (Task 5): an OpenCode session started on a model profile names the model it started on, in its row and
+  // in what `sessions read` answers
+  it("keeps the model an OpenCode session started on, in its row and its read", () => {
+    const model = {
+      profileId: 'mp_0123456789ab',
+      revision: 2,
+      name: 'GPT OSS',
+      modelProviderId: 'ollama',
+      modelId: 'gpt-oss:20b',
+      baseUrl: 'http://127.0.0.1:11434',
+      runtimeId: 'local',
+      billingKind: 'local',
+      authKind: 'local-no-auth'
+    }
+    expect(pkg.SESSION_FIELDS).toContain('model')
+    const row = { id: 'agt_0123456789ab', kind: 'terminal', title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown', model }
+    expect(publicFor('sessions-list', [row])).toEqual([row])
+    expect(publicFor('sessions-create', row)).toEqual(row)
+    expect(publicFor('sessions-read', { id: 'agt_0123456789ab', kind: 'terminal', alive: true, model, screen: [], scrollback: [] })).toEqual({
+      id: 'agt_0123456789ab',
+      kind: 'terminal',
+      alive: true,
+      model,
+      screen: [],
+      scrollback: []
+    })
+  })
+
   it('객체가 아닌 것은 그대로 둔다', () => {
     expect(publicFor('jobs-list', [])).toEqual([])
     expect(publicFor('questions-get', null)).toBe(null)

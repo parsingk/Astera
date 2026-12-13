@@ -48,7 +48,7 @@ const RUN = [...RUN_FIELDS, ...DERIVED_FIELDS, 'waitingForApproval', 'github', '
  *  name: left off this list, `--brief` would silently lose the mark. */
 const TASK = [...TASK_FIELDS, 'spec_truncated']
 /** `sessions read` has two shapes: a terminal (screen, size, scrollback) and a chat (turns and the open card). */
-const SESSION_READ = ['id', 'kind', 'alive', 'cols', 'rows', 'screen', 'scrollback', 'screenWrapped', 'scrollbackWrapped', 'turns', 'pending'] as const
+const SESSION_READ = ['id', 'kind', 'alive', 'model', 'cols', 'rows', 'screen', 'scrollback', 'screenWrapped', 'scrollbackWrapped', 'turns', 'pending'] as const
 const SESSION_SEND = ['id', 'sent', 'enter', 'turn'] as const
 /** `tasks dispatch`: the worker the Host's loop started for the Task. The spec file's path stays on the Host. */
 const TASK_DISPATCH = ['taskId', 'runId', 'dispatchId', 'sessionId', 'cwd'] as const

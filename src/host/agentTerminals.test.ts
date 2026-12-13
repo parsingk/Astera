@@ -25,6 +25,10 @@ import { createAgentTerminals, resolveTerminalCommand, type AgentTerminalDeps } 
 import { attachAgentTerminalPush } from './agentTerminalPush'
 import { registrySessions } from './sessions'
 import { createSessionFacts } from './sessionFacts'
+import type { ModelProfile, ModelProfilesPort } from '../core/modelProfiles/types'
+import type { OllamaFailure } from '../core/modelProfiles/ollama'
+import { bindingOf } from '../core/modelProfiles/store'
+import { opencodeProfileConfig } from '../core/modelProfiles/opencodeConfig'
 
 const FAKE_TUI = fileURLToPath(new URL('../core/agentTerminals/__fixtures__/fakeTui.mjs', import.meta.url))
 const AT = new Date('2026-12-10T09:00:00.000Z')
@@ -2499,5 +2503,132 @@ describe('agent terminals: limit resume (release step 9)', () => {
     expect(versions).toEqual([])
     expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
     expect(m.list()).toEqual([])
+  })
+})
+
+// Model profiles (design 3.3, 3.10): an OpenCode terminal started on a profile gets the profile's inline config in its
+// environment, and its record and row hold what it started on. The profile is read and its Ollama checked through the
+// port (a fake here: no test reaches an Ollama), once per create, before anything is written or started.
+describe('agent terminals: a model profile', () => {
+  const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+  const profileOf = (over: Partial<ModelProfile> = {}): ModelProfile => ({
+    id: 'mp_0123456789ab',
+    revision: 2,
+    name: 'GPT OSS',
+    agentProviderId: 'opencode',
+    modelProviderId: 'ollama',
+    modelId: 'gpt-oss:20b',
+    runtimeId: 'local',
+    authKind: 'local-no-auth',
+    endpoint: { baseUrl: 'http://127.0.0.1:11434' },
+    billingKind: 'local',
+    allowInCollaboration: false,
+    status: 'active',
+    createdAt: AT.toISOString(),
+    updatedAt: AT.toISOString(),
+    ...over
+  })
+  const GPT = profileOf()
+  const QWEN = profileOf({ id: 'mp_aaaaaaaaaaaa', name: 'Qwen', modelId: 'qwen3:4b', revision: 1 })
+  const OLD = profileOf({ id: 'mp_bbbbbbbbbbbb', name: 'Old', status: 'archived', archivedAt: AT.toISOString() })
+  /** A port over `profiles`; `check` answers each check, recorded with the endpoints it was given. */
+  function portOf(profiles: ModelProfile[], check: (p: ModelProfile) => Promise<{ ok: true } | { ok: false; reason: OllamaFailure }> = async () => ({ ok: true })) {
+    const checks: Array<{ id: string; allowed: readonly string[] }> = []
+    const reads: number[] = []
+    const port: ModelProfilesPort = {
+      read: async () => {
+        reads.push(reads.length)
+        return { version: 1, profiles, allowedEndpoints: ['http://10.0.0.5:11434'] }
+      },
+      check: async (p, allowed) => {
+        checks.push({ id: p.id, allowed })
+        return check(p)
+      }
+    }
+    return { port, checks, reads }
+  }
+  const configOf = (o: Opened): Record<string, unknown> => JSON.parse(String(o.opts.env?.OPENCODE_CONFIG_CONTENT)) as Record<string, unknown>
+
+  it("starts an OpenCode terminal on the profile, by id or by name: the child's inline config, the record and the row", async () => {
+    const { profileDir, cwd } = folders()
+    const { port, checks, reads } = portOf([GPT, QWEN])
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, bypass: async () => true, modelProfiles: port })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, modelProfile: GPT.id }, { callerBoxed: false })
+    // Read once and checked once, against the endpoints of the same read
+    expect(reads).toHaveLength(1)
+    expect(checks).toEqual([{ id: GPT.id, allowed: ['http://10.0.0.5:11434'] }])
+    expect(ptys.opened).toHaveLength(1)
+    expect(configOf(ptys.opened[0])).toEqual(opencodeProfileConfig(bindingOf(GPT)))
+    expect(row.model).toEqual(bindingOf(GPT))
+    expect(m.list()[0].model).toEqual(bindingOf(GPT))
+    expect((await readAgentTerminalRegistry(profileDir))[0].modelBinding).toEqual(bindingOf(GPT))
+    // By its name, in any case
+    const named = await m.create({ agentId: OPENCODE.id, cwd, modelProfile: 'qwen' }, { callerBoxed: false })
+    expect(configOf(ptys.opened[1])).toEqual(opencodeProfileConfig(bindingOf(QWEN)))
+    expect(named.model).toEqual(bindingOf(QWEN))
+  })
+
+  it('asks as it would without one: a 1.x asking start keeps OPENCODE_PERMISSION, and its inline config holds the profile alone', async () => {
+    const { profileDir, cwd } = folders()
+    const { port } = portOf([GPT])
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { modelProfiles: port })
+    await m.create({ agentId: OPENCODE.id, cwd, modelProfile: GPT.id }, { callerBoxed: false })
+    expect(ptys.opened[0].opts.env?.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+    expect(configOf(ptys.opened[0])).toEqual(opencodeProfileConfig(bindingOf(GPT)))
+  })
+
+  it('a start without one is as before: no inline config, no binding, no model on the row', async () => {
+    const { profileDir, cwd } = folders()
+    const { port, reads } = portOf([GPT])
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, bypass: async () => true, modelProfiles: port })
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(ptys.opened[0].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    expect(row).not.toHaveProperty('model')
+    expect((await readAgentTerminalRegistry(profileDir))[0]).not.toHaveProperty('modelBinding')
+    expect(reads).toEqual([])
+  })
+
+  it('refuses an unknown or archived profile, another agent, and a failed check, and starts and writes nothing', async () => {
+    const cases: Array<[string, ExternalReviewer, ModelProfilesPort | undefined, Record<string, unknown>]> = [
+      ['mp_000000000000', OPENCODE, portOf([GPT]).port, { code: 'MODEL_PROFILE_UNKNOWN' }],
+      // A Host that keeps no store knows no profile
+      [GPT.id, OPENCODE, undefined, { code: 'MODEL_PROFILE_UNKNOWN' }],
+      [OLD.id, OPENCODE, portOf([OLD]).port, { code: 'MODEL_PROFILE_ARCHIVED' }],
+      [GPT.id, AGY, portOf([GPT]).port, { code: 'MODEL_PROFILE_UNSUPPORTED', reason: 'agent' }],
+      [GPT.id, OPENCODE, portOf([GPT], async () => ({ ok: false, reason: 'model-missing' })).port, { code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'model-missing' }]
+    ]
+    for (const [modelProfile, reg, port, expected] of cases) {
+      const { profileDir, cwd } = folders()
+      const { m, ptys, versions } = managerOf(profileDir, [reg], { ...V2, ...(port !== undefined ? { modelProfiles: port } : {}) })
+      const e = await errorOf(m.create({ agentId: reg.id, cwd, modelProfile }, { callerBoxed: false }))
+      expect(e, String(expected.code)).toMatchObject(expected)
+      expect(ptys.opened).toEqual([])
+      expect(versions).toEqual([])
+      expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+      expect(m.list()).toEqual([])
+    }
+  })
+
+  // Review Focus 4: two starts at once on different profiles each get their own model; nothing is shared between them
+  it('gives two starts at once on different profiles each its own model', async () => {
+    const { profileDir, cwd, root } = folders()
+    const other = path.join(root, 'other')
+    fs.mkdirSync(other)
+    // The first one's check answers once the second one's pty is open: the two are in flight together
+    const ptys = fakePtys()
+    const { port } = portOf([GPT, QWEN], async (p) => {
+      while (p.id === GPT.id && ptys.opened.length === 0) await sleep(5)
+      return { ok: true }
+    })
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, bypass: async () => true, modelProfiles: port, ptys })
+    const [a, b] = await Promise.all([
+      m.create({ agentId: OPENCODE.id, cwd, modelProfile: GPT.id }, { callerBoxed: false }),
+      m.create({ agentId: OPENCODE.id, cwd: other, modelProfile: QWEN.id }, { callerBoxed: false })
+    ])
+    expect(ptys.opened.map((o) => o.meta?.id)).toEqual([b.id, a.id])
+    const byId = new Map(ptys.opened.map((o) => [o.meta?.id, o]))
+    expect(configOf(byId.get(a.id)!)).toEqual(opencodeProfileConfig(bindingOf(GPT)))
+    expect(configOf(byId.get(b.id)!)).toEqual(opencodeProfileConfig(bindingOf(QWEN)))
+    expect([a.model?.modelId, b.model?.modelId]).toEqual(['gpt-oss:20b', 'qwen3:4b'])
   })
 })

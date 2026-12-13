@@ -5,7 +5,9 @@
 // - **Spawn path** (create, native resume and checkpoint restart): Enforce and a sandboxed caller are refused before
 //   anything is written or started (ACP is not an OS sandbox, spec 4.4, UA-18); then the `ext_` registration, its
 //   folder, the version gate and the command as the reviewers resolve it; then the spawn, as its own process group, with
-//   the protocol's line limit.
+//   the protocol's line limit. A create of an OpenCode chat on a model profile (model profiles design 3.3) reads the profile
+//   and checks its Ollama after the registration, refused before anything is written; the child gets its inline config,
+//   and the record keeps the binding it started on, beside `binding`.
 // - **Resume** (Task 10, acpResume.ts): natively only from disconnected or unknown, and only with the binding the
 //   session was started with (checked before the spawn, and the agent's name and version once it answers initialize);
 //   then recovering, the last agent seen to end, the next generation (its journal closed and opened again),
@@ -96,6 +98,10 @@ import type { AcpSessionCreate, AcpSessionsPort, ChatSendResult, ChatTurnState, 
 import type { ConvTurn } from '../core/history/convTypes'
 import type { ChatTurn } from '../core/sessions/chatRead'
 import type { NotedThread } from '../core/slack/threadNote'
+import { mergeOpencodeContent } from '../core/modelProfiles/opencodeConfig'
+import { modelProfileStart } from '../core/modelProfiles/start'
+import { modelBindingOf } from '../core/modelProfiles/store'
+import type { ModelBinding, ModelProfilesPort } from '../core/modelProfiles/types'
 
 export type { AcpSessionCreate } from '../core/orchestration/command'
 
@@ -142,6 +148,9 @@ export interface AcpSessionDeps {
   /** The Host's agent terminal session that holds a conversation, running, being resumed or starting on it (round 3,
    *  R10): a create on it is refused as CONVERSATION_OPEN naming that session. Absent, none. */
   conversationHolder?(conversationId: string): string | undefined
+  /** The model profiles an OpenCode create names (model profiles design 3.3): read, and the profile's Ollama checked, at
+   *  each such create. Absent, a create that names one is refused as MODEL_PROFILE_UNKNOWN. */
+  modelProfiles?: ModelProfilesPort
 }
 
 export interface AcpSessionManager {
@@ -219,6 +228,8 @@ type EndReport = Parameters<NonNullable<AcpConnectionOptions['onEnd']>>[0]
 type CancelOutcome = { outcome: 'confirmed' | 'unconfirmed' | 'not-running' }
 type StopOutcome = { via: 'session/close' | 'kill' | 'already-closed' }
 type CodedError = Error & { code: string; agent?: string }
+/** What a start on a model profile runs on (modelProfileStart): the binding its record keeps and its child's inline config. */
+type StartModel = { binding: ModelBinding; config: Record<string, unknown> }
 
 /** One turn in flight: its id, the messages it carried (each gets its `message.completed`), and when its end is journaled. */
 interface Turn {
@@ -776,7 +787,14 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     file: string
     args: string[]
     env: Record<string, string | undefined>
+    /** The model profile the agent is started on, which the new session's record keeps; absent for none. */
+    modelBinding?: ModelBinding
   }
+
+  /** What a start on a model profile runs on (model profiles design 3.3): the profile read and its Ollama checked once,
+   *  before anything is written or spawned (modelProfileStart refuses otherwise). Absent `modelProfile`, nothing. */
+  const modelOf = async (registration: ExternalReviewer, modelProfile: string | undefined): Promise<StartModel | undefined> =>
+    modelProfile === undefined ? undefined : modelProfileStart(d.modelProfiles, modelProfile, { name: registration.name, opencode: presetOf(registration) === 'opencode' })
 
   /** ACP is no OS sandbox (spec 4.4, UA-18): an Enforce profile, or a caller in its CLI's sandbox, starts no agent, for a
    *  create, a native resume and a checkpoint restart alike. */
@@ -788,12 +806,14 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   const registrationOf = async (agentId: string): Promise<ExternalReviewer | undefined> =>
     EXTERNAL_AGENT_ID.test(agentId) ? (await d.agents()).find((a) => a.id === agentId) : undefined
 
-  /** Everything that can refuse a spawn, before anything is written or started: create's and a checkpoint restart's. */
-  async function prepare(agentId: string, cwd: string, callerBoxed: boolean): Promise<Prepared> {
+  /** Everything that can refuse a spawn, before anything is written or started: create's and a checkpoint restart's.
+   *  `modelProfile`: the one a create names, refused here after the registration. */
+  async function prepare(agentId: string, cwd: string, callerBoxed: boolean, modelProfile?: string): Promise<Prepared> {
     await refuseUnsandboxed(callerBoxed)
     const registration = await registrationOf(agentId)
     if (registration === undefined) throw coded(`no agent is registered as ${agentId}`, 'NOT_FOUND')
-    return startable(registration, cwd)
+    const model = await modelOf(registration, modelProfile)
+    return startable(registration, cwd, model !== undefined ? { model } : {})
   }
 
   const checkVersion =
@@ -801,8 +821,11 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
   /** The folder, the version gate and the command of `registration`: the rest of the spawn path. `store`: the store of the
    *  past conversation a create opens (round 3, R10), checked against the agent and its settled version as an agent
-   *  terminal's start checks it (agentConversation.ts), after the version gate and before the command. */
-  async function startable(registration: ExternalReviewer, cwd: string, store?: AgentHistoryStore): Promise<Prepared> {
+   *  terminal's start checks it (agentConversation.ts), after the version gate and before the command. `model`: the model
+   *  profile it starts on, whose inline config goes into the environment over the person's own (both majors read it,
+   *  measured); an ACP child gets no permission map there. */
+  async function startable(registration: ExternalReviewer, cwd: string, o: { store?: AgentHistoryStore; model?: StartModel } = {}): Promise<Prepared> {
+    const { store } = o
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
     const baseEnv = d.env(cwd)
     // Every start, so an agent downgraded since its Test is caught before it runs
@@ -817,7 +840,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     if (store !== undefined) checkConversationStore(registration, store, versionGate?.version ?? null)
     const resolved = await resolveAgentCommand(registration, d.platform)
     if (!resolved.ok) throw coded(`${registration.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', registration.name)
-    return { registration, file: resolved.file, args: resolved.args, env: agentChildEnv(baseEnv, d.platform) }
+    const env = agentChildEnv(baseEnv, d.platform)
+    if (o.model === undefined) return { registration, file: resolved.file, args: resolved.args, env }
+    env.OPENCODE_CONFIG_CONTENT = mergeOpencodeContent(baseEnv.OPENCODE_CONFIG_CONTENT, { profile: o.model.config })
+    return { registration, file: resolved.file, args: resolved.args, env, modelBinding: o.model.binding }
   }
 
   /** Spawns generation `s.rec.generation` and opens its connection. `onHandshake` runs once initialize has answered,
@@ -981,7 +1007,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     while (sessions.has(id)) id = newAcpSessionId()
     claims.set(conversation.id, id)
     try {
-      const p = await startable(registration, o.cwd, conversation.store)
+      const model = await modelOf(registration, o.modelProfile)
+      const p = await startable(registration, o.cwd, { store: conversation.store, ...(model !== undefined ? { model } : {}) })
       return await startNew(o, p, undefined, { id, conversationId: conversation.id })
     } finally {
       if (claims.get(conversation.id) === id) claims.delete(conversation.id)
@@ -1138,6 +1165,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     const r = s.rec
     const skips = r.bypass === true || (typeof r.bypass !== 'boolean' && mode === 'yolo')
     const custom = customTitleOf(r)
+    const model = modelBindingOf(r.modelBinding)
     return {
       id: r.id,
       kind: 'chat',
@@ -1150,6 +1178,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       alive: aliveOf(s),
       state: stateOf(r.lifecycle),
       agent: { ...r.agent },
+      ...(model !== undefined ? { model } : {}),
       lifecycle: r.lifecycle,
       sources: { ...ROW_SOURCES },
       ...(r.restartOf !== undefined ? { restartOf: r.restartOf } : {}),
@@ -1192,6 +1221,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       ...(o.slack === true ? { slack: true } : {}),
       ...(o.slackThread !== undefined ? { slackThread: o.slackThread } : {}),
       ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}),
+      ...(p.modelBinding !== undefined ? { modelBinding: p.modelBinding } : {}),
       ...(o.restartOf !== undefined ? { restartOf: o.restartOf } : {}),
       createdAt: at,
       updatedAt: at
@@ -1528,7 +1558,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     async create(o, c) {
       if (disposed) throw new Error('the ACP session manager has been disposed')
       if (o.conversation !== undefined) return createOnConversation(o, o.conversation, c.callerBoxed)
-      return startNew(o, await prepare(o.agentId, o.cwd, c.callerBoxed))
+      return startNew(o, await prepare(o.agentId, o.cwd, c.callerBoxed, o.modelProfile))
     },
 
     conversationHolder: (conversationId) => ownHolderOf(conversationId),

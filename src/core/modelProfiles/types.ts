@@ -59,3 +59,19 @@ export type ModelProfileRejection = 'name-empty' | 'name-too-long' | 'name-taken
 export type ModelBindingChange =
   | { kind: 'changed'; name: string; from: { modelId: string; baseUrl: string }; to: { modelId: string; baseUrl: string } }
   | { kind: 'gone'; name: string; from: { modelId: string; baseUrl: string } }
+
+/** Why the endpoint policy refuses a base URL (endpoint.ts checkEndpoint). Here, with no code, so the renderer's project
+ *  reads the port's types without the Host's network modules. */
+export type EndpointRefusal =
+  | 'bad-url' | 'scheme' | 'userinfo' | 'unspecified' | 'link-local' | 'metadata' | 'multicast' | 'broadcast'
+  | 'private' | 'not-allowed' | 'unresolved'
+
+/** Why an Ollama check or model list fails (ollama.ts): the endpoint policy's refusal, or what the Ollama answered. */
+export type OllamaFailure = EndpointRefusal | 'unreachable' | 'redirect' | 'bad-answer' | 'model-missing' | 'no-tools'
+
+/** The store and the Ollama check as a session start reaches them (the Host wires readModelProfiles and
+ *  checkOllamaProfile): read at each start, and the profile checked against the endpoints of that same read. */
+export interface ModelProfilesPort {
+  read(): Promise<ModelProfileStore>
+  check(p: ModelProfile, allowed: readonly string[]): Promise<{ ok: true } | { ok: false; reason: OllamaFailure }>
+}

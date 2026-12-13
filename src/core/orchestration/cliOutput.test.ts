@@ -9,6 +9,7 @@ import {
   messageFrom,
   nextStepsFor,
   okEnvelope,
+  refusalDetailsOf,
   remoteCodeOf,
   type CliErrorCode,
   silentHostEnd,
@@ -708,5 +709,19 @@ describe('the remote runtime codes', () => {
   it('a missing plugin check points at this machine’s plugins, and at nothing for a Runtime', () => {
     expect(nextStepsFor({ code: 'PLUGIN_CAPABILITY_MISSING', cmd: 'tasks-add' })).toEqual(['astera plugins list'])
     expect(nextStepsFor({ code: 'PLUGIN_CAPABILITY_MISSING', cmd: 'tasks-add', details: { runtime: 'rt_a' } })).toEqual([])
+  })
+})
+
+// Model profiles (Task 5): every MODEL_PROFILE_* refusal keeps its own code, its reason and its details, so a script
+// tells a missing model from an Ollama it could not reach without reading the sentence
+describe('refusalDetailsOf: a model profile refusal', () => {
+  it('carries the code, the reason and the details of every MODEL_PROFILE_ code, and of no other', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'model-missing' })).toEqual({ code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'model-missing' })
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_UNSUPPORTED', reason: 'runtime' })).toEqual({ code: 'MODEL_PROFILE_UNSUPPORTED', reason: 'runtime' })
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_UNKNOWN' })).toEqual({ code: 'MODEL_PROFILE_UNKNOWN' })
+    const details = { kind: 'changed', name: 'GPT OSS' }
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_CHANGED', details })).toEqual({ code: 'MODEL_PROFILE_CHANGED', details })
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_NOT_ALLOWED', details: 'odd' })).toEqual({ code: 'MODEL_PROFILE_NOT_ALLOWED' })
+    expect(refusalDetailsOf({ error: 'x', code: 'CANCELED', details })).toBeUndefined()
   })
 })

@@ -10,6 +10,7 @@ import type { PresetKey } from '../settings/externalReviewers'
 import type { TerminalLaunch } from './launch'
 import type { NotedThread } from '../slack/threadNote'
 import type { AgentLimitChoice, AgentLimitWait } from './limitChoice'
+import type { ModelBinding } from '../modelProfiles/types'
 
 export type { AgentLimitChoice, AgentLimitWait } from './limitChoice'
 
@@ -46,6 +47,9 @@ export interface AgentTerminalRecord {
   /** The session's last start gave the agent its skip flag (release step 11: the tab's status bar says so); absent for
    *  none. Written at the start and at each resume from what that start did, so a resume under a changed setting rewrites it. */
   skipsChecks?: true
+  /** The model profile an OpenCode session was started on (model profiles design 3.10), as it was then; absent for one
+   *  started on OpenCode's own settings. */
+  modelBinding?: ModelBinding
   ask: boolean
   status: TerminalLaunch['status']
   statusReason?: string

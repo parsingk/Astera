@@ -1,6 +1,7 @@
-import { checkEndpoint, type EndpointRefusal } from './endpoint'
+import { checkEndpoint } from './endpoint'
+import type { OllamaFailure } from './types'
 
-export type OllamaFailure = EndpointRefusal | 'unreachable' | 'redirect' | 'bad-answer' | 'model-missing' | 'no-tools'
+export type { OllamaFailure } from './types'
 
 export interface OllamaDeps {
   fetch: typeof fetch
@@ -9,6 +10,28 @@ export interface OllamaDeps {
 }
 
 type Fail = { ok: false; reason: OllamaFailure }
+
+/** What each failure says to a person: the endpoint and the model are not named. */
+const FAILURE_SENTENCE: Partial<Record<OllamaFailure, string>> = {
+  unreachable: 'the Ollama did not answer',
+  redirect: 'the Ollama answered with a redirect, which is not followed',
+  'bad-answer': 'the Ollama gave an answer that was not understood',
+  'model-missing': 'the Ollama does not have that model',
+  'no-tools': 'the model does not support tools',
+  'not-allowed': 'that endpoint is not allowed',
+  unresolved: 'the endpoint address could not be resolved',
+  private: 'that endpoint is on a private network and is not allowed',
+  metadata: 'that endpoint is not allowed',
+  'link-local': 'that endpoint is not allowed',
+  unspecified: 'that endpoint is not allowed',
+  multicast: 'that endpoint is not allowed',
+  broadcast: 'that endpoint is not allowed',
+  scheme: 'the endpoint address is not valid',
+  userinfo: 'the endpoint address is not valid',
+  'bad-url': 'the endpoint address is not valid'
+}
+
+export const ollamaFailureSentence = (reason: OllamaFailure): string => FAILURE_SENTENCE[reason] ?? `the endpoint was refused (${reason})`
 
 /** One policy-checked request. A 3xx is never followed. */
 async function request(

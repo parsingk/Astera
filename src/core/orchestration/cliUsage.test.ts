@@ -286,6 +286,16 @@ describe('cliUsage — 전역 플래그는 사용법과 문서에도 있다', ()
   })
 })
 
+// Model profiles (Task 5): `sessions create --model-profile <id|name>` starts an OpenCode agent session on a model profile
+describe('cliUsage — sessions create --model-profile', () => {
+  it('takes a value, is not required, and the usage says what it refuses', () => {
+    expect(USAGE['sessions-create'].flags).toContainEqual(expect.objectContaining({ name: 'model-profile', value: '<id|name>' }))
+    expect(USAGE['sessions-create'].flags?.find((f) => f.name === 'model-profile')?.required).not.toBe(true)
+    for (const code of ['MODEL_PROFILE_UNKNOWN', 'MODEL_PROFILE_ARCHIVED', 'MODEL_PROFILE_UNSUPPORTED', 'MODEL_PROFILE_CHECK_FAILED', 'MODEL_PROFILE_NOT_ALLOWED'])
+      expect(USAGE['sessions-create'].detail, code).toContain(code)
+  })
+})
+
 describe('cliUsage — docs/cli.md 의 명령 목록과 같다', () => {
   const lines = commandReferenceBlock(readFileSync(docPath, 'utf8'))
     .split('\n')

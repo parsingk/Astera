@@ -845,6 +845,20 @@ export interface SessionSources {
   readonly conversation: 'transcript' | 'rollout' | 'chat' | 'none'
 }
 
+/** The model profile an OpenCode agent session was started on, as it was then: the profile's id, name and revision, the
+ *  model and its provider, the endpoint, where it runs, how it is billed and how it signs in. */
+export interface SessionModel {
+  readonly profileId: string
+  readonly revision: number
+  readonly name: string
+  readonly modelProviderId: string
+  readonly modelId: string
+  readonly baseUrl: string
+  readonly runtimeId: string
+  readonly billingKind: 'subscription' | 'metered-api' | 'local' | 'unknown'
+  readonly authKind: 'provider-native' | 'api-key' | 'local-no-auth' | 'unknown'
+}
+
 /** One session as `astera sessions list` and `sessions create` answer it. An ACP agent session (`--agent`) is a `chat`
  *  row with no account, naming its `agent` and `lifecycle`, and `restartOf` when it was restarted from another; an agent
  *  terminal session (Antigravity, OpenCode) is a `terminal` row with no account naming its `agent`; the other sessions
@@ -869,6 +883,8 @@ export interface HostSession {
   readonly agent?: SessionAgent
   readonly lifecycle?: AcpLifecycle
   readonly restartOf?: string
+  /** The model profile an OpenCode agent session was started on; absent for every other session. */
+  readonly model?: SessionModel
 }
 
 /** The session a session event is about: five of the fields `astera sessions list` shows for it. `title`, `provider`

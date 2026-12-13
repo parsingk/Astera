@@ -1024,7 +1024,7 @@ astera mcp     status                    would mcp serve work here: the Host, MC
 astera sessions list  [--status <alive|ended|working|waiting|unknown>] [--provider <claude|codex>] [--project <path>] [--acp]
 astera sessions read   --id <sessionId> [--lines <n>] [--turns <n>]
 astera sessions send   --id <sessionId> --text <text|-> [--no-enter] [--wait [--timeout-ms <n>]]
-astera sessions create [--account <accountId>] [--agent-profile <id|name>] [--agent <ext_id>] --cwd <path> [--kind <terminal|chat>] [--title <text>] [--prompt <text|->] [--roll-accounts <id,…>] [--unattended <hold|deny-after-60s>]
+astera sessions create [--account <accountId>] [--agent-profile <id|name>] [--agent <ext_id>] [--model-profile <id|name>] --cwd <path> [--kind <terminal|chat>] [--title <text>] [--prompt <text|->] [--roll-accounts <id,…>] [--unattended <hold|deny-after-60s>]
 astera sessions cancel --id <sessionId>
 astera sessions option --id <sessionId> --config <id> --value <value>
 astera sessions stop   --id <sessionId>
@@ -2239,6 +2239,10 @@ or Codex, and each chat session. A session's id is the one `ASTERA_SESSION` hold
   version could not be read starts in OpenCode's own mode). A chat with no choice of its own follows Astera's
   permission mode, and only `sessions list` settles it for that chat: the answer of `sessions create` or a
   resume leaves it out.
+- `model`, for an OpenCode agent session started with `sessions create --model-profile` (below): the model
+  profile it started on, as it was then (`profileId`, `name`, `modelProviderId`, `modelId`, `baseUrl` and the
+  rest). `--human` prints `[<modelProviderId> · <modelId>]` after the title, and `sessions read --human` starts
+  with a `model:` line naming it. It is left out for every other session.
 - `sources`, where the Host reads each fact of the session: `status`, `prompt`, `usage` and
   `conversation`. Each is `hooks`, `statusline`, `rollout`, `transcript` or `chat`, or `none` when that
   agent and kind give the Host no way to read it. A fact with no source is reported unknown, never idle.
@@ -2573,6 +2577,27 @@ astera sessions resume --id agt_0123456789ab
   same id, folder and title. One that never reported a conversation is a 6 (start a new session), and so
   are one that runs and one whose registration is gone or no longer opens in a terminal. `--checkpoint`
   is a 2. From inside an agent session, only the session that started it stops or resumes it.
+
+**`sessions create --agent <ext_id> --model-profile <id|name>` starts an OpenCode agent session on a model
+profile**, in a chat or with `--kind terminal` in its own terminal: the model profile (an id or a name from
+`model-profiles list`) names an Ollama model, and OpenCode starts on it rather than on its own settings. The
+Host checks the profile's Ollama first (the model is there and takes tools), and the row names what it
+started on in `model`.
+
+```sh
+astera sessions create --agent ext_0a1b2c3d --kind terminal --cwd . --model-profile "GPT OSS"
+```
+
+- Beside an account (no `--agent`) it is a 2, and so is a flag with no value.
+- An unknown profile is a 4 (`MODEL_PROFILE_UNKNOWN`) and an archived one a 6 (`MODEL_PROFILE_ARCHIVED`). An
+  agent that is not OpenCode is a 2 (`MODEL_PROFILE_UNSUPPORTED`, `reason` `agent`), and so is a start on a
+  remote Runtime (`reason` `runtime`): a profile belongs to the computer whose Astera keeps it. An Ollama that
+  does not pass the check is a 1 (`MODEL_PROFILE_CHECK_FAILED`, with a `reason` such as `unreachable`,
+  `model-missing` or `no-tools`). From inside an agent session, a profile not allowed in collaboration is a 5
+  (`MODEL_PROFILE_NOT_ALLOWED`). Each names its code in `error.details.code`, and its reason in
+  `error.details.reason`.
+- A refused start starts nothing, and never falls back to another model, another profile or OpenCode's own
+  settings.
 
 **`runs stop` is reversible, which is why it is not called cancel.** It closes the run's open worker
 dispatches, stops the run's coordinator session when it has one, and pauses the run. A run that has

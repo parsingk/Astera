@@ -4,7 +4,7 @@
 // makes no network call: only `models` and `check` do, each through the endpoint policy first (core/modelProfiles/ollama.ts).
 import { RepairNeeded } from '../../core/settings/repairNeeded'
 import { findModelProfile, normalizeBaseUrl, readModelProfiles, validateModelProfile, writeModelProfiles } from '../../core/modelProfiles/store'
-import { checkOllamaProfile, listOllamaModels, type OllamaDeps, type OllamaFailure } from '../../core/modelProfiles/ollama'
+import { checkOllamaProfile, listOllamaModels, ollamaFailureSentence, type OllamaDeps, type OllamaFailure } from '../../core/modelProfiles/ollama'
 import type { ModelProfile, ModelProfileInput } from '../../core/modelProfiles/types'
 import type { OrchCaller } from '../../core/host/orchProtocol'
 
@@ -53,28 +53,9 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 const rejected = (reason: string): ModelProfilesAnswer => ({ status: 400, body: { error: `the model profile was refused (${reason})`, reason } })
 const unknownProfile = (id: string): ModelProfilesAnswer => ({ status: 404, body: { error: `no model profile ${id}` } })
 
-const FAILURE_SENTENCE: Partial<Record<OllamaFailure, string>> = {
-  unreachable: 'the Ollama did not answer',
-  redirect: 'the Ollama answered with a redirect, which is not followed',
-  'bad-answer': 'the Ollama gave an answer that was not understood',
-  'model-missing': 'the Ollama does not have that model',
-  'no-tools': 'the model does not support tools',
-  'not-allowed': 'that endpoint is not allowed',
-  unresolved: 'the endpoint address could not be resolved',
-  private: 'that endpoint is on a private network and is not allowed',
-  metadata: 'that endpoint is not allowed',
-  'link-local': 'that endpoint is not allowed',
-  unspecified: 'that endpoint is not allowed',
-  multicast: 'that endpoint is not allowed',
-  broadcast: 'that endpoint is not allowed',
-  scheme: 'the endpoint address is not valid',
-  userinfo: 'the endpoint address is not valid',
-  'bad-url': 'the endpoint address is not valid'
-}
-
 const failed = (reason: OllamaFailure): ModelProfilesAnswer => ({
   status: 424,
-  body: { error: FAILURE_SENTENCE[reason] ?? `the endpoint was refused (${reason})`, code: 'MODEL_PROFILE_CHECK_FAILED', reason }
+  body: { error: ollamaFailureSentence(reason), code: 'MODEL_PROFILE_CHECK_FAILED', reason }
 })
 
 export function createHostModelProfiles(d: {

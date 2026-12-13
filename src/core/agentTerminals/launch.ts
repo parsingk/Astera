@@ -2,6 +2,7 @@ import path from 'node:path'
 import { captureCommand } from '../sessions/statusline'
 import { TERMINAL_PRESETS } from './ids'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
+import { mergeOpencodeContent } from '../modelProfiles/opencodeConfig'
 
 export interface TerminalLaunch {
   args: string[]
@@ -13,20 +14,9 @@ export interface TerminalLaunch {
   conversationId?: string
 }
 
-/** What OpenCode asks about in ask mode. 1.x reads it as OPENCODE_PERMISSION, 2.x inside inline config. */
+/** What OpenCode asks about in ask mode. 1.x reads it as OPENCODE_PERMISSION, 2.x inside inline config, which
+ *  mergeOpencodeContent writes over the person's own. */
 const OPENCODE_ASK = { edit: 'ask', bash: 'ask', webfetch: 'ask' }
-
-/** The inline config 2.x asks through: the person's own object with its `permission` set, or one holding only that. */
-function opencodeAskConfig(own: string | undefined): string {
-  let base: Record<string, unknown> = {}
-  try {
-    const v: unknown = own === undefined || own === '' ? null : JSON.parse(own)
-    if (v !== null && typeof v === 'object' && !Array.isArray(v)) base = v as Record<string, unknown>
-  } catch {
-    // unreadable: replaced
-  }
-  return JSON.stringify({ ...base, permission: OPENCODE_ASK })
-}
 
 /** The leading integer of an `x.y.z` version; null when there is none or no version. */
 export function opencodeMajor(version: string | null): number | null {
@@ -177,6 +167,9 @@ type Options = {
    *  `-i`, OpenCode `--prompt`. Ignored on a resume, which goes back into the conversation it left. */
   initialPrompt?: string
   hostEnv: Record<string, string | undefined>
+  /** The inline config of the model profile an OpenCode session starts on (opencodeProfileConfig), which both majors read
+   *  (measured), so it is written whatever the version; absent, OpenCode's own settings, and the launch is as before. */
+  modelConfig?: Record<string, unknown>
 }
 
 /** The pty launch of a registered agent's terminal session: its arguments, extra environment and the files to write first.
@@ -221,11 +214,12 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
   ]
   const env: Record<string, string> = { ASTERA_AGENT_STATUS_OUT: statusOut }
   // 2.x does not read OPENCODE_PERMISSION; it reads the same map in inline config, which 1.x ignores. A version that could
-  // not be read gets both, so it asks on either major
-  if (o.ask) {
-    if (v2 || major === null) env.OPENCODE_CONFIG_CONTENT = opencodeAskConfig(o.hostEnv.OPENCODE_CONFIG_CONTENT)
-    if (!v2) env.OPENCODE_PERMISSION = JSON.stringify(OPENCODE_ASK)
-  }
+  // not be read gets both, so it asks on either major. A model profile's config goes in the same inline config, merged
+  // with the person's own and with that map
+  const permission = o.ask && (v2 || major === null) ? OPENCODE_ASK : undefined
+  if (permission !== undefined || o.modelConfig !== undefined)
+    env.OPENCODE_CONFIG_CONTENT = mergeOpencodeContent(o.hostEnv.OPENCODE_CONFIG_CONTENT, { permission, ...(o.modelConfig !== undefined ? { profile: o.modelConfig } : {}) })
+  if (o.ask && !v2) env.OPENCODE_PERMISSION = JSON.stringify(OPENCODE_ASK)
   const userDir = o.hostEnv.OPENCODE_CONFIG_DIR
   if (v2) {
     // No plugin to load: 2.x says its state itself, so a person's own folder costs it nothing

@@ -31,6 +31,10 @@ import { fakeAgent, recorded, type FakeScenario } from '../core/acp/__fixtures__
 import { createAcpSessionManager, type AcpSessionDeps, type AcpSessionManager, type AcpSessionSignal } from './acpSessions'
 import { attachAcpSessionPush } from './acpSessionPush'
 import type { HostMessage } from '../core/host/protocol'
+import type { ModelProfile, ModelProfilesPort } from '../core/modelProfiles/types'
+import type { OllamaFailure } from '../core/modelProfiles/ollama'
+import { bindingOf } from '../core/modelProfiles/store'
+import { opencodeProfileConfig } from '../core/modelProfiles/opencodeConfig'
 
 // 20 s: a real child process on a loaded machine.
 const until = <T>(check: () => T | undefined | false | Promise<T | undefined | false>, ms = 20_000): Promise<T> =>
@@ -2577,5 +2581,154 @@ describe('the name a person gives a chat session (release step 7, Task 1)', () =
     expect(m.record(row.id)!.lifecycle).toBe('awaitingApproval')
     expect(m.gate.open(row.id)).toHaveLength(1)
     await m.stop(row.id)
+  })
+})
+
+// Model profiles (design 3.3, 3.10): an OpenCode chat started on a profile gets the profile's inline config in its
+// environment (startable), and its record and row hold what it started on, beside its binding, never in it. The port is a
+// fake: no test reaches an Ollama.
+describe('a model profile', () => {
+  const V2 = async () => ({ version: '2.5.1', min: null, refusal: null })
+  const at = '2026-12-13T00:00:00.000Z'
+  const profileOf = (over: Partial<ModelProfile> = {}): ModelProfile => ({
+    id: 'mp_0123456789ab',
+    revision: 2,
+    name: 'GPT OSS',
+    agentProviderId: 'opencode',
+    modelProviderId: 'ollama',
+    modelId: 'gpt-oss:20b',
+    runtimeId: 'local',
+    authKind: 'local-no-auth',
+    endpoint: { baseUrl: 'http://127.0.0.1:11434' },
+    billingKind: 'local',
+    allowInCollaboration: false,
+    status: 'active',
+    createdAt: at,
+    updatedAt: at,
+    ...over
+  })
+  const GPT = profileOf()
+  const QWEN = profileOf({ id: 'mp_aaaaaaaaaaaa', name: 'Qwen', modelId: 'qwen3:4b', revision: 1 })
+  const OLD = profileOf({ id: 'mp_bbbbbbbbbbbb', name: 'Old', status: 'archived', archivedAt: at })
+  function portOf(profiles: ModelProfile[], check: (p: ModelProfile) => Promise<{ ok: true } | { ok: false; reason: OllamaFailure }> = async () => ({ ok: true })) {
+    const checks: Array<{ id: string; allowed: readonly string[] }> = []
+    const port: ModelProfilesPort = {
+      read: async () => ({ version: 1, profiles, allowedEndpoints: ['http://10.0.0.5:11434'] }),
+      check: async (p, allowed) => {
+        checks.push({ id: p.id, allowed })
+        return check(p)
+      }
+    }
+    return { port, checks }
+  }
+  /** The scripted agent as a registration of OpenCode's preset: its program is `opencode.exe` in the fakes folder, which
+   *  the scripted factory never runs. `loadSession`: it offers session/load, for a start on a past conversation. */
+  function opencodeScripted(o: { loadSession?: boolean } = {}) {
+    const a = scriptedAgent(
+      o.loadSession === true
+        ? {
+            on: (msg, say) => {
+              if (msg.method !== 'initialize') return undefined
+              setImmediate(() => say({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'opencode', version: '2.5.1' } } }))
+              return true
+            }
+          }
+        : {}
+    )
+    const program = path.join(fakes, 'opencode.exe')
+    fs.writeFileSync(program, '')
+    const reg: ExternalReviewer = { id: AGENT_ID, name: 'OpenCode', command: program, args: ['acp'], preset: 'opencode' }
+    return { ...a, reg }
+  }
+  const configOf = (env: Record<string, string | undefined> | undefined): Record<string, unknown> => JSON.parse(String(env?.OPENCODE_CONFIG_CONTENT)) as Record<string, unknown>
+
+  it("starts an OpenCode chat on the profile, by id or by name: the child's inline config, the record beside its binding, and the row", async () => {
+    const a = opencodeScripted()
+    const { port, checks } = portOf([GPT, QWEN])
+    const { m, spawns } = managerOf([a.reg], { spawn: a.factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH, OPENCODE_CONFIG_CONTENT: '{"theme":"dark"}' }), modelProfiles: port })
+    const row = await m.create({ agentId: AGENT_ID, cwd, modelProfile: GPT.id }, { callerBoxed: false })
+    expect(checks).toEqual([{ id: GPT.id, allowed: ['http://10.0.0.5:11434'] }])
+    expect(spawns).toHaveLength(1)
+    // The person's own inline config is kept; ACP children get no permission map there
+    expect(configOf(spawns[0].opts.env)).toEqual({ theme: 'dark', ...opencodeProfileConfig(bindingOf(GPT)) })
+    expect(row.model).toEqual(bindingOf(GPT))
+    expect(m.rows()[0].model).toEqual(bindingOf(GPT))
+    const rec = m.record(row.id)!
+    expect(rec.modelBinding).toEqual(bindingOf(GPT))
+    expect(rec.binding).not.toHaveProperty('modelBinding')
+    expect((await onDisk(row.id))?.modelBinding).toEqual(bindingOf(GPT))
+    const named = await m.create({ agentId: AGENT_ID, cwd, modelProfile: 'QWEN' }, { callerBoxed: false })
+    expect(configOf(spawns[1].opts.env)).toMatchObject({ model: 'ollama/qwen3:4b' })
+    expect(named.model).toEqual(bindingOf(QWEN))
+    await m.stop(row.id)
+    await m.stop(named.id)
+  })
+
+  it('a start without one is as before: no inline config added, no binding, no model on the row', async () => {
+    const a = opencodeScripted()
+    const { m, spawns } = managerOf([a.reg], { spawn: a.factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH }), modelProfiles: portOf([GPT]).port })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(spawns[0].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    expect(row).not.toHaveProperty('model')
+    expect(m.record(row.id)).not.toHaveProperty('modelBinding')
+    await m.stop(row.id)
+  })
+
+  it('a start on a past conversation takes it too', async () => {
+    const a = opencodeScripted({ loadSession: true })
+    const { m, spawns } = managerOf([a.reg], { spawn: a.factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH }), modelProfiles: portOf([GPT]).port })
+    const row = await m.create({ agentId: AGENT_ID, cwd, modelProfile: GPT.id, conversation: { id: 'ses_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3', store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(configOf(spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(GPT)))
+    expect(row.model).toEqual(bindingOf(GPT))
+    expect(m.record(row.id)?.modelBinding).toEqual(bindingOf(GPT))
+    await m.stop(row.id)
+  })
+
+  it('refuses an unknown or archived profile, another agent, and a failed check, and spawns and writes nothing', async () => {
+    const plain = scriptedAgent()
+    const cases: Array<[string, 'opencode' | 'plain', ModelProfilesPort | undefined, Record<string, unknown>]> = [
+      ['mp_000000000000', 'opencode', portOf([GPT]).port, { code: 'MODEL_PROFILE_UNKNOWN' }],
+      [GPT.id, 'opencode', undefined, { code: 'MODEL_PROFILE_UNKNOWN' }],
+      [OLD.name, 'opencode', portOf([OLD]).port, { code: 'MODEL_PROFILE_ARCHIVED' }],
+      [GPT.id, 'plain', portOf([GPT]).port, { code: 'MODEL_PROFILE_UNSUPPORTED', reason: 'agent' }],
+      [GPT.id, 'opencode', portOf([GPT], async () => ({ ok: false, reason: 'unreachable' })).port, { code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'unreachable' }]
+    ]
+    for (const [modelProfile, which, port, expected] of cases) {
+      const a = which === 'opencode' ? opencodeScripted() : plain
+      const { m, spawns } = managerOf([a.reg], { spawn: a.factory, checkVersion: V2, ...(port !== undefined ? { modelProfiles: port } : {}) })
+      expect(await errorOf(m.create({ agentId: AGENT_ID, cwd, modelProfile }, { callerBoxed: false })), String(expected.code)).toMatchObject(expected)
+      expect(spawns).toEqual([])
+      expect(m.rows()).toEqual([])
+      expect(await readAcpRegistry(profileDir)).toEqual([])
+    }
+  })
+
+  // Review Focus 4: two chats started at once on different profiles each get their own model
+  it('gives two starts at once on different profiles each its own model', async () => {
+    const a = opencodeScripted()
+    const other = path.join(root, 'other')
+    fs.mkdirSync(other)
+    const spawned: string[] = []
+    const { port } = portOf([GPT, QWEN], async (p) => {
+      // The first one's check answers once the second one spawned: the two are in flight together
+      while (p.id === GPT.id && spawned.length === 0) await new Promise((r) => setTimeout(r, 5))
+      return { ok: true }
+    })
+    const factory: ProcFactory = (file, args, opts) => {
+      spawned.push(opts.cwd ?? '')
+      return a.factory(file, args, opts)
+    }
+    const { m, spawns } = managerOf([a.reg], { spawn: factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH }), modelProfiles: port })
+    const [one, two] = await Promise.all([
+      m.create({ agentId: AGENT_ID, cwd, modelProfile: GPT.id }, { callerBoxed: false }),
+      m.create({ agentId: AGENT_ID, cwd: other, modelProfile: QWEN.id }, { callerBoxed: false })
+    ])
+    expect(spawned).toEqual([other, cwd])
+    const byCwd = new Map(spawns.map((s) => [s.opts.cwd, s]))
+    expect(configOf(byCwd.get(cwd)!.opts.env)).toEqual(opencodeProfileConfig(bindingOf(GPT)))
+    expect(configOf(byCwd.get(other)!.opts.env)).toEqual(opencodeProfileConfig(bindingOf(QWEN)))
+    expect([one.model?.modelId, two.model?.modelId]).toEqual(['gpt-oss:20b', 'qwen3:4b'])
+    await m.stop(one.id)
+    await m.stop(two.id)
   })
 })
