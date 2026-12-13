@@ -68,6 +68,8 @@ export function extensionPaths(profileDir: string): ExtensionPaths {
 export interface ProfilePaths {
   /** The Agent Profiles: `{ version, profiles }`. */
   agentProfiles: string
+  /** The model profiles (OpenCode + Ollama): `{ version, profiles, allowedEndpoints }`. */
+  modelProfiles: string
   /** The agent profile each conversation ran as, by the provider's conversation id: `{ version, conversations }`. */
   agentProfileConversations: string
   /** Observe mode's rules and the mode itself: `{ version, mode, rules, otherwise }`. Not `policy.json`, which is the
@@ -105,6 +107,7 @@ export interface ProfilePaths {
 export function profilePaths(profileDir: string): ProfilePaths {
   return {
     agentProfiles: path.join(profileDir, 'agent-profiles.json'),
+    modelProfiles: path.join(profileDir, 'model-profiles.json'),
     agentProfileConversations: path.join(profileDir, 'agent-profile-conversations.json'),
     auditPolicy: path.join(profileDir, 'audit-policy.json'),
     auditRecords: path.join(profileDir, 'audit'),
