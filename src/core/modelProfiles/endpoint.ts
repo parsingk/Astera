@@ -100,6 +100,9 @@ function classifyV6(b: readonly number[]): AddrClass {
     return 'metadata'
   }
   if (b.slice(0, 15).every((x) => x === 0) && b[15] === 1) return 'loopback'
+  // IPv4-compatible (::/96) and NAT64 (64:ff9b::/96) addresses carry an IPv4 address in the last four bytes.
+  if (b.slice(0, 12).every((x) => x === 0)) return classifyV4(b.slice(12))
+  if (b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && b.slice(4, 12).every((x) => x === 0)) return classifyV4(b.slice(12))
   if ((b[0] & 0xfe) === 0xfc) return 'private'
   return 'public'
 }

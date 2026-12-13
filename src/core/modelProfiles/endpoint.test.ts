@@ -57,6 +57,14 @@ describe('endpointVerdict', () => {
     expect(v('http://[::ffff:127.0.0.1]:1', ['::ffff:127.0.0.1'])).toEqual({ ok: true })
   })
 
+  it('judges IPv4-compatible and NAT64 addresses by their IPv4', () => {
+    const meta = ['64:ff9b::a9fe:a9fe', '::169.254.169.254']
+    for (const a of meta) expect(v(`http://${host(a)}:11434`, [a], [`http://${host(a)}:11434`])).toEqual({ ok: false, reason: 'link-local' })
+    const url = 'http://[64:ff9b::808:808]:11434'
+    expect(v(url, ['64:ff9b::808:808'], [url])).toEqual({ ok: true })
+    expect(v(url, ['64:ff9b::808:808'])).toEqual({ ok: false, reason: 'not-allowed' })
+  })
+
   it('refuses when any address is refused', () => {
     expect(v('http://x.example:1', ['8.8.8.8', '169.254.169.254'], ['http://x.example:1'])).toEqual({ ok: false, reason: 'link-local' })
     expect(v('http://x.example:1', ['169.254.169.254', '8.8.8.8'])).toEqual({ ok: false, reason: 'link-local' })
@@ -85,6 +93,12 @@ describe('checkEndpoint', () => {
   it('refuses a name that resolves to a public and a metadata address', async () => {
     const lookup = async () => ['8.8.8.8', '169.254.169.254']
     const url = 'http://x.example:11434'
+    expect(await checkEndpoint(url, { allowed: [url], provider: 'ollama', lookup })).toEqual({ ok: false, reason: 'link-local' })
+  })
+
+  it('refuses a mapped metadata address written in a url', async () => {
+    const lookup = vi.fn(async () => ['127.0.0.1'])
+    const url = 'http://[::ffff:169.254.169.254]:1'
     expect(await checkEndpoint(url, { allowed: [url], provider: 'ollama', lookup })).toEqual({ ok: false, reason: 'link-local' })
   })
 
