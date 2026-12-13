@@ -816,14 +816,29 @@ describe('the MCP server', () => {
   })
 
   // Model profiles design 3.7: the model profiles a Task may name, read only, as the Host answers model-profiles-list
-  it('list_model_profiles reads model-profiles-list whole, and is a read', async () => {
-    const profile = { id: 'mp_0123456789ab', name: 'GPT OSS', agentProviderId: 'opencode', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', allowInCollaboration: true, status: 'active' }
-    const { link, calls } = answering({ 'model-profiles-list': { status: 200, body: { profiles: [profile], allowedEndpoints: [] } } })
+  // Fix round 1: each profile by its listed fields alone, its endpoint as baseUrl, so a field the store gains later (a
+  // credential's reference) never reaches an MCP client
+  it('list_model_profiles reads model-profiles-list whole, each profile by its listed fields alone, and is a read', async () => {
+    const shown = { id: 'mp_0123456789ab', name: 'GPT OSS', agentProviderId: 'opencode', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', status: 'active', allowInCollaboration: true }
+    const stored = {
+      ...shown,
+      revision: 3,
+      runtimeId: 'local',
+      authKind: 'local-no-auth',
+      endpoint: { baseUrl: 'http://127.0.0.1:11434', headers: { authorization: 'Bearer x' } },
+      billingKind: 'local',
+      credentialRef: 'cred_secret',
+      createdAt: '2026-12-13T00:00:00.000Z',
+      updatedAt: '2026-12-13T00:00:00.000Z'
+    }
+    const { link, calls } = answering({ 'model-profiles-list': { status: 200, body: { profiles: [stored], allowedEndpoints: ['http://10.0.0.5:11434'], secret: 'x' } } })
     const client = await connected(link)
     const r = await client.callTool({ name: 'list_model_profiles', arguments: {} })
     expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
     expect(calls).toEqual([{ cmd: 'model-profiles-list', args: {}, request: undefined }])
-    expect(r.structuredContent).toEqual({ profiles: [profile], allowedEndpoints: [] })
+    expect(r.structuredContent).toEqual({ profiles: [{ ...shown, baseUrl: 'http://127.0.0.1:11434' }], allowedEndpoints: ['http://10.0.0.5:11434'] })
+    expect(JSON.stringify(r.content)).not.toContain('cred_secret')
+    expect(JSON.stringify(r.content)).not.toContain('Bearer')
     const { tools } = await client.listTools()
     const tool = tools.find((t) => t.name === 'list_model_profiles')
     expect(tool?.annotations?.readOnlyHint).toBe(true)

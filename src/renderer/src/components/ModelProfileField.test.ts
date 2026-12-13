@@ -90,6 +90,30 @@ describe('ModelProfileField', () => {
     expect(draw({ preset: 'opencode', hint: 'the job hint' })).toBe('')
   })
 
+  // Fix round 1: Settings › 검토자 keeps a stored profile that was archived or deleted since as its selected item, so the
+  // person sees why its reviews fail and can pick another; every other form reads it as the empty choice, as before
+  it('with keepUnusable, shows an archived pick by its name and a deleted one by its id, selected and marked archived', () => {
+    const archivedWord = 'settings.modelProfiles.status.archived'
+    list = [profile({ id: 'mp_aaaaaaaaaaaa', name: 'Other' }), profile({ status: 'archived' })]
+    const archived = draw({ preset: 'opencode', value: 'mp_0a1b2c3d4e5f', keepUnusable: true })
+    expect(archived).toContain('Gpt oss')
+    expect(archived).toContain(archivedWord)
+    expect(archived).not.toContain('modelProfiles.pick.hint')
+    const deleted = draw({ preset: 'opencode', value: 'mp_ffffffffffff', keepUnusable: true })
+    expect(deleted).toContain('mp_ffffffffffff')
+    expect(deleted).toContain(archivedWord)
+    // Even with no active profile left to pick, the field stays to say so
+    list = [profile({ status: 'archived' })]
+    expect(draw({ preset: 'opencode', value: 'mp_0a1b2c3d4e5f', keepUnusable: true })).toContain('Gpt oss')
+    expect(draw({ preset: 'opencode', value: '', keepUnusable: true })).toBe('')
+    // Without it, the other forms are as before
+    expect(draw({ preset: 'opencode', value: 'mp_0a1b2c3d4e5f' })).toBe('')
+    list = [profile({ id: 'mp_aaaaaaaaaaaa', name: 'Other' }), profile({ status: 'archived' })]
+    expect(draw({ preset: 'opencode', value: 'mp_0a1b2c3d4e5f' })).not.toContain(archivedWord)
+    // An active pick is shown as it always was
+    expect(draw({ preset: 'opencode', value: 'mp_aaaaaaaaaaaa', keepUnusable: true })).not.toContain(archivedWord)
+  })
+
   it('has no colour literal and no style of its own', () => {
     const src = read('ModelProfileField.tsx')
     expect(src).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/)

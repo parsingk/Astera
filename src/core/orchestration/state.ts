@@ -224,12 +224,12 @@ export function leavingFailed(t: Task, to: Task['status']): Task {
   return rest
 }
 
-/** Move a Task's status. null if the transition is not allowed (the caller turns it into an error) */
 /** A Task's reviewer for a Run's copy of it: its own arrays, and the model profile an agent reviews on (universal agents
  *  Task 18, model profiles design 3.7). */
 const reviewerCopy = (r: NonNullable<Task['reviewer']>): NonNullable<Task['reviewer']> =>
   'agentId' in r ? { agentId: r.agentId, ...(r.modelProfileId !== undefined ? { modelProfileId: r.modelProfileId } : {}) } : { accountIds: [...r.accountIds] }
 
+/** Move a Task's status. null if the transition is not allowed (the caller turns it into an error) */
 function moveTask(t: Task, to: Task['status'], now: string): Task | null {
   if (t.status === to) return t
   if (!canTransition(t.status, to)) return null

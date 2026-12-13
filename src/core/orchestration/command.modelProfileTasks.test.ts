@@ -50,7 +50,7 @@ const jobState = (job: Partial<Job> = {}): OrchState => ({
   runs: [{ id: 'rD', jobId: 'jD', ordinal: 1, createdAt: NOW, externalCoordinatorSessionId: 'sess_agent' }]
 })
 
-function setup(initial: OrchState = jobState(), o: { port?: false } = {}) {
+function setup(initial: OrchState = jobState(), o: { port?: false; agents?: false } = {}) {
   const box = { state: initial }
   const read = vi.fn(async () => ({ version: 1 as const, profiles: [GPT, PRIVATE, OLD], allowedEndpoints: [] }))
   const port: ModelProfilesPort = { read, check: vi.fn(async () => ({ ok: true as const })) }
@@ -59,15 +59,19 @@ function setup(initial: OrchState = jobState(), o: { port?: false } = {}) {
     setState: async (next: OrchState) => void (box.state = next),
     now: () => NOW,
     listAccounts: () => [{ id: 'acc1', label: 'one', provider: 'codex' as const }],
-    agents: createHostAgents({
-      registrations: async () => [OPENCODE, AGY],
-      platform: 'win32',
-      env: () => ({}),
-      spawn: () => {
-        throw new Error('nothing may be started')
-      },
-      clientVersion: 'test'
-    }),
+    ...(o.agents === false
+      ? {}
+      : {
+          agents: createHostAgents({
+            registrations: async () => [OPENCODE, AGY],
+            platform: 'win32',
+            env: () => ({}),
+            spawn: () => {
+              throw new Error('nothing may be started')
+            },
+            clientVersion: 'test'
+          })
+        }),
     ...(o.port === false ? {} : { modelProfiles: port })
   } as unknown as OrchServerDeps
   const as = (caller: Caller, cmd: string, args: Record<string, unknown>) => handleCommand(deps, caller as never, cmd, args)
@@ -233,6 +237,49 @@ describe('tasks-delegate --model-profile and --reviewer-model-profile', () => {
   })
 })
 
+// Fix round 1: a retry with the same --key and other model profiles is another delegation (409, as the docs say); the
+// same profiles, by id or name, and an inherited one asked again without naming it, are the same one (200, deduplicated)
+describe('tasks-delegate --key with model profiles', () => {
+  const first = { run: 'rD', objective: 'o', agent: OPENCODE.id, key: 'k1' }
+  it('answers a retry naming the same profiles, by id or by name, and refuses one naming others or none', async () => {
+    const { as, tasks } = setup()
+    const made = await as(person, 'tasks-delegate', { ...first, modelProfile: GPT.id, reviewer: OPENCODE.id, reviewerModelProfile: GPT.id })
+    expect(made.status, JSON.stringify(made.body)).toBe(201)
+    const same = await as(person, 'tasks-delegate', { ...first, modelProfile: 'gpt oss', reviewer: OPENCODE.id, reviewerModelProfile: GPT.name })
+    expect(same.status, JSON.stringify(same.body)).toBe(200)
+    expect(body(same).deduplicated).toBe(true)
+    const others: Array<Record<string, unknown>> = [
+      { modelProfile: PRIVATE.id, reviewer: OPENCODE.id, reviewerModelProfile: GPT.id },
+      { reviewer: OPENCODE.id, reviewerModelProfile: GPT.id },
+      { modelProfile: GPT.id, reviewer: OPENCODE.id, reviewerModelProfile: PRIVATE.id },
+      { modelProfile: GPT.id, reviewer: OPENCODE.id },
+      { modelProfile: 'nope', reviewer: OPENCODE.id, reviewerModelProfile: GPT.id }
+    ]
+    for (const extra of others) {
+      const r = await as(person, 'tasks-delegate', { ...first, ...extra })
+      expect(r.status, JSON.stringify(extra)).toBe(409)
+      expect(String(body(r).error), JSON.stringify(extra)).toContain('k1')
+    }
+    expect(tasks()).toHaveLength(1)
+  })
+
+  it("answers a retry that again names none in a Job whose profile the Task took, and refuses one naming another", async () => {
+    const { as, tasks } = setup(jobState({ modelProfileId: GPT.id }))
+    const made = await as(person, 'tasks-delegate', first)
+    expect((body(made).task as Task).modelProfileId).toBe(GPT.id)
+    expect((await as(person, 'tasks-delegate', first)).status).toBe(200)
+    expect((await as(person, 'tasks-delegate', { ...first, modelProfile: PRIVATE.id })).status).toBe(409)
+    expect(tasks()).toHaveLength(1)
+  })
+
+  it('a Task made with no profile is not the same as a retry that names one', async () => {
+    const { as } = setup()
+    expect((await as(person, 'tasks-delegate', first)).status).toBe(201)
+    expect((await as(person, 'tasks-delegate', { ...first, modelProfile: GPT.id })).status).toBe(409)
+    expect((await as(person, 'tasks-delegate', first)).status).toBe(200)
+  })
+})
+
 describe('jobs create --model-profile', () => {
   it("stores the Job's model profile by its id, by id or name, through run-create", async () => {
     const { as, state } = setup(emptyState())
@@ -279,5 +326,25 @@ describe('dispatch-show carries the model an attempt ran on', () => {
     const r = await as(person, 'dispatch-show', { task: 'tsk_1' })
     expect(r.status).toBe(200)
     expect((r.body as Array<Record<string, unknown>>)[0].modelBinding).toEqual(binding)
+  })
+})
+
+// Fix round 1: the app's own copy of the command layer has no agents, so it cannot tell whether an agent is OpenCode. A Task
+// for an external agent in a Job with a model profile is refused there rather than stored without the profile; the window
+// sends such a Task to the Host (needsHostModelProfiles), so this only guards a path that should never be taken.
+describe('a command layer without the agents', () => {
+  it("refuses a Task for an external agent in a Job with a model profile, and stores nothing", async () => {
+    const { as, tasks } = setup(jobState({ modelProfileId: GPT.id }), { agents: false })
+    const r = await as(person, 'task-create', { runId: 'rD', spec: 's', externalAgent: OPENCODE.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(409)
+    expect(String(body(r).error)).toContain(OPENCODE.id)
+    expect(tasks()).toHaveLength(0)
+  })
+
+  it('makes it as before in a Job without one', async () => {
+    const { as } = setup(jobState(), { agents: false })
+    const r = await as(person, 'task-create', { runId: 'rD', spec: 's', externalAgent: OPENCODE.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(taskOf(r)).not.toHaveProperty('modelProfileId')
   })
 })

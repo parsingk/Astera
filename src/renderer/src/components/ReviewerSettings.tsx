@@ -192,12 +192,14 @@ export function ReviewerSettings(): React.JSX.Element {
         />
       </div>
       {/* The model profile an OpenCode reviewer reviews on (model profiles design 3.7): the field draws itself only for an
-          OpenCode choice with a profile to pick, so every other choice shows this group as before */}
+          OpenCode choice with a profile to pick or one stored, so every other choice shows this group as before */}
       {settings !== null && (
         <ModelProfileField
           preset={presetOfChoice(settings)}
           value={settings.reviewByModelProfile ?? ''}
           onChange={(id) => save(withReviewByModel(settings, id))}
+          // A stored profile archived or deleted since stays shown, so the person sees why the reviews fail (fix round 1)
+          keepUnusable
         />
       )}
       <span className="settings-hint">{t('settings.reviewer.hint')}</span>

@@ -108,6 +108,7 @@ import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
 import { needsHostAgents } from '../core/orchestration/hostAgents'
 import { needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordinator'
+import { needsHostModelProfiles } from '../core/orchestration/hostModelProfiles'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation } from '../core/orchestration/hostAcpSessions'
@@ -5285,6 +5286,13 @@ export function registerIpc(
     call: (m) => orchCall(m),
     notRunning: 'The Astera Host is not running, and it knows the agents that may review. Start it and try again.'
   })
+  // A Task for an external agent, and a Task or Job that names a model profile (model profiles design 3.7, fix round 1,
+  // `needsHostModelProfiles`): the agents and the model profiles are the Host's, and this process's copy of the command
+  // layer answered a picked profile 404 and could not tell whether an agent inherits its Job's profile.
+  const hostModelProfiles = createHostRoute({
+    call: (m) => orchCall(m),
+    notRunning: 'The Astera Host is not running, and it keeps the agents and the model profiles. Start it and try again.'
+  })
   // The ACP agent sessions (S5 Task 9, `needsHostAcpSessions`): the Host holds them, and this process's copy of the
   // command layer knows none. A start (`sessions-create --agent`) waits as long as an agent's start may take (its
   // initialize and session/new, 120 s and 60 s in core/acp/connection.ts), with room for the Host to answer; a resume
@@ -5335,6 +5343,7 @@ export function registerIpc(
       if (needsHostGitHub(orch.deps.getState(), cmd, args ?? {})) return hostGitHub(cmd, args ?? {})
       if (needsHostAgents(cmd, args ?? {})) return hostAgents(cmd, args ?? {})
       if (needsHostAgentCoordinator(orch.deps.getState(), cmd, args ?? {})) return hostAgentCoordinator(cmd, args ?? {})
+      if (needsHostModelProfiles(cmd, args ?? {})) return hostModelProfiles(cmd, args ?? {})
       // A start on a past conversation waits as long as a resume: it may open it by session/load (round 3, R10)
       if (needsHostAcpSessions(cmd, args ?? {})) return (cmd === 'sessions-resume' || opensPastConversation(cmd, args ?? {}) ? hostAcpResume : cmd === 'sessions-create' ? hostAcpStart : hostAcpSessions)(cmd, args ?? {})
       // A person's dismissals are the Host's records: written there, then pushed here (Phase 3 Part 1b)

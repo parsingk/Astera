@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest'
 import type { ModelProfile, ModelProfilesPort } from './types'
 import { bindingOf } from './store'
 import { opencodeProfileConfig } from './opencodeConfig'
-import { modelProfileReopen } from './start'
+import { modelProfileReopen, modelProfileStart } from './start'
 
 const T = '2026-12-13T00:00:00.000Z'
 const BASE = 'http://127.0.0.1:11434'
@@ -84,5 +84,17 @@ describe('modelProfileReopen', () => {
     expect((await modelProfileReopen(portOf([address]), bindingOf(STARTED), OPENCODE, { accept: true, keepsLast: true })).kept).toEqual([])
     // Gone and accepted: no profile, nothing kept
     expect(await modelProfileReopen(portOf([]), bindingOf(STARTED), OPENCODE, { accept: true, keepsLast: true, kept: ['llama3:8b'] })).toEqual({})
+  })
+})
+
+// Fix round 1: a caller with no model profiles (no port, such as the app's own driver) is told they are not available to
+// it, not that its Host keeps none
+describe('a caller with no model profiles', () => {
+  it('is refused MODEL_PROFILE_UNKNOWN, saying model profiles are not available to it, on a start and a reopen', async () => {
+    const start = modelProfileStart(undefined, 'GPT OSS', { name: 'OpenCode', opencode: true })
+    await expect(start).rejects.toMatchObject({ code: 'MODEL_PROFILE_UNKNOWN', message: expect.stringContaining('model profiles are not available to this caller') })
+    await expect(start).rejects.not.toMatchObject({ message: expect.stringContaining('keeps none') })
+    const reopen = modelProfileReopen(undefined, bindingOf(STARTED), { name: 'OpenCode', opencode: true }, { accept: false, keepsLast: false })
+    await expect(reopen).rejects.toMatchObject({ code: 'MODEL_PROFILE_UNKNOWN', message: expect.stringContaining('model profiles are not available to this caller') })
   })
 })

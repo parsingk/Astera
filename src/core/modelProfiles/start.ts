@@ -38,14 +38,14 @@ export interface ModelProfileStart {
 }
 
 /** The read half of a start on `idOrName`, with no request made. Rejects, in order: MODEL_PROFILE_UNKNOWN for a profile
- *  nobody made, or a Host that keeps no store (`port` absent); MODEL_PROFILE_ARCHIVED; MODEL_PROFILE_UNSUPPORTED
+ *  nobody made, or a caller with no model profiles (`port` absent, the app's own driver); MODEL_PROFILE_ARCHIVED; MODEL_PROFILE_UNSUPPORTED
  *  (`reason: 'agent'`) for an agent that is not OpenCode. A store that cannot be read rejects with its own error. */
 export async function modelProfileStart(
   port: ModelProfilesPort | undefined,
   idOrName: string,
   agent: { name: string; opencode: boolean }
 ): Promise<ModelProfileStart> {
-  if (port === undefined) throw refusal(`no model profile is named ${idOrName}: this Host keeps none`, 'MODEL_PROFILE_UNKNOWN')
+  if (port === undefined) throw refusal(`model profiles are not available to this caller, so ${idOrName} cannot be used here`, 'MODEL_PROFILE_UNKNOWN')
   const store = await port.read()
   const profile = findModelProfile(store, idOrName)
   if (profile === null) throw refusal(`no model profile is named ${idOrName}`, 'MODEL_PROFILE_UNKNOWN')
@@ -112,7 +112,7 @@ const whereOf = (m: { modelId: string; baseUrl: string }): string => `${m.modelI
  * `kept`: the earlier models of the conversation its last terminal record keeps. A terminal that `keepsLast` lists them
  * after the binding's model whenever a binding is put on, so a conversation still on one answers; a 1.x terminal and a
  * chat take the config's model and list none.
- * A Host that keeps no store (`port` absent) rejects MODEL_PROFILE_UNKNOWN, as a start on a profile does; a store that
+ * A caller with no model profiles (`port` absent) rejects MODEL_PROFILE_UNKNOWN, as a start on a profile does; a store that
  * cannot be read rejects with its own error; a profile put on for an agent that is not OpenCode rejects
  * MODEL_PROFILE_UNSUPPORTED. Never a fallback the person did not accept.
  */
@@ -122,7 +122,7 @@ export async function modelProfileReopen(
   agent: { name: string; opencode: boolean },
   o: { accept: boolean; keepsLast: boolean; kept?: readonly string[] }
 ): Promise<ModelProfileReopen> {
-  if (port === undefined) throw refusal(`no model profile is named ${binding.name}: this Host keeps none`, 'MODEL_PROFILE_UNKNOWN')
+  if (port === undefined) throw refusal(`model profiles are not available to this caller, so ${binding.name} cannot be used here`, 'MODEL_PROFILE_UNKNOWN')
   const store = await port.read()
   const profile = store.profiles.find((p) => p.id === binding.profileId) ?? null
   const change = bindingChange(binding, profile)

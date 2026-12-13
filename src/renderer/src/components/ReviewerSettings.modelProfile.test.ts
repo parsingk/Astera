@@ -161,6 +161,20 @@ describe('Settings › 검토자 model profile field', () => {
     expect(forOpencode).toBe(forAgy)
   })
 
+  // Fix round 1: a stored profile archived or deleted since stays the selected item, marked, so the person sees why the
+  // reviews fail (they keep failing closed) and can switch
+  it('keeps a stored profile that was archived or deleted since as the selected item', async () => {
+    profiles = [{ ...GPT, status: 'archived' }]
+    const tree = await shown({ reviewers: [OC], reviewBy: OC.id, reviewByModelProfile: MP })
+    const field = fieldOf(tree)
+    expect(field?.props).toMatchObject({ preset: 'opencode', value: MP, keepUnusable: true })
+    const html = renderToStaticMarkup(field!)
+    expect(html).toContain('GPT OSS')
+    expect(html).toContain('settings.modelProfiles.status.archived')
+    profiles = []
+    expect(renderToStaticMarkup(fieldOf(hooks.render(() => ReviewerSettings()))!)).toContain(MP)
+  })
+
   it('a pick saves reviewByModelProfile beside reviewBy, and choosing another reviewer drops it', async () => {
     const tree = await shown({ reviewers: [OC, AGY], reviewBy: OC.id })
     ;(fieldOf(tree)!.props.onChange as (id: string) => void)(MP)

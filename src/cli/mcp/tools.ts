@@ -300,7 +300,7 @@ const LISTED_TOOLS: ToolDef[] = [
     readOnly: true,
     cmd: 'model-profiles-list',
     description:
-      "The model profiles Astera holds: each a name for an Ollama model an OpenCode external agent runs on (modelProviderId, modelId, its endpoint), whether an agent may name it (allowInCollaboration), and whether it is archived, with the endpoints the person allowed beyond this computer. Pass an id as modelProfileId or reviewerModelProfileId to create_task or delegate_task, for an OpenCode worker or reviewer; an agent may name only a profile allowed in collaboration, and an archived one starts nothing. Read only: profiles are made and changed in Astera's Settings. Needs MCP access \"Read only\" or \"Read and control\".",
+      "The model profiles Astera holds: each a name for an Ollama model an OpenCode external agent runs on (modelProviderId, modelId, its address as baseUrl), whether an agent may name it (allowInCollaboration), and whether it is archived, with the endpoints the person allowed beyond this computer. Pass an id as modelProfileId or reviewerModelProfileId to create_task or delegate_task, for an OpenCode worker or reviewer; an agent may name only a profile allowed in collaboration, and an archived one starts nothing. Read only: profiles are made and changed in Astera's Settings. Needs MCP access \"Read only\" or \"Read and control\".",
     inputSchema: {},
     args: () => ({})
   },

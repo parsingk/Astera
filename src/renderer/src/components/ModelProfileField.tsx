@@ -60,14 +60,17 @@ export function useModelProfileChoice(preset: string | undefined, rememberAt: st
  *  first, which starts the session as it always was, then every active profile. Only OpenCode has it: any other preset gets
  *  nothing, so the Claude, Codex and other agent forms draw exactly what they did. A line under it says what the profile
  *  decides, only while one is picked. In a Job with a model profile the empty choice follows it by name (`followName`). A
- *  form may say what its field decides (`hint`, the New Job form's), under the Select, before that line. */
+ *  form may say what its field decides (`hint`, the New Job form's), under the Select, before that line. A stored pick that
+ *  is no longer an active profile reads as the empty choice, unless the form keeps it (`keepUnusable`, Settings › 검토자,
+ *  whose reviews then fail on it): selected, by its name or, deleted, its id, marked archived. */
 export function ModelProfileField({
   preset,
   value,
   onChange,
   label,
   followName,
-  hint
+  hint,
+  keepUnusable
 }: {
   preset: string | undefined
   /** The picked profile's id, '' for OpenCode's own settings. */
@@ -76,23 +79,27 @@ export function ModelProfileField({
   label?: string
   followName?: string
   hint?: string
+  keepUnusable?: boolean
 }): React.JSX.Element | null {
   const { t } = useI18n()
   const { profiles } = useModelProfiles()
   if (preset !== 'opencode') return null
   const active = activeModelProfiles(profiles)
-  // No profile to pick (or none read yet): the form looks exactly as it did before profiles, unless it follows a Job's
-  if (active.length === 0 && followName === undefined) return null
   const picked = active.find((p) => p.id === value)
+  // A kept pick that can no longer be used (archived or deleted since): shown as it is, so the form says why it fails
+  const unusable = keepUnusable === true && value !== '' && picked === undefined
+  // No profile to pick (or none read yet): the form looks exactly as it did before profiles, unless it follows a Job's
+  if (active.length === 0 && followName === undefined && !unusable) return null
   const name = label ?? t('modelProfiles.pick.label')
   const items: SelectOption[] = [
     { value: '', label: followName !== undefined ? t('modelProfiles.pick.followJob', { name: followName }) : t('modelProfiles.pick.none') },
+    ...(unusable ? [{ value, label: profiles.find((p) => p.id === value)?.name ?? value, triggerMeta: t('settings.modelProfiles.status.archived') }] : []),
     ...active.map((p) => ({ value: p.id, label: p.name, triggerMeta: t('modelProfiles.billing.local') }))
   ]
   return (
     <div className="field">
       <label>{name}</label>
-      <Select items={items} value={picked ? value : ''} ariaLabel={name} onChange={onChange} />
+      <Select items={items} value={picked || unusable ? value : ''} ariaLabel={name} onChange={onChange} />
       {hint !== undefined && <p className="modal-hint">{hint}</p>}
       {picked && (
         <p className="modal-hint">

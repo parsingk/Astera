@@ -1812,7 +1812,7 @@ export function modelChangeAcceptRefusal(caller: RuleCaller): Reply | null {
 /** The model profile store, or the reply that refuses: a caller with no store knows no profile (MODEL_PROFILE_UNKNOWN), and
  *  a store that cannot be read refuses and names the file, as the agent profiles' does. */
 async function modelProfileStore(deps: OrchServerDeps, idOrName: string): Promise<{ ok: true; store: ModelProfileStore } | { ok: false; reply: Reply }> {
-  if (!deps.modelProfiles) return { ok: false, reply: modelProfileRefused(404, `no model profile is named ${idOrName}: this caller keeps none`, 'MODEL_PROFILE_UNKNOWN') }
+  if (!deps.modelProfiles) return { ok: false, reply: modelProfileRefused(404, `model profiles are not available to this caller, so ${idOrName} cannot be used here`, 'MODEL_PROFILE_UNKNOWN') }
   try {
     return { ok: true, store: await deps.modelProfiles.read() }
   } catch (e) {
@@ -2713,6 +2713,10 @@ async function newTaskTarget(
       if (notAllowed) return no(notAllowed)
       modelProfileId = found.profile.id
     } else if (opencode === true) modelProfileId = ownerJob?.modelProfileId
+    // A copy of the command layer with no agents (the app's own, which sends such a Task to the Host, needsHostModelProfiles)
+    // cannot tell whether the agent takes its Job's profile: refused rather than made without it (fix round 1)
+    else if (ownerJob?.modelProfileId !== undefined && !deps.agents)
+      return no(conflict(`this Job runs its OpenCode Tasks on a model profile, and whether ${externalAgentArg} is OpenCode cannot be told here: make the Task through the Astera Host`))
     return {
       ok: true,
       externalAgentId: externalAgentArg,
@@ -5344,6 +5348,14 @@ export async function handleCommand(
           },
           carried: (latest, runId) => carriedRefusal(latest, caller, runId, null),
           reviewerModelProfile: (reviewer, named) => reviewerOnModelProfile(deps, caller, reviewer, named),
+          modelProfileIdOf: async (named) => {
+            if (!deps.modelProfiles) return null
+            try {
+              return findModelProfile(await deps.modelProfiles.read(), named)?.id ?? null
+            } catch {
+              return null
+            }
+          },
           commit
         },
         args
