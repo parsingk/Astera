@@ -326,10 +326,26 @@ describe('agentIdOf', () => {
 
 // Ruling R11: what settings.confirmAgent says the person saw, as the renderer sends it
 describe('confirmShownOf', () => {
-  it('passes a string of at most 65,536 characters and refuses anything else', () => {
+  it('passes a string of at most 1,048,576 characters and refuses anything else', () => {
     expect(confirmShownOf(canonicalOf(NEW))).toBe(canonicalOf(NEW))
-    expect(confirmShownOf('x'.repeat(65536))).toHaveLength(65536)
-    for (const bad of ['x'.repeat(65537), 5, null, undefined, { shown: 'x' }, ['x']]) expect(() => confirmShownOf(bad), typeof bad).toThrow(/INVALID_AGENT_CONFIRM/)
+    expect(confirmShownOf('x'.repeat(1048576))).toHaveLength(1048576)
+    for (const bad of ['x'.repeat(1048577), 5, null, undefined, { shown: 'x' }, ['x']]) expect(() => confirmShownOf(bad), typeof bad).toThrow(/INVALID_AGENT_CONFIRM/)
+  })
+
+  // Ruling R15: the largest registration the rules keep (20 plain values of 4,096 characters each, every one escaped to
+  // six by JSON, beside 64-character names and 20 long arguments) is confirmed, through the cap and main's confirm
+  it('passes the content of the largest registration the rules keep, and main signs it', async () => {
+    const env = Array.from({ length: 20 }, (_, i) => ({ name: `V${String(i).padStart(2, '0')}_${'X'.repeat(60)}`, secret: false as const, value: '\u0001'.repeat(4096) }))
+    const MAX: ExternalReviewer = { id: 'ext_0000000d', name: 'M'.repeat(40), command: `C:\\${'d'.repeat(250)}\\agent.exe`, args: Array.from({ length: 20 }, () => '"'.repeat(1000)), env }
+    // Every part is kept as it is: a registration the rules allow
+    expect(narrowedReviewerSettings({ reviewers: [MAX], reviewBy: null }).reviewers).toEqual([MAX])
+    const shown = canonicalOf(MAX)
+    expect(shown.length).toBeGreaterThan(65536)
+    expect(confirmShownOf(shown)).toBe(shown)
+    current = { reviewers: [OLD, MAX], reviewBy: null }
+    const out = await reg.confirm(MAX.id, confirmShownOf(shown))
+    expect(out).toMatchObject({ ok: true })
+    expect(out.states.trusted).toContain(MAX.id)
   })
 })
 

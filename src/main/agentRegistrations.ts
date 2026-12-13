@@ -180,8 +180,9 @@ export function saveOptionsOf(raw: unknown): { confirm: string[]; secrets: Agent
 }
 
 /** The content settings.confirmAgent says the person's confirm showed (canonicalOf of it, ruling R11), as the renderer
- *  sends it: a string of at most 65,536 characters. */
-export const MAX_CONFIRM_SHOWN = 65536
+ *  sends it: a string of at most 1,048,576 characters. The largest registration the rules keep (MAX_ENV_VARS plain values
+ *  of MAX_PLAIN_VALUE characters, each escaped by JSON) is well over 65,536, and under this (ruling R15). */
+export const MAX_CONFIRM_SHOWN = 1048576
 
 export function confirmShownOf(raw: unknown): string {
   if (typeof raw !== 'string' || raw.length > MAX_CONFIRM_SHOWN) throw new Error(`INVALID_AGENT_CONFIRM: what the confirm showed is a string of at most ${MAX_CONFIRM_SHOWN} characters`)
