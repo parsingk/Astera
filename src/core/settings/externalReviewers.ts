@@ -3,6 +3,7 @@
 // which one is chosen (`reviewBy`); the app's store and the Host's read narrow them with the same function.
 // Node-free (the renderer's settings pane and AppApi in types.ts use it): the Host's file read is in
 // externalReviewersFile.ts.
+import { MODEL_PROFILE_ID } from '../modelProfiles/types'
 
 export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness'
 /** `preset`: the preset the agent was added from (batch C 9), absent on a custom agent and on one saved before the key was
@@ -15,7 +16,10 @@ export interface ExternalReviewer {
   /** True: out of the account list (only the list reads it). Only true is kept; false reads as absent. */
   hidden?: boolean
 }
-export interface ReviewerSettings { reviewers: ExternalReviewer[]; reviewBy: string | null }
+/** `reviewByModelProfile`: the model profile Settings' reviewer reviews on when it is OpenCode (model profiles design 3.7,
+ *  Settings › Reviewer), its id. Kept only beside a `reviewBy`, and dropped when `reviewBy` changes; absent: OpenCode's
+ *  own settings. An older build ignores the key. */
+export interface ReviewerSettings { reviewers: ExternalReviewer[]; reviewBy: string | null; reviewByModelProfile?: string }
 
 export const MAX_EXTERNAL_REVIEWERS = 10
 const MAX_NAME_LENGTH = 40
@@ -98,7 +102,13 @@ export function reviewerSettingsOf(obj: Record<string, unknown> | null): Reviewe
     }
   }
   const by = obj.reviewBy
-  return { reviewers, reviewBy: typeof by === 'string' && reviewers.some((r) => r.id === by) ? by : null }
+  const reviewBy = typeof by === 'string' && reviewers.some((r) => r.id === by) ? by : null
+  const model = obj.reviewByModelProfile
+  return {
+    reviewers,
+    reviewBy,
+    ...(reviewBy !== null && typeof model === 'string' && MODEL_PROFILE_ID.test(model) ? { reviewByModelProfile: model } : {})
+  }
 }
 
 export function newExternalReviewerId(): string {

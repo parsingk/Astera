@@ -494,13 +494,21 @@ export class AppSettingsStore {
   }
 
   getReviewerSettings(): ReviewerSettings {
-    return { reviewers: this.reviewerSettings.reviewers.map((r) => ({ ...r, args: [...r.args] })), reviewBy: this.reviewerSettings.reviewBy }
+    const { reviewers, reviewBy, reviewByModelProfile } = this.reviewerSettings
+    return { reviewers: reviewers.map((r) => ({ ...r, args: [...r.args] })), reviewBy, ...(reviewByModelProfile !== undefined ? { reviewByModelProfile } : {}) }
   }
 
   /** The Host reads the file when a Task is reviewed (readReviewerSettings), so saving it is the whole effect.
-   *  Narrowed here too, and the narrowed value is returned: the file holds only what the Host would read back. */
+   *  Narrowed here too, and the narrowed value is returned: the file holds only what the Host would read back. The
+   *  reviewer's model profile (reviewByModelProfile) goes with the reviewer it was picked for: a save that changes or
+   *  unsets `reviewBy` drops it. */
   async setReviewerSettings(v: ReviewerSettings): Promise<ReviewerSettings> {
-    this.reviewerSettings = reviewerSettingsOf({ externalReviewers: v?.reviewers, reviewBy: v?.reviewBy })
+    const sameReviewer = v?.reviewBy === this.reviewerSettings.reviewBy
+    this.reviewerSettings = reviewerSettingsOf({
+      externalReviewers: v?.reviewers,
+      reviewBy: v?.reviewBy,
+      ...(sameReviewer ? { reviewByModelProfile: v?.reviewByModelProfile } : {})
+    })
     await this.persist()
     return this.getReviewerSettings()
   }
@@ -753,6 +761,7 @@ export class AppSettingsStore {
       languageServers?: LanguageServerSettings
       externalReviewers?: ReviewerSettings['reviewers']
       reviewBy?: string
+      reviewByModelProfile?: string
       terminalFont?: TerminalFont
       theme?: string
       defaultSessionKind?: SessionKind
@@ -800,6 +809,7 @@ export class AppSettingsStore {
     if (JSON.stringify(this.languageServers) !== JSON.stringify(languageServersOf(undefined))) data.languageServers = languageServersOf(this.languageServers)
     if (this.reviewerSettings.reviewers.length > 0) data.externalReviewers = this.reviewerSettings.reviewers
     if (this.reviewerSettings.reviewBy !== null) data.reviewBy = this.reviewerSettings.reviewBy
+    if (this.reviewerSettings.reviewByModelProfile !== undefined) data.reviewByModelProfile = this.reviewerSettings.reviewByModelProfile
     // Every flag at its default leaves the key out of the file entirely; load reconstructs those
     // defaults from an absent key, so nothing is lost.
     const desktopNotify = writableDesktopNotify(this.desktopNotify)

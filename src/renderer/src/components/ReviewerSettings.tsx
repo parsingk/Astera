@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { MAX_EXTERNAL_REVIEWERS, OPENCODE_MIN_VERSION, REVIEWER_PRESETS, type PresetKey, type ReviewerSettings as Settings } from '../../../core/settings/externalReviewers'
+import {
+  chosenReviewer,
+  MAX_EXTERNAL_REVIEWERS,
+  OPENCODE_MIN_VERSION,
+  presetOf,
+  REVIEWER_PRESETS,
+  type PresetKey,
+  type ReviewerSettings as Settings
+} from '../../../core/settings/externalReviewers'
 import { capabilityGaps, EXTERNAL_AGENT_CAPABILITIES } from '../../../core/providers/capabilities'
 import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
@@ -8,6 +16,8 @@ import {
   lineOfReviewer,
   probeText,
   showsOpencodeHint,
+  withChoiceKept,
+  withReviewByModel,
   withReviewerAdded,
   withReviewerEdited,
   withReviewerRemoved,
@@ -16,9 +26,16 @@ import {
 } from '../lib/reviewerSettingsView'
 import { toast } from '../lib/toast'
 import { Select } from './Select'
+import { ModelProfileField } from './ModelProfileField'
 
 const CUSTOM = 'custom'
 type FieldError = 'limit' | 'name' | 'command'
+
+/** The preset of the reviewer chosen in the 검토자 select, undefined for automatic or a custom agent. */
+const presetOfChoice = (s: Settings): string | undefined => {
+  const chosen = chosenReviewer(s)
+  return chosen === null ? undefined : (presetOf(chosen) ?? undefined)
+}
 
 /** The Reviewer group of Settings > Agent: who reviews a Task that asks for a review (automatic, or one registered
  *  external reviewer), and the registered reviewers with add, edit, remove and Test. Loads and saves the settings
@@ -69,8 +86,10 @@ export function ReviewerSettings(): React.JSX.Element {
 
   /** Optimistic: shown at once, put back with a toast when the save fails. One made before the agent search ended waits
    *  for it, so the list it writes back keeps what the search registered. */
-  const save = (next: Settings): void => {
+  const save = (wanted: Settings): void => {
     const prev = settings
+    // A reviewer chosen again drops the model profile picked for the one before (model profiles design 3.7)
+    const next = withChoiceKept(prev, wanted)
     setSettings(next)
     const ready =
       joined.current || search.current === null
@@ -172,6 +191,15 @@ export function ReviewerSettings(): React.JSX.Element {
           onChange={(v) => settings && save({ ...settings, reviewBy: v === '' ? null : v })}
         />
       </div>
+      {/* The model profile an OpenCode reviewer reviews on (model profiles design 3.7): the field draws itself only for an
+          OpenCode choice with a profile to pick, so every other choice shows this group as before */}
+      {settings !== null && (
+        <ModelProfileField
+          preset={presetOfChoice(settings)}
+          value={settings.reviewByModelProfile ?? ''}
+          onChange={(id) => save(withReviewByModel(settings, id))}
+        />
+      )}
       <span className="settings-hint">{t('settings.reviewer.hint')}</span>
       <span className="settings-hint">{t('settings.reviewer.externalHint')}</span>
       {/* Phase 5 A1: the same agents can work a Task, and what such a worker does not have is said from the contract,

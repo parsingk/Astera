@@ -944,7 +944,7 @@ astera jobs    list   [--status <pending|paused|scheduled|waiting|running|comple
 astera jobs    get    --id <jobId | runId>
 astera jobs    run    --id <jobId>
 astera jobs    wait   --id <jobId>  [--timeout-ms <n>]
-astera jobs    create --objective <text> [--cwd <path>] [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--agent-profile <id|name>]
+astera jobs    create --objective <text> [--cwd <path>] [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--agent-profile <id|name>] [--model-profile <id|name>]
 astera jobs    create-from-source --source <sourceId> --item <itemId> --project <projectId> [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]]
 
 astera runs    list   [--job <jobId>] [--project <path>]
@@ -957,8 +957,8 @@ astera runs    checks --id <runId>
 astera runs    reconverge --id <runId>
 
 astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
-astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>]
-astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--validate <configId,…>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--key <text>]
+astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>]
+astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--validate <configId,…>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--key <text>]
 astera tasks   result --task <taskId> [--revision <n>]
 astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
 astera tasks   review --task <taskId> --reviewer <accountId|ext_id> [--revision <n>] [--require-independent]
@@ -2188,11 +2188,11 @@ astera policies rules-add --effect allow --action git.remote.write --at 0
 
 **`mcp serve` is for an MCP client to launch, not for a person to type**: its stdout carries the MCP
 protocol. It connects to the Host of this profile, starting one when none answers, and serves
-fifty-one tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
+fifty-two tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
 sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings
 allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
 read the How It Works records of a project
-and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to, ask for a revision, put it before a chosen reviewer and cancel it, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
+and regenerate one, list the agent profiles, the model profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to, ask for a revision, put it before a chosen reviewer and cancel it, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
 Settings (CLI tab). The ten Job tools that change something (`create_job`, `create_task`, `delegate_task`, `request_revision`, `request_review`, `cancel_task`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`) take an optional `requestId`, and so do `send_message`, `create_session`, the four
 GitHub writes (`create_pr`, `retry_ci`, `create_job_from_issue`, `reconverge_run`), `create_job_from_source` and
@@ -2610,6 +2610,29 @@ astera sessions create --agent ext_0a1b2c3d --kind terminal --cwd . --model-prof
 ```sh
 astera sessions resume --id agt_0123456789ab --accept-model-change
 ```
+
+**Tasks, Jobs and reviewers run OpenCode on a model profile too.** `tasks add --external-agent <ext_id>` and `tasks
+delegate --agent <ext_id>` take `--model-profile <id|name>` for an OpenCode agent, and `--reviewer-model-profile
+<id|name>` for an OpenCode `--reviewer`; `jobs create --model-profile <id|name>` gives a Job a default, which a task
+made for an OpenCode agent with no profile of its own takes when it is made. Each is stored as the profile's id.
+
+```sh
+astera tasks add --run <runId> --spec "fix the parser" --external-agent ext_0a1b2c3d --model-profile "GPT OSS"
+```
+
+- A profile is refused as `sessions create` refuses one: for any other worker or reviewer, accounts included (a 2,
+  `MODEL_PROFILE_UNSUPPORTED`, `reason` `agent`), from a remote Runtime (`reason` `runtime`), when nobody made it (a 4,
+  `MODEL_PROFILE_UNKNOWN`) or it is archived (a 6, `MODEL_PROFILE_ARCHIVED`), and from inside an agent session when it
+  is not allowed in collaboration (a 5, `MODEL_PROFILE_NOT_ALLOWED`). A task that only takes its Job's profile is not
+  asked that last question: the person picked it for the Job.
+- **Each attempt reads the profile as it is when it starts**, checks its Ollama after the agent's version check, and
+  records what it ran on in its dispatch's `modelBinding` (`dispatch-show`); the run's timeline names the model. An
+  attempt after the profile changed runs on it as it is then. One whose profile is archived or gone by then, or whose
+  Ollama does not answer, fails into a question with the code (`MODEL_PROFILE_ARCHIVED`, `MODEL_PROFILE_UNKNOWN`,
+  `MODEL_PROFILE_CHECK_FAILED` and its reason), and never runs without it.
+- The reviewer Settings choose reviews on the model profile picked for it under Settings › Reviewer when it is
+  OpenCode; a task's own reviewer reviews on the one the task gave it. `tasks review --reviewer` keeps that profile when
+  it names the same agent again, and drops it for another.
 
 **`runs stop` is reversible, which is why it is not called cancel.** It closes the run's open worker
 dispatches, stops the run's coordinator session when it has one, and pauses the run. A run that has

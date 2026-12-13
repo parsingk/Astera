@@ -12,6 +12,7 @@ import type { GitHubLogKind } from '../github/lifecycle'
 import { isLifecycleTask } from './lifecycleTask'
 import { jobOf, type OrchState } from './state'
 import type { Dispatch, MessageType } from './types'
+import { modelLineOf } from '../modelProfiles/types'
 
 /** 같은 시각을 가진 이벤트들의 두 번째 정렬 기준. 한 번의 쓰기가 여러 레코드에 같은 now 를 찍으므로
  *  (applyValidationResult 는 Task 를 옮기면서 메시지를 밀어 넣는다) 시각만으로는 순서가 정해지지
@@ -118,6 +119,8 @@ function collect(
       // 여럿의 dispatch-started 를 내고, 구별하지 않으면 타임라인이 "같은 Task 를 네 번 시작했다"
       // 로만 읽힌다. `Dispatch.repair` 는 이미 저장돼 있었고 파생만 안 하고 있었다.
       ...(d.repair ? { repair: d.repair } : {}),
+      // The model an external attempt or review ran on (model profiles design 3.7), from the binding its start recorded
+      ...(d.modelBinding ? { model: modelLineOf(d.modelBinding) } : {}),
       ...(isKnownSession(d.sessionId) ? { sessionId: d.sessionId } : {})
     })
     // 정지와 재개를 한 항목에 담는 Dispatch.resumes(ResumeEntry)를 이벤트 둘로 편다 — 화면은

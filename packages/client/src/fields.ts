@@ -36,6 +36,8 @@ export const JOB_FIELDS = Object.freeze([
   'github',
   // The agent profile the Job's Tasks run as by default, by its id (Agent Profiles design §6)
   'agentProfileId',
+  // The model profile its OpenCode Tasks run on by default, by its id (model profiles design 3.7)
+  'modelProfileId',
   // A registered agent that coordinates instead of an account, and the account its workers run on (release step 2):
   // public like coordinatorAccountId, since MCP's create_task and tasks.create default to the worker account
   'coordinatorAgentId',
@@ -79,8 +81,10 @@ export const TASK_FIELDS = Object.freeze([
   'kind',
   // The agent profile the Task runs as, by its id (Agent Profiles design §6)
   'agentProfileId',
-  // The external agent that works it instead of accounts, by its id (Phase 5 A1)
+  // The external agent that works it instead of accounts, by its id (Phase 5 A1), and the model profile an OpenCode one
+  // runs on, by its id (model profiles design 3.7)
   'externalAgentId',
+  'modelProfileId',
   // What the Task must satisfy, who delegated it (without the caller's key), its revision and the asks for one
   'acceptanceCriteria',
   'delegation',

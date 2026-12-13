@@ -47,13 +47,13 @@ export function chosenAccountReviewer(a: {
   return { provider: providerOf(signedIn), accountId: signedIn.id }
 }
 
-/** Whether two `Task.reviewer` values choose the same reviewer: both unset, the same external agent, or the same accounts
- *  in the same order. The review start asks it of the Task as it is just before it opens the review, against the one it
- *  started for (universal agents Task 13, fix round 1): a reviewer changed in between is started over with, never
- *  passed over. */
+/** Whether two `Task.reviewer` values choose the same reviewer: both unset, the same external agent on the same model
+ *  profile (or none), or the same accounts in the same order. The review start asks it of the Task as it is just before
+ *  it opens the review, against the one it started for (universal agents Task 13, fix round 1): a reviewer changed in
+ *  between is started over with, never passed over. */
 export function sameTaskReviewer(a: Task['reviewer'], b: Task['reviewer']): boolean {
   if (a === undefined || b === undefined) return a === b
-  if ('agentId' in a) return 'agentId' in b && a.agentId === b.agentId
+  if ('agentId' in a) return 'agentId' in b && a.agentId === b.agentId && a.modelProfileId === b.modelProfileId
   return 'accountIds' in b && a.accountIds.length === b.accountIds.length && a.accountIds.every((id, i) => b.accountIds[i] === id)
 }
 

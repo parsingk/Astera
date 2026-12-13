@@ -37,9 +37,13 @@ export interface DelegateRequest {
    *  unchecked against the Run's Job. Absent: none. */
   validate?: string[]
   target: DelegateTarget
+  /** `--model-profile`: the model profile an OpenCode worker runs on, by id or name, still unchecked. */
+  modelProfile?: string
   deps: string[]
   review: boolean
   reviewer?: DelegateTarget
+  /** `--reviewer-model-profile`: the model profile an OpenCode reviewer runs on, by id or name, still unchecked. */
+  reviewerModelProfile?: string
   key?: string
 }
 
@@ -95,6 +99,14 @@ export function parseDelegation(args: Record<string, unknown>): { ok: true; req:
     if (typeof t === 'string') return no(t)
     reviewer = t
   }
+  // The model profiles (model profiles design 3.7): a value each, checked by the command's ports
+  const models: { modelProfile?: string; reviewerModelProfile?: string } = {}
+  for (const [key, flag] of [['modelProfile', '--model-profile'], ['reviewerModelProfile', '--reviewer-model-profile']] as const) {
+    if (args[key] === undefined) continue
+    const v = text(args[key])
+    if (v === null) return no(`${flag} needs a value: a model profile id or name (from \`model-profiles list\`)`)
+    models[key] = v.trim()
+  }
   const deps = args.deps ?? []
   if (!Array.isArray(deps) || !deps.every((d) => typeof d === 'string' && d !== '')) return no('--deps must be a JSON array of task ids')
   let key: string | undefined
@@ -113,6 +125,7 @@ export function parseDelegation(args: Record<string, unknown>): { ok: true; req:
       ...(acceptance !== undefined ? { acceptance } : {}),
       ...(validate !== undefined ? { validate } : {}),
       target,
+      ...models,
       deps: deps as string[],
       review: args.review === true,
       ...(reviewer !== undefined ? { reviewer } : {}),
@@ -143,7 +156,8 @@ const sameList = (a: readonly string[] | undefined, b: readonly string[] | undef
   (a ?? []).length === (b ?? []).length && (a ?? []).every((x, i) => x === (b ?? [])[i])
 
 /** Whether a Task this key made is the same request: its stored title, spec, criteria, checks, worker, deps, review and
- *  reviewer. What Astera derived (the sandbox mark, the inherited agent profile) is not the caller's and is not compared. */
+ *  reviewer. What Astera derived (the sandbox mark, the inherited agent profile) is not the caller's and is not compared;
+ *  nor is a model profile, named by id or name and stored by id, which only reading the store again could compare. */
 export function sameDelegation(task: Task, req: DelegateRequest): boolean {
   const worker = 'externalAgentId' in req.target
     ? task.externalAgentId === req.target.externalAgentId && (task.accountIds?.length ?? 0) === 0
@@ -199,7 +213,11 @@ export interface DelegatePorts {
   callerBoxed: boolean
   /** task-create's checks of a new Task's worker in this Run (command.ts), with the coordinator's refusal of an external
    *  agent lifted, since Astera places this Task: the ids it runs on and the agent profile it inherits, or the refusal. */
-  target(runId: string, target: DelegateTarget): Promise<{ ok: true; accountIds?: string[]; externalAgentId?: string; agentProfileId?: string } | { ok: false; reply: Reply }>
+  target(
+    runId: string,
+    target: DelegateTarget,
+    modelProfile?: string
+  ): Promise<{ ok: true; accountIds?: string[]; externalAgentId?: string; agentProfileId?: string; modelProfileId?: string } | { ok: false; reply: Reply }>
   /** tasks add's check of `--validate`'s ids against the Run's Job (its run configurations, and the plugins that offer
    *  checks): the refusal, or null when each may be named. */
   checks(runId: string, ids: string[]): Promise<Reply | null>
@@ -209,6 +227,12 @@ export interface DelegatePorts {
   eligible(runId: string, role: 'worker' | 'reviewer'): Promise<EligibleAgent[] | Reply>
   /** task-create's refusal while the Run is carried through GitHub (its lifecycle Task is open), or null. */
   carried(s: OrchState, runId: string): Reply | null
+  /** task-create's check of `--reviewer-model-profile` (command.ts reviewerOnModelProfile): the reviewer on the profile,
+   *  by its id, or the refusal (no OpenCode reviewer, a profile that cannot be named here). */
+  reviewerModelProfile(
+    reviewer: NonNullable<Task['reviewer']> | undefined,
+    named: string
+  ): Promise<{ ok: true; reviewer?: NonNullable<Task['reviewer']> } | { ok: false; reply: Reply }>
   commit(r: Res<Task>): Promise<Reply>
 }
 
@@ -226,7 +250,7 @@ export async function delegateTask(io: DelegatePorts, args: Record<string, unkno
   // A retry is answered before anything is asked again: the agent it named may be gone since, and the Task stands
   const again = keyedAnswer(s, req)
   if (again) return again
-  const target = await io.target(req.runId, req.target)
+  const target = await io.target(req.runId, req.target, req.modelProfile)
   if (!target.ok) return target.reply
   const workers = await io.eligible(req.runId, 'worker')
   if (!Array.isArray(workers)) return workers
@@ -249,6 +273,11 @@ export async function delegateTask(io: DelegatePorts, args: Record<string, unkno
     if (refused) return refused
     reviewer = reviewerOf(named, ids)
   }
+  if (req.reviewerModelProfile !== undefined) {
+    const on = await io.reviewerModelProfile(reviewer, req.reviewerModelProfile)
+    if (!on.ok) return on.reply
+    reviewer = on.reviewer
+  }
   if (req.validate !== undefined) {
     const refused = await io.checks(req.runId, req.validate)
     if (refused) return refused
@@ -269,6 +298,7 @@ export async function delegateTask(io: DelegatePorts, args: Record<string, unkno
       ...(target.accountIds !== undefined ? { accountIds: target.accountIds } : {}),
       ...(target.externalAgentId !== undefined ? { externalAgentId: target.externalAgentId } : {}),
       ...(target.agentProfileId !== undefined ? { agentProfileId: target.agentProfileId } : {}),
+      ...(target.modelProfileId !== undefined ? { modelProfileId: target.modelProfileId } : {}),
       ...(io.callerBoxed ? { sandboxed: true } : {}),
       ...(req.review ? { reviewRequested: true } : {}),
       ...(req.acceptance !== undefined ? { acceptanceCriteria: req.acceptance } : {}),

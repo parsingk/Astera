@@ -59,13 +59,15 @@ export function useModelProfileChoice(preset: string | undefined, rememberAt: st
 /** The "모델 프로필" picker an OpenCode session form shows right under its account field (design 3.2): "OpenCode 설정 그대로"
  *  first, which starts the session as it always was, then every active profile. Only OpenCode has it: any other preset gets
  *  nothing, so the Claude, Codex and other agent forms draw exactly what they did. A line under it says what the profile
- *  decides, only while one is picked. In a Job with a model profile the empty choice follows it by name (`followName`). */
+ *  decides, only while one is picked. In a Job with a model profile the empty choice follows it by name (`followName`). A
+ *  form may say what its field decides (`hint`, the New Job form's), under the Select, before that line. */
 export function ModelProfileField({
   preset,
   value,
   onChange,
   label,
-  followName
+  followName,
+  hint
 }: {
   preset: string | undefined
   /** The picked profile's id, '' for OpenCode's own settings. */
@@ -73,6 +75,7 @@ export function ModelProfileField({
   onChange: (id: string) => void
   label?: string
   followName?: string
+  hint?: string
 }): React.JSX.Element | null {
   const { t } = useI18n()
   const { profiles } = useModelProfiles()
@@ -90,6 +93,7 @@ export function ModelProfileField({
     <div className="field">
       <label>{name}</label>
       <Select items={items} value={picked ? value : ''} ariaLabel={name} onChange={onChange} />
+      {hint !== undefined && <p className="modal-hint">{hint}</p>}
       {picked && (
         <p className="modal-hint">
           {t('modelProfiles.pick.hint', { provider: providerName(picked.modelProviderId), where: whereOf(picked.endpoint.baseUrl, t), auth: t('settings.modelProfiles.auth') })}

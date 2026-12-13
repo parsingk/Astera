@@ -37,6 +37,15 @@ type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
 const conflict = (error: string): Reply => ({ status: 409, body: { error } })
 
+/** The reviewer `tasks review --reviewer` keeps on the Task: the one named, with the model profile the Task already held
+ *  for that same agent (model profiles design 3.7). Another agent, or accounts, drops it: a profile was picked for one
+ *  OpenCode reviewer, and `tasks review` names none. */
+export function reviewKept(had: Task['reviewer'], named: NonNullable<Task['reviewer']>): NonNullable<Task['reviewer']> {
+  if (had !== undefined && 'agentId' in had && 'agentId' in named && had.agentId === named.agentId && had.modelProfileId !== undefined)
+    return { agentId: named.agentId, modelProfileId: had.modelProfileId }
+  return named
+}
+
 /** What `tasks review` answers beside the Task (and `placedBy: 'hand'` with a `note`, when nothing but the person would
  *  place what a verdict sends back). `dispatchId` is absent: the Host's review start opens the review Dispatch after this
  *  answer (`tasks result` shows it). `queued` when the review was still to come and takes this reviewer. */
@@ -170,7 +179,7 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
   const independence = independenceOf(implementer, entry.instance)
   if (requireIndependent && independence.sameAgent) return conflict('the reviewer is the same agent that did the work')
 
-  const kept: Task = { ...now, reviewer: named.stored, reviewRequested: true, updatedAt: io.now }
+  const kept: Task = { ...now, reviewer: reviewKept(now.reviewer, named.stored), reviewRequested: true, updatedAt: io.now }
   /** A Run a person drives from their own shell: what a verdict sends back is theirs to start, and the answer says so. */
   const byHand = (placement: string) =>
     placement === 'hand'

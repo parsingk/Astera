@@ -241,6 +241,7 @@ export const ja: Catalog = {
   'modelProfiles.pick.none': 'OpenCode の設定のまま',
   'modelProfiles.pick.followJob': '作業のモデルプロファイルに従う ({name})',
   'modelProfiles.pick.hint': '{provider} · {where} · {auth}',
+  'modelProfiles.pick.jobHint': 'この作業に追加する OpenCode の仕事は、別のものを選ばない限りこのモデルプロファイルで実行されます。作業を管理するエージェントはこれを使いません。',
   'modelProfiles.billing.local': 'ローカル',
   'modelProfiles.refused.unknown': 'このモデルプロファイルはありません',
   'modelProfiles.refused.archived': 'このモデルプロファイルは保管されています',

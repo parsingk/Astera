@@ -8,6 +8,7 @@ import type { GitHubLifecyclePolicy, RunGitHubState } from '../github/lifecycle'
 import type { SandboxKind } from '../types'
 import type { AgentLimitChoice } from '../agentTerminals/limitChoice'
 import type { RunReport } from '../runReport/types'
+import type { ModelBinding } from '../modelProfiles/types'
 
 export type TaskStatus = 'pending' | 'ready' | 'dispatched' | 'validating' | 'reviewing' | 'completed' | 'failed' | 'blocked'
 export type Outcome = 'succeeded' | 'failed'
@@ -292,6 +293,9 @@ export interface Job {
   /** The agent profile this Job runs as (Agent Profiles design §6), its real id: only the default of its Tasks. It never
    *  picks the coordinator account, and the coordinator starts without it (Astera's own role). */
   agentProfileId?: string
+  /** The model profile its OpenCode Tasks run on by default (model profiles design 3.7), its id: a Task made for an
+   *  OpenCode external agent with no profile of its own takes it when it is made (command.ts newTaskTarget). */
+  modelProfileId?: string
   /** Made by a session that runs in its CLI's sandbox (final fix pass, C3): its coordinator and every worker of its
    *  Tasks start in the sandbox too, whatever profile they name (state.ts workSandboxed). */
   sandboxed?: true
@@ -553,8 +557,9 @@ export interface Task {
   revisionRequests?: { revision: number; instruction: string; by: string; at: string; key?: string }[]
   /** The Host placed this Task itself (not the app); kept back from the public DTO (TASK_HIDDEN). */
   hostPlaced?: true
-  /** Who reviews this Task: one agent, or the accounts to pick from. */
-  reviewer?: { agentId: string } | { accountIds: string[] }
+  /** Who reviews this Task: one agent, or the accounts to pick from. An OpenCode agent may review on a model profile
+   *  (model profiles design 3.7), its id, read at each review's start (exec/externalReview.ts). */
+  reviewer?: { agentId: string; modelProfileId?: string } | { accountIds: string[] }
   /** The Task was cancelled (`tasks cancel`, universal agents Task 14): by whom (a session id or `'person'`), when, why,
    *  and whether its stop was confirmed: true only once the end of every process the cancel stopped was seen
    *  (Dispatch.exitObserved), or at once when nothing of it was running. Dropped when the Task leaves `failed` in any way
@@ -575,6 +580,10 @@ export interface Task {
    *  it alone, `accountIds` were copied from it then and stay fixed; the profile decides MCP and permission at each
    *  spawn, and one deleted since falls back to implicit there. */
   agentProfileId?: string
+  /** The model profile its OpenCode external agent runs on (model profiles design 3.7), its id: named when it was made,
+   *  or its Job's then. Read at each attempt's start (exec/externalWork.ts), so an attempt after the profile changed runs
+   *  on it as it is then; one archived or deleted since fails the attempt, never runs it without the profile. */
+  modelProfileId?: string
   /** Added by a session that runs in its CLI's sandbox (final fix pass, C3): its workers start in the sandbox too,
    *  whatever profile they name, in whichever Job it is (state.ts workSandboxed). Kept by a run's copy. */
   sandboxed?: true
@@ -792,6 +801,9 @@ export interface Dispatch {
    *  ACP, in the units it reported (universal agents Task 21c): kept apart from every account's tokens and never priced
    *  by Astera. Absent when the agent reported none; never zeros. */
   externalUsage?: { agentId: string } & AcpUsage
+  /** The model profile this external attempt or review ran on, as it was when the attempt started (model profiles design
+   *  3.4, 3.7): written before the agent is spawned. Absent for one on OpenCode's own settings and every other Dispatch. */
+  modelBinding?: ModelBinding
   /** How far the reviewer of this review Dispatch stands from the agent that did the work (universal agents Task 13,
    *  reviewer.ts independenceOf): recorded when the Task's own reviewer (Task.reviewer) took the review, absent for the
    *  automatic choice. It says nothing of the models behind either. */

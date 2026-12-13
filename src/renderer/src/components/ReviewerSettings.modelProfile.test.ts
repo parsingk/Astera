@@ -1,0 +1,176 @@
+// Settings › 검토자: the model profile an OpenCode reviewer reviews on (model profiles design 3.7, Ruling 18). Right under
+// the reviewer choice, ModelProfileField with the chosen registration's preset, so it draws itself only for an OpenCode
+// reviewer with an active profile; every other choice, and automatic, show the group exactly as before. A reviewer chosen
+// again drops the profile picked for the one before. This suite has no DOM, so the group is called as a function with a
+// stand-in for React's hooks, as the New Task form's suite does (NewTaskModal.reviewer.test.ts).
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { ExternalReviewer, ReviewerSettings as Settings } from '../../../core/settings/externalReviewers'
+import type { ModelProfile } from '../../../core/modelProfiles/types'
+
+const hooks = vi.hoisted(() => {
+  let slots: unknown[] = []
+  let at = 0
+  let effects: Array<{ run: () => unknown; deps?: unknown[] }> = []
+  let mounted: Array<{ deps?: unknown[]; cleanup: unknown }> = []
+  return {
+    reset(): void {
+      slots = []
+      at = 0
+      effects = []
+      mounted = []
+    },
+    render<R>(component: () => R): R {
+      at = 0
+      effects = []
+      const out = component()
+      effects.forEach((e, k) => {
+        const last = mounted[k]
+        if (last !== undefined && e.deps !== undefined && last.deps !== undefined && e.deps.every((d, j) => Object.is(d, last.deps![j]))) return
+        if (typeof last?.cleanup === 'function') (last.cleanup as () => void)()
+        mounted[k] = { deps: e.deps, cleanup: e.run() }
+      })
+      return out
+    },
+    useState<T>(init: T | (() => T)): [T, (v: T | ((old: T) => T)) => void] {
+      const k = at++
+      if (!(k in slots)) slots[k] = typeof init === 'function' ? (init as () => T)() : init
+      return [slots[k] as T, (v) => void (slots[k] = typeof v === 'function' ? (v as (old: T) => T)(slots[k] as T) : v)]
+    },
+    useRef<T>(init: T): { current: T } {
+      const k = at++
+      if (!(k in slots)) slots[k] = { current: init }
+      return slots[k] as { current: T }
+    },
+    useEffect(run: () => unknown, deps?: unknown[]): void {
+      effects.push({ run, deps })
+    }
+  }
+})
+
+vi.mock('react', async (importOriginal) => {
+  const real = await importOriginal<typeof import('react')>()
+  return { ...real, useState: hooks.useState, useEffect: hooks.useEffect, useRef: hooks.useRef }
+})
+vi.mock('../i18n/I18nProvider', () => ({
+  useI18n: () => ({ lang: 'en', t: (key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key) })
+}))
+let profiles: ModelProfile[] = []
+vi.mock('../lib/modelProfiles', () => ({ useModelProfiles: () => ({ profiles, allowedEndpoints: [] }), reloadModelProfiles: async () => {} }))
+
+const { ReviewerSettings } = await import('./ReviewerSettings')
+const { ModelProfileField } = await import('./ModelProfileField')
+
+type El = React.ReactElement<Record<string, unknown>>
+function elements(node: unknown): El[] {
+  if (Array.isArray(node)) return node.flatMap(elements)
+  if (node === null || typeof node !== 'object' || !('props' in node)) return []
+  const el = node as El
+  return [el, ...elements(el.props.children)]
+}
+
+const MP = 'mp_0123456789ab'
+const GPT: ModelProfile = {
+  id: MP, revision: 1, name: 'GPT OSS', agentProviderId: 'opencode', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', runtimeId: 'local',
+  authKind: 'local-no-auth', endpoint: { baseUrl: 'http://127.0.0.1:11434' }, billingKind: 'local', allowInCollaboration: true, status: 'active', createdAt: '', updatedAt: ''
+}
+const OC: ExternalReviewer = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
+const AGY: ExternalReviewer = { id: 'ext_0000a9a9', name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+const CUSTOM: ExternalReviewer = { id: 'ext_0000beef', name: 'Mine', command: 'mine', args: [] }
+
+let stored: Settings
+const saves: Settings[] = []
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 8; i++) await Promise.resolve()
+}
+
+/** The group as it renders once the settings are read (the first read and the read after the agent search). */
+async function shown(s: Settings): Promise<unknown> {
+  stored = s
+  hooks.render(() => ReviewerSettings())
+  await settle()
+  return hooks.render(() => ReviewerSettings())
+}
+const fieldOf = (tree: unknown): El | undefined => elements(tree).find((e) => e.type === ModelProfileField)
+/** Every element but the model profile field, as type and props without children, handlers or the select's value: what
+ *  the group draws whichever reviewer is chosen. */
+const outline = (tree: unknown): string =>
+  JSON.stringify(
+    elements(tree)
+      .filter((e) => e.type !== ModelProfileField)
+      .map((e) => ({
+        type: typeof e.type === 'string' ? e.type : ((e.type as { name?: string }).name ?? '?'),
+        props: Object.fromEntries(Object.entries(e.props).filter(([k, v]) => k !== 'children' && k !== 'value' && typeof v !== 'function'))
+      }))
+  )
+
+beforeEach(() => {
+  hooks.reset()
+  saves.length = 0
+  profiles = [GPT]
+  ;(globalThis as { window?: unknown }).window = {
+    api: {
+      settings: {
+        getReviewerSettings: async () => stored,
+        setReviewerSettings: async (v: Settings) => {
+          saves.push(v)
+          return v
+        }
+      },
+      agentAccounts: { state: async () => ({}) }
+    }
+  }
+})
+
+describe('Settings › 검토자 model profile field', () => {
+  it('is right under the reviewer choice with the OpenCode preset and the stored profile, and draws the field', async () => {
+    const tree = await shown({ reviewers: [OC, AGY], reviewBy: OC.id, reviewByModelProfile: MP })
+    const field = fieldOf(tree)
+    expect(field?.props).toMatchObject({ preset: 'opencode', value: MP })
+    expect(renderToStaticMarkup(field!)).toContain('<div class="field">')
+    // Right under the 검토자 row: the element after the row, before the hints
+    const group = elements(tree)[0]
+    const kids = (group.props.children as unknown[]).filter((k) => k !== false && k !== null && k !== undefined)
+    expect((kids[0] as El).props.className).toBe('settings-row')
+    expect((kids[1] as El).type).toBe(ModelProfileField)
+  })
+
+  it('draws nothing for automatic, an Antigravity or a custom reviewer, or an OpenCode one with no active profile, and the group is as before', async () => {
+    const baseline = async (s: Settings): Promise<string> => {
+      hooks.reset()
+      const tree = await shown(s)
+      const field = fieldOf(tree)
+      if (field !== undefined) expect(renderToStaticMarkup(field), JSON.stringify(s.reviewBy)).toBe('')
+      return outline(tree)
+    }
+    for (const reviewBy of [null, AGY.id, CUSTOM.id]) {
+      const s: Settings = { reviewers: [OC, AGY, CUSTOM], reviewBy }
+      const tree = await shown(s)
+      expect(fieldOf(tree)?.props.preset).not.toBe('opencode')
+      await baseline(s)
+    }
+    profiles = []
+    await baseline({ reviewers: [OC], reviewBy: OC.id })
+    // The rest of the group is the same whatever the choice: only the field's own drawing differs
+    profiles = [GPT]
+    hooks.reset()
+    const forOpencode = outline(await shown({ reviewers: [OC, AGY], reviewBy: OC.id }))
+    hooks.reset()
+    const forAgy = outline(await shown({ reviewers: [OC, AGY], reviewBy: AGY.id }))
+    expect(forOpencode).toBe(forAgy)
+  })
+
+  it('a pick saves reviewByModelProfile beside reviewBy, and choosing another reviewer drops it', async () => {
+    const tree = await shown({ reviewers: [OC, AGY], reviewBy: OC.id })
+    ;(fieldOf(tree)!.props.onChange as (id: string) => void)(MP)
+    await settle()
+    expect(saves.at(-1)).toEqual({ reviewers: [OC, AGY], reviewBy: OC.id, reviewByModelProfile: MP })
+    const again = hooks.render(() => ReviewerSettings())
+    const select = elements(again).find((e) => e.props.ariaLabel === 'settings.reviewer.title')!
+    ;(select.props.onChange as (v: string) => void)(AGY.id)
+    await settle()
+    expect(saves.at(-1)).toEqual({ reviewers: [OC, AGY], reviewBy: AGY.id })
+    expect(fieldOf(hooks.render(() => ReviewerSettings()))?.props.value).toBe('')
+  })
+})

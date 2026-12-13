@@ -21,6 +21,7 @@ import type { ExternalReviewer } from '../../settings/externalReviewers'
 import type { ProcLike } from '../../sessions/proc'
 import type { AgentPermissionMode } from '../../types'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
+import type { ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
 
 const NOW = '2026-11-27T00:00:00.000Z'
 const AGENT_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -77,6 +78,11 @@ interface RigOpts {
   checks?: string[]
   /** The Task was made by `tasks delegate` (Task.delegation) */
   delegated?: true
+  /** The Task's model profile (Task.modelProfileId), and the store the driver reads it from */
+  modelProfileId?: string
+  modelProfiles?: ModelProfilesPort
+  /** The environment the agent starts from (ExternalWorkDeps.env); by default PATH alone */
+  env?: NodeJS.ProcessEnv
 }
 
 function rig(o: RigOpts = {}) {
@@ -91,7 +97,15 @@ function rig(o: RigOpts = {}) {
   const t = unwrap<{ id: string }>(
     createTask(
       started.state,
-      { runId: started.value.id, title: 'Write the file', spec: 'write work.txt', deps: [], externalAgentId: AGENT.id, ...(o.checks ? { validateConfigIds: o.checks } : {}) },
+      {
+        runId: started.value.id,
+        title: 'Write the file',
+        spec: 'write work.txt',
+        deps: [],
+        externalAgentId: AGENT.id,
+        ...(o.checks ? { validateConfigIds: o.checks } : {}),
+        ...(o.modelProfileId ? { modelProfileId: o.modelProfileId } : {})
+      },
       NOW
     ) as never
   )
@@ -103,7 +117,7 @@ function rig(o: RigOpts = {}) {
   const taskId = t.value.id
   const logs: string[] = []
   const transcript: string[] = []
-  const spawned: { args: string[]; cwd?: string; group?: boolean }[] = []
+  const spawned: { args: string[]; cwd?: string; group?: boolean; env?: Record<string, string | undefined>; bound?: boolean }[] = []
 
   // eslint-disable-next-line prefer-const
   let works: ExternalWorks
@@ -123,7 +137,9 @@ function rig(o: RigOpts = {}) {
     handle: (cmd, args) => handleCommand(deps, { sessionId: HOST_CALLER }, cmd, args),
     spawn: (file, args, opts) => {
       const proc: ProcLike = nodeProcFactory(file, args, opts)
-      spawned.push({ args, cwd: opts.cwd, group: opts.group })
+      // Whether the attempt's model binding was recorded before this spawn
+      const bound = state.dispatches.some((x) => !x.endedAt && x.taskId === taskId && x.modelBinding !== undefined)
+      spawned.push({ args, cwd: opts.cwd, group: opts.group, env: opts.env as Record<string, string | undefined>, bound })
       if (proc.pid > 0) pids.add(proc.pid)
       const late = o.exitReport
       if (late === undefined) return proc
@@ -152,13 +168,14 @@ function rig(o: RigOpts = {}) {
         }
       }
     },
-    env: () => ({ PATH: process.env.PATH }),
+    env: () => o.env ?? { PATH: process.env.PATH },
     platform: process.platform,
     clientVersion: '0.0.0-test',
     writeFile: async (p, text) => void fs.writeFileSync(p, text),
     appendLog: (_p, line) => void transcript.push(line),
     pruneReviewLogs: () => {},
     treeState: async () => 'same',
+    ...(o.modelProfiles ? { modelProfiles: o.modelProfiles } : {}),
     timeoutMs: o.timeoutMs ?? 20_000,
     pollMs: 50,
     askMs: 150,
@@ -470,6 +487,142 @@ describe('external agent work', () => {
     expect(r.works.inFlight().size).toBe(0)
     expect(r.state().gates).toHaveLength(0)
     expect(r.dispatch(id).endedAt).toBeUndefined()
+  })
+})
+
+// Model profiles design 3.7: an OpenCode Task on a model profile reads it at each attempt's start, as it is then, checks its
+// Ollama after the version gate and before the spawn, records the binding on the Dispatch first, and spawns the agent with
+// the profile merged into the person's own OPENCODE_CONFIG_CONTENT. A refusal fails the attempt; nothing starts without it.
+describe('external agent work — a model profile', () => {
+  const OPENCODE: ExternalReviewer = { ...AGENT, name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
+  const MP = 'mp_0123456789ab'
+  const profileOf = (over: Partial<ModelProfile> = {}): ModelProfile => ({
+    id: MP, revision: 1, name: 'GPT OSS', agentProviderId: 'opencode', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', runtimeId: 'local',
+    authKind: 'local-no-auth', endpoint: { baseUrl: 'http://127.0.0.1:11434' }, billingKind: 'local', allowInCollaboration: true, status: 'active',
+    createdAt: NOW, updatedAt: NOW, ...over
+  })
+  /** A store the test changes between attempts, and its check: the spawns seen when each check ran */
+  function port(profiles: ModelProfile[], check: ModelProfilesPort['check'] = async () => ({ ok: true })) {
+    const store: ModelProfileStore = { version: 1, profiles, allowedEndpoints: ['http://10.0.0.2:11434'] }
+    const calls: Array<{ profile: ModelProfile; allowed: readonly string[] }> = []
+    let reads = 0
+    const p: ModelProfilesPort = {
+      read: async () => (reads++, structuredClone(store)),
+      check: async (profile, allowed) => (calls.push({ profile, allowed }), check(profile, allowed))
+    }
+    return { port: p, store, calls, reads: () => reads }
+  }
+  const configOf = (env: Record<string, string | undefined> | undefined): Record<string, unknown> => JSON.parse(env?.OPENCODE_CONFIG_CONTENT ?? 'null') as Record<string, unknown>
+
+  it('reads the profile at the start, checks it, records the binding before the spawn, and spawns with the merged config', async () => {
+    const mp = port([profileOf()])
+    const r = rig({
+      agents: [OPENCODE],
+      modelProfileId: MP,
+      modelProfiles: mp.port,
+      env: { PATH: process.env.PATH, OPENCODE_CONFIG_CONTENT: JSON.stringify({ theme: 'mine', disabled_providers: ['anthropic'] }) }
+    })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    expect(mp.calls).toHaveLength(1)
+    expect(mp.calls[0]).toMatchObject({ profile: { id: MP }, allowed: ['http://10.0.0.2:11434'] })
+    expect(r.spawned).toHaveLength(1)
+    expect(r.spawned[0].bound).toBe(true)
+    const config = configOf(r.spawned[0].env)
+    // The person's own config stays, with the profile's provider, model and disabled providers added
+    expect(config).toMatchObject({ theme: 'mine', model: 'ollama/gpt-oss:20b', disabled_providers: ['anthropic', 'opencode'] })
+    expect((config.provider as { ollama: { options: { baseURL: string } } }).ollama.options.baseURL).toBe('http://127.0.0.1:11434/v1')
+    expect(r.dispatch(id).modelBinding).toEqual({
+      profileId: MP, revision: 1, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth'
+    })
+  })
+
+  it('an attempt after the profile changed runs on it as it is then, with no refusal', async () => {
+    const mp = port([profileOf()])
+    const r = rig({ mode: 'exit-mid-turn', agents: [OPENCODE], modelProfileId: MP, modelProfiles: mp.port })
+    const first = await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    await r.works.idle()
+    expect(r.dispatch(first).modelBinding?.revision).toBe(1)
+    mp.store.profiles = [profileOf({ revision: 2, modelId: 'qwen3:8b' })]
+    const gate = r.state().gates.find((g) => g.taskId === r.taskId && g.status === 'open')!
+    expect((await handleCommand(r.deps, { sessionId: APP_CALLER }, 'gate-resolve', { id: gate.id, resolution: 'retry' })).status).toBe(200)
+    const second = await r.start()
+    await until(() => r.task().status === 'blocked', 'the second Gate')
+    await r.works.idle()
+    expect(r.dispatch(second).modelBinding).toMatchObject({ revision: 2, modelId: 'qwen3:8b' })
+    expect(configOf(r.spawned[1].env).model).toBe('ollama/qwen3:8b')
+    expect(r.state().gates.find((g) => g.status === 'open')!.question).not.toContain('MODEL_PROFILE')
+  })
+
+  it('an archived or deleted profile fails the attempt with ARCHIVED or UNKNOWN, and nothing is spawned or checked', async () => {
+    for (const [profiles, code] of [
+      [[profileOf({ status: 'archived', archivedAt: NOW })], 'MODEL_PROFILE_ARCHIVED'],
+      [[], 'MODEL_PROFILE_UNKNOWN']
+    ] as const) {
+      const mp = port([...profiles])
+      const r = rig({ agents: [OPENCODE], modelProfileId: MP, modelProfiles: mp.port })
+      const id = await r.start()
+      await until(() => r.task().status === 'blocked', `the Gate for ${code}`)
+      await r.works.idle()
+      expect(r.spawned, code).toHaveLength(0)
+      expect(mp.calls, code).toHaveLength(0)
+      expect(r.dispatch(id).modelBinding, code).toBeUndefined()
+      expect(r.state().gates[0].question, code).toContain(`the external agent OpenCode could not be started: `)
+      expect(r.state().gates[0].question, code).toContain(`(code ${code})`)
+    }
+  })
+
+  it('a process that keeps no profiles (no port) fails it UNKNOWN, and an agent no longer OpenCode fails it UNSUPPORTED', async () => {
+    const none = rig({ agents: [OPENCODE], modelProfileId: MP })
+    await none.start()
+    await until(() => none.task().status === 'blocked', 'the Gate')
+    expect(none.spawned).toHaveLength(0)
+    expect(none.state().gates[0].question).toContain('(code MODEL_PROFILE_UNKNOWN)')
+    const mp = port([profileOf()])
+    const other = rig({ modelProfileId: MP, modelProfiles: mp.port })
+    await other.start()
+    await until(() => other.task().status === 'blocked', 'the Gate')
+    expect(other.spawned).toHaveLength(0)
+    expect(other.state().gates[0].question).toContain('(code MODEL_PROFILE_UNSUPPORTED, reason agent)')
+  })
+
+  it('a failed check fails the attempt with CHECK_FAILED and its reason, nothing spawned or recorded', async () => {
+    const mp = port([profileOf()], async () => ({ ok: false, reason: 'unreachable' }))
+    const r = rig({ agents: [OPENCODE], modelProfileId: MP, modelProfiles: mp.port })
+    const id = await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    await r.works.idle()
+    expect(r.spawned).toHaveLength(0)
+    expect(r.dispatch(id).modelBinding).toBeUndefined()
+    expect(r.state().gates[0].question).toContain('model profile GPT OSS cannot be used now')
+    expect(r.state().gates[0].question).toContain('(code MODEL_PROFILE_CHECK_FAILED, reason unreachable)')
+  })
+
+  it('is checked after the version gate: an agent too old is refused first, and the store is not read', async () => {
+    const mp = port([profileOf()])
+    const r = rig({
+      agents: [OPENCODE],
+      modelProfileId: MP,
+      modelProfiles: mp.port,
+      versionCheck: async () => ({ version: '0.0.1', min: '1.0.0', refusal: 'OpenCode 0.0.1 is older than 1.0.0.' })
+    })
+    await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    expect(mp.reads()).toBe(0)
+    expect(r.state().gates[0].question).toContain('(code UNSUPPORTED_VERSION)')
+  })
+
+  it('a Task with no profile spawns exactly as before: no OPENCODE_CONFIG_CONTENT added and no binding', async () => {
+    const mp = port([profileOf()])
+    const r = rig({ agents: [OPENCODE], modelProfiles: mp.port })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    expect(mp.reads()).toBe(0)
+    expect(r.spawned[0].env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    expect(r.dispatch(id).modelBinding).toBeUndefined()
   })
 })
 

@@ -767,6 +767,9 @@ export interface JobEvent {
    *  없기 때문이다 — `Task.checks` 는 **마지막 라운드**만 갖고 `checkHistory` 는 통과/실패 수열만
    *  가진다. 지어내지 않는다(설계 §3 의 W4, 그리고 그 대가를 §6 에 적어 두었다). */
   repair?: RepairReason
+  /** `dispatch-started` of an external attempt or review on a model profile (model profiles design 3.7): the model it ran
+   *  on, '<Provider> · <model>' (modelLineOf), from the binding its start recorded. Absent without one. */
+  model?: string
   /** 이 앱이 아직 아는 세션이면 그 id — 클릭하면 그 탭으로 간다. view.ts 의 jobTaskOf 와 같은
    *  판정이고 같은 이유로 주입받는다 */
   sessionId?: string
@@ -838,6 +841,9 @@ export interface JobRow {
   concurrency?: number
   /** The agent profile the Job runs as (Job.agentProfileId), its id; the screen shows its name from the profile list. */
   agentProfileId?: string
+  /** The model profile the Job's OpenCode Tasks run on by default (Job.modelProfileId), its id; the New Task form names it
+   *  from the model profile list (model profiles design 3.7). */
+  modelProfileId?: string
   /** 저장된 값이 아니라 Task 에서 계산된다 — core/orchestration/view.ts 의 outcomeOf */
   outcome: RunOutcome
   done: number

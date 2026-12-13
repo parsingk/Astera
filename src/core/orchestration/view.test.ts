@@ -240,6 +240,14 @@ describe('snapshotFor', () => {
     expect(snapshotFor(s, absPath('p'), anySession, noWorktrees, noFires, allExist).runs[0]).not.toHaveProperty('agentProfileId')
   })
 
+  // Model profiles design 3.7: the Job row carries the Job's model profile id, which the New Task form follows by its name
+  it("a row carries its Job's model profile id, and only when there is one", () => {
+    const s = withRuns([run('r1', absPath('p'))], [task('t1', 'r1', 'ready')])
+    const profiled: OrchState = { ...s, jobs: s.jobs.map((j) => ({ ...j, modelProfileId: 'mp_j' })) }
+    expect(snapshotFor(profiled, absPath('p'), anySession, noWorktrees, noFires, allExist).runs[0].modelProfileId).toBe('mp_j')
+    expect(snapshotFor(s, absPath('p'), anySession, noWorktrees, noFires, allExist).runs[0]).not.toHaveProperty('modelProfileId')
+  })
+
   it('그 프로젝트의 Run 을 진행률과 함께 접는다', () => {
     const s = withRuns([run('r1', absPath('p')), run('r2', absPath('other'))], [
       task('t1', 'r1', 'completed'), task('t2', 'r1', 'ready'), task('t3', 'r2', 'ready')

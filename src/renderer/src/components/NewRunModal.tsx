@@ -9,7 +9,9 @@ import { coordinatorArgsOf } from '../lib/coordinatorPick'
 import { limitResumeFields } from '../lib/agentTerminals'
 import type { SessionPick } from '../lib/sessionPick'
 import { AgentProfileField } from './AgentProfileField'
+import { ModelProfileField, modelProfileFields } from './ModelProfileField'
 import { useAgentProfiles } from '../lib/agentProfiles'
+import { presetOf } from '../../../core/settings/externalReviewers'
 import { ScheduleRuleFields } from './ScheduleRuleFields'
 import { backdropProps } from '../lib/backdrop'
 import { LifecycleField, lifecycleBlocksCreate, useLifecyclePreflight } from './LifecycleField'
@@ -79,6 +81,27 @@ export function NewRunModal({
   /** This computer's Settings › GitHub; a paired Runtime makes the Job with its own, which this computer cannot read. */
   const [githubDefaults, setGithubDefaults] = useState<GitHubLifecycleDefaults | 'runtime' | null>(null)
   const remote = door.runtimeId !== undefined
+  /** The model profile the Job's OpenCode Tasks run on unless one picks its own (model profiles design 3.7); '' is none.
+   *  Offered only when an OpenCode agent is registered on this computer: a paired Runtime's Job has no field, since this
+   *  computer's profiles are not there. */
+  const [modelProfileId, setModelProfileId] = useState('')
+  const [opencodeRegistered, setOpencodeRegistered] = useState(false)
+  useEffect(() => {
+    if (remote) return
+    let alive = true
+    window.api.settings
+      .getReviewerSettings()
+      .then((s) => {
+        if (alive) setOpencodeRegistered(s.reviewers.some((r) => presetOf(r) === 'opencode'))
+      })
+      .catch(() => {
+        // Unreadable settings: no OpenCode agent to offer a default for, and the form is as before
+      })
+    return () => {
+      alive = false
+    }
+  }, [remote])
+  const modelPreset = opencodeRegistered && !remote ? 'opencode' : undefined
   useEffect(() => {
     if (!github) return
     if (remote) setGithubDefaults('runtime')
@@ -126,6 +149,8 @@ export function NewRunModal({
         // G7a: the Host makes it (the app sends a lifecycle create there, needsHostGitHub) and copies Settings › GitHub in
         ...(github ? { githubLifecycle: true } : {}),
         ...(agentProfileId !== '' && coordinator.kind === 'account' ? { agentProfileId } : {}),
+        // The Job's default for its OpenCode Tasks, only when one is picked (model profiles design 3.7)
+        ...modelProfileFields(modelPreset, modelProfileId),
         auto: true
       })
       if (reply.status >= 400) {
@@ -204,6 +229,10 @@ export function NewRunModal({
             hint={t('agentProfiles.pick.jobHint')}
             onChange={(p) => setAgentProfileId(p?.id ?? '')}
           />
+        )}
+        {/* Model profiles design 3.7: the Job's default for its OpenCode Tasks, beside the agent profile they default to */}
+        {modelPreset !== undefined && (
+          <ModelProfileField preset={modelPreset} value={modelProfileId} onChange={setModelProfileId} hint={t('modelProfiles.pick.jobHint')} />
         )}
         {/* 계정이 없어도 칸을 접지 않는다 — 접으면 만들기 버튼이 왜 죽어 있는지 화면이 말하지
             않는다(NewTaskModal 의 같은 판단). null 은 아직 안 온 것이라 그때만 접는다. */}

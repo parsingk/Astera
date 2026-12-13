@@ -1,4 +1,4 @@
-// The fifty-one MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10, 11, 12, 13 and 14). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
+// The fifty-two MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10, 11, 12, 13 and 14, model profiles design 3.7). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
 // tool's input to the command's arguments exactly as the CLI's parser would produce them: flag names
 // camel-cased (cliArgs.ts `camel`), so `--coordinator-account` arrives as `coordinatorAccount`.
 import { z } from 'zod'
@@ -6,6 +6,7 @@ import { LIST_LIMIT } from './lists'
 import { SESSION_TEXT_CAP } from './sessionText'
 import { LIFECYCLE_CHECKS_MAX, LIFECYCLE_CHECK_NAME_MAX } from '../../core/github/lifecycle'
 import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, CANCEL_REASON_MAX, DELEGATION_KEY_MAX, REVISION_INSTRUCTION_MAX } from '../../core/orchestration/types'
+import { MODEL_PROFILE_ID } from '../../core/modelProfiles/types'
 
 export const MCP_LIMITS = {
   objective: 20_000,
@@ -213,6 +214,23 @@ const agentProfileId = id
   .describe('An agent profile from list_agent_profiles, by its id or its name: it decides the shared MCP servers and the permission prompts.')
 const profileArg = (i: Record<string, unknown>): Record<string, unknown> => (i.agentProfileId !== undefined ? { agentProfile: i.agentProfileId } : {})
 
+/** The model profiles a Task's OpenCode worker and reviewer run on (model profiles design 3.7): ids from
+ *  list_model_profiles only, sent as `--model-profile` and `--reviewer-model-profile` are. */
+const modelProfileId = z
+  .string()
+  .regex(MODEL_PROFILE_ID)
+  .optional()
+  .describe("A model profile's id from list_model_profiles (mp_ and 12 hex), for an OpenCode external agent worker: it runs on that Ollama model. Without it the Task takes its Job's, if any.")
+const reviewerModelProfileId = z
+  .string()
+  .regex(MODEL_PROFILE_ID)
+  .optional()
+  .describe("A model profile's id from list_model_profiles (mp_ and 12 hex), for an OpenCode external agent named as reviewer: it reviews on that Ollama model.")
+const modelProfileArgs = (i: Record<string, unknown>): Record<string, unknown> => ({
+  ...(i.modelProfileId !== undefined ? { modelProfile: i.modelProfileId } : {}),
+  ...(i.reviewerModelProfileId !== undefined ? { reviewerModelProfile: i.reviewerModelProfileId } : {})
+})
+
 /** The job-source tools' inputs (plugin Phase 4 J22). */
 const sourceId = id.describe('The source: "github", or a job-source plugin\'s id from list_job_sources.')
 const sourceProject = id.optional().describe('The project whose repository GitHub issues come from (from list_projects); a plugin source ignores it.')
@@ -272,6 +290,17 @@ const LISTED_TOOLS: ToolDef[] = [
     cmd: 'agent-profiles-list',
     description:
       'The agent profiles Astera holds: each a name for a set of accounts in failover order, the shared MCP servers its sessions leave out (mcpExclude, by their ids) and its permission choice (inherit, bypass or ask). Pass an id or a name as agentProfileId to create_job, create_task or create_session. An archived profile starts no new work. Read only: profiles are made and changed in Astera and with the astera agent-profiles commands. Needs MCP access "Read only" or "Read and control".',
+    inputSchema: {},
+    args: () => ({})
+  },
+  // Model profiles design 3.7: the model profiles a Task's OpenCode worker or reviewer may run on, read only
+  {
+    name: 'list_model_profiles',
+    title: 'List model profiles',
+    readOnly: true,
+    cmd: 'model-profiles-list',
+    description:
+      "The model profiles Astera holds: each a name for an Ollama model an OpenCode external agent runs on (modelProviderId, modelId, its endpoint), whether an agent may name it (allowInCollaboration), and whether it is archived, with the endpoints the person allowed beyond this computer. Pass an id as modelProfileId or reviewerModelProfileId to create_task or delegate_task, for an OpenCode worker or reviewer; an agent may name only a profile allowed in collaboration, and an archived one starts nothing. Read only: profiles are made and changed in Astera's Settings. Needs MCP access \"Read only\" or \"Read and control\".",
     inputSchema: {},
     args: () => ({})
   },
@@ -526,6 +555,8 @@ const LISTED_TOOLS: ToolDef[] = [
       reviewer: id
         .optional()
         .describe('Who reviews it: one account id or one external agent id, a ref from list_eligible_agents with role reviewer. Without it Astera\'s settings decide.'),
+      modelProfileId,
+      reviewerModelProfileId,
       requestId
     },
     // The CLI parser's shapes, which tasks-add reads: `--deps` a JSON array (cliArgs.ts JSON_ARRAY),
@@ -541,7 +572,8 @@ const LISTED_TOOLS: ToolDef[] = [
       ...(i.review === true ? { review: true } : {}),
       ...(i.externalAgentId !== undefined ? { externalAgent: i.externalAgentId } : {}),
       ...(i.reviewer !== undefined ? { reviewer: i.reviewer } : {}),
-      ...profileArg(i)
+      ...profileArg(i),
+      ...modelProfileArgs(i)
     })
   },
   // Universal agents Task 10: a Task for any eligible agent, which Astera places whoever drives the Run. The MCP server
@@ -572,6 +604,8 @@ const LISTED_TOOLS: ToolDef[] = [
       deps: z.array(id).optional().describe('The ids of the Tasks this one waits for.'),
       review: z.boolean().optional().describe('Have the result reviewed before the Task counts as done.'),
       reviewer: id.optional().describe("Who reviews it: account ids separated by commas, or an external agent's ext_ id (from list_eligible_agents, role reviewer)."),
+      modelProfileId,
+      reviewerModelProfileId,
       key: z.string().min(1).max(DELEGATION_KEY_MAX).optional().describe('Unique in the Run: a retry with the same key and input never makes a second Task.'),
       requestId
     },
@@ -585,7 +619,8 @@ const LISTED_TOOLS: ToolDef[] = [
       ...(Array.isArray(i.deps) && i.deps.length > 0 ? { deps: i.deps } : {}),
       ...(i.review === true ? { review: true } : {}),
       ...(i.reviewer !== undefined ? { reviewer: i.reviewer } : {}),
-      ...(i.key !== undefined ? { key: i.key } : {})
+      ...(i.key !== undefined ? { key: i.key } : {}),
+      ...modelProfileArgs(i)
     })
   },
   // Universal agents Task 12: a finished Task back to its agent, as a new revision. Sent with the session the server

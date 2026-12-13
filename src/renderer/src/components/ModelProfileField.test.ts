@@ -78,6 +78,18 @@ describe('ModelProfileField', () => {
     expect(draw({ preset: 'opencode', followName: 'Gpt oss' })).toContain('modelProfiles.pick.followJob {&quot;name&quot;:&quot;Gpt oss&quot;}')
   })
 
+  // Model profiles design 3.7: the New Job form says what its field decides (the Job's OpenCode Tasks), as AgentProfileField's
+  // hint does; a session form gives none and draws as before
+  it("says a form's own hint under the Select whether or not a profile is picked, before the picked profile's line", () => {
+    list = [profile({})]
+    expect(draw({ preset: 'opencode', hint: 'the job hint' })).toContain('</div><p class="modal-hint">the job hint</p></div>')
+    const picked = draw({ preset: 'opencode', hint: 'the job hint', value: 'mp_0a1b2c3d4e5f' })
+    expect(picked.indexOf('the job hint')).toBeLessThan(picked.indexOf('modelProfiles.pick.hint'))
+    expect(draw({ preset: 'opencode', hint: 'the job hint' }).match(/modal-hint/g)).toHaveLength(1)
+    list = []
+    expect(draw({ preset: 'opencode', hint: 'the job hint' })).toBe('')
+  })
+
   it('has no colour literal and no style of its own', () => {
     const src = read('ModelProfileField.tsx')
     expect(src).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/)

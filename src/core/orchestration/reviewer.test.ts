@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { chosenAccountReviewer, independenceOf, pickReviewer } from './reviewer'
+import { chosenAccountReviewer, independenceOf, pickReviewer, sameTaskReviewer } from './reviewer'
 import type { AgentInstance } from '../agents/resolve'
 import type { Account } from '../types'
 
@@ -100,5 +100,16 @@ describe('independenceOf', () => {
       label: 'cross-agent'
     })
     expect(independenceOf(ext('ext_0000000a'), ext('ext_0000000b'))).toEqual({ sameAgent: false, sameProvider: false, label: 'cross-agent' })
+  })
+})
+
+describe('sameTaskReviewer', () => {
+  it('is the same agent on the same model profile (or none); another profile is another reviewer (model profiles design 3.7)', () => {
+    expect(sameTaskReviewer({ agentId: 'ext_0000000a' }, { agentId: 'ext_0000000a' })).toBe(true)
+    expect(sameTaskReviewer({ agentId: 'ext_0000000a', modelProfileId: 'mp_aaaaaaaaaaaa' }, { agentId: 'ext_0000000a', modelProfileId: 'mp_aaaaaaaaaaaa' })).toBe(true)
+    expect(sameTaskReviewer({ agentId: 'ext_0000000a', modelProfileId: 'mp_aaaaaaaaaaaa' }, { agentId: 'ext_0000000a', modelProfileId: 'mp_bbbbbbbbbbbb' })).toBe(false)
+    expect(sameTaskReviewer({ agentId: 'ext_0000000a', modelProfileId: 'mp_aaaaaaaaaaaa' }, { agentId: 'ext_0000000a' })).toBe(false)
+    expect(sameTaskReviewer({ accountIds: ['a'] }, { accountIds: ['a'] })).toBe(true)
+    expect(sameTaskReviewer(undefined, undefined)).toBe(true)
   })
 })

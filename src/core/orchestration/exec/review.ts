@@ -18,6 +18,7 @@ import type { ProcFactory } from '../../sessions/proc'
 import { chosenReviewer, type ExternalReviewer, type ReviewerSettings } from '../../settings/externalReviewers'
 import type { resolveAgentCommand } from '../../acp/spawn'
 import type { checkAgentVersion } from '../../acp/version'
+import type { ModelProfilesPort } from '../../modelProfiles/types'
 import type { OrchServerDeps } from '../command'
 import { checkConfigIdsOf, policyOf } from '../convergence'
 import { chosenAccountReviewer, independenceOf, pickReviewer, sameTaskReviewer } from '../reviewer'
@@ -60,6 +61,10 @@ export interface ExternalReviewDeps {
   resolve?: typeof resolveAgentCommand
   /** Tests replace the version gate (acp/version.ts): an agent older than its preset's minimum does not start. */
   versionCheck?: typeof checkAgentVersion
+  /** The Host's model profiles (model profiles design 3.7), read at each external attempt's start that names one. Absent
+   *  in a process that keeps none (the app's own driver): such an attempt fails MODEL_PROFILE_UNKNOWN, never starts
+   *  without its profile. */
+  modelProfiles?: ModelProfilesPort
 }
 
 export interface ReviewContext {
@@ -264,7 +269,9 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
           gate: gateChosen,
           chosenForTask: true,
           record: { independence, ...(reviewHead !== undefined ? { reviewHead } : {}) },
-          madeFor: { reviewer: chosen, again }
+          madeFor: { reviewer: chosen, again },
+          // On the model profile the Task picked for its reviewer (model profiles design 3.7)
+          ...(chosen.modelProfileId !== undefined ? { modelProfileId: chosen.modelProfileId } : {})
         }))
       }
       // A reviewer registered in Settings (an external agent) needs no account, so this comes before the account lookup.
@@ -282,7 +289,10 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
             buildPrompt: (p) => externalPromptOf(c, { taskId, cwd, ...p, ...(judged !== undefined ? { judged } : {}) }),
             gate,
             ...(reviewHead !== undefined ? { record: { reviewHead } } : {}),
-            madeFor: { reviewer: undefined, again }
+            madeFor: { reviewer: undefined, again },
+            // On the model profile Settings picked for its reviewer (reviewByModelProfile), with no collaboration check:
+            // the person picked it there
+            ...(settings.reviewByModelProfile !== undefined ? { modelProfileId: settings.reviewByModelProfile } : {})
           }))
       }
       const accounts = await c.accounts()

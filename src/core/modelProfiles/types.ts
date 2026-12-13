@@ -75,3 +75,13 @@ export interface ModelProfilesPort {
   read(): Promise<ModelProfileStore>
   check(p: ModelProfile, allowed: readonly string[]): Promise<{ ok: true } | { ok: false; reason: OllamaFailure }>
 }
+
+/** A model provider as the screens name it: Ollama's id is lower case, its name is not; any other id reads as it is. */
+export function providerName(id: string): string {
+  return id === 'ollama' ? 'Ollama' : id
+}
+
+/** The model a session or an attempt runs on, as the status bar and a Run's timeline say it: 'Ollama · gpt-oss:20b'. */
+export function modelLineOf(m: { modelProviderId: string; modelId: string }): string {
+  return `${providerName(m.modelProviderId)} · ${m.modelId}`
+}

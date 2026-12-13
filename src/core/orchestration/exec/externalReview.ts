@@ -33,6 +33,7 @@ import { endedUnproven, openReviewDispatch, workSandboxed, type OrchState } from
 import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch, type ReviewIndependence, type Task } from '../types'
 import { sameTaskReviewer } from '../reviewer'
 import { mergeUsage, recordExternalUsage } from './externalUsage'
+import { attemptEnv, attemptProfile, withModelBinding } from './externalProfile'
 import type { AcpUsage } from '../../acp/client'
 import { observeStopEnd } from '../cancelTask'
 import type { Provider } from '../../providers/meta'
@@ -75,6 +76,9 @@ export interface ExternalReviewStart {
    *  (universal agents Task 13, fix round 1): read once more just before the review opens, and a reviewer changed since
    *  begins the start again instead of this one opening. */
   madeFor?: { reviewer: Task['reviewer']; again(): Promise<void> }
+  /** The model profile the reviewer reviews on (model profiles design 3.7), its id: the Task's own reviewer's, else
+   *  Settings' (reviewByModelProfile) for Settings' reviewer. Read as it is at the start and checked before the spawn. */
+  modelProfileId?: string
 }
 
 export interface ExternalReviews {
@@ -324,13 +328,25 @@ export function createExternalReviews(c: {
       if (dropped()) return
       if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
+      let env = agentChildEnv(baseEnv, ext.platform)
+      // The review's model profile (model profiles design 3.7), as for a worker's attempt (externalProfile.ts): read as
+      // it is now and checked after the version gate, recorded before the spawn, and a refusal fails the review
+      if (a.modelProfileId !== undefined) {
+        const model = await attemptProfile(ext.modelProfiles, a.modelProfileId, reviewer)
+        if (dropped()) return
+        if (!model.ok) return await fail(`the external reviewer ${name} could not be started: ${model.reason}`)
+        await c.setState(withModelBinding(c.getState(), d.id, model.binding))
+        if (dropped()) return
+        env = attemptEnv(env, baseEnv.OPENCODE_CONFIG_CONTENT, model.config)
+        log(`model profile: ${model.binding.name} (${model.binding.modelProviderId}/${model.binding.modelId})`)
+      }
 
       // The budget and the poll start with the process; both are cleared by `stop`, which every end calls
       try {
         // Killed once, however many ends call `stop` and whatever the session's close did before (final fix wave D2)
         const watched = watchExit(
           // The protocol line cap on the process too: a line that never ends is cut at it, not held (S5 Task 12 follow-up)
-          ext.spawn(resolved.file, resolved.args, { cwd, env: agentChildEnv(baseEnv, ext.platform), group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
+          ext.spawn(resolved.file, resolved.args, { cwd, env, group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
         )
         exited = watched.exited
         hasExited = watched.hasExited

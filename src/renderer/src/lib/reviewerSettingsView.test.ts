@@ -10,6 +10,8 @@ import {
   externalNameOf,
   withReviewerAdded,
   withReviewerEdited,
+  withChoiceKept,
+  withReviewByModel,
   withReviewerRemoved,
   withSearchJoined,
   withoutKey
@@ -323,5 +325,35 @@ describe('withSearchJoined', () => {
     const empty: ReviewerSettings = { reviewers: [], reviewBy: null }
     expect(withSearchJoined(empty, null, after)).toEqual(after)
     expect(withSearchJoined({ reviewers: [rv(3)], reviewBy: rv(3).id }, null, after)).toEqual({ reviewers: [rv(3), rv(1), rv(2), agy], reviewBy: rv(3).id })
+  })
+})
+
+// Model profiles design 3.7 (Ruling 18): the model profile Settings' reviewer reviews on goes with the reviewer it was picked for
+describe('the reviewer model profile (reviewByModelProfile)', () => {
+  const MP = 'mp_0123456789ab'
+  const on: ReviewerSettings = { reviewers: [rv(1), rv(2)], reviewBy: rv(1).id, reviewByModelProfile: MP }
+
+  it('withReviewByModel picks it beside the chosen reviewer, and clears it with an empty pick', () => {
+    const { reviewByModelProfile: _m, ...off } = on
+    expect(withReviewByModel(off, MP)).toEqual(on)
+    expect(withReviewByModel(on, '')).toEqual(off)
+    // Automatic has no reviewer to pick one for
+    expect(withReviewByModel({ ...off, reviewBy: null }, MP)).toEqual({ ...off, reviewBy: null })
+  })
+
+  it('withChoiceKept keeps it while the choice stays, and drops it when the choice changes or goes to automatic', () => {
+    expect(withChoiceKept(on, { ...on, reviewers: [rv(1), rv(2), rv(3)] })).toEqual({ ...on, reviewers: [rv(1), rv(2), rv(3)] })
+    expect(withChoiceKept(on, { ...on, reviewBy: rv(2).id })).toEqual({ reviewers: [rv(1), rv(2)], reviewBy: rv(2).id })
+    expect(withChoiceKept(on, { ...on, reviewBy: null })).toEqual({ reviewers: [rv(1), rv(2)], reviewBy: null })
+  })
+
+  it('removing the chosen reviewer drops it; removing another keeps it', () => {
+    expect(withReviewerRemoved(on, rv(1).id)).toEqual({ reviewers: [rv(2)], reviewBy: null })
+    expect(withReviewerRemoved(on, rv(2).id)).toEqual({ reviewers: [rv(1)], reviewBy: rv(1).id, reviewByModelProfile: MP })
+  })
+
+  it('a search joined after keeps it beside the same choice', () => {
+    const agy = rv(3, { name: 'Antigravity' })
+    expect(withSearchJoined(on, on, { ...on, reviewers: [...on.reviewers, agy] })).toEqual({ ...on, reviewers: [...on.reviewers, agy] })
   })
 })

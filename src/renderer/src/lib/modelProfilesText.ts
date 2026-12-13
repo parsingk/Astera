@@ -32,15 +32,8 @@ export function checkKey(reason: string): MessageKey {
   }
 }
 
-/** A model provider as the screens name it: Ollama's id is lower case, its name is not; any other id reads as it is. */
-export function providerName(id: string): string {
-  return id === 'ollama' ? 'Ollama' : id
-}
-
-/** The status bar's item for a session on a model profile: 'Ollama · gpt-oss:20b'. */
-export function modelLineOf(m: { modelProviderId: string; modelId: string }): string {
-  return `${providerName(m.modelProviderId)} · ${m.modelId}`
-}
+// A provider's name and a model's line are core's (a Run's timeline says them too), and read here as before
+export { modelLineOf, providerName } from '../../../core/modelProfiles/types'
 
 /** The model a Host row names, narrowed to the two words the status bar says; null for none or anything else. */
 export function modelOf(v: unknown): { modelProviderId: string; modelId: string } | null {

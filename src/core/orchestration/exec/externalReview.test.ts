@@ -27,6 +27,7 @@ import { gitSync } from '../../worktrees/testRepo'
 import { externalReviewIo } from './externalReviewIo'
 import { sweepStaleSpecFiles } from './specFiles'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
+import type { ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const AGENT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -123,6 +124,11 @@ interface RigOpts {
   /** How the reviewer's exit reaches the driver: this many ms late, or as a kill that could not be delivered (the process
    *  runs on; nodeProcFactory reports it with endNotSeen) */
   exitReport?: 'kill-error' | number
+  /** Settings' reviewer's model profile (ReviewerSettings.reviewByModelProfile), and the store the driver reads it from */
+  reviewByModelProfile?: string
+  modelProfiles?: ModelProfilesPort
+  /** A reviewer command the fake agent answers besides the rig's own (an OpenCode registration's `opencode`) */
+  fakeCommand?: string
 }
 
 function rig(o: RigOpts = {}) {
@@ -196,7 +202,11 @@ function rig(o: RigOpts = {}) {
   let treeCalls = 0
   const reviewer: ExternalReviewer = { ...REVIEWER, ...o.reviewer }
   const reviewBy = o.reviewBy === undefined ? reviewer.id : o.reviewBy
-  const settings: ReviewerSettings = { reviewers: [reviewer, ...(o.extraReviewers ?? [])], reviewBy }
+  const settings: ReviewerSettings = {
+    reviewers: [reviewer, ...(o.extraReviewers ?? [])],
+    reviewBy,
+    ...(o.reviewByModelProfile !== undefined ? { reviewByModelProfile: o.reviewByModelProfile } : {})
+  }
   let release: () => void = () => {}
   const held = new Promise<void>((r) => (release = r))
   const holdAt = (at: NonNullable<RigOpts['hold']>): Promise<void> => (o.hold === at ? held : Promise.resolve())
@@ -250,8 +260,9 @@ function rig(o: RigOpts = {}) {
     timeoutMs: o.timeoutMs ?? 20_000,
     pollMs: o.pollMs ?? 50,
     ...(o.versionCheck ? { versionCheck: o.versionCheck } : {}),
+    ...(o.modelProfiles ? { modelProfiles: o.modelProfiles } : {}),
     resolve: async (r, platform) => {
-      if (r.command !== REVIEWER.command) return resolveAgentCommand(r, platform, { ensure: async () => {} })
+      if (r.command !== REVIEWER.command && r.command !== o.fakeCommand) return resolveAgentCommand(r, platform, { ensure: async () => {} })
       return {
         ok: true,
         file: process.execPath,
@@ -1224,6 +1235,94 @@ describe('createReviewStarter with an external reviewer', () => {
 
 // Universal agents Task 14, fix round 3: a failed external review's Dispatch is removed as its Gate opens, and a cancel of
 // the blocked Task waits on the reviewer's end all the same (Task.reviewEndsUnseen); nothing else about the failure changes
+// Model profiles design 3.7 (Ruling 18): an OpenCode reviewer reviews on the Task's own reviewer's profile when the Task
+// pinned one (`--reviewer-model-profile`), else on Settings' (reviewByModelProfile) when the review runs on Settings'
+// reviewer. Read and checked at the start like a worker's attempt, recorded on the review Dispatch before the spawn; a
+// refusal fails the review into a Gate, and nothing starts without the profile.
+describe('an external review on a model profile', () => {
+  const OC: Partial<ExternalReviewer> = { name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
+  const MP_A = 'mp_aaaaaaaaaaaa'
+  const MP_B = 'mp_bbbbbbbbbbbb'
+  const profileOf = (id: string, over: Partial<ModelProfile> = {}): ModelProfile => ({
+    id, revision: 1, name: id === MP_A ? 'Pinned' : 'Settings', agentProviderId: 'opencode', modelProviderId: 'ollama',
+    modelId: id === MP_A ? 'gpt-oss:20b' : 'qwen3:8b', runtimeId: 'local', authKind: 'local-no-auth', endpoint: { baseUrl: 'http://127.0.0.1:11434' },
+    billingKind: 'local', allowInCollaboration: false, status: 'active', createdAt: NOW, updatedAt: NOW, ...over
+  })
+  function port(profiles: ModelProfile[], check: ModelProfilesPort['check'] = async () => ({ ok: true })) {
+    const store: ModelProfileStore = { version: 1, profiles, allowedEndpoints: [] }
+    const checked: string[] = []
+    const p: ModelProfilesPort = { read: async () => structuredClone(store), check: async (profile, allowed) => (checked.push(profile.id), check(profile, allowed)) }
+    return { port: p, checked }
+  }
+  const bindingIn = (h: ReturnType<typeof rig>) => h.history.flatMap((s) => s.dispatches).find((x) => x.review && x.modelBinding)?.modelBinding
+  const modelIn = (env: Record<string, string | undefined> | undefined): unknown => (JSON.parse(env?.OPENCODE_CONFIG_CONTENT ?? '{}') as { model?: unknown }).model
+
+  it("a Task's own reviewer reviews on the profile the Task pinned for it", async () => {
+    const mp = port([profileOf(MP_A)])
+    const h = rig({ reviewer: OC, fakeCommand: 'opencode', reviewBy: null, taskReviewer: { agentId: REVIEWER.id, modelProfileId: MP_A }, modelProfiles: mp.port })
+    await h.run()
+    expect(h.task().status).toBe('completed')
+    expect(mp.checked).toEqual([MP_A])
+    expect(h.review()?.modelBinding).toMatchObject({ profileId: MP_A, modelId: 'gpt-oss:20b' })
+    expect(modelIn(h.spawned[0].env)).toBe('ollama/gpt-oss:20b')
+  })
+
+  it("Settings' reviewer reviews on Settings' profile when the Task pinned none, with no collaboration check", async () => {
+    const mp = port([profileOf(MP_B)])
+    const h = rig({ reviewer: OC, fakeCommand: 'opencode', reviewByModelProfile: MP_B, modelProfiles: mp.port })
+    await h.run()
+    expect(h.task().status).toBe('completed')
+    expect(h.review()?.modelBinding).toMatchObject({ profileId: MP_B, modelId: 'qwen3:8b' })
+    expect(modelIn(h.spawned[0].env)).toBe('ollama/qwen3:8b')
+  })
+
+  it("the Task's pinned profile is used over Settings', and a reviewer the Task pinned with none takes none of Settings'", async () => {
+    const mp = port([profileOf(MP_A), profileOf(MP_B)])
+    const pinned = rig({ reviewer: OC, fakeCommand: 'opencode', reviewByModelProfile: MP_B, taskReviewer: { agentId: REVIEWER.id, modelProfileId: MP_A }, modelProfiles: mp.port })
+    await pinned.run()
+    expect(pinned.review()?.modelBinding?.profileId).toBe(MP_A)
+    const plain = rig({ reviewer: OC, fakeCommand: 'opencode', reviewByModelProfile: MP_B, taskReviewer: { agentId: REVIEWER.id }, modelProfiles: mp.port })
+    await plain.run()
+    expect(plain.task().status).toBe('completed')
+    expect(plain.review()?.modelBinding).toBeUndefined()
+    expect(plain.spawned[0].env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+  })
+
+  it('an archived or deleted profile, or a failed check, fails the review into a Gate with its code, and nothing is spawned', async () => {
+    const cases: Array<[ModelProfile[], ModelProfilesPort['check'] | undefined, string]> = [
+      [[profileOf(MP_B, { status: 'archived', archivedAt: NOW })], undefined, '(code MODEL_PROFILE_ARCHIVED)'],
+      [[], undefined, '(code MODEL_PROFILE_UNKNOWN)'],
+      [[profileOf(MP_B)], async () => ({ ok: false, reason: 'model-missing' }), '(code MODEL_PROFILE_CHECK_FAILED, reason model-missing)']
+    ]
+    for (const [profiles, check, code] of cases) {
+      const mp = port(profiles, check)
+      const h = rig({ reviewer: OC, fakeCommand: 'opencode', reviewByModelProfile: MP_B, modelProfiles: mp.port })
+      await h.run()
+      expect(h.task().status, code).toBe('blocked')
+      expect(h.spawned, code).toEqual([])
+      expect(bindingIn(h), code).toBeUndefined()
+      expect(h.gateText(), code).toContain('the external reviewer OpenCode could not be started: ')
+      expect(h.gateText(), code).toContain(code)
+    }
+  })
+
+  it('a pinned profile is read after the version gate: a reviewer too old is refused first', async () => {
+    let reads = 0
+    const p: ModelProfilesPort = { read: async () => (reads++, { version: 1, profiles: [profileOf(MP_A)], allowedEndpoints: [] }), check: async () => ({ ok: true }) }
+    const h = rig({
+      reviewer: OC,
+      fakeCommand: 'opencode',
+      reviewBy: null,
+      taskReviewer: { agentId: REVIEWER.id, modelProfileId: MP_A },
+      modelProfiles: p,
+      versionCheck: async () => ({ version: '0.0.1', min: '1.0.0', refusal: 'OpenCode 0.0.1 is older than 1.0.0.' })
+    })
+    await h.run()
+    expect(reads).toBe(0)
+    expect(h.gateText()).toContain('(code UNSUPPORTED_VERSION)')
+  })
+})
+
 describe('a failed external review and a cancel of its Task', () => {
   const person = { sessionId: '', role: 'cli' as const }
   type Answer = { cancelled: { confirmed: boolean } }

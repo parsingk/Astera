@@ -1821,6 +1821,68 @@ async function modelProfileStore(deps: OrchServerDeps, idOrName: string): Promis
   }
 }
 
+/** A model profile a Job, a Task or a Task's reviewer names (model profiles design 3.7, 3.10), by id or name: refused from
+ *  a remote controller (this Host would run the work on its own computer's profile, MODEL_PROFILE_UNSUPPORTED `runtime`),
+ *  then read (MODEL_PROFILE_UNKNOWN, MODEL_PROFILE_ARCHIVED). `flag` names it in the sentences. Whether its agent may run
+ *  on one, and whether an agent may name it (collabProfileRefusal), are the caller's to ask after. */
+async function namedModelProfile(
+  deps: OrchServerDeps,
+  caller: RuleCaller,
+  named: string,
+  flag: string
+): Promise<{ ok: true; profile: ModelProfile } | { ok: false; reply: Reply }> {
+  if (caller.role === 'controller')
+    return {
+      ok: false,
+      reply: modelProfileRefused(400, `${flag} is not for work started on a remote Runtime: name it on the computer whose Astera keeps the profile`, 'MODEL_PROFILE_UNSUPPORTED', { reason: 'runtime' })
+    }
+  const read = await modelProfileStore(deps, named)
+  if (!read.ok) return read
+  const profile = findModelProfile(read.store, named)
+  if (profile === null) return { ok: false, reply: modelProfileRefused(404, `no model profile is named ${named}: \`model-profiles list\` lists them`, 'MODEL_PROFILE_UNKNOWN') }
+  if (profile.status === 'archived')
+    return { ok: false, reply: modelProfileRefused(409, `model profile ${profile.name} is archived: restore it to name it`, 'MODEL_PROFILE_ARCHIVED') }
+  return { ok: true, profile }
+}
+
+/** A model profile argument as given (`--model-profile`, `--reviewer-model-profile`): absent, a value, or the 400 that
+ *  refuses one given with none. */
+function modelProfileArg(v: unknown, flag: string): { ok: true; named?: string } | { ok: false; reply: Reply } {
+  if (v === undefined) return { ok: true }
+  const named = str(v)
+  if (named === null || named.trim() === '') return { ok: false, reply: bad(`${flag} needs a value: a model profile id or name (from \`model-profiles list\`)`) }
+  return { ok: true, named: named.trim() }
+}
+
+/** The refusal of a model profile for work that does not run on OpenCode (MODEL_PROFILE_UNSUPPORTED `agent`), `why` said. */
+const notOpencodeRefusal = (flag: string, why: string): Reply =>
+  modelProfileRefused(400, `${flag} is for an OpenCode external agent: ${why}`, 'MODEL_PROFILE_UNSUPPORTED', { reason: 'agent' })
+/** Why an external agent that is not OpenCode takes no model profile. */
+const onlyOpencode = (agentId: string): string => `${agentId} does not run on a model profile, only OpenCode does`
+
+/** **A Task's reviewer on a model profile** (model profiles design 3.7): `--reviewer-model-profile` beside `--reviewer`
+ *  of an OpenCode external agent, stored on the reviewer as its id; task-create's check, lent to tasks-delegate. Refused
+ *  for a reviewer that is not an OpenCode external agent, or none, and as namedModelProfile and collabProfileRefusal
+ *  refuse. Absent `named`: the reviewer as it is. */
+async function reviewerOnModelProfile(
+  deps: OrchServerDeps,
+  caller: RuleCaller,
+  reviewer: NonNullable<Task['reviewer']> | undefined,
+  named: string | undefined
+): Promise<{ ok: true; reviewer?: NonNullable<Task['reviewer']> } | { ok: false; reply: Reply }> {
+  const flag = '--reviewer-model-profile'
+  if (named === undefined) return { ok: true, ...(reviewer !== undefined ? { reviewer } : {}) }
+  if (reviewer === undefined)
+    return { ok: false, reply: notOpencodeRefusal(flag, 'name it with --reviewer <ext_id>; without --reviewer, Settings decides who reviews') }
+  if (!('agentId' in reviewer)) return { ok: false, reply: notOpencodeRefusal(flag, 'a reviewer on accounts runs on their own models') }
+  const found = await namedModelProfile(deps, caller, named, flag)
+  if (!found.ok) return found
+  if ((await registrationIsOpencode(deps, reviewer.agentId)) !== true) return { ok: false, reply: notOpencodeRefusal(flag, onlyOpencode(reviewer.agentId)) }
+  const notAllowed = collabProfileRefusal(caller, found.profile, true)
+  if (notAllowed) return { ok: false, reply: notAllowed }
+  return { ok: true, reviewer: { agentId: reviewer.agentId, modelProfileId: found.profile.id } }
+}
+
 /** Whether the registration `agentId` names is OpenCode, as `agents list` answers it; undefined when this caller cannot
  *  tell (no agents, an answer that is not the list, an id it does not list), which the manager then decides. */
 async function registrationIsOpencode(deps: OrchServerDeps, agentId: string): Promise<boolean | undefined> {
@@ -2562,13 +2624,16 @@ async function newTaskTarget(
     externalAgent: string | null
     account: string | null
     agentProfile: string | null
+    /** `--model-profile` as given (modelProfileArg has refused an empty one), or null. */
+    modelProfile?: string | null
     callerBoxed: boolean
     hostPlaced: boolean
     flags: { externalAgent: string; account: string }
   }
-): Promise<{ ok: true; accountIds?: string[]; externalAgentId?: string; agentProfileId?: string } | { ok: false; reply: Reply }> {
+): Promise<{ ok: true; accountIds?: string[]; externalAgentId?: string; agentProfileId?: string; modelProfileId?: string } | { ok: false; reply: Reply }> {
   const no = (reply: Reply) => ({ ok: false as const, reply })
   const { runId, agentProfile: profileArg, callerBoxed } = a
+  const modelProfileArg = a.modelProfile ?? null
   let accountArg = a.account
   // Phase 5 A1: an external agent (an ACP agent registered in Settings, Agents) works the Task instead of accounts.
   // Its id is checked here by shape; whether it is still registered is the run's to find out when it starts.
@@ -2580,6 +2645,9 @@ async function newTaskTarget(
     // hand work to it
     if (callerBoxed) return no(denied('a sandboxed session cannot hand a Task to an external agent: the agent runs outside any sandbox'))
   }
+  // A model profile is for an OpenCode external agent (model profiles design 3.7): accounts run on their own models
+  if (modelProfileArg !== null && externalAgentArg === null)
+    return no(notOpencodeRefusal('--model-profile', `the Task's worker is accounts, which run on their own models; name an OpenCode agent with ${a.flags.externalAgent}`))
   // The agent profile the Task runs as (Agent Profiles design §6), by id or name, else its Job's. Given one and no
   // `--account`, the Task's accounts are the profile's live ones, copied now and fixed from then on; given both,
   // the accounts are the ones given and the profile is still recorded. The Job's own is read only when its accounts
@@ -2631,7 +2699,27 @@ async function newTaskTarget(
     if (refused) return no(refused)
   }
   const known = await deps.listAccounts()
-  if (externalAgentArg !== null) return { ok: true, externalAgentId: externalAgentArg, ...(agentProfileId !== undefined ? { agentProfileId } : {}) }
+  if (externalAgentArg !== null) {
+    // The model profile it runs on (model profiles design 3.7), after the cheap refusals above: one named, by id or name,
+    // checked as sessions create checks it (namedModelProfile, collabProfileRefusal); none, and the agent is OpenCode,
+    // its Job's, unchecked, since the person picked it for the Job. Stored as the id, read again at each attempt.
+    const opencode = modelProfileArg !== null || ownerJob?.modelProfileId !== undefined ? await registrationIsOpencode(deps, externalAgentArg) : undefined
+    let modelProfileId: string | undefined
+    if (modelProfileArg !== null) {
+      const found = await namedModelProfile(deps, caller, modelProfileArg, '--model-profile')
+      if (!found.ok) return found
+      if (opencode !== true) return no(notOpencodeRefusal('--model-profile', onlyOpencode(externalAgentArg)))
+      const notAllowed = collabProfileRefusal(caller, found.profile, true)
+      if (notAllowed) return no(notAllowed)
+      modelProfileId = found.profile.id
+    } else if (opencode === true) modelProfileId = ownerJob?.modelProfileId
+    return {
+      ok: true,
+      externalAgentId: externalAgentArg,
+      ...(agentProfileId !== undefined ? { agentProfileId } : {}),
+      ...(modelProfileId !== undefined ? { modelProfileId } : {})
+    }
+  }
   let accountIds: string[]
   if (accountArg !== null) {
     // 검증은 parseAccountList 가 한다 — `run-create --coordinator-account` 와 **같은 규칙**이고,
@@ -3635,6 +3723,19 @@ export async function handleCommand(
         if (!found.ok) return found.reply
         agentProfileId = found.profile.id
       }
+      // The model profile its OpenCode Tasks default to (model profiles design 3.7), by id or name, stored as its id. It
+      // runs nothing itself: a Task for an OpenCode agent that names none takes it when it is made (newTaskTarget). Checked
+      // as a Task's is, an agent naming it included; before the re-read below, since it awaits.
+      const modelArg = modelProfileArg(args.modelProfile, '--model-profile')
+      if (!modelArg.ok) return modelArg.reply
+      let modelProfileId: string | undefined
+      if (modelArg.named !== undefined) {
+        const found = await namedModelProfile(deps, caller, modelArg.named, '--model-profile')
+        if (!found.ok) return found.reply
+        const notAllowed = collabProfileRefusal(caller, found.profile, true)
+        if (notAllowed) return notAllowed
+        modelProfileId = found.profile.id
+      }
       // 예약. **규칙만 받는다**(command 없는 반쪽) — Job 에는 타이핑할 명령이 없다(Run.schedule).
       // 지역 변수로 좁히는 이유는 타입이다: `if (a && !guard) return` 은 블록 밖에서 좁혀지지 않는다.
       let schedule: ScheduleRule | undefined
@@ -3719,6 +3820,7 @@ export async function handleCommand(
             ...(workerAccountId ? { workerAccountId } : {}),
             ...(coordinatorLimitResume !== undefined ? { coordinatorLimitResume } : {}),
             ...(agentProfileId ? { agentProfileId } : {}),
+            ...(modelProfileId ? { modelProfileId } : {}),
             // Made by a sandboxed session: its coordinator and workers start in the sandbox (final fix pass, C3)
             ...(callerBoxed ? { sandboxed: true } : {}),
             // Made by a remote controller: a revoke of its pairing pauses it if it is scheduled (remote governance
@@ -5096,6 +5198,11 @@ export async function handleCommand(
       // **Its own reviewer** (universal agents Task 18): one account id or one external agent id, read as `tasks review
       // --reviewer` reads it (reviewRequest.ts), and kept as Task.reviewer, which every review of the Task reads first
       // (exec/review.ts). Without it nothing below asks the agents, and the Task is made as it always was.
+      // The model profiles the worker and the reviewer run on (model profiles design 3.7): given with no value, refused here
+      const workerModel = modelProfileArg(args.modelProfile, '--model-profile')
+      if (!workerModel.ok) return workerModel.reply
+      const reviewerModel = modelProfileArg(args.reviewerModelProfile, '--reviewer-model-profile')
+      if (!reviewerModel.ok) return reviewerModel.reply
       let reviewerArg: ReturnType<typeof reviewerNamed> | undefined
       if (args.reviewer !== undefined) {
         const raw = str(args.reviewer)
@@ -5127,12 +5234,13 @@ export async function handleCommand(
         externalAgent: str(args.externalAgent),
         account: str(args.account),
         agentProfile: str(args.agentProfileId),
+        modelProfile: workerModel.named ?? null,
         callerBoxed,
         hostPlaced: false,
         flags: { externalAgent: '--external-agent', account: '--account' }
       })
       if (!target.ok) return target.reply
-      const { accountIds, externalAgentId: externalAgentArg, agentProfileId } = target
+      const { accountIds, externalAgentId: externalAgentArg, agentProfileId, modelProfileId } = target
       // Checked as `tasks review` checks its reviewer: eligible for this Run by `agents eligible --role reviewer` (a Job
       // id is read by its Job's sandbox, a Task of its plan having no Run yet), and no external agent for work that runs
       // in a sandbox, which the review start would refuse (exec/externalReview.ts)
@@ -5146,6 +5254,10 @@ export async function handleCommand(
           return bad(`${reviewerArg.ref} cannot be the reviewer here: this task's work runs in a sandbox, and an external agent cannot be sandboxed`)
         reviewer = reviewerArg.stored
       }
+      // An OpenCode reviewer on a model profile, checked as the worker's is
+      const reviewerOn = await reviewerOnModelProfile(deps, caller, reviewer, reviewerModel.named)
+      if (!reviewerOn.ok) return reviewerOn.reply
+      reviewer = reviewerOn.reviewer
       // `--validate` 는 쉼표 목록이다(설계 D8) — `--account` 와 같은 규약. 옛 단일 값도 한 칸짜리
       // 목록으로 저장한다; validateConfigId 는 더 쓰지 않는다(읽기는 checkConfigIdsOf 가 합친다).
       const validateArg = str(args.validate)
@@ -5177,6 +5289,7 @@ export async function handleCommand(
             ...(accountIds ? { accountIds } : {}),
             ...(externalAgentArg !== undefined ? { externalAgentId: externalAgentArg } : {}),
             ...(agentProfileId !== undefined ? { agentProfileId } : {}),
+            ...(modelProfileId !== undefined ? { modelProfileId } : {}),
             // Added by a sandboxed session: its workers start in the sandbox, in whichever Job (final fix pass, C3)
             ...(callerBoxed ? { sandboxed: true } : {}),
             ...(validateIds ? { validateConfigIds: validateIds } : {}),
@@ -5200,12 +5313,13 @@ export async function handleCommand(
           now,
           caller: { sessionId: caller.sessionId, agent: agentCaller(caller) },
           callerBoxed,
-          target: (runId, t) =>
+          target: (runId, t, modelProfile) =>
             newTaskTarget(deps, caller, deps.getState(), {
               runId,
               externalAgent: 'externalAgentId' in t ? t.externalAgentId : null,
               account: 'accounts' in t ? t.accounts : null,
               agentProfile: null,
+              modelProfile: modelProfile ?? null,
               callerBoxed,
               hostPlaced: true,
               flags: { externalAgent: '--agent', account: '--agent' }
@@ -5229,6 +5343,7 @@ export async function handleCommand(
             return Array.isArray(listed) ? eligibleAgents(deps.getState(), { runId, role, rows: listed, callerSandboxed: callerBoxed }) : listed
           },
           carried: (latest, runId) => carriedRefusal(latest, caller, runId, null),
+          reviewerModelProfile: (reviewer, named) => reviewerOnModelProfile(deps, caller, reviewer, named),
           commit
         },
         args

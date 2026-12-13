@@ -45,6 +45,8 @@ import {
   UnlockIcon
 } from './JobIcons'
 import { NewTaskModal } from './NewTaskModal'
+import { useModelProfiles } from '../lib/modelProfiles'
+import type { ModelProfile } from '../../../core/modelProfiles/types'
 import { JournalBusy, JournalOlder } from './RunDetailJournal'
 import { ArrowUpRight, Play, Square, WrenchOff, X } from 'lucide-react'
 import { backdropProps } from '../lib/backdrop'
@@ -217,6 +219,19 @@ const RUN_START = 'run:start'
 /** 병합 버튼의 busy 센티넬. RUN_START 와 같은 이유로 Task id 와 겹칠 수 없는 값이다 */
 const RUN_MERGE = 'run:merge'
 
+/** A `dispatch-started` line's summary: the model an external attempt ran on (model profiles design 3.7, JobEvent.model),
+ *  or nothing, since the chip names the agent or provider already. */
+export function startedSummary(e: JobEvent): string {
+  return e.model ?? ''
+}
+
+/** The name the New Task form follows for the Job's model profile (JobRow.modelProfileId, model profiles design 3.7): an
+ *  archived profile's name too, since the Job still holds it, and its id when the list does not have it. */
+export function jobModelProfileNameOf(profiles: readonly ModelProfile[], id: string | undefined): string | undefined {
+  if (id === undefined) return undefined
+  return profiles.find((p) => p.id === id)?.name ?? id
+}
+
 export function RunDetail({
   run,
   detail,
@@ -266,6 +281,8 @@ export function RunDetail({
   onFixFinding?: (f: DiffFinding, path: string, names: { job: string; task: string }) => void
 }): React.JSX.Element {
   const { t } = useI18n()
+  /** The name the New Task form follows for the Job's model profile (jobModelProfileNameOf) */
+  const jobModelProfileName = jobModelProfileNameOf(useModelProfiles().profiles, run?.modelProfileId)
   /** Why the controls are off: a read-only pairing (Phase 7). They are drawn disabled with it as their title, and it
    *  is said under the head, so the reason is on screen rather than a button that does nothing. */
   const lockedReason = door.readOnlyReason ?? undefined
@@ -1137,6 +1154,7 @@ export function RunDetail({
                 accounts={accounts}
                 runConfigs={runConfigs === null ? null : checkChoicesOf(runConfigs, checkPlugins, t)}
                 {...(run?.agentProfileId !== undefined ? { jobAgentProfileId: run.agentProfileId } : {})}
+                {...(jobModelProfileName !== undefined ? { jobModelProfileName } : {})}
                 onClose={() => setAuthoring(false)}
                 onCreated={() => setAuthoring(false)}
               />
@@ -1272,7 +1290,7 @@ export function RunDetail({
                     const sessionId =
                       e.sessionId && canOpenSession(e.sessionId) ? e.sessionId : undefined
                     // dispatch-started 의 요약은 provider 이름 그대로다(timeline.ts) — 배지가 이미
-                    // 그것을 적고 있으므로 아래 줄을 비운다
+                    // 그것을 적고 있으므로 아래 줄에는 그 시도가 돈 모델만 적는다(startedSummary)
                     // limit-hit·resumed 의 요약은 원시 계정 id 다(timeline.ts — core 는 계정 라벨을
                     // 모르므로 id 만 실었다). 지워진 계정이면 accounts 에 없고, 그때 id 를 그대로
                     // 그리면 uuid 가 보인다 — 라벨을 못 찾으면 아무것도 그리지 않는다(uuid 보다 낫다).
@@ -1280,7 +1298,7 @@ export function RunDetail({
                     const recoveryKey = e.kind === 'recovery' ? RECOVERY_LABEL[e.summary] : undefined
                     const summary =
                       e.kind === 'dispatch-started'
-                        ? ''
+                        ? startedSummary(e)
                         : // A Task added line's summary is the Task's title, the lifecycle Task's translated (final review I2)
                           e.kind === 'task-created'
                           ? eventTitleOf(e, run?.tasks ?? [], t as never)

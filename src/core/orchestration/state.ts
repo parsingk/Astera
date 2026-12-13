@@ -225,6 +225,11 @@ export function leavingFailed(t: Task, to: Task['status']): Task {
 }
 
 /** Move a Task's status. null if the transition is not allowed (the caller turns it into an error) */
+/** A Task's reviewer for a Run's copy of it: its own arrays, and the model profile an agent reviews on (universal agents
+ *  Task 18, model profiles design 3.7). */
+const reviewerCopy = (r: NonNullable<Task['reviewer']>): NonNullable<Task['reviewer']> =>
+  'agentId' in r ? { agentId: r.agentId, ...(r.modelProfileId !== undefined ? { modelProfileId: r.modelProfileId } : {}) } : { accountIds: [...r.accountIds] }
+
 function moveTask(t: Task, to: Task['status'], now: string): Task | null {
   if (t.status === to) return t
   if (!canTransition(t.status, to)) return null
@@ -300,6 +305,9 @@ export function createJob(
     github?: GitHubLifecyclePolicy
     /** The agent profile's real id (Agent Profiles design §6); the caller (run-create) has resolved and checked it. */
     agentProfileId?: string
+    /** The model profile's id its OpenCode Tasks default to (model profiles design 3.7); the caller (run-create) has
+     *  resolved and checked it. */
+    modelProfileId?: string
     /** Made by a sandboxed session (Job.sandboxed); the caller (run-create) asked. */
     sandboxed?: boolean
     /** Who made it (Job.createdBy); the caller (run-create) read it from the principal, or gives `{ here: true }`. */
@@ -327,6 +335,7 @@ export function createJob(
     ...(a.workerAccountId ? { workerAccountId: a.workerAccountId } : {}),
     ...(a.coordinatorLimitResume ? { coordinatorLimitResume: a.coordinatorLimitResume } : {}),
     ...(a.agentProfileId ? { agentProfileId: a.agentProfileId } : {}),
+    ...(a.modelProfileId ? { modelProfileId: a.modelProfileId } : {}),
     ...(a.sandboxed ? { sandboxed: true as const } : {}),
     ...(a.createdBy ? { createdBy: a.createdBy } : {}),
     ...(a.autoDispatch ? { autoDispatch: true } : {}),
@@ -433,14 +442,15 @@ export function startJobRun(s: OrchState, jobId: string, now: string): Res<JobRu
       : {}),
     ...(t.accountIds !== undefined ? { accountIds: [...t.accountIds] } : {}),
     ...(t.agentProfileId !== undefined ? { agentProfileId: t.agentProfileId } : {}),
-    // Phase 5 A1: the external agent a planned Task names works every Run's copy of it
+    // Phase 5 A1: the external agent a planned Task names works every Run's copy of it, on the model profile it names
     ...(t.externalAgentId !== undefined ? { externalAgentId: t.externalAgentId } : {}),
+    ...(t.modelProfileId !== undefined ? { modelProfileId: t.modelProfileId } : {}),
     ...(t.sandboxed ? { sandboxed: true as const } : {}),
     ...(t.validateConfigId !== undefined ? { validateConfigId: t.validateConfigId } : {}),
     ...(t.validateConfigIds?.length ? { validateConfigIds: [...t.validateConfigIds] } : {}),
     ...(t.reviewRequested ? { reviewRequested: true } : {}),
     // Universal agents Task 18: the reviewer a planned Task names reviews every Run's copy of it
-    ...(t.reviewer !== undefined ? { reviewer: 'agentId' in t.reviewer ? { agentId: t.reviewer.agentId } : { accountIds: [...t.reviewer.accountIds] } } : {}),
+    ...(t.reviewer !== undefined ? { reviewer: reviewerCopy(t.reviewer) } : {}),
     status: 'pending',
     consecutiveFailures: 0,
     createdAt: now,
@@ -706,6 +716,9 @@ export function createTask(
     externalAgentId?: string
     /** The agent profile's real id (Agent Profiles design §6); the caller (task-create) has resolved it. */
     agentProfileId?: string
+    /** The model profile's id its OpenCode agent runs on (model profiles design 3.7); the caller (task-create) has
+     *  resolved it, or taken its Job's. */
+    modelProfileId?: string
     /** Added by a sandboxed session (Task.sandboxed); the caller (task-create) asked. */
     sandboxed?: boolean
     validateConfigId?: string
@@ -715,7 +728,7 @@ export function createTask(
      *  places it whoever drives its Run. The caller (delegate.ts) has checked them. */
     acceptanceCriteria?: string[]
     delegation?: { by: string; key?: string; at: string }
-    reviewer?: { agentId: string } | { accountIds: string[] }
+    reviewer?: { agentId: string; modelProfileId?: string } | { accountIds: string[] }
     hostPlaced?: true
   },
   now: string
@@ -747,6 +760,7 @@ export function createTask(
     ...(a.accountIds?.length ? { accountIds: a.accountIds } : {}),
     ...(a.externalAgentId ? { externalAgentId: a.externalAgentId } : {}),
     ...(a.agentProfileId ? { agentProfileId: a.agentProfileId } : {}),
+    ...(a.modelProfileId ? { modelProfileId: a.modelProfileId } : {}),
     ...(a.sandboxed ? { sandboxed: true as const } : {}),
     ...(a.validateConfigId ? { validateConfigId: a.validateConfigId } : {}),
     ...(a.validateConfigIds?.length ? { validateConfigIds: a.validateConfigIds } : {}),

@@ -253,6 +253,7 @@ export const ko = {
   'modelProfiles.pick.none': 'OpenCode 설정 그대로',
   'modelProfiles.pick.followJob': 'Job 모델 프로필 따름 ({name})',
   'modelProfiles.pick.hint': '{provider} · {where} · {auth}',
+  'modelProfiles.pick.jobHint': '이 작업에 추가하는 OpenCode 일은 따로 고르지 않으면 이 모델 프로필로 실행됩니다. 작업을 관리하는 에이전트는 이것을 쓰지 않습니다.',
   'modelProfiles.billing.local': '로컬',
   'modelProfiles.refused.unknown': '이 모델 프로필이 없습니다',
   'modelProfiles.refused.archived': '이 모델 프로필은 보관되어 있습니다',

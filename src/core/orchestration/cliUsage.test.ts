@@ -296,6 +296,32 @@ describe('cliUsage — sessions create --model-profile', () => {
   })
 })
 
+// Model profiles design 3.7: `jobs create`, `tasks add` and `tasks delegate` name a model profile for OpenCode work, and
+// `tasks add` and `tasks delegate` one for an OpenCode reviewer; each takes a value, none is required, and the usage says
+// what it refuses
+describe('cliUsage — the model profile flags of Jobs and Tasks', () => {
+  const flag = (cmd: PublicCommand, name: string) => USAGE[cmd].flags?.find((f) => f.name === name)
+  it('takes a value and is not required', () => {
+    const named: Array<[PublicCommand, string]> = [
+      ['jobs-create', 'model-profile'],
+      ['tasks-add', 'model-profile'],
+      ['tasks-add', 'reviewer-model-profile'],
+      ['tasks-delegate', 'model-profile'],
+      ['tasks-delegate', 'reviewer-model-profile']
+    ]
+    for (const [cmd, name] of named) {
+      expect(flag(cmd, name)?.value, `${cmd} --${name}`).toBe('<id|name>')
+      expect(flag(cmd, name)?.required, `${cmd} --${name}`).not.toBe(true)
+    }
+    for (const cmd of ['jobs-create', 'tasks-add', 'tasks-delegate'] as const)
+      for (const code of ['MODEL_PROFILE_UNKNOWN', 'MODEL_PROFILE_ARCHIVED', 'MODEL_PROFILE_UNSUPPORTED', 'MODEL_PROFILE_NOT_ALLOWED'])
+        expect(USAGE[cmd].detail, `${cmd} ${code}`).toContain(code)
+  })
+  it('tasks review says it keeps the model profile for the same agent and drops it for another', () => {
+    expect(USAGE['tasks-review'].detail).toContain('model profile')
+  })
+})
+
 describe('cliUsage — docs/cli.md 의 명령 목록과 같다', () => {
   const lines = commandReferenceBlock(readFileSync(docPath, 'utf8'))
     .split('\n')

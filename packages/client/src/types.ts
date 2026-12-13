@@ -204,6 +204,8 @@ export interface Job {
   readonly github?: GitHubLifecyclePolicy
   /** The agent profile the Job's Tasks run as unless a Task names its own, by its id. It never picks the coordinator. */
   readonly agentProfileId?: string
+  /** The model profile (an `mp_` id) its Tasks for an OpenCode external agent run on unless a Task names its own. */
+  readonly modelProfileId?: string
   /** Derived on every read: how the Job's latest Run (or the Job itself before one) stands. */
   readonly outcome: JobOutcome
   readonly progress: Progress
@@ -335,6 +337,8 @@ export interface Task {
   readonly accountIds?: readonly string[]
   /** The external agent that works this Task instead of accounts (an `ext_` id from Settings, Agents). */
   readonly externalAgentId?: string
+  /** The model profile (an `mp_` id) its OpenCode external agent runs on, read again at each attempt's start. */
+  readonly modelProfileId?: string
   /** What the Task must satisfy: at most 20 criteria of at most 500 characters. */
   readonly acceptanceCriteria?: readonly string[]
   /** Who handed the Task over: a session id or `'person'`, and when. The caller's idempotency key is not published. */
@@ -342,8 +346,8 @@ export interface Task {
   /** The revision the Task is on; absent means 1. */
   readonly revision?: number
   readonly revisionRequests?: readonly { readonly revision: number; readonly instruction: string; readonly by: string; readonly at: string }[]
-  /** Who reviews the Task: one agent, or the accounts to choose from. */
-  readonly reviewer?: { readonly agentId: string } | { readonly accountIds: readonly string[] }
+  /** Who reviews the Task: one agent (an OpenCode one on a model profile, its `mp_` id), or the accounts to choose from. */
+  readonly reviewer?: { readonly agentId: string; readonly modelProfileId?: string } | { readonly accountIds: readonly string[] }
   /** Cancelled with `tasks.cancel`: see TaskCancel. */
   readonly cancelled?: TaskCancel
   readonly validateConfigId?: string

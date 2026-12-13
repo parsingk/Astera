@@ -114,6 +114,19 @@ describe('reviewerSettingsOf', () => {
     expect(reviewerSettingsOf([] as unknown as Record<string, unknown>)).toEqual(EMPTY_REVIEWER_SETTINGS)
     expect(of([[entry()]]).reviewers).toEqual([])
   })
+  // Model profiles design 3.7 (Ruling 18): the reviewer's model profile is kept only as a profile id beside a reviewBy
+  it('keeps reviewByModelProfile only when it is a model profile id and a reviewer is chosen', () => {
+    const oc = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_0000c0de', reviewByModelProfile: 'mp_0123456789ab' })).toMatchObject({
+      reviewBy: 'ext_0000c0de',
+      reviewByModelProfile: 'mp_0123456789ab'
+    })
+    for (const bad of ['gpt', 'mp_0123', 'mp_0123456789AB', 7, {}])
+      expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_0000c0de', reviewByModelProfile: bad }), String(bad)).not.toHaveProperty('reviewByModelProfile')
+    // No reviewer chosen, or one that is not registered: nothing to review on it
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewByModelProfile: 'mp_0123456789ab' })).toEqual({ reviewers: [oc], reviewBy: null })
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_99999999', reviewByModelProfile: 'mp_0123456789ab' })).toEqual({ reviewers: [oc], reviewBy: null })
+  })
 })
 
 describe('helpers', () => {
@@ -197,6 +210,10 @@ describe('readReviewerSettings', () => {
   it('narrows a valid file', async () => {
     await fs.writeFile(file(), JSON.stringify({ externalReviewers: [entry()], reviewBy: 'ext_0123abcd' }))
     expect((await readReviewerSettings(file())).reviewBy).toBe('ext_0123abcd')
+  })
+  it("reads the reviewer's model profile the app saved", async () => {
+    await fs.writeFile(file(), JSON.stringify({ externalReviewers: [entry()], reviewBy: 'ext_0123abcd', reviewByModelProfile: 'mp_0123456789ab' }))
+    expect((await readReviewerSettings(file())).reviewByModelProfile).toBe('mp_0123456789ab')
   })
   it('is empty for a valid file that does not name the fields', async () => {
     await fs.writeFile(file(), JSON.stringify({ theme: 'dark' }))
