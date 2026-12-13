@@ -196,3 +196,57 @@ describe('Settings › 검토자 model profile field', () => {
     expect(fieldOf(hooks.render(() => ReviewerSettings()))?.props.value).toBe('')
   })
 })
+
+// Model profiles design 3.11 (controller ruling 19): 다른 모델 요구, a label.check-small box beside the reviewer choice, shown
+// whatever the choice (it is for account reviewers and agent reviewers alike), saved as reviewRequireDifferentModel: true
+// beside reviewBy and left out when unticked. Nothing else of the group changes.
+describe('Settings › 검토자 다른 모델 요구 box', () => {
+  const boxOf = (tree: unknown): El | undefined =>
+    elements(tree).find((e) => e.type === 'label' && e.props.className === 'check-small' && elements(e.props.children).some((c) => c.type === 'input'))
+  const inputOf = (tree: unknown): El => elements(boxOf(tree)!.props.children).find((c) => c.type === 'input')!
+
+  it('is a label.check-small checkbox right after the reviewer choice, for automatic, an agent and an OpenCode reviewer alike', async () => {
+    for (const reviewBy of [null, AGY.id, OC.id]) {
+      hooks.reset()
+      const tree = await shown({ reviewers: [OC, AGY], reviewBy })
+      const box = boxOf(tree)
+      expect(box, String(reviewBy)).toBeDefined()
+      expect(inputOf(tree).props).toMatchObject({ type: 'checkbox', checked: false })
+      expect(renderToStaticMarkup(box!)).toContain('modelProfiles.review.requireDifferent')
+      // In the group, beside the choice: after the 검토자 row and its model profile field, before the hints
+      const group = elements(tree)[0]
+      const kids = (group.props.children as unknown[]).filter((k) => k !== false && k !== null && k !== undefined)
+      expect((kids[0] as El).props.className).toBe('settings-row')
+      expect((kids[1] as El).type).toBe(ModelProfileField)
+      expect(kids[2]).toBe(box)
+    }
+  })
+
+  it('shows the stored value, and ticking or unticking saves reviewRequireDifferentModel beside reviewBy', async () => {
+    let tree = await shown({ reviewers: [OC, AGY], reviewBy: AGY.id })
+    ;(inputOf(tree).props.onChange as (e: unknown) => void)({ target: { checked: true } })
+    await settle()
+    expect(saves.at(-1)).toEqual({ reviewers: [OC, AGY], reviewBy: AGY.id, reviewRequireDifferentModel: true })
+    tree = hooks.render(() => ReviewerSettings())
+    expect(inputOf(tree).props.checked).toBe(true)
+    // Choosing another reviewer keeps it: it is for every reviewer
+    const select = elements(tree).find((e) => e.props.ariaLabel === 'settings.reviewer.title')!
+    ;(select.props.onChange as (v: string) => void)('')
+    await settle()
+    expect(saves.at(-1)).toEqual({ reviewers: [OC, AGY], reviewBy: null, reviewRequireDifferentModel: true })
+    tree = hooks.render(() => ReviewerSettings())
+    ;(inputOf(tree).props.onChange as (e: unknown) => void)({ target: { checked: false } })
+    await settle()
+    expect(saves.at(-1)).toEqual({ reviewers: [OC, AGY], reviewBy: null })
+    expect(inputOf(hooks.render(() => ReviewerSettings())).props.checked).toBe(false)
+    // A stored tick is shown ticked
+    hooks.reset()
+    expect(inputOf(await shown({ reviewers: [OC], reviewBy: null, reviewRequireDifferentModel: true })).props.checked).toBe(true)
+  })
+
+  it('cannot be used before the settings are read', () => {
+    stored = { reviewers: [], reviewBy: null }
+    const tree = hooks.render(() => ReviewerSettings())
+    expect(inputOf(tree).props.disabled).toBe(true)
+  })
+})

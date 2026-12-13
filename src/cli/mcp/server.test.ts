@@ -880,6 +880,27 @@ describe('the MCP server', () => {
     expect(calls).toHaveLength(before)
   })
 
+  // Model profiles design 3.11: a Task may require its reviews to be by a different model, sent as the bare
+  // --require-different-model; false or absent sends nothing
+  it('create_task and delegate_task send requireDifferentModel as the bare flag, and only when true', async () => {
+    const task = { id: 'tsk_1', runId: 'run_1', title: 'o', spec: 'o', deps: [], status: 'ready', requireDifferentModel: true }
+    const { link, calls } = answering({ 'tasks-add': { status: 200, body: task }, 'tasks-delegate': { status: 201, body: { task, placedBy: 'astera' } } })
+    const client = await connected(link)
+    const made = await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', accountId: 'acc1', review: true, requireDifferentModel: true } })
+    expect(made.isError, JSON.stringify(made.content)).toBeFalsy()
+    expect(calls.find((c) => c.cmd === 'tasks-add')?.args).toEqual({ run: 'run_1', spec: 'Fix', account: 'acc1', review: true, requireDifferentModel: true })
+    const delegated = await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc1', requireDifferentModel: true } })
+    expect(delegated.isError, JSON.stringify(delegated.content)).toBeFalsy()
+    expect(calls.find((c) => c.cmd === 'tasks-delegate')?.args).toEqual({ run: 'run_1', objective: 'o', agent: 'acc1', requireDifferentModel: true })
+    await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', accountId: 'acc1', requireDifferentModel: false } })
+    expect(calls.filter((c) => c.cmd === 'tasks-add').at(-1)?.args).not.toHaveProperty('requireDifferentModel')
+    await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc1' } })
+    expect(calls.filter((c) => c.cmd === 'tasks-delegate').at(-1)?.args).not.toHaveProperty('requireDifferentModel')
+    const { tools } = await client.listTools()
+    for (const name of ['create_task', 'delegate_task'])
+      expect(JSON.stringify(tools.find((t) => t.name === name)?.inputSchema), name).toContain('requireDifferentModel')
+  })
+
   // Universal agents Task 6: the agents and the roles each may take, read only; an `agent` reads one with its evidence
   it('list_agents reads agents-list, and with an agent agents-inspect, and is a read', async () => {
     const row = { agentId: 'opencode', name: 'OpenCode', kind: 'acp', stage: 'stable', source: 'builtin', instances: [], roles: {} }

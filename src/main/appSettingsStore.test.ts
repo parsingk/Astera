@@ -1292,6 +1292,54 @@ describe('reviewer settings', () => {
       expect(older).toEqual({ reviewers: [oc], reviewBy: oc.id })
     })
   })
+
+  // Model profiles design 3.11 (controller ruling 19): 다른 모델 요구 under Settings › 검토자, stored beside reviewBy as
+  // reviewRequireDifferentModel: true. It is for every reviewer, so a reviewer chosen again, or automatic, keeps it
+  describe('다른 모델 요구 (reviewRequireDifferentModel)', () => {
+    const oc = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
+
+    it('round-trips through set and a fresh load, and turning it off leaves it out of the file', async () => {
+      const a = new AppSettingsStore(file())
+      await a.load()
+      const saved = await a.setReviewerSettings({ reviewers: [oc, entry], reviewBy: null, reviewRequireDifferentModel: true })
+      expect(saved).toEqual({ reviewers: [oc, entry], reviewBy: null, reviewRequireDifferentModel: true })
+      expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toMatchObject({ reviewRequireDifferentModel: true })
+      const b = new AppSettingsStore(file())
+      await b.load()
+      expect(b.getReviewerSettings()).toEqual({ reviewers: [oc, entry], reviewBy: null, reviewRequireDifferentModel: true })
+      await b.setReviewerSettings({ reviewers: [oc, entry], reviewBy: null })
+      expect(JSON.parse(await fs.readFile(file(), 'utf8'))).not.toHaveProperty('reviewRequireDifferentModel')
+      expect(b.getReviewerSettings()).toEqual({ reviewers: [oc, entry], reviewBy: null })
+    })
+
+    it('stays when the reviewer is chosen again, beside its model profile, and only true is kept', async () => {
+      const a = new AppSettingsStore(file())
+      await a.load()
+      await a.setReviewerSettings({ reviewers: [oc, entry], reviewBy: oc.id, reviewRequireDifferentModel: true })
+      expect(await a.setReviewerSettings({ reviewers: [oc, entry], reviewBy: oc.id, reviewByModelProfile: 'mp_0123456789ab', reviewRequireDifferentModel: true })).toEqual({
+        reviewers: [oc, entry],
+        reviewBy: oc.id,
+        reviewByModelProfile: 'mp_0123456789ab',
+        reviewRequireDifferentModel: true
+      })
+      expect(await a.setReviewerSettings({ reviewers: [oc, entry], reviewBy: entry.id, reviewRequireDifferentModel: true })).toEqual({
+        reviewers: [oc, entry],
+        reviewBy: entry.id,
+        reviewRequireDifferentModel: true
+      })
+      expect(await a.setReviewerSettings({ reviewers: [oc, entry], reviewBy: null, reviewRequireDifferentModel: 'yes' as never })).toEqual({ reviewers: [oc, entry], reviewBy: null })
+    })
+
+    it('a file an older build wrote (no key) loads with it off, and the rest of a file with it reads as an older build reads it', async () => {
+      await fs.writeFile(file(), JSON.stringify({ externalReviewers: [oc], reviewBy: oc.id }), 'utf8')
+      const store = new AppSettingsStore(file())
+      await store.load()
+      expect(store.getReviewerSettings()).toEqual({ reviewers: [oc], reviewBy: oc.id })
+      const { reviewerSettingsOf } = await import('../core/settings/externalReviewers')
+      const { reviewRequireDifferentModel: _on, ...older } = reviewerSettingsOf({ externalReviewers: [oc], reviewBy: oc.id, reviewRequireDifferentModel: true })
+      expect(older).toEqual({ reviewers: [oc], reviewBy: oc.id })
+    })
+  })
 })
 
 describe('kubectl settings', () => {

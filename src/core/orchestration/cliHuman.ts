@@ -1220,8 +1220,10 @@ ${data.deduplicated === true ? `revised before with this key: still revision ${S
       const independence = review.independence !== null && typeof review.independence === 'object' ? (review.independence as Record<string, unknown>) : {}
       // A Run a person drives by hand: the note says what a verdict sends back is theirs to start
       const note = typeof data.note === 'string' && data.note !== '' ? `\n${data.note}` : ''
+      // Whether the reviewer runs another model (model profiles design 3.11), beside the label; an older Host says none
+      const model = typeof independence.model === 'string' ? `, ${independence.model}` : ''
       return `${fields(task)}
-reviewer ${String(review.reviewer)} (${String(independence.label)}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}${note}`
+reviewer ${String(review.reviewer)} (${String(independence.label)}${model}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}${note}`
     }
     // Universal agents Task 19: a header, then a row per directed pair with its status, the kinds of record that show it
     // ran (`ran`, so real-account reads as a kind of run, not as an account it runs on) and why it is blocked. Then the

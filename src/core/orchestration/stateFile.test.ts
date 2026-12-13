@@ -270,6 +270,26 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
     }
   })
 
+  // Model profiles design 3.11: a review Dispatch's model independence is one of the three or nothing, and a Task's ask
+  // for a different model is true or nothing
+  it('a review Dispatch keeps a model independence it knows and a Task keeps requireDifferentModel only as true', async () => {
+    for (const m of ['same-model', 'different-model', 'model-unknown']) {
+      const s = await load((x) => { x.dispatches[0].modelIndependence = m })
+      expect(s.dispatches[0].modelIndependence).toBe(m)
+    }
+    for (const bad of ['independent', 7, null]) {
+      const s = await load((x) => { x.dispatches[0].modelIndependence = bad })
+      expect(s.dispatches[0]).not.toHaveProperty('modelIndependence')
+      expect(s.dispatches[0].id).toBeDefined()
+    }
+    expect((await load((x) => { x.tasks[0].requireDifferentModel = true })).tasks[0].requireDifferentModel).toBe(true)
+    for (const bad of [false, 'true', 1]) {
+      const s = await load((x) => { x.tasks[0].requireDifferentModel = bad })
+      expect(s.tasks[0]).not.toHaveProperty('requireDifferentModel')
+      expect(s.tasks[0].id).toBeDefined()
+    }
+  })
+
   // Universal agents Task 14: whether the end of a Dispatch a cancel stopped was seen, which confirms the cancel, is a
   // boolean or nothing
   it('a Dispatch keeps whether the end of the process a cancel stopped was seen, and loses any other value', async () => {

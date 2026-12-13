@@ -44,6 +44,8 @@ export interface DelegateRequest {
   reviewer?: DelegateTarget
   /** `--reviewer-model-profile`: the model profile an OpenCode reviewer runs on, by id or name, still unchecked. */
   reviewerModelProfile?: string
+  /** `--require-different-model` (model profiles design 3.11): each review must be by another model than the work. */
+  requireDifferentModel: boolean
   key?: string
 }
 
@@ -129,6 +131,7 @@ export function parseDelegation(args: Record<string, unknown>): { ok: true; req:
       deps: deps as string[],
       review: args.review === true,
       ...(reviewer !== undefined ? { reviewer } : {}),
+      requireDifferentModel: args.requireDifferentModel === true,
       ...(key !== undefined ? { key } : {})
     }
   }
@@ -165,7 +168,8 @@ export interface NamedProfileIds {
 }
 
 /** Whether a Task this key made is the same request: its stored title, spec, criteria, checks, worker, deps, review,
- *  reviewer, and the model profiles of its worker and reviewer (model profiles design 3.7, fix round 1), compared by the
+ *  reviewer, whether its reviews require a different model (model profiles design 3.11), and the model profiles of its
+ *  worker and reviewer (model profiles design 3.7, fix round 1), compared by the
  *  ids `ids` resolves the request's names to. What Astera derived (the sandbox mark, the inherited agent profile) is not
  *  the caller's and is not compared; a model profile the Task took from its Job matches a retry that again names none. */
 export function sameDelegation(task: Task, req: DelegateRequest, ids: NamedProfileIds = {}): boolean {
@@ -195,6 +199,7 @@ export function sameDelegation(task: Task, req: DelegateRequest, ids: NamedProfi
     worker &&
     sameList(task.deps, req.deps) &&
     (task.reviewRequested === true) === req.review &&
+    (task.requireDifferentModel === true) === req.requireDifferentModel &&
     reviewer &&
     workerProfile &&
     reviewerProfile
@@ -339,6 +344,7 @@ export async function delegateTask(io: DelegatePorts, args: Record<string, unkno
       ...(req.validate !== undefined ? { validateConfigIds: req.validate } : {}),
       delegation: { by: io.caller.agent ? io.caller.sessionId : 'person', ...(req.key !== undefined ? { key: req.key } : {}), at: io.now },
       ...(reviewer !== undefined ? { reviewer } : {}),
+      ...(req.requireDifferentModel ? { requireDifferentModel: true as const } : {}),
       hostPlaced: true
     },
     io.now

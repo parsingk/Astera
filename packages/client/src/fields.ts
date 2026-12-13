@@ -90,8 +90,10 @@ export const TASK_FIELDS = Object.freeze([
   'delegation',
   'revision',
   'revisionRequests',
-  // Who reviews it, and that it was cancelled (by whom, why, whether its stop was seen)
+  // Who reviews it, whether its reviews must be by another model than its work (model profiles design 3.11), and that it
+  // was cancelled (by whom, why, whether its stop was seen)
   'reviewer',
+  'requireDifferentModel',
   'cancelled',
   // Its last review ran with Claude Code's file-tool protection only (no sandbox on Windows)
   'reviewFileToolsOnly',

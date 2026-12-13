@@ -13328,7 +13328,7 @@ describe('tasks-review (task-review)', () => {
     const as = (caller: Caller, args: Record<string, unknown>, cmd = 'tasks-review') => handleCommand(deps, caller, cmd, args)
     return { deps, as, started, task: (id = 'tA') => deps.getState().tasks.find((t) => t.id === id)! }
   }
-  type Answer = { task: Task; review: { dispatchId?: string; reviewer: string; independence: { sameAgent: boolean; sameProvider: boolean; label: string }; queued?: true } }
+  type Answer = { task: Task; review: { dispatchId?: string; reviewer: string; independence: { sameAgent: boolean; sameProvider: boolean; label: string; model: string }; queued?: true } }
   const body = (r: { body: unknown }) => r.body as Answer
 
   it('a Task done by ext_a reviewed by a Codex account: the Task goes to reviewing and its review Dispatch opens on that account', async () => {
@@ -13353,7 +13353,7 @@ describe('tasks-review (task-review)', () => {
     Object.assign(x.deps, { startReview: (a: { taskId: string }) => void (reviewing = starter(a)) })
     const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
     expect(r.status, JSON.stringify(r.body)).toBe(200)
-    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' } })
+    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'model-unknown' } })
     expect(body(r).task).toMatchObject({ id: 'tA', status: 'reviewing', reviewer: { accountIds: ['x1'] }, reviewRequested: true })
     // Nothing is placed on a result under review
     expect(x.task('tB').status).toBe('pending')
@@ -13370,7 +13370,7 @@ describe('tasks-review (task-review)', () => {
     const x = setup(seeded())
     const r = await x.as(person, { task: 'tA', reviewer: EXT_B.id })
     expect(r.status, JSON.stringify(r.body)).toBe(200)
-    expect(body(r).review).toEqual({ reviewer: EXT_B.id, independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' } })
+    expect(body(r).review).toEqual({ reviewer: EXT_B.id, independence: { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'model-unknown' } })
     expect(x.task().reviewer).toEqual({ agentId: EXT_B.id })
     expect(x.started).toEqual(['tA'])
   })
@@ -13386,7 +13386,7 @@ describe('tasks-review (task-review)', () => {
     expect(x.started).toEqual([])
     const same = await x.as(person, { task: 'tA', reviewer: EXT_A.id })
     expect(same.status).toBe(200)
-    expect(body(same).review.independence).toEqual({ sameAgent: true, sameProvider: true, label: 'same-agent-separate-session' })
+    expect(body(same).review.independence).toEqual({ sameAgent: true, sameProvider: true, label: 'same-agent-separate-session', model: 'model-unknown' })
   })
 
   it('a review of revision 1 after revision 2 exists is 409 superseded; a revision above the Task’s is 400', async () => {
@@ -13404,7 +13404,7 @@ describe('tasks-review (task-review)', () => {
     const x = setup(seeded({}, { status: 'validating' }))
     const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
     expect(r.status, JSON.stringify(r.body)).toBe(200)
-    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' }, queued: true })
+    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'model-unknown' }, queued: true })
     expect(x.task()).toMatchObject({ status: 'validating', reviewer: { accountIds: ['x1'] }, reviewRequested: true })
     expect(x.started).toEqual([])
     // Reviewing, with no review Dispatch yet: queued too
@@ -13483,7 +13483,7 @@ describe('tasks-review (task-review)', () => {
     const x = setup({ ...s, gates: [gate] })
     const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
     expect(r.status, JSON.stringify(r.body)).toBe(200)
-    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' } })
+    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'model-unknown' } })
     expect(x.task()).toMatchObject({ status: 'reviewing', reviewer: { accountIds: ['x1'] } })
     expect(x.deps.getState().gates[0]).toMatchObject({ status: 'resolved', resolvedAt: NOW })
     expect(x.deps.getState().gates[0].resolution).toContain('superseded')
@@ -13528,8 +13528,107 @@ describe('tasks-review (task-review)', () => {
     expect(shaped.task).not.toHaveProperty('hostPlaced')
     expect(JSON.stringify(shaped)).not.toContain('k-secret')
   })
+
+  // Model profiles design 3.11: the answer says whether the reviewer runs a different model than the work, from the work's
+  // recorded binding and the reviewer's model: an account's provider, or the model profile the review will run on
+  it('says whether the reviewer runs a different model: from the work’s binding, an account’s provider, and the profile it keeps', async () => {
+    const OLLAMA = { profileId: 'mp_cccccccccccc', revision: 1, name: 'W', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local' as const, authKind: 'local-no-auth' as const }
+    const onModel = (s: OrchState): OrchState => ({ ...s, dispatches: s.dispatches.map((d) => (d.id === 'dA1' ? { ...d, modelBinding: OLLAMA } : d)) })
+    const profile = (id: string, modelId: string) => ({ id, modelProviderId: 'ollama', modelId })
+    const withProfiles = (x: ReturnType<typeof setup>, profiles: Array<{ id: string; modelProviderId: string; modelId: string }>) =>
+      Object.assign(x.deps, { modelProfiles: { read: async () => ({ version: 1, profiles, allowedEndpoints: [] }), check: async () => ({ ok: true }) } })
+    // An account reviewer: openai against ollama
+    const byAccount = setup(onModel(seeded()))
+    expect(body(await byAccount.as(person, { task: 'tA', reviewer: 'x1' })).review.independence.model).toBe('different-model')
+    // An external reviewer on the profile the Task keeps for it: the same model, then another
+    const same = setup(onModel(seeded({}, { reviewer: { agentId: EXT_B.id, modelProfileId: 'mp_aaaaaaaaaaaa' } })))
+    withProfiles(same, [profile('mp_aaaaaaaaaaaa', 'gpt-oss:20b')])
+    expect(body(await same.as(person, { task: 'tA', reviewer: EXT_B.id })).review.independence.model).toBe('same-model')
+    const other = setup(onModel(seeded({}, { reviewer: { agentId: EXT_B.id, modelProfileId: 'mp_aaaaaaaaaaaa' } })))
+    withProfiles(other, [profile('mp_aaaaaaaaaaaa', 'qwen3:4b')])
+    expect(body(await other.as(person, { task: 'tA', reviewer: EXT_B.id })).review.independence.model).toBe('different-model')
+    // An external reviewer on no profile, or one the store does not have: its model is unknown
+    const none = setup(onModel(seeded()))
+    withProfiles(none, [profile('mp_aaaaaaaaaaaa', 'qwen3:4b')])
+    expect(body(await none.as(person, { task: 'tA', reviewer: EXT_B.id })).review.independence.model).toBe('model-unknown')
+    const gone = setup(onModel(seeded({}, { reviewer: { agentId: EXT_B.id, modelProfileId: 'mp_aaaaaaaaaaaa' } })))
+    withProfiles(gone, [])
+    expect(body(await gone.as(person, { task: 'tA', reviewer: EXT_B.id })).review.independence.model).toBe('model-unknown')
+  })
 })
 
+
+// Model profiles design 3.11: a Task may require that its reviews be by a different model than its work
+// (`--require-different-model` on task-create, tasks add and tasks delegate; MCP's requireDifferentModel), kept as
+// Task.requireDifferentModel and read at each review's start (exec/review.ts). Without it the Task is made as before.
+describe('--require-different-model on task-create, tasks add and tasks delegate', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  const EXT: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'My agent', command: '/opt/x', args: ['--acp'] }
+  const setup = () => {
+    const initial: OrchState = {
+      ...emptyState(),
+      jobs: [{ id: 'jD', objective: 'o', cwd: 'D:/p', createdAt: NOW, autoDispatch: true }],
+      runs: [{ id: 'rD', jobId: 'jD', ordinal: 1, createdAt: NOW }]
+    }
+    const agents = createHostAgents({
+      registrations: async () => [EXT],
+      platform: 'win32',
+      env: () => ({}),
+      spawn: () => {
+        throw new Error('nothing may be started')
+      },
+      clientVersion: 'test'
+    })
+    const deps = Object.assign(makeDeps(initial), { agents })
+    return { deps, as: (cmd: string, args: Record<string, unknown>) => handleCommand(deps, person, cmd, args) }
+  }
+
+  it('task-create and tasks add keep it on the Task; a Task made without it has none', async () => {
+    const { as } = setup()
+    const created = await as('task-create', { runId: 'rD', spec: 's', account: 'acc1', review: true, requireDifferentModel: true })
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    expect(created.body).toMatchObject({ requireDifferentModel: true, reviewRequested: true })
+    const added = await as('tasks-add', { run: 'rD', spec: 's', account: 'acc1', requireDifferentModel: true })
+    expect(added.status, JSON.stringify(added.body)).toBe(200)
+    expect(added.body).toMatchObject({ requireDifferentModel: true })
+    const plain = await as('tasks-add', { run: 'rD', spec: 's', account: 'acc1', review: true })
+    expect(plain.body).not.toHaveProperty('requireDifferentModel')
+    // Only the bare flag turns it on: a value is not the flag
+    const valued = await as('task-create', { runId: 'rD', spec: 's', account: 'acc1', requireDifferentModel: 'yes' })
+    expect(valued.body).not.toHaveProperty('requireDifferentModel')
+  })
+
+  it('tasks delegate keeps it, and the same key without it is another delegation', async () => {
+    const { as, deps } = setup()
+    const args = { run: 'rD', objective: 'o', agent: EXT.id, review: true, key: 'k1', requireDifferentModel: true }
+    const made = await as('tasks-delegate', args)
+    expect(made.status, JSON.stringify(made.body)).toBe(201)
+    expect((made.body as { task: Task }).task.requireDifferentModel).toBe(true)
+    const again = await as('tasks-delegate', args)
+    expect(again.status).toBe(200)
+    expect(again.body).toMatchObject({ deduplicated: true })
+    const { requireDifferentModel: _on, ...without } = args
+    expect((await as('tasks-delegate', without)).status).toBe(409)
+    expect(deps.getState().tasks).toHaveLength(1)
+    const plain = await as('tasks-delegate', { ...without, key: 'k2' })
+    expect((plain.body as { task: Task }).task).not.toHaveProperty('requireDifferentModel')
+  })
+
+  it('the CLI reads the bare flag on tasks add and tasks delegate, and the public Task shows it', async () => {
+    expect(parseArgs(['tasks', 'add', '--run', 'rD', '--spec', 's', '--review', '--require-different-model'])).toMatchObject({
+      cmd: 'tasks-add',
+      args: { run: 'rD', spec: 's', review: true, requireDifferentModel: true }
+    })
+    expect(parseArgs(['tasks', 'delegate', '--run', 'rD', '--objective', 'o', '--agent', EXT.id, '--require-different-model'])).toMatchObject({
+      cmd: 'tasks-delegate',
+      args: { requireDifferentModel: true }
+    })
+    const { as } = setup()
+    const added = await as('tasks-add', { run: 'rD', spec: 's', account: 'acc1', requireDifferentModel: true })
+    expect(publicFor('tasks-add', added.body)).toMatchObject({ requireDifferentModel: true })
+  })
+})
 
 // Universal agents Task 14: `tasks cancel` (the plan's task-cancel) stops a Task's work and says whether the stop was seen.
 // `confirmed` is true only once the end of every process it stopped was observed (spec §3.5 OUTCOME_UNKNOWN): an account

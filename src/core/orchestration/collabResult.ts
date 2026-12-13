@@ -15,7 +15,7 @@ import type { ExternalReviewer } from '../settings/externalReviewers'
 import { presetOf } from '../settings/externalReviewers'
 import { independenceOf } from './reviewer'
 import type { OrchState } from './state'
-import { revisionOf, type Dispatch, type ReviewIndependence, type Task, type TaskStatus } from './types'
+import { revisionOf, type Dispatch, type ModelIndependence, type ReviewIndependence, type Task, type TaskStatus } from './types'
 
 /** What `tasks result` answers. The attempt's fields (`attempt`, `agentId`, `instance`, `modelProviderId`, `modelId`,
  *  `sessionId`, `report`, `observed.baseCommit`, `observed.resultCommit`, `observed.review`, `refs.diff`) are absent
@@ -41,8 +41,17 @@ export interface CollaborationResult {
     resultCommit?: string
     changedPaths: string[]
     checks: { evidenceId: string; configId: string; exitCode?: number; status: string }[]
-    /** `independence` is the label the review Dispatch recorded (Dispatch.independence), when it recorded one. */
-    review?: { reviewer: string; verdict: string; blocking: number; revision: number; sameAgent: boolean; independence?: ReviewIndependence }
+    /** `independence` is the label the review Dispatch recorded (Dispatch.independence), when it recorded one;
+     *  `modelIndependence` whether its reviewer ran another model (Dispatch.modelIndependence, model profiles design 3.11). */
+    review?: {
+      reviewer: string
+      verdict: string
+      blocking: number
+      revision: number
+      sameAgent: boolean
+      independence?: ReviewIndependence
+      modelIndependence?: ModelIndependence
+    }
   }
   acceptanceCriteria: string[]
   limitations: string[]
@@ -138,7 +147,15 @@ function reviewOf(
   // The Task keeps the issues of its last review only, so a past revision's verdict is not known
   const blocking = current ? (task.reviewIssues ?? []).filter((i) => i.blocking).length : 0
   const verdict = !current || last.outcome !== 'succeeded' ? 'unknown' : blocking > 0 ? 'changes-requested' : 'approved'
-  return { reviewer, verdict, blocking, revision, sameAgent, ...(last.independence !== undefined ? { independence: last.independence } : {}) }
+  return {
+    reviewer,
+    verdict,
+    blocking,
+    revision,
+    sameAgent,
+    ...(last.independence !== undefined ? { independence: last.independence } : {}),
+    ...(last.modelIndependence !== undefined ? { modelIndependence: last.modelIndependence } : {})
+  }
 }
 
 export function collaborationResultOf(

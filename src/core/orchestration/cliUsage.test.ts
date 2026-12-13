@@ -322,6 +322,25 @@ describe('cliUsage — the model profile flags of Jobs and Tasks', () => {
   })
 })
 
+// Model profiles design 3.11: `tasks add` and `tasks delegate` may require the Task's reviews to be by a different model
+// than its work; a bare flag, not required, whose usage says what it refuses and why. `tasks review` says the model word
+describe('cliUsage — --require-different-model', () => {
+  const flag = (cmd: PublicCommand, name: string) => USAGE[cmd].flags?.find((f) => f.name === name)
+  it('is a bare flag of tasks add and tasks delegate, not required, and says the refusal', () => {
+    for (const cmd of ['tasks-add', 'tasks-delegate'] as const) {
+      expect(flag(cmd, 'require-different-model'), cmd).toBeDefined()
+      expect(flag(cmd, 'require-different-model')?.value, cmd).toBeUndefined()
+      expect(flag(cmd, 'require-different-model')?.required, cmd).not.toBe(true)
+      expect(USAGE[cmd].detail, cmd).toContain('the reviewer runs the same model as the work, or its model is unknown')
+    }
+    expect(unknownFlagError('tasks-add', ['--run', 'r', '--spec', 's', '--require-different-model'])).toBeNull()
+    expect(unknownFlagError('tasks-add', ['--require-different-model=yes'])).toContain('takes no value')
+  })
+  it('tasks review says the model word beside the label', () => {
+    for (const word of ['same-model', 'different-model', 'model-unknown']) expect(USAGE['tasks-review'].detail, word).toContain(word)
+  })
+})
+
 describe('cliUsage — docs/cli.md 의 명령 목록과 같다', () => {
   const lines = commandReferenceBlock(readFileSync(docPath, 'utf8'))
     .split('\n')

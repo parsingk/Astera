@@ -19,7 +19,14 @@ export interface ExternalReviewer {
 /** `reviewByModelProfile`: the model profile Settings' reviewer reviews on when it is OpenCode (model profiles design 3.7,
  *  Settings › Reviewer), its id. Kept only beside a `reviewBy`, and dropped when `reviewBy` changes; absent: OpenCode's
  *  own settings. An older build ignores the key. */
-export interface ReviewerSettings { reviewers: ExternalReviewer[]; reviewBy: string | null; reviewByModelProfile?: string }
+export interface ReviewerSettings {
+  reviewers: ExternalReviewer[]
+  reviewBy: string | null
+  reviewByModelProfile?: string
+  /** Settings › 검토자's 다른 모델 요구 (model profiles design 3.11, controller ruling 19): every review must be by another
+   *  model than the work, whoever reviews it, so it is kept whatever reviewBy is. Absent means off, as in an older file. */
+  reviewRequireDifferentModel?: true
+}
 
 export const MAX_EXTERNAL_REVIEWERS = 10
 const MAX_NAME_LENGTH = 40
@@ -107,7 +114,8 @@ export function reviewerSettingsOf(obj: Record<string, unknown> | null): Reviewe
   return {
     reviewers,
     reviewBy,
-    ...(reviewBy !== null && typeof model === 'string' && MODEL_PROFILE_ID.test(model) ? { reviewByModelProfile: model } : {})
+    ...(reviewBy !== null && typeof model === 'string' && MODEL_PROFILE_ID.test(model) ? { reviewByModelProfile: model } : {}),
+    ...(obj.reviewRequireDifferentModel === true ? { reviewRequireDifferentModel: true as const } : {})
   }
 }
 

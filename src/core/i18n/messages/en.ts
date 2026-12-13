@@ -269,6 +269,7 @@ export const en: Record<keyof typeof ko, string> = {
   'modelProfiles.changed.continueAsIs': 'Go on with OpenCode settings as they are',
   'modelProfiles.bar.observedDiffers': '{observed} (profile: {profile})',
   'modelProfiles.bar.tokens': '{n} tokens',
+  'modelProfiles.review.requireDifferent': 'Require a different model',
   'settings.agentProfiles.hint': 'A profile keeps accounts, the MCP servers to use and permission checks under one name. Pick it when you start a session or create a job.',
   'settings.agentProfiles.new': 'New profile',
   'settings.agentProfiles.none': 'No profiles yet.',

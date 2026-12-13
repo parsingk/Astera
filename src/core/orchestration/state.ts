@@ -28,6 +28,7 @@ import {
   type RepairReason,
   type AskedFinding,
   type Project,
+  type ModelIndependence,
   type ReviewIndependence,
   type Job,
   type JobRun,
@@ -730,6 +731,8 @@ export function createTask(
     delegation?: { by: string; key?: string; at: string }
     reviewer?: { agentId: string; modelProfileId?: string } | { accountIds: string[] }
     hostPlaced?: true
+    /** Model profiles design 3.11: each review of the Task must be by a different model than its work. */
+    requireDifferentModel?: true
   },
   now: string
 ): Res<Task> {
@@ -769,6 +772,7 @@ export function createTask(
     ...(a.delegation ? { delegation: a.delegation } : {}),
     ...(a.reviewer ? { reviewer: a.reviewer } : {}),
     ...(a.hostPlaced ? { hostPlaced: true as const } : {}),
+    ...(a.requireDifferentModel ? { requireDifferentModel: true as const } : {}),
     status: 'pending',
     consecutiveFailures: 0,
     createdAt: now,
@@ -1678,6 +1682,8 @@ export function openReviewDispatch(
     reviewHead?: string
     /** How the reviewer stands to the implementer, when the Task's own reviewer takes the review (Dispatch.independence) */
     independence?: ReviewIndependence
+    /** Whether the reviewer runs another model than the work (Dispatch.modelIndependence, model profiles design 3.11) */
+    modelIndependence?: ModelIndependence
   },
   now: string
 ): Res<Dispatch> {
@@ -1711,6 +1717,7 @@ export function openReviewDispatch(
   if (reviewHead !== undefined) dispatch.reviewHead = reviewHead
   if (a.externalReviewer) dispatch.externalReviewer = { id: a.externalReviewer.id, name: a.externalReviewer.name }
   if (a.independence !== undefined) dispatch.independence = a.independence
+  if (a.modelIndependence !== undefined) dispatch.modelIndependence = a.modelIndependence
   return ok({ ...s, dispatches: [...s.dispatches, dispatch] }, dispatch)
 }
 

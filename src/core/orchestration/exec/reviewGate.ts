@@ -55,8 +55,9 @@ export interface ReviewGate {
    *  Dispatch in the state read here, removes it and blocks the Task. Keyed by the Dispatch, not the Task, so a stale
    *  review's failure cannot remove a newer review Dispatch of the same Task. No await before the check. Answers whether
    *  it gated. `endSeen`: whether the run saw its process end or started none; absent or false, the removal keeps the end
-   *  as unseen on the Task (universal agents Task 14, fix round 3) until the run sees it. */
-  gateDispatch(a: { taskId: string; dispatchId: string; reason: string; endSeen?: boolean }): Promise<boolean>
+   *  as unseen on the Task (universal agents Task 14, fix round 3) until the run sees it. `chosenReviewer` as for `gate`:
+   *  the Task's own reviewer cannot run (model profiles design 3.11, a reviewer on the wrong model). */
+  gateDispatch(a: { taskId: string; dispatchId: string; reason: string; endSeen?: boolean; chosenReviewer?: string }): Promise<boolean>
 }
 
 export function createReviewGate(deps: {
@@ -114,7 +115,7 @@ export function createReviewGate(deps: {
     await deps.setState(r.state)
   }
 
-  const gateDispatch: ReviewGate['gateDispatch'] = async ({ taskId, dispatchId, reason, endSeen }) => {
+  const gateDispatch: ReviewGate['gateDispatch'] = async ({ taskId, dispatchId, reason, endSeen, chosenReviewer }) => {
     const before = deps.getState()
     const d = before.dispatches.find((x) => x.id === dispatchId)
     if (!d || d.taskId !== taskId || !d.review || d.outcome || d.endedAt) return false
@@ -122,7 +123,7 @@ export function createReviewGate(deps: {
     const removed: OrchState = carryExternalUsage({ ...before, dispatches: before.dispatches.filter((x) => x.id !== dispatchId) }, [d])
     await deps.setState(endSeen === true ? removed : withUnseenEnds(removed, taskId, [{ dispatchId }]))
     // Read again: the commit above changed the state in memory, and `before` would bring the removed Dispatch back
-    const r = blockForReview(deps.getState(), { taskId, reason }, deps.now())
+    const r = blockForReview(deps.getState(), { taskId, reason, ...(chosenReviewer !== undefined ? { chosenReviewer } : {}) }, deps.now())
     if (!r.ok) {
       deps.log(`could not block task=${taskId} for review: ${r.error}`)
       return false

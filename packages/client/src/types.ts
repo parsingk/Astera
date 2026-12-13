@@ -355,6 +355,9 @@ export interface Task {
   readonly revisionRequests?: readonly { readonly revision: number; readonly instruction: string; readonly by: string; readonly at: string }[]
   /** Who reviews the Task: one agent (an OpenCode one on a model profile, its `mp_` id), or the accounts to choose from. */
   readonly reviewer?: { readonly agentId: string; readonly modelProfileId?: string } | { readonly accountIds: readonly string[] }
+  /** Each review must be by another model than the work (`requireDifferentModel` on `tasks.add` and `tasks.delegate`):
+   *  a reviewer on the same model, or one whose model is unknown, is refused when the review starts. */
+  readonly requireDifferentModel?: true
   /** Cancelled with `tasks.cancel`: see TaskCancel. */
   readonly cancelled?: TaskCancel
   readonly validateConfigId?: string
@@ -406,7 +409,8 @@ export interface CollaborationResult {
     readonly changedPaths: readonly string[]
     readonly checks: readonly { readonly evidenceId: string; readonly configId: string; readonly exitCode?: number; readonly status: string }[]
     /** `independence` is the label recorded when the Task's own reviewer took the review (`tasks.review`, a delegation's
-     *  `reviewer`), absent for the automatic choice. */
+     *  `reviewer`), absent for the automatic choice. `modelIndependence` says whether the reviewer ran another model than
+     *  the work, recorded for every review when it started; absent on an older review. */
     readonly review?: {
       readonly reviewer: string
       readonly verdict: string
@@ -414,6 +418,7 @@ export interface CollaborationResult {
       readonly revision: number
       readonly sameAgent: boolean
       readonly independence?: ReviewIndependenceLabel
+      readonly modelIndependence?: ModelIndependenceLabel
     }
   }
   readonly acceptanceCriteria: readonly string[]
@@ -446,18 +451,29 @@ export interface RevisedTask {
  *  says the models behind them differ. */
 export type ReviewIndependenceLabel = 'cross-agent' | 'same-agent-separate-session'
 
+/** Whether a reviewer runs another model than the work it reviews, by model provider and model id: an account's provider
+ *  with no model id, an external agent's model profile, and unknown without one. Only `different-model` claims the models
+ *  differ. */
+export type ModelIndependenceLabel = 'same-model' | 'different-model' | 'model-unknown'
+
 /** What `tasks.review` answers (universal agents Task 13): the Task, now reviewing or still waiting for the review it
  *  keeps the reviewer for, and the review asked for. A Task blocked because its chosen reviewer could not start takes
  *  another too: that question is closed as superseded. `independence.sameAgent` is the reviewer being the agent that did the
  *  work, `sameProvider` the same catalog agent (`claude`, `codex`, or one external agent's entry); the label never claims
- *  model independence. `queued` when the review was still to come and takes this reviewer; then nothing started now. The
+ *  model independence, `model` says it (absent from an older Host). `queued` when the review was still to come and takes
+ *  this reviewer; then nothing started now. The
  *  review's Dispatch opens after the answer, so `dispatchId` is absent; `tasks.result` shows the review. */
 export interface ReviewRequested {
   readonly task: Task
   readonly review: {
     readonly dispatchId?: string
     readonly reviewer: string
-    readonly independence: { readonly sameAgent: boolean; readonly sameProvider: boolean; readonly label: ReviewIndependenceLabel }
+    readonly independence: {
+      readonly sameAgent: boolean
+      readonly sameProvider: boolean
+      readonly label: ReviewIndependenceLabel
+      readonly model?: ModelIndependenceLabel
+    }
     readonly queued?: true
   }
   /** `'hand'` when nothing but the person places what a verdict sends back: a Run a person made from their own shell, whose

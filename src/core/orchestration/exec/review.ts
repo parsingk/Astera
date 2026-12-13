@@ -21,11 +21,20 @@ import type { checkAgentVersion } from '../../acp/version'
 import type { ModelProfilesPort } from '../../modelProfiles/types'
 import type { OrchServerDeps } from '../command'
 import { checkConfigIdsOf, policyOf } from '../convergence'
-import { chosenAccountReviewer, independenceOf, pickReviewer, sameTaskReviewer } from '../reviewer'
+import {
+  chosenAccountReviewer,
+  DIFFERENT_MODEL_ADVICE,
+  independenceOf,
+  modelIdentityOf,
+  modelIndependenceOf,
+  modelRefusal,
+  pickReviewer,
+  sameTaskReviewer
+} from '../reviewer'
 import { workerOf } from '../collabResult'
 import type { AgentInstance } from '../../agents/resolve'
 import type { Provider } from '../../providers/meta'
-import type { ReviewIndependence } from '../types'
+import type { ModelIndependence, ReviewIndependence } from '../types'
 import { openReviewDispatch, workSandboxed, type OrchState } from '../state'
 import { isLifecycleTask, latestOrdinaryWork, lifecycleBriefOf } from '../lifecycleTask'
 import { reviewRevisionOf } from '../revise'
@@ -239,6 +248,17 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
         reviewHead === undefined
           ? undefined
           : { ...(ownBase !== undefined ? { base: ownBase } : {}), head: reviewHead, ...(folderHead !== reviewHead ? { moved: { now: folderHead ?? null } } : {}) }
+      // **Whether the reviewer runs another model than the work** (model profiles design 3.11): the work's model is its
+      // Dispatch's binding, or its account's provider. Every review records it; a review requires another model when the
+      // Task asks it (Task.requireDifferentModel) or Settings › 검토자 does (reviewRequireDifferentModel), and then a
+      // reviewer on the same model, or one whose model is unknown, is refused before it runs
+      const workerModel = modelIdentityOf(workerOf(impl, []).instance, impl.modelBinding)
+      /** Settings as this start read them, when it read them. */
+      let settingsRead: ReviewerSettings | undefined
+      const modelAsked = (settings: ReviewerSettings | undefined): { worker: typeof workerModel; required?: true } => ({
+        worker: workerModel,
+        ...(task.requireDifferentModel === true || settings?.reviewRequireDifferentModel === true ? { required: true as const } : {})
+      })
       /** Settings' reviewers, or null when they could not be read (a Gate is open then) or this driver is disposed. */
       const readSettings = async (ext: ExternalReviewDeps, runs: ExternalReviews): Promise<ReviewerSettings | null> => {
         try {
@@ -271,7 +291,8 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
           record: { independence, ...(reviewHead !== undefined ? { reviewHead } : {}) },
           madeFor: { reviewer: chosen, again },
           // On the model profile the Task picked for its reviewer (model profiles design 3.7)
-          ...(chosen.modelProfileId !== undefined ? { modelProfileId: chosen.modelProfileId } : {})
+          ...(chosen.modelProfileId !== undefined ? { modelProfileId: chosen.modelProfileId } : {}),
+          model: modelAsked(settings)
         }))
       }
       // A reviewer registered in Settings (an external agent) needs no account, so this comes before the account lookup.
@@ -279,6 +300,7 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
       if (chosen === undefined && externalReviews && c.external) {
         const settings = await readSettings(c.external, externalReviews)
         if (settings === null) return
+        settingsRead = settings
         const reviewer = chosenReviewer(settings)
         if (reviewer)
           return void (await externalReviews.start({
@@ -292,9 +314,18 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
             madeFor: { reviewer: undefined, again },
             // On the model profile Settings picked for its reviewer (reviewByModelProfile), with no collaboration check:
             // the person picked it there
-            ...(settings.reviewByModelProfile !== undefined ? { modelProfileId: settings.reviewByModelProfile } : {})
+            ...(settings.reviewByModelProfile !== undefined ? { modelProfileId: settings.reviewByModelProfile } : {}),
+            model: modelAsked(settings)
           }))
       }
+      // A chosen account reviewer asks Settings › 검토자 too, unless the Task already asks for a different model: read
+      // as the automatic choice reads it, and one that cannot be read is a question naming the chosen reviewer
+      if (settingsRead === undefined && task.requireDifferentModel !== true && externalReviews && c.external) {
+        const settings = await readSettings(c.external, externalReviews)
+        if (settings === null) return
+        settingsRead = settings
+      }
+      const required = modelAsked(settingsRead).required === true
       const accounts = await c.accounts()
       // core.ts 의 defaultAccountIdFor 와 같은 모양 — 로그인 조회는 계정마다 파일(또는 macOS 에서는
       // Keychain)을 읽으므로 순차로 돌리면 계정 수만큼 늘어난다. 같은 일을 하는 자리가 이미 있으니
@@ -320,6 +351,14 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
           return void (await gate(avoid === null ? 'no logged-in account to review with' : `no logged-in account on a provider other than ${avoid}`))
         picked = auto
       }
+      // The account's model against the work's, before anything opens or starts
+      const modelIndependence: ModelIndependence = modelIndependenceOf(
+        workerModel,
+        modelIdentityOf({ kind: 'account', provider: picked.provider, accountIds: [picked.accountId] }, undefined)
+      )
+      const refusal = modelRefusal(required, modelIndependence)
+      if (refusal !== null)
+        return void (await (chosen !== undefined ? gateChosen(`${refusal} ${DIFFERENT_MODEL_ADVICE.chosen}`) : gate(`${refusal} ${DIFFERENT_MODEL_ADVICE.settings}`)))
       // PTY 를 띄울 경로는 가드를 통과해야 한다 — validator.start 와 같은 이유(Dispatch.cwd 는
       // 오케스트레이션 소켓에서 온 값이고 정규화는 검증이 아니다, ADR-003).
       await c.assertAllowedPath(cwd)
@@ -361,7 +400,8 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
           cwd,
           specPath: '',
           ...(reviewHead !== undefined ? { reviewHead } : {}),
-          ...(independence !== undefined ? { independence } : {})
+          ...(independence !== undefined ? { independence } : {}),
+          modelIndependence
         },
         c.now()
       )

@@ -27,7 +27,8 @@ import { gitSync } from '../../worktrees/testRepo'
 import { externalReviewIo } from './externalReviewIo'
 import { sweepStaleSpecFiles } from './specFiles'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
-import type { ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
+import type { ModelBinding, ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
+import { DIFFERENT_MODEL_REFUSAL } from '../reviewer'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const AGENT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -129,6 +130,10 @@ interface RigOpts {
   modelProfiles?: ModelProfilesPort
   /** A reviewer command the fake agent answers besides the rig's own (an OpenCode registration's `opencode`) */
   fakeCommand?: string
+  /** The work was an external agent's, on this model (model profiles design 3.4): its Dispatch's agent and binding */
+  implModel?: ModelBinding
+  /** A different model is required (model profiles design 3.11): by the Task, or by Settings › 검토자 */
+  requireDifferent?: 'task' | 'settings'
 }
 
 function rig(o: RigOpts = {}) {
@@ -161,6 +166,16 @@ function rig(o: RigOpts = {}) {
     const git = o.implGit
     state = { ...state, dispatches: state.dispatches.map((x) => (x.id === d.value.id ? { ...x, git } : x)) }
   }
+  if (o.implModel) {
+    const modelBinding = o.implModel
+    state = {
+      ...state,
+      dispatches: state.dispatches.map((x) =>
+        x.id === d.value.id ? { ...x, externalAgent: { id: 'ext_0000000a', name: 'Worker' }, accountId: '', sessionId: 'acp:0a0a0a0a', modelBinding } : x
+      )
+    }
+  }
+  if (o.requireDifferent === 'task') state = { ...state, tasks: state.tasks.map((x) => (x.id === taskId ? { ...x, requireDifferentModel: true as const } : x)) }
   if (o.other)
     state = {
       ...state,
@@ -205,7 +220,8 @@ function rig(o: RigOpts = {}) {
   const settings: ReviewerSettings = {
     reviewers: [reviewer, ...(o.extraReviewers ?? [])],
     reviewBy,
-    ...(o.reviewByModelProfile !== undefined ? { reviewByModelProfile: o.reviewByModelProfile } : {})
+    ...(o.reviewByModelProfile !== undefined ? { reviewByModelProfile: o.reviewByModelProfile } : {}),
+    ...(o.requireDifferent === 'settings' ? { reviewRequireDifferentModel: true as const } : {})
   }
   let release: () => void = () => {}
   const held = new Promise<void>((r) => (release = r))
@@ -1320,6 +1336,72 @@ describe('an external review on a model profile', () => {
     await h.run()
     expect(reads).toBe(0)
     expect(h.gateText()).toContain('(code UNSUPPORTED_VERSION)')
+  })
+
+  // Model profiles design 3.11 (controller ruling 19): the model independence of an external review is decided once its
+  // model profile's binding is written, before the agent is spawned, and recorded on its Dispatch. When the Task or
+  // Settings requires a different model, a same or unknown model fails the review into a question with the reason, and
+  // the reviewer is never spawned.
+  describe('a different model', () => {
+    const GPT_OSS: ModelBinding = {
+      profileId: 'mp_cccccccccccc', revision: 1, name: 'Worker model', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://10.0.0.5:11434',
+      runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth'
+    }
+    const independenceIn = (h: ReturnType<typeof rig>) => h.history.flatMap((s) => s.dispatches).find((x) => x.review && x.modelIndependence)?.modelIndependence
+
+    it('required by the Task: a Claude account’s work reviewed on an Ollama profile is another model, and runs', async () => {
+      const mp = port([profileOf(MP_A)])
+      const h = rig({ reviewer: OC, fakeCommand: 'opencode', reviewBy: null, taskReviewer: { agentId: REVIEWER.id, modelProfileId: MP_A }, modelProfiles: mp.port, requireDifferent: 'task' })
+      await h.run()
+      expect(h.task().status).toBe('completed')
+      expect(h.spawned).toHaveLength(1)
+      expect(h.review()?.modelIndependence).toBe('different-model')
+    })
+
+    it('required by the Task: a reviewer on OpenCode’s own settings has an unknown model, and is never spawned', async () => {
+      const h = rig({ reviewer: OC, fakeCommand: 'opencode', reviewBy: null, taskReviewer: { agentId: REVIEWER.id }, requireDifferent: 'task' })
+      await h.run()
+      expect(h.task().status).toBe('blocked')
+      expect(h.spawned).toEqual([])
+      expect(h.gateText()).toContain(DIFFERENT_MODEL_REFUSAL)
+      expect(independenceIn(h)).toBe('model-unknown')
+      // The Task's own reviewer: its question is marked, so `tasks review` may choose another over it
+      expect(h.state().gates.find((g) => g.status === 'open')).toMatchObject({ chosenReviewer: REVIEWER.id })
+    })
+
+    it('required by Settings alone: a reviewer on the same Ollama model as the work, at another address, is never spawned', async () => {
+      const mp = port([profileOf(MP_B, { modelId: 'gpt-oss:20b' })])
+      const h = rig({ reviewer: OC, fakeCommand: 'opencode', reviewByModelProfile: MP_B, modelProfiles: mp.port, implModel: GPT_OSS, requireDifferent: 'settings' })
+      await h.run()
+      expect(h.task().status).toBe('blocked')
+      expect(h.spawned).toEqual([])
+      expect(h.gateText()).toContain(DIFFERENT_MODEL_REFUSAL)
+      // The binding it would have run on was written first, and the comparison read it
+      expect(bindingIn(h)).toMatchObject({ profileId: MP_B, modelId: 'gpt-oss:20b' })
+      expect(independenceIn(h)).toBe('same-model')
+      // Settings' reviewer: its question is not one `tasks review` answers
+      expect(h.state().gates.find((g) => g.status === 'open')?.chosenReviewer).toBeUndefined()
+    })
+
+    it('required by Settings alone: a reviewer on another Ollama model than the work’s runs', async () => {
+      const mp = port([profileOf(MP_B)])
+      const h = rig({ reviewer: OC, fakeCommand: 'opencode', reviewByModelProfile: MP_B, modelProfiles: mp.port, implModel: GPT_OSS, requireDifferent: 'settings' })
+      await h.run()
+      expect(h.task().status).toBe('completed')
+      expect(h.review()?.modelIndependence).toBe('different-model')
+    })
+
+    it('required by neither: the same model and an unknown one review as before, and the Dispatch records which', async () => {
+      const mp = port([profileOf(MP_B, { modelId: 'gpt-oss:20b' })])
+      const same = rig({ reviewer: OC, fakeCommand: 'opencode', reviewByModelProfile: MP_B, modelProfiles: mp.port, implModel: GPT_OSS })
+      await same.run()
+      expect(same.task().status).toBe('completed')
+      expect(same.review()?.modelIndependence).toBe('same-model')
+      const plain = rig({ reviewer: OC, fakeCommand: 'opencode' })
+      await plain.run()
+      expect(plain.task().status).toBe('completed')
+      expect(plain.review()?.modelIndependence).toBe('model-unknown')
+    })
   })
 })
 

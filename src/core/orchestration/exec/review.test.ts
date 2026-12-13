@@ -15,6 +15,8 @@ import type { Account } from '../../types'
 import type { Task } from '../types'
 import type { ReviewerSettings } from '../../settings/externalReviewers'
 import type { GitHubLogEntry } from '../../github/lifecycle'
+import type { ModelBinding } from '../../modelProfiles/types'
+import { DIFFERENT_MODEL_REFUSAL } from '../reviewer'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const unwrap = <T>(r: { ok: boolean } & Record<string, unknown>): { state: OrchState; value: T } => {
@@ -76,6 +78,10 @@ interface RigOpts {
   fillFails?: boolean
   /** The review Dispatch is removed while the reviewer's session starts, as another start's Gate removes it */
   removedWhileStarting?: boolean
+  /** The model the work ran on, as its Dispatch recorded it (model profiles design 3.4) */
+  implBinding?: ModelBinding
+  /** The Task requires a reviewer on a different model (model profiles design 3.11, Task.requireDifferentModel) */
+  taskRequireDifferent?: boolean
 }
 
 type StartArgs = Parameters<ReviewContext['startWorker']>[0]
@@ -129,16 +135,25 @@ function rig(o: RigOpts) {
     const chosen = o.taskReviewer
     state = { ...state, tasks: state.tasks.map((x) => (x.id === t.value.id ? { ...x, reviewer: chosen } : x)) }
   }
-  if (o.implExternal || o.implGit) {
+  if (o.implExternal || o.implGit || o.implBinding) {
     const ext = o.implExternal
     const git = o.implGit
+    const modelBinding = o.implBinding
     state = {
       ...state,
       dispatches: state.dispatches.map((x) =>
-        x.id === d.value.id ? { ...x, ...(ext ? { externalAgent: { id: ext, name: 'Agent A' }, accountId: '', sessionId: 'acp:0a0a0a0a' } : {}), ...(git ? { git } : {}) } : x
+        x.id === d.value.id
+          ? {
+              ...x,
+              ...(ext ? { externalAgent: { id: ext, name: 'Agent A' }, accountId: '', sessionId: 'acp:0a0a0a0a' } : {}),
+              ...(git ? { git } : {}),
+              ...(modelBinding ? { modelBinding } : {})
+            }
+          : x
       )
     }
   }
+  if (o.taskRequireDifferent) state = { ...state, tasks: state.tasks.map((x) => (x.id === t.value.id ? { ...x, requireDifferentModel: true as const } : x)) }
   if (o.revised)
     state = {
       ...state,
@@ -622,5 +637,84 @@ describe("createReviewStarter — a Task's own reviewer, fix round 1", () => {
     const automatic = rig({ accounts: [claude('c1')], loggedIn: ['c1'] })
     await automatic.start({ taskId: automatic.taskId })
     expect(automatic.state().gates[0]).not.toHaveProperty('chosenReviewer')
+  })
+})
+
+// Model profiles design 3.11 (controller ruling 19): a review requires a different model when its Task says so or
+// Settings › 검토자 has 다른 모델 요구 ticked. A Claude or Codex account reviews on its provider's model (anthropic, openai,
+// the model itself not told); the work ran on its Dispatch's (an account's provider, or an external agent's binding). A
+// same or unknown model is refused before any review Dispatch opens or any session starts, and the review fails into a
+// question with the reason. Neither set: everything is as before, and the review Dispatch records its model independence.
+describe('createReviewStarter — a different model', () => {
+  const OLLAMA: ModelBinding = {
+    profileId: 'mp_aaaaaaaaaaaa', revision: 1, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434',
+    runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth'
+  }
+  const refused = (h: ReturnType<typeof rig>): void => {
+    expect(h.startWorker).not.toHaveBeenCalled()
+    expect(h.task().status).toBe('blocked')
+    expect(h.state().gates.map((g) => g.question).join('\n')).toContain(DIFFERENT_MODEL_REFUSAL)
+    expect(h.history().some((s) => s.dispatches.some((d) => d.review))).toBe(false)
+  }
+
+  it('from Settings alone: Codex reviewing a Claude account’s work is another model, so it runs, and its Dispatch says so', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], external: { reviewers: [], reviewBy: null, reviewRequireDifferentModel: true } })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ provider: 'codex', accountId: 'x1' })
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ modelIndependence: 'different-model' })
+    expect(h.state().gates).toEqual([])
+  })
+
+  it('from Settings alone: an external agent’s work that recorded no model is refused, and nothing opens or starts', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1')],
+      loggedIn: ['c1', 'x1'],
+      implExternal: 'ext_0000000a',
+      external: { reviewers: [], reviewBy: null, reviewRequireDifferentModel: true }
+    })
+    await h.start({ taskId: h.taskId })
+    refused(h)
+  })
+
+  it('from the Task alone: a chosen Claude account reviewing a Claude account’s work is refused, naming the reviewer it was chosen for', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], taskReviewer: { accountIds: ['c1'] }, taskRequireDifferent: true })
+    await h.start({ taskId: h.taskId })
+    refused(h)
+    expect(h.state().gates.find((g) => g.status === 'open')).toMatchObject({ chosenReviewer: 'c1' })
+  })
+
+  it('from the Task alone: an external agent’s work on Ollama reviewed by a Codex account is another model, and runs', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1')],
+      loggedIn: ['c1', 'x1'],
+      implExternal: 'ext_0000000a',
+      implBinding: OLLAMA,
+      taskReviewer: { accountIds: ['x1'] },
+      taskRequireDifferent: true
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ independence: 'cross-agent', modelIndependence: 'different-model' })
+  })
+
+  it('a chosen account reviewer reads Settings for the box: ticked there, it refuses an unknown model too', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1')],
+      loggedIn: ['c1', 'x1'],
+      taskReviewer: { accountIds: ['c1'] },
+      external: { reviewers: [], reviewBy: null, reviewRequireDifferentModel: true }
+    })
+    await h.start({ taskId: h.taskId })
+    refused(h)
+  })
+
+  it('neither: an unknown model reviews as before, and its review Dispatch records model-unknown', async () => {
+    for (const o of [{ external: { reviewers: [], reviewBy: null } }, {}, { taskReviewer: { accountIds: ['c1'] } }] as Partial<RigOpts>[]) {
+      const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implExternal: 'ext_0000000a', ...o })
+      await h.start({ taskId: h.taskId })
+      expect(h.startWorker, JSON.stringify(o)).toHaveBeenCalledTimes(1)
+      expect(h.state().dispatches.find((d) => d.review), JSON.stringify(o)).toMatchObject({ modelIndependence: 'model-unknown' })
+      expect(h.state().gates, JSON.stringify(o)).toEqual([])
+    }
   })
 })

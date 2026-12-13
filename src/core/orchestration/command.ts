@@ -5346,7 +5346,10 @@ export async function handleCommand(
             // `--review` 는 값이 없는 플래그다(task-list --ready 와 같은 모양). 어느 provider 가
             // 읽을지는 앱이 고른다 — 계정 풀을 아는 것은 앱이다.
             reviewRequested: args.review === true ? true : undefined,
-            ...(reviewer !== undefined ? { reviewer } : {})
+            ...(reviewer !== undefined ? { reviewer } : {}),
+            // `--require-different-model` (model profiles design 3.11), a bare flag as `--review` is: its reviews must
+            // be by another model than its work, refused at each review's start otherwise
+            ...(args.requireDifferentModel === true ? { requireDifferentModel: true as const } : {})
           },
           now
         )
@@ -6904,7 +6907,20 @@ export async function handleCommand(
           },
           canReview: deps.startReview !== undefined,
           commit: (n) => deps.setState(n),
-          startReview: (taskId) => deps.startReview?.({ taskId })
+          startReview: (taskId) => deps.startReview?.({ taskId }),
+          // The model a reviewer's model profile names, for the answer's model independence (model profiles design 3.11)
+          ...(deps.modelProfiles
+            ? {
+                reviewerModel: async (profileId: string) => {
+                  try {
+                    const p = (await deps.modelProfiles!.read()).profiles.find((x) => x.id === profileId)
+                    return p ? { modelProviderId: p.modelProviderId, modelId: p.modelId } : null
+                  } catch {
+                    return null
+                  }
+                }
+              }
+            : {})
         },
         args
       )

@@ -31,7 +31,7 @@ import type { ExternalReviewer } from '../../settings/externalReviewers'
 import { policyOf } from '../convergence'
 import { endedUnproven, openReviewDispatch, workSandboxed, type OrchState } from '../state'
 import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch, type ReviewIndependence, type Task } from '../types'
-import { sameTaskReviewer } from '../reviewer'
+import { DIFFERENT_MODEL_ADVICE, modelIndependenceOf, modelRefusal, sameTaskReviewer, type ModelIdentity } from '../reviewer'
 import { mergeUsage, recordExternalUsage } from './externalUsage'
 import { attemptEnv, attemptProfile, withModelBinding } from './externalProfile'
 import type { AcpUsage } from '../../acp/client'
@@ -79,6 +79,10 @@ export interface ExternalReviewStart {
   /** The model profile the reviewer reviews on (model profiles design 3.7), its id: the Task's own reviewer's, else
    *  Settings' (reviewByModelProfile) for Settings' reviewer. Read as it is at the start and checked before the spawn. */
   modelProfileId?: string
+  /** The model of the work under review and whether the review must be by another (model profiles design 3.11, review.ts):
+   *  compared with the reviewer's own binding once it is written, recorded on the Dispatch (modelIndependence), and a
+   *  same or unknown model fails the review before the spawn when `required`. Absent: nothing is compared. */
+  model?: { worker: ModelIdentity | null; required?: true }
 }
 
 export interface ExternalReviews {
@@ -244,7 +248,8 @@ export function createExternalReviews(c: {
     const endSilently = async (): Promise<void> => {
       if (movedAway) await closeMoved('seen by the poll')
     }
-    const fail = async (reason: string): Promise<void> => {
+    /** `chosenReviewer`: the Task's own reviewer cannot run, so the Gate is marked for `tasks review` to choose again. */
+    const fail = async (reason: string, chosenReviewer?: string): Promise<void> => {
       stop()
       if (self.silent) return await endSilently()
       // A failure that lands before the poll saw a moved Task is not put to the person who moved it (follow-up R3)
@@ -258,7 +263,13 @@ export function createExternalReviews(c: {
       const endSeen = hasExited === undefined || hasExited()
       // Its Dispatch is removed with the Gate: what the reviewer reported so far goes onto it first, and the removal carries it to the Run
       await recordExternalUsage(c, d.id, reviewer.id, turnOpen ? mergeUsage(usage, session?.lastTurnUsage()) : usage)
-      const gated = await c.reviewGate.gateDispatch({ taskId, dispatchId: d.id, reason: `${reason} Transcript: ${logFile}`, endSeen })
+      const gated = await c.reviewGate.gateDispatch({
+        taskId,
+        dispatchId: d.id,
+        reason: `${reason} Transcript: ${logFile}`,
+        endSeen,
+        ...(chosenReviewer !== undefined ? { chosenReviewer } : {})
+      })
       if (!gated) c.log(`external review of task=${taskId} dispatch=${d.id} failed after its Dispatch was closed: ${reason}`)
     }
     const reasonOf = (e: unknown): string => {
@@ -331,6 +342,7 @@ export function createExternalReviews(c: {
       let env = agentChildEnv(baseEnv, ext.platform)
       // The review's model profile (model profiles design 3.7), as for a worker's attempt (externalProfile.ts): read as
       // it is now and checked after the version gate, recorded before the spawn, and a refusal fails the review
+      let binding: ModelIdentity | null = null
       if (a.modelProfileId !== undefined) {
         const model = await attemptProfile(ext.modelProfiles, a.modelProfileId, reviewer)
         if (dropped()) return
@@ -339,6 +351,22 @@ export function createExternalReviews(c: {
         if (dropped()) return
         env = attemptEnv(env, baseEnv.OPENCODE_CONFIG_CONTENT, model.config)
         log(`model profile: ${model.binding.name} (${model.binding.modelProviderId}/${model.binding.modelId})`)
+        binding = { modelProviderId: model.binding.modelProviderId, modelId: model.binding.modelId }
+      }
+      // Whether the reviewer runs another model than the work (model profiles design 3.11): its binding, just written, or
+      // none (OpenCode's own settings, an agent no profile drives), against the work's. Recorded before the spawn; when
+      // a different model is required, a same or unknown one fails the review here and the reviewer is never spawned
+      if (a.model !== undefined) {
+        const m = modelIndependenceOf(a.model.worker, binding)
+        const latest = c.getState()
+        await c.setState({ ...latest, dispatches: latest.dispatches.map((x) => (x.id === d.id ? { ...x, modelIndependence: m } : x)) })
+        if (dropped()) return
+        log(`model independence: ${m}`)
+        const refused = modelRefusal(a.model.required === true, m)
+        if (refused !== null) {
+          const advice = a.chosenForTask ? DIFFERENT_MODEL_ADVICE.chosen : DIFFERENT_MODEL_ADVICE.settings
+          return await fail(`the external reviewer ${name} was not started: ${refused} ${advice}`, a.chosenForTask ? reviewer.id : undefined)
+        }
       }
 
       // The budget and the poll start with the process; both are cleared by `stop`, which every end calls

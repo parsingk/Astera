@@ -562,6 +562,18 @@ describe('humanFor', () => {
     expect(quietFor({ task: { id: 't1' }, review: { reviewer: 'acc_x1', independence } }, 'tasks-review')).toBe('t1')
   })
 
+  // Model profiles design 3.11: the model word beside the label, and a Host from before it prints the label alone
+  it('tasks review says whether the reviewer runs a different model beside the label', () => {
+    const independence = { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'different-model' }
+    expect(humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'ext_0000000b', independence } })).toBe(
+      ['id  t1', 'reviewer ext_0000000b (cross-agent, different-model): the review starts now'].join('\n')
+    )
+    const unknown = { ...independence, model: 'model-unknown' }
+    expect(humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'acc_x1', independence: unknown, queued: true } })).toBe(
+      ['id  t1', 'reviewer acc_x1 (cross-agent, model-unknown): it takes the review still to come'].join('\n')
+    )
+  })
+
   // Universal agents Task 14: the Task, whether its stop was seen, and the Tasks it leaves waiting
   it('tasks cancel prints the Task, whether the stop was seen, and the Tasks left pending; quiet prints its id', () => {
     const at = '2026-12-10T00:00:00.000Z'

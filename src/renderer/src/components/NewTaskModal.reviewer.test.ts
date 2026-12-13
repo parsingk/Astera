@@ -142,4 +142,20 @@ describe('NewTaskModal review box', () => {
     expect(args).toMatchObject({ runId: 'run_1', spec: 'do it', account: 'x1', review: true })
     expect(args).not.toHaveProperty('reviewer')
   })
+
+  // Model profiles design 3.11 (controller ruling 19): 다른 모델 요구 lives under Settings › 검토자 and on the command layer's
+  // Tasks (`--require-different-model`), never in this form, which has no reviewer field on purpose: ticking 검토 still
+  // adds nothing but the box, and the Task asks for nothing more
+  it('has no 다른 모델 요구 box: the only checkbox is 검토, and the Task sends no requireDifferentModel', async () => {
+    const f = form()
+    await fill(f)
+    const tree = hooks.render(f)
+    expect(elements(tree).filter((el) => el.type === 'input' && el.props.type === 'checkbox')).toHaveLength(1)
+    const texts = elements(tree)
+      .flatMap((el) => [...[el.props.children].flat(), el.props.ariaLabel, el.props.label])
+      .filter((v): v is string => typeof v === 'string')
+    expect(texts.some((v) => v.startsWith('modelProfiles.review'))).toBe(false)
+    const args = await create(f)
+    expect(args).not.toHaveProperty('requireDifferentModel')
+  })
 })

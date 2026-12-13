@@ -643,6 +643,11 @@ export interface Task {
    *  켠다. 검증(validateConfigId)과 독립이고, 둘 다 걸리면 검증이 먼저다 — 컴파일도 안 되는 코드를
    *  읽으라고 에이전트 세션을 태우는 것은 낭비다. */
   reviewRequested?: boolean
+  /** Each review of this Task must be by a different model than the work it reviews (model profiles design 3.11):
+   *  `--require-different-model` on task-create, tasks add and tasks delegate, MCP's requireDifferentModel. A reviewer
+   *  whose model is the same or unknown is refused at the review's start (exec/review.ts, exec/externalReview.ts), as it
+   *  is when Settings › 검토자 asks the same (ReviewerSettings.reviewRequireDifferentModel). Absent means not asked. */
+  requireDifferentModel?: true
   /** `'lifecycle'`: the Run-level Task Astera adds when the last ordinary Task of a GitHub lifecycle Run completes
    *  (GitHub lifecycle design §3). It has no worker of its own. Absent on every other Task. */
   kind?: 'lifecycle'
@@ -807,6 +812,10 @@ export interface Dispatch {
    *  reviewer.ts independenceOf): recorded when the Task's own reviewer (Task.reviewer) took the review, absent for the
    *  automatic choice. It says nothing of the models behind either. */
   independence?: ReviewIndependence
+  /** Whether the reviewer of this review Dispatch ran another model than the work it reviewed (model profiles design
+   *  3.11, reviewer.ts modelIndependenceOf): decided at the review's start from the work's Dispatch's modelBinding and the
+   *  reviewer's account or own binding, for every review. Absent on a review from before it was recorded. */
+  modelIndependence?: ModelIndependence
   /** The revision of the Task this attempt worked on; absent means 1. */
   revision?: number
   /** The worker_done body of this attempt, at most REPORT_MAX characters, the tail kept (`capReport`). */
@@ -902,6 +911,11 @@ export const CANCEL_REASON_MAX = 2_000
  *  a separate session. Neither claims the models behind them differ. */
 export const REVIEW_INDEPENDENCE = ['cross-agent', 'same-agent-separate-session'] as const
 export type ReviewIndependence = (typeof REVIEW_INDEPENDENCE)[number]
+/** Whether a reviewer ran another model than the work it reviewed (model profiles design 3.11): only a model provider
+ *  and model id both sides name says the same or a different model; a side with no model id is unknown, unless the
+ *  providers already differ. */
+export const MODEL_INDEPENDENCE = ['same-model', 'different-model', 'model-unknown'] as const
+export type ModelIndependence = (typeof MODEL_INDEPENDENCE)[number]
 /** Consecutive failure ceiling. On reaching it, the Task is left in the failed terminal state */
 export const FAILURE_LIMIT = 3
 

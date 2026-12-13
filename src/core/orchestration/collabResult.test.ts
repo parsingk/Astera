@@ -117,6 +117,28 @@ describe('collaborationResultOf', () => {
     expect(collaborationResultOf(state([task()], [dsp(), old]), 'tsk_1')!.observed.review).not.toHaveProperty('independence')
   })
 
+  // Model profiles design 3.11: whether the reviewer ran a different model, as the review Dispatch recorded it when the
+  // review started, beside the label; a review recorded before it says nothing
+  it('a review shows the model independence its Dispatch recorded, and nothing when it recorded none', () => {
+    const rv = dsp({ id: 'dsp_r', review: true, accountId: 'acc_x1', provider: 'codex', independence: 'cross-agent', modelIndependence: 'different-model' })
+    expect(collaborationResultOf(state([task()], [dsp(), rv]), 'tsk_1')!.observed.review).toEqual({
+      reviewer: 'acc_x1',
+      verdict: 'approved',
+      blocking: 0,
+      revision: 1,
+      sameAgent: false,
+      independence: 'cross-agent',
+      modelIndependence: 'different-model'
+    })
+    // An automatic review records no label, and still its model
+    const auto = dsp({ id: 'dsp_r', review: true, accountId: 'acc_x1', provider: 'codex', modelIndependence: 'model-unknown' })
+    expect(collaborationResultOf(state([task()], [dsp(), auto]), 'tsk_1')!.observed.review).toMatchObject({ modelIndependence: 'model-unknown' })
+    expect(collaborationResultOf(state([task()], [dsp(), auto]), 'tsk_1')!.observed.review).not.toHaveProperty('independence')
+    const old = { ...rv }
+    delete old.modelIndependence
+    expect(collaborationResultOf(state([task()], [dsp(), old]), 'tsk_1')!.observed.review).not.toHaveProperty('modelIndependence')
+  })
+
   it('an external worker maps to its catalog id through the registrations, else custom.<id>', () => {
     const ext = dsp({ provider: 'claude', accountId: '', sessionId: 'acp:0a1b2c3d', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } })
     const reg: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }

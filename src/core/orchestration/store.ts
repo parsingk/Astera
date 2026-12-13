@@ -24,7 +24,7 @@ import {
 import { latestImplDispatch } from './convergence'
 import { stampResultMessages } from './inbox'
 import { isLifecycleTask } from './lifecycleTask'
-import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, REVIEW_INDEPENDENCE, capReport, isResultKey } from './types'
+import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, MODEL_INDEPENDENCE, REVIEW_INDEPENDENCE, capReport, isResultKey } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
 
 /** Cutoff for discarding a finished Run. The same 30 days as SchedulerConfigStore's ENTRY_TTL_MS */
@@ -194,6 +194,8 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
     else delete t.revisionRequests
   }
   if (t.hostPlaced !== undefined && t.hostPlaced !== true) delete t.hostPlaced
+  // A different model required of its reviews (model profiles design 3.11): true or nothing
+  if (t.requireDifferentModel !== undefined && t.requireDifferentModel !== true) delete t.requireDifferentModel
   if (t.reviewer !== undefined) {
     const r = obj(t.reviewer)
     if (r && isStr(r.agentId)) t.reviewer = { agentId: r.agentId }
@@ -224,10 +226,11 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
   }
 }
 
-/** Narrows a Dispatch record's `revision`, `report` and `independence` in place. */
+/** Narrows a Dispatch record's `revision`, `report`, `independence` and `modelIndependence` in place. */
 function narrowDispatchExtras(d: Record<string, unknown>): void {
   if (d.revision !== undefined && !isRev(d.revision, 1)) delete d.revision
   if (d.independence !== undefined && !(REVIEW_INDEPENDENCE as readonly unknown[]).includes(d.independence)) delete d.independence
+  if (d.modelIndependence !== undefined && !(MODEL_INDEPENDENCE as readonly unknown[]).includes(d.modelIndependence)) delete d.modelIndependence
   // Whether a cancel's stop was seen (universal agents Task 14): a boolean or nothing
   if (d.exitObserved !== undefined && typeof d.exitObserved !== 'boolean') delete d.exitObserved
   if (d.report !== undefined) {

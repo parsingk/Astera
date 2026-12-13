@@ -22,6 +22,7 @@
 // as superseded and the review starts, as for a completed Task (fix round 1, minor 2). Any other blocked Task is refused.
 import type { EligibleAgent } from '../agents/eligible'
 import type { AgentInstance } from '../agents/resolve'
+import type { ModelBinding } from '../modelProfiles/types'
 import { EXTERNAL_AGENT_ID } from '../settings/externalReviewers'
 import { attemptsOf, workerOf } from './collabResult'
 import { delegatorRefusal, eligibilityRefusal } from './delegate'
@@ -74,6 +75,9 @@ export interface ReviewRequestPorts {
   commit(next: OrchState): Promise<void>
   /** The review start every review takes (OrchServerDeps.startReview), called after the commit. */
   startReview(taskId: string): void
+  /** The model a model profile names (model profiles design 3.11), read from the store; null when the store does not
+   *  have it or cannot be read. Without it an external reviewer's model is unknown in the answer. */
+  reviewerModel?(profileId: string): Promise<Pick<ModelBinding, 'modelProviderId' | 'modelId'> | null>
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
@@ -156,6 +160,14 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
   const chosen = eligibleReviewer(entries, named.ref)
   if (!chosen.ok) return chosen.reply
   const entry = chosen.entry
+  // The model the review will run on (model profiles design 3.11): the model profile the Task keeps for this reviewer,
+  // read here, before the state is read again, and taken below only if the Task then still keeps that profile
+  const keptProfile = (t: Task): string | undefined => {
+    const k = reviewKept(t.reviewer, named.stored)
+    return 'agentId' in k ? k.modelProfileId : undefined
+  }
+  const profileId = keptProfile(task)
+  const profileModel = profileId !== undefined && io.reviewerModel ? await io.reviewerModel(profileId) : null
 
   // The state again: the eligibility read awaited. Nothing awaits from here to the commit.
   const fresh = io.state()
@@ -176,7 +188,14 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
   // The implementer as the review start reads it: an external agent through its registration, which the rows carry
   const registrations = entries.flatMap((e) => (e.instance.kind === 'external' ? [e.instance] : []))
   const implementer: AgentInstance = workerOf(attempt, registrations).instance
-  const independence = independenceOf(implementer, entry.instance)
+  // The model of each: the work's recorded binding, and an account's provider or the profile the reviewer will run on.
+  // Only said here; a review that requires a different model is refused at its start (exec/review.ts), as the start
+  // reads the profile again then
+  const reviewerModel = profileModel !== null && keptProfile(now) === profileId ? profileModel : undefined
+  const independence = independenceOf(implementer, entry.instance, {
+    ...(attempt.modelBinding ? { implementer: attempt.modelBinding } : {}),
+    ...(reviewerModel ? { reviewer: reviewerModel } : {})
+  })
   if (requireIndependent && independence.sameAgent) return conflict('the reviewer is the same agent that did the work')
 
   const kept: Task = { ...now, reviewer: reviewKept(now.reviewer, named.stored), reviewRequested: true, updatedAt: io.now }

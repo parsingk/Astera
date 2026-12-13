@@ -957,8 +957,8 @@ astera runs    checks --id <runId>
 astera runs    reconverge --id <runId>
 
 astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
-astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>]
-astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--validate <configId,…>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--key <text>]
+astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--require-different-model]
+astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--validate <configId,…>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--require-different-model] [--key <text>]
 astera tasks   result --task <taskId> [--revision <n>]
 astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
 astera tasks   review --task <taskId> --reviewer <accountId|ext_id> [--revision <n>] [--require-independent]
@@ -1394,13 +1394,16 @@ review starts. In a run a person made with `run-create` from their own shell, th
 `note`: what the verdict sends back is theirs to start with `worker-start`. The answer is the task and the review:
 
 ```json
-{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"reviewing","reviewer":{"accountIds":["acc_x1"]}},"review":{"reviewer":"acc_x1","independence":{"sameAgent":false,"sameProvider":false,"label":"cross-agent"}}}}
+{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"reviewing","reviewer":{"accountIds":["acc_x1"]}},"review":{"reviewer":"acc_x1","independence":{"sameAgent":false,"sameProvider":false,"label":"cross-agent","model":"different-model"}}}}
 ```
 
 `independence` says how the reviewer stands to the agent that did the work: `sameAgent` when it is the same external
 agent or shares an account with it, `sameProvider` when both are the same catalog agent (`claude`, `codex`, or one
 external agent's entry), and the `label`, `cross-agent` or `same-agent-separate-session`. The label never says the
-models behind them differ. The review records the label, and `tasks result` shows it beside the review.
+models behind them differ. The review records the label, and `tasks result` shows it beside the review. `model` says
+whether the models differ: `different-model`, `same-model` or `model-unknown`, from the work's model and the
+reviewer's (see *A review says whether its reviewer ran a different model* below). The human output puts it beside the
+label: `reviewer acc_x1 (cross-agent, different-model)`.
 `--require-independent` refuses the agent that did the work with a 6 (`the reviewer is the same agent that did the
 work`). `--revision <n>` says which revision you mean: an earlier one is a 6 (`revision <n> is superseded`), since an
 old revision's result never stands for the work now, and one above the task's is a 2. It is a 6 for any other status
@@ -2633,6 +2636,28 @@ astera tasks add --run <runId> --spec "fix the parser" --external-agent ext_0a1b
 - The reviewer Settings choose reviews on the model profile picked for it under Settings › Reviewer when it is
   OpenCode; a task's own reviewer reviews on the one the task gave it. `tasks review --reviewer` keeps that profile when
   it names the same agent again, and drops it for another.
+
+**A review says whether its reviewer ran a different model, and a task may require one.** Every review records, when
+it starts, how the reviewer's model stands to the work's: `different-model`, `same-model` or `model-unknown`. A model is
+an account's provider (`anthropic` for Claude Code, `openai` for Codex, with no model of its own recorded) or the model
+profile an external agent runs on (its model provider and model id); an external agent on no model profile has an
+unknown model. Two different providers are `different-model`; the same provider and model id are `same-model`; the same
+provider where either names no model id (two accounts of one provider among them) is `model-unknown`. The profile and
+its address never count: two profiles on the same Ollama model are the same model. `tasks result` shows it as
+`observed.review.modelIndependence`, and `tasks review` as `independence.model`.
+
+```sh
+astera tasks add --run <runId> --spec "fix the parser" --account acc_c1 --review --require-different-model
+```
+
+- `--require-different-model` on `tasks add` and `tasks delegate` makes each review of the task require a different
+  model (the task's `requireDifferentModel`); so does Settings › Reviewer's *Require a different model* box, for every
+  review. Either is enough.
+- When one is required, a reviewer on the same model, or one whose model is unknown, is refused when the review starts:
+  an account before anything opens, an external agent once its model profile is read and before it is spawned. The
+  reviewer never runs, and the task is blocked with a question giving the reason `the reviewer runs the same model as
+  the work, or its model is unknown`. A task's own reviewer refused so can be replaced with `tasks review --reviewer`.
+- Without either, every review runs as before; only the recorded `model` is new.
 
 **An OpenCode session's usage is kept by model.** `sessions read` of an OpenCode chat or terminal carries
 `modelUsage`: one entry per model it ran on (the fields of `runs get`'s `externalUsage`), with the answers that

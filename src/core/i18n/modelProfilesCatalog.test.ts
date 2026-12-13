@@ -94,4 +94,10 @@ describe('model profiles catalog', () => {
     for (const key of ['observedDiffers', 'tokens'] as const)
       for (const lang of LANGS) expect(CATALOGS[lang].messages[`modelProfiles.bar.${key}`], `${lang} ${key}`).toBeTruthy()
   })
+
+  // Task 10 (controller ruling 19): the Settings › 검토자 box
+  it('has the 다른 모델 요구 box, and every language says it', () => {
+    expect(CATALOGS.ko.messages['modelProfiles.review.requireDifferent']).toBe('다른 모델 요구')
+    for (const lang of LANGS) expect(CATALOGS[lang].messages['modelProfiles.review.requireDifferent' as keyof typeof CATALOGS.ko.messages], lang).toBeTruthy()
+  })
 })

@@ -17,6 +17,7 @@ import {
   probeText,
   showsOpencodeHint,
   withChoiceKept,
+  withRequireDifferentModel,
   withReviewByModel,
   withReviewerAdded,
   withReviewerEdited,
@@ -202,6 +203,17 @@ export function ReviewerSettings(): React.JSX.Element {
           keepUnusable
         />
       )}
+      {/* 다른 모델 요구 (model profiles design 3.11, controller ruling 19): every review must be by another model than the
+          work, whoever reviews it, so it is shown for every choice; a reviewer on the same or an unknown model is refused */}
+      <label className="check-small">
+        <input
+          type="checkbox"
+          checked={settings?.reviewRequireDifferentModel === true}
+          disabled={settings === null}
+          onChange={(e) => settings && save(withRequireDifferentModel(settings, e.target.checked))}
+        />
+        <span>{t('modelProfiles.review.requireDifferent')}</span>
+      </label>
       <span className="settings-hint">{t('settings.reviewer.hint')}</span>
       <span className="settings-hint">{t('settings.reviewer.externalHint')}</span>
       {/* Phase 5 A1: the same agents can work a Task, and what such a worker does not have is said from the contract,

@@ -261,6 +261,7 @@ export const ja: Catalog = {
   'modelProfiles.changed.continueAsIs': 'OpenCode の設定のまま続ける',
   'modelProfiles.bar.observedDiffers': '{observed}（プロファイル: {profile}）',
   'modelProfiles.bar.tokens': '{n} トークン',
+  'modelProfiles.review.requireDifferent': '別のモデルを必須にする',
   'settings.agentProfiles.hint': 'アカウント、使う MCP サーバー、権限の確認を 1 つの名前にまとめておきます。新しいセッションや作業を作るときに選べます。',
   'settings.agentProfiles.new': '新しいプロファイル',
   'settings.agentProfiles.none': 'まだプロファイルがありません。',

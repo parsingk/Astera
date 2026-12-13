@@ -81,7 +81,17 @@ export function withoutKey<T>(r: Record<string, T>, id: string): Record<string, 
 /** A removed choice returns to automatic (null), and its model profile goes with it */
 export function withReviewerRemoved(s: ReviewerSettings, id: string): ReviewerSettings {
   const reviewBy = s.reviewBy === id ? null : s.reviewBy
-  return { reviewers: s.reviewers.filter((r) => r.id !== id), reviewBy, ...withChoiceModel(s, reviewBy) }
+  return { reviewers: s.reviewers.filter((r) => r.id !== id), reviewBy, ...withChoiceModel(s, reviewBy), ...requiresDifferent(s.reviewRequireDifferentModel === true) }
+}
+
+/** 다른 모델 요구 (reviewRequireDifferentModel, model profiles design 3.11) as kept: true when on, absent when off. It is for
+ *  every reviewer, so no change of the choice drops it. */
+const requiresDifferent = (on: boolean): { reviewRequireDifferentModel?: true } => (on ? { reviewRequireDifferentModel: true } : {})
+
+/** The settings with 다른 모델 요구 ticked (`on`) or not. */
+export function withRequireDifferentModel(s: ReviewerSettings, on: boolean): ReviewerSettings {
+  const { reviewRequireDifferentModel: _was, ...rest } = s
+  return { ...rest, ...requiresDifferent(on) }
 }
 
 /** The reviewer's model profile (reviewByModelProfile) as kept beside `reviewBy`: the one `s` holds while the choice is
@@ -112,8 +122,10 @@ export function withSearchJoined(current: ReviewerSettings, before: ReviewerSett
   const known = new Set([...(before?.reviewers ?? []), ...current.reviewers].map((r) => r.id))
   const joined = after.reviewers.filter((r) => !known.has(r.id))
   const reviewBy = before === null && current.reviewBy === null ? after.reviewBy : current.reviewBy
-  if (joined.length === 0 && reviewBy === current.reviewBy) return current
-  return { reviewers: [...current.reviewers, ...joined], reviewBy, ...withChoiceModel(current, reviewBy) }
+  // 다른 모델 요구 as the screen has it, or as `after` has it when the first read failed and the screen showed it off
+  const different = current.reviewRequireDifferentModel === true || (before === null && after.reviewRequireDifferentModel === true)
+  if (joined.length === 0 && reviewBy === current.reviewBy && different === (current.reviewRequireDifferentModel === true)) return current
+  return { reviewers: [...current.reviewers, ...joined], reviewBy, ...withChoiceModel(current, reviewBy), ...requiresDifferent(different) }
 }
 
 /** An edit of the name and the line keeps the preset the agent was added from: presetOf drops it once the command is

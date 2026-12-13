@@ -127,6 +127,19 @@ describe('reviewerSettingsOf', () => {
     expect(reviewerSettingsOf({ externalReviewers: [oc], reviewByModelProfile: 'mp_0123456789ab' })).toEqual({ reviewers: [oc], reviewBy: null })
     expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_99999999', reviewByModelProfile: 'mp_0123456789ab' })).toEqual({ reviewers: [oc], reviewBy: null })
   })
+  // Model profiles design 3.11 (controller ruling 19): 다른 모델 요구 under Settings › 검토자, for every reviewer, so kept
+  // with no reviewer chosen too; only true is kept, and an older build's file (no key) reads as off
+  it('keeps reviewRequireDifferentModel only as true, with or without a reviewer chosen', () => {
+    const oc = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    expect(reviewerSettingsOf({ reviewRequireDifferentModel: true })).toEqual({ reviewers: [], reviewBy: null, reviewRequireDifferentModel: true })
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_0000c0de', reviewRequireDifferentModel: true })).toMatchObject({
+      reviewBy: 'ext_0000c0de',
+      reviewRequireDifferentModel: true
+    })
+    for (const bad of [false, 'true', 1, null, {}])
+      expect(reviewerSettingsOf({ externalReviewers: [oc], reviewRequireDifferentModel: bad }), String(bad)).toEqual({ reviewers: [oc], reviewBy: null })
+    expect(reviewerSettingsOf({ externalReviewers: [oc] })).not.toHaveProperty('reviewRequireDifferentModel')
+  })
 })
 
 describe('helpers', () => {
@@ -210,6 +223,10 @@ describe('readReviewerSettings', () => {
   it('narrows a valid file', async () => {
     await fs.writeFile(file(), JSON.stringify({ externalReviewers: [entry()], reviewBy: 'ext_0123abcd' }))
     expect((await readReviewerSettings(file())).reviewBy).toBe('ext_0123abcd')
+  })
+  it('reads 다른 모델 요구 the app saved', async () => {
+    await fs.writeFile(file(), JSON.stringify({ reviewRequireDifferentModel: true }))
+    expect(await readReviewerSettings(file())).toEqual({ reviewers: [], reviewBy: null, reviewRequireDifferentModel: true })
   })
   it("reads the reviewer's model profile the app saved", async () => {
     await fs.writeFile(file(), JSON.stringify({ externalReviewers: [entry()], reviewBy: 'ext_0123abcd', reviewByModelProfile: 'mp_0123456789ab' }))
