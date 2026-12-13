@@ -91,6 +91,7 @@ describe('terminalLaunchOf', () => {
         win('C:', 'a^b', 'node.exe'),
         win('C:', 'a%b', 'node.exe'),
         win('C:', 'a|b', 'node.exe'),
+        win('C:', 'a!b', 'node.exe'),
         win('C:', 'tools', 'my node.exe'),
         win('C:', 'tools', '노드.exe'),
         win('', '', 'server', 'share', 'node.exe'),

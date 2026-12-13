@@ -142,6 +142,8 @@ export interface AcpSessionRow {
   lifecycle?: AcpLifecycle
   restartOf?: string
   customTitle?: string
+  /** The chat's permission requests are answered by Astera itself (the Host's `skipsChecks`). */
+  skipsChecks?: true
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -170,6 +172,8 @@ export interface AcpTabRef {
   /** The catalog id of the agent its row names (`agent.id`, core/agents/catalog.ts), for the badge the status bar draws
    *  (release step 7). Absent until a row was read: a restored tab has it from the watch's first look. */
   agentId?: string
+  /** The Host's row says the chat runs without permission checks: the status bar says so. Absent otherwise. */
+  skipsChecks?: true
 }
 
 /** A tab for a row reached through `route`. */
@@ -184,7 +188,8 @@ export function acpTabOf(row: AcpSessionRow, route: string): AcpTabRef {
     alive: row.alive,
     lifecycle: row.lifecycle ?? null,
     ...(customTitle !== null ? { customTitle } : {}),
-    ...(typeof row.agent?.id === 'string' && row.agent.id !== '' ? { agentId: row.agent.id } : {})
+    ...(typeof row.agent?.id === 'string' && row.agent.id !== '' ? { agentId: row.agent.id } : {}),
+    ...(row.skipsChecks === true ? { skipsChecks: true as const } : {})
   }
 }
 
@@ -220,7 +225,8 @@ export const sameAcpTab = (a: AcpTabRef, b: AcpTabRef): boolean =>
   a.alive === b.alive &&
   a.lifecycle === b.lifecycle &&
   (a.customTitle ?? null) === (b.customTitle ?? null) &&
-  (a.agentId ?? null) === (b.agentId ?? null)
+  (a.agentId ?? null) === (b.agentId ?? null) &&
+  a.skipsChecks === b.skipsChecks
 
 /** A tab's name: the name a person gave the session alone (release step 7), else its title and the agent it talks to. */
 export function acpTabTitle(r: Pick<AcpTabRef, 'title' | 'agentName'> & { id?: string; customTitle?: string | null }): string {

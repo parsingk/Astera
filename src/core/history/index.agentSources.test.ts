@@ -96,6 +96,24 @@ describe('HistoryIndex with agent sources', () => {
     expect((await index.page({ accountId: 'acc-a' })).entries.map((e) => e.id)).toEqual(['acc-a:s1'])
   })
 
+  it('accountProjectPaths leaves out a folder only an agent store records, which knownProjectPaths lists', async () => {
+    const a = account('acc-a')
+    await claudeSession(a, '/w/a', 's1')
+    const src = fakeSource(async () => [conv('c1', '/w/a', '2000-01-01T00:00:00Z'), conv('c3', '/w/agent-only', '2999-01-01T00:00:00Z')])
+    index = new HistoryIndex(() => [a], undefined, undefined, {}, [src])
+    expect(await index.knownProjectPaths()).toEqual(expect.arrayContaining(['/w/a', '/w/agent-only']))
+    expect(await index.accountProjectPaths()).toEqual(['/w/a'])
+  })
+
+  it('main resolves a Run project from the account projects, not the guard list', async () => {
+    const ipc = await fs.readFile(path.join(__dirname, '..', '..', 'main', 'ipc.ts'), 'utf8')
+    const at = ipc.indexOf('resolveProjectRoot: async')
+    expect(at).toBeGreaterThan(-1)
+    const body = ipc.slice(at, at + 800)
+    expect(body).toContain('core.history.accountProjectPaths()')
+    expect(body).not.toContain('knownProjectPaths')
+  })
+
   it('previews an agent row through its source, keeping the last turns', async () => {
     const msgs: TranscriptMessage[] = []
     for (let i = 0; i < PREVIEW_TURNS + 3; i++) {
@@ -356,6 +374,165 @@ describe('HistoryIndex with agent sources', () => {
         expect((await index.projectsPage()).projects.map((p) => p.projectPath)).toEqual([`/w/${n}`])
         expect(src.listCalls - before).toBe(2)
         expect(updates).toBe(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    describe('a folder that appears later', () => {
+      function lateWatch() {
+        const absent = new Set<string>()
+        const made: Array<{ dir: string; closes: number; fire(name: string | null): void }> = []
+        const watch = ((dir: string, _opts: unknown, listener: (ev: string, name: string | null) => void) => {
+          if (absent.has(dir)) throw Object.assign(new Error('nope'), { code: 'ENOENT' })
+          const w = Object.assign(new EventEmitter(), {
+            dir,
+            closes: 0,
+            close() {
+              w.closes++
+            },
+            fire: (name: string | null) => listener('change', name)
+          })
+          made.push(w)
+          return w
+        }) as unknown as typeof fsWatch
+        return { absent, made, watch, exists: (dir: string) => !absent.has(dir) }
+      }
+      const later = () => path.join(tmp, 'later')
+
+      it('watches a folder that was missing at start once the check finds it, and a change in it re-lists', async () => {
+        vi.useFakeTimers()
+        try {
+          let list: AgentConversation[] = []
+          const src = fakeSource(async () => list, { watch: () => [{ dir: later(), names: /./ }] })
+          const { absent, made, watch, exists } = lateWatch()
+          absent.add(later())
+          index = new HistoryIndex(() => [], undefined, undefined, { watch, exists }, [src])
+          let updates = 0
+          index.onUpdated = () => void updates++
+          await index.startBackground()
+          expect(made).toHaveLength(0)
+          expect((await index.projectsPage()).total).toBe(0)
+          absent.delete(later())
+          await vi.advanceTimersByTimeAsync(60_000)
+          expect(made).toHaveLength(1)
+          expect(updates).toBeGreaterThan(0) // the folder appearing is itself a change
+          list = [conv('c1', '/w/a', '2099-01-01T00:00:00Z')]
+          const seen = updates
+          made[0].fire('x')
+          await vi.advanceTimersByTimeAsync(6000)
+          expect(updates).toBeGreaterThan(seen)
+          expect((await index.projectsPage()).total).toBe(1)
+          await vi.advanceTimersByTimeAsync(60_000)
+          expect(made).toHaveLength(1) // nothing missing now: no second watch
+          expect(vi.getTimerCount()).toBe(0) // and the check is off
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('a folder that appears but cannot be watched is logged once and no longer checked', async () => {
+        vi.useFakeTimers()
+        try {
+          const src = fakeSource(async () => [], { watch: () => [{ dir: later(), names: /./ }] })
+          const { absent, watch: lateWatcher, exists } = lateWatch()
+          absent.add(later())
+          let attempts = 0
+          const watch = ((dir: string, opts: unknown, listener: (ev: string, name: string | null) => void) => {
+            if (!absent.has(dir)) {
+              attempts++
+              throw Object.assign(new Error('denied'), { code: 'EPERM' })
+            }
+            return (lateWatcher as unknown as (...a: unknown[]) => unknown)(dir, opts, listener)
+          }) as unknown as typeof fsWatch
+          const logs: string[] = []
+          index = new HistoryIndex(() => [], undefined, undefined, { watch, exists, log: (m: string) => void logs.push(m) }, [src])
+          await index.startBackground()
+          expect(logs).toEqual([])
+          absent.delete(later())
+          await vi.advanceTimersByTimeAsync(5 * 60_000)
+          expect(attempts).toBe(1)
+          expect(logs).toHaveLength(1)
+          expect(logs[0]).toContain('could not watch')
+          expect(vi.getTimerCount()).toBe(0) // the check is off: the manual refresh stays the fallback
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('refresh() retries a missing folder at once', async () => {
+        vi.useFakeTimers()
+        try {
+          const src = fakeSource(async () => [], { watch: () => [{ dir: later(), names: /./ }] })
+          const { absent, made, watch, exists } = lateWatch()
+          absent.add(later())
+          index = new HistoryIndex(() => [], undefined, undefined, { watch, exists }, [src])
+          await index.startBackground()
+          absent.delete(later())
+          await index.refresh()
+          expect(made).toHaveLength(1)
+          await vi.advanceTimersByTimeAsync(1000)
+          expect(vi.getTimerCount()).toBe(0)
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('stop() and reload() stop the check and leave no pending timer', async () => {
+        vi.useFakeTimers()
+        try {
+          const src = fakeSource(async () => [], { watch: () => [{ dir: later(), names: /./ }] })
+          const { absent, made, watch, exists } = lateWatch()
+          absent.add(later())
+          index = new HistoryIndex(() => [], undefined, undefined, { watch, exists }, [src])
+          await index.startBackground()
+          expect(vi.getTimerCount()).toBe(1) // the check
+          absent.delete(later())
+          const reloading = index.reload()
+          await vi.advanceTimersByTimeAsync(1000)
+          await reloading
+          expect(made).toHaveLength(1) // reload watched it, so nothing is missing any more
+          expect(vi.getTimerCount()).toBe(0)
+          absent.add(path.join(tmp, 'x')) // unrelated
+          await index.stop()
+          expect(vi.getTimerCount()).toBe(0)
+          // stop while still missing
+          absent.add(later())
+          const idx2 = new HistoryIndex(() => [], undefined, undefined, { watch, exists }, [src])
+          await idx2.startBackground()
+          expect(vi.getTimerCount()).toBe(1)
+          await idx2.stop()
+          expect(vi.getTimerCount()).toBe(0)
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+    })
+
+    it('a change still re-reads within AGENT_SOURCE_REREAD_MS after the clock was set back 1 h, and stop() leaves no pending timer', async () => {
+      vi.useFakeTimers()
+      try {
+        let n = 0
+        const src = fakeSource(async () => [conv(`c${n}`, `/w/${n}`, '2099-01-01T00:00:00Z')], {
+          watch: () => [{ dir: path.join(tmp, 'oc'), names: /./ }]
+        })
+        const { made, watch } = fakeWatch()
+        index = new HistoryIndex(() => [], undefined, undefined, { watch }, [src])
+        await index.startBackground()
+        await index.projectsPage()
+        made[0].fire('a') // the first drop, stamped at the current time
+        await vi.advanceTimersByTimeAsync(10)
+        await index.projectsPage()
+        const before = src.listCalls
+        vi.setSystemTime(Date.now() - 3_600_000)
+        n++
+        made[0].fire('b')
+        await vi.advanceTimersByTimeAsync(5100)
+        await index.projectsPage()
+        expect(src.listCalls - before).toBe(1)
+        made[0].fire('c') // a trailing drop is pending
+        await index.stop()
+        expect(vi.getTimerCount()).toBe(0)
       } finally {
         vi.useRealTimers()
       }

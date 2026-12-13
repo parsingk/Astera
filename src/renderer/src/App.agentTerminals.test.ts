@@ -104,7 +104,23 @@ describe('New Session › Terminal › an agent', () => {
     // A state can come before its session's tab: it is kept by id, with the title an earlier push carried
     expect(app).toContain('...(s.title === undefined && held?.title !== undefined ? { title: held.title } : {}),')
     // A tab open for the session mounts its terminal again on the new pty; one with none gets a tab in the background
-    expect(app).toMatch(/if \(agentTabsRef\.current\.some\(\(a\) => a\.sessionId === info\.id\)\) \{[\s\S]*?void readAgentBody\(info\.id, true\)\s*\} else void openHeldAgentTerminalRef\.current\(info\.id, true\)/)
+    expect(app).toMatch(/if \(open\) \{[\s\S]*?void readAgentBody\(info\.id, true\)[\s\S]*?\} else void openHeldAgentTerminalRef\.current\(info\.id, true\)/)
+  })
+
+  // Final review, Important 1: a tab adopted after startup, or one whose session a pty came back for, reads its row
+  it('reads the row of a tab adopted after startup, and of an open tab whose pty came back, through the tab\u2019s route', () => {
+    expect(app).toContain('const readAgentTabRow = async (id: string, route: string): Promise<void> => {')
+    const read = app.slice(app.indexOf('const readAgentTabRow = async'), app.indexOf('const readAgentTabRow = async') + 700)
+    expect(read).toContain('await readAgentRow(localAcpCall(route), id)')
+    // A tab closed meanwhile takes nothing, and a failed read leaves the tab and says nothing
+    expect(read).toMatch(/if \(!agentTabsRef\.current\.some\(\(a\) => a\.sessionId === id\)\) return/)
+    expect(read).toContain('if (row) takeAgentRow(row)')
+    expect(read).not.toContain('toast')
+    const held = app.slice(app.indexOf('const openHeldAgentTerminal = async'), app.indexOf('const openHeldAgentTerminalRef'))
+    expect(held).toMatch(/openAgentTerminal\(tab, null, background\)\s*void readAgentTabRow\(id, tab\.route\)/)
+    const created = app.slice(app.indexOf("window.api.on('agentTerminal:created'"), app.indexOf("window.api.on('agentTerminal:state'"))
+    expect(created).toContain('const open = agentTabsRef.current.find((a) => a.sessionId === info.id)')
+    expect(created).toContain('void readAgentTabRow(info.id, open.route)')
   })
 
   it('never ends an agent through terminal.close: a tab’s close stops it through sessions-stop, as a Claude tab’s close ends its session', () => {
@@ -333,5 +349,40 @@ describe('an agent terminal tab', () => {
     expect(pane).toMatch(/<TerminalBody\s+key=\{`\$\{tab\.termId\}:\$\{body\.gen\}`\}\s+id=\{tab\.termId\}\s+initialBuffer=\{body\.buffer\}/)
     expect(grid).toContain('<AgentTerminalPane')
     expect(grid).toContain('body={agentBodies[a.sessionId]}')
+  })
+})
+
+describe('the words an agent terminal tab gives a send that cannot land and a held Enter', () => {
+  const afterOf = (marker: string, len: number): string => {
+    const i = app.indexOf(marker)
+    expect(i, marker).toBeGreaterThan(-1)
+    return app.slice(i, i + len)
+  }
+
+  it('deliverAgentSend refuses a statusless session at once with its own words, never held', () => {
+    const deliver = afterOf('const deliverAgentSend = async', 700)
+    expect(deliver).toMatch(/if \(target\.now === 'none'\) \{\s*agentSendSaidRef\.current\.set\(id, t\('context\.preview\.agentNoStatus'\)\)\s*return 'gone'\s*\}\s*if \(target\.now !== 'free'\) return target\.now/)
+    // Both ways in hand a statusless target to the hold as free, so it is refused by the delivery and not shown as held
+    expect(app).toContain("agentSendHold.send(sessionId, { text, submit: true }, target.now === 'free' || target.now === 'none')")
+    expect(app).toContain("agentSendHold.send(sessionId, { text: p.text, submit: false }, target.now === 'free' || target.now === 'none')")
+  })
+
+  it('the held-Enter toast is shown only for an agent terminal tab, and the banner state is kept as before', () => {
+    const on = afterOf("window.api.on('session:schedState'", 1100)
+    expect(on).toContain('const held = ev.typedHeld === true && isAgentTerminalId(ev.sessionId) ? agentTabsRef.current.find((a) => a.sessionId === ev.sessionId) : undefined')
+    // It names the tab, as the tab bar does, so two agent tabs tell which input holds the text
+    expect(on).toContain("toast.info(tRef.current('context.preview.agentTypedHeld', { name: agentTabLabel(held, tRef.current).title }))")
+    expect(on).toContain('setSchedStates((prev) => {')
+  })
+
+  it('both strings are in all four languages', () => {
+    for (const lang of ['en', 'ko', 'ja', 'es'] as const) {
+      for (const key of ['context.preview.agentNoStatus', 'context.preview.agentTypedHeld'] as const) {
+        expect(translate(lang, key), `${lang} ${key}`).not.toBe(key)
+        expect(translate(lang, key)).not.toMatch(/CLI/)
+      }
+    }
+    for (const lang of ['en', 'ko', 'ja', 'es'] as const) expect(translate(lang, 'context.preview.agentTypedHeld', { name: 'Zed' }), lang).toContain('Zed')
+    expect(translate('ko', 'context.preview.agentNoStatus')).toBe('이 세션은 상태를 알려 주지 않아 앱에서 보낼 수 없습니다. 터미널에 직접 입력하세요.')
   })
 })

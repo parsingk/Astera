@@ -10,7 +10,7 @@ const FREE: Turn = { alive: true, state: 'waiting', prompt: null }
 const AGT = 'agt_0123456789ab'
 const ACP = 'acp_0123456789ab'
 
-function rig(turns: Array<Turn | null> = [FREE], o: { acp?: { has: (id: string) => boolean; send: (id: string, t: string) => Promise<unknown> } | null } = {}) {
+function rig(turns: Array<Turn | null> = [FREE], o: { acp?: { has: (id: string) => boolean; send: (id: string, t: string) => Promise<unknown>; record?: (id: string) => { lifecycle: string } | undefined } | null } = {}) {
   const writes: Array<{ data: string; by: { person: true } | undefined }> = []
   let clock = 1_000
   let calls = 0
@@ -147,10 +147,19 @@ describe('createAgentInput', () => {
     expect(send).toHaveBeenCalledTimes(1)
     expect(send).toHaveBeenCalledWith(ACP, 'line1\nline2')
     expect(r.writes).toEqual([])
-    const busy = rig([FREE], { acp: { has: () => true, send: async () => Promise.reject(Object.assign(new Error('x'), { code: 'BUSY' })) } })
+    const busy = rig([FREE], { acp: { has: () => true, send: async () => Promise.reject(Object.assign(new Error('x'), { code: 'BUSY' })), record: () => ({ lifecycle: 'starting' }) } })
     expect(await busy.input.deliver(ACP, 'go', 'slack')).toEqual({ ok: false, code: 'BUSY', reason: 'not-ready' })
     const gone = rig([FREE], { acp: { has: () => true, send: async () => Promise.reject(Object.assign(new Error('x'), { code: 'NOT_FOUND' })) } })
     expect(await gone.input.deliver(ACP, 'go', 'slack')).toEqual({ ok: false, code: 'NOT_FOUND' })
+  })
+
+  // An ended chat is ENDED (Slack says the session ended), a starting one is still not-ready
+  it.each(['closed', 'failed', 'disconnected', 'closing'])('a %s acp session answers ENDED, a starting one BUSY not-ready', async (lifecycle) => {
+    const busy = () => Promise.reject(Object.assign(new Error('x'), { code: 'BUSY' }))
+    const ended = rig([FREE], { acp: { has: () => true, send: busy, record: () => ({ lifecycle }) } })
+    expect(await ended.input.deliver(ACP, 'go', 'slack')).toEqual({ ok: false, code: 'ENDED' })
+    const starting = rig([FREE], { acp: { has: () => true, send: busy, record: () => ({ lifecycle: 'starting' }) } })
+    expect(await starting.input.deliver(ACP, 'go', 'slack')).toEqual({ ok: false, code: 'BUSY', reason: 'not-ready' })
   })
 
   it('one delivery at a time per session', async () => {

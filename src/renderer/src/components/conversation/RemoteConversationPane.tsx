@@ -274,7 +274,8 @@ export function RemoteConversationPane({
   const fileRows = useCallback(
     async (query: string) => {
       const root = completionRoute ?? "";
-      const answer = await window.api.files.quickOpen(root, query);
+      // A refused index gives the list no rows, not the previous query's
+      const answer = await window.api.files.quickOpen(root, query).catch(() => ({ paths: [], indexing: false, unavailable: true }));
       const paths = answer.paths.flatMap((abs) => {
         const rel = relativeToRoot(root, abs);
         if (rel === null) return [];
@@ -397,7 +398,7 @@ export function RemoteConversationPane({
     view.card === "note" ? (
       <div className="remote-chat-note">{t("remote.session.readOnlyAnswer")}</div>
     ) : (
-      <ChatRequestCard sessionId={key} request={request} provider={session.provider ?? "claude"} answer={answer} agentName={agentName} />
+      <ChatRequestCard sessionId={key} request={request} provider={session.provider ?? "claude"} answer={answer} agentName={agentName} agentSession={acp} />
     )
   ) : (
     completion.menu
@@ -463,7 +464,7 @@ export function RemoteConversationPane({
         onInput={completion.rootHandlers.onInput}
         onKeyDownCapture={completion.rootHandlers.onKeyDownCapture}
       >
-        <div className="remote-chat-head">
+        <div className={acp ? "remote-chat-head acp-chat-head" : "remote-chat-head"}>
           {header ?? (
             <>
               <span className={`remote-chat-status is-${status}`}>{t(`remote.session.status.${status}` as never)}</span>
@@ -491,7 +492,7 @@ export function RemoteConversationPane({
             <RunningContext.Provider value={status === "working"}>
               <ModelSlotContext.Provider value={modelSlot}>
                 <AssistantRuntimeProvider runtime={runtime}>
-                  <MemoThread components={components} composerPlaceholder={t(acp ? "conversation.composer.placeholder" : "remote.session.composer")} onAttachFiles={completionRoute === undefined ? undefined : onFiles} />
+                  <MemoThread components={components} composerPlaceholder={t(acp ? "conversation.composer.placeholder" : "remote.session.composer")} onAttachFiles={completionRoute === undefined ? undefined : onFiles} attachDisabled={view.composerDisabled || (canSend === false && !running)} />
                 </AssistantRuntimeProvider>
               </ModelSlotContext.Provider>
             </RunningContext.Provider>

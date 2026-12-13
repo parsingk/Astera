@@ -329,6 +329,11 @@ describe('where an agent session stands for a send', () => {
     expect(agentTerminalSendNow(term({ state: 'working', prompt: 'permission' }))).toBe('prompt')
     expect(agentTerminalSendNow(term({ state: 'working' }))).toBe('busy')
     expect(agentTerminalSendNow(term({ state: 'unknown' }))).toBe('busy')
+    // A state merely not known yet (no report so far) is held; only a session the Host says reports none is refused at once
+    expect(agentTerminalSendNow(term({ state: 'unknown', statusless: undefined }))).toBe('busy')
+    expect(agentTerminalSendNow(term({ state: 'unknown', statusless: true }))).toBe<AgentSendNow>('none')
+    expect(agentTerminalSendNow(term({ state: 'waiting', statusless: true }))).toBe('none')
+    expect(agentTerminalSendNow(term({ statusless: true, alive: false }))).toBe('gone')
     expect(agentTerminalSendNow(term({ alive: false }))).toBe('gone')
     expect(agentTerminalSendNow(undefined)).toBe('gone')
   })
@@ -537,7 +542,7 @@ describe('the wiring', () => {
     const agent = slice('if (isAgentTerminalId(sessionId) || isAcpSessionId(sessionId)) {', '\n    }\n', attach)
     expect(agent).toContain("if (target.now === 'prompt') return 'waiting'")
     expect(agent).toContain("if (!target.chat && !sessionBus.canPaste(sessionId, p.text)) return 'notReady'")
-    expect(agent).toContain("agentSendHold.send(sessionId, { text: p.text, submit: false }, target.now === 'free')")
+    expect(agent).toContain("agentSendHold.send(sessionId, { text: p.text, submit: false }, target.now === 'free' || target.now === 'none')")
     expect(agent).not.toMatch(/pasteAndSubmit|submitInto|pasteInto/)
     // The file is read again first, for an agent as for a Claude session
     expect(attach.indexOf("return 'changed'")).toBeLessThan(attach.indexOf('isAgentTerminalId(sessionId)'))
@@ -549,7 +554,7 @@ describe('the wiring', () => {
     const send = slice('onSendToSession={(sessionId, text) => {', '\n        }}\n')
     const agent = slice('if (isAgentTerminalId(sessionId) || isAcpSessionId(sessionId)) {', '\n          }\n', send)
     expect(agent).toContain("if (target.now === 'prompt') return 'waiting'")
-    expect(agent).toContain("agentSendHold.send(sessionId, { text, submit: true }, target.now === 'free')")
+    expect(agent).toContain("agentSendHold.send(sessionId, { text, submit: true }, target.now === 'free' || target.now === 'none')")
     expect(agent).toContain("return 'handed'")
     expect(agent).not.toMatch(/pasteAndSubmit|pasteInto/)
     // A Claude/Codex session's send is as it was
@@ -563,7 +568,7 @@ describe('the wiring', () => {
   it("a held send is read again as it goes: the editor's pasted as a Claude session's, the browser's by the Host's agent-send as the person's", () => {
     const deliver = slice('const deliverAgentSend = async (', '\n  }\n')
     expect(deliver).toMatch(/const deliverAgentSend = async \(id: string, item: HeldSend, atSend: boolean\): Promise<AgentSendOutcome> => \{/)
-    expect(deliver).toMatch(/const target = agentSendTargetNow\(id\)\s*if \(target === null\) return 'gone'\s*if \(target\.now !== 'free'\) return target\.now/)
+    expect(deliver).toMatch(/const target = agentSendTargetNow\(id\)\s*if \(target === null\) return 'gone'\s*(?:\/\/[^\n]*\n\s*)*if \(target\.now === 'none'\) \{[^}]*\}\s*if \(target\.now !== 'free'\) return target\.now/)
     expect(deliver).toMatch(/now: \(\) => agentSendTargetNow\(id\)\?\.now \?\? 'gone',\s*paste: \(\) => sessionBus\.pasteInto\(id, item\.text\)/)
     expect(deliver).toContain("localAcpCall(target.route)('agent-send', { id, text: item.text, by: 'person' })")
     expect(deliver).toContain('const answer = agentSendAnswer(r)')

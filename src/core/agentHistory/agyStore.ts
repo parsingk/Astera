@@ -29,6 +29,8 @@ export function fileUriToPath(uri: string, platform: NodeJS.Platform): string | 
     return null
   }
   if (platform !== 'win32') return p
+  // file://server/share/x is a network folder: the host is the first part of the UNC path, and localhost is this machine
+  if (url.hostname && url.hostname.toLowerCase() !== 'localhost') return `\\\\${url.hostname}${p.replace(/\//g, '\\')}`
   const drive = /^\/([A-Za-z]):(.*)$/.exec(p)
   if (!drive) return p.replace(/\//g, '\\')
   return `${drive[1].toUpperCase()}:${drive[2]}`.replace(/\//g, '\\')

@@ -78,10 +78,13 @@ export function watchExit(p: ProcLike): { proc: ProcLike; exited: Promise<void>;
 
 /** The keys whose value is a secret, quoted as JSON writes them or bare as a header, an argument or a query writes them,
  *  also at the end of a longer name (`GEMINI_API_KEY`, `x-api-key`, `client_secret`). */
-const SECRET_KEYS = 'api[-_]?key|password|secret|access[-_]token|refresh[-_]token'
+const SECRET_KEYS = 'api[-_]?key|password|secret|access[-_]?token|refresh[-_]?token'
 /** A JSON name that is a secret key, alone or after words each ended by `_` or `-`. Tested on the name alone, so the
  *  pattern that finds names needs no repeated group: a repeated group over a long name overflows V8's regexp stack. */
 const SECRET_NAME = new RegExp(`(?:^|[_-])(?:${SECRET_KEYS}|authorization)$`, 'i')
+/** The camel-case form of the same names (`clientSecret`, `dbPassword`, `myApiKey`), after a lower-case letter or a digit so
+ *  that `Secretary` or a name that is only `Secret` is not one. Case-sensitive: `secretary` and `passwordHint` stay. */
+const SECRET_NAME_CAMEL = /[a-z0-9](?:Api[-_]?Key|Password|Secret|Access[-_]?Token|Refresh[-_]?Token|Authorization)$/
 /** A JSON name, the colon and the quote that opens its string value; the value itself is scanned, not matched. */
 const JSON_STRING_FIELD = /"([A-Za-z0-9_-]*)"\s*:\s*"/g
 
@@ -94,7 +97,10 @@ const AGENT_RULES: Array<[RegExp, string]> = [
   [/(\bauthorization\s*:\s*bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi, '$1[redacted]'],
   // A bare key: `password=x`, `api_key: x`, `secret: 'x'`, `GEMINI_API_KEY=x`. A key starts after anything but a letter or a
   // digit, so a prefix ended by `_` or `-` stays in front of it untouched
-  [new RegExp(`((?<![A-Za-z0-9])(?:${SECRET_KEYS})\\s*[:=]\\s*)(?:'[^']*'|[^\\s"',;&}]+)`, 'gi'), '$1[redacted]']
+  [new RegExp(`((?<![A-Za-z0-9])(?:${SECRET_KEYS})\\s*[:=]\\s*)(?:'[^']*'|[^\\s"',;&}]+)`, 'gi'), '$1[redacted]'],
+  // The same after a lower-case letter or a digit, camel case: `clientSecret=x`, `dbPassword: x`. `Secretary=x` is not one,
+  // since the key must be followed by the separator
+  [/((?<=[a-z0-9])(?:Secret|Password|ApiKey|AccessToken|RefreshToken)\s*[:=]\s*)(?:'[^']*'|[^\s"',;&}]+)/g, '$1[redacted]']
 ]
 
 /** The index of the quote that closes the JSON string whose content starts at `i`, or -1 when the text ends first. A
@@ -118,7 +124,7 @@ function redactJsonValues(s: string): string {
     const content = m.index + m[0].length
     const close = closingQuote(s, content)
     const end = close === -1 ? s.length : close + 1
-    if (SECRET_NAME.test(m[1])) {
+    if (SECRET_NAME.test(m[1]) || SECRET_NAME_CAMEL.test(m[1])) {
       out += `${s.slice(from, content)}[redacted]${close === -1 ? '' : '"'}`
       from = end
     }

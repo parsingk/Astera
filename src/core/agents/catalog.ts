@@ -64,7 +64,7 @@ function acpCaps(id: string): AgentCapabilities {
       interactive: cap(id, 'role:interactive', true),
       // A terminal agent runs `astera run create` and `astera check --run` from its own shell and so coordinates; a chat
       // agent is handed no Astera tools (mcpServers: []) and stays out.
-      coordinator: TERMINAL_AGENTS.includes(id) ? cap<boolean>(id, 'role:coordinator', true, undefined, TERMINAL_COORDINATOR) : cap<boolean>(id, 'role:coordinator', false, undefined, NO_COORDINATOR),
+      coordinator: cap<boolean>(id, 'role:coordinator', TERMINAL_AGENTS.includes(id), undefined, TERMINAL_AGENTS.includes(id) ? TERMINAL_COORDINATOR : NO_COORDINATOR),
       worker: cap(id, 'role:worker', true),
       reviewer: cap(id, 'role:reviewer', true),
     },
@@ -84,7 +84,7 @@ function acpCaps(id: string): AgentCapabilities {
     accountSelection: cap(id, 'accountSelection', false),
     accountRolling: cap(id, 'accountRolling', false),
     // Only Antigravity's terminal sessions are built to wait out a limit; with no real record it reads unverified, and the other ACP agents report no quota.
-    limitResume: id === 'google-antigravity' ? cap<boolean>(id, 'limitResume', true, undefined, LIMIT_RESUME_PREVIEW) : cap<boolean>(id, 'limitResume', false, undefined, 'the agent reports no quota'),
+    limitResume: cap<boolean>(id, 'limitResume', id === 'google-antigravity', undefined, id === 'google-antigravity' ? LIMIT_RESUME_PREVIEW : 'the agent reports no quota'),
     mcp: cap(id, 'mcp', false),
     // Files go as resource_link and a pasted image as an image block only when the agent's prompt capabilities say image.
     attachments: cap(id, 'attachments', true),

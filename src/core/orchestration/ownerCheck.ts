@@ -80,7 +80,8 @@ export function ownerMismatchOf(
   const named = runKey ? strArg(runKey) : null
   const runId = named ? (resolveRunId(state, named) ?? named) : null
   if (runId) {
-    if (!state.runs.some((r) => r.id === runId)) return null
+    // Neither a Run nor a Job (a Job with no Run yet is a project's too): the command's own not-found answer
+    if (!state.runs.some((r) => r.id === runId) && !state.jobs.some((j) => j.id === runId)) return null
     return runBelongs(runId) ? null : `run ${runId} does not belong to ${project}`
   }
 

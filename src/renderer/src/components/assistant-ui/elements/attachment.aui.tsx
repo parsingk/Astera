@@ -258,8 +258,12 @@ export const ComposerAttachments: FC = () => {
 export type AttachFiles = (files: File[]) => void;
 export const ComposerAttachContext = createContext<AttachFiles | null>(null);
 
+/** An agent chat shuts the "+" while its composer takes no prompt; absent (a Claude or Codex chat), it is never shut. */
+export const ComposerAttachDisabledContext = createContext<boolean>(false);
+
 export const ComposerAddAttachment: FC = () => {
   const onPick = useContext(ComposerAttachContext);
+  const disabled = useContext(ComposerAttachDisabledContext);
   const input = useRef<HTMLInputElement>(null);
   if (onPick === null) return null;
   return (
@@ -283,6 +287,7 @@ export const ComposerAddAttachment: FC = () => {
         size="icon"
         className="aui-composer-add-attachment text-muted-foreground hover:text-foreground hover:bg-muted-foreground/15 dark:border-muted-foreground/15 dark:hover:bg-muted-foreground/30 size-7 rounded-full active:scale-[0.96] motion-reduce:transition-none"
         aria-label="Add Attachment"
+        disabled={disabled}
         onClick={() => input.current?.click()}
       >
         <PlusIcon className="aui-attachment-add-icon size-4" />

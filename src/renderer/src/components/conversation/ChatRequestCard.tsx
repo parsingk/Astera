@@ -24,7 +24,11 @@ export interface ChatRequestCardProps {
   /** An ACP agent session's agent, by the name it was started with (S5 Task 11): the card names it, not a CLI of
    *  `provider`'s. */
   agentName?: string;
+  /** An ACP agent session's card words a refused answer as an answer; a Claude or Codex card words it as it did before. */
+  agentSession?: boolean;
 }
+
+const errorMessageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 type AnswerFn = (requestId: string, answer: ChatAnswer) => Promise<void>;
 
@@ -45,26 +49,28 @@ const DECISION_LABEL: Record<ApprovalDecision, MessageKey> = {
  * disappears the moment the pane's own state drops the request (Task 10 unmounts it), so nothing here
  * has to notice that on its own.
  */
-export function ChatRequestCard({ sessionId, request, provider, answer, agentName }: ChatRequestCardProps): ReactNode {
+export function ChatRequestCard({ sessionId, request, provider, answer, agentName, agentSession }: ChatRequestCardProps): ReactNode {
   const send: AnswerFn = answer ?? ((requestId, a) => window.api.chat.answer(sessionId, requestId, a).then(() => undefined));
   // The one place this card's CLI name is read off the provider — PROVIDER_META is the single source
   // of truth for it (AccountPanel.tsx reads the same field the same way). An agent session names its agent.
   const who = agentName || PROVIDER_META[provider].displayName;
   if (request.kind === "question")
-    return <QuestionRequestCard sessionId={sessionId} request={request} who={who} send={send} />;
-  return <ApprovalRequestCard sessionId={sessionId} request={request} who={who} send={send} />;
+    return <QuestionRequestCard sessionId={sessionId} request={request} who={who} send={send} agentSession={agentSession} />;
+  return <ApprovalRequestCard sessionId={sessionId} request={request} who={who} send={send} agentSession={agentSession} />;
 }
 
 function QuestionRequestCard({
   sessionId,
   request,
   who,
-  send
+  send,
+  agentSession
 }: {
   sessionId: string;
   request: Extract<ChatRequest, { kind: "question" }>;
   who: string;
   send: AnswerFn;
+  agentSession?: boolean | undefined;
 }): ReactNode {
   const { t, tm } = useI18n();
   const key = `${sessionId}|${request.id}`;
@@ -99,7 +105,7 @@ function QuestionRequestCard({
       await send(request.id, { kind: "question", answers });
     } catch (err) {
       setSubmitting(false);
-      toast.error(tm(answerFailedMessage(err)) ?? "");
+      toast.error(agentSession ? (tm(answerFailedMessage(err)) ?? "") : t("chat.notice.error", { message: errorMessageOf(err) }));
     }
   };
 
@@ -122,12 +128,14 @@ function ApprovalRequestCard({
   sessionId,
   request,
   who,
-  send
+  send,
+  agentSession
 }: {
   sessionId: string;
   request: Extract<ChatRequest, { kind: "approval" }>;
   who: string;
   send: AnswerFn;
+  agentSession?: boolean | undefined;
 }): ReactNode {
   const { t, tm } = useI18n();
   const [busy, setBusy] = useState(false);
@@ -138,7 +146,7 @@ function ApprovalRequestCard({
       await send(request.id, { kind: "approval", decision });
     } catch (err) {
       setBusy(false);
-      toast.error(tm(answerFailedMessage(err)) ?? "");
+      toast.error(agentSession ? (tm(answerFailedMessage(err)) ?? "") : t("chat.notice.error", { message: errorMessageOf(err) }));
     }
   };
 

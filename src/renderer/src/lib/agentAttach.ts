@@ -1,10 +1,10 @@
 // What an agent chat does with a file dropped on it, pasted into it or picked with its "+" button (the Claude chat's
 // ConversationPane attachFile, for a session whose prompt takes links and images): plain logic, tested directly.
-import { ACP_IMAGE_MAX_BYTES } from '../../../core/acp/attachmentLimits'
+import { ACP_IMAGES_TOTAL_MAX_BYTES, ACP_IMAGE_MAX_BYTES } from '../../../core/acp/attachmentLimits'
 
 
 /** `AcpAttachment` (core/acp/connection.ts, which the renderer does not import: it is node's). */
-export type AgentAttachment = { kind: 'link'; path: string } | { kind: 'image'; path: string; mime: string }
+export type AgentAttachment = { kind: 'link'; path: string } | { kind: 'image'; path: string; mime: string; bytes?: number }
 
 /** The Host's own mime types for an image attachment (core/orchestration/command.ts ACP_IMAGE_MIMES); the size cap is the one shared ACP_IMAGE_MAX_BYTES. */
 const IMAGE_MIMES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
@@ -17,7 +17,7 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export function agentAttachmentOf(file: { path: string | null; size: number; type: string }, savedPath: string | null, canImage: boolean): AgentAttachment {
   if (file.path !== null && file.path !== '') return { kind: 'link', path: file.path }
   if (savedPath === null || savedPath === '') throw new Error('a file with no path was not saved')
-  if (canImage && file.size <= ACP_IMAGE_MAX_BYTES && IMAGE_MIMES.has(file.type)) return { kind: 'image', path: savedPath, mime: file.type }
+  if (canImage && file.size <= ACP_IMAGE_MAX_BYTES && IMAGE_MIMES.has(file.type)) return { kind: 'image', path: savedPath, mime: file.type, bytes: file.size }
   return { kind: 'link', path: savedPath }
 }
 
@@ -38,9 +38,19 @@ export function attachmentsForSend(text: string, remembered: ReadonlyMap<string,
   found.sort((a, b) => a.at - b.at)
   const seen = new Set<string>()
   const out: AgentAttachment[] = []
+  // The images of one send share a budget (the Host refuses more): in send order, an image past it goes as a link to its saved copy
+  let imageBytes = 0
   for (const a of [...already, ...found.map((f) => f.attachment)]) {
     if (seen.has(a.path)) continue
     seen.add(a.path)
+    if (a.kind === 'image') {
+      const size = a.bytes ?? 0
+      if (imageBytes + size > ACP_IMAGES_TOTAL_MAX_BYTES) {
+        out.push({ kind: 'link', path: a.path })
+        continue
+      }
+      imageBytes += size
+    }
     out.push(a)
   }
   return out

@@ -11,6 +11,8 @@ import path from 'node:path'
 const dir = path.dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(path.join(dir, 'App.tsx'), 'utf8')
 const card = readFileSync(path.join(dir, 'components/conversation/ChatRequestCard.tsx'), 'utf8')
+const remotePane = readFileSync(path.join(dir, 'components/conversation/RemoteConversationPane.tsx'), 'utf8')
+const conversationPane = readFileSync(path.join(dir, 'components/conversation/ConversationPane.tsx'), 'utf8')
 const grid = readFileSync(path.join(dir, 'components/PaneGrid.tsx'), 'utf8')
 const css = readFileSync(path.join(dir, 'styles.css'), 'utf8')
 const ruleOf = (selector: string): string => {
@@ -54,8 +56,13 @@ describe('App.tsx and the Host’s ACP agent sessions', () => {
 
   // Fix round 1, minor 6: a card's answer that was not taken is not a failed turn
   it('words a card’s refused answer as such', () => {
-    expect(card).toContain('toast.error(tm(answerFailedMessage(err)) ?? "")')
-    expect(card).not.toContain('chat.notice.error')
+    // A Claude or Codex card words it as before c102087c6; an agent session's card (agentSession) words it as an answer
+    expect(card).toContain('t("chat.notice.error", { message: errorMessageOf(err) })')
+    expect(card).toContain('const errorMessageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));')
+    expect(card.match(/agentSession \? \(tm\(answerFailedMessage\(err\)\) \?\? ""\)/g)).toHaveLength(2)
+    expect(card).not.toMatch(/agentName \?/)
+    expect(remotePane).toContain('agentSession={acp}')
+    expect(conversationPane).not.toContain('agentSession')
   })
 })
 
@@ -115,13 +122,29 @@ describe('an ACP session’s tab and head row', () => {
   })
 
   it('keeps the head row inside its pane at a narrow width, as the other pane bars do', () => {
-    const head = ruleOf('.remote-chat-head')
-    expect(head).toContain('flex-wrap: wrap')
-    expect(head).toContain('min-width: 0')
-    expect(ruleOf('.remote-chat-button')).toContain('max-width: 100%')
+    // A Claude or Codex head and button are the rules of c102087c6, untouched
+    expect(ruleOf('.remote-chat-head')).toBe(
+      '\n.remote-chat-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--text-dim); '
+    )
+    expect(ruleOf('.remote-chat-button')).toBe('\n.remote-chat-button { font-size: 12px; padding: 2px 8px; ')
+    expect(css).not.toContain('\n.remote-chat-head > * {')
+    // The wrap sits on the two agent heads only
+    // and the comment that says it wraps sits above the rule that wraps, not above the Claude and Codex rule
+    const wrapNote = css.indexOf("/* An ACP or agent terminal session's head row: in a narrow pane it wraps")
+    expect(wrapNote).toBeGreaterThan(-1)
+    expect(css.indexOf('\n.remote-chat-head.acp-chat-head, .remote-chat-head.agent-terminal-head {')).toBeGreaterThan(wrapNote)
+    expect(css.indexOf('\n.remote-chat-head {')).toBeLessThan(wrapNote)
+    expect(css).not.toContain("/* A session's head row: in a narrow pane")
+    const agentHead = ruleOf('.remote-chat-head.acp-chat-head, .remote-chat-head.agent-terminal-head')
+    expect(agentHead).toContain('flex-wrap: wrap')
+    expect(agentHead).toContain('gap: 6px 8px')
+    expect(agentHead).toContain('min-width: 0')
     // Its name, label, model and notes shrink and break inside the row rather than push it wider
-    expect(ruleOf('.remote-chat-head > *')).toContain('min-width: 0')
-    expect(ruleOf('.remote-chat-head > *')).toContain('overflow-wrap: anywhere')
+    const kids = ruleOf('.remote-chat-head.acp-chat-head > *, .remote-chat-head.agent-terminal-head > *')
+    expect(kids).toContain('min-width: 0')
+    expect(kids).toContain('overflow-wrap: anywhere')
+    expect(ruleOf('.remote-chat-head.acp-chat-head .remote-chat-button, .remote-chat-head.agent-terminal-head .remote-chat-button')).toContain('max-width: 100%')
+    expect(remotePane).toContain('className={acp ? "remote-chat-head acp-chat-head" : "remote-chat-head"}')
   })
 })
 

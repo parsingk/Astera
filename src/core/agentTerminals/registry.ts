@@ -43,6 +43,9 @@ export interface AgentTerminalRecord {
   limitResume?: AgentLimitChoice
   /** The limit the session is waiting out, while it waits (release step 9); absent for none. */
   limitWait?: AgentLimitWait
+  /** The session's last start gave the agent its skip flag (release step 11: the tab's status bar says so); absent for
+   *  none. Written at the start and at each resume from what that start did, so a resume under a changed setting rewrites it. */
+  skipsChecks?: true
   ask: boolean
   status: TerminalLaunch['status']
   statusReason?: string

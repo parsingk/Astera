@@ -22,6 +22,7 @@ import {
   limitResumeFields,
   endAgentTerminal,
   openAgentTab,
+  readAgentRow,
   renameAgentSession,
   resumeAgentTerminal,
   startAgentTerminal,
@@ -105,6 +106,35 @@ describe('the rows of an agent terminal session', () => {
   // F5: New Session lists no agent terminal session to open again, so nothing here picks the ones to list
   it('has no list of sessions to open again', async () => {
     expect(Object.keys(await import('./agentTerminals'))).not.toContain('reopenableAgentRows')
+  })
+})
+
+describe('a session whose row says it skips permission checks', () => {
+  it('a terminal tab carries skipsChecks from its row, keeps it through a push, and loses it when the row stops saying it', () => {
+    expect(agentTerminalTabOf(row({ skipsChecks: true }), AGT).skipsChecks).toBe(true)
+    expect(agentTerminalTabOf(row({}), AGT)).not.toHaveProperty('skipsChecks')
+    expect(tabOf()).not.toHaveProperty('skipsChecks')
+    const tab = withAgentRow(tabOf(), row({ skipsChecks: true }))
+    expect(tab.skipsChecks).toBe(true)
+    expect(withAgentState(tab, { id: tab.sessionId, state: 'working', prompt: null, alive: true }).skipsChecks).toBe(true)
+    // A relaunch under another setting: the row read again drops it
+    expect(withAgentRow(tab, row({})).skipsChecks).toBeUndefined()
+    // The same row again is the same tab
+    expect(withAgentRow(tab, row({ skipsChecks: true }))).toBe(tab)
+  })
+})
+
+describe('a session whose status source is none', () => {
+  it('a row with sources.status none is statusless; wired, silent or absent sources are not', () => {
+    expect(agentTerminalTabOf(row({ sources: { status: 'none' } }), AGT).statusless).toBe(true)
+    expect(agentTerminalTabOf(row({ sources: { status: 'plugin' } }), AGT)).not.toHaveProperty('statusless')
+    expect(agentTerminalTabOf(row({ state: 'unknown' }), AGT)).not.toHaveProperty('statusless')
+    // A held pty (no row yet) is not known to be statusless
+    expect(tabOf()).not.toHaveProperty('statusless')
+    // The row read again later says it, and a push keeps it
+    const tab = withAgentRow(tabOf(), row({ sources: { status: 'none' } }))
+    expect(tab.statusless).toBe(true)
+    expect(withAgentState(tab, { id: AGT, state: 'waiting', prompt: null, alive: true }).statusless).toBe(true)
   })
 })
 
@@ -242,6 +272,35 @@ describe('the Host’s commands of an agent terminal', () => {
     })
   })
 
+  it('a start refused with LIMIT_RESUME_UNSUPPORTED goes again without the limit choice, once', async () => {
+    const command = stubHost((_cmd, args) =>
+      args.limitResume !== undefined
+        ? { status: 409, body: { error: 'cannot be asked to go on', code: 'LIMIT_RESUME_UNSUPPORTED' } }
+        : { status: 200, body: row({ state: 'unknown' }) }
+    )
+    const r = await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'OpenCode', limitResume: { prompt: 'go on' } })
+    expect(command.mock.calls).toEqual([
+      ['D:/w', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', limitResume: { prompt: 'go on' } }],
+      ['D:/w', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w' }]
+    ])
+    expect(r).toEqual({ tab: agentTerminalTabOf(row({ state: 'unknown' }), AGT, 'D:/w') })
+  })
+
+  it('any other 409 is not started again, and one with no limit choice is not either', async () => {
+    const command = stubHost(() => ({ status: 409, body: { error: 'ENFORCE_UNAVAILABLE: agent-terminal', code: 'ENFORCE_UNAVAILABLE' } }))
+    const r = await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'A', limitResume: { prompt: 'go on' } })
+    expect(command).toHaveBeenCalledTimes(1)
+    expect(r).toEqual({ refusal: { key: 'session.spawn.enforce.agentTerminal' } })
+    const again = stubHost(() => ({ status: 409, body: { error: 'x', code: 'LIMIT_RESUME_UNSUPPORTED' } }))
+    const r2 = await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'A' })
+    expect(again).toHaveBeenCalledTimes(1)
+    expect('refusal' in r2).toBe(true)
+    // a refusal that persists after the retry is the second answer's
+    const twice = stubHost(() => ({ status: 409, body: { error: 'x', code: 'LIMIT_RESUME_UNSUPPORTED' } }))
+    await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'A', limitResume: {} })
+    expect(twice).toHaveBeenCalledTimes(2)
+  })
+
   it('resume refused with NO_CONVERSATION says so with the agent’s name', async () => {
     const command = stubHost(() => ({ status: 409, body: { error: 'Antigravity reported no conversation for session …', code: 'NO_CONVERSATION' } }))
     const r = await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }))
@@ -252,6 +311,18 @@ describe('the Host’s commands of an agent terminal', () => {
   it('a resume that worked hands back the session’s row', async () => {
     stubHost(() => ({ status: 200, body: row({ state: 'unknown' }) }))
     expect(await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }))).toEqual({ row: row({ state: 'unknown' }) })
+  })
+
+  // Final review, Important 1: a tab adopted after startup reads its row through its folder's list
+  it('readAgentRow asks sessions-list for the agent rows and hands back the session\u2019s own, else null', async () => {
+    const command = stubHost(() => ({ status: 200, body: [row({ id: 'agt_ffffffffffff' }), row({ skipsChecks: true })] }))
+    expect(await readAgentRow(localAcpCall('D:/work'), AGT)).toEqual(row({ skipsChecks: true }))
+    expect(command.mock.calls).toEqual([['D:/work', 'sessions-list', { acp: true }]])
+    // A list without it, a refused list and a call that failed leave the tab as it is
+    expect(await readAgentRow(localAcpCall('D:/work'), 'agt_000000000000')).toBeNull()
+    stubHost(() => ({ status: 409, body: { error: 'no' } }))
+    expect(await readAgentRow(localAcpCall('D:/work'), AGT)).toBeNull()
+    expect(await readAgentRow(async () => { throw new Error('gone') }, AGT)).toBeNull()
   })
 
   it('stops through sessions-stop, and says a refusal in the app’s words', async () => {

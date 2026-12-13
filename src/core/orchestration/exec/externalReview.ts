@@ -110,7 +110,7 @@ const BODY_ISSUES_MAX = 20
 
 const oneLine = (text: string): string => text.replace(/\s*[\r\n]+\s*/g, ' ').trim()
 /** Text the agent controls, as a Gate reason may carry it. */
-const agentWords = (text: string): string => oneLine(text).slice(0, AGENT_TEXT_IN_REASON)
+const agentWords = (text: string): string => oneLine(redactAgentText(text, Number.MAX_SAFE_INTEGER)).slice(0, AGENT_TEXT_IN_REASON)
 
 /** The folder of the review transcripts: beside the specs folder, not in it, since the spec sweep removes every file of an
  *  ended Dispatch there within one Host tick and the transcript is read after the review ends (final fix wave C1). */
@@ -277,7 +277,7 @@ export function createExternalReviews(c: {
           return `the external reviewer ${name} stopped before giving a verdict (exit ${/exited with code (-?\d+)/.exec(e.message)?.[1] ?? '?'}): ${(e.stderrTail ?? '').slice(-STDERR_IN_REASON)}`
         case 'violation':
           // The title is the agent's: a secret in it never reaches a Gate (S5 Task 12 follow-up)
-          return `the external reviewer ${name} changed a file without asking (${agentWords(redactAgentText(e.message, Number.MAX_SAFE_INTEGER))}). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.`
+          return `the external reviewer ${name} changed a file without asking (${agentWords(e.message)}). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.`
         default:
           return `the external reviewer ${name} could not be used: ${agentWords(e.message)}`
       }
@@ -396,11 +396,14 @@ export function createExternalReviews(c: {
         else return await fail(`files in ${cwd} changed while the external reviewer ${name} ran. Its verdict is not used.`)
       }
 
+      // Redacted before anything is stored: the verdict lands in the orchestration state and in review.json, and is shown (S5 Ruling)
+      const hide = (t: string): string => redactAgentText(t, Number.MAX_SAFE_INTEGER)
+      const issues = verdict.issues.map((i) => ({ ...i, title: hide(i.title), ...(i.description !== undefined ? { description: hide(i.description) } : {}), ...(i.suggestedFix !== undefined ? { suggestedFix: hide(i.suggestedFix) } : {}) }))
       if (convergence) {
-        await ext.writeFile(resultPath, JSON.stringify({ issues: verdict.issues }))
+        await ext.writeFile(resultPath, JSON.stringify({ issues }))
         if (dropped()) return
       }
-      const summary = verdict.summary
+      const summary = hide(verdict.summary)
       let reply: { status: number; body: unknown }
       try {
         reply = await ext.handle('send', {
@@ -410,7 +413,7 @@ export function createExternalReviews(c: {
           outcome: verdict.outcome === 'approved' ? 'succeeded' : 'failed',
           subject: summary.trim() === '' ? verdict.outcome : firstLine(summary.trim()).slice(0, 120),
           // Outside a convergence Run no review.json is read, so the findings travel in the body (final fix wave B4)
-          body: convergence ? summary : bodyWithIssues(summary, verdict.issues)
+          body: convergence ? summary : bodyWithIssues(summary, issues)
         })
       } catch (e) {
         reply = { status: 500, body: { error: e instanceof Error ? e.message : String(e) } }

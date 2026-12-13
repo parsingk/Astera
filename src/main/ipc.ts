@@ -3934,7 +3934,7 @@ export function registerIpc(
         resolveProjectRootFrom({
           cwd,
           repoPaths: core.worktrees.list().map((w) => w.repoPath),
-          projectPaths: await core.history.knownProjectPaths(),
+          projectPaths: await core.history.accountProjectPaths(),
           repoRoot
         }),
       // 코디네이터가 --validate 에 넣을 목록. 조립은 하지 않으므로

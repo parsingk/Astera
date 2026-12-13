@@ -231,6 +231,17 @@ describe('the rows and tabs of ACP sessions', () => {
     expect(acpTabOf(noCwd, 'D:/known')).toEqual({ id: 'acp_0123456789ab', route: 'D:/known', cwd: 'D:/known', title: 'Fix', agentName: null, alive: true, lifecycle: null })
   })
 
+  it('a chat tab carries skipsChecks from its row, and drops it when the row read again does not say it', () => {
+    const [on] = acpRowsOf([row({ skipsChecks: true })])
+    const tab = acpTabOf(on, 'D:/p')
+    expect(tab.skipsChecks).toBe(true)
+    const [off] = acpRowsOf([row({})])
+    expect(acpTabOf(off, 'D:/p')).not.toHaveProperty('skipsChecks')
+    expect(withAcpRow(tab, off)).not.toHaveProperty('skipsChecks')
+    expect(sameAcpTab(tab, withAcpRow(tab, off))).toBe(false)
+    expect(sameAcpTab(tab, withAcpRow(tab, on))).toBe(true)
+  })
+
   it('names a tab by its title and agent', () => {
     const base: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/p', cwd: 'D:/p', title: null, agentName: 'Gemini CLI', alive: true, lifecycle: 'ready' }
     expect(acpTabTitle(base)).toBe('Gemini CLI')

@@ -149,6 +149,8 @@ export interface AcpSessionManager {
   start(): Promise<void>
   create(o: AcpSessionCreate, c: { callerBoxed: boolean }): Promise<HostSession>
   rows(): HostSession[]
+  /** `rows`, each chat's `skipsChecks` settled against Astera's permission mode, which is read once for the whole list. */
+  listRows(): Promise<HostSession[]>
   /** The sessions whose agent process is alive now (the test `rows` gives `alive`); title is the row's (the name a person gave
    *  it first), or the agent's name, or the id. */
   live(): Array<{ id: string; cwd: string; title: string }>
@@ -1120,8 +1122,21 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   const aliveOf = (s: Live): boolean => s.conn !== null && !s.conn.hasExited()
   const lifecycleOf = (s: Live): AcpLifecycle => s.rec.lifecycle
 
-  function rowOf(s: Live): HostSession {
+  /** Astera's permission mode as `permission` reads it: an unreadable file is manual. */
+  async function appMode(): Promise<'yolo' | 'manual'> {
+    try {
+      return await d.permissionMode()
+    } catch {
+      return 'manual'
+    }
+  }
+
+  /** A row. `mode` is Astera's permission mode, which a chat with no choice of its own follows (as `permission` does);
+   *  without it (`rows`, and the row a create or a resume answers, which read no setting) only a chat's own bypass is
+   *  marked; `listRows` settles the rest. */
+  function rowOf(s: Live, mode?: 'yolo' | 'manual'): HostSession {
     const r = s.rec
+    const skips = r.bypass === true || (typeof r.bypass !== 'boolean' && mode === 'yolo')
     const custom = customTitleOf(r)
     return {
       id: r.id,
@@ -1129,6 +1144,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       // The name a person gave it, while it has one (release step 7)
       title: custom ?? r.title,
       ...(custom !== undefined ? { customTitle: custom } : {}),
+      ...(skips ? { skipsChecks: true as const } : {}),
       accountId: null,
       cwd: r.cwd,
       alive: aliveOf(s),
@@ -1517,7 +1533,11 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
     conversationHolder: (conversationId) => ownHolderOf(conversationId),
 
-    rows: () => [...sessions.values()].map(rowOf),
+    rows: () => [...sessions.values()].map((s) => rowOf(s)),
+    listRows: async () => {
+      const mode = await appMode()
+      return [...sessions.values()].map((s) => rowOf(s, mode))
+    },
     live: () => [...sessions.values()].filter(aliveOf).map((s) => ({ id: s.rec.id, cwd: s.rec.cwd, title: customTitleOf(s.rec) || s.rec.title || s.rec.agent.name || s.rec.id })),
     has: (id) => sessions.has(id),
     record: (id) => {

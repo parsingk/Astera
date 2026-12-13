@@ -531,6 +531,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       ...(s.ptyId !== null ? { ptyId: s.ptyId } : {}),
       agent: { id: catalogIdOf({ id: r.agentId, command: r.command, args: [], preset: r.preset }), instanceId: r.agentId, name: r.name, adapter: 'pty' },
       sources: sourcesOf('terminal', undefined, { preset: r.preset, status: r.status }),
+      ...(r.skipsChecks === true ? { skipsChecks: true as const } : {}),
       ...(r.slack !== undefined ? { slack: r.slack } : {}),
       ...(r.slackThread !== undefined ? { slackThread: r.slackThread } : {})
     }
@@ -589,6 +590,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   /** A start nothing refused: what its pty is opened with, and the session's files. */
   interface Prepared {
     ask: boolean
+    /** The start gave the agent its skip flag (a ticked box, or Astera's bypass with no choice, and not an unreadable OpenCode). */
+    skip: boolean
     sessionDir: string
     launch: TerminalLaunch
     file: string
@@ -664,7 +667,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       prependToPath(env, path.dirname(orch.cliPath))
     }
     Object.assign(env, unreadable ? {} : mintGateway(), launch.env)
-    return { ask, sessionDir, launch, file: resolved.file, args: resolved.args, env, ...(guide !== undefined ? { guide } : {}) }
+    return { ask, skip, sessionDir, launch, file: resolved.file, args: resolved.args, env, ...(guide !== undefined ? { guide } : {}) }
   }
 
   /** The session's files, each written whole through a temp file of its own, and agy's capture script or OpenCode's shared plugin beside them. */
@@ -756,6 +759,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       ...(o.slack === true ? { slack: true } : {}),
       ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}),
       ...(o.limitResume !== undefined ? { limitResume: o.limitResume } : {}),
+      ...(p.skip ? { skipsChecks: true as const } : {}),
       ask: p.ask,
       status: p.launch.status,
       ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {}),
@@ -873,6 +877,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       name: reg.name,
       command: reg.command,
       conversationId: conversation,
+      ...(p.skip ? { skipsChecks: true as const } : {}),
       ask: p.ask,
       status: p.launch.status,
       ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {})
@@ -880,6 +885,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     const updated = (r: AgentTerminalRecord): AgentTerminalRecord => {
       const next = { ...r, ...patch }
       if (patch.statusReason === undefined) delete next.statusReason
+      if (!p.skip) delete next.skipsChecks
       return next
     }
     s.rec = updated(s.rec)

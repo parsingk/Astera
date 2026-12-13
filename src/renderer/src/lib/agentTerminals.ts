@@ -42,6 +42,11 @@ export interface AgentTerminalRow {
   state: string
   agent: { id: string; instanceId: string; name: string; adapter: 'pty' }
   customTitle?: string
+  /** Where the Host reads the session's facts (`sourcesOf`): its `status` is `'none'` when the launch could not wire the
+   *  session's state, so no state is ever reported for it. */
+  sources?: { status?: string }
+  /** The session runs without permission checks (the Host's `skipsChecks`). */
+  skipsChecks?: true
 }
 
 /** An agent terminal session's tab as the app holds it: its tab is `key` (`sessionTab(sessionId)`). `termId` is the
@@ -63,6 +68,11 @@ export interface AgentTerminalTab {
   /** The name a person gave the session (release step 7, the Host's `customTitle`), the tab's label alone while set.
    *  Absent or null for none. */
   customTitle?: string | null
+  /** The Host's row says this session never reports its state (`sources.status` is `'none'`), so a send from the app can
+   *  never see it free. Absent when the state is wired, even if it is not known yet. */
+  statusless?: true
+  /** The Host's row says the session runs without permission checks: the status bar says so. Absent otherwise. */
+  skipsChecks?: true
 }
 
 /** A registration New Session › Terminal offers to open as a terminal session. */
@@ -108,7 +118,9 @@ export function agentTerminalTabOf(row: AgentTerminalRow, termId: string, route:
     state: stateOf(row.state),
     prompt: null,
     route,
-    ...(customTitle !== null ? { customTitle } : {})
+    ...(customTitle !== null ? { customTitle } : {}),
+    ...(isRecord(row.sources) && row.sources.status === 'none' ? { statusless: true as const } : {}),
+    ...(row.skipsChecks === true ? { skipsChecks: true as const } : {})
   }
 }
 
@@ -145,7 +157,9 @@ const sameTab = (a: AgentTerminalTab, b: AgentTerminalTab): boolean =>
   a.state === b.state &&
   a.prompt === b.prompt &&
   a.route === b.route &&
-  (a.customTitle ?? null) === (b.customTitle ?? null)
+  (a.customTitle ?? null) === (b.customTitle ?? null) &&
+  a.statusless === b.statusless &&
+  a.skipsChecks === b.skipsChecks
 
 /** A tab after main's push for its session: its state, its prompt and whether it lives. A push carries the agent's title
  *  only now and then, so one without keeps the tab's; the name a person gave the session (release step 7) is set or
@@ -338,11 +352,26 @@ export async function sendAgentTerminalCreate(
   args: Record<string, unknown>,
   f: { cwd: string; agentName: string }
 ): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
-  const r = await call('sessions-create', args)
+  let r = await call('sessions-create', args)
+  // A dialog that still reads the registration as Antigravity after it was edited to another agent sends a limit-resume
+  // choice the Host refuses: the start goes again without it, as the Host's own coordinator start does (agentCoordinator)
+  if (args.limitResume !== undefined && r.status === 409 && isRecord(r.body) && r.body.code === 'LIMIT_RESUME_UNSUPPORTED') {
+    const { limitResume: _dropped, ...without } = args
+    r = await call('sessions-create', without)
+  }
   const [row] = r.status === 200 ? agentTerminalRowsOf([r.body]) : []
   // Its calls go through the folder it was started in
   if (row) return { tab: agentTerminalTabOf(row, row.id, f.cwd) }
   return { refusal: agentTerminalRefusalMessage(r, { agent: f.agentName }) }
+}
+
+/** The Host's row of one agent terminal session, read from its folder's list (`sessions-list`, `acp: true`) for a tab
+ *  adopted after startup, whose row no create or resume answered: null when the list was refused, could not be read or
+ *  holds no such session, and the tab then stays as it is. */
+export async function readAgentRow(call: AcpCall, id: string): Promise<AgentTerminalRow | null> {
+  const r = await call('sessions-list', { acp: true }).catch(() => null)
+  if (r?.status !== 200) return null
+  return agentTerminalRowsOf(r.body).find((x) => x.id === id) ?? null
 }
 
 /** An ended session started again on its own conversation (`sessions-resume`): its row, or the refusal in the app's

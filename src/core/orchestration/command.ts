@@ -12,7 +12,7 @@ import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type StopResult, type WaitEndi
 import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
-import { ACP_IMAGE_MAX_BYTES } from '../acp/attachmentLimits'
+import { ACP_IMAGES_TOTAL_MAX_BYTES, ACP_IMAGE_MAX_BYTES } from '../acp/attachmentLimits'
 import { promises as fsp, statSync } from 'node:fs'
 import nodePath from 'node:path'
 import {
@@ -239,6 +239,12 @@ export interface HostSession {
   title: string | null
   /** The name a person gave an agent session (release step 7, `agent-rename`); absent for none, and for every other row. */
   customTitle?: string
+  /** An agent session (`agt_`, `acp_`) that runs without permission checks: a terminal whose last start gave the agent its
+   *  skip flag, or a chat whose permission requests Astera answers itself (its own bypass, or none and Astera's mode is
+   *  bypass). Absent otherwise, for every other row, and for an agent's own mode (Antigravity Auto, an OpenCode whose
+   *  version could not be read). A chat that follows Astera's mode has no choice of its own, so only `sessions list`
+   *  settles it for that chat: a create or resume answer leaves it out. */
+  skipsChecks?: true
   accountId: string | null
   cwd: string | null
   alive: boolean
@@ -307,6 +313,9 @@ export interface AcpSessionCreate {
  *  structural port, so nothing in core imports the Host. */
 export interface AcpSessionsPort {
   rows(): HostSession[]
+  /** The rows `sessions list` answers: as `rows`, with each chat's `skipsChecks` settled against Astera's permission mode,
+   *  read once for the whole list. Optional: a port without it lists `rows`. */
+  listRows?(): Promise<HostSession[]>
   has(id: string): boolean
   record(id: string): { createdBy?: string } | undefined
   /** Rejects, before anything is written or spawned: `ENFORCE_UNAVAILABLE: acp-agent` / `SANDBOX_UNAVAILABLE:
@@ -1847,6 +1856,7 @@ async function acpAttachmentsOf(
   }
   if (acp.promptCapabilities?.(id)?.image !== true)
     return { status: 409, body: { error: `session ${id}'s agent does not take images`, code: 'ATTACHMENT_UNSUPPORTED' } }
+  let total = 0
   for (const a of images) {
     let size: number
     try {
@@ -1857,6 +1867,9 @@ async function acpAttachmentsOf(
       return bad('an image attachment could not be found')
     }
     if (size > ACP_IMAGE_MAX_BYTES) return bad(`an image attachment is at most ${ACP_IMAGE_MAX_BYTES / 1024 / 1024} MiB`)
+    total += size
+    // Defence only: the app sends images past the budget as links, so a send never reaches it
+    if (total > ACP_IMAGES_TOTAL_MAX_BYTES) return coded(400, `the images of one message are at most ${ACP_IMAGES_TOTAL_MAX_BYTES / 1024 / 1024} MiB in all`, 'ATTACHMENTS_TOO_LARGE')
   }
   return out
 }
@@ -1933,7 +1946,7 @@ function taskScopeRefusal(s: OrchState, caller: RuleCaller, taskId: string): Rep
 }
 function runScopeRefusal(s: OrchState, caller: RuleCaller, runId: string): Reply | null {
   const scope = callerScopeOf(s, { sessionId: caller.sessionId, agent: agentCaller(caller) })
-  if (!scopeBinds(scope) || !s.runs.some((r) => r.id === runId) || runInScope(scope, runId)) return null
+  if (!scopeBinds(scope) || (!s.runs.some((r) => r.id === runId) && !s.jobs.some((j) => j.id === runId)) || runInScope(scope, runId)) return null
   return denied(`run ${runId} is not a Run this session works on`)
 }
 
@@ -2915,6 +2928,7 @@ export async function handleCommand(
   if (cmd === 'agent-send') {
     const id = str(args.id)
     if (id === null) return bad('--id is required: an agent session id')
+    if (typeof args.text === 'string' && args.text.trim() === '') return coded(400, 'there is no text to type', 'EMPTY_TEXT')
     const text = str(args.text)
     if (text === null) return bad('--text is required: what to type')
     if (args.by !== 'schedule' && args.by !== 'slack' && args.by !== 'person') return bad("--by must be 'schedule', 'slack' or 'person'")
@@ -6739,7 +6753,7 @@ export async function handleCommand(
         // as every terminal (S5b ruling R9).
         const acp = deps.acpSessions
         let rows = args.acp === true ? [...(deps.agentTerminals?.list() ?? [])] : await deps.listSessions()
-        if (acp) rows = [...rows, ...acp.rows().filter((x) => acpScopeRefusal(acp, caller, x.id) === null)]
+        if (acp) rows = [...rows, ...(acp.listRows ? await acp.listRows() : acp.rows()).filter((x) => acpScopeRefusal(acp, caller, x.id) === null)]
         // `--project`: a session whose folder is inside the project, or one a Run of the project's Jobs
         // started, a worker (its Dispatch) or a coordinator (the Run's slot), wherever its worktree is.
         if (inProject.project) {

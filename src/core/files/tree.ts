@@ -130,7 +130,7 @@ export async function resolveProjectRootFrom(a: {
   cwd: string
   /** 워크트리 레지스트리의 repoPath 들. 앞선다. */
   repoPaths: readonly string[]
-  /** 기록이 아는 프로젝트 경로들(HistoryIndex.knownProjectPaths, 또는 Host 의 ProjectPathListing). */
+  /** 기록이 아는 프로젝트 경로들(HistoryIndex.accountProjectPaths, 또는 Host 의 ProjectPathListing). */
   projectPaths: readonly string[]
   repoRoot(dir: string): Promise<string | null>
 }): Promise<string> {

@@ -87,7 +87,7 @@ const isOpenIn = (s: OrchState, dispatchId: string): boolean => {
 }
 
 const oneLine = (text: string): string => text.replace(/\s*[\r\n]+\s*/g, ' ').trim()
-const agentWords = (text: string): string => oneLine(text).slice(0, AGENT_TEXT_IN_REASON)
+const agentWords = (text: string): string => oneLine(redactAgentText(text, Number.MAX_SAFE_INTEGER)).slice(0, AGENT_TEXT_IN_REASON)
 const errorText = (body: unknown): string => {
   if (typeof body === 'string') return body
   const e = (body as { error?: unknown } | null)?.error
@@ -510,7 +510,8 @@ export function createExternalWorks(c: {
       stop()
       if (dropped()) return
       // The report is the agent's last message, after its last tool call: what it said before is narration (C1)
-      const text = turn.finalText.trim()
+      // Redacted before anything is stored: the report lands in the orchestration state and is shown (S5 Ruling)
+      const text = redactAgentText(turn.finalText, Number.MAX_SAFE_INTEGER).trim()
       const first = text.split(/\r?\n/, 1)[0] ?? ''
       const failed = FAILED_MARK.test(first)
       let reply: { status: number; body: unknown }

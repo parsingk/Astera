@@ -524,7 +524,7 @@ export type AgentInstance =
       readonly preset?: string
     }
 
-/** Whether an agent may take a role now, and why not when it may not (the reason ends in its code, as AUTH_REQUIRED). */
+/** Whether an agent may take a role now, and why not when it may not (a reason that has a code starts with it, as `AUTH_REQUIRED: …`; a policy reason has none). */
 export interface AgentRoleAdmission {
   readonly role: AgentRole
   readonly eligible: boolean
@@ -853,6 +853,9 @@ export interface HostSession {
   readonly id: string
   readonly kind: 'terminal' | 'chat'
   readonly title: string | null
+  /** An agent session that runs without permission checks; absent otherwise. A chat with no choice of its own follows
+   *  Astera's permission mode, which only `sessions list` settles for it: a `sessions create` answer leaves it out. */
+  readonly skipsChecks?: true
   readonly accountId: string | null
   readonly cwd: string | null
   readonly alive: boolean

@@ -468,6 +468,12 @@ describe('the + button', () => {
     expect(pane).toMatch(/onComposerFiles\(files\)[\s\S]*onAttachFiles=\{onComposerFiles\}/)
   })
 
+  it('the Claude pane shuts nothing; the optional attachDisabled is an agent chat\'s', () => {
+    expect(pane).not.toContain('attachDisabled')
+    expect(thread).toContain('attachDisabled?: boolean | undefined')
+    expect(attach).toContain('disabled={disabled}')
+  })
+
   it('with no handler the button is not drawn', () => {
     expect(attach).toMatch(/onPick === null\) return null/)
   })

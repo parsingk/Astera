@@ -20,7 +20,7 @@ export function createAgentInput(d: {
   agentPty(id: string): string | null
   write(pty: string, data: string, by?: { person: true }): void
   lastOutput(pty: string): number | null
-  acp(): Pick<AcpSessionManager, 'has' | 'send'> | null
+  acp(): Pick<AcpSessionManager, 'has' | 'send' | 'record'> | null
   wait?: (ms: number) => Promise<void>
   now?: () => number
 }): AgentInput {
@@ -38,13 +38,18 @@ export function createAgentInput(d: {
     return p
   }
 
-  const toAcp = async (acp: Pick<AcpSessionManager, 'send'>, id: string, text: string): Promise<AgentInputResult> => {
+  const toAcp = async (acp: Pick<AcpSessionManager, 'send' | 'record'>, id: string, text: string): Promise<AgentInputResult> => {
     try {
       await acp.send(id, text)
       return { ok: true }
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code
-      if (code === 'BUSY') return { ok: false, code: 'BUSY', reason: 'not-ready' }
+      if (code === 'BUSY') {
+        // The manager refuses any lifecycle but ready; one with no agent behind it is an ended chat, a starting one is not
+        const lifecycle = acp.record(id)?.lifecycle
+        if (lifecycle === 'closing' || lifecycle === 'closed' || lifecycle === 'failed' || lifecycle === 'disconnected') return { ok: false, code: 'ENDED' }
+        return { ok: false, code: 'BUSY', reason: 'not-ready' }
+      }
       if (code === 'NOT_FOUND') return { ok: false, code: 'NOT_FOUND' }
       throw e
     }

@@ -116,8 +116,8 @@ process.stdin.on('error', () => {})
 const AGY_REQUIRE_CAPTURE = 'require(process.env.ASTERA_AGY_CAPTURE)'
 /** A program name the `.\<name>` of the statusLine carries as it is. */
 const PLAIN_PROGRAM = /^[A-Za-z0-9._-]+$/
-/** What cmd acts on in a line after it expands `%ASTERA_AGY_NODE_DIR%` into it. */
-const CMD_ACTS_ON = /[%&|<>^"]/
+/** What cmd acts on in a line after it expands `%ASTERA_AGY_NODE_DIR%` into it (`!` too: delayed expansion eats it). */
+const CMD_ACTS_ON = /[%&|<>^"!]/
 
 /**
  * agy's statusLine command and the variables it reads.
@@ -161,7 +161,8 @@ type Options = {
   /** The session's own "run without permission checks" (release step 5, Task 7a: the start form's box, ticked): the
    *  agent's own flag that approves without asking, agy `--dangerously-skip-permissions` (with no `agentMode` in its
    *  settings), OpenCode `--auto`. Each is one argument of this run, written nowhere, so a resume passes it again. `ask`
-   *  wins over it. Absent under the app-wide bypass alone, and the agent runs in its own mode (ADR-UA-16, ADR-UA-17). */
+   *  wins over it. Set when the session asks for it, or under the app-wide bypass when the session names no choice of its own
+   *  (`ticked` in host/agentTerminals.ts: `o.bypass === true || (o.bypass === undefined && !ask)`) (ADR-UA-16, ADR-UA-17). */
   skipPermissions?: boolean
   /** The OpenCode version the Host read for its gate; null when it could not. From 2.0 the session opens on a private
    *  server and reports its state in OSC 7501 itself. */
