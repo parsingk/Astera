@@ -17,8 +17,9 @@
 // - **The environment**: the agent's own (agentChildEnv: without Astera's keys, the parent session's identity and the
 //   Host's switches), then what a Claude terminal gets from Astera (the CLI with its shuttle on PATH, the profile, the
 //   skills, the session id), a workload token with no shared server granted, and the launch's own variables. An OpenCode
-//   start on a model profile (model profiles design 3.3) reads the profile and checks its Ollama first, refused before
-//   anything is written; its inline config is the launch's, and its record keeps the binding it started on.
+//   start on a model profile (model profiles design 3.3) reads the profile with the request's refusals, and checks its
+//   Ollama once the start's cheap refusals have passed, before anything is written or minted; its inline config is the
+//   launch's, and its record keeps the binding it started on.
 // - **The pty** is opened in the Host's registry under an `agent` note and announced to no app.
 // - **Where a session stands** (Task 5). agy's state is the OSC 7501 records in its pty's output (one data subscription
 //   for the manager, routed by pty id); OpenCode's is the `status.json` its plugin writes. agy's `status.json`, written by
@@ -71,9 +72,9 @@ import { sandboxUnavailable } from '../core/sandbox/unavailable'
 import { prependToPath } from '../core/sessions/manager'
 import { checkCwd } from '../core/sessions/pathProbe'
 import { EXTERNAL_AGENT_ID, presetOf, REVIEWER_PRESETS, type ExternalReviewer, type PresetKey } from '../core/settings/externalReviewers'
-import { modelProfileStart } from '../core/modelProfiles/start'
+import { modelProfileStart, type ModelProfileStart } from '../core/modelProfiles/start'
 import { modelBindingOf } from '../core/modelProfiles/store'
-import type { ModelBinding, ModelProfilesPort } from '../core/modelProfiles/types'
+import type { ModelProfilesPort } from '../core/modelProfiles/types'
 import { checkConversationStore, conversationOpen } from './agentConversation'
 import type { PtyRegistry } from './registry'
 import { sourcesOf } from './sessions'
@@ -617,13 +618,14 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
    *  coordinator's launch prompt); a resume never passes one. `coordinator`: a Run's coordinator, refused where it could
    *  not coordinate. `bypass`: the session's own choice (release step 5, Task 7a), which needs no settings file; absent,
    *  Astera's permission mode is read. `conversationStore`: the store a new start's `resume` was read from (release step 6),
-   *  checked against the agent and its settled version before anything is read, written or minted. `modelConfig`: the
-   *  inline config of the model profile an OpenCode start runs on (modelProfileStart), handed to the launch. */
+   *  checked against the agent and its settled version before anything is read, written or minted. `model`: the model
+   *  profile an OpenCode start runs on (modelProfileStart): its inline config is handed to the launch, and its Ollama is
+   *  checked once every other refusal here has passed, before the token is minted. */
   async function prepare(
     reg: ExternalReviewer,
     id: string,
     cwd: string,
-    o: { resume?: string; conversationStore?: AgentHistoryStore; initialPrompt?: string; coordinator?: true; bypass?: boolean; modelConfig?: Record<string, unknown> } = {}
+    o: { resume?: string; conversationStore?: AgentHistoryStore; initialPrompt?: string; coordinator?: true; bypass?: boolean; model?: ModelProfileStart } = {}
   ): Promise<Prepared> {
     const { resume, initialPrompt } = o
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
@@ -659,7 +661,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     }
     const guide = unreadable ? undefined : await readGuide()
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, ...(skip ? { skipPermissions: true } : {}), opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}), ...(o.modelConfig !== undefined ? { modelConfig: o.modelConfig } : {}) })
+    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, ...(skip ? { skipPermissions: true } : {}), opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}), ...(o.model !== undefined ? { modelConfig: o.model.config } : {}) })
     if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
     const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
     if (!resolved.ok) {
@@ -667,6 +669,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       if (resolved.missing) throw cannotStart(reg, resolved.error)
       throw coded(`${reg.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', reg.name)
     }
+    // The model profile's Ollama, a request: after every cheap refusal, before the token is minted
+    if (o.model !== undefined) await o.model.check()
 
     const env = agentChildEnv(base, d.platform)
     const orch = unreadable ? undefined : d.orchEnv()
@@ -730,8 +734,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     // Antigravity's alone: refused before anything is written
     if (o.limitResume !== undefined && preset !== 'antigravity')
       throw coded(`${reg.name} cannot be asked to go on when its limit lifts: that is for Google Antigravity`, 'LIMIT_RESUME_UNSUPPORTED', reg.name)
-    // The model profile it names (OpenCode's alone), read and its Ollama checked once, here: refused before anything is
-    // written or started, and never a start without it
+    // The model profile it names (OpenCode's alone), read here with the request's refusals; its Ollama is checked in
+    // `prepare`, after the start's own. Refused before anything is written or started, and never a start without it
     const model = o.modelProfile !== undefined ? await modelProfileStart(d.modelProfiles, o.modelProfile, { name: reg.name, opencode: preset === 'opencode' }) : undefined
     let id = newAgentTerminalId()
     while (sessions.has(id)) id = newAgentTerminalId()
@@ -749,20 +753,14 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
 
   /** A create past the refusals of the request itself: a start's own refusals, then the files, the pty and the record.
    *  `model`: the model profile it starts on, as modelProfileStart answered it. */
-  async function start(
-    o: AgentTerminalCreate,
-    reg: ExternalReviewer,
-    preset: PresetKey,
-    id: string,
-    model?: { binding: ModelBinding; config: Record<string, unknown> }
-  ): Promise<HostSession> {
+  async function start(o: AgentTerminalCreate, reg: ExternalReviewer, preset: PresetKey, id: string, model?: ModelProfileStart): Promise<HostSession> {
     const p = await prepare(reg, id, o.cwd, {
       // A past conversation is the agent's resume input, on a new session
       ...(o.conversation !== undefined ? { resume: o.conversation.id, conversationStore: o.conversation.store } : {}),
       ...(o.initialPrompt !== undefined ? { initialPrompt: o.initialPrompt } : {}),
       ...(o.coordinator === true ? { coordinator: true as const } : {}),
       ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}),
-      ...(model !== undefined ? { modelConfig: model.config } : {})
+      ...(model !== undefined ? { model } : {})
     })
 
     // A start's own minted id (OpenCode 2.x), or the past conversation it is opened on (agy's own id arrives later)

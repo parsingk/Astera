@@ -803,6 +803,13 @@ describe('humanFor', () => {
       ).toBe(['ALIVE  working  agt_1  terminal  -  build [ollama · gpt-oss:20b]', 'ALIVE  working  s1     terminal  -  repo'].join('\n'))
     })
 
+    it('sessions list gives a row with no title the model alone, with no space before it', () => {
+      for (const title of [null, '', undefined])
+        expect(humanFor('sessions-list', { sessions: [{ id: 'agt_1', kind: 'terminal', title, alive: true, state: 'working', model }] }), String(title)).toBe(
+          'ALIVE  working  agt_1  terminal  -  [ollama · gpt-oss:20b]'
+        )
+    })
+
     it('sessions read starts with the model line, for a terminal and a chat', () => {
       expect(humanFor('sessions-read', { id: 'agt_1', kind: 'terminal', alive: true, model, screen: ['c'], scrollback: ['a'] })).toBe(
         'model: GPT OSS (ollama · gpt-oss:20b)\na\nc'

@@ -91,6 +91,22 @@ describe('mergeOpencodeContent', () => {
     }
   })
 
+  // Fix round 1 (design 3.3, the profile wins): the person picked an Ollama profile for this session, so their own lists
+  // never keep Ollama off
+  it("turns Ollama on in the person's own provider lists, with a profile only", () => {
+    const profile = opencodeProfileConfig(binding())
+    expect(JSON.parse(mergeOpencodeContent('{"disabled_providers":["ollama","x"]}', { profile })).disabled_providers).toEqual(['x', 'opencode'])
+    expect(JSON.parse(mergeOpencodeContent('{"enabled_providers":["anthropic"]}', { profile })).enabled_providers).toEqual(['anthropic', 'ollama'])
+    expect(JSON.parse(mergeOpencodeContent('{"enabled_providers":["ollama","anthropic"]}', { profile })).enabled_providers).toEqual(['ollama', 'anthropic'])
+    // None of their own: none set
+    expect(JSON.parse(mergeOpencodeContent('{"disabled_providers":["x"]}', { profile }))).not.toHaveProperty('enabled_providers')
+    expect(JSON.parse(mergeOpencodeContent(undefined, { profile }))).not.toHaveProperty('enabled_providers')
+    // Without a profile neither list is touched
+    const own = '{"disabled_providers":["ollama","x"],"enabled_providers":["anthropic"]}'
+    expect(mergeOpencodeContent(own, { permission: ASK })).toBe(JSON.stringify({ disabled_providers: ['ollama', 'x'], enabled_providers: ['anthropic'], permission: ASK }))
+    expect(mergeOpencodeContent(own, {})).toBe(own)
+  })
+
   it('with neither part is the readable own object as it is, and {} for one it cannot read', () => {
     expect(mergeOpencodeContent('{"a":1}', {})).toBe('{"a":1}')
     expect(mergeOpencodeContent('{not json', {})).toBe('{}')

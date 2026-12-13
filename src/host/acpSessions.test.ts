@@ -2703,6 +2703,26 @@ describe('a model profile', () => {
     }
   })
 
+  // Fix round 1: the profile's Ollama is asked only once the folder and the version gate have passed
+  it("answers a missing folder and a refused version before asking the profile's Ollama", async () => {
+    const a = opencodeScripted()
+    const noFolder = portOf([GPT], async () => ({ ok: false, reason: 'unreachable' }))
+    const one = managerOf([a.reg], { spawn: a.factory, checkVersion: V2, modelProfiles: noFolder.port })
+    const missing = path.join(root, 'gone')
+    expect((await errorOf(one.m.create({ agentId: AGENT_ID, cwd: missing, modelProfile: GPT.id }, { callerBoxed: false }))).message).toBe(`CWD_MISSING: ${missing} does not exist`)
+    expect(noFolder.checks).toEqual([])
+    const tooOld = portOf([GPT], async () => ({ ok: false, reason: 'unreachable' }))
+    const two = managerOf([a.reg], {
+      spawn: a.factory,
+      checkVersion: async () => ({ version: '1.0.0', min: '1.19.6', refusal: 'OpenCode 1.0.0 is older than 1.19.6' }),
+      modelProfiles: tooOld.port
+    })
+    expect(await errorOf(two.m.create({ agentId: AGENT_ID, cwd, modelProfile: GPT.id }, { callerBoxed: false }))).toMatchObject({ code: 'UNSUPPORTED_VERSION', agent: 'OpenCode' })
+    expect(tooOld.checks).toEqual([])
+    expect([...one.spawns, ...two.spawns]).toEqual([])
+    expect(await readAcpRegistry(profileDir)).toEqual([])
+  })
+
   // Review Focus 4: two chats started at once on different profiles each get their own model
   it('gives two starts at once on different profiles each its own model', async () => {
     const a = opencodeScripted()

@@ -32,7 +32,9 @@ export function opencodeProfileConfig(b: ModelBinding, extraModels: readonly str
  *  - `permission` set when given (the ask launch's map: in place, where the person's own stood),
  *  - and with a `profile` (opencodeProfileConfig): its `ollama` provider beside the person's other providers, its model,
  *    and `disabled_providers` the person's then the profile's, each once. The person's other providers stay in the model
- *    menu (design 9, the builder's ruling): the start model is the profile's either way.
+ *    menu (design 9, the builder's ruling): the start model is the profile's either way. The person picked an Ollama
+ *    profile for this session, so it wins over their own lists (design 3.3): `ollama` leaves their `disabled_providers`,
+ *    and joins their `enabled_providers` when they keep one (none is added when they keep none).
  *  With only `permission` it is, byte for byte, what the ask launch wrote before profiles. Never throws. */
 export function mergeOpencodeContent(own: string | undefined, o: { permission?: unknown; profile?: Record<string, unknown> }): string {
   let base: Record<string, unknown> = {}
@@ -48,9 +50,10 @@ export function mergeOpencodeContent(own: string | undefined, o: { permission?: 
   if (p !== undefined) {
     out.provider = { ...(isObject(base.provider) ? base.provider : {}), ...(isObject(p.provider) ? p.provider : {}) }
     if (p.model !== undefined) out.model = p.model
-    const theirs: unknown[] = Array.isArray(base.disabled_providers) ? base.disabled_providers : []
+    const theirs: unknown[] = Array.isArray(base.disabled_providers) ? base.disabled_providers.filter((x) => x !== 'ollama') : []
     const profiles: unknown[] = Array.isArray(p.disabled_providers) ? p.disabled_providers : []
     out.disabled_providers = [...new Set([...theirs, ...profiles])]
+    if (Array.isArray(base.enabled_providers)) out.enabled_providers = [...new Set([...base.enabled_providers, 'ollama'])]
   }
   return JSON.stringify(out)
 }

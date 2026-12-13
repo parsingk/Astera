@@ -2589,6 +2589,7 @@ describe('agent terminals: a model profile', () => {
   })
 
   it('refuses an unknown or archived profile, another agent, and a failed check, and starts and writes nothing', async () => {
+    // The store's refusals read no version; the check runs after the version (fix round 1), and still nothing is written
     const cases: Array<[string, ExternalReviewer, ModelProfilesPort | undefined, Record<string, unknown>]> = [
       ['mp_000000000000', OPENCODE, portOf([GPT]).port, { code: 'MODEL_PROFILE_UNKNOWN' }],
       // A Host that keeps no store knows no profile
@@ -2599,14 +2600,39 @@ describe('agent terminals: a model profile', () => {
     ]
     for (const [modelProfile, reg, port, expected] of cases) {
       const { profileDir, cwd } = folders()
-      const { m, ptys, versions } = managerOf(profileDir, [reg], { ...V2, ...(port !== undefined ? { modelProfiles: port } : {}) })
+      // The manager's own version read, which records each agent it reads
+      const { m, ptys, versions } = managerOf(profileDir, [reg], port !== undefined ? { modelProfiles: port } : {})
       const e = await errorOf(m.create({ agentId: reg.id, cwd, modelProfile }, { callerBoxed: false }))
       expect(e, String(expected.code)).toMatchObject(expected)
       expect(ptys.opened).toEqual([])
-      expect(versions).toEqual([])
+      expect(versions).toEqual(expected.code === 'MODEL_PROFILE_CHECK_FAILED' ? [reg.id] : [])
       expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
       expect(m.list()).toEqual([])
     }
+  })
+
+  // Fix round 1: the profile's Ollama is asked only once the cheap refusals have passed
+  it("answers a missing folder, a refused version and a held conversation before asking the profile's Ollama", async () => {
+    const { profileDir, cwd, root } = folders()
+    const failing = () => portOf([GPT], async () => ({ ok: false, reason: 'unreachable' }))
+    const missing = path.join(root, 'gone')
+    const noFolder = failing()
+    const a = managerOf(profileDir, [OPENCODE], { ...V2, modelProfiles: noFolder.port })
+    expect((await errorOf(a.m.create({ agentId: OPENCODE.id, cwd: missing, modelProfile: GPT.id }, { callerBoxed: false }))).message).toBe(`CWD_MISSING: ${missing} does not exist`)
+    expect(noFolder.checks).toEqual([])
+    const tooOld = failing()
+    const b = managerOf(profileDir, [OPENCODE], { checkVersion: async () => ({ version: '1.0.0', min: '1.19.6', refusal: 'OpenCode 1.0.0 is older than 1.19.6' }), modelProfiles: tooOld.port })
+    expect(await errorOf(b.m.create({ agentId: OPENCODE.id, cwd, modelProfile: GPT.id }, { callerBoxed: false }))).toMatchObject({ code: 'UNSUPPORTED_VERSION', agent: 'OpenCode' })
+    expect(tooOld.checks).toEqual([])
+    // A conversation another session of this manager holds
+    const held = portOf([GPT])
+    const c = managerOf(profileDir, [OPENCODE], { ...V2, bypass: async () => true, modelProfiles: held.port })
+    const conversation = { id: 'ses_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3', store: 'opencode-v2' as const }
+    const first = await c.m.create({ agentId: OPENCODE.id, cwd, conversation }, { callerBoxed: false })
+    expect(await errorOf(c.m.create({ agentId: OPENCODE.id, cwd, conversation, modelProfile: GPT.id }, { callerBoxed: false }))).toMatchObject({ code: 'CONVERSATION_OPEN' })
+    expect(held.checks).toEqual([])
+    expect([...a.ptys.opened, ...b.ptys.opened]).toEqual([])
+    expect(c.ptys.opened.map((o) => o.meta?.id)).toEqual([first.id])
   })
 
   // Review Focus 4: two starts at once on different profiles each get their own model; nothing is shared between them

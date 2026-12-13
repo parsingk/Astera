@@ -1063,7 +1063,7 @@ export function humanFor(
             str(x.id),
             str(x.kind),
             x.sandboxed === true ? (typeof x.sandboxKind === 'string' ? x.sandboxKind : 'sandboxed') : '-',
-            model === null ? str(x.title) : `${str(x.title)} [${model.modelProviderId} · ${model.modelId}]`
+            model === null ? str(x.title) : [str(x.title), `[${model.modelProviderId} · ${model.modelId}]`].filter((t) => t !== '').join(' ')
           ]
         })
       )
