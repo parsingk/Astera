@@ -237,6 +237,7 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
     pruneReviewLogs: () => {},
     treeState: async () => 'same',
     pollMs: 50,
+    launch: { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
     resolve: async (r) => {
       const fake = fakeOfCommand(r.command)
       if (fake === undefined) return { ok: false, error: `no fake agent for ${r.command}` }

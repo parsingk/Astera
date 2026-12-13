@@ -23,6 +23,7 @@ import { codeSuffix } from '../../agents/errors'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpSession } from '../../acp/client'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
+import { applyRegistrationEnv } from '../../agents/registrationEnv'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
@@ -328,6 +329,23 @@ export function createExternalReviews(c: {
 
       const before = await ext.treeState(cwd)
       if (dropped()) return
+      // The launch gate, before the program is even looked for: a refusal or a throw fails the review as a version refusal does
+      let registrationEnv: Record<string, string>
+      try {
+        const s = c.getState()
+        const task = s.tasks.find((x) => x.id === taskId)
+        const run = task ? s.runs.find((x) => x.id === task.runId) : undefined
+        const verdict = await ext.launch.check(reviewer, {
+          taskId,
+          ...(task ? { runId: task.runId } : {}),
+          ...(run ? { jobId: run.jobId } : {})
+        })
+        if (dropped()) return
+        if (!verdict.ok) return await fail(`the external reviewer ${name} could not be started: ${verdict.refusal.message} (code ${verdict.refusal.code})`)
+        registrationEnv = verdict.env
+      } catch (e) {
+        return await fail(`the external reviewer ${name} could not be started: ${agentWords(e instanceof Error ? e.message : String(e))}`)
+      }
       const resolved = await (ext.resolve ?? resolveAgentCommand)(reviewer, ext.platform)
       if (dropped()) return
       if (!resolved.ok) return await fail(`the external reviewer ${name} could not be started: ${resolved.error}`)
@@ -335,11 +353,11 @@ export function createExternalReviews(c: {
       if (dropped()) return
       // Every start, so a reviewer downgraded since its Test is caught before it runs; asked with the environment the
       // reviewer gets in that folder
-      const gate = await (ext.versionCheck ?? checkAgentVersion)(reviewer, { platform: ext.platform, env: baseEnv })
+      const gate = await (ext.versionCheck ?? checkAgentVersion)(reviewer, { platform: ext.platform, env: applyRegistrationEnv({ ...baseEnv }, registrationEnv, ext.platform) })
       if (dropped()) return
       if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
-      let env = agentChildEnv(baseEnv, ext.platform)
+      let env = applyRegistrationEnv(agentChildEnv(baseEnv, ext.platform), registrationEnv, ext.platform)
       // The review's model profile (model profiles design 3.7), as for a worker's attempt (externalProfile.ts): read as
       // it is now and checked after the version gate, recorded before the spawn, and a refusal fails the review
       let binding: ModelIdentity | null = null

@@ -24,6 +24,7 @@ import { codeSuffix } from '../../agents/errors'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
+import { applyRegistrationEnv } from '../../agents/registrationEnv'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
@@ -446,6 +447,17 @@ export function createExternalWorks(c: {
       // refuses a first attempt, and a repair opened on a verdict (universal agents Task 17) is refused here
       if (workSandboxed(s0, task))
         return await fail(`the external agent ${name} cannot work this Task: its work must run in a sandbox, and an external agent cannot be sandboxed.`)
+      // The launch gate, before anything of this start is written or run: a refusal or a throw ends the attempt, and
+      // the version probe and the child get the registration's env
+      let registrationEnv: Record<string, string>
+      try {
+        const verdict = await ext.launch.check(agent, { taskId, runId: task.runId, ...(run0 ? { jobId: run0.jobId } : {}) })
+        if (dropped()) return
+        if (!verdict.ok) return await fail(`the external agent ${name} could not be started: ${verdict.refusal.message} (code ${verdict.refusal.code})`)
+        registrationEnv = verdict.env
+      } catch (e) {
+        return await fail(`the external agent ${name} could not be started: ${agentWords(e instanceof Error ? e.message : String(e))}`)
+      }
       const revision = revisionSectionOf(s0, task)
       // A repair is told what failed, read from the same state as an account worker's repair spec is (repairSectionOf)
       const attempt = s0.dispatches.find((x) => x.id === d.id)
@@ -470,11 +482,11 @@ export function createExternalWorks(c: {
       if (dropped()) return
       // Every start, so an agent downgraded since its Test is caught before it runs; asked with the environment the
       // agent gets in that folder
-      const gate = await (ext.versionCheck ?? checkAgentVersion)(agent, { platform: ext.platform, env: baseEnv })
+      const gate = await (ext.versionCheck ?? checkAgentVersion)(agent, { platform: ext.platform, env: applyRegistrationEnv({ ...baseEnv }, registrationEnv, ext.platform) })
       if (dropped()) return
       if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
-      let env = agentChildEnv(baseEnv, ext.platform)
+      let env = applyRegistrationEnv(agentChildEnv(baseEnv, ext.platform), registrationEnv, ext.platform)
       // The Task's model profile (model profiles design 3.7), read as it is now and its Ollama checked, after the version
       // gate and before the spawn: a refusal fails this attempt, and none starts without it. The binding is recorded first.
       if (task.modelProfileId !== undefined) {

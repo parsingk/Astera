@@ -672,6 +672,7 @@ async function main(): Promise<void> {
   const wiring = spawner
     ? composeHostDriving({
         profileDir,
+        launch,
         platform: process.platform,
         env: process.env,
         registry,

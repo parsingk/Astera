@@ -202,6 +202,7 @@ async function boot(p: { profileDir: string; home: string }, startedAt: string, 
   } satisfies HostSpawner
 
   const wiring: HostDrivingWiring = composeHostDriving({
+    launch: { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
     profileDir: p.profileDir,
     platform: process.platform,
     env: { PATH: process.env.PATH },

@@ -146,6 +146,7 @@ function gate(o: { mode?: string; permission?: AgentPermissionMode; coordinator?
     specsDir,
     external: {
       settings: async () => ({ reviewers: [AGENT], reviewBy: null }),
+      launch: { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
       handle: (cmd, args) => handleCommand(deps, { sessionId: HOST_CALLER }, cmd, args),
       spawn: (file, args, opts) => {
         const proc = nodeProcFactory(file, args, opts)

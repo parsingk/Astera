@@ -22,6 +22,7 @@ import type { ProcLike } from '../../sessions/proc'
 import type { AgentPermissionMode } from '../../types'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import type { ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
+import type { LaunchGate } from '../../agents/launchGate'
 
 const NOW = '2026-11-27T00:00:00.000Z'
 const AGENT_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -83,6 +84,8 @@ interface RigOpts {
   modelProfiles?: ModelProfilesPort
   /** The environment the agent starts from (ExternalWorkDeps.env); by default PATH alone */
   env?: NodeJS.ProcessEnv
+  /** The launch gate; by default one that lets every start through with no env */
+  launch?: LaunchGate
 }
 
 function rig(o: RigOpts = {}) {
@@ -181,6 +184,7 @@ function rig(o: RigOpts = {}) {
     askMs: 150,
     cancelMs: 300,
     permissionMode: async () => o.permission ?? 'yolo',
+    launch: o.launch ?? { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
     resolve: o.resolve ?? (async () => ({ ok: true as const, file: process.execPath, args: [AGENT_JS, o.mode ?? 'works', ...(o.agentArgs ?? [])] })),
     ...(o.versionCheck ? { versionCheck: o.versionCheck } : {})
   }
@@ -200,6 +204,58 @@ function rig(o: RigOpts = {}) {
     dispatch: (id: string) => state.dispatches.find((x) => x.id === id)!
   }
 }
+
+describe('external agent work — the launch gate', () => {
+  const REFUSAL = {
+    code: 'AGENT_UNTRUSTED' as const,
+    message: 'The agent My Agent is not allowed to run yet: a person has not confirmed its current command and environment.',
+    nextSteps: [],
+    details: { registrationId: AGENT.id, name: 'My Agent' }
+  }
+  it('fails an attempt of an untrusted agent with the code and starts nothing', async () => {
+    let versionAsked = 0
+    const r = rig({
+      agents: [{ ...AGENT, name: 'My Agent' }],
+      launch: { check: async () => ({ ok: false as const, refusal: REFUSAL }) },
+      versionCheck: async () => (versionAsked++, null)
+    })
+    await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    expect(r.state().gates[0].question).toContain(
+      'the external agent My Agent could not be started: The agent My Agent is not allowed to run yet: a person has not confirmed its current command and environment. (code AGENT_UNTRUSTED)'
+    )
+    expect(r.spawned).toHaveLength(0)
+    expect(versionAsked).toBe(0)
+    expect(fs.readdirSync(r.specsDir).filter((f) => f.endsWith('.md') || f.includes(r.taskId))).toEqual([])
+  })
+  it('fails the attempt and starts nothing when the gate throws', async () => {
+    const r = rig({ launch: { check: async () => { throw new Error('store unreadable') } } })
+    await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    expect(r.state().gates[0].question).toContain('the external agent Fake Agent could not be started: store unreadable')
+    expect(r.spawned).toHaveLength(0)
+  })
+  it('gives the attempt the registration env, the version check too', async () => {
+    let versionEnv: NodeJS.ProcessEnv | undefined
+    const r = rig({
+      launch: { check: async () => ({ ok: true as const, env: { MY_API_KEY: 'sk-test-12345678' }, secretNames: ['MY_API_KEY'] }) },
+      versionCheck: async (_a, o) => ((versionEnv = o.env), null)
+    })
+    const id = await r.start()
+    await until(() => r.dispatch(id).outcome !== undefined || r.task().status === 'blocked', 'the end')
+    expect(r.spawned[0].env?.MY_API_KEY).toBe('sk-test-12345678')
+    expect(versionEnv?.MY_API_KEY).toBe('sk-test-12345678')
+  })
+  it('passes the Task, Run and Job ids to the gate', async () => {
+    const seen: unknown[] = []
+    const r = rig({ launch: { check: async (_a, ctx) => (seen.push(ctx), { ok: true as const, env: {}, secretNames: [] }) } })
+    await r.start()
+    await until(() => seen.length > 0, 'the gate')
+    const t = r.task()
+    const run = r.state().runs.find((x) => x.id === t.runId)!
+    expect(seen[0]).toEqual({ taskId: r.taskId, runId: t.runId, jobId: run.jobId })
+  })
+})
 
 describe('external agent work', () => {
   it('works a Task end to end in yolo: the agent is allowed, writes in the Run folder, and its turn is the report', async () => {

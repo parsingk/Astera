@@ -69,6 +69,10 @@ import { createHostWorkspaceView, type HostWorkspaceView } from './host/hostWork
 import { clampAppSize } from '../core/workspace/size'
 import { createHostMcpHttpView, type HostMcpHttpView } from './host/hostMcpHttp'
 import { REVIEWER_PRESETS, type ReviewerSettings } from '../core/settings/externalReviewers'
+import { createLaunchGate } from '../core/agents/launchGate'
+import { agentSecretStore } from '../core/agents/agentStore'
+import { agentTrust } from '../core/agents/trust'
+import { agentSecrets } from '../core/agents/agentSecrets'
 import { mcpHttpHostsProblem, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
 import { appProfileSpawn, profileSpawn } from '../core/agentProfiles/permission'
 import { readAgentProfiles } from '../core/agentProfiles/store'
@@ -3535,6 +3539,15 @@ export function registerIpc(
      *  한다. `deps` 는 이 아래에서 정의되지만 여기의 화살표 함수는 부를 때 읽으므로 순서 문제는 없다
      *  (orchTails·repairDeps 와 같은 모양). startWorker 는 **deps.startWorker** 다 — 코디네이터를 직접
      *  부르면 체인과 tail 이 붙지 않는다(그 이유는 review.ts 의 그 호출 자리에 있다). */
+    // The launch gate of the registered agents a Task attempt or a review starts (custom agents design), one for both
+    // `external:` objects below: no program runs before a person confirmed its command, args and env
+    const agentStore = agentSecretStore(app.getPath('userData'))
+    const launch = createLaunchGate({
+      actor: 'app',
+      registrations: async () => (await core.appSettings.getReviewerSettings()).reviewers,
+      trust: agentTrust(agentStore),
+      secrets: agentSecrets(agentStore)
+    })
     const startReview = createReviewStarter({
       getState: () => store.get(),
       setState: (next) => deps.setState(next),
@@ -3556,6 +3569,7 @@ export function registerIpc(
         settings: async () => core.appSettings.getReviewerSettings(),
         handle: (cmd, args) => orchHandleCommand(deps, { sessionId: UI_CALLER }, cmd, args),
         spawn: nodeProcFactory,
+        launch,
         // What the checks in that folder start from: the app's environment without what the Credentials list hides there
         env: (cwd) => core.sessions.checkEnv(process.env, cwd).env,
         platform: process.platform,
@@ -3576,6 +3590,7 @@ export function registerIpc(
         settings: async () => core.appSettings.getReviewerSettings(),
         handle: (cmd, args) => orchHandleCommand(deps, { sessionId: UI_CALLER }, cmd, args),
         spawn: nodeProcFactory,
+        launch,
         env: (cwd) => core.sessions.checkEnv(process.env, cwd).env,
         platform: process.platform,
         clientVersion: app.getVersion(),

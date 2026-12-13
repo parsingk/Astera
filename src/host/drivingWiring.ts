@@ -23,6 +23,7 @@ import path from 'node:path'
 import type { DispatchGate, Driver } from '../core/host/driver'
 import { HOST_YIELD_DISPATCH, type HostMessage } from '../core/host/protocol'
 import { createHostChecks, type HostChecks } from './checks'
+import type { LaunchGate } from '../core/agents/launchGate'
 import { createHostDriving, type HostDriving } from './driving'
 import { createHostRecovery, type HostRecovery } from './recovery'
 import { createLostGateGuard } from './lostGateGuard'
@@ -63,6 +64,8 @@ export interface HostDrivingWiring {
  *  that names them is a function, the way index.ts already passes `() => server.broadcast(m)`. */
 export function composeHostDriving(a: {
   profileDir: string
+  /** The Host's launch gate, handed to the checks for external reviews and attempts. */
+  launch: LaunchGate
   platform: NodeJS.Platform
   env: NodeJS.ProcessEnv
   registry: PtyRegistry
@@ -103,6 +106,7 @@ export function composeHostDriving(a: {
 
   const checks = createHostChecks({
     profileDir: a.profileDir,
+    launch: a.launch,
     platform: a.platform,
     env: a.env,
     registry: a.registry,

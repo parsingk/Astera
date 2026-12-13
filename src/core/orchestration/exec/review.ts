@@ -15,6 +15,7 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { Account } from '../../types'
 import type { ProcFactory } from '../../sessions/proc'
+import type { LaunchGate } from '../../agents/launchGate'
 import { chosenReviewer, type ExternalReviewer, type ReviewerSettings } from '../../settings/externalReviewers'
 import type { resolveAgentCommand } from '../../acp/spawn'
 import type { checkAgentVersion } from '../../acp/version'
@@ -74,6 +75,10 @@ export interface ExternalReviewDeps {
    *  in a process that keeps none (the app's own driver): such an attempt fails MODEL_PROFILE_UNKNOWN, never starts
    *  without its profile. */
   modelProfiles?: ModelProfilesPort
+  /** The one check every start of a registered agent's program passes first (custom agents design): a person confirmed its
+   *  exact command, args and env and its secrets are stored. It answers or throws; either stops the start. Its env is the
+   *  registration's, given to the version probe and the child. */
+  launch: LaunchGate
 }
 
 export interface ReviewContext {
