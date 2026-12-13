@@ -320,6 +320,15 @@ describe('cliUsage — the model profile flags of Jobs and Tasks', () => {
   it('tasks review says it keeps the model profile for the same agent and drops it for another', () => {
     expect(USAGE['tasks-review'].detail).toContain('model profile')
   })
+  // Final review M5 (ruling 27): behaviour unchanged. A reviewer chosen with `tasks review --reviewer` runs on OpenCode's own
+  // settings unless the task names a reviewer profile; Settings' reviewer profile applies only when Settings pick the reviewer
+  it("tasks review says a chosen reviewer takes no Settings' reviewer profile, in the docs and the usage", () => {
+    const flat = readFileSync(docPath, 'utf8').replace(/\s+/g, ' ')
+    const said = "A reviewer chosen with `tasks review --reviewer` runs on OpenCode's own settings unless the task names a reviewer profile for it"
+    expect(flat).toContain(said)
+    expect(flat).toContain('the model profile picked under Settings › Reviewer applies only when Settings choose the reviewer, even when you name the same agent')
+    expect(USAGE['tasks-review'].detail).toContain(said)
+  })
 })
 
 // Model profiles design 3.11: `tasks add` and `tasks delegate` may require the Task's reviews to be by a different model

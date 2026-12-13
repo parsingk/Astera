@@ -1383,7 +1383,10 @@ with 5. From inside a sandboxed session, a task whose worker would not start in 
 account id or a registered external agent's `ext_` id that `agents eligible --run <runId> --role reviewer` lists as
 eligible, whichever agent did the work. No pair of agents is preferred. The reviewer is kept as the task's own, so
 every later review of the task is that reviewer's too, whatever Settings chooses (an external reviewer chosen there
-included). A completed task goes back to reviewing and Astera starts the review of its current revision; the tasks
+included). A reviewer chosen with `tasks review --reviewer` runs on OpenCode's own settings unless the task names a
+reviewer profile for it (`tasks add --reviewer-model-profile`, kept when the same agent is named again): the model
+profile picked under Settings › Reviewer applies only when Settings choose the reviewer, even when you name the same
+agent. A completed task goes back to reviewing and Astera starts the review of its current revision; the tasks
 waiting on it go back to pending until it completes again, and a run that has ended runs again. The reviewer judges the
 range from the task's own base to the head its last attempt recorded (`git diff <base>..<head>`, in its brief with the
 paths it changes), not the folder as it is now: when the folder has moved on since, by another task's commit or your
@@ -2642,7 +2645,8 @@ astera tasks add --run <runId> --spec "fix the parser" --external-agent ext_0a1b
   `MODEL_PROFILE_CHECK_FAILED` and its reason), and never runs without it.
 - The reviewer Settings choose reviews on the model profile picked for it under Settings › Reviewer when it is
   OpenCode; a task's own reviewer reviews on the one the task gave it. `tasks review --reviewer` keeps that profile when
-  it names the same agent again, and drops it for another.
+  it names the same agent again, and drops it for another. A reviewer it names never takes Settings' profile, the same
+  agent Settings choose included: with no profile of the task's it runs on OpenCode's own settings.
 
 **A review says whether its reviewer ran a different model, and a task may require one.** Every review records, when
 it starts, how the reviewer's model stands to the work's: `different-model`, `same-model` or `model-unknown`. A model is

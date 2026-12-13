@@ -43,6 +43,20 @@ describe('docs/mcp.md', () => {
     }
     expect(row).toContain('[cli.md](cli.md)')
   })
+  // Final review M7: get_task_result names the model profile the attempt ran on, from its Dispatch's binding, as `tasks
+  // result` does (collabResult.ts), and the unknown provider without one
+  it('says get_task_result names the attempt’s model and model profile, and unknown without one', () => {
+    const tool = TOOLS.find((t) => t.name === 'get_task_result')!
+    const row = mcpDoc.split('\n').find((l) => l.startsWith('| `get_task_result` |'))!
+    for (const field of ['modelId', 'modelProfileId', 'modelProfileName']) {
+      expect(row, field).toContain(`\`${field}\``)
+      expect(tool.description, field).toContain(field)
+    }
+    expect(row).toContain('an attempt on no model profile has `modelProviderId` `unknown` and none of the other three')
+    expect(tool.description).toContain('modelProviderId unknown')
+    // What only an attempt has is left out of a Task cancelled before its first attempt, the model fields among them
+    expect(row).toMatch(/is left out[^|]*`modelProfileName`|`modelProfileName`[^|]*is left out/)
+  })
   it('says which list tools do not take a limit or a cursor of MCP’s own', () => {
     const at = mcpDoc.indexOf('Every list tool takes a `limit`')
     const rules = mcpDoc.slice(at, mcpDoc.indexOf('\nEvery result carries the data twice', at))
