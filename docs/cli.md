@@ -1028,7 +1028,7 @@ astera sessions create [--account <accountId>] [--agent-profile <id|name>] [--ag
 astera sessions cancel --id <sessionId>
 astera sessions option --id <sessionId> --config <id> --value <value>
 astera sessions stop   --id <sessionId>
-astera sessions resume --id <sessionId> [--checkpoint]
+astera sessions resume --id <sessionId> [--checkpoint] [--accept-model-change]
 
 astera chats pending   [--session <sessionId>]
 astera chats answer    --id <promptId> [--allow | --deny] [--session <sessionId>]
@@ -2598,6 +2598,18 @@ astera sessions create --agent ext_0a1b2c3d --kind terminal --cwd . --model-prof
   `error.details.reason`.
 - A refused start starts nothing, and never falls back to another model, another profile or OpenCode's own
   settings.
+- **`sessions resume`** starts a session on its model profile again, in a chat (natively or with `--checkpoint`) and in
+  a terminal. When the profile's model or address changed since the session started, or the profile was archived or
+  deleted, nothing is started and it is a 6 (`MODEL_PROFILE_CHANGED`). Its `error.details.details` says what changed:
+  `change` is `changed` with the model and address it was `from` and is now `to`, or `gone` with `from`, and
+  `terminalKeepsLast` is true for an OpenCode 2.x terminal, which goes on with the conversation's last model whatever
+  the profile says (pick another with `/models` there). Run it again with `--accept-model-change` to go on: on the
+  profile as it is now, or for one that is gone on OpenCode's own settings, and the session keeps that from then on. An
+  agent may not accept it for the person: `--accept-model-change` from inside an agent session is a 5.
+
+```sh
+astera sessions resume --id agt_0123456789ab --accept-model-change
+```
 
 **`runs stop` is reversible, which is why it is not called cancel.** It closes the run's open worker
 dispatches, stops the run's coordinator session when it has one, and pauses the run. A run that has

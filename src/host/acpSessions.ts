@@ -99,7 +99,7 @@ import type { ConvTurn } from '../core/history/convTypes'
 import type { ChatTurn } from '../core/sessions/chatRead'
 import type { NotedThread } from '../core/slack/threadNote'
 import { mergeOpencodeContent } from '../core/modelProfiles/opencodeConfig'
-import { modelProfileStart, type ModelProfileStart } from '../core/modelProfiles/start'
+import { modelProfileReopen, modelProfileStart, type ModelProfileStart } from '../core/modelProfiles/start'
 import { modelBindingOf } from '../core/modelProfiles/store'
 import type { ModelBinding, ModelProfilesPort } from '../core/modelProfiles/types'
 
@@ -186,8 +186,10 @@ export interface AcpSessionManager {
   /** Task 10. Without `checkpoint`: the session itself again, natively (session/resume, else session/load), from
    *  NATIVE_RESUME_FROM and only with the binding it was started with (BINDING_MISMATCH names what differs). With it: a
    *  new session restartOf this one, briefed from its journal, from CHECKPOINT_FROM; this one is closed first. Both go
-   *  through the spawn path's refusals. Answers the row of the session that runs: this one, or the new one. */
-  resume(id: string, o: { checkpoint: boolean }, c: { callerBoxed: boolean }): Promise<HostSession>
+   *  through the spawn path's refusals. Answers the row of the session that runs: this one, or the new one. A session
+   *  started on a model profile is started on it again as it is now: one that changed or went since rejects `code:
+   *  'MODEL_PROFILE_CHANGED'` (`details`) before anything is spawned, unless `acceptModelChange`. */
+  resume(id: string, o: { checkpoint: boolean; acceptModelChange?: boolean }, c: { callerBoxed: boolean }): Promise<HostSession>
   /** The session of this manager on a past conversation that holds it now (round 3, R10): one whose agent runs, or one
    *  starting or resuming on it; undefined for none. Its own sessions alone, for the Host's agent terminals: it never asks
    *  them back. */
@@ -794,6 +796,22 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   const modelOf = async (registration: ExternalReviewer, modelProfile: string | undefined): Promise<ModelProfileStart | undefined> =>
     modelProfile === undefined ? undefined : modelProfileStart(d.modelProfiles, modelProfile, { name: registration.name, opencode: presetOf(registration) === 'opencode' })
 
+  /** A conversation reopened on the profile its session started on (model profiles design 3.5): that session's binding, and
+   *  whether the person accepted a change of it. */
+  interface Reopen {
+    binding: ModelBinding
+    accept: boolean
+  }
+
+  /** The binding of the session of this manager a conversation was last open in, when it was one of a model profile: the
+   *  latest updated such session whose record holds a binding (one an edit spoiled holds none). */
+  function bindingOfConversation(conversationId: string): ModelBinding | undefined {
+    let latest: AcpSessionRecord | undefined
+    for (const s of sessions.values())
+      if (s.rec.binding.providerSessionId === conversationId && modelBindingOf(s.rec.modelBinding) !== undefined && (latest === undefined || s.rec.updatedAt > latest.updatedAt)) latest = s.rec
+    return latest === undefined ? undefined : modelBindingOf(latest.modelBinding)
+  }
+
   /** ACP is no OS sandbox (spec 4.4, UA-18): an Enforce profile, or a caller in its CLI's sandbox, starts no agent, for a
    *  create, a native resume and a checkpoint restart alike. */
   async function refuseUnsandboxed(callerBoxed: boolean): Promise<void> {
@@ -805,13 +823,14 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     EXTERNAL_AGENT_ID.test(agentId) ? (await d.agents()).find((a) => a.id === agentId) : undefined
 
   /** Everything that can refuse a spawn, before anything is written or started: create's and a checkpoint restart's.
-   *  `modelProfile`: the one a create names, refused here after the registration. */
-  async function prepare(agentId: string, cwd: string, callerBoxed: boolean, modelProfile?: string): Promise<Prepared> {
+   *  `modelProfile`: the one a create names, refused here after the registration. `reopen`: a checkpoint restart's, the
+   *  binding of the session it is made from (startable). */
+  async function prepare(agentId: string, cwd: string, callerBoxed: boolean, o: { modelProfile?: string; reopen?: Reopen } = {}): Promise<Prepared> {
     await refuseUnsandboxed(callerBoxed)
     const registration = await registrationOf(agentId)
     if (registration === undefined) throw coded(`no agent is registered as ${agentId}`, 'NOT_FOUND')
-    const model = await modelOf(registration, modelProfile)
-    return startable(registration, cwd, model !== undefined ? { model } : {})
+    const model = await modelOf(registration, o.modelProfile)
+    return startable(registration, cwd, { ...(model !== undefined ? { model } : {}), ...(o.reopen !== undefined ? { reopen: o.reopen } : {}) })
   }
 
   const checkVersion =
@@ -821,8 +840,12 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
    *  past conversation a create opens (round 3, R10), checked against the agent and its settled version as an agent
    *  terminal's start checks it (agentConversation.ts), after the version gate and before the command. `model`: the model
    *  profile it starts on, its Ollama checked after every other refusal here, whose inline config goes into the
-   *  environment over the person's own (both majors read it, measured); an ACP child gets no permission map there. */
-  async function startable(registration: ExternalReviewer, cwd: string, o: { store?: AgentHistoryStore; model?: ModelProfileStart } = {}): Promise<Prepared> {
+   *  environment over the person's own (both majors read it, measured); an ACP child gets no permission map there.
+   *  `reopen`: the binding of a conversation reopened (a native resume, a checkpoint restart, a new chat on it), held to the
+   *  profile as it is now after the version gate (modelProfileReopen): an ACP session takes the config's model at its open
+   *  (measured), so no last model is kept and none is added. A change not accepted is refused MODEL_PROFILE_CHANGED here,
+   *  before anything is written or spawned. */
+  async function startable(registration: ExternalReviewer, cwd: string, o: { store?: AgentHistoryStore; model?: ModelProfileStart; reopen?: Reopen } = {}): Promise<Prepared> {
     const { store } = o
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
     const baseEnv = d.env(cwd)
@@ -836,14 +859,21 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     }
     if (versionGate?.refusal) throw coded(versionGate.refusal, agentErrorOf({ kind: 'too-old' }).code, registration.name)
     if (store !== undefined) checkConversationStore(registration, store, versionGate?.version ?? null)
+    let model = o.model
+    let modelBinding = o.model?.binding
+    if (o.reopen !== undefined) {
+      const reopened = await modelProfileReopen(d.modelProfiles, o.reopen.binding, { name: registration.name, opencode: presetOf(registration) === 'opencode' }, { accept: o.reopen.accept, keepsLast: false })
+      model = reopened.start
+      modelBinding = reopened.binding
+    }
     const resolved = await resolveAgentCommand(registration, d.platform)
     if (!resolved.ok) throw coded(`${registration.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', registration.name)
     const env = agentChildEnv(baseEnv, d.platform)
-    if (o.model === undefined) return { registration, file: resolved.file, args: resolved.args, env }
+    if (model === undefined) return { registration, file: resolved.file, args: resolved.args, env }
     // The model profile's Ollama, a request: after the folder, the version gate and the command
-    await o.model.check()
-    env.OPENCODE_CONFIG_CONTENT = mergeOpencodeContent(baseEnv.OPENCODE_CONFIG_CONTENT, { profile: o.model.config })
-    return { registration, file: resolved.file, args: resolved.args, env, modelBinding: o.model.binding }
+    await model.check()
+    env.OPENCODE_CONFIG_CONTENT = mergeOpencodeContent(baseEnv.OPENCODE_CONFIG_CONTENT, { profile: model.config })
+    return { registration, file: resolved.file, args: resolved.args, env, ...(modelBinding !== undefined ? { modelBinding } : {}) }
   }
 
   /** Spawns generation `s.rec.generation` and opens its connection. `onHandshake` runs once initialize has answered,
@@ -994,7 +1024,9 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
   /** A create on a past conversation (round 3, R10), in an agent terminal's order: Enforce and a sandboxed caller, the
    *  registration, a session of either manager that holds the conversation (claimed from then on), then the spawn path's
-   *  own refusals with the store's checks, and the start, which opens the conversation (`past`). */
+   *  own refusals with the store's checks, and the start, which opens the conversation (`past`). A conversation a session
+   *  of a model profile was last open in is held to that profile as it is now (design 3.5), unless the create names a
+   *  profile itself. */
   async function createOnConversation(o: AcpSessionCreate, conversation: { id: string; store: AgentHistoryStore }, callerBoxed: boolean): Promise<HostSession> {
     await refuseUnsandboxed(callerBoxed)
     const registration = await registrationOf(o.agentId)
@@ -1008,7 +1040,12 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     claims.set(conversation.id, id)
     try {
       const model = await modelOf(registration, o.modelProfile)
-      const p = await startable(registration, o.cwd, { store: conversation.store, ...(model !== undefined ? { model } : {}) })
+      const past = model === undefined ? bindingOfConversation(conversation.id) : undefined
+      const p = await startable(registration, o.cwd, {
+        store: conversation.store,
+        ...(model !== undefined ? { model } : {}),
+        ...(past !== undefined ? { reopen: { binding: past, accept: o.acceptModelChange === true } } : {})
+      })
       return await startNew(o, p, undefined, { id, conversationId: conversation.id })
     } finally {
       if (claims.get(conversation.id) === id) claims.delete(conversation.id)
@@ -1355,8 +1392,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
   /** A native resume (Task 10): the binding checked before anything is spawned, then recovering, the next generation,
    *  the agent spawned and checked again once it answers initialize, session/resume (else session/load), and ready. A
-   *  refusal before recovering changes nothing; a failure after it leaves the session unknown with the error. */
-  async function resumeNatively(s: Live, callerBoxed: boolean): Promise<HostSession> {
+   *  refusal before recovering changes nothing; a failure after it leaves the session unknown with the error. A session of
+   *  a model profile is held to the profile as it is now (`accept`: the person accepted a change of it); its record keeps
+   *  what it runs on once it is ready again. */
+  async function resumeNatively(s: Live, callerBoxed: boolean, accept: boolean): Promise<HostSession> {
     const id = s.id
     const l = s.rec.lifecycle
     const busy = busyNow(s)
@@ -1383,7 +1422,9 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const field = bindingMismatch(s.rec.binding, { registration, runtimeId })
       if (field !== null || registration === undefined) throw new BindingRefused(field ?? 'instance')
       const open = reopenOf(s.rec)
-      const p = await startable(registration, s.rec.cwd)
+      // A record without one (or with one an edit spoiled) resumes as it always has, on OpenCode's own settings
+      const binding = modelBindingOf(s.rec.modelBinding)
+      const p = await startable(registration, s.rec.cwd, binding !== undefined ? { reopen: { binding, accept } } : {})
       if (disposed) throw shuttingDown()
       if (s.stopAsked) throw stopped()
       // No second agent on the agent's session while the last one may still run it (spec 12.1): a cancel that did not
@@ -1436,6 +1477,11 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       transition(s, 'ready', 'resumed', (r) => {
         delete r.uncertain
         delete r.exitObserved
+        // The profile it runs on now: the same, the changed one accepted, or none for one gone and accepted
+        if (binding !== undefined) {
+          if (p.modelBinding !== undefined) r.modelBinding = p.modelBinding
+          else delete r.modelBinding
+        }
       })
       put(s, { kind: 'session.ready', payload: { generation: s.rec.generation } })
     } finally {
@@ -1449,8 +1495,9 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
   /** A checkpoint restart (Task 10, UA-22): every refusal of the spawn path first, then the briefing made from this
    *  session's journal, then this session closed through the table (when it is not), then a new session restartOf it
-   *  whose only prompt is the briefing. The interrupted prompt is never sent again on its own. */
-  async function restart(s: Live, callerBoxed: boolean): Promise<HostSession> {
+   *  whose only prompt is the briefing. The interrupted prompt is never sent again on its own. A session of a model profile
+   *  is restarted on the profile as it is now (`accept`: the person accepted a change of it), which the new record keeps. */
+  async function restart(s: Live, callerBoxed: boolean, accept: boolean): Promise<HostSession> {
     const l = s.rec.lifecycle
     const busy = busyNow(s)
     if (busy !== null) throw coded(`session ${s.id} is ${busy}: it is restarted once that is over`, 'BUSY')
@@ -1466,7 +1513,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     }
     try {
       const old = s.rec
-      const p = await prepare(old.agent.instanceId, old.cwd, callerBoxed)
+      const binding = modelBindingOf(old.modelBinding)
+      const p = await prepare(old.agent.instanceId, old.cwd, callerBoxed, binding !== undefined ? { reopen: { binding, accept } } : {})
       goOn()
       const turns = await turnsOf(s)
       goOn()
@@ -1558,7 +1606,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     async create(o, c) {
       if (disposed) throw new Error('the ACP session manager has been disposed')
       if (o.conversation !== undefined) return createOnConversation(o, o.conversation, c.callerBoxed)
-      return startNew(o, await prepare(o.agentId, o.cwd, c.callerBoxed, o.modelProfile))
+      return startNew(o, await prepare(o.agentId, o.cwd, c.callerBoxed, o.modelProfile !== undefined ? { modelProfile: o.modelProfile } : {}))
     },
 
     conversationHolder: (conversationId) => ownHolderOf(conversationId),
@@ -1696,7 +1744,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     async resume(id, o, c) {
       const s = need(id)
       if (disposed) throw coded('the Host is shutting down: the session is not resumed', 'CANCELED')
-      return o.checkpoint ? restart(s, c.callerBoxed) : resumeNatively(s, c.callerBoxed)
+      const accept = o.acceptModelChange === true
+      return o.checkpoint ? restart(s, c.callerBoxed, accept) : resumeNatively(s, c.callerBoxed, accept)
     },
 
     async setOption(id, configId, value) {

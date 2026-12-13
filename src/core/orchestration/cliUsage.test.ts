@@ -531,9 +531,13 @@ describe('unknownFlagError — 공개 명령은 모르는 플래그를 거절한
     const flags = USAGE['sessions-resume'].flags ?? []
     expect(flags.map((f) => [f.name, f.required === true, f.value ?? null])).toEqual([
       ['id', true, '<sessionId>'],
-      ['checkpoint', false, null]
+      ['checkpoint', false, null],
+      // Model profiles, Task 7: a switch, the person's acceptance of a model profile that changed
+      ['accept-model-change', false, null]
     ])
     expect(USAGE['sessions-resume'].detail).toContain('--checkpoint')
+    expect(USAGE['sessions-resume'].detail).toContain('MODEL_PROFILE_CHANGED')
+    expect(USAGE['sessions-resume'].detail).toContain('--accept-model-change')
   })
 
   // S5b Task 7: an agent's own terminal (Antigravity, OpenCode), started with --agent --kind terminal

@@ -326,6 +326,34 @@ describe('sessions-resume through remoteSessions (S5 Task 10)', () => {
     expect(h.acp.resume).not.toHaveBeenCalledWith(THEIRS, expect.anything(), expect.anything())
   })
 
+  // Model profiles, Task 7: a person accepts a model profile that changed; an agent may not accept it for them
+  it('passes acceptModelChange on, answers MODEL_PROFILE_CHANGED 409 with its details, and refuses the acceptance to an agent', async () => {
+    const h = rig()
+    let marks = 0
+    const marked = () => void (marks += 1)
+    const details = { change: { kind: 'changed', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434' }, to: { modelId: 'qwen3:4b', baseUrl: 'http://127.0.0.1:11434' } }, terminalKeepsLast: false }
+    const changed = Object.assign(new Error('model profile GPT OSS changed since this conversation started'), { code: 'MODEL_PROFILE_CHANGED', details })
+    h.acp.resume.mockRejectedValueOnce(changed)
+    expect(await h.remote.change('sessions-resume', { id: ACP }, marked)).toEqual({ status: 409, body: { error: changed.message, code: 'MODEL_PROFILE_CHANGED', details } })
+    expect(marks).toBe(0)
+    expect(await h.remote.change('sessions-resume', { id: ACP, acceptModelChange: true }, marked)).toEqual({ status: 200, body: row(ACP) })
+    expect(h.acp.resume).toHaveBeenLastCalledWith(ACP, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false })
+    await h.remote.change('sessions-resume', { id: ACP, checkpoint: true, acceptModelChange: true }, marked)
+    expect(h.acp.resume).toHaveBeenLastCalledWith(ACP, { checkpoint: true, acceptModelChange: true }, { callerBoxed: false })
+    // A switch, with no value
+    const flag = (await h.remote.change('sessions-resume', { id: ACP, acceptModelChange: 'yes' }, marked))!
+    expect(flag.status).toBe(400)
+    expect(error(flag)).toContain('--accept-model-change')
+    // An agent, on its own session too, may not accept the change for the person; a person's controller may
+    h.acp.resume.mockClear()
+    const agent = await h.call('sessions-resume', { id: ACP, acceptModelChange: true }, h.controller('c1', 'agent'))
+    expect(agent.status).toBe(403)
+    expect(error(agent)).toContain('person')
+    expect(h.acp.resume).not.toHaveBeenCalled()
+    expect((await h.call('sessions-resume', { id: ACP, acceptModelChange: true }, h.controller('c1', 'person'))).status).toBe(200)
+    expect((await h.call('sessions-resume', { id: ACP, acceptModelChange: true }, h.cli)).status).toBe(200)
+  })
+
   it('sessions-resume from a sandboxed session is passed on as boxed, so the manager refuses it', async () => {
     // UA-18: orch.ts gives every remote change its caller's sandbox (remoteCallerOf)
     const h = rig({ sandboxed: 'ses-1' })

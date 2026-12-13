@@ -315,6 +315,10 @@ export interface AcpSessionCreate {
   /** The model profile an OpenCode chat starts on (model profiles design 3.3), by id or name: `sessions create` hands it
    *  the id it resolved. The manager reads it and checks its Ollama again; absent, OpenCode's own settings. */
   modelProfile?: string
+  /** A person accepted that the model profile its `conversation` was last open on changed or went (model profiles design
+   *  3.5): the chat starts on the profile as it is now, or on OpenCode's own settings for one gone. Absent, such a start
+   *  is refused MODEL_PROFILE_CHANGED. Never an agent's. */
+  acceptModelChange?: boolean
 }
 
 /** The members of the Host's ACP session manager (host/acpSessions.ts) the command layer and orchDeps call, as a
@@ -380,6 +384,9 @@ export interface AgentTerminalCreate {
   /** The model profile an OpenCode terminal starts on (model profiles design 3.3), by id or name: `sessions create` hands
    *  it the id it resolved. The manager reads it and checks its Ollama again; absent, OpenCode's own settings. */
   modelProfile?: string
+  /** A person accepted that the model profile its `conversation` was last open on changed or went (model profiles design
+   *  3.5), as AcpSessionCreate's. Never an agent's. */
+  acceptModelChange?: boolean
 }
 
 /** The Host's agent terminal sessions (host/agentTerminals.ts, S5b) as a structural port, so nothing in core imports the
@@ -430,10 +437,12 @@ export interface AgentTerminalsPort {
    *  conversation (a new session is the way on); `code: 'CONVERSATION_OPEN'` (`details.sessionId`) when another
    *  session of this Host holds that conversation now; create's Enforce and sandbox refusals; `code: 'NOT_FOUND'` (and
    *  `agent`) when its registration is gone; `code: 'UNSUPPORTED_AGENT'` when the registration no longer opens this
-   *  conversation in a terminal; then create's own folder, settings, version and command refusals. A program that is not
-   *  there, and a pty that cannot be opened, reject with `code: 'PROVIDER_CRASH'` as at a start, and the session stays
-   *  ended. */
-  resume(id: string, c: { callerBoxed: boolean }): Promise<HostSession>
+   *  conversation in a terminal; then create's own folder, settings, version and command refusals. A session started on a
+   *  model profile is started on it again as it is now: one that changed or went since rejects `code:
+   *  'MODEL_PROFILE_CHANGED'` (`details`: what changed, and whether the terminal keeps its last model) before anything is
+   *  started, unless `acceptModelChange`. A program that is not there, and a pty that cannot be opened, reject with
+   *  `code: 'PROVIDER_CRASH'` as at a start, and the session stays ended. */
+  resume(id: string, c: { callerBoxed: boolean; acceptModelChange?: boolean }): Promise<HostSession>
   /** Reads the registry once, at the Host's start: every record an earlier Host left is listed, ended (its pty died with
    *  that Host), and can be resumed. Never rejects: a registry that cannot be read is logged and lists nothing. */
   boot(): Promise<void>
@@ -1789,6 +1798,15 @@ export function collabProfileRefusal(caller: RuleCaller, p: ModelProfile, named:
     withUnsaidNote(caller, `model profile ${p.name} is not allowed in collaboration: an agent may name only a profile allowed there. Allow it in Settings, or start the session yourself`),
     'MODEL_PROFILE_NOT_ALLOWED'
   )
+}
+
+/** **A changed model profile is a person's to accept** (model profiles design 3.5): `acceptModelChange` from an agent
+ *  caller (`agentCaller`) is refused with a 403, on `sessions resume` (host/remoteSessions.ts) and on a start on a past
+ *  conversation alike. The agent is told what changed (MODEL_PROFILE_CHANGED) and leaves the choice to the person. Null
+ *  when the caller may. */
+export function modelChangeAcceptRefusal(caller: RuleCaller): Reply | null {
+  if (!agentCaller(caller)) return null
+  return denied(withUnsaidNote(caller, "a changed model profile is a person's to accept: --accept-model-change is refused to an agent. Ask the person to reopen the session"))
 }
 
 /** The model profile store, or the reply that refuses: a caller with no store knows no profile (MODEL_PROFILE_UNKNOWN), and
@@ -7094,6 +7112,8 @@ export async function handleCommand(
        * that profile: refused from a remote controller (this Host would run it on its own computer's profile), then
        * resolved here, by id or name (unknown, archived, an agent that is not OpenCode, an agent naming one not allowed in
        * collaboration), and handed to the manager by its id, which reads it and checks its Ollama again.
+       * `acceptModelChange` (model profiles design 3.5): a person accepted that the model profile the past conversation was
+       * last open on changed or went, which the manager refuses as MODEL_PROFILE_CHANGED otherwise; refused from an agent.
        */
       if (args.agent !== undefined) {
         const agentId = str(args.agent)
@@ -7138,6 +7158,14 @@ export async function handleCommand(
         }
         // The S5 ruling: MCP reaches no ACP session, so it starts none either; held here, not only by the tool's schema
         if (caller.role === 'mcp') return denied('MCP clients do not start agent sessions (--agent): start one with the astera CLI or in Astera')
+        if (args.acceptModelChange !== undefined) {
+          if (typeof args.acceptModelChange !== 'boolean') return bad("acceptModelChange is true or false: whether a person accepted that the conversation's model profile changed")
+          if (args.acceptModelChange) {
+            const refused = modelChangeAcceptRefusal(caller)
+            if (refused) return refused
+            if (args.conversation === undefined) return bad('acceptModelChange is for a session on a past conversation (--conversation): a new one has no model profile that could have changed')
+          }
+        }
         const namedProfile = args.modelProfile === undefined ? undefined : str(args.modelProfile)
         if (namedProfile === null) return bad('--model-profile needs a value: a model profile id or name (from `model-profiles list`)')
         // This Host serving another computer as its remote Runtime: a model profile is the person's on the computer whose
@@ -7198,6 +7226,7 @@ export async function handleCommand(
           ...(fromAgent ? { startedBy: 'agent' as const } : {}),
           ...(conversation !== null ? { conversation } : {}),
           ...(modelProfile !== undefined ? { modelProfile } : {}),
+          ...(args.acceptModelChange === true ? { acceptModelChange: true } : {}),
           // A chat session never has one: it is refused above
           ...(limitResume !== undefined ? { limitResume } : {})
         }

@@ -1,7 +1,7 @@
 // What a controller does with a Runtime's sessions (remote runtime design Phase 9a, C2 N13, N17): read their facts,
 // write raw input, resize without fighting a local viewer, stop them, and answer a chat's approval or question; each
 // through the Host's own command entry, behind the controller gate.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import os from 'node:os'
@@ -549,6 +549,30 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
     expect(checkpoint.status).toBe(400)
     expect(error(checkpoint)).toContain('--checkpoint')
     expect(h.opened).toHaveLength(1)
+  })
+
+  // Model profiles, Task 7: a terminal whose model profile changed is refused with what changed; a person accepts it, an
+  // agent may not accept it for them
+  it('a resume passes acceptModelChange on, answers MODEL_PROFILE_CHANGED 409 with its details, and refuses the acceptance to an agent', async () => {
+    const h = await agentRig()
+    const marked = () => {}
+    const details = { change: { kind: 'gone', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434' } }, terminalKeepsLast: true }
+    const real = h.agentTerminals.resume.bind(h.agentTerminals)
+    const resume = vi.spyOn(h.agentTerminals, 'resume').mockImplementation(async (id, c) => {
+      if (c.acceptModelChange !== true) throw Object.assign(new Error('model profile GPT OSS is archived or gone'), { code: 'MODEL_PROFILE_CHANGED', details })
+      return real(id, c)
+    })
+    expect(await h.remote.change('sessions-resume', { id: MINE }, marked)).toEqual({ status: 409, body: { error: 'model profile GPT OSS is archived or gone', code: 'MODEL_PROFILE_CHANGED', details } })
+    expect(h.opened).toEqual([])
+    expect((await h.remote.change('sessions-resume', { id: MINE, acceptModelChange: true }, marked))!.status).toBe(200)
+    expect(resume).toHaveBeenLastCalledWith(MINE, { callerBoxed: false, acceptModelChange: true })
+    const flag = (await h.remote.change('sessions-resume', { id: NO_CONV, acceptModelChange: 1 }, marked))!
+    expect(flag.status).toBe(400)
+    expect(error(flag)).toContain('--accept-model-change')
+    resume.mockClear()
+    const agent = await h.call('sessions-resume', { id: MINE, acceptModelChange: true }, h.controller('c1', 'agent'))
+    expect(agent.status).toBe(403)
+    expect(resume).not.toHaveBeenCalled()
   })
 
   // Release step 6: 이어서 열기 from History may have continued the conversation in a session of its own meanwhile

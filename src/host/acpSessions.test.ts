@@ -2751,4 +2751,138 @@ describe('a model profile', () => {
     await m.stop(one.id)
     await m.stop(two.id)
   })
+
+  // Task 7 (design 3.5): a chat reopened on its conversation, natively, by a checkpoint restart or as a new chat from
+  // History, whose profile changed since. Refused MODEL_PROFILE_CHANGED before anything is spawned or written; accepted, it
+  // starts on the profile as it is now. An ACP session takes the config's model at its open (measured, r12): no terminal
+  // keeps its last model here, and no extra model is listed.
+  describe('reopening a conversation whose profile changed', () => {
+    const STARTED = profileOf({ revision: 1 })
+    const MOVED = profileOf({ revision: 2, modelId: 'qwen3:4b' })
+    const CONV = 'ses_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3'
+    const CHANGED = { change: { kind: 'changed', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: STARTED.endpoint.baseUrl }, to: { modelId: 'qwen3:4b', baseUrl: STARTED.endpoint.baseUrl } }, terminalKeepsLast: false }
+    function livePort(start: ModelProfile[]) {
+      const profiles = [...start]
+      const checks: string[] = []
+      const reads: number[] = []
+      const port: ModelProfilesPort = {
+        read: async () => {
+          reads.push(reads.length)
+          return { version: 1, profiles, allowedEndpoints: [] }
+        },
+        check: async (p) => {
+          checks.push(`${p.id}@${p.revision}`)
+          return { ok: true }
+        }
+      }
+      return { port, checks, reads, set: (next: ModelProfile[]) => void profiles.splice(0, profiles.length, ...next) }
+    }
+    /** A chat started on STARTED (or on nothing) by a Host that has ended since; the store then holds `now`, and the next
+     *  Host is up with the session disconnected. */
+    async function leftBehind(now: ModelProfile[], o: { profile?: boolean; conversation?: boolean } = {}) {
+      const a = opencodeScripted({ loadSession: true })
+      const live = livePort([STARTED])
+      const deps = { spawn: a.factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH }), modelProfiles: live.port }
+      const first = managerOf([a.reg], deps)
+      const row = await first.m.create(
+        { agentId: AGENT_ID, cwd, ...(o.profile !== false ? { modelProfile: STARTED.id } : {}), ...(o.conversation === true ? { conversation: { id: CONV, store: 'opencode-v2' as const } } : {}) },
+        { callerBoxed: false }
+      )
+      await first.m.dispose()
+      live.set(now)
+      live.checks.length = 0
+      live.reads.length = 0
+      const next = managerOf([a.reg], deps)
+      await next.m.start()
+      expect(next.m.record(row.id)?.lifecycle).toBe('disconnected')
+      return { ...next, ...live, id: row.id }
+    }
+
+    it('refuses a native resume as MODEL_PROFILE_CHANGED and spawns, checks and writes nothing; accepted, it opens on the profile as it is now', async () => {
+      const h = await leftBehind([MOVED])
+      const before = await onDisk(h.id)
+      const e = (await errorOf(h.m.resume(h.id, { checkpoint: false }, { callerBoxed: false }))) as Error & { code?: string; details?: unknown }
+      expect(e.code).toBe('MODEL_PROFILE_CHANGED')
+      expect(e.details).toEqual(CHANGED)
+      expect(e.message).not.toMatch(/revision/)
+      expect(h.spawns).toEqual([])
+      expect(h.checks).toEqual([])
+      expect(await onDisk(h.id)).toEqual(before)
+      const row = await h.m.resume(h.id, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false })
+      expect(row).toMatchObject({ lifecycle: 'ready', model: bindingOf(MOVED) })
+      expect(h.checks).toEqual([`${MOVED.id}@2`])
+      // No extra model: the chat takes the config's model
+      expect(configOf(h.spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(MOVED)))
+      expect((await onDisk(h.id))?.modelBinding).toEqual(bindingOf(MOVED))
+    })
+
+    it('an archived or deleted profile is gone; accepted, the chat opens on OpenCode’s own settings and the record drops it', async () => {
+      for (const now of [[profileOf({ revision: 1, status: 'archived', archivedAt: at })], []]) {
+        const h = await leftBehind(now)
+        const e = (await errorOf(h.m.resume(h.id, { checkpoint: false }, { callerBoxed: false }))) as Error & { code?: string; details?: unknown }
+        expect(e).toMatchObject({ code: 'MODEL_PROFILE_CHANGED', details: { change: { kind: 'gone', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: STARTED.endpoint.baseUrl } }, terminalKeepsLast: false } })
+        expect(h.spawns).toEqual([])
+        const row = await h.m.resume(h.id, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false })
+        expect(h.spawns[0].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+        expect(h.checks).toEqual([])
+        expect(row).not.toHaveProperty('model')
+        expect(await onDisk(h.id)).not.toHaveProperty('modelBinding')
+        await h.m.dispose()
+      }
+    })
+
+    it('a profile that has not changed is put on again at a native resume, and its Ollama is checked', async () => {
+      const h = await leftBehind([STARTED])
+      const row = await h.m.resume(h.id, { checkpoint: false }, { callerBoxed: false })
+      expect(h.checks).toEqual([`${STARTED.id}@1`])
+      expect(configOf(h.spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(STARTED)))
+      expect(row.model).toEqual(bindingOf(STARTED))
+    })
+
+    it('a record without a binding resumes as before: no profile read, no inline config', async () => {
+      const h = await leftBehind([MOVED], { profile: false })
+      const row = await h.m.resume(h.id, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false })
+      expect(h.reads).toEqual([])
+      expect(h.spawns[0].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+      expect(row).not.toHaveProperty('model')
+    })
+
+    it('a checkpoint restart is refused the same way, closing nothing; accepted, the new session is on the profile as it is now', async () => {
+      const h = await leftBehind([MOVED])
+      const e = (await errorOf(h.m.resume(h.id, { checkpoint: true }, { callerBoxed: false }))) as Error & { code?: string; details?: unknown }
+      expect(e.code).toBe('MODEL_PROFILE_CHANGED')
+      expect(e.details).toEqual(CHANGED)
+      expect(h.spawns).toEqual([])
+      expect(h.m.record(h.id)?.lifecycle).toBe('disconnected')
+      expect((await readAcpRegistry(profileDir)).map((r) => r.id)).toEqual([h.id])
+      const row = await h.m.resume(h.id, { checkpoint: true, acceptModelChange: true }, { callerBoxed: false })
+      expect(row).toMatchObject({ restartOf: h.id, model: bindingOf(MOVED) })
+      expect(configOf(h.spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(MOVED)))
+      expect((await onDisk(row.id))?.modelBinding).toEqual(bindingOf(MOVED))
+    })
+
+    it('a new chat on the conversation from History is refused the same way, and accepted opens on the profile as it is now', async () => {
+      const h = await leftBehind([MOVED], { conversation: true })
+      expect(h.m.record(h.id)?.binding.providerSessionId).toBe(CONV)
+      const conversation = { id: CONV, store: 'opencode-v2' as const }
+      const e = (await errorOf(h.m.create({ agentId: AGENT_ID, cwd, conversation }, { callerBoxed: false }))) as Error & { code?: string; details?: unknown }
+      expect(e.code).toBe('MODEL_PROFILE_CHANGED')
+      expect(e.details).toEqual(CHANGED)
+      expect(h.spawns).toEqual([])
+      expect((await readAcpRegistry(profileDir)).map((r) => r.id)).toEqual([h.id])
+      const row = await h.m.create({ agentId: AGENT_ID, cwd, conversation, acceptModelChange: true }, { callerBoxed: false })
+      expect(row.id).not.toBe(h.id)
+      expect(row.model).toEqual(bindingOf(MOVED))
+      expect(configOf(h.spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(MOVED)))
+      expect((await onDisk(row.id))?.modelBinding).toEqual(bindingOf(MOVED))
+    })
+
+    it('a new chat on the conversation that names a profile itself starts on that one, with nothing compared', async () => {
+      const other = profileOf({ id: 'mp_aaaaaaaaaaaa', name: 'Qwen', modelId: 'qwen3:4b', revision: 1 })
+      const h = await leftBehind([MOVED, other], { conversation: true })
+      const row = await h.m.create({ agentId: AGENT_ID, cwd, conversation: { id: CONV, store: 'opencode-v2' }, modelProfile: other.id }, { callerBoxed: false })
+      expect(row.model).toEqual(bindingOf(other))
+      expect(configOf(h.spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(other)))
+    })
+  })
 })

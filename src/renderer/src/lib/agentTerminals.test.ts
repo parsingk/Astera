@@ -313,6 +313,22 @@ describe('the Host’s commands of an agent terminal', () => {
     expect(await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }))).toEqual({ row: row({ state: 'unknown' }) })
   })
 
+  // Model profiles, Task 7: a session whose model profile changed is asked about, and resent once when the person agrees
+  it('a resume whose model profile changed asks, resends once with acceptModelChange on yes, and is canceled on no', async () => {
+    const details = { change: { kind: 'changed', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434' }, to: { modelId: 'qwen3:4b', baseUrl: 'http://127.0.0.1:11434' } }, terminalKeepsLast: true }
+    const command = stubHost((_cmd, args) => (args.acceptModelChange === true ? { status: 200, body: row({ state: 'unknown' }) } : { status: 409, body: { error: 'x', code: 'MODEL_PROFILE_CHANGED', details } }))
+    const confirm = vi.fn(async () => true)
+    expect(await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }), confirm)).toEqual({ row: row({ state: 'unknown' }) })
+    expect(confirm.mock.calls).toEqual([[details]])
+    expect(command.mock.calls).toEqual([
+      ['D:/work', 'sessions-resume', { id: AGT }],
+      ['D:/work', 'sessions-resume', { id: AGT, acceptModelChange: true }]
+    ])
+    command.mockClear()
+    expect(await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }), async () => false)).toEqual({ canceled: true })
+    expect(command).toHaveBeenCalledTimes(1)
+  })
+
   // Final review, Important 1: a tab adopted after startup reads its row through its folder's list
   it('readAgentRow asks sessions-list for the agent rows and hands back the session\u2019s own, else null', async () => {
     const command = stubHost(() => ({ status: 200, body: [row({ id: 'agt_ffffffffffff' }), row({ skipsChecks: true })] }))

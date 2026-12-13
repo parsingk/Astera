@@ -15,6 +15,7 @@ import { localAcpCall } from '../lib/acpSessions'
 import { callErrorText } from '../lib/remoteSessions'
 import { activationFocusHeld } from '../lib/focusHold'
 import { agentBodyFocusesOnMount, resumeAgentTerminal, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
+import { confirmModelChange } from '../lib/modelProfileChange'
 
 /** The head row of an ended session (or of one whose resume was refused): its agent, that it ended, why a resume did not
  *  happen, and Resume. Of a running session whose end was refused: why, and End (`onEnd`) to try again. */
@@ -91,7 +92,7 @@ export function AgentTerminalPane({
   /** The Host's wait for an Antigravity limit (release step 9, preview), drawn as the Claude terminal's waiting banner. */
   rollState?: RollStateEvent | null
 }): ReactNode {
-  const { tm } = useI18n()
+  const { t, tm } = useI18n()
   const [resuming, setResuming] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // A Resume pressed here: the terminal main's new pty brings takes the keyboard, as no other remount does
@@ -120,14 +121,16 @@ export function AgentTerminalPane({
     setError(null)
     const genBefore = genRef.current
     try {
-      // Through the folder the tab was opened through, which main allows
-      const r = await resumeAgentTerminal(localAcpCall(tab.route), tab)
+      // Through the folder the tab was opened through, which main allows. A model profile that changed since the session
+      // started is put to the person first (model profiles design 3.5)
+      const r = await resumeAgentTerminal(localAcpCall(tab.route), tab, (d) => confirmModelChange(d, t))
       if (!mounted.current) return
       if ('row' in r) {
         // Only for a terminal still to come: one main's new pty already brought is not taken over now
         if (genRef.current === genBefore) setResumedHere(true)
         onRow?.(r.row)
-      } else setError(tm(r.refusal))
+      } else if ('refusal' in r) setError(tm(r.refusal))
+      // Canceled: the person kept the session as it is, and nothing more is said
     } catch (err) {
       // A call that failed before any Host answered: its own words
       if (mounted.current) setError(callErrorText(err))

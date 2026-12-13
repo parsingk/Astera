@@ -69,4 +69,20 @@ describe('model profiles catalog', () => {
       for (const lang of LANGS) expect(CATALOGS[lang].messages[`modelProfiles.refused.${code}` as keyof typeof ko], `${lang} ${code}`).toBeTruthy()
     for (const lang of LANGS) expect(CATALOGS[lang].messages['modelProfiles.refused.checkFailed'], lang).toContain('{reason}')
   })
+
+  // Task 7: reopening a conversation whose profile changed
+  it('has the copy of a changed profile, and every language says it', () => {
+    const ko = CATALOGS.ko.messages
+    expect(ko['modelProfiles.changed.title']).toBe('모델 프로필이 바뀌었습니다')
+    expect(ko['modelProfiles.changed.model']).toBe("이 대화는 {from}로 시작했는데, 그 뒤에 '{name}' 프로필의 모델이 {to}로 바뀌었습니다. 이어 가면 대화 중간부터 {to}가 답합니다.")
+    expect(ko['modelProfiles.changed.keepsLast']).toBe('이 터미널 대화는 마지막에 쓰던 {from}로 이어집니다. {to}로 바꾸려면 터미널에서 /models로 고르세요.')
+    expect(ko['modelProfiles.changed.address']).toBe("이 대화는 {from} 주소의 Ollama로 시작했는데, 그 뒤에 '{name}' 프로필의 주소가 {to}로 바뀌었습니다.")
+    expect(ko['modelProfiles.changed.mayNotAnswer']).toBe('바뀐 주소의 Ollama에 {model}가 없으면 이어 가도 답하지 않을 수 있습니다.')
+    expect(ko['modelProfiles.changed.gone']).toBe("이 대화를 시작한 '{name}' 프로필이 보관되었거나 없어졌습니다.")
+    expect(ko['modelProfiles.changed.continueWith']).toBe('{model}로 이어 가기')
+    expect(ko['modelProfiles.changed.continue']).toBe('이어 가기')
+    expect(ko['modelProfiles.changed.continueAsIs']).toBe('OpenCode 설정 그대로 이어 가기')
+    for (const key of ['title', 'model', 'keepsLast', 'address', 'mayNotAnswer', 'gone', 'continueWith', 'continue', 'continueAsIs'])
+      for (const lang of LANGS) expect(CATALOGS[lang].messages[`modelProfiles.changed.${key}` as keyof typeof ko], `${lang} ${key}`).toBeTruthy()
+  })
 })

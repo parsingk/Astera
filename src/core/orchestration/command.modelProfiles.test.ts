@@ -3,6 +3,9 @@
 // again (host/agentTerminals.test.ts, host/acpSessions.test.ts). The managers and the store are stubs here.
 import { describe, it, expect, vi } from 'vitest'
 import { agentTerminalStartRefusal, acpStartRefusal, collabProfileRefusal, handleCommand, type AgentTerminalCreate, type HostSession, type OrchServerDeps } from './command'
+import { parseArgs } from './cliArgs'
+import { unknownFlagError } from './cliUsage'
+import { refusalDetailsOf } from './cliOutput'
 import { emptyState } from './state'
 import type { ModelBinding, ModelProfile, ModelProfilesPort } from '../modelProfiles/types'
 import type { AgentRow } from '../agents/view'
@@ -225,5 +228,58 @@ describe('sessions read of a session on a model profile', () => {
     const plain = makeDeps()
     expect(body(await handleCommand(plain.deps, shell, 'sessions-read', { id: 'agt_0123456789ab' }))).not.toHaveProperty('model')
     expect(body(await handleCommand(plain.deps, shell, 'sessions-read', { id: 'acp_0123456789ab' }))).not.toHaveProperty('model')
+  })
+})
+
+// Task 7 (design 3.5): a session reopened on a conversation whose model profile changed is refused MODEL_PROFILE_CHANGED
+// with what changed; the app resends a person's acceptance as `acceptModelChange`. An agent may not accept it for them.
+describe('acceptModelChange', () => {
+  const CONV = 'ses_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3'
+  const onConversation = { agent: OPENCODE, cwd: 'D:/p', conversation: CONV, conversationStore: 'opencode-v2' }
+  const details = { change: { kind: 'changed', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434' }, to: { modelId: 'qwen3:4b', baseUrl: 'http://127.0.0.1:11434' } }, terminalKeepsLast: true }
+  const changed = (): Error => Object.assign(new Error('model profile GPT OSS changed since this conversation started'), { code: 'MODEL_PROFILE_CHANGED', details })
+
+  it('hands a start on a past conversation the acceptance, for a terminal and a chat', async () => {
+    const { deps, terminals, acp } = makeDeps()
+    expect((await handleCommand(deps, shell, 'sessions-create', { ...onConversation, kind: 'terminal', acceptModelChange: true })).status).toBe(200)
+    expect(terminals.create).toHaveBeenCalledWith(expect.objectContaining({ conversation: { id: CONV, store: 'opencode-v2' }, acceptModelChange: true }), { callerBoxed: false })
+    expect((await handleCommand(deps, shell, 'sessions-create', { ...onConversation, acceptModelChange: true })).status).toBe(200)
+    expect(acp.create).toHaveBeenCalledWith(expect.objectContaining({ conversation: { id: CONV, store: 'opencode-v2' }, acceptModelChange: true }), { callerBoxed: false })
+    // Not asked, none is handed on
+    await handleCommand(deps, shell, 'sessions-create', { ...onConversation, kind: 'terminal' })
+    expect(terminals.create.mock.calls.at(-1)?.[0]).not.toHaveProperty('acceptModelChange')
+  })
+
+  it('is a 403 from an agent, and a 400 for a value that is not true or false or a start on no past conversation', async () => {
+    const { deps, terminals, acp } = makeDeps()
+    for (const from of [agent, { sessionId: '', role: 'plugin' as const }]) {
+      const r = await handleCommand(deps, from, 'sessions-create', { ...onConversation, kind: 'terminal', acceptModelChange: true })
+      expect(r.status, from.role).toBe(403)
+      expect(String(body(r).error)).toContain('person')
+    }
+    expect((await handleCommand(deps, shell, 'sessions-create', { ...onConversation, acceptModelChange: 'yes' })).status).toBe(400)
+    const none = await handleCommand(deps, shell, 'sessions-create', { agent: OPENCODE, cwd: 'D:/p', acceptModelChange: true })
+    expect(none.status).toBe(400)
+    expect(String(body(none).error)).toContain('conversation')
+    expect([...terminals.create.mock.calls, ...acp.create.mock.calls]).toEqual([])
+  })
+
+  it('answers MODEL_PROFILE_CHANGED as a 409 with its details, for a terminal and a chat, and the CLI envelope carries them', async () => {
+    for (const refusal of [agentTerminalStartRefusal, acpStartRefusal]) expect(refusal(changed())).toEqual({ status: 409, body: { error: changed().message, code: 'MODEL_PROFILE_CHANGED', details } })
+    const { deps, terminals, acp } = makeDeps()
+    terminals.create.mockRejectedValueOnce(changed())
+    const t = await handleCommand(deps, shell, 'sessions-create', { ...onConversation, kind: 'terminal' })
+    expect(t).toEqual({ status: 409, body: { error: changed().message, code: 'MODEL_PROFILE_CHANGED', details } })
+    acp.create.mockRejectedValueOnce(changed())
+    const c = await handleCommand(deps, shell, 'sessions-create', onConversation)
+    expect(c).toEqual({ status: 409, body: { error: changed().message, code: 'MODEL_PROFILE_CHANGED', details } })
+    expect(refusalDetailsOf(c.body)).toEqual({ code: 'MODEL_PROFILE_CHANGED', details })
+  })
+
+  it('is `sessions resume --accept-model-change` on the command line, a switch', () => {
+    expect(parseArgs(['sessions', 'resume', '--id', 'agt_0123456789ab', '--accept-model-change'])).toMatchObject({ cmd: 'sessions-resume', args: { id: 'agt_0123456789ab', acceptModelChange: true } })
+    expect(unknownFlagError('sessions-resume', ['--id', 'agt_0123456789ab', '--accept-model-change'])).toBeNull()
+    // A start takes no such flag: the app's conversation starts carry it, and the command line starts none
+    expect(unknownFlagError('sessions-create', ['--agent', OPENCODE, '--cwd', '.', '--accept-model-change'])).not.toBeNull()
   })
 })

@@ -24,6 +24,9 @@
 //   terminal manager, answered as an ACP session's are: a stop kills its pty, a resume starts the agent again on its own
 //   conversation in the same session (no --checkpoint), each refusal a 409 with its code. Held to the same agent rule: an
 //   agent caller reaches only the agent sessions it started.
+// - A session started on a model profile that changed or went since (model profiles design 3.5): either kind's resume is
+//   a 409 MODEL_PROFILE_CHANGED with what changed in `details`, until `acceptModelChange` (`--accept-model-change`) says a
+//   person accepted it. An agent caller may not accept it for them: a 403.
 import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostSessions } from './sessions'
@@ -33,6 +36,7 @@ import {
   acpStartRefusal,
   agentCaller,
   answerRefusal,
+  modelChangeAcceptRefusal,
   outsideSandbox,
   promptRefusal,
   type AgentTerminalsPort,
@@ -88,7 +92,7 @@ export type RemoteAcpSessions = Pick<AcpSessionManager, 'has' | 'rows' | 'facts'
 export type RemoteAgentTerminals = Pick<AgentTerminalsPort, 'has' | 'record' | 'stop' | 'resume' | 'usageOf' | 'modelOf'>
 
 /** What refuses an agent terminal's resume before it starts, each answered 409 with its code (S5b Task 6). */
-const AGENT_TERMINAL_RESUME_REFUSALS: ReadonlySet<string> = new Set(['NO_CONVERSATION', 'BUSY', 'NOT_FOUND', 'UNSUPPORTED_AGENT', 'CONVERSATION_OPEN'])
+const AGENT_TERMINAL_RESUME_REFUSALS: ReadonlySet<string> = new Set(['NO_CONVERSATION', 'BUSY', 'NOT_FOUND', 'UNSUPPORTED_AGENT', 'CONVERSATION_OPEN', 'MODEL_PROFILE_CHANGED'])
 
 type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
@@ -393,7 +397,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
         if (args.checkpoint !== undefined && typeof args.checkpoint !== 'boolean') return bad('sessions-resume takes --checkpoint as a switch, with no value')
         try {
           // The manager refuses a sandboxed caller, as a start does: ACP is no sandbox (UA-18)
-          const row = await acp.resume(id, { checkpoint: args.checkpoint === true }, { callerBoxed: caller?.boxed === true })
+          const row = await acp.resume(id, { checkpoint: args.checkpoint === true, ...(args.acceptModelChange === true ? { acceptModelChange: true } : {}) }, { callerBoxed: caller?.boxed === true })
           marked()
           return { status: 200, body: row }
         } catch (e) {
@@ -404,8 +408,9 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
           if (code === 'BINDING_MISMATCH') return { status: 409, body: { error: messageOf(e), code, field: (e as { field?: unknown }).field } }
           if (code === 'UNSUPPORTED_CAPABILITY') return { status: 409, body: { error: messageOf(e), code } }
           if (code === 'BUSY') return { status: 409, body: { error: messageOf(e) } }
-          // Another session holds its conversation (round 3 fix round, H1): named, as an agent terminal's resume names it
-          if (code === 'CONVERSATION_OPEN') return { status: 409, body: { error: messageOf(e), code, details: (e as { details?: unknown }).details } }
+          // Another session holds its conversation (round 3 fix round, H1): named, as an agent terminal's resume names it.
+          // Its model profile changed or went (model profiles design 3.5): what changed, for the person to accept
+          if (code === 'CONVERSATION_OPEN' || code === 'MODEL_PROFILE_CHANGED') return { status: 409, body: { error: messageOf(e), code, details: (e as { details?: unknown }).details } }
           return acpStartRefusal(e)
         }
       }
@@ -481,7 +486,7 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
       return bad(`${id} is an agent's own terminal, which resumes on its own conversation: --checkpoint is for an agent session in a chat`)
     try {
       // The manager refuses a sandboxed caller, as a start does
-      const row = await at.resume(id, { callerBoxed: caller?.boxed === true })
+      const row = await at.resume(id, { callerBoxed: caller?.boxed === true, ...(args.acceptModelChange === true ? { acceptModelChange: true } : {}) })
       marked()
       return { status: 200, body: row }
     } catch (e) {
@@ -514,6 +519,14 @@ export function createRemoteSessions(d: RemoteSessionDeps): RemoteSessions {
     if (cmd === 'sessions-answer') {
       const problem = answerProblem(args.answer)
       if (problem) return bad(problem)
+    }
+    // A change of a session's model profile is a person's to accept (model profiles design 3.5): an agent that reopens a
+    // session it started is told what changed, and leaves the choice to them
+    if (cmd === 'sessions-resume' && args.acceptModelChange !== undefined) {
+      if (typeof args.acceptModelChange !== 'boolean') return bad('sessions-resume takes --accept-model-change as a switch, with no value')
+      const caller = from?.rule ?? controller
+      const refused = args.acceptModelChange && caller !== null ? modelChangeAcceptRefusal(caller) : null
+      if (refused) return refused
     }
     // An ACP agent session, before any registry is read (S5 Task 9). With who asks given (orch.ts), every caller is held
     // to the agent rules: an agent session answers no card (chats answer's rule) and reaches only the sessions it started

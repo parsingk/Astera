@@ -11,6 +11,7 @@ import { createAgentTerminalArgs, sendAgentTerminalCreate, type AgentTerminalTab
 import type { AgentLimitChoice } from '../../../core/agentTerminals/limitChoice'
 import type { PickGroup, PickItem, SessionPick } from './sessionPick'
 import { agentTerminalCodeMessage } from './spawnErrors'
+import { sendAcceptingModelChange, type ModelChangeConfirm } from './modelProfileChange'
 
 const AGENT_LABEL = { antigravity: 'Antigravity', opencode: 'OpenCode' } as const
 
@@ -37,9 +38,13 @@ export function continueArgs(entry: HistoryEntry, f: { agentId: string; bypassPe
 export function continueConversation(
   call: AcpCall,
   entry: HistoryEntry,
-  f: { agentId: string; agentName: string; bypassPermissions: boolean; slack?: boolean; limitResume?: AgentLimitChoice }
-): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
-  return sendAgentTerminalCreate(call, continueArgs(entry, f), { cwd: entry.projectPath, agentName: f.agentName })
+  f: { agentId: string; agentName: string; bypassPermissions: boolean; slack?: boolean; limitResume?: AgentLimitChoice },
+  confirm?: ModelChangeConfirm
+): Promise<{ tab: AgentTerminalTab } | { refusal: Message } | { canceled: true }> {
+  const args = continueArgs(entry, f)
+  const where = { cwd: entry.projectPath, agentName: f.agentName }
+  // A model profile that changed since the conversation was last open is put to the person (modelProfileChange.ts)
+  return confirm !== undefined ? sendAgentTerminalCreate(call, args, where, confirm) : sendAgentTerminalCreate(call, args, where)
 }
 
 /** `sessions-create` for 대화 of a history resume of an agent's conversation (round 3, R10): New Session's agent chat start
@@ -60,9 +65,13 @@ export function continueChatArgs(entry: HistoryEntry, f: { agentId: string; bypa
 export async function continueChatConversation(
   call: AcpCall,
   entry: HistoryEntry,
-  f: { agentId: string; agentName: string; bypassPermissions: boolean; slack?: boolean }
-): Promise<{ tab: AcpTabRef } | { refusal: Message }> {
-  const r = await call('sessions-create', continueChatArgs(entry, f))
+  f: { agentId: string; agentName: string; bypassPermissions: boolean; slack?: boolean },
+  confirm?: ModelChangeConfirm
+): Promise<{ tab: AcpTabRef } | { refusal: Message } | { canceled: true }> {
+  // A model profile that changed since the conversation was last open is put to the person (modelProfileChange.ts): the
+  // start goes again accepting it when they agree, and is canceled when they do not
+  const r = await sendAcceptingModelChange((extra) => call('sessions-create', { ...continueChatArgs(entry, f), ...extra }), confirm)
+  if (r === 'canceled') return { canceled: true }
   const [row] = r.status === 200 ? acpRowsOf([r.body]) : []
   if (row) return { tab: acpTabOf(row, entry.projectPath) }
   const b = (r.body ?? {}) as { code?: unknown; agent?: unknown }

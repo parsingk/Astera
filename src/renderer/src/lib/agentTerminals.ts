@@ -11,6 +11,7 @@ import type { Message, MessageKey, MessageParams } from '../../../core/i18n'
 import type { AgentTerminalInfo, AgentTerminalState } from '../../../core/types'
 import { acpRefusalMessage, closeAcpSession, type AcpCall } from './acpSessions'
 import { modelOf, sameModel } from './modelProfilesText'
+import { sendAcceptingModelChange, type ModelChangeConfirm } from './modelProfileChange'
 import { callErrorText } from './remoteSessions'
 import { agentTerminalCodeMessage } from './spawnErrors'
 import type { AgentHistoryStore } from '../../../core/agentHistory/types'
@@ -356,19 +357,40 @@ export async function startAgentTerminal(
   return sendAgentTerminalCreate(call, createAgentTerminalArgs(f), f)
 }
 
-/** `sessions-create` with its args already built (a start on a past conversation builds its own): the tab or the refusal. */
+/** `sessions-create` with its args already built (a start on a past conversation builds its own): the tab or the refusal.
+ *  With `confirm` (a start on a past conversation, from History), a model profile that changed since the conversation was
+ *  last open is put to the person (modelProfileChange.ts): the start goes again accepting it when they agree, and is
+ *  `canceled` when they do not. */
 export async function sendAgentTerminalCreate(
   call: AcpCall,
   args: Record<string, unknown>,
   f: { cwd: string; agentName: string; modelId?: string }
-): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
-  let r = await call('sessions-create', args)
-  // A dialog that still reads the registration as Antigravity after it was edited to another agent sends a limit-resume
-  // choice the Host refuses: the start goes again without it, as the Host's own coordinator start does (agentCoordinator)
-  if (args.limitResume !== undefined && r.status === 409 && isRecord(r.body) && r.body.code === 'LIMIT_RESUME_UNSUPPORTED') {
-    const { limitResume: _dropped, ...without } = args
-    r = await call('sessions-create', without)
+): Promise<{ tab: AgentTerminalTab } | { refusal: Message }>
+export async function sendAgentTerminalCreate(
+  call: AcpCall,
+  args: Record<string, unknown>,
+  f: { cwd: string; agentName: string; modelId?: string },
+  confirm: ModelChangeConfirm
+): Promise<{ tab: AgentTerminalTab } | { refusal: Message } | { canceled: true }>
+export async function sendAgentTerminalCreate(
+  call: AcpCall,
+  args: Record<string, unknown>,
+  f: { cwd: string; agentName: string; modelId?: string },
+  confirm?: ModelChangeConfirm
+): Promise<{ tab: AgentTerminalTab } | { refusal: Message } | { canceled: true }> {
+  const send = async (extra: { acceptModelChange?: true }): Promise<{ status: number; body: unknown }> => {
+    const sent: Record<string, unknown> = { ...args, ...extra }
+    const first = await call('sessions-create', sent)
+    // A dialog that still reads the registration as Antigravity after it was edited to another agent sends a limit-resume
+    // choice the Host refuses: the start goes again without it, as the Host's own coordinator start does (agentCoordinator)
+    if (sent.limitResume !== undefined && first.status === 409 && isRecord(first.body) && first.body.code === 'LIMIT_RESUME_UNSUPPORTED') {
+      const { limitResume: _dropped, ...without } = sent
+      return call('sessions-create', without)
+    }
+    return first
   }
+  const r = await sendAcceptingModelChange(send, confirm)
+  if (r === 'canceled') return { canceled: true }
   const [row] = r.status === 200 ? agentTerminalRowsOf([r.body]) : []
   // Its calls go through the folder it was started in
   if (row) return { tab: agentTerminalTabOf(row, row.id, f.cwd) }
@@ -385,9 +407,16 @@ export async function readAgentRow(call: AcpCall, id: string): Promise<AgentTerm
 }
 
 /** An ended session started again on its own conversation (`sessions-resume`): its row, or the refusal in the app's
- *  words (NO_CONVERSATION when its agent never reported one). */
-export async function resumeAgentTerminal(call: AcpCall, tab: AgentTerminalTab): Promise<{ row: AgentTerminalRow } | { refusal: Message }> {
-  const r = await call('sessions-resume', { id: tab.sessionId })
+ *  words (NO_CONVERSATION when its agent never reported one). With `confirm`, a model profile that changed since the
+ *  session started is put to the person (modelProfileChange.ts): the resume goes again accepting it when they agree, and
+ *  is `canceled`, with nothing more to say, when they do not. */
+export async function resumeAgentTerminal(
+  call: AcpCall,
+  tab: AgentTerminalTab,
+  confirm?: ModelChangeConfirm
+): Promise<{ row: AgentTerminalRow } | { refusal: Message } | { canceled: true }> {
+  const r = await sendAcceptingModelChange((extra) => call('sessions-resume', { id: tab.sessionId, ...extra }), confirm)
+  if (r === 'canceled') return { canceled: true }
   const [row] = r.status === 200 ? agentTerminalRowsOf([r.body]) : []
   if (row) return { row }
   return { refusal: agentTerminalRefusalMessage(r, { agent: tab.name }) }
