@@ -17,8 +17,8 @@ export interface ExternalReviewer {
   hidden?: boolean
 }
 /** `reviewByModelProfile`: the model profile Settings' reviewer reviews on when it is OpenCode (model profiles design 3.7,
- *  Settings › Reviewer), its id. Kept only beside a `reviewBy`, and dropped when `reviewBy` changes; absent: OpenCode's
- *  own settings. An older build ignores the key. */
+ *  Settings › Reviewer), its id. Kept only beside a `reviewBy` that is an OpenCode registration (final review M6), and
+ *  dropped when `reviewBy` changes; absent: OpenCode's own settings. An older build ignores the key. */
 export interface ReviewerSettings {
   reviewers: ExternalReviewer[]
   reviewBy: string | null
@@ -93,7 +93,8 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
 }
 
 /** Narrowing over the parsed app-settings.json object (fields `externalReviewers`, `reviewBy`). Never
- *  throws: a hand-edited file that does not fit reads as fewer reviewers, down to none (automatic). */
+ *  throws: a hand-edited file that does not fit reads as fewer reviewers, down to none (automatic).
+ *  `reviewByModelProfile` is read only beside a chosen reviewer that is OpenCode (presetOf). */
 export function reviewerSettingsOf(obj: Record<string, unknown> | null): ReviewerSettings {
   if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return { reviewers: [], reviewBy: null }
   const raw = obj.externalReviewers
@@ -109,12 +110,16 @@ export function reviewerSettingsOf(obj: Record<string, unknown> | null): Reviewe
     }
   }
   const by = obj.reviewBy
-  const reviewBy = typeof by === 'string' && reviewers.some((r) => r.id === by) ? by : null
+  const chosen = typeof by === 'string' ? reviewers.find((r) => r.id === by) : undefined
+  const reviewBy = chosen?.id ?? null
   const model = obj.reviewByModelProfile
+  // Only an OpenCode reviewer reviews on a model profile (final review M6): beside any other, Settings hides the field, so a
+  // profile left from before its registration changed could never be cleared and would refuse every review UNSUPPORTED
+  const onProfile = chosen !== undefined && presetOf(chosen) === 'opencode' && typeof model === 'string' && MODEL_PROFILE_ID.test(model)
   return {
     reviewers,
     reviewBy,
-    ...(reviewBy !== null && typeof model === 'string' && MODEL_PROFILE_ID.test(model) ? { reviewByModelProfile: model } : {}),
+    ...(onProfile ? { reviewByModelProfile: model } : {}),
     ...(obj.reviewRequireDifferentModel === true ? { reviewRequireDifferentModel: true as const } : {})
   }
 }
