@@ -23,7 +23,8 @@ export interface AgentRegistrations {
   gate: LaunchGate
   /** Which registrations are confirmed and which secret names are held, or the store's problem. Never a value. */
   states(): Promise<AgentStates>
-  /** Saves the settings (the old Settings save), then tidies what a removed registration left. It never confirms. */
+  /** Saves the settings (the old Settings save), then tidies what a removed registration left. It never confirms. When
+   *  the confirmations cannot be read first, it refuses an added id or a changed content (ruling R13). */
   setSettings(next: ReviewerSettings): Promise<ReviewerSettings>
   save(next: ReviewerSettings, o: { confirm: string[]; secrets: AgentSecretWrite[] }): Promise<{ settings: ReviewerSettings; states: AgentStates }>
   /** Signs the saved registration `id` only when it is the content the person's confirm showed (`shown`, its canonicalOf):
@@ -92,10 +93,15 @@ export function createAgentRegistrations(d: {
     states,
 
     setSettings: (next) => queued(async () => {
-      // A store that fails does not stop the plain save, so Settings stays usable: nothing is confirmed here
+      // A store that fails does not stop the plain save, so Settings stays usable: nothing is confirmed here. Except
+      // (ruling R13) a save that adds an id or changes what a confirmation covers (canonicalOf): unmarked, the next first
+      // marking (trust.ts createKey) would confirm it with no person. A removal and a name-only edit go through
+      const before = saved()
       try {
-        await markBefore(saved())
+        await markBefore(before)
       } catch (e) {
+        const was = new Map(before.map((r) => [r.id, canonicalOf(r)]))
+        if (narrowedReviewerSettings(next).reviewers.some((r) => was.get(r.id) !== canonicalOf(r))) throw e
         d.log(`agent registrations: the confirmations are not available before a save (${messageOf(e)})`)
       }
       const settings = await d.appSettings.setReviewerSettings(next)

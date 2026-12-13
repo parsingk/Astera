@@ -8,7 +8,7 @@ import {
 import { canonicalOf } from '../core/agents/trustView'
 import { narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
 import { agentSecretStore } from '../core/agents/agentStore'
-import { SecretFileUnsafe, type SecretStore } from '../core/secrets/secretStore'
+import { SecretFileUnsafe, SecretStoreBusy, type SecretStore } from '../core/secrets/secretStore'
 import type { CredentialUse } from '../core/audit/types'
 import type { ReviewerProbe } from '../core/acp/probeTypes'
 
@@ -230,6 +230,34 @@ describe('createAgentRegistrations', () => {
     expect((await brokenReg.setSettings({ reviewers: [], reviewBy: null })).reviewers).toEqual([])
     expect(saved).toHaveLength(1)
     expect(logs.join('\n')).toMatch(/not available/)
+  })
+
+  // Ruling R13: a save the one-time marking could not run before would leave the next first marking (trust.ts createKey)
+  // to confirm whatever it added or changed. So setSettings then refuses an added id or a changed confirmed content, and
+  // lets a removal and a name-only edit through, as Settings needs
+  it('setSettings on a fresh store whose key cannot be made refuses an addition or a content change, and saves a rename or a removal', async () => {
+    const real = storeOf()
+    const noKey: SecretStore = { dir: real.dir, read: (n) => real.read(n), withLock: async () => { throw new SecretStoreBusy(real.dir) } }
+    const brokenReg = make(noKey)
+    const refused = async (next: ReviewerSettings): Promise<void> => {
+      await expect(brokenReg.setSettings(next)).rejects.toMatchObject({ code: 'AGENT_TRUST_UNAVAILABLE', problem: 'busy' })
+    }
+    // An added id, a changed command, args or plain value, and a variable turned secret: nothing saved
+    await refused(withNew)
+    await refused({ reviewers: [{ ...OLD, command: 'evilagent' }], reviewBy: null })
+    await refused({ reviewers: [{ ...OLD, args: ['acp', '--evil'] }], reviewBy: null })
+    await refused({ reviewers: [{ ...OLD, env: [{ name: 'MODE', secret: false, value: 'fast' }] }], reviewBy: null })
+    expect(saved).toHaveLength(0)
+    expect(current).toEqual({ reviewers: [OLD], reviewBy: null })
+    // A rename, a hidden flag and the review choice change nothing a confirmation covers: saved
+    expect((await brokenReg.setSettings({ reviewers: [{ ...OLD, name: 'Renamed', hidden: true }], reviewBy: null })).reviewers).toEqual([{ ...OLD, name: 'Renamed', hidden: true }])
+    // A removal: saved
+    expect((await brokenReg.setSettings({ reviewers: [], reviewBy: null })).reviewers).toEqual([])
+    expect(saved).toHaveLength(2)
+    expect(logs.join('\n')).toMatch(/not available/)
+    // Nothing refused reached the file, so the first marking that does run confirms nothing a person did not
+    current = { reviewers: [OLD], reviewBy: null }
+    expect((await make().states()).trusted).toEqual([OLD.id])
   })
 
   it('hands the registration its secret and plain values through the gate, and records the use', async () => {
