@@ -12,8 +12,7 @@ const B: ExternalReviewer = { id: 'ext_0000000b', name: 'B', command: 'C:\\b.exe
 
 let root: string, profileDir: string, dir: string, store: SecretStore, trust: AgentTrust
 beforeEach(() => {
-  fs.mkdirSync('F:/astera-test-tmp', { recursive: true })
-  root = fs.mkdtempSync(path.join(process.env.TEMP ?? os.tmpdir(), 'trust-'))
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'trust-'))
   profileDir = root
   dir = profilePaths(profileDir).agentSecrets
   store = openSecretStore({ dir, profileDir })
@@ -54,6 +53,27 @@ describe('agentTrust', () => {
     const other = agentTrust(openSecretStore({ dir, profileDir }))
     const [x, y] = await Promise.all([trust.trusted([A, B]), other.trusted([A, B])])
     expect([...x].sort()).toEqual([...y].sort()); expect([...x].sort()).toEqual([A.id, B.id])
+  })
+  it('never lets another process see the new key before the fingerprints exist', async () => {
+    const other = agentTrust(openSecretStore({ dir, profileDir }))
+    let otherAnswer: Promise<Set<string>> | undefined
+    const slow: SecretStore = {
+      dir: store.dir,
+      read: (n) => store.read(n),
+      withLock: (fn) => store.withLock((tx) => fn({
+        ...tx,
+        write: async (name, text) => {
+          await tx.write(name, text)
+          if (name === 'trust-key') {
+            otherAnswer = other.trusted([A, B])
+            await Promise.race([otherAnswer, new Promise((r) => setTimeout(r, 300))])
+          }
+        }
+      }))
+    }
+    const mine = await agentTrust(slow).trusted([A, B])
+    expect([...mine].sort()).toEqual([A.id, B.id])
+    expect([...(await otherAnswer!)].sort()).toEqual([A.id, B.id])
   })
   it('throws AgentTrustUnavailable with the store problem', async () => {
     const broken = agentTrust({ dir, read: async () => { throw new SecretFileUnsafe(dir, 'acl') }, withLock: async () => { throw new SecretFileUnsafe(dir, 'acl') } })

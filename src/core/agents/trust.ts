@@ -47,31 +47,25 @@ export function agentTrust(store: SecretStore): AgentTrust {
       throw new AgentTrustUnavailable(trustProblemOf(e), e)
     }
   }
-  /** The key, marking on the very first use (design 5.3): with no key and no fingerprint, every registration present is
-   *  confirmed (an upgrade); with fingerprints but no key, they are stale and go. */
-  const keyFor = async (all: readonly ExternalReviewer[]): Promise<string> => {
-    const have = await store.read(KEY)
-    if (have !== null) return have
-    return store.withLock(async (tx) => {
-      const again = await tx.read(KEY)
-      if (again !== null) return again
-      const names = await tx.list()
-      const key = randomBytes(32).toString('base64url')
-      await tx.write(KEY, key)
-      const stale = names.filter((n) => n.startsWith(TRUST_PREFIX))
-      if (stale.length === 0) for (const r of all) await tx.write(TRUST_PREFIX + r.id, fingerprintOf(key, r))
-      else for (const n of stale) await tx.remove(n)
-      return key
-    })
-  }
-  const keyInTx = async (tx: SecretTx): Promise<string> => {
+  /** Creates the key inside the lock. The fingerprints (or the removal of stale ones) come first and the key last, so a
+   *  reader that finds the key without the lock always finds every fingerprint already there. `all` is the first-time
+   *  marking (design 5.3): with no fingerprint at all, every registration present is confirmed (an upgrade); with
+   *  fingerprints but no key, they are stale and go. Null skips the marking. */
+  const createKey = async (tx: SecretTx, all: readonly ExternalReviewer[] | null): Promise<string> => {
     const have = await tx.read(KEY)
     if (have !== null) return have
-    for (const n of await tx.list()) if (n.startsWith(TRUST_PREFIX)) await tx.remove(n)
+    const stale = (await tx.list()).filter((n) => n.startsWith(TRUST_PREFIX))
     const key = randomBytes(32).toString('base64url')
+    if (all !== null && stale.length === 0) for (const r of all) await tx.write(TRUST_PREFIX + r.id, fingerprintOf(key, r))
+    else for (const n of stale) await tx.remove(n)
     await tx.write(KEY, key)
     return key
   }
+  const keyFor = async (all: readonly ExternalReviewer[]): Promise<string> => {
+    const have = await store.read(KEY)
+    return have !== null ? have : store.withLock((tx) => createKey(tx, all))
+  }
+  const keyInTx = (tx: SecretTx): Promise<string> => createKey(tx, null)
   return {
     trusted: (all) => guard(async () => {
       const key = await keyFor(all)
