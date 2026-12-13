@@ -34,6 +34,6 @@ export async function agentsCapabilities(a: { json: boolean; profileDir: string;
   } catch (err) {
     return unreadable(err, 'app-settings.json')
   }
-  const agents = agentRows({ accounts: accounts.map((x) => ({ id: x.id, provider: providerOf(x) })), registrations, platform: a.platform })
+  const agents = agentRows({ accounts: accounts.map((x) => ({ id: x.id, provider: providerOf(x) })), registrations, platform: a.platform, trusted: null })
   return { ok: true, body: { items: capabilityTable(), agents } }
 }

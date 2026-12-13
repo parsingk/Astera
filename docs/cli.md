@@ -1692,7 +1692,11 @@ order: `claude` and `codex` (native, on your accounts), then `google-antigravity
 registered agent that matches no preset, as `custom.<ext id>`. Each row carries `kind`, `stage` (`stable`, `preview`
 or `legacy`), `notice` when there is one (Gemini CLI's says that Antigravity CLI is its successor), `instances` and
 `roles`. A native agent's instance holds every account of its provider; an ACP agent has one instance per
-registration, with its `ext_` id, name, command and arguments and never an environment value. `roles` has
+registration, with its `ext_` id, name, command and arguments, `trusted` (whether a person confirmed its command,
+arguments and variables as they are now) and `env` (each variable's name and whether it is secret), and never a value,
+a plain one included. When the store that holds the confirmations cannot be read, every registration says `trusted:
+false`. `agents inspect` prints the same. `trusted` is there only in what the Host answers; where Astera does not know it, as in
+offline `agents capabilities` or a run's result, the key is absent. `roles` has
 `interactive`, `coordinator`, `worker` and `reviewer`, each with `status`, `eligible` and the `reason` when it is not
 eligible. A status is `supported` only where a run with a real account showed it, `unverified` where only contract
 tests did or nothing has, and `unsupported` where Astera does not do it: an unknown is never shown as supported. An
@@ -1755,7 +1759,9 @@ started. An agent session may read it; MCP has no tool for it.
 with nothing remembered from an earlier start. It looks for the program the way a start finds it and, when it is
 there, runs it with its version flag and nothing else. Each registration of the agent is one entry of `checks`, with
 its `registrationId`, `command`, `installed`, the `version` it printed, the oldest Astera starts (`min`) and `refusal`
-when it may not start, ending in its code (`NOT_INSTALLED` or `UNSUPPORTED_VERSION`). An agent with no registration is
+when it may not start, ending in its code (`NOT_INSTALLED` or `UNSUPPORTED_VERSION`, or a launch refusal: `AGENT_UNTRUSTED`,
+`AGENT_SECRET_MISSING`, `AGENT_TRUST_UNAVAILABLE`). A registration nobody confirmed is reported with `untrusted: true`
+and its program is not run, `--version` included. An agent with no registration is
 checked by the catalog's own launch command, such as `opencode acp`. An agent whose preset knows no way to ask (Gemini
 CLI, GitHub Copilot CLI, a custom one) has `version` null. Claude Code and Codex are checked in Settings › Accounts,
 and naming one is a 2. **`--probe` also starts each registration and opens an ACP session with it**, in an empty
@@ -2084,6 +2090,17 @@ Windows, a chain keeps the sandbox state it started with, a worktree a sandboxed
 `config.worktree` its sandbox profile does not name, setting up one Codex account's Windows sandbox can leave another
 account's setup stale (from Codex's source, not measured), and Claude Code's use of its sandbox settings was measured on
 the runtime it uses (srt), not with Claude Code itself.
+
+**The secret variables of registered agents** are listed apart, under `data.agents` of `credentials list`: one entry per
+registration that has any, with `id` `agent:<ext id>`, `kind` `agent-secret`, the variable names and `lastUsedAt`, never
+a value. Each start that hands secrets to an agent records a credential use, `agent.env`; the uses appear in the app,
+under Settings › Security & Access › Audit Logs › Credential uses, filtered by provider "Agent". **Only a person confirms
+a registered agent, in the app** (Settings › Agents); nothing in the CLI, MCP or an agent session does. Until then a
+start, a chat, a terminal, a Task attempt or a review by that agent is refused: `AGENT_UNTRUSTED` (HTTP 409, exit 6,
+confirm it in the app), `AGENT_SECRET_MISSING` (409, exit 6, a secret variable has no stored value;
+`error.details.missing` names them) or `AGENT_TRUST_UNAVAILABLE` (424, exit 1, the store could not be read;
+`error.details.problem` says why). Each refusal carries `details.registrationId` and `nextSteps`, whose sentence says
+where in the app the person fixes it (Settings › Agents › Reviewers).
 
 **`audit` and `policies` are observe mode**, the same as **Settings › Security & Access** in the app. After
 `policies set-mode --mode observe`, every session Astera starts records the tool calls it makes once each has run

@@ -16,7 +16,7 @@ const ACCOUNTS = [
   { id: 'acc_x1', provider: 'codex' as const },
   { id: 'acc_c2', provider: 'claude' as const }
 ]
-const rows = (regs: ExternalReviewer[] = [AGY], accounts = ACCOUNTS) => agentRows({ accounts, registrations: regs, platform: 'win32' })
+const rows = (regs: ExternalReviewer[] = [AGY], accounts = ACCOUNTS) => agentRows({ accounts, registrations: regs, platform: 'win32', trusted: new Set() })
 const entries = (regs: ExternalReviewer[] = [AGY], s: OrchState = emptyState(), runId?: string) =>
   eligibleAgents(s, { ...(runId !== undefined ? { runId } : {}), rows: rows(regs), callerSandboxed: false })
 const withCollaborations = (collaborations: CollaborationRecord[]): typeof EVIDENCE => Object.assign([...EVIDENCE], { collaborations })
@@ -30,7 +30,7 @@ const ran = (kind: 'real-account' | 'contract', coordinator: string, worker: str
 /** A hand-made entry for a made-up agent: only what the matrix reads is meaningful. */
 const entry = (agentId: string, role: Role, eligible: boolean, reason?: string): EligibleAgent => ({
   agentId,
-  instance: { kind: 'external', id: `ext_${agentId}`, name: agentId, command: agentId, args: [] },
+  instance: { kind: 'external', id: `ext_${agentId}`, name: agentId, command: agentId, args: [], trusted: false, env: [] },
   role,
   eligible,
   status: eligible ? 'unverified' : 'unsupported',

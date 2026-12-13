@@ -6,20 +6,22 @@
 // configuration under the person's home) is written.
 //
 // - **A start**, in order: the refusals (Enforce and a sandboxed caller, as ACP is refused: no OS sandbox here either; the
-//   registration, its preset, the folder, the permission setting), the version gate, the command as the reviewers resolve
-//   it (and off Windows its program looked up on PATH, as Windows' pty open does), then the files, the pty and the record.
-//   A refusal writes nothing; a pty that cannot be opened leaves no record.
+//   registration, its preset, the folder, the permission setting), the launch gate (a person confirmed its exact command,
+//   args and env, and every secret it needs is stored: nothing of it runs before, `--version` included), the version
+//   gate, the command as the reviewers resolve it (and off Windows its program looked up on PATH, as Windows' pty open
+//   does), then the files, the pty and the record. A refusal writes nothing; a pty that cannot be opened leaves no record.
 // - **Asking** follows the session's own choice when its start gave one (release step 5, Task 7a: the start form's "권한 확인
 //   없이 실행"), kept in its record for every resume: ticked, the agent's own flag that approves without asking (none for an OpenCode whose version could not be read); unticked,
 //   it asks. A session started without one (by the Host, the CLI, a Run) follows Astera's permission mode, the value a
 //   Claude terminal's bypass is read from, at each start: anything but bypass, and the session asks before acting; bypass,
 //   and the agent gets its own flag that approves without asking (none for an OpenCode whose version could not be read).
 // - **The environment**: the agent's own (agentChildEnv: without Astera's keys, the parent session's identity and the
-//   Host's switches), then what a Claude terminal gets from Astera (the CLI with its shuttle on PATH, the profile, the
-//   skills, the session id), a workload token with no shared server granted, and the launch's own variables. An OpenCode
-//   start on a model profile (model profiles design 3.3) reads the profile with the request's refusals, and checks its
-//   Ollama once the start's cheap refusals have passed, before anything is written or minted; its inline config is the
-//   launch's, and its record keeps the binding it started on.
+//   Host's switches), then the registration's env (which its version check, its lookup and its launch see too), then what
+//   a Claude terminal gets from Astera (the CLI with its shuttle on PATH, the profile, the skills, the session id), a
+//   workload token with no shared server granted, and the launch's own variables. An OpenCode start on a model profile
+//   (model profiles design 3.3) reads the profile with the request's refusals, and checks its Ollama once the start's
+//   cheap refusals have passed, before anything is written or minted; its inline config is the launch's, and its record
+//   keeps the binding it started on.
 // - **The pty** is opened in the Host's registry under an `agent` note and announced to no app.
 // - **Where a session stands** (Task 5). agy's state is the OSC 7501 records in its pty's output (one data subscription
 //   for the manager, routed by pty id); OpenCode's is the `status.json` its plugin writes. agy's `status.json`, written by
@@ -53,6 +55,8 @@ import path from 'node:path'
 import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion, findOnPosixPath, isExecutableFile, type VersionCheck } from '../core/acp/version'
 import { catalogIdOf } from '../core/agents/catalog'
+import { launchRefusalError, type LaunchGate } from '../core/agents/launchGate'
+import { applyRegistrationEnv } from '../core/agents/registrationEnv'
 import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
 import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
 import { readOpencodeUsage, type OpencodeUsage } from '../core/agentHistory/opencodeUsage'
@@ -109,6 +113,9 @@ export interface AgentTerminalDeps {
   mintGateway?(): Record<string, string>
   /** The version gate; absent, checkAgentVersion. Tests stub it: no test runs a real agent. */
   checkVersion?(agent: ExternalReviewer, env: NodeJS.ProcessEnv, o?: { fresh?: boolean; timeoutMs?: number }): Promise<VersionCheck | null>
+  /** The Host's launch gate (launchGate.ts), asked at every start and resume before the version gate: a refusal is thrown
+   *  as launchRefusalError and nothing of the agent runs. What it answers is the registration's env. */
+  launch: LaunchGate
   /** The Host's agent chat session that holds a conversation, live or starting on it (round 3, R10): a start or a resume on
    *  it is refused as CONVERSATION_OPEN naming that session. Absent, none. */
   conversationHolder?(conversationId: string): string | undefined
@@ -757,17 +764,18 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   }
 
   /** The rest of what can refuse a start, a create's and a resume's alike, before anything is written: the folder, the
-   *  permission setting, the version gate, the launch and its command. Then the environment. `resume` is the
-   *  conversation the agent is started on. `initialPrompt` is a create's first prompt (release step 2: an agent
-   *  coordinator's launch prompt); a resume never passes one. `coordinator`: a Run's coordinator, refused where it could
-   *  not coordinate. `bypass`: the session's own choice (release step 5, Task 7a), which needs no settings file; absent,
-   *  Astera's permission mode is read. `conversationStore`: the store a new start's `resume` was read from (release step 6),
-   *  checked against the agent and its settled version before anything is read, written or minted. `model`: the model
-   *  profile an OpenCode start runs on (modelProfileStart): its inline config is handed to the launch, and its Ollama is
-   *  checked once every other refusal here has passed, before the token is minted. `reopen`: the binding of a conversation
-   *  reopened (a resume, a new terminal on it), held to the profile as it is now once the version is settled
-   *  (modelProfileReopen): a 2.x terminal goes on with the conversation's last model, which a change then keeps in its
-   *  menu. A change not accepted is refused MODEL_PROFILE_CHANGED here, before anything is written, minted or started. */
+   *  permission setting, the launch gate (asked with the session's id), the version gate, the launch and its command.
+   *  Then the environment, the registration's env over agentChildEnv's. `resume` is the conversation the agent is
+   *  started on. `initialPrompt` is a create's first prompt (release step 2: an agent coordinator's launch prompt); a
+   *  resume never passes one. `coordinator`: a Run's coordinator, refused where it could not coordinate. `bypass`: the
+   *  session's own choice (release step 5, Task 7a), which needs no settings file; absent, Astera's permission mode is
+   *  read. `conversationStore`: the store a new start's `resume` was read from (release step 6), checked against the
+   *  agent and its settled version before anything is read, written or minted. `model`: the model profile an OpenCode
+   *  start runs on (modelProfileStart): its inline config is handed to the launch, and its Ollama is checked once every
+   *  other refusal here has passed, before the token is minted. `reopen`: the binding of a conversation reopened (a
+   *  resume, a new terminal on it), held to the profile as it is now once the version is settled (modelProfileReopen):
+   *  a 2.x terminal goes on with the conversation's last model, which a change then keeps in its menu. A change not
+   *  accepted is refused MODEL_PROFILE_CHANGED here, before anything is written, minted or started. */
   async function prepare(
     reg: ExternalReviewer,
     id: string,
@@ -780,7 +788,14 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     // The agent's own flag follows the session's tick, or with no choice of its own Astera's permission mode ("앱 설정을 따라
     // 모두 적용", amending ADR-UA-21); a session's own false still asks
     const ticked = o.bypass === true || (o.bypass === undefined && !ask)
-    const base = d.env(cwd)
+    // A person confirmed this exact command, args and env, and every secret it needs is stored: before anything of the
+    // agent runs, its version included. A gate that throws stops the start as well
+    const gate = await d.launch.check(reg, { sessionId: id })
+    if (!gate.ok) throw launchRefusalError(gate.refusal)
+    const hostEnv = d.env(cwd)
+    // The environment the agent gets before agentChildEnv, the registration's env in it: what its version check runs with,
+    // its program is looked up on and its launch reads a person's own settings from
+    const base = applyRegistrationEnv({ ...hostEnv }, gate.env, d.platform)
     // Every start, so an agent downgraded since it was added is caught before it runs
     let version = await checkVersion(reg, base)
     // An OpenCode whose version could not be read (its 5 s read can time out the first time after an update, while a scanner
@@ -834,7 +849,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     // The model profile's Ollama, a request: after every cheap refusal, before the token is minted
     if (model !== undefined) await model.check()
 
-    const env = agentChildEnv(base, d.platform)
+    // The registration's env over agentChildEnv's, before Astera's own values and the launch's
+    const env = applyRegistrationEnv(agentChildEnv(hostEnv, d.platform), gate.env, d.platform)
     const orch = unreadable ? undefined : d.orchEnv()
     if (orch !== undefined) {
       env.ASTERA_CLI = orch.cliPath

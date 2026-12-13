@@ -190,6 +190,7 @@ async function rig(o: RigOpts = {}) {
 
   const checks = createHostChecksForTest({
     profileDir,
+    launch: { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
     platform: process.platform,
     env: o.env ?? { PATH: process.env.PATH },
     registry,

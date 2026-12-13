@@ -29,6 +29,7 @@ import { sweepStaleSpecFiles } from './specFiles'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import type { ModelBinding, ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
 import { DIFFERENT_MODEL_ADVICE, DIFFERENT_MODEL_REFUSAL } from '../reviewer'
+import { launchRefusalNextSteps } from '../../agents/trustView'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const AGENT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -114,6 +115,8 @@ interface RigOpts {
   /** The drivers' own file writes (externalReviewIo) instead of the rig's capture */
   realIo?: boolean
   versionCheck?: ExternalReviewDeps['versionCheck']
+  /** The launch gate; by default one that lets every start through with no env */
+  launch?: ExternalReviewDeps['launch']
   /** The Task's own reviewer (universal agents Task 13: `tasks review`, `tasks delegate --reviewer`) */
   taskReviewer?: Task['reviewer']
   /** The implementer's recorded git range */
@@ -276,6 +279,7 @@ function rig(o: RigOpts = {}) {
     treeState: o.treeState ?? (async () => trees[Math.min(treeCalls++, trees.length - 1)]),
     timeoutMs: o.timeoutMs ?? 20_000,
     pollMs: o.pollMs ?? 50,
+    launch: o.launch ?? { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
     ...(o.versionCheck ? { versionCheck: o.versionCheck } : {}),
     ...(o.modelProfiles ? { modelProfiles: o.modelProfiles } : {}),
     resolve: async (r, platform) => {
@@ -772,6 +776,57 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.task().status).toBe('blocked')
     expect(h.gateText()).toContain('the external reviewer Fake Agent could not be started: OpenCode 0.0.1 is older than 1.0.0')
     expect(h.spawned).toEqual([])
+  })
+
+  it('fails a review by an untrusted agent the same way, with the code, and starts nothing', async () => {
+    let versionAsked = 0
+    const seen: unknown[] = []
+    const h = rig({
+      launch: {
+        check: async (r, ctx) => (
+          seen.push(ctx),
+          {
+            ok: false as const,
+            refusal: {
+              code: 'AGENT_UNTRUSTED' as const,
+              message: `The agent ${r.name} is not allowed to run yet: a person has not confirmed its current command and environment.`,
+              nextSteps: launchRefusalNextSteps('AGENT_UNTRUSTED', r.name),
+              details: { registrationId: r.id, name: r.name }
+            }
+          }
+        )
+      },
+      versionCheck: async () => (versionAsked++, null)
+    })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    expect(h.gateText()).toContain(
+      // Ruling R12: with the gate's next step, which says where in the app the person confirms the agent
+      'the external reviewer Fake Agent could not be started: The agent Fake Agent is not allowed to run yet: a person has not confirmed its current command and environment. ' +
+        'Ask the person to confirm Fake Agent in the Astera app (Settings › Agents › Reviewers), then try again. (code AGENT_UNTRUSTED)'
+    )
+    expect(h.spawned).toEqual([])
+    expect(versionAsked).toBe(0)
+    expect(seen).toEqual([{ taskId: h.task().id, runId: h.task().runId, jobId: expect.any(String) }])
+  })
+
+  it('fails the review and starts nothing when the gate throws', async () => {
+    const h = rig({ launch: { check: async () => { throw new Error('store unreadable') } } })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    expect(h.gateText()).toContain('the external reviewer Fake Agent could not be started: store unreadable')
+    expect(h.spawned).toEqual([])
+  })
+
+  it('gives the review the registration env, the version check too', async () => {
+    let versionEnv: NodeJS.ProcessEnv | undefined
+    const h = rig({
+      launch: { check: async () => ({ ok: true as const, env: { MY_API_KEY: 'sk-test-12345678' }, secretNames: ['MY_API_KEY'] }) },
+      versionCheck: async (_r, o) => ((versionEnv = o.env), null)
+    })
+    await h.run()
+    expect(h.spawned[0].env?.MY_API_KEY).toBe('sk-test-12345678')
+    expect(versionEnv?.MY_API_KEY).toBe('sk-test-12345678')
   })
 
   it('work that ran in a sandbox makes a Gate before anything is spawned', async () => {

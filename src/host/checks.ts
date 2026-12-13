@@ -35,6 +35,7 @@ import { createReviewStarter } from '../core/orchestration/exec/review'
 import { externalReviewIo } from '../core/orchestration/exec/externalReviewIo'
 import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import { readReviewerSettings } from '../core/settings/externalReviewersFile'
+import type { LaunchGate } from '../core/agents/launchGate'
 import { createTaskValidation } from '../core/orchestration/exec/validation'
 import { unavailable } from '../core/orchestration/pluginChecks'
 import type { TaskValidator } from '../core/orchestration/exec/validator'
@@ -109,6 +110,8 @@ export const FOREIGN_KILL_WAIT_MS = 5000
 
 export interface HostChecksDeps {
   profileDir: string
+  /** The Host's launch gate: an external review or attempt of a registered agent starts only through it. */
+  launch: LaunchGate
   platform: NodeJS.Platform
   env: NodeJS.ProcessEnv
   registry: PtyRegistry
@@ -288,6 +291,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
             settings: () => readReviewerSettings(settingsPath),
             handle: d.handle,
             spawn: nodeProcFactory,
+            launch: d.launch,
             // What the checks in that folder start from: the Host's environment without what the Credentials list hides there
             env: (cwd: string) => (d.checkEnv ? d.checkEnv(hostWorkerBaseEnv(d.env), cwd).env : hostWorkerBaseEnv(d.env)),
             platform: process.platform,
@@ -315,6 +319,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
           settings: () => readReviewerSettings(settingsPath),
           handle: d.handle,
           spawn: nodeProcFactory,
+          launch: d.launch,
           env: (cwd: string) => (d.checkEnv ? d.checkEnv(hostWorkerBaseEnv(d.env), cwd).env : hostWorkerBaseEnv(d.env)),
           platform: process.platform,
           clientVersion: 'host',

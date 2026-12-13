@@ -622,3 +622,15 @@ describe('a chat session’s name and its needs-you mark', () => {
     expect(acpTabNeedsYou({ ...base, lifecycle: 'failed', alive: false }, 'waiting')).toBeNull()
   })
 })
+
+describe('acpRefusalMessage agent launch refusals', () => {
+  it('says a missing secret with the agent and the names', () => {
+    expect(acpRefusalMessage({ status: 409, body: { code: 'AGENT_SECRET_MISSING', agent: 'My Agent', details: { registrationId: 'ext_0000000a', missing: ['K', 'L'] } } }, {})).toEqual({
+      key: 'agents.refusal.secretMissing', params: { agent: 'My Agent', names: 'K, L' }
+    })
+  })
+  it('says an unconfirmed agent and an unreadable confirmation (a 424 that is not the agent failing)', () => {
+    expect(acpRefusalMessage({ status: 409, body: { code: 'AGENT_UNTRUSTED', agent: 'My Agent' } }, {})).toEqual({ key: 'agents.refusal.untrusted', params: { agent: 'My Agent' } })
+    expect(acpRefusalMessage({ status: 424, body: { code: 'AGENT_TRUST_UNAVAILABLE' } }, { agent: 'Mine' })).toEqual({ key: 'agents.refusal.unavailable', params: { agent: 'Mine' } })
+  })
+})

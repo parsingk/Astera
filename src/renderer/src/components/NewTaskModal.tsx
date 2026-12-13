@@ -8,6 +8,7 @@ import { AccountSelect } from './AccountSelect'
 import { AgentProfileField } from './AgentProfileField'
 import { ModelProfileField, modelProfileFields } from './ModelProfileField'
 import { useAgentProfiles } from '../lib/agentProfiles'
+import { untrustedIds } from '../lib/sessionPick'
 import { presetOf } from '../../../core/settings/externalReviewers'
 import { Select, type SelectOption } from './Select'
 import { X } from 'lucide-react'
@@ -82,7 +83,7 @@ export function NewTaskModal({
   /** Phase 5 A1: an external agent registered in Settings, Agents, that works the Task instead of accounts. '' is none.
    *  This computer's list, so a paired Runtime's Task has no such field. */
   const [externalAgentId, setExternalAgentIdRaw] = useState('')
-  const [externalAgents, setExternalAgents] = useState<{ id: string; name: string; preset: string | undefined }[]>([])
+  const [externalAgents, setExternalAgents] = useState<{ id: string; name: string; preset: string | undefined; untrusted?: boolean }[]>([])
   /** The model profile an OpenCode agent works the Task on (model profiles design 3.7); '' is none picked, which follows the
    *  Job's profile when it has one. Another agent starts with none, so a pick never carries over to it. */
   const [modelProfileId, setModelProfileId] = useState('')
@@ -95,8 +96,10 @@ export function NewTaskModal({
     let alive = true
     window.api.settings
       .getReviewerSettings()
-      .then((s) => {
-        if (alive) setExternalAgents(s.reviewers.map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined })))
+      .then(async (s) => {
+        // Only what is known is marked: states that cannot be read, or carry a problem, mark nothing
+        const untrusted = untrustedIds(s.reviewers, await Promise.resolve().then(() => window.api.settings.agentStates()).catch(() => null))
+        if (alive) setExternalAgents(s.reviewers.map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined, ...(untrusted?.has(r.id) ? { untrusted: true } : {}) })))
       })
       .catch(() => {
         // Unreadable settings: no external agent to offer, and the form works on accounts as before
@@ -284,7 +287,7 @@ export function NewTaskModal({
           <div className="field">
             <label>{t('jobs.task.externalAgent')}</label>
             <Select
-              items={[{ value: '', label: t('jobs.task.externalAgentNone') }, ...externalAgents.map((a) => ({ value: a.id, label: a.name }))]}
+              items={[{ value: '', label: t('jobs.task.externalAgentNone') }, ...externalAgents.map((a) => ({ value: a.id, label: a.untrusted === true ? `${a.name} · ${t('agents.trust.needed')}` : a.name }))]}
               value={externalAgentId}
               onChange={setExternalAgentId}
               ariaLabel={t('jobs.task.externalAgent')}

@@ -10,7 +10,7 @@ import { LANGS, t, type Message, type MessageKey } from '../../../core/i18n'
 import type { ChatAnswer } from '../../../core/chat/types'
 import { callErrorText, createFactsReader, readFacts, remoteCall, type RemoteFacts } from './remoteSessions'
 import { modelOf, modelProfileRefusalMessage, sameModel, type TabModel } from './modelProfilesText'
-import { acpStartRefusalMessage } from './spawnErrors'
+import { acpStartRefusalMessage, agentGateRefusalMessage } from './spawnErrors'
 import type { AcpConfigOptionFact } from './acpModelControl'
 
 /** One Host command of an ACP session, on the route its tab was opened from. */
@@ -265,6 +265,10 @@ export function acpTabTitle(r: Pick<AcpTabRef, 'title' | 'agentName'> & { id?: s
 export function acpRefusalMessage(r: { status: number; body: unknown }, o: { agent?: string | null; lifecycle?: AcpLifecycle | null; model?: string } = {}): Message {
   const b = (isRecord(r.body) ? r.body : {}) as { code?: unknown; reason?: unknown; field?: unknown; agent?: unknown }
   const agent = typeof b.agent === 'string' && b.agent !== '' ? b.agent : (o.agent ?? '')
+  // A start refused for want of the agent's confirmation or a secret value, said before the 424 below (an unreadable
+  // confirmation is a 424 that is not the agent failing)
+  const gate = agentGateRefusalMessage(r, agent)
+  if (gate) return gate
   // A model profile the start was refused for (its 424 is the profile's check, not the agent's own failure)
   const profile = modelProfileRefusalMessage(r, o.model ?? '')
   if (profile) return profile

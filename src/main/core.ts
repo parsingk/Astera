@@ -49,6 +49,7 @@ import type { ProcFactory } from '../core/sessions/proc'
 import type { BypassSignal } from '../core/sessions/retryBypass'
 import { detectBypassableManager, locateProgram } from './cliLocate'
 import { createAgentDetection, type AgentAccountsPort } from './agentDetect'
+import { createAgentRegistrations, hostAgentUseRecorder, type AgentRegistrations, type HostCall } from './agentRegistrations'
 import { shellLine } from './shellLine'
 import { createCapabilityCache, type CapabilityCache } from '../core/extensions/capabilityCache'
 import { readPolicyMode } from '../core/audit/policy'
@@ -189,6 +190,12 @@ export interface Core {
   bypassSignalFor: (cli: Provider) => BypassSignal
   /** S5c: where agy and opencode are, and the registrations made for them. `state` never searches. */
   agentAccounts: AgentAccountsPort
+  /** Registered agents (custom agents design): saving them with their secret values, a person's confirmation of each,
+   *  signing what the agent search registers, and the launch gate every start in this process passes. */
+  agentRegistrations: AgentRegistrations
+  /** The Host call the gate's credential uses go to (hostAgentUseRecorder): registerIpc attaches its orch-call once, as it
+   *  attaches procRouter's factory; until then a use is logged, not recorded. */
+  credentialUseCall: { use(call: HostCall | null): void }
 }
 
 // An alias narrowed to just the shape accountLogout actually uses — node:child_process's execFile has so many
@@ -657,12 +664,25 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
       )
     )
   )
+  // Registered agents' saves, confirmations and launch gate, in the profile's agent store. The credential uses of the secret
+  // values its gate hands out go to the Host, the one writer of them, through the call registerIpc attaches
+  let hostUseCall: HostCall | null = null
+  const agentRegistrations = createAgentRegistrations({
+    profileDir: userDataDir,
+    appSettings,
+    recordUse: hostAgentUseRecorder({ call: () => hostUseCall, log: (m) => sessionsLog(m) }),
+    log: (m) => sessionsLog(m)
+  })
   const agentAccounts = createAgentDetection({
     platform: process.platform,
     env: process.env,
     locate: locateProgram,
     exists: existsSync,
-    settings: { get: () => appSettings.getReviewerSettings(), set: (n) => appSettings.setReviewerSettings(n) },
+    // What the search registers or moves is signed before the file holds it (ruling R3: the list before the change first)
+    settings: {
+      get: () => appSettings.getReviewerSettings(),
+      set: async (n) => { await agentRegistrations.signDetected(appSettings.getReviewerSettings(), n); return agentRegistrations.setSettings(n) }
+    },
     log: (m) => sessionsLog(m)
   })
   void agentAccounts.refresh()
@@ -707,6 +727,8 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     ptyRouter,
     procRouter,
     bypassSignalFor: (cli: Provider) => bypassSignalCache[cli] ?? null,
-    agentAccounts
+    agentAccounts,
+    agentRegistrations,
+    credentialUseCall: { use: (call) => { hostUseCall = call } }
   }
 }

@@ -4,6 +4,7 @@
 import type { SpawnOptions } from 'node:child_process'
 import path from 'node:path'
 import { INHERITED_AGENT_ENV_KEYS } from '../sessions/cliEnv'
+import { HOST_ONLY_ENV } from './hostOnlyEnv'
 
 /** Variables that belong to one agent session and must not reach the Host (the workload token among them: a Host that
  *  held one would hand it to every worker it spawns): it is not a worker, and
@@ -17,11 +18,7 @@ const NOT_INHERITED_ASTERA = /^(ASTERA_SESSION|ASTERA_CLI|ASTERA_SKILLS|ASTERA_G
 const NOT_INHERITED_AGENT: ReadonlySet<string> = new Set(INHERITED_AGENT_ENV_KEYS)
 const notInherited = (k: string): boolean => NOT_INHERITED_ASTERA.test(k) || NOT_INHERITED_AGENT.has(k)
 
-/** What the Host's own start adds to its environment — the runtime switch and the Host's own
- *  settings. None of it may reach an agent the Host spawns: ELECTRON_RUN_AS_NODE turns any Electron
- *  binary the agent runs into plain Node (design D4, §2.2). Case-insensitive because a Windows
- *  environment block is. Written by prefix so an ASTERA_HOST_ variable added later is covered too. */
-export const HOST_ONLY_ENV: RegExp = /^(ELECTRON_RUN_AS_NODE$|ASTERA_HOST_)/i
+export { HOST_ONLY_ENV }
 
 /** The environment a worker the Host spawns starts from (D4): the Host's own, minus HOST_ONLY_ENV.
  *  Everything else is kept on purpose. The Host was started from the app's environment minus only

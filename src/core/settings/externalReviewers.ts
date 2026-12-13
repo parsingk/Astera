@@ -4,8 +4,12 @@
 // Node-free (the renderer's settings pane and AppApi in types.ts use it): the Host's file read is in
 // externalReviewersFile.ts.
 import { MODEL_PROFILE_ID } from '../modelProfiles/types'
+import { cleanEnv } from '../agents/registrationEnv'
 
 export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness'
+/** One environment variable of a registration: a plain one keeps its value in the settings file; a secret keeps none here
+ *  (its value is in the secret store). */
+export type AgentEnvVar = { name: string; secret: false; value: string } | { name: string; secret: true }
 /** `preset`: the preset the agent was added from (batch C 9), absent on a custom agent and on one saved before the key was
  *  kept; presetOf reads it. */
 export interface ExternalReviewer {
@@ -15,6 +19,8 @@ export interface ExternalReviewer {
   source?: 'detected' | 'manual'
   /** True: out of the account list (only the list reads it). Only true is kept; false reads as absent. */
   hidden?: boolean
+  /** The variables this agent starts with, in the order the person set them. Absent when there are none. */
+  env?: AgentEnvVar[]
 }
 /** `reviewByModelProfile`: the model profile Settings' reviewer reviews on when it is OpenCode (model profiles design 3.7,
  *  Settings › Reviewer), its id. Kept only beside a `reviewBy` that is an OpenCode registration (final review M6), and
@@ -89,7 +95,8 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
   const preset = typeof o.preset === 'string' && PRESET_KEYS.has(o.preset) ? { preset: o.preset as PresetKey } : {}
   const source = o.source === 'detected' || o.source === 'manual' ? { source: o.source as 'detected' | 'manual' } : {}
   const hidden = o.hidden === true ? { hidden: true } : {}
-  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset, ...source, ...hidden }
+  const env = cleanEnv(o.env)
+  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset, ...source, ...hidden, ...(env.length > 0 ? { env } : {}) }
 }
 
 /** Narrowing over the parsed app-settings.json object (fields `externalReviewers`, `reviewBy`). Never
@@ -122,6 +129,19 @@ export function reviewerSettingsOf(obj: Record<string, unknown> | null): Reviewe
     ...(onProfile ? { reviewByModelProfile: model } : {}),
     ...(obj.reviewRequireDifferentModel === true ? { reviewRequireDifferentModel: true as const } : {})
   }
+}
+
+/** What a save of `v` keeps: the value as reviewerSettingsOf reads it back from the file. AppSettingsStore saves it, and the
+ *  app signs a registration's confirmation from it (src/main/agentRegistrations.ts), so the two cannot differ. Never throws,
+ *  whatever a caller sends. */
+export function narrowedReviewerSettings(v: ReviewerSettings): ReviewerSettings {
+  const o: Partial<ReviewerSettings> = v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {}
+  return reviewerSettingsOf({
+    externalReviewers: o.reviewers,
+    reviewBy: o.reviewBy,
+    reviewByModelProfile: o.reviewByModelProfile,
+    reviewRequireDifferentModel: o.reviewRequireDifferentModel
+  })
 }
 
 export function newExternalReviewerId(): string {

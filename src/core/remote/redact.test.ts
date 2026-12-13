@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { redactSecrets, redactTerms, redactionTerms } from './redact'
+import { redactSecrets, redactTerms, redactionTerms, rememberSecretValues } from './redact'
+import { redactAgentText } from '../acp/shared'
 
 const TOKEN = 'q5c2X0p9-wVz8JkR7aLmN1oPqRsTuVwXyZ0123456_A'
 
@@ -39,5 +40,22 @@ describe('redactTerms', () => {
   })
   it('leaves a line with no term as it was, and skips values too short to take out', () => {
     expect(redactTerms('plain line', redactionTerms(['abc']))).toBe('plain line')
+  })
+})
+
+describe('remembered secret values', () => {
+  it('takes out a remembered secret value, raw and JSON-escaped, before the pattern rules', () => {
+    rememberSecretValues(['zq"secret\\value9'])
+    expect(redactSecrets('got zq"secret\\value9')).not.toContain('secret\\value9')
+    expect(redactSecrets(JSON.stringify({ k: 'zq"secret\\value9' }))).not.toContain('secret')
+    expect(redactAgentText('echo zq"secret\\value9', 1000)).toContain('[redacted]')
+  })
+  it('does not remember values shorter than REDACT_MIN', () => {
+    rememberSecretValues(['abc']); expect(redactSecrets('abc')).toBe('abc')
+  })
+  it('keeps only the 512 most recent distinct values', () => {
+    rememberSecretValues(Array.from({ length: 600 }, (_, i) => `cap-val-${String(i).padStart(4, '0')}`))
+    expect(redactSecrets('cap-val-0000')).toBe('cap-val-0000')
+    expect(redactSecrets('cap-val-0599')).toBe('[redacted]')
   })
 })

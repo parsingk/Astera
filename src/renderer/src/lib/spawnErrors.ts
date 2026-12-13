@@ -101,6 +101,27 @@ export function spawnErrorMessage(raw: string): Message {
   return worktreeErrorMessage(raw)
 }
 
+/** What the Host's refusal of a registered agent's start, for want of its confirmation (`AGENT_UNTRUSTED`), a secret value
+ *  it needs (`AGENT_SECRET_MISSING`, with `details.missing` joined by `, `) or the confirmations being unreadable
+ *  (`AGENT_TRUST_UNAVAILABLE`, a 424 that is not the agent failing), says: the `agents.refusal.*` texts, for chats and
+ *  terminals alike. `agent` names the agent where the answer does not. Null for any other answer. */
+export function agentGateRefusalMessage(r: { status: number; body: unknown }, agent: string): Message | null {
+  const b = (r.body ?? {}) as { code?: unknown; agent?: unknown; details?: { missing?: unknown } }
+  const name = typeof b.agent === 'string' && b.agent !== '' ? b.agent : agent
+  switch (b.code) {
+    case 'AGENT_UNTRUSTED':
+      return { key: 'agents.refusal.untrusted', params: { agent: name } }
+    case 'AGENT_SECRET_MISSING': {
+      const missing = Array.isArray(b.details?.missing) ? (b.details.missing as unknown[]).filter((n): n is string => typeof n === 'string') : []
+      return { key: 'agents.refusal.secretMissing', params: { agent: name, names: missing.join(', ') } }
+    }
+    case 'AGENT_TRUST_UNAVAILABLE':
+      return { key: 'agents.refusal.unavailable', params: { agent: name } }
+    default:
+      return null
+  }
+}
+
 /** What the Host's refusal of an ACP agent session's start says (S5 Task 11): `sessions-create --agent`, and a resume
  *  that starts the agent again (command.ts acpStartRefusal). Enforce, a sandboxed caller and a missing folder are their
  *  codes' words; a start that failed (424) is its code and the agent's name, a sign-in in words of its own. The body's
@@ -127,6 +148,8 @@ export function acpStartRefusalMessage(r: { status: number; body: unknown }): Me
 export function agentTerminalCodeMessage(r: { status: number; body: unknown }, agent: string): Message | null {
   const b = (r.body ?? {}) as { code?: unknown; agent?: unknown }
   const name = typeof b.agent === 'string' && b.agent !== '' ? b.agent : agent
+  const gate = agentGateRefusalMessage(r, agent)
+  if (gate !== null) return gate
   switch (b.code) {
     case 'UNSUPPORTED_AGENT':
       return { key: 'agentTerminal.unsupportedAgent', params: { agent: name } }

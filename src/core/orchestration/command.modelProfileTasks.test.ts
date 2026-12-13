@@ -11,6 +11,10 @@ import { createHostAgents } from '../../host/agents'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import type { ModelProfile, ModelProfilesPort } from '../modelProfiles/types'
 import type { Job, Task } from './types'
+import type { LaunchGate } from '../agents/launchGate'
+
+/** The launch gate these tests start through: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 
 const NOW = '2026-12-13T00:00:00.000Z'
 const OPENCODE: ExternalReviewer = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
@@ -71,7 +75,9 @@ function setup(initial: OrchState = jobState(), o: { port?: false; agents?: fals
             spawn: () => {
               throw new Error('nothing may be started')
             },
-            clientVersion: 'test'
+            clientVersion: 'test',
+            launch: OPEN_GATE,
+            trusted: async (all) => new Set(all.map((r) => r.id))
           })
         }),
     ...(o.port === false ? {} : { modelProfiles: port })

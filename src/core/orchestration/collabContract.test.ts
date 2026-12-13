@@ -60,6 +60,10 @@ import type { Message } from './types'
 import type { RevisionSection } from './revise'
 import type { Account } from '../types'
 import type { RunConfig } from '../run/types'
+import type { LaunchGate } from '../agents/launchGate'
+
+/** The launch gate these tests start through: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 
 const AGENT_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../acp/__fixtures__/fakeAgent.mjs')
 
@@ -233,6 +237,7 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
     pruneReviewLogs: () => {},
     treeState: async () => 'same',
     pollMs: 50,
+    launch: { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
     resolve: async (r) => {
       const fake = fakeOfCommand(r.command)
       if (fake === undefined) return { ok: false, error: `no fake agent for ${r.command}` }
@@ -404,7 +409,9 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
       spawn: () => {
         throw new Error('the agents list starts nothing')
       },
-      clientVersion: '0.0.0-contract'
+      clientVersion: '0.0.0-contract',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     }),
     // An agent coordinator's Host: its agent terminals, its coordinator start and stop, and the Run worktree it makes
     ...(agentArgs ? { agentTerminals: terminals, startCoordinator, stopCoordinator, makeRunWorktree: async () => worktree } : {})

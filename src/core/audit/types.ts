@@ -156,10 +156,10 @@ export interface CredentialUse {
   jobId?: string
   taskId?: string
   agentProfileId?: string
-  /** The Credentials list's entry (`mcp:<serverId>`); absent for a login Astera does not manage (gh, git). */
+  /** The Credentials list's entry (`mcp:<serverId>`, `agent:<ext id>`); absent for a login Astera does not manage (gh, git). */
   entryId?: string
-  provider: 'mcp' | 'github'
-  action: 'mcp.call' | 'github.read' | 'github.pr.create' | 'github.ci.rerun' | 'github.write' | 'git.remote.write'
+  provider: 'mcp' | 'github' | 'agent'
+  action: 'mcp.call' | 'agent.env' | 'github.read' | 'github.pr.create' | 'github.ci.rerun' | 'github.write' | 'git.remote.write'
   /** `<server>/<tool>`, or `owner/repo` with `#123` or a run id. */
   resource: string
   outcome: 'ok' | 'failed'

@@ -7,6 +7,8 @@
 // **봉투를 서버가 아니라 CLI 가 씌운다.** 서버의 `{status, body}` 는 렌더러도 그대로 받는다
 // (ipc.ts 의 orch.command) — 서버에서 씌우면 화면 쪽 호출자 전부가 한 겹을 벗겨야 한다. 계약은
 // CLI 가 내보내는 것에 대한 것이므로 그 경계에서 씌우는 것이 맞다.
+import { isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS } from '../agents/launchGate'
+import { launchRefusalNextSteps } from '../agents/trustView'
 import { verbsOf } from './cliArgs'
 import { USAGE, spelledCommand } from './cliUsage'
 import {
@@ -79,6 +81,16 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
     out.code = code
     const details = (body as Record<string, unknown>).details
     if (details !== null && typeof details === 'object' && !Array.isArray(details)) out.details = details
+  }
+  // The launch gate's refusals name the registration and what is missing or wrong, beside `agent` and `code`
+  if (isLaunchRefusalCode(code)) {
+    const details = (body as Record<string, unknown>).details
+    if (details !== null && typeof details === 'object' && !Array.isArray(details)) {
+      const d = details as Record<string, unknown>
+      if (typeof d.registrationId === 'string') out.registrationId = d.registrationId
+      if (Array.isArray(d.missing)) out.missing = d.missing.filter((x) => typeof x === 'string')
+      if (typeof d.problem === 'string') out.problem = d.problem
+    }
   }
   return Object.keys(out).length > 0 ? out : undefined
 }
@@ -529,17 +541,24 @@ export function nextStepsFor(a: {
    * 때 치는 줄이 그쪽에 준비돼 있다.
    */
   const lost = typeof details.queryCommand === 'string' ? [details.queryCommand] : []
+  const fill = (step: string): string =>
+    step.replace(/<([A-Za-z]+)>/g, (whole, key: string) => {
+      const v = details[key]
+      return typeof v === 'string' || typeof v === 'number' ? String(v) : whole
+    })
+  // **A launch refusal is fixed only in the app** (ruling R12): an unconfirmed agent, a secret not stored, a trust store
+  // that cannot be read. No command clears it, so its step is the gate's own sentence saying where in the app
+  // (launchRefusalNextSteps), never `astera status`. Read from the fields the refusal carries (refusalDetailsOf), at the
+  // status the gate answers that code with (409, or 424 for AGENT_TRUST_UNAVAILABLE); the agent's name is not a
+  // placeholder to fill
+  if (isLaunchRefusalCode(details.code) && typeof details.agent === 'string' && a.code === codeForStatus(LAUNCH_REFUSAL_STATUS[details.code]))
+    return [...lost.map(fill), ...launchRefusalNextSteps(details.code, details.agent)]
   const own = STEPS[a.code](a.cmd, details)
   // **Except for 3, where the receipt question needs the very thing that is missing.** With no Host
   // reachable, `requests show` exits 3 as well, so an agent working down the list in order would get
   // a second "I do not know" before reaching the line that fixes it. There the line that starts a
   // Host comes first and the receipt question after it, where it can actually answer.
-  return (a.code === 'HOST_NOT_RUNNING' ? [...own, ...lost] : [...lost, ...own]).map((step) =>
-    step.replace(/<([A-Za-z]+)>/g, (whole, key: string) => {
-      const v = details[key]
-      return typeof v === 'string' || typeof v === 'number' ? String(v) : whole
-    })
-  )
+  return (a.code === 'HOST_NOT_RUNNING' ? [...own, ...lost] : [...lost, ...own]).map(fill)
 }
 
 /**

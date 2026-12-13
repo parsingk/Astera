@@ -20,8 +20,14 @@ import { emptyState } from '../core/orchestration/state'
 import type { HostSession } from '../core/orchestration/command'
 import type { OrchCaller } from '../core/host/orchProtocol'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
+import { createLaunchGate, type LaunchGate } from '../core/agents/launchGate'
+import { agentTrust } from '../core/agents/trust'
+import { agentSecrets } from '../core/agents/agentSecrets'
+import { agentSecretStore } from '../core/agents/agentStore'
 
 const NOW = '2026-12-11T00:00:00.000Z'
+/** The gate of every test that is not about it: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 const AGY: ExternalReviewer = { id: 'ext_0000a9a9', name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
 const OPENCODE: ExternalReviewer = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
 const COPILOT: ExternalReviewer = { id: 'ext_0000c0b1', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], preset: 'copilot' }
@@ -82,8 +88,9 @@ async function until(check: () => boolean | Promise<boolean>, ms = 5_000): Promi
 
 /** The Host as index.ts builds it for these commands: the registry, the manager over it, the sessions joining its rows,
  *  and whether a caller's session is held and sandboxed, read off the same registry. */
-/** `version`: the version every agent's check reads; absent, none can be read. */
-function rig(version?: string) {
+/** `version`: the version every agent's check reads; absent, none can be read. `agents`: the registrations; absent, agy,
+ *  OpenCode and Copilot. `gate`: the launch gate over the rig's profile; absent, one that lets every start through. */
+function rig(version?: string, o: { agents?: ExternalReviewer[]; gate?: (profileDir: string) => LaunchGate } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-agt-commands-'))
   roots.push(root)
   const profileDir = path.join(root, 'profile')
@@ -107,7 +114,7 @@ function rig(version?: string) {
     profileDir,
     platform: process.platform,
     ptys,
-    agents: async () => [AGY, OPENCODE, COPILOT],
+    agents: async () => o.agents ?? [AGY, OPENCODE, COPILOT],
     bypass: async () => true,
     policyMode: async () => 'compatibility',
     env: () => ({ PATH: '/usr/bin' }),
@@ -119,6 +126,7 @@ function rig(version?: string) {
     // agy's state here is its OSC 7501 output; nothing reads a status file
     statusPollMs: 60_000,
     watch: () => ({ close: () => {}, on: () => undefined }),
+    launch: o.gate?.(profileDir) ?? OPEN_GATE,
     log: () => {}
   })
   const sessions = registrySessions({ ptys, procs, hookEventsDir: path.join(profileDir, 'hook-events'), accounts: async () => [], agentTerminals })
@@ -360,5 +368,51 @@ describe("the app's limitResume through the Host (release step 9, Task 1)", () =
     expect(refused.body).toMatchObject({ code: 'LIMIT_RESUME_UNSUPPORTED' })
     expect(h.spawned).toHaveLength(before)
     expect((await h.call('sessions-create', { agent: AGY.id, kind: 'terminal', cwd: h.cwd, limitResume: {} })).status).toBe(403)
+  })
+})
+
+// Custom agents Task 6: an agent terminal starts only through the launch gate, and what its pty shows of a secret value
+// the gate handed it reads back redacted, the line a wrap split over two rows too
+describe('the launch gate and an agent terminal', () => {
+  const SECRET = 'sk-term-read-12345678'
+  const MINE: ExternalReviewer = { ...AGY, env: [{ name: 'MY_API_KEY', secret: true }] }
+  /** The Host's gate over the rig's profile, as index.ts builds it, with the real agent store. */
+  const hostGate = (profileDir: string): LaunchGate => {
+    const store = agentSecretStore(profileDir)
+    return createLaunchGate({ actor: 'host', registrations: async () => [MINE], trust: agentTrust(store), secrets: agentSecrets(store) })
+  }
+
+  it('sessions create --kind terminal of an agent nobody confirmed is refused 409 AGENT_UNTRUSTED, and no pty is opened', async () => {
+    const h = rig(undefined, { agents: [MINE], gate: hostGate })
+    // The store's key exists already, so nothing is marked as confirmed on this first check
+    await agentTrust(agentSecretStore(h.profileDir)).confirm([])
+    const r = await h.call('sessions-create', { agent: MINE.id, kind: 'terminal', cwd: h.cwd })
+    expect(r.status).toBe(409)
+    expect(r.body).toMatchObject({ code: 'AGENT_UNTRUSTED', agent: MINE.name, details: { registrationId: MINE.id } })
+    expect(h.spawned).toEqual([])
+    expect(await readAgentTerminalRegistry(h.profileDir)).toEqual([])
+  })
+
+  it('a terminal read of text holding a handed secret comes back redacted', async () => {
+    const h = rig(undefined, { agents: [MINE], gate: hostGate })
+    const store = agentSecretStore(h.profileDir)
+    await agentTrust(store).confirm([MINE])
+    await agentSecrets(store).put([{ id: MINE.id, name: 'MY_API_KEY', value: SECRET }])
+    const row = (await h.call('sessions-create', { agent: MINE.id, kind: 'terminal', cwd: h.cwd })).body as HostSession
+    expect(row.id).toBeDefined()
+    const pty = made[0]
+    // A line of its own, then one wider than the 120-column tab with the value across the wrap
+    pty.emit(`echo $MY_API_KEY\r\n${SECRET}\r\n${'x'.repeat(110)}${SECRET} done\r\n>`)
+    await until(async () => ((await h.call('sessions-read', { id: row.id })).body as { screen: string[] }).screen.includes('>'))
+    const read = await h.call('sessions-read', { id: row.id })
+    expect(read.status).toBe(200)
+    const { screen, scrollback } = read.body as { screen: string[]; scrollback: string[] }
+    const rows = [...scrollback, ...screen]
+    expect(rows).toContain('[redacted]')
+    expect(rows.join('')).not.toContain(SECRET)
+    expect(rows.join('')).toContain(`${'x'.repeat(110)}[redacted] done`)
+    expect(JSON.stringify(read.body)).not.toContain(SECRET)
+    // The row count and order are kept
+    expect(screen.at(-1)).toBe('>')
   })
 })

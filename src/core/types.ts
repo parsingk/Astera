@@ -18,7 +18,8 @@ import type {
 } from './kube/types'
 import type { K8sObject } from './kube/objects'
 import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, KindDef, LiveOp, LivePreview, LogMessage, LogSpec, ManifestMatch, ObjectRef, Read, SecretValue, ShellMessage, ShellSpec, WatchMessage, WatchSpec } from './kube/cluster/types'
-import type { PresetKey, ReviewerSettings } from './settings/externalReviewers'
+import type { ReviewerSettings } from './settings/externalReviewers'
+import type { AgentConfirmAnswer, AgentSecretWrite, AgentStates } from './agents/trustView'
 import type { AgentDetection } from './agents/detect'
 import type { AgentUsageStore } from './agentTerminals/usage'
 import type { AgentLimitChoice } from './agentTerminals/limitChoice'
@@ -1797,9 +1798,17 @@ export interface CoreApi {
     // External reviewers registered and the one chosen (spec 3.1). The set returns the narrowed value it stored.
     getReviewerSettings(): Promise<ReviewerSettings>
     setReviewerSettings(next: ReviewerSettings): Promise<ReviewerSettings>
-    // Initialize and session/new against a registered reviewer's command, in a temporary folder (spec section 4, Test);
-    // first the version gate of the preset it was added from.
-    testExternalReviewer(reviewer: { command: string; args: string[]; preset?: PresetKey }): Promise<ReviewerProbe>
+    // Initialize and session/new against the saved registration `id` names, in a temporary folder (spec section 4, Test):
+    // first the launch gate (refused, nothing runs, when a person has not confirmed it or a secret is missing), then the
+    // version gate of the preset it was added from.
+    testExternalReviewer(reviewer: { id: string }): Promise<ReviewerProbe>
+    // Registered agents (custom agents design): which are confirmed and which secret names are held (never a value); saving
+    // the settings with secret values and the confirms the person gave (secret values never come back); confirming one
+    // saved registration with what the confirm showed (`shown`, its canonicalOf): main signs it only when the saved one is
+    // that content, and answers `changed` otherwise (ruling R11).
+    agentStates(): Promise<AgentStates>
+    saveAgentRegistrations(next: ReviewerSettings, o: { confirm: string[]; secrets: AgentSecretWrite[] }): Promise<{ settings: ReviewerSettings; states: AgentStates }>
+    confirmAgent(id: string, shown: string): Promise<AgentConfirmAnswer>
     // What an MCP client may do through `astera mcp serve`. See McpAccess.
     getMcpAccess(): Promise<McpAccess>
     setMcpAccess(v: McpAccess): Promise<void>
@@ -2677,7 +2686,7 @@ export interface AuditApi {
  *  last row's `at` and `id`. */
 export interface CredentialUsesQuery {
   entryId?: string
-  provider?: 'mcp' | 'github'
+  provider?: 'mcp' | 'github' | 'agent'
   sessionId?: string
   until?: string
   beforeId?: string

@@ -119,14 +119,14 @@ export function reportedAttemptOf(s: OrchState, taskId: string, revision?: numbe
 /** The agent instance and catalog id of the Dispatch's worker. An external agent maps through its registration when the
  *  caller has it, else `custom.<ext id>` with what the Dispatch itself recorded. `tasks review` and the review start ask
  *  it of the implementer too (reviewer.ts independenceOf). */
-export function workerOf(d: Dispatch, registrations: readonly ExternalReviewer[]): { agentId: string; instance: AgentInstance } {
+export function workerOf(d: Dispatch, registrations: readonly (Pick<ExternalReviewer, 'id' | 'name' | 'command' | 'args' | 'preset'> & { env?: readonly { name: string; secret: boolean }[] })[]): { agentId: string; instance: AgentInstance } {
   if (d.externalAgent === undefined) return { agentId: d.provider, instance: { kind: 'account', provider: d.provider, accountIds: d.accountId !== '' ? [d.accountId] : [] } }
   const reg = registrations.find((r) => r.id === d.externalAgent!.id)
   if (reg === undefined) return { agentId: `custom.${d.externalAgent.id}`, instance: { kind: 'external', id: d.externalAgent.id, name: d.externalAgent.name, command: '', args: [] } }
   const preset = presetOf(reg)
   return {
     agentId: catalogIdOf(reg),
-    instance: { kind: 'external', id: reg.id, name: reg.name, command: reg.command, args: [...reg.args], ...(preset !== null ? { preset } : {}) }
+    instance: { kind: 'external', id: reg.id, name: reg.name, command: reg.command, args: [...reg.args], env: (reg.env ?? []).map((v) => ({ name: v.name, secret: v.secret })), ...(preset !== null ? { preset } : {}) }
   }
 }
 

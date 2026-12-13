@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { PtyRegistry, type RegistryPty } from './registry'
 import { ProcRegistry, type RegistryProc } from './procRegistry'
-import { registrySessions, sourcesOf } from './sessions'
+import { redactedScreen, registrySessions, sourcesOf } from './sessions'
+import { rememberSecretValues } from '../core/remote/redact'
 import type { HostSession } from '../core/orchestration/command'
 import { ENTER_MAX_WAIT_MS, ENTER_QUIET_MS } from '../core/sessions/sessionDriver'
 import { encodeUserTurn } from '../core/chat/claudeProtocol'
@@ -305,6 +306,53 @@ describe('registrySessions — agent terminals', () => {
     expect((await sessions.readSession(agentRow.id, 200)).screen).toEqual(['resumed'])
     await sessions.sendSession(agentRow.id, 'again', false)
     expect([made[0].sent, made[1].sent]).toEqual([['hello'], ['again']])
+  })
+
+  // Custom agents Task 6: an agent terminal's agent holds its registration's secret values (launchGate.ts remembers each
+  // one it hands over), so its screen is read redacted, a value a wrap split over rows too; a Claude terminal's is not
+  it("reads an agent terminal's screen with a handed secret value redacted, and a Claude terminal's as it is", async () => {
+    const SECRET = 'sk-test-sessions-read-1'
+    rememberSecretValues([SECRET])
+    const made: ReturnType<typeof fakePty>[] = []
+    const ptys = new PtyRegistry({
+      spawn: () => {
+        const p = fakePty()
+        made.push(p)
+        return p
+      },
+      log: () => {}
+    })
+    const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
+    const narrow = { ...opts, cols: 20, rows: 6 }
+    ptys.open({ id: 'pty-agt', file: 'agy', args: [], opts: narrow, meta: { kind: 'agent', id: agentRow.id, restore: { agentId: 'ext_0000a9a9', cwd: 'D:/repo', title: null } } })
+    ptys.open({ id: 'pty-s', file: 'claude', args: [], opts: narrow, meta: { kind: 'session', id: 'ses-s', restore: { cwd: 'D:/repo' } } })
+    const sessions = registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [], agentTerminals: { list: () => [agentRow], turnOf: () => null } })
+    // Two lines wider than the 20-column tab, the value across each wrap, then a prompt
+    made[0].emit(`${SECRET}\r\nkey: ${SECRET}!\r\n>`)
+    const read = await sessions.readSession(agentRow.id, 200)
+    const rows = [...read.scrollback, ...read.screen]
+    expect(rows.join('')).not.toContain(SECRET)
+    // Each line laid back over its own rows, which stay as many, with their marks
+    expect(rows).toEqual(['[redacted]', '', 'key: [redacted]!', '', '>'])
+    expect([...(read.scrollbackWrapped ?? []), ...(read.screenWrapped ?? [])]).toEqual([false, true, false, true, false])
+    // A Claude terminal is read as it is: it was handed nothing
+    made[1].emit('--token abc')
+    expect((await sessions.readSession('ses-s', 200)).screen).toEqual(['--token abc'])
+  })
+
+  it('redactedScreen lays a redacted line back over its rows, and without marks that fit redacts each row alone', () => {
+    const SECRET = 'sk-test-sessions-read-2'
+    rememberSecretValues([SECRET])
+    // 'key: sk-test-sessions-read-2 ok' at 12 columns: three rows, the value over all of them
+    const line = `key: ${SECRET} ok`
+    const rows = [line.slice(0, 12), line.slice(12, 24), line.slice(24)]
+    const wrapped = redactedScreen({ cols: 12, rows: 4, scrollback: ['before'], screen: rows, scrollbackWrapped: [false], screenWrapped: [false, true, true] })
+    expect(wrapped.scrollback).toEqual(['before'])
+    expect(wrapped.screen).toHaveLength(3)
+    expect(wrapped.screen.join('')).toBe('key: [redacted] ok')
+    // Marks that do not fit the rows: row by row, which catches a value on one row
+    const alone = redactedScreen({ cols: 40, rows: 4, scrollback: [], screen: [`a ${SECRET}`, 'b'], screenWrapped: [false] })
+    expect(alone.screen).toEqual(['a [redacted]', 'b'])
   })
 
   it('sourcesOf gives osc7501 for antigravity and plugin for opencode', () => {

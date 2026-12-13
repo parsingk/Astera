@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { handleCommand, handleExit, PENDING_START_WINDOW_MS, type HostSession, type OrchServerDeps, type SessionScreen } from './command'
+import { acpStartRefusal, handleCommand, handleExit, PENDING_START_WINDOW_MS, type HostSession, type OrchServerDeps, type SessionScreen } from './command'
+import { launchRefusalError, type LaunchRefusal, type LaunchRefusalCode } from '../agents/launchGate'
 import { observeStopEnd } from './cancelTask'
 import type { ChangedFile } from '../git/changes'
 import { SPAWN_DEADLINE_MS } from '../host/unresponsive'
@@ -55,6 +56,10 @@ import type { ProcFactory } from '../sessions/proc'
 import type { checkAgentVersion } from '../acp/version'
 import type { probeReviewer } from '../acp/probe'
 import { createReviewStarter } from './exec/review'
+import type { LaunchGate } from '../agents/launchGate'
+
+/** The launch gate these tests start through: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 
 const NOW = '2026-08-04T00:00:00.000Z'
 
@@ -11677,6 +11682,8 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       env: () => ({}),
       spawn,
       clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id)),
       locate,
       version: version as unknown as typeof checkAgentVersion,
       probe: probe as unknown as typeof probeReviewer,
@@ -12067,7 +12074,9 @@ describe('run-create --coordinator-agent and --worker-account', () => {
               spawn: () => {
                 throw new Error('nothing may be started')
               },
-              clientVersion: 'test'
+              clientVersion: 'test',
+              launch: OPEN_GATE,
+              trusted: async (all) => new Set(all.map((r) => r.id))
             })
           }),
       ...(o.terminals === false ? {} : { agentTerminals: { create, list: () => [] } }),
@@ -12249,7 +12258,9 @@ describe('an agent coordinator is started where an account coordinator is', () =
         spawn: () => {
           throw new Error('nothing may be started')
         },
-        clientVersion: 'test'
+        clientVersion: 'test',
+        launch: OPEN_GATE,
+        trusted: async (all) => new Set(all.map((r) => r.id))
       }),
       // The Host's agent terminals: the command layer reaches them only through startCoordinator and stopCoordinator
       agentTerminals: {
@@ -12490,7 +12501,9 @@ describe('an agent coordinator is started where an account coordinator is', () =
       spawn: () => {
         throw new Error('nothing may be started')
       },
-      clientVersion: 'test'
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
     const r = await as(deps, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' })
     expect(r.status).toBe(400)
@@ -12540,7 +12553,9 @@ describe('tasks-delegate (task-delegate)', () => {
       spawn: () => {
         throw new Error('nothing may be started')
       },
-      clientVersion: 'test'
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
   /** A Job and its Run: driven by `drive` (an Astera-started coordinator, a session from outside, or the app). */
   const runState = (drive: { coordinator?: string; external?: string; app?: true }, job: Partial<Job> = {}): OrchState => ({
@@ -13179,7 +13194,9 @@ describe('task-create --reviewer (universal agents Task 18)', () => {
       spawn: () => {
         throw new Error('nothing may be started')
       },
-      clientVersion: 'test'
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
     const read = vi.spyOn(agents, 'command')
     const deps = Object.assign(makeDeps(initial), {
@@ -13300,7 +13317,9 @@ describe('tasks-review (task-review)', () => {
       spawn: () => {
         throw new Error('nothing may be started')
       },
-      clientVersion: 'test'
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
   /** A Run Astera drives (or `drive` says who does), with Task A completed after one attempt by external agent A, its
    *  recorded head h1, and Task B built on it, ready. Its folder is the test's own. */
@@ -13612,7 +13631,9 @@ describe('--require-different-model on task-create, tasks add and tasks delegate
       spawn: () => {
         throw new Error('nothing may be started')
       },
-      clientVersion: 'test'
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
     const deps = Object.assign(makeDeps(initial), { agents })
     return { deps, as: (cmd: string, args: Record<string, unknown>) => handleCommand(deps, person, cmd, args) }
@@ -14104,5 +14125,15 @@ describe('tasks-cancel (task-cancel)', () => {
     expect(JSON.stringify(shaped)).not.toContain('k-secret')
     const again = await setup(seeded({ status: 'failed', cancelled: body(r).cancelled })).as(person, { task: 'tA' })
     expect(publicFor('tasks-cancel', again.body)).toMatchObject({ repeated: true })
+  })
+})
+
+describe('acpStartRefusal: launch refusals', () => {
+  const refusal = (code: LaunchRefusalCode, details: LaunchRefusal['details']): LaunchRefusal => ({ code, message: `m ${code}`, nextSteps: ['n'], details })
+  it('maps launch refusals to 409 and 424 with code, agent and details', () => {
+    expect(acpStartRefusal(launchRefusalError(refusal('AGENT_UNTRUSTED', { registrationId: 'ext_0000000a', name: 'My Agent' }))))
+      .toMatchObject({ status: 409, body: { code: 'AGENT_UNTRUSTED', agent: 'My Agent', details: { registrationId: 'ext_0000000a' }, nextSteps: ['n'] } })
+    expect(acpStartRefusal(launchRefusalError(refusal('AGENT_SECRET_MISSING', { registrationId: 'ext_0000000a', name: 'A', missing: ['K'] }))).status).toBe(409)
+    expect(acpStartRefusal(launchRefusalError(refusal('AGENT_TRUST_UNAVAILABLE', { registrationId: 'ext_0000000a', name: 'A', problem: 'busy' }))).status).toBe(424)
   })
 })

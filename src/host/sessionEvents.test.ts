@@ -13,6 +13,10 @@ import type { AgentTerminalSignal, HostSession } from '../core/orchestration/com
 import type { ChatEvent } from '../core/chat/types'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import type { AcpSessionSignal } from './acpSessions'
+import type { LaunchGate } from '../core/agents/launchGate'
+
+/** The launch gate these tests start through: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 
 const row = (id: string, over: Partial<HostSession> = {}): HostSession => ({
   id,
@@ -129,6 +133,7 @@ async function agyTerminal() {
     checkVersion: async () => null,
     resolveCommand: async (r) => ({ ok: true, file: r.command, args: r.args }),
     statusPollMs: 60_000,
+    launch: OPEN_GATE,
     log: () => {}
   })
   const row = await m.create({ agentId: AGY.id, cwd, title: 'agy work' }, { callerBoxed: false })

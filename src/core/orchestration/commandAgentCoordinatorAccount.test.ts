@@ -6,6 +6,10 @@ import { emptyState, type OrchState } from './state'
 import { createHostAgents } from '../../host/agents'
 import type { Job } from './types'
 import { outcomeOf } from './running'
+import type { LaunchGate } from '../agents/launchGate'
+
+/** The launch gate these tests start through: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 
 const NOW = '2026-12-11T00:00:00.000Z'
 const COORD = 'agt_c0'
@@ -45,7 +49,9 @@ const setup = (job: Partial<Job> = { coordinatorAgentId: 'ext_agy', workerAccoun
       spawn: () => {
         throw new Error('nothing may be started')
       },
-      clientVersion: 'test'
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
   } as unknown as OrchServerDeps
   const as = (caller: { sessionId: string; role?: 'cli' }, cmd: string, args: Record<string, unknown>) => handleCommand(deps, caller, cmd, args)

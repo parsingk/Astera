@@ -588,6 +588,7 @@ async function hostRig(
 
   const wiring = composeHostDriving({
     profileDir,
+    launch: { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
     platform: process.platform,
     env: { PATH: process.env.PATH },
     registry,

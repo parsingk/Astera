@@ -7,6 +7,7 @@ import type { AgentDetection } from '../../../core/agents/detect'
 import type { Message } from '../../../core/i18n'
 import { providerOf } from '../../../core/providers/meta'
 import { presetOf, type ExternalReviewer, type ReviewerSettings } from '../../../core/settings/externalReviewers'
+import type { AgentStates } from '../../../core/agents/trustView'
 import type { Account, CoreApi, DefaultAgent } from '../../../core/types'
 
 export type SessionPick = { kind: 'account'; id: string } | { kind: 'agent'; id: string }
@@ -23,10 +24,20 @@ export interface PickItem {
   usage: AgentUsageView | null
   /** The Host's catalog does not verify this agent in the role the list is for (the coordinator list marks it). */
   unverified?: boolean
+  /** The registration is not confirmed yet: it stays selectable and says so after its name (a start would be refused). */
+  untrusted?: true
 }
 export interface PickGroup {
   kind: PickKind
   items: PickItem[]
+}
+
+/** The saved registrations whose id is not confirmed. Only what is known is marked: states that could not be read, or
+ *  that carry a problem, give no set, so nothing is marked and a start says why it was refused. */
+export function untrustedIds(regs: readonly Pick<ExternalReviewer, 'id'>[], states: AgentStates | null | undefined): ReadonlySet<string> | undefined {
+  if (states === null || states === undefined || states.problem !== undefined) return undefined
+  const trusted = new Set(states.trusted)
+  return new Set(regs.filter((r) => !trusted.has(r.id)).map((r) => r.id))
 }
 
 const ORDER: readonly PickKind[] = ['claude', 'codex', 'antigravity', 'opencode', 'custom']
@@ -41,6 +52,8 @@ export function sessionPickGroups(o: {
   terminalAgents: boolean
   chatAccounts: boolean
   chatAgents: boolean
+  /** The registrations known not to be confirmed; absent when that is not known, so nothing is marked. */
+  untrusted?: ReadonlySet<string>
 }): PickGroup[] {
   const by: Record<PickKind, PickItem[]> = { claude: [], codex: [], antigravity: [], opencode: [], custom: [] }
   if (o.sessionKind === 'terminal' || o.chatAccounts) {
@@ -59,7 +72,8 @@ export function sessionPickGroups(o: {
       const missing = o.commandExists[r.id] === false
       by[kind].push({
         pick: { kind: 'agent', id: r.id }, kind, name: r.name, disabled: missing, missing,
-        usage: kind === 'antigravity' ? agentUsageView(o.usage[r.id], o.now) : null
+        usage: kind === 'antigravity' ? agentUsageView(o.usage[r.id], o.now) : null,
+        ...(o.untrusted?.has(r.id) ? { untrusted: true as const } : {})
       })
     }
   }
@@ -129,11 +143,13 @@ const NO_DETECTION: AgentDetection = {
  *  that part's empty value (`settings` null), so the accounts still show. */
 export async function loadAgentPickData(
   api: Pick<CoreApi, 'agentAccounts' | 'settings'>
-): Promise<{ regs: ExternalReviewer[]; settings: ReviewerSettings | null; detection: AgentDetection; usage: AgentUsageStore }> {
+): Promise<{ regs: ExternalReviewer[]; settings: ReviewerSettings | null; detection: AgentDetection; usage: AgentUsageStore; untrusted?: ReadonlySet<string> }> {
   const detection = await api.agentAccounts.state().catch(() => NO_DETECTION)
-  const [s, usage] = await Promise.all([
+  const [s, usage, states] = await Promise.all([
     api.settings.getReviewerSettings().catch((): ReviewerSettings | null => null),
-    api.agentAccounts.usage().catch((): AgentUsageStore => ({}))
+    api.agentAccounts.usage().catch((): AgentUsageStore => ({})),
+    Promise.resolve().then(() => api.settings.agentStates()).catch((): AgentStates | null => null)
   ])
-  return { regs: s?.reviewers ?? [], settings: s, detection, usage }
+  const untrusted = s === null ? undefined : untrustedIds(s.reviewers, states)
+  return { regs: s?.reviewers ?? [], settings: s, detection, usage, ...(untrusted !== undefined ? { untrusted } : {}) }
 }

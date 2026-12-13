@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  sessionPickGroups, pickValue, pickOfValue, pickAfterKindSwitch, defaultAgentPick, pickUsageSummary, loadAgentPickData,
+  sessionPickGroups, pickValue, pickOfValue, pickAfterKindSwitch, defaultAgentPick, pickUsageSummary, loadAgentPickData, untrustedIds,
   type PickGroup
 } from './sessionPick'
 
@@ -89,5 +89,33 @@ describe('sessionPick', () => {
     expect(r.settings).toBeNull()
     expect(r.usage).toEqual({})
     expect(r.detection.commandExists).toEqual({})
+  })
+})
+
+describe('sessionPick untrusted marking', () => {
+  it('marks an untrusted registration and keeps it selectable', () => {
+    const g = sessionPickGroups({ ...base, sessionKind: 'chat', untrusted: new Set([COPILOT.id]) })
+    const items = g.flatMap((x) => x.items)
+    expect(items.find((i) => i.pick.id === COPILOT.id)).toMatchObject({ untrusted: true, disabled: false })
+    expect(items.find((i) => i.pick.id === OC.id)?.untrusted).toBeUndefined()
+  })
+  it('marks nothing without a set', () => {
+    const items = sessionPickGroups({ ...base, sessionKind: 'chat' }).flatMap((x) => x.items)
+    expect(items.some((i) => i.untrusted === true)).toBe(false)
+  })
+  it('untrustedIds: the saved registrations not in trusted; nothing when the states have a problem or are unknown', () => {
+    expect(untrustedIds([AGY, OC], { trusted: [AGY.id], stored: {} })).toEqual(new Set([OC.id]))
+    expect(untrustedIds([AGY, OC], { trusted: [], stored: {}, problem: 'failed' })).toBeUndefined()
+    expect(untrustedIds([AGY, OC], null)).toBeUndefined()
+  })
+  it('loadAgentPickData carries the untrusted set only when the states were read', async () => {
+    const mk = (agentStates: () => Promise<unknown>) => ({
+      agentAccounts: { state: async () => DET, usage: async () => ({}) },
+      settings: { getReviewerSettings: async () => ({ reviewers: [AGY, OC] }), agentStates }
+    }) as never
+    const ok = await loadAgentPickData(mk(async () => ({ trusted: [AGY.id], stored: {} })))
+    expect(ok.untrusted).toEqual(new Set([OC.id]))
+    const bad = await loadAgentPickData(mk(async () => { throw new Error('x') }))
+    expect(bad.untrusted).toBeUndefined()
   })
 })

@@ -58,7 +58,10 @@ describe('ReviewerSettings', () => {
     expect(at("t('settings.reviewer.edit')")).toBeGreaterThan(-1)
     expect(at("t('settings.reviewer.edit')")).toBeLessThan(at("t('settings.reviewer.test')"))
     expect(at("t('settings.reviewer.test')")).toBeLessThan(at("t('settings.reviewer.remove')"))
-    expect(actions).toContain('onClick={() => test(r.id, r.command, r.args, r.preset)}')
+    // Custom agents (Task 8): Test names the saved registration by its id, never a command line
+    expect(actions).toContain('onClick={() => test(r.id, r.name)}')
+    expect(source).toContain('.testExternalReviewer({ id })')
+    expect(source).toContain('probeText(p, t, name)')
     expect(actions).toContain('save(withReviewerRemoved(settings, r.id))')
   })
 })

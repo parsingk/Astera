@@ -8,6 +8,7 @@ import {
   OPENCODE_MIN_VERSION,
   REVIEWER_PRESETS,
   chosenReviewer,
+  narrowedReviewerSettings,
   newExternalReviewerId,
   presetOf,
   reviewerSettingsOf
@@ -155,6 +156,24 @@ describe('reviewerSettingsOf', () => {
   })
 })
 
+// What a save keeps (AppSettingsStore.setReviewerSettings, and what the app signs before it saves: agentRegistrations.ts)
+describe('narrowedReviewerSettings', () => {
+  const oc = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
+  it('keeps what reviewerSettingsOf would read back from the saved file', () => {
+    const v = { reviewers: [entry(), entry({ id: 'bad' }), oc], reviewBy: oc.id, reviewByModelProfile: 'mp_0123456789ab', reviewRequireDifferentModel: true as const }
+    expect(narrowedReviewerSettings(v as never)).toEqual({ reviewers: [entry(), oc], reviewBy: oc.id, reviewByModelProfile: 'mp_0123456789ab', reviewRequireDifferentModel: true })
+    expect(narrowedReviewerSettings({ reviewers: [entry()], reviewBy: 'ext_ffffffff' } as never)).toEqual({ reviewers: [entry()], reviewBy: null })
+  })
+  it('drops a secret value a caller put on a secret variable', () => {
+    const r = entry({ env: [{ name: 'K', secret: true, value: 'sk-leak' }] })
+    expect(JSON.stringify(narrowedReviewerSettings({ reviewers: [r], reviewBy: null } as never))).not.toContain('sk-leak')
+  })
+  it('never throws, whatever it is given', () => {
+    for (const bad of [null, undefined, 5, 'x', [], { reviewers: 'x' }])
+      expect(narrowedReviewerSettings(bad as never), String(bad)).toEqual({ reviewers: [], reviewBy: null })
+  })
+})
+
 describe('helpers', () => {
   it('newExternalReviewerId is ext_ + 8 hex and differs between calls', () => {
     const a = newExternalReviewerId()
@@ -262,5 +281,11 @@ describe('readReviewerSettings', () => {
     await fs.rm(file())
     await fs.mkdir(file())
     await expect(readReviewerSettings(file())).rejects.toThrow(/could not be read/)
+  })
+
+  it('reads env through reviewerSettingsOf and leaves it out when empty', () => {
+    const s = reviewerSettingsOf({ externalReviewers: [{ id: 'ext_0000000a', name: 'A', command: 'C:\\a.exe', args: [], env: [{ name: 'K', secret: false, value: 'v' }, { name: 'ASTERA_X', secret: false, value: 'v' }] }] })
+    expect(s.reviewers[0].env).toEqual([{ name: 'K', secret: false, value: 'v' }])
+    expect('env' in reviewerSettingsOf({ externalReviewers: [{ id: 'ext_0000000b', name: 'B', command: 'C:\\b.exe', args: [], env: [] }] }).reviewers[0]).toBe(false)
   })
 })

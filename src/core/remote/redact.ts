@@ -16,8 +16,33 @@ const RULES: Array<[RegExp, string]> = [
   [/(token\W{1,3})[A-Za-z0-9_-]{43}\b/gi, '$1[redacted]']
 ]
 
+// The secret values this process handed to a child (a registered agent's environment): taken out of every line first.
+// Module state, the most recent distinct values only; the terms are rebuilt only after the set changes.
+const REMEMBER_MAX = 512
+const remembered = new Set<string>()
+let rememberedCache: string[] | null = null
+
+function rememberedTerms(): string[] {
+  return (rememberedCache ??= redactionTerms(remembered))
+}
+
+/** Remembers values so `redactSecrets` removes them (raw and as JSON writes them) from every line. Values shorter than
+ *  `REDACT_MIN` are ignored; beyond 512 the oldest go. */
+export function rememberSecretValues(values: Iterable<string>): void {
+  let changed = false
+  for (const v of values) {
+    if (v.length < REDACT_MIN) continue
+    if (remembered.has(v)) remembered.delete(v)
+    remembered.add(v)
+    changed = true
+  }
+  if (!changed) return
+  while (remembered.size > REMEMBER_MAX) remembered.delete(remembered.values().next().value as string)
+  rememberedCache = null
+}
+
 export function redactSecrets(line: string): string {
-  let out = line
+  let out = remembered.size ? redactTerms(line, rememberedTerms()) : line
   for (const [re, to] of RULES) out = out.replace(re, to)
   return out
 }

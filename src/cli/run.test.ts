@@ -3,7 +3,13 @@ import { GIT_WRITE_TIMEOUT_MS } from '../core/worktrees/git'
 import { MERGE_CLIENT_TIMEOUT_MS } from '../core/orchestration/cliKeepalive'
 import { SCRIPT_TIMEOUT_MS } from '../core/agentBrowser/script'
 import { LAUNCH_WAIT_MAX_MS } from '../core/workspace/script'
-import { exitCodeFor, nextStepsFor, refusalDetailsOf, type CliErrorCode } from '../core/orchestration/cliOutput'
+import { exitCodeFor, nextStepsFor, refusalDetailsOf, type CliError, type CliErrorCode } from '../core/orchestration/cliOutput'
+import { acpStartRefusal } from '../core/orchestration/command'
+import { createLaunchGate, launchRefusalError } from '../core/agents/launchGate'
+import { AgentTrustUnavailable, type AgentTrust } from '../core/agents/trust'
+import type { AgentSecrets } from '../core/agents/agentSecrets'
+import { launchRefusalNextSteps } from '../core/agents/trustView'
+import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import { promises as fs, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import os from 'node:os'
@@ -548,6 +554,38 @@ describe('refusalDetailsOf — 요청을 이름 댄 거절만 그 id 를 싣는�
     expect(exitCodeFor(e.code)).toBe(6)
     const unsupported = hostRefusalOf({ status: 409, body: { error: 'the agent offers neither', code: 'UNSUPPORTED_CAPABILITY' } })
     expect(JSON.parse(renderErr(unsupported, 'json', 'sessions-resume')).error.details).toEqual({ code: 'UNSUPPORTED_CAPABILITY' })
+  })
+
+  // Ruling R12: an unconfirmed agent's `sessions create --agent`, from the gate's refusal to what the CLI prints. The
+  // command layer's answer (acpStartRefusal) is read as the CLI reads every Host refusal (hostRefusalOf), and both
+  // modes say where in the app the person confirms, never `astera status`
+  it('sessions create of an unconfirmed agent prints CONFLICT, exit 6, with where the person confirms it', async () => {
+    const r: ExternalReviewer = { id: 'ext_0000000a', name: 'My Agent', command: 'C:\\a.exe', args: ['acp'], env: [{ name: 'K', secret: true }] }
+    const trust = (answer: boolean | Error): AgentTrust => ({
+      trusted: async () => new Set(),
+      isTrusted: async () => { if (answer instanceof Error) throw answer; return answer },
+      confirm: async () => {}, carry: async () => true, tidy: async () => {}
+    })
+    const secrets: AgentSecrets = { put: async () => {}, stored: async () => ({}), tidy: async () => {}, values: async () => ({ ok: false, missing: ['K'] }) }
+    const refusedBy = async (t: AgentTrust): Promise<CliError> => {
+      const c = await createLaunchGate({ actor: 'host', registrations: async () => [r], trust: t, secrets }).check(r)
+      if (c.ok) throw new Error('expected a refusal')
+      return hostRefusalOf(acpStartRefusal(launchRefusalError(c.refusal)))
+    }
+    const untrusted = await refusedBy(trust(false))
+    const out = JSON.parse(renderErr(untrusted, 'json', 'sessions-create'))
+    expect(out.error).toMatchObject({ code: 'CONFLICT', details: { agent: 'My Agent', code: 'AGENT_UNTRUSTED', registrationId: r.id } })
+    expect(out.error.nextSteps).toEqual(['Ask the person to confirm My Agent in the Astera app (Settings › Agents › Reviewers), then try again.'])
+    expect(exitCodeFor(untrusted.code)).toBe(6)
+    expect(renderErr(untrusted, 'human', 'sessions-create')).toContain(
+      'try:\n  Ask the person to confirm My Agent in the Astera app (Settings › Agents › Reviewers), then try again.'
+    )
+    expect(renderErr(untrusted, 'human', 'sessions-create')).not.toContain('astera status')
+    const missing = await refusedBy(trust(true))
+    expect(JSON.parse(renderErr(missing, 'json', 'sessions-create')).error.nextSteps).toEqual(launchRefusalNextSteps('AGENT_SECRET_MISSING', 'My Agent'))
+    const unavailable = await refusedBy(trust(new AgentTrustUnavailable('busy')))
+    expect(unavailable.code).toBe('FAILED')
+    expect(JSON.parse(renderErr(unavailable, 'json', 'sessions-create')).error.nextSteps).toEqual(launchRefusalNextSteps('AGENT_TRUST_UNAVAILABLE', 'My Agent'))
   })
 
   it('없거나 모양이 아니면 아무것도 올리지 않는다 — 없던 details 를 만들지 않는다', () => {

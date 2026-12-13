@@ -4,7 +4,7 @@
 // is ever part of any of it: an entry holds names.
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { CredentialUse } from '../../../core/audit/types'
-import type { CredentialEntry, HideOnlyEntry, McpSecretEntry } from '../../../core/credentials/types'
+import type { AgentSecretEntry, CredentialEntry, HideOnlyEntry, McpSecretEntry } from '../../../core/credentials/types'
 import type { CredentialUsesQuery } from '../../../core/types'
 import { ACTION_PHRASES } from '../../../core/audit/phrases'
 import { failureLine } from './extensionsText'
@@ -30,8 +30,8 @@ export interface ListedProject {
   name: string
 }
 
-/** credentials-list's answer: the entries, presets and projects it could read as such. */
-export function listOf(body: unknown): { entries: ListedEntry[]; presets: ListedPreset[]; projects: ListedProject[] } {
+/** credentials-list's answer: the entries, agent entries, presets and projects it could read as such. */
+export function listOf(body: unknown): { entries: ListedEntry[]; agents: AgentSecretEntry[]; presets: ListedPreset[]; projects: ListedProject[] } {
   const b = isObject(body) ? body : {}
   const entries = (Array.isArray(b.entries) ? b.entries : []).filter(
     (e): e is ListedEntry =>
@@ -43,13 +43,19 @@ export function listOf(body: unknown): { entries: ListedEntry[]; presets: Listed
       typeof e.hide.on === 'boolean' &&
       (e.kind === 'hide-only' ? typeof e.alias === 'string' && isStrings(e.presets) : typeof e.serverName === 'string')
   )
+  // The agents field stands beside the entries (a registration's secret variables); a value is never part of it
+  const agents = (Array.isArray(b.agents) ? b.agents : []).filter(
+    (e): e is AgentSecretEntry =>
+      isObject(e) && e.kind === 'agent-secret' && typeof e.id === 'string' && typeof e.registrationId === 'string' &&
+      typeof e.agentName === 'string' && isStrings(e.envNames)
+  )
   const presets = (Array.isArray(b.presets) ? b.presets : []).filter(
     (p): p is ListedPreset => isObject(p) && typeof p.id === 'string' && typeof p.label === 'string' && isStrings(p.measuredOn)
   )
   const projects = (Array.isArray(b.projects) ? b.projects : []).filter(
     (p): p is ListedProject => isObject(p) && typeof p.path === 'string' && typeof p.name === 'string'
   )
-  return { entries, presets, projects }
+  return { entries, agents, presets, projects }
 }
 
 export const entryName = (e: CredentialEntry): string => (e.kind === 'hide-only' ? e.alias : e.serverName)
@@ -138,7 +144,8 @@ const USE_ACTIONS: Record<CredentialUse['action'], MessageKey> = {
   'github.pr.create': ACTION_PHRASES['github.pr.create'],
   'github.ci.rerun': 'settings.credentials.action.github.ci.rerun',
   'github.write': ACTION_PHRASES['github.write'],
-  'git.remote.write': ACTION_PHRASES['git.remote.write']
+  'git.remote.write': ACTION_PHRASES['git.remote.write'],
+  'agent.env': 'settings.credentials.action.agent.env'
 }
 
 const ACTORS: Record<CredentialUse['actor'], MessageKey> = {

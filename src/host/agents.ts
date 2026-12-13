@@ -4,7 +4,10 @@
 //
 // - list and inspect read the registrations and the account list the command layer hands over, and start nothing.
 // - doctor asks each program it names its version, afresh (checkAgentVersion), after looking for the program's file:
-//   one that is not there is not run. It never checks Claude or Codex, which Settings › Accounts does.
+//   one that is not there is not run. A registration's program is asked nothing (no version, no probe) before the launch
+//   gate answers: a refusal is reported with its code, beside whether the program is there (the lookup runs nothing), and
+//   the version check and the probe get the registration's env. It never checks Claude or Codex, which Settings ›
+//   Accounts does.
 // - doctor --probe also starts each registration that is there in an empty folder of its own and opens an ACP session
 //   with it, the Settings Test (probeReviewer), then removes the folder. The catalog's launch command, which nobody
 //   registered, is never probed.
@@ -18,14 +21,17 @@ import { checkAgentVersion, findOnPosixPath } from '../core/acp/version'
 import { probeReviewer } from '../core/acp/probe'
 import type { ReviewerProbe } from '../core/acp/probeTypes'
 import { resolveAgentCommand } from '../core/acp/spawn'
+import type { LaunchGate } from '../core/agents/launchGate'
+import { applyRegistrationEnv } from '../core/agents/registrationEnv'
 import { RepairNeeded } from '../core/settings/repairNeeded'
 import type { ExternalReviewer, PresetKey } from '../core/settings/externalReviewers'
 import type { ProcFactory } from '../core/sessions/proc'
 
 type Reply = { status: number; body: unknown }
 
-/** What doctor runs: a registration, or with none the catalog's own launch command. */
-type Target = { registrationId?: string; command: string; args: string[]; preset?: PresetKey }
+/** What doctor runs: a registration (`registration`, which the launch gate is asked about), or with none the catalog's own
+ *  launch command. */
+type Target = { registrationId?: string; registration?: ExternalReviewer; command: string; args: string[]; preset?: PresetKey }
 
 export interface DoctorCheck {
   registrationId?: string
@@ -33,8 +39,11 @@ export interface DoctorCheck {
   installed: boolean
   version: string | null
   min: string | null
-  /** Why it may not start, ending in its code: NOT_INSTALLED or UNSUPPORTED_VERSION. */
+  /** Why it may not start, ending in its code: NOT_INSTALLED, UNSUPPORTED_VERSION, or the launch gate's (AGENT_UNTRUSTED,
+   *  AGENT_SECRET_MISSING, AGENT_TRUST_UNAVAILABLE). */
   refusal: string | null
+  /** The launch gate refused it as AGENT_UNTRUSTED: a person has not confirmed its current command and environment. */
+  untrusted?: true
   /** `--probe` only: what the Settings Test said, with the failure's code. */
   probe?: ReviewerProbe & { code?: string }
 }
@@ -49,6 +58,12 @@ export interface HostAgentsDeps {
   /** The probe's agent is this process's own child, as an external review's is. */
   spawn: ProcFactory
   clientVersion: string
+  /** The Host's launch gate (launchGate.ts): a registration's program is asked nothing before it answers, and what it
+   *  answers is the env the version check and the probe get. */
+  launch: LaunchGate
+  /** Which of the registrations a person confirmed as they are now (AgentTrust.trusted). It throws when the agent store
+   *  cannot be read; list and inspect then answer every registration as not trusted. */
+  trusted(all: readonly ExternalReviewer[]): Promise<Set<string>>
   /** Tests replace these. */
   locate?(target: { command: string; args: string[] }): Promise<boolean>
   version?: typeof checkAgentVersion
@@ -107,11 +122,20 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
 
   const check = async (t: Target, probe: boolean): Promise<DoctorCheck> => {
     const head = { ...(t.registrationId !== undefined ? { registrationId: t.registrationId } : {}), command: t.command }
-    const installed = await (d.locate ?? ((x) => locateProgram(x, d.platform)))({ command: t.command, args: t.args })
+    const locate = (): Promise<boolean> => (d.locate ?? ((x) => locateProgram(x, d.platform)))({ command: t.command, args: t.args })
+    // A registration's program is asked nothing before the launch gate answers; a gate that throws fails the command
+    const allowed = t.registration !== undefined ? await d.launch.check(t.registration) : { ok: true as const, env: {} }
+    if (!allowed.ok) {
+      const { code, message } = allowed.refusal
+      return { ...head, installed: await locate(), version: null, min: null, refusal: `${message} (code ${code})`, ...(code === 'AGENT_UNTRUSTED' ? { untrusted: true as const } : {}) }
+    }
+    const installed = await locate()
     // A program that is not there is neither asked nor probed: the refusal says why
     if (!installed) return { ...head, installed, version: null, min: null, refusal: `${t.command} was not found${codeSuffix({ kind: 'not-found' })}` }
     const agent = { command: t.command, args: t.args, ...(t.preset !== undefined ? { preset: t.preset } : {}) }
-    const gate = await (d.version ?? checkAgentVersion)(agent, { platform: d.platform, env: d.env(), fresh: true })
+    // The registration's env, as a start gives it: the version check runs the program, and so does the probe
+    const withEnv = (base: NodeJS.ProcessEnv): NodeJS.ProcessEnv => applyRegistrationEnv({ ...base }, allowed.env, d.platform)
+    const gate = await (d.version ?? checkAgentVersion)(agent, { platform: d.platform, env: withEnv(d.env()), fresh: true })
     const out: DoctorCheck = {
       ...head,
       installed,
@@ -126,7 +150,7 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
         reviewer: agent,
         cwd: dir.path,
         spawn: d.spawn,
-        baseEnv: d.env(dir.path),
+        baseEnv: withEnv(d.env(dir.path)),
         platform: d.platform,
         clientVersion: d.clientVersion
       })
@@ -144,7 +168,7 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
       return bad(`${id} is a native agent: its accounts and its program are checked in Settings › Accounts. agents doctor checks an ACP agent`)
     const regs = await registrations()
     if (isReply(regs)) return regs
-    const asTarget = (r: ExternalReviewer): Target => ({ registrationId: r.id, command: r.command, args: [...r.args], ...(r.preset !== undefined ? { preset: r.preset } : {}) })
+    const asTarget = (r: ExternalReviewer): Target => ({ registrationId: r.id, registration: r, command: r.command, args: [...r.args], ...(r.preset !== undefined ? { preset: r.preset } : {}) })
     let agentId: string
     let targets: Target[]
     if (EXT_ID.test(id) || id.startsWith('custom.')) {
@@ -186,7 +210,8 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
       if (id !== null && typeof id !== 'string') return id
       const regs = await registrations()
       if (isReply(regs)) return regs
-      const rows = agentRows({ accounts: await accounts(), registrations: regs, platform: d.platform })
+      const trusted = await d.trusted(regs).catch(() => new Set<string>())
+      const rows = agentRows({ accounts: await accounts(), registrations: regs, platform: d.platform, trusted })
       if (id === null) return { status: 200, body: rows }
       const row = findAgent(rows, id)
       return row === undefined ? notFound(id) : { status: 200, body: agentDetail(row) }

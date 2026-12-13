@@ -38,6 +38,21 @@ export interface McpSecretEntry {
   enabled: boolean
 }
 
+/** A registered ACP agent that holds a secret environment variable, derived from its registration on every read. Holds no
+ *  value; it stands beside the entries in the list's `agents` field, so Credentials hiding never sees it. */
+export interface AgentSecretEntry {
+  kind: 'agent-secret'
+  /** `agent:<ext id>`. */
+  id: string
+  registrationId: string
+  agentName: string
+  /** The names of its secret variables. */
+  envNames: string[]
+  lastUsedAt?: string
+}
+
+export const agentEntryId = (extId: string): string => `agent:${extId}`
+
 export type CredentialEntry = HideOnlyEntry | McpSecretEntry
 
 /** `credentials.json`: the person's entries, and the hiding of each MCP server whose switch they changed. */

@@ -35,6 +35,21 @@ import type { ModelProfile, ModelProfilesPort } from '../core/modelProfiles/type
 import type { OllamaFailure } from '../core/modelProfiles/ollama'
 import { bindingOf } from '../core/modelProfiles/store'
 import { opencodeProfileConfig } from '../core/modelProfiles/opencodeConfig'
+import { createLaunchGate, type LaunchContext, type LaunchGate } from '../core/agents/launchGate'
+import { agentTrust } from '../core/agents/trust'
+import { agentSecrets } from '../core/agents/agentSecrets'
+import { agentSecretStore } from '../core/agents/agentStore'
+import { readReviewerSettings } from '../core/settings/externalReviewersFile'
+
+/** The gate of every test that is not about it: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
+/** A spawn that throws, for a test whose registration names a real program (`opencode`) and expects a refusal before any
+ *  spawn: should that refusal regress, nothing real starts, and the spy says it was asked (managerOf's own `spawns` keeps
+ *  only the spawns that returned). */
+const neverSpawn = () =>
+  vi.fn<ProcFactory>(() => {
+    throw new Error('nothing is spawned here')
+  })
 
 // 20 s: a real child process on a loaded machine.
 const until = <T>(check: () => T | undefined | false | Promise<T | undefined | false>, ms = 20_000): Promise<T> =>
@@ -121,6 +136,7 @@ function managerOf(agents: ExternalReviewer[], over: Partial<AcpSessionDeps> = {
     appAttached: () => false,
     onAppChange: () => () => {},
     log: (m) => logs.push(m),
+    launch: OPEN_GATE,
     ...over,
     spawn: (file, args, opts) => {
       const proc = base(file, args, opts)
@@ -138,6 +154,23 @@ function registered(s: FakeScenario, name = 'Fake Agent') {
   const f = fakeAgent(s, fakes)
   const reg: ExternalReviewer = { id: AGENT_ID, name, command: f.command, args: f.args }
   return { f, reg, rec: () => recorded(f.record) }
+}
+
+/** The Host's launch gate over this test's profile, as index.ts builds it, with the real agent store: its registrations
+ *  are `regs()`, and each check it is asked is kept. */
+function hostGate(regs: () => Promise<readonly ExternalReviewer[]>) {
+  const store = agentSecretStore(profileDir)
+  const trust = agentTrust(store)
+  const secrets = agentSecrets(store)
+  const gate = createLaunchGate({ actor: 'host', registrations: regs, trust, secrets })
+  const asked: Array<{ id: string; ctx: LaunchContext | undefined }> = []
+  const launch: LaunchGate = {
+    check: (r, ctx) => {
+      asked.push({ id: r.id, ctx })
+      return gate.check(r, ctx)
+    }
+  }
+  return { launch, trust, secrets, asked }
 }
 
 const journalDir = (id: string): string => path.join(profilePaths(profileDir).acpSessions, id)
@@ -1451,6 +1484,144 @@ describe('permissions through the approval cards', () => {
   })
 })
 
+// Custom agents Task 6: no registered agent's program runs, `--version` included, before the launch gate answers that a
+// person confirmed its exact command, args and env and that every secret it needs is stored; the registration's env goes
+// over agentChildEnv's and under Astera's own, and its values reach neither the record nor the journal.
+describe('the launch gate', () => {
+  const SECRET = 'sk-test-12345678'
+  const MINE: ExternalReviewer['env'] = [
+    { name: 'MY_REGION', secret: false, value: 'ap-northeast-2' },
+    { name: 'MY_API_KEY', secret: true }
+  ]
+
+  it('refuses an untrusted chat with AGENT_UNTRUSTED and spawns nothing, not even --version', async () => {
+    // OpenCode, so a create on a past conversation reaches the spawn path too (nothing here runs it)
+    const reg: ExternalReviewer = { id: AGENT_ID, name: 'My Agent', command: 'opencode', args: ['acp'], preset: 'opencode' }
+    const g = hostGate(async () => [reg])
+    // The store's key exists already, so nothing is marked as confirmed on this first check
+    await g.trust.confirm([])
+    const checkVersion = vi.fn(async () => null)
+    const spawn = neverSpawn()
+    const { m, spawns } = managerOf([reg], { spawn, launch: g.launch, checkVersion })
+    await expect(m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })).rejects.toMatchObject({ code: 'AGENT_UNTRUSTED', agent: 'My Agent' })
+    // A create on a past conversation is refused the same way
+    await expect(m.create({ agentId: AGENT_ID, cwd, conversation: { id: 'ses_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3', store: 'opencode-v2' } }, { callerBoxed: false })).rejects.toMatchObject({
+      code: 'AGENT_UNTRUSTED'
+    })
+    expect(spawns).toHaveLength(0)
+    expect(spawn).not.toHaveBeenCalled()
+    expect(checkVersion).not.toHaveBeenCalled()
+    expect(m.rows()).toEqual([])
+    expect(await readAcpRegistry(profileDir)).toEqual([])
+  })
+
+  it('a gate that fails stops the start too: it is never read as an answer', async () => {
+    const a = scriptedAgent()
+    const checkVersion = vi.fn(async () => null)
+    const broken: LaunchGate = {
+      check: async () => {
+        throw new Error('the gate broke')
+      }
+    }
+    const { m, spawns } = managerOf([a.reg], { spawn: a.factory, launch: broken, checkVersion })
+    await expect(m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })).rejects.toThrow('the gate broke')
+    expect(spawns).toHaveLength(0)
+    expect(checkVersion).not.toHaveBeenCalled()
+  })
+
+  it('adds the registration env after agentChildEnv and before the model profile, over a hidden name', async () => {
+    // The base env from d.env(cwd) has no MY_API_KEY (Credentials hid it) and a MY_REGION of its own; the gate answers both
+    const a = scriptedAgent()
+    const versionEnvs: NodeJS.ProcessEnv[] = []
+    const asked: Array<LaunchContext | undefined> = []
+    const launch: LaunchGate = {
+      check: async (_r, ctx) => {
+        asked.push(ctx)
+        return { ok: true, env: { MY_REGION: 'ap-northeast-2', MY_API_KEY: SECRET }, secretNames: ['MY_API_KEY'] }
+      }
+    }
+    const { m, spawns } = managerOf([a.reg], {
+      spawn: a.factory,
+      launch,
+      env: () => ({ PATH: process.env.PATH, MY_REGION: 'from-the-host' }),
+      checkVersion: async (_r, env) => {
+        versionEnvs.push(env)
+        return null
+      }
+    })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    const spawnedEnv = spawns[0].opts.env!
+    expect(spawnedEnv.MY_API_KEY).toBe(SECRET)
+    expect(spawnedEnv.MY_REGION).toBe('ap-northeast-2')
+    expect(spawnedEnv.NO_BROWSER).toBe('true')
+    expect(versionEnvs[0].MY_API_KEY).toBe(SECRET)
+    expect(versionEnvs[0].MY_REGION).toBe('ap-northeast-2')
+    // Asked once for the one start, with the id the session gets (ruling R16)
+    expect(asked).toEqual([{ sessionId: row.id }])
+    await m.stop(row.id)
+  })
+
+  it('keeps env and secret values out of the binding and the journal', async () => {
+    let given = ''
+    const a = scriptedAgent({
+      on: (msg, say) => {
+        if (msg.method !== 'session/prompt') return undefined
+        // The fake agent echoes the value it was handed
+        setImmediate(() => {
+          say({ method: 'session/update', params: { sessionId: 's1', update: text(`my key is ${given}`) } })
+          say({ id: msg.id, result: { stopReason: 'end_turn' } })
+        })
+        return true
+      }
+    })
+    const reg: ExternalReviewer = { ...a.reg, name: 'My Agent', env: MINE }
+    const g = hostGate(async () => [reg])
+    await g.trust.confirm([reg])
+    await g.secrets.put([{ id: reg.id, name: 'MY_API_KEY', value: SECRET }])
+    const { m, spawns } = managerOf([reg], { spawn: a.factory, launch: g.launch })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    given = String(spawns[0].opts.env?.MY_API_KEY)
+    expect(given).toBe(SECRET)
+    expect(spawns[0].opts.env?.MY_REGION).toBe('ap-northeast-2')
+    expect(await m.send(row.id, 'what is your key?')).toEqual({ sent: true })
+    await until(() => ofKind(row.id, 'turn.finished').length === 1)
+    await m.stop(row.id)
+    const saved = (await onDisk(row.id))!
+    expect(JSON.stringify(saved.binding)).not.toContain('MY_API_KEY')
+    expect(JSON.stringify(saved)).not.toContain(SECRET)
+    expect(fs.readFileSync(path.join(profilePaths(profileDir).acpSessions, 'registry.json'), 'utf8')).not.toContain(SECRET)
+    const journalText = ['events.1.jsonl', 'events.jsonl']
+      .map((n) => path.join(journalDir(row.id), n))
+      .filter((f) => fs.existsSync(f))
+      .map((f) => fs.readFileSync(f, 'utf8'))
+      .join('')
+    expect(journalText).toContain('my key is [redacted]')
+    expect(journalText).not.toContain(SECRET)
+    expect(JSON.stringify(await m.conversation(row.id))).not.toContain(SECRET)
+  })
+
+  it('a headless Host marks existing registrations on first start (no app)', async () => {
+    // A fresh agent store and an app-settings.json with one registration: the Host's gate over the file, as index.ts builds it
+    const { reg } = registered({ turns: [] })
+    const settings = path.join(profileDir, 'app-settings.json')
+    fs.writeFileSync(settings, JSON.stringify({ externalReviewers: [reg] }))
+    expect(fs.existsSync(profilePaths(profileDir).agentSecrets)).toBe(false)
+    const regs = async (): Promise<ExternalReviewer[]> => (await readReviewerSettings(settings)).reviewers
+    const store = agentSecretStore(profileDir)
+    const launch = createLaunchGate({ actor: 'host', registrations: regs, trust: agentTrust(store), secrets: agentSecrets(store) })
+    const { m, spawns } = managerOf([], { agents: regs, launch })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(row.lifecycle).toBe('ready')
+    expect(spawns).toHaveLength(1)
+    // Only what was there at the first start: a registration added later waits for a person
+    const later: ExternalReviewer = { ...reg, id: 'ext_0000beef', name: 'Later Agent' }
+    fs.writeFileSync(settings, JSON.stringify({ externalReviewers: [reg, later] }))
+    await expect(m.create({ agentId: later.id, cwd }, { callerBoxed: false })).rejects.toMatchObject({ code: 'AGENT_UNTRUSTED', agent: 'Later Agent' })
+    expect(spawns).toHaveLength(1)
+    await m.stop(row.id)
+  })
+})
+
 // S5 Task 10: native resume (session/resume, else session/load) only with the binding the session was started with, and
 // a checkpoint restart (a new session briefed from the journal) when it may not be resumed.
 describe('resume and checkpoint restart', () => {
@@ -1845,6 +2016,65 @@ describe('resume and checkpoint restart', () => {
     // Another command is named as such
     agents = [{ ...reg, command: `${reg.command}.old` }]
     expect((await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))).field).toBe('command')
+  })
+
+  it('checks trust before the binding on resume', async () => {
+    // Custom agents Task 6: the command changed in the file and nobody confirmed it: AGENT_UNTRUSTED, not BINDING_MISMATCH,
+    // and nothing spawned; once a person confirmed it, BINDING_MISMATCH as before
+    const { reg } = registered({ ...RESUMING, turns: [] })
+    let agents: ExternalReviewer[] = [reg]
+    const g = hostGate(async () => agents)
+    await g.trust.confirm([reg])
+    const { m, spawns } = managerOf([], { agents: async () => agents, launch: g.launch })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await lose(m, spawns, id)
+    const changed = { ...reg, command: `${reg.command}.old` }
+    agents = [changed]
+
+    const e = await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'AGENT_UNTRUSTED', agent: 'Fake Agent' })
+    expect(spawns).toHaveLength(1)
+    expect(m.record(id)).toMatchObject({ lifecycle: 'disconnected', generation: 1 })
+    expect(states(id)).not.toContain('disconnected>recovering')
+    // A checkpoint restart is refused the same way, and the session is not closed for it
+    expect((await refusal(m.resume(id, { checkpoint: true }, { callerBoxed: false }))).code).toBe('AGENT_UNTRUSTED')
+    expect(m.record(id)!.lifecycle).toBe('disconnected')
+    expect(m.rows()).toHaveLength(1)
+
+    await g.trust.confirm([changed])
+    expect(await refusal(m.resume(id, { checkpoint: false }, { callerBoxed: false }))).toMatchObject({ code: 'BINDING_MISMATCH', field: 'command' })
+    expect(spawns).toHaveLength(1)
+
+    // The registration it started with, confirmed again: it resumes, the gate asked once for it, with the session's id
+    agents = [reg]
+    await g.trust.confirm([reg])
+    const before = g.asked.length
+    expect(await m.resume(id, { checkpoint: false }, { callerBoxed: false })).toMatchObject({ lifecycle: 'ready' })
+    expect(g.asked.slice(before)).toEqual([{ id: AGENT_ID, ctx: { sessionId: id } }])
+    expect(spawns).toHaveLength(2)
+  })
+
+  // Ruling R16: a create and a checkpoint restart ask the gate with the id their new session gets, as a create on a past
+  // conversation and a native resume do, so each credential use names its session
+  it('a create and a checkpoint restart ask the gate with the new session’s id, so each use names it', async () => {
+    const { reg: fake } = registered({ turns: [] })
+    const reg: ExternalReviewer = { ...fake, env: [{ name: 'MY_API_KEY', secret: true }] }
+    const store = agentSecretStore(profileDir)
+    const trust = agentTrust(store)
+    const secrets = agentSecrets(store)
+    await trust.confirm([reg])
+    await secrets.put([{ id: reg.id, name: 'MY_API_KEY', value: 'sk-test-session-r16' }])
+    const uses: Array<{ actor: string; sessionId?: string; action: string }> = []
+    const launch = createLaunchGate({ actor: 'host', registrations: async () => [reg], trust, secrets, recordUse: (u) => void uses.push(u) })
+    const { m, spawns } = managerOf([reg], { launch })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(uses).toEqual([expect.objectContaining({ actor: 'session', sessionId: row.id, action: 'agent.env' })])
+    await lose(m, spawns, row.id)
+    const next = await m.resume(row.id, { checkpoint: true }, { callerBoxed: false })
+    expect(next.id).not.toBe(row.id)
+    expect(m.record(next.id)).toMatchObject({ restartOf: row.id })
+    expect(uses.slice(1)).toEqual([expect.objectContaining({ actor: 'session', sessionId: next.id, action: 'agent.env' })])
+    await m.stop(next.id)
   })
 
   it('an agent that answers initialize with another name or version is refused before session/resume', async () => {
@@ -2375,7 +2605,9 @@ describe('a new chat session on a past conversation', () => {
     ]
     for (const [reg, conv, version, code, details] of cases) {
       const reads: Array<{ fresh?: boolean }> = []
+      const spawn = neverSpawn()
       const { m, spawns } = managerOf([reg], {
+        spawn,
         checkVersion: async (_a, _e, o) => {
           reads.push(o ?? {})
           return reg.preset === 'opencode' ? { version, min: null, refusal: null } : null
@@ -2385,6 +2617,7 @@ describe('a new chat session on a past conversation', () => {
       expect(e.code, code).toBe(code)
       if (details !== undefined) expect(e.details).toEqual(details)
       expect(spawns).toEqual([])
+      expect(spawn, code).not.toHaveBeenCalled()
       await nothingLeft(m)
       // An unreadable OpenCode version is read once more, afresh, as the terminal's start reads it
       if (code === 'CONVERSATION_VERSION_UNKNOWN') expect(reads).toEqual([{}, { fresh: true, timeoutMs: 15_000 }])
@@ -2714,6 +2947,18 @@ describe('a model profile', () => {
     expect(named.model).toEqual(bindingOf(QWEN))
     await m.stop(row.id)
     await m.stop(named.id)
+  })
+
+  it("the registration's env goes in before the profile's inline config, which has the last word", async () => {
+    // Custom agents Task 6: a registration may not name OPENCODE_CONFIG_CONTENT (reserved); were a gate to answer it, the
+    // profile's config is set after it all the same
+    const a = opencodeScripted()
+    const launch: LaunchGate = { check: async () => ({ ok: true, env: { MY_API_KEY: 'sk-test-profile-1', OPENCODE_CONFIG_CONTENT: '{"other":true}' }, secretNames: ['MY_API_KEY'] }) }
+    const { m, spawns } = managerOf([a.reg], { spawn: a.factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH }), modelProfiles: portOf([GPT]).port, launch })
+    const row = await m.create({ agentId: AGENT_ID, cwd, modelProfile: GPT.id }, { callerBoxed: false })
+    expect(spawns[0].opts.env?.MY_API_KEY).toBe('sk-test-profile-1')
+    expect(configOf(spawns[0].opts.env)).toEqual(opencodeProfileConfig(bindingOf(GPT)))
+    await m.stop(row.id)
   })
 
   it('a start without one is as before: no inline config added, no binding, no model on the row', async () => {

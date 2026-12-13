@@ -12,6 +12,10 @@ import type { GhResult, GhRunner } from '../github/gh'
 import { REPO_NAME_TTL_MS } from '../github/issueSource'
 import { createHostAgents } from '../../host/agents'
 import type { ExternalReviewer } from '../settings/externalReviewers'
+import type { LaunchGate } from '../agents/launchGate'
+
+/** The launch gate these tests start through: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 
 const NOW = '2026-10-14T00:00:00.000Z'
 const LINEAR = 'astera-linear-source'
@@ -391,7 +395,9 @@ describe('jobs-create-from-source and jobs-create-from-issue with an agent coord
         spawn: () => {
           throw new Error('nothing may be started')
         },
-        clientVersion: 'test'
+        clientVersion: 'test',
+        launch: OPEN_GATE,
+        trusted: async (all) => new Set(all.map((r) => r.id))
       }),
       agentTerminals: {
         create: async () => {
