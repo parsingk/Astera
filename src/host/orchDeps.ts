@@ -962,6 +962,7 @@ export function hostOrchDeps(a: {
    */
   const acpSessions: OrchServerDeps['acpSessions'] = a.acpSessions && {
     rows: () => a.acpSessions!.rows(),
+    listRows: async () => (await a.acpSessions!.listRows?.()) ?? a.acpSessions!.rows(),
     has: (id) => a.acpSessions!.has(id),
     record: (id) => a.acpSessions!.record(id),
     turnOf: (id) => a.acpSessions!.turnOf(id),

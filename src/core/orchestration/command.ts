@@ -239,6 +239,11 @@ export interface HostSession {
   title: string | null
   /** The name a person gave an agent session (release step 7, `agent-rename`); absent for none, and for every other row. */
   customTitle?: string
+  /** An agent session (`agt_`, `acp_`) that runs without permission checks: a terminal whose last start gave the agent its
+   *  skip flag, or a chat whose permission requests Astera answers itself (its own bypass, or none and Astera's mode is
+   *  bypass). Absent otherwise, for every other row, and for an agent's own mode (Antigravity Auto, an OpenCode whose
+   *  version could not be read). */
+  skipsChecks?: true
   accountId: string | null
   cwd: string | null
   alive: boolean
@@ -307,6 +312,9 @@ export interface AcpSessionCreate {
  *  structural port, so nothing in core imports the Host. */
 export interface AcpSessionsPort {
   rows(): HostSession[]
+  /** The rows `sessions list` answers: as `rows`, with each chat's `skipsChecks` settled against Astera's permission mode,
+   *  read once for the whole list. Optional: a port without it lists `rows`. */
+  listRows?(): Promise<HostSession[]>
   has(id: string): boolean
   record(id: string): { createdBy?: string } | undefined
   /** Rejects, before anything is written or spawned: `ENFORCE_UNAVAILABLE: acp-agent` / `SANDBOX_UNAVAILABLE:
@@ -6744,7 +6752,7 @@ export async function handleCommand(
         // as every terminal (S5b ruling R9).
         const acp = deps.acpSessions
         let rows = args.acp === true ? [...(deps.agentTerminals?.list() ?? [])] : await deps.listSessions()
-        if (acp) rows = [...rows, ...acp.rows().filter((x) => acpScopeRefusal(acp, caller, x.id) === null)]
+        if (acp) rows = [...rows, ...(acp.listRows ? await acp.listRows() : acp.rows()).filter((x) => acpScopeRefusal(acp, caller, x.id) === null)]
         // `--project`: a session whose folder is inside the project, or one a Run of the project's Jobs
         // started, a worker (its Dispatch) or a coordinator (the Run's slot), wherever its worktree is.
         if (inProject.project) {

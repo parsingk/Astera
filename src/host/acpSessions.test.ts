@@ -1363,6 +1363,41 @@ describe('permissions through the approval cards', () => {
       }
     })
 
+    it('the row says skipsChecks for its own bypass, or for none under the app-wide bypass; not for a bypass of false', async () => {
+      const mk = async (over: object, bypassPermissions?: boolean) => {
+        const { reg } = registered({ turns: [] })
+        const { m } = managerOf([reg], over)
+        const created = await m.create({ agentId: AGENT_ID, cwd, ...(bypassPermissions !== undefined ? { bypassPermissions } : {}) }, { callerBoxed: false })
+        const listed = (await m.listRows()).find((r) => r.id === created.id)!
+        return { created, listed }
+      }
+      const own = await mk(manual, true)
+      expect([own.created.skipsChecks, own.listed.skipsChecks]).toEqual([true, true])
+      const off = await mk({ permissionMode: async () => 'yolo' as const }, false)
+      expect(off.created).not.toHaveProperty('skipsChecks')
+      expect(off.listed).not.toHaveProperty('skipsChecks')
+      const app = await mk({ permissionMode: async () => 'yolo' as const })
+      // The row a create answers reads no setting; the list settles a chat with no choice of its own
+      expect(app.created).not.toHaveProperty('skipsChecks')
+      expect(app.listed.skipsChecks).toBe(true)
+      const appManual = await mk(manual)
+      expect(appManual.listed).not.toHaveProperty('skipsChecks')
+      // An unreadable settings file is answered as manual, so none is claimed
+      const broken = await mk({ permissionMode: async (): Promise<'yolo' | 'manual'> => Promise.reject(new Error('damaged')) })
+      expect(broken.listed).not.toHaveProperty('skipsChecks')
+    })
+
+    it('reads the app-wide mode once for a whole list', async () => {
+      let reads = 0
+      const { reg } = registered({ turns: [] })
+      const { m } = managerOf([reg], { permissionMode: async () => (reads++, 'yolo' as const) })
+      await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      reads = 0
+      expect((await m.listRows()).filter((r) => r.skipsChecks === true)).toHaveLength(2)
+      expect(reads).toBe(1)
+    })
+
     it('an untick opens a card under the app-wide yolo mode', async () => {
       const { reg, rec } = registered({ turns: [[{ permission: PERM, id: 'perm-u' }, { stop: 'end_turn' }]] })
       const { m } = managerOf([reg])

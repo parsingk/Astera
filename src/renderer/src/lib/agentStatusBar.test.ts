@@ -115,6 +115,13 @@ describe('what the bar shows of an agent tab', () => {
     expect(agentBarOf({ terminal: { ...term, name: 'Antigravity', preset: 'antigravity' } }, ko)).toMatchObject({ badge: 'antigravity', account: 'Antigravity 계정' })
   })
 
+  it('passes skipsChecks of a terminal tab or a chat tab, and has none otherwise', () => {
+    expect(agentBarOf({ terminal: { ...term, skipsChecks: true } }, ko)?.skipsChecks).toBe(true)
+    expect(agentBarOf({ chat: { ...chat, skipsChecks: true } }, ko)?.skipsChecks).toBe(true)
+    expect(agentBarOf({ terminal: term }, ko)).not.toHaveProperty('skipsChecks')
+    expect(agentBarOf({ chat }, ko)).not.toHaveProperty('skipsChecks')
+  })
+
   it('a chat tab: the same items, its badge from the agent its row names', () => {
     expect(agentBarOf({ chat }, ko)).toEqual({
       id: 'acp_0123456789ab',
@@ -262,6 +269,15 @@ describe('App.tsx’s status bar', () => {
     expect(agent).toContain("{agentBar.title !== '' && <span className=\"status-item\">{agentBar.title}</span>}")
     expect(agent.match(/<span className="status-item">\{agentBar\.title\}<\/span>/g)).toHaveLength(1)
     expect(agent).not.toMatch(/^\s*<span className="status-item">\{agentBar\.title\}<\/span>$/m)
+  })
+
+  it('draws one status-item after the folder, only in the agent branch and only when the bar says so', () => {
+    const agent = between(') : agentBar ? (', ') : (', bar)
+    expect(agent).toContain("{agentBar.skipsChecks === true && <span className=\"status-item\">{t('settings.agentProfiles.permission.bypass')}</span>}")
+    expect(agent.match(/agentBar\.skipsChecks/g)).toHaveLength(1)
+    expect(agent.indexOf('agentBar.cwd')).toBeLessThan(agent.indexOf('agentBar.skipsChecks'))
+    // The Claude and Codex branch never reads it
+    expect(bar.replace(agent, '')).not.toContain('skipsChecks')
   })
 
   it('takes the agent tab on screen, terminal or chat, and only the facts read for that tab', () => {

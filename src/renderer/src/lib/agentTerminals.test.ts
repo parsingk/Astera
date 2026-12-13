@@ -108,6 +108,21 @@ describe('the rows of an agent terminal session', () => {
   })
 })
 
+describe('a session whose row says it skips permission checks', () => {
+  it('a terminal tab carries skipsChecks from its row, keeps it through a push, and loses it when the row stops saying it', () => {
+    expect(agentTerminalTabOf(row({ skipsChecks: true }), AGT).skipsChecks).toBe(true)
+    expect(agentTerminalTabOf(row({}), AGT)).not.toHaveProperty('skipsChecks')
+    expect(tabOf()).not.toHaveProperty('skipsChecks')
+    const tab = withAgentRow(tabOf(), row({ skipsChecks: true }))
+    expect(tab.skipsChecks).toBe(true)
+    expect(withAgentState(tab, { id: tab.sessionId, state: 'working', prompt: null, alive: true }).skipsChecks).toBe(true)
+    // A relaunch under another setting: the row read again drops it
+    expect(withAgentRow(tab, row({})).skipsChecks).toBeUndefined()
+    // The same row again is the same tab
+    expect(withAgentRow(tab, row({ skipsChecks: true }))).toBe(tab)
+  })
+})
+
 describe('a session whose status source is none', () => {
   it('a row with sources.status none is statusless; wired, silent or absent sources are not', () => {
     expect(agentTerminalTabOf(row({ sources: { status: 'none' } }), AGT).statusless).toBe(true)

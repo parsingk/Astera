@@ -215,6 +215,7 @@ describe('agent terminals: create', () => {
         cwd,
         title: 'agy work',
         createdAt: AT.toISOString(),
+        skipsChecks: true,
         ask: false,
         status: 'osc7501'
       }
@@ -224,6 +225,7 @@ describe('agent terminals: create', () => {
       id,
       kind: 'terminal',
       title: 'agy work',
+      skipsChecks: true,
       accountId: null,
       cwd,
       alive: true,
@@ -658,6 +660,61 @@ describe("agent terminals: the session's own permission choice", () => {
       await m.resume(row.id, { callerBoxed: false })
       expect(ptys.opened[1].args).toContain('--dangerously-skip-permissions')
     })
+  })
+})
+
+// Release step 11, Task 7: a terminal row says `skipsChecks` when its start gave the agent its skip flag
+describe('agent terminals: the row says a session runs without permission checks', () => {
+  const NOREAD = { checkVersion: async () => ({ version: null, min: null, refusal: null }) }
+
+  it('lists it for a ticked start and for no choice under the app-wide bypass; not for an unticked one', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY], { bypass: async () => true })
+    const ticked = await m.create({ agentId: AGY.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+    const none = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const unticked = await m.create({ agentId: AGY.id, cwd, bypassPermissions: false }, { callerBoxed: false })
+    expect(ticked.skipsChecks).toBe(true)
+    expect(none.skipsChecks).toBe(true)
+    expect(unticked).not.toHaveProperty('skipsChecks')
+    expect(m.list().map((r) => [r.id, r.skipsChecks])).toEqual([
+      [ticked.id, true],
+      [none.id, true],
+      [unticked.id, undefined]
+    ])
+  })
+
+  it('lists none for no choice under the app-wide manual mode', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [AGY], { bypass: async () => false })
+    expect(await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })).not.toHaveProperty('skipsChecks')
+  })
+
+  it('lists none for an OpenCode whose version is unreadable, ticked or under bypass: its own mode runs', async () => {
+    const { profileDir, cwd } = folders()
+    const { m } = managerOf(profileDir, [OPENCODE], { ...NOREAD, bypass: async () => true })
+    const a = await m.create({ agentId: OPENCODE.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+    const b = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(a).not.toHaveProperty('skipsChecks')
+    expect(b).not.toHaveProperty('skipsChecks')
+  })
+
+  it('a relaunch rewrites it from the new start, in the row and in the record', async () => {
+    const { profileDir, cwd } = folders()
+    let bypass = true
+    const { m, ptys } = managerOf(profileDir, [AGY], { bypass: async () => bypass })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    expect(row.skipsChecks).toBe(true)
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-s')
+    bypass = false
+    const again = await m.resume(row.id, { callerBoxed: false })
+    expect(again).not.toHaveProperty('skipsChecks')
+    expect(m.list()[0]).not.toHaveProperty('skipsChecks')
+    expect((await readAgentTerminalRegistry(profileDir))[0]).not.toHaveProperty('skipsChecks')
+    ptys.exit(ptys.opened[1].id)
+    bypass = true
+    const third = await m.resume(row.id, { callerBoxed: false })
+    expect(third.skipsChecks).toBe(true)
+    expect((await readAgentTerminalRegistry(profileDir))[0].skipsChecks).toBe(true)
   })
 })
 
@@ -1232,7 +1289,10 @@ describe('agent terminals: stop and resume', () => {
     expect(asked[1]).toEqual({ command: 'agy', args: ['--settings', settingsPath, '--conversation', 'conv-1'] })
     expect((JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Record<string, unknown>).agentMode).toBe('')
     // The same session: one row, one record, updated
-    expect(resumed).toEqual({ ...row, alive: true, state: 'unknown', ptyId: o.id })
+    // Under the new setting the relaunch skips no checks, so the row no longer says it
+    const { skipsChecks: _was, ...asked1 } = row
+    expect(row.skipsChecks).toBe(true)
+    expect(resumed).toEqual({ ...asked1, alive: true, state: 'unknown', ptyId: o.id })
     expect(m.list()).toEqual([resumed])
     expect(await readAgentTerminalRegistry(profileDir)).toEqual([
       { id: row.id, agentId: AGY.id, name: 'Google Antigravity', preset: 'antigravity', command: 'agy', cwd, title: 'agy work', createdAt: AT.toISOString(), ask: true, status: 'osc7501', conversationId: 'conv-1' }

@@ -45,6 +45,8 @@ export interface AgentTerminalRow {
   /** Where the Host reads the session's facts (`sourcesOf`): its `status` is `'none'` when the launch could not wire the
    *  session's state, so no state is ever reported for it. */
   sources?: { status?: string }
+  /** The session runs without permission checks (the Host's `skipsChecks`). */
+  skipsChecks?: true
 }
 
 /** An agent terminal session's tab as the app holds it: its tab is `key` (`sessionTab(sessionId)`). `termId` is the
@@ -69,6 +71,8 @@ export interface AgentTerminalTab {
   /** The Host's row says this session never reports its state (`sources.status` is `'none'`), so a send from the app can
    *  never see it free. Absent when the state is wired, even if it is not known yet. */
   statusless?: true
+  /** The Host's row says the session runs without permission checks: the status bar says so. Absent otherwise. */
+  skipsChecks?: true
 }
 
 /** A registration New Session › Terminal offers to open as a terminal session. */
@@ -115,7 +119,8 @@ export function agentTerminalTabOf(row: AgentTerminalRow, termId: string, route:
     prompt: null,
     route,
     ...(customTitle !== null ? { customTitle } : {}),
-    ...(isRecord(row.sources) && row.sources.status === 'none' ? { statusless: true as const } : {})
+    ...(isRecord(row.sources) && row.sources.status === 'none' ? { statusless: true as const } : {}),
+    ...(row.skipsChecks === true ? { skipsChecks: true as const } : {})
   }
 }
 
@@ -153,7 +158,8 @@ const sameTab = (a: AgentTerminalTab, b: AgentTerminalTab): boolean =>
   a.prompt === b.prompt &&
   a.route === b.route &&
   (a.customTitle ?? null) === (b.customTitle ?? null) &&
-  a.statusless === b.statusless
+  a.statusless === b.statusless &&
+  a.skipsChecks === b.skipsChecks
 
 /** A tab after main's push for its session: its state, its prompt and whether it lives. A push carries the agent's title
  *  only now and then, so one without keeps the tab's; the name a person gave the session (release step 7) is set or

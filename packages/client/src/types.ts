@@ -853,6 +853,8 @@ export interface HostSession {
   readonly id: string
   readonly kind: 'terminal' | 'chat'
   readonly title: string | null
+  /** An agent session that runs without permission checks; absent otherwise. */
+  readonly skipsChecks?: true
   readonly accountId: string | null
   readonly cwd: string | null
   readonly alive: boolean

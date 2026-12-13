@@ -71,6 +71,8 @@ export interface AgentBar {
   title: string
   /** The session's folder. */
   cwd: string
+  /** The session runs without permission checks: the bar draws one more item. Absent otherwise. */
+  skipsChecks?: true
 }
 
 /** The bar of the agent tab on screen, a terminal or a chat one; null for none. The title follows the tab's rule with the
@@ -84,7 +86,8 @@ export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTa
       badge: term.preset,
       account: t('session.pick.agentAccount', { name: term.name }),
       title: acpTabTitle({ title: term.title, agentName: null, customTitle: term.customTitle }),
-      cwd: term.cwd
+      cwd: term.cwd,
+      ...(term.skipsChecks === true ? { skipsChecks: true as const } : {})
     }
   }
   const chat = o.chat
@@ -95,7 +98,8 @@ export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTa
       badge: agentBadgeKindOf(chat.agentId),
       account: chat.agentName === null ? '' : t('session.pick.agentAccount', { name: chat.agentName }),
       title: acpTabTitle({ title: chat.title, agentName: null, customTitle: chat.customTitle }),
-      cwd: chat.cwd
+      cwd: chat.cwd,
+      ...(chat.skipsChecks === true ? { skipsChecks: true as const } : {})
     }
   }
   return null
