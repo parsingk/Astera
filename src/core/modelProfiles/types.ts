@@ -69,8 +69,9 @@ export type EndpointRefusal =
   | 'bad-url' | 'scheme' | 'userinfo' | 'unspecified' | 'link-local' | 'metadata' | 'multicast' | 'broadcast'
   | 'private' | 'not-allowed' | 'unresolved'
 
-/** Why an Ollama check or model list fails (ollama.ts): the endpoint policy's refusal, or what the Ollama answered. */
-export type OllamaFailure = EndpointRefusal | 'unreachable' | 'redirect' | 'bad-answer' | 'model-missing' | 'no-tools'
+/** Why an Ollama check or model list fails (ollama.ts): the endpoint policy's refusal, or what the Ollama answered
+ *  (`too-large`: an answer over the most the Host reads). */
+export type OllamaFailure = EndpointRefusal | 'unreachable' | 'redirect' | 'bad-answer' | 'too-large' | 'model-missing' | 'no-tools'
 
 /** The store and the Ollama check as a session start reaches them (the Host wires readModelProfiles and
  *  checkOllamaProfile): read at each start, and the profile checked against the endpoints of that same read. */

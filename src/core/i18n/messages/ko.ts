@@ -237,6 +237,7 @@ export const ko = {
   'settings.modelProfiles.check.noTools': '이 모델은 도구 호출을 하지 않습니다',
   'settings.modelProfiles.check.unreachable': '이 주소에 닿지 않습니다',
   'settings.modelProfiles.check.badAnswer': '이 주소가 Ollama처럼 답하지 않습니다',
+  'settings.modelProfiles.check.tooLarge': '이 주소의 답이 너무 커서 읽지 않았습니다',
   'settings.modelProfiles.check.refused': '허용하지 않는 주소입니다',
   'settings.modelProfiles.rejected.nameEmpty': '이름을 적어 주세요',
   'settings.modelProfiles.rejected.nameTooLong': '이름은 60자까지입니다',

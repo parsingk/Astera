@@ -233,6 +233,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.modelProfiles.check.noTools': 'This model does not call tools',
   'settings.modelProfiles.check.unreachable': 'Cannot reach this address',
   'settings.modelProfiles.check.badAnswer': 'This address does not answer like Ollama',
+  'settings.modelProfiles.check.tooLarge': "This address's answer is too large to read",
   'settings.modelProfiles.check.refused': 'This address is not allowed',
   'settings.modelProfiles.rejected.nameEmpty': 'Enter a name',
   'settings.modelProfiles.rejected.nameTooLong': 'A name can have at most 60 characters',

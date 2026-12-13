@@ -16,7 +16,7 @@ export function whereOf(baseUrl: string, t: T): string {
   }
 }
 
-/** The words for why a load or a try failed: six sentences, every refusal of the address policy being one of them. */
+/** The words for why a load or a try failed: seven sentences, every refusal of the address policy being one of them. */
 export function checkKey(reason: string): MessageKey {
   switch (reason) {
     case 'model-missing':
@@ -28,6 +28,8 @@ export function checkKey(reason: string): MessageKey {
     case 'redirect':
     case 'bad-answer':
       return 'settings.modelProfiles.check.badAnswer'
+    case 'too-large':
+      return 'settings.modelProfiles.check.tooLarge'
     default:
       return 'settings.modelProfiles.check.refused'
   }

@@ -225,6 +225,7 @@ export const es: Catalog = {
   'settings.modelProfiles.check.noTools': 'Este modelo no llama a herramientas',
   'settings.modelProfiles.check.unreachable': 'No se puede llegar a esta dirección',
   'settings.modelProfiles.check.badAnswer': 'Esta dirección no responde como Ollama',
+  'settings.modelProfiles.check.tooLarge': 'La respuesta de esta dirección es demasiado grande para leerla',
   'settings.modelProfiles.check.refused': 'Esta dirección no está permitida',
   'settings.modelProfiles.rejected.nameEmpty': 'Escriba un nombre',
   'settings.modelProfiles.rejected.nameTooLong': 'El nombre admite hasta 60 caracteres',

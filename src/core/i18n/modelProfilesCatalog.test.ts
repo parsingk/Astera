@@ -50,6 +50,7 @@ describe('model profiles catalog', () => {
     expect(ko['settings.modelProfiles.check.unreachable']).toBe('이 주소에 닿지 않습니다')
     expect(ko['settings.modelProfiles.check.badAnswer']).toBe('이 주소가 Ollama처럼 답하지 않습니다')
     expect(ko['settings.modelProfiles.check.refused']).toBe('허용하지 않는 주소입니다')
+    expect(ko['settings.modelProfiles.check.tooLarge']).toBe('이 주소의 답이 너무 커서 읽지 않았습니다')
     expect(ko['settings.modelProfiles.endpoints']).toBe('허용할 주소')
   })
 

@@ -225,6 +225,7 @@ export const ja: Catalog = {
   'settings.modelProfiles.check.noTools': 'このモデルはツールを呼び出しません',
   'settings.modelProfiles.check.unreachable': 'このアドレスに届きません',
   'settings.modelProfiles.check.badAnswer': 'このアドレスは Ollama のように応答しません',
+  'settings.modelProfiles.check.tooLarge': 'このアドレスの応答が大きすぎるため読み取りませんでした',
   'settings.modelProfiles.check.refused': '許可されていないアドレスです',
   'settings.modelProfiles.rejected.nameEmpty': '名前を入力してください',
   'settings.modelProfiles.rejected.nameTooLong': '名前は60文字までです',

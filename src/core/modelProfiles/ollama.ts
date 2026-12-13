@@ -16,6 +16,7 @@ const FAILURE_SENTENCE: Partial<Record<OllamaFailure, string>> = {
   unreachable: 'the Ollama did not answer',
   redirect: 'the Ollama answered with a redirect, which is not followed',
   'bad-answer': 'the Ollama gave an answer that was not understood',
+  'too-large': "the Ollama's answer was larger than Astera reads",
   'model-missing': 'the Ollama does not have that model',
   'no-tools': 'the model does not support tools',
   'not-allowed': 'that endpoint is not allowed',
@@ -33,7 +34,37 @@ const FAILURE_SENTENCE: Partial<Record<OllamaFailure, string>> = {
 
 export const ollamaFailureSentence = (reason: OllamaFailure): string => FAILURE_SENTENCE[reason] ?? `the endpoint was refused (${reason})`
 
-/** One policy-checked request. A 3xx is never followed. */
+/** The most of an answer the Host reads (final review M4): a listed endpoint's body is never buffered whole past it. An
+ *  Ollama's model list and model card are far smaller. */
+const MAX_BODY_BYTES = 2 * 1024 * 1024
+
+/** The body read up to MAX_BODY_BYTES; null for one larger, whose read is cancelled there. A length that says more is
+ *  not read at all. A read the timeout cuts short rejects as the fetch does. */
+async function boundedText(res: Response): Promise<string | null> {
+  const length = Number(res.headers.get('content-length'))
+  if (Number.isFinite(length) && length > MAX_BODY_BYTES) {
+    await res.body?.cancel().catch(() => undefined)
+    return null
+  }
+  if (res.body === null) return ''
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let size = 0
+  let text = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined)
+      return null
+    }
+    text += decoder.decode(value, { stream: true })
+  }
+  return text + decoder.decode()
+}
+
+/** One policy-checked request. A 3xx is never followed; a body over MAX_BODY_BYTES is `too-large`. */
 async function request(
   baseUrl: string,
   apiPath: string,
@@ -54,7 +85,9 @@ async function request(
     if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) return { ok: false, reason: 'redirect' }
     if (res.status < 200 || res.status >= 300) return { ok: false, reason: 'bad-answer' }
     try {
-      return { ok: true, json: await res.json() }
+      const text = await boundedText(res)
+      if (text === null) return { ok: false, reason: 'too-large' }
+      return { ok: true, json: JSON.parse(text) as unknown }
     } catch (err) {
       // A body read cut short by the timeout is unreachable; a body that is not JSON is a bad answer.
       return { ok: false, reason: (err as Error)?.name === 'TimeoutError' || (err as Error)?.name === 'AbortError' ? 'unreachable' : 'bad-answer' }

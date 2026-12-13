@@ -1,7 +1,7 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { checkOllamaProfile, listOllamaModels, type OllamaDeps } from './ollama'
+import { checkOllamaProfile, listOllamaModels, ollamaFailureSentence, type OllamaDeps } from './ollama'
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse, body: string) => void
 const servers: http.Server[] = []
@@ -72,6 +72,31 @@ describe('listOllamaModels', () => {
     expect(await listOllamaModels(url, [], deps)).toEqual({ ok: false, reason: 'bad-answer' })
   })
 
+  // Final review M4: the Host reads at most 2 MiB of an answer; a larger one is a failure of its own, never buffered whole
+  it('gives too-large for an answer over 2 MiB, with or without its length, and reads one just under it', async () => {
+    const MiB = 1024 * 1024
+    /** A /api/tags answer of about `bytes`, its padding in one model's name. */
+    const tags = (bytes: number): string => JSON.stringify({ models: [{ name: 'x'.repeat(bytes - 24) }] })
+    let mode = 0
+    const url = await serve((_q, res) => {
+      const body = tags(mode === 2 ? 2 * MiB - 64 : 2 * MiB + 64)
+      if (mode === 0) { res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }); res.end(body) }
+      else if (mode === 1) {
+        // No length: sent in chunks, as a stream
+        res.writeHead(200, { 'content-type': 'application/json' })
+        for (let i = 0; i < body.length; i += 64 * 1024) res.write(body.slice(i, i + 64 * 1024))
+        res.end()
+      } else json(res, JSON.parse(body))
+    })
+    expect(await listOllamaModels(url, [], deps)).toEqual({ ok: false, reason: 'too-large' })
+    mode = 1
+    expect(await listOllamaModels(url, [], deps)).toEqual({ ok: false, reason: 'too-large' })
+    mode = 2
+    const under = await listOllamaModels(url, [], deps)
+    expect(under.ok && under.models[0].length).toBeGreaterThan(MiB)
+    expect(ollamaFailureSentence('too-large')).toBe("the Ollama's answer was larger than Astera reads")
+  })
+
   it('returns the refusal and makes no request for a refused endpoint', async () => {
     const url = await serve((_q, res) => json(res, { models: [] }))
     const port = new URL(url).port
@@ -108,6 +133,14 @@ describe('checkOllamaProfile', () => {
     expect(await checkOllamaProfile(profile(url, 'gpt-oss:20b'), [], deps)).toEqual({ ok: false, reason: 'no-tools' })
     caps = ['completion', 'tools']
     expect(await checkOllamaProfile(profile(url, 'gpt-oss:20b'), [], deps)).toEqual({ ok: true })
+  })
+
+  it('gives too-large when /api/show answers over 2 MiB', async () => {
+    const url = await serve((req, res) => {
+      if (req.url === '/api/tags') json(res, { models: [{ name: 'gpt-oss:20b' }] })
+      else json(res, { capabilities: ['tools'], license: 'x'.repeat(2 * 1024 * 1024) })
+    })
+    expect(await checkOllamaProfile(profile(url, 'gpt-oss:20b'), [], deps)).toEqual({ ok: false, reason: 'too-large' })
   })
 
   it('returns the refusal with no request for a refused endpoint', async () => {

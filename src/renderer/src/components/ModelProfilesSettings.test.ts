@@ -107,8 +107,9 @@ describe('where', () => {
 })
 
 describe('result words', () => {
-  it('maps a reason to one of six keys', () => {
+  it('maps a reason to one of seven keys', () => {
     expect(mod.checkKey('model-missing')).toBe('settings.modelProfiles.check.modelMissing')
+    expect(mod.checkKey('too-large')).toBe('settings.modelProfiles.check.tooLarge')
     expect(mod.checkKey('no-tools')).toBe('settings.modelProfiles.check.noTools')
     expect(mod.checkKey('unreachable')).toBe('settings.modelProfiles.check.unreachable')
     expect(mod.checkKey('redirect')).toBe('settings.modelProfiles.check.badAnswer')
