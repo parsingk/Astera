@@ -76,7 +76,8 @@ function setup(initial: OrchState = jobState(), o: { port?: false; agents?: fals
               throw new Error('nothing may be started')
             },
             clientVersion: 'test',
-            launch: OPEN_GATE
+            launch: OPEN_GATE,
+            trusted: async (all) => new Set(all.map((r) => r.id))
           })
         }),
     ...(o.port === false ? {} : { modelProfiles: port })

@@ -50,7 +50,8 @@ const setup = (job: Partial<Job> = { coordinatorAgentId: 'ext_agy', workerAccoun
         throw new Error('nothing may be started')
       },
       clientVersion: 'test',
-      launch: OPEN_GATE
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
   } as unknown as OrchServerDeps
   const as = (caller: { sessionId: string; role?: 'cli' }, cmd: string, args: Record<string, unknown>) => handleCommand(deps, caller, cmd, args)

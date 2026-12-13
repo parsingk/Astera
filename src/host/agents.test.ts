@@ -33,6 +33,7 @@ const hostAgents = (registrations: ExternalReviewer[], probe?: typeof probeRevie
     clientVersion: 'test',
     version,
     launch,
+    trusted: async (all) => new Set(all.map((r) => r.id)),
     ...(probe ? { probe } : {}),
     ...(locate ? { locate } : {})
   })
@@ -141,3 +142,22 @@ describe('createHostAgents, with its own lookup and folder', () => {
     expect(version).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('agents list, trust', () => {
+  const reg: ExternalReviewer = { id: 'ext_0000000a', name: 'Mine', command: 'x', args: [] }
+  const make = (trusted: (all: readonly ExternalReviewer[]) => Promise<Set<string>>) =>
+    createHostAgents({ registrations: async () => [reg], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE, trusted })
+  const instanceOf = async (a: ReturnType<typeof make>) => {
+    const r = await a.command({ cmd: 'agents-list', args: {}, accounts: async () => [] })
+    return (r.body as { instances: Record<string, unknown>[] }[]).flatMap((x) => x.instances)[0]
+  }
+
+  it('answers trusted from the store', async () => {
+    expect(await instanceOf(make(async (all) => new Set(all.map((r) => r.id))))).toMatchObject({ trusted: true })
+  })
+
+  it('answers not trusted for every registration when the store fails', async () => {
+    expect(await instanceOf(make(async () => { throw new Error('store unreadable') }))).toMatchObject({ trusted: false })
+  })
+})
+

@@ -61,6 +61,9 @@ export interface HostAgentsDeps {
   /** The Host's launch gate (launchGate.ts): a registration's program is asked nothing before it answers, and what it
    *  answers is the env the version check and the probe get. */
   launch: LaunchGate
+  /** Which of the registrations a person confirmed as they are now (AgentTrust.trusted). It throws when the agent store
+   *  cannot be read; list and inspect then answer every registration as not trusted. */
+  trusted(all: readonly ExternalReviewer[]): Promise<Set<string>>
   /** Tests replace these. */
   locate?(target: { command: string; args: string[] }): Promise<boolean>
   version?: typeof checkAgentVersion
@@ -207,7 +210,8 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
       if (id !== null && typeof id !== 'string') return id
       const regs = await registrations()
       if (isReply(regs)) return regs
-      const rows = agentRows({ accounts: await accounts(), registrations: regs, platform: d.platform })
+      const trusted = await d.trusted(regs).catch(() => new Set<string>())
+      const rows = agentRows({ accounts: await accounts(), registrations: regs, platform: d.platform, trusted })
       if (id === null) return { status: 200, body: rows }
       const row = findAgent(rows, id)
       return row === undefined ? notFound(id) : { status: 200, body: agentDetail(row) }

@@ -410,7 +410,8 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
         throw new Error('the agents list starts nothing')
       },
       clientVersion: '0.0.0-contract',
-      launch: OPEN_GATE
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     }),
     // An agent coordinator's Host: its agent terminals, its coordinator start and stop, and the Run worktree it makes
     ...(agentArgs ? { agentTerminals: terminals, startCoordinator, stopCoordinator, makeRunWorktree: async () => worktree } : {})

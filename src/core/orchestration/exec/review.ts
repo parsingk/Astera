@@ -120,6 +120,8 @@ const externalInstanceOf = (r: ExternalReviewer): AgentInstance => ({
   name: r.name,
   command: r.command,
   args: [...r.args],
+  trusted: false,
+  env: [],
   ...(r.preset !== undefined ? { preset: r.preset } : {})
 })
 

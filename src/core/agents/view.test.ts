@@ -7,7 +7,7 @@ import type { ExternalReviewer } from '../settings/externalReviewers'
 const AGY: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
 const CUSTOM: ExternalReviewer = { id: 'ext_00c0ffee', name: 'My agent', command: '/opt/x', args: ['--acp'] }
 const rows = (accounts: { id: string; provider: 'claude' | 'codex' }[] = [], registrations: ExternalReviewer[] = []) =>
-  agentRows({ accounts, registrations, platform: 'win32' })
+  agentRows({ accounts, registrations, platform: 'win32', trusted: new Set() })
 
 describe('agentRows', () => {
   it('lists all seven catalog entries in catalog order with no instances when nothing is added', () => {
@@ -54,7 +54,7 @@ describe('agentRows', () => {
   it("puts a registration of agy acp under google-antigravity, carrying its command and arguments", () => {
     const r = rows([], [{ id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'] }])
     const agy = r.find((x) => x.agentId === 'google-antigravity')!
-    expect(agy.instances).toEqual([{ kind: 'external', id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }])
+    expect(agy.instances).toEqual([{ kind: 'external', id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity', trusted: false, env: [] }])
     expect(agy.roles.worker).toEqual({ role: 'worker', eligible: true, status: 'supported' })
     expect(agy.roles.reviewer).toEqual({ role: 'reviewer', eligible: true, status: 'unverified' })
     expect(agy.roles.coordinator).toMatchObject({ role: 'coordinator', eligible: true, status: 'unverified' })
@@ -72,7 +72,7 @@ describe('agentRows', () => {
     expect(r).toHaveLength(8)
     const custom = r[7]
     expect(custom).toMatchObject({ agentId: 'custom.ext_00c0ffee', name: 'My agent', kind: 'acp', source: 'custom', stage: 'preview' })
-    expect(custom.instances).toEqual([{ kind: 'external', id: 'ext_00c0ffee', name: 'My agent', command: '/opt/x', args: ['--acp'] }])
+    expect(custom.instances).toEqual([{ kind: 'external', id: 'ext_00c0ffee', name: 'My agent', command: '/opt/x', args: ['--acp'], trusted: false, env: [] }])
     expect(custom.roles.worker.status).toBe('unverified')
     expect(custom.roles.reviewer.status).toBe('unverified')
     expect(custom.roles.coordinator.status).toBe('unsupported')
@@ -85,10 +85,10 @@ describe('agentRows', () => {
     expect('notice' in r.find((x) => x.agentId === 'claude')!).toBe(false)
   })
 
-  it('never carries an environment: an instance holds only the registration’s id, name, command, arguments and preset', () => {
-    const withEnv = { ...CUSTOM, env: { SECRET: 'x' } } as unknown as ExternalReviewer
+  it('never carries a variable value: an instance holds only the names and whether each is secret', () => {
+    const withEnv: ExternalReviewer = { ...CUSTOM, env: [{ name: 'SECRET', secret: false, value: 'x-value-1' }] }
     const custom = rows([], [withEnv]).at(-1)!
-    expect(JSON.stringify(custom)).not.toContain('SECRET')
+    expect(JSON.stringify(custom)).not.toContain('x-value-1')
   })
 })
 
@@ -119,5 +119,29 @@ describe('findAgent and agentDetail', () => {
     expect(custom.evidence.map((e) => e.evidence.kind)).toEqual(custom.evidence.map(() => 'contract'))
     expect(custom.evidence.map((e) => e.capability)).toContain('role:worker')
     expect(custom.capabilities.roles.worker.status).toBe('unverified')
+  })
+})
+
+describe('agentRows, a registration with variables', () => {
+  const R: ExternalReviewer = {
+    id: 'ext_00c0ffee',
+    name: 'Mine',
+    command: '/opt/x',
+    args: ['--acp'],
+    env: [
+      { name: 'MY_REGION', secret: false, value: 'ap-northeast-2' },
+      { name: 'MY_API_KEY', secret: true }
+    ]
+  }
+
+  it('shows trust and variable names, never a value, plain ones included', () => {
+    const [row] = agentRows({ accounts: [], registrations: [R], platform: 'win32', trusted: new Set() }).filter((r) => r.agentId === 'custom.ext_00c0ffee')
+    expect(row.instances[0]).toMatchObject({ kind: 'external', trusted: false, env: [{ name: 'MY_REGION', secret: false }, { name: 'MY_API_KEY', secret: true }] })
+    expect(JSON.stringify(row)).not.toContain('ap-northeast-2')
+  })
+
+  it('says trusted for the ids it is given', () => {
+    const [row] = agentRows({ accounts: [], registrations: [R], platform: 'win32', trusted: new Set([R.id]) }).filter((r) => r.agentId === 'custom.ext_00c0ffee')
+    expect(row.instances[0]).toMatchObject({ trusted: true })
   })
 })

@@ -4,7 +4,7 @@ import { catalogEntry, catalogIdOf, customEntry } from './catalog'
 import { resolveAgent, type AdmissionContext, type AgentInstance } from './resolve'
 
 const ctx = (o: Partial<AdmissionContext> = {}): AdmissionContext => ({ platform: 'win32', jobSandboxed: false, callerSandboxed: false, ...o })
-const ext = (preset?: 'opencode'): AgentInstance => ({ kind: 'external', id: 'ext_0123abcd', name: 'x', command: 'opencode', args: ['acp'], preset })
+const ext = (preset?: 'opencode'): AgentInstance => ({ kind: 'external', id: 'ext_0123abcd', name: 'x', command: 'opencode', args: ['acp'], preset, trusted: true, env: [] })
 const oc = catalogEntry('opencode')!
 
 describe('resolveAgent', () => {
@@ -73,7 +73,7 @@ describe('resolveAgent', () => {
     // A custom registration has no supported role (its coordinator is unsupported, the rest unverified), so a handshake that upgraded anything would show here
     const mine = customEntry('ext_0123abcd', 'Mine')
     const h = parseInitialize({ protocolVersion: 1, agentCapabilities: { loadSession: true } })
-    const rc = resolveAgent(mine, { kind: 'external', id: 'ext_0123abcd', name: 'Mine', command: 'my-agent', args: [] }, ctx({ handshake: h }))
+    const rc = resolveAgent(mine, { kind: 'external', id: 'ext_0123abcd', name: 'Mine', command: 'my-agent', args: [], trusted: false, env: [] }, ctx({ handshake: h }))
     for (const [role, x] of Object.entries(rc.roles)) {
       expect(x.status, role).not.toBe('supported')
       expect(x.status, role).toBe(mine.capabilities.roles[role as keyof typeof mine.capabilities.roles].status)
@@ -82,7 +82,7 @@ describe('resolveAgent', () => {
   it('resolves a custom registration like any ACP agent', () => {
     const id = catalogIdOf({ id: 'ext_0123abcd', command: 'my-agent', args: [] })
     expect(id).toBe('custom.ext_0123abcd')
-    const r = resolveAgent(customEntry(id, 'Mine'), { kind: 'external', id: 'ext_0123abcd', name: 'Mine', command: 'my-agent', args: [] }, ctx())
+    const r = resolveAgent(customEntry(id, 'Mine'), { kind: 'external', id: 'ext_0123abcd', name: 'Mine', command: 'my-agent', args: [], trusted: false, env: [] }, ctx())
     expect(r.agentId).toBe(id)
     expect(r.roles.worker).toMatchObject({ eligible: true, status: 'unverified' })
     expect(r.roles.coordinator.eligible).toBe(false)

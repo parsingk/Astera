@@ -11683,6 +11683,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       spawn,
       clientVersion: 'test',
       launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id)),
       locate,
       version: version as unknown as typeof checkAgentVersion,
       probe: probe as unknown as typeof probeReviewer,
@@ -12074,7 +12075,8 @@ describe('run-create --coordinator-agent and --worker-account', () => {
                 throw new Error('nothing may be started')
               },
               clientVersion: 'test',
-              launch: OPEN_GATE
+              launch: OPEN_GATE,
+              trusted: async (all) => new Set(all.map((r) => r.id))
             })
           }),
       ...(o.terminals === false ? {} : { agentTerminals: { create, list: () => [] } }),
@@ -12257,7 +12259,8 @@ describe('an agent coordinator is started where an account coordinator is', () =
           throw new Error('nothing may be started')
         },
         clientVersion: 'test',
-        launch: OPEN_GATE
+        launch: OPEN_GATE,
+        trusted: async (all) => new Set(all.map((r) => r.id))
       }),
       // The Host's agent terminals: the command layer reaches them only through startCoordinator and stopCoordinator
       agentTerminals: {
@@ -12499,7 +12502,8 @@ describe('an agent coordinator is started where an account coordinator is', () =
         throw new Error('nothing may be started')
       },
       clientVersion: 'test',
-      launch: OPEN_GATE
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
     const r = await as(deps, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' })
     expect(r.status).toBe(400)
@@ -12550,7 +12554,8 @@ describe('tasks-delegate (task-delegate)', () => {
         throw new Error('nothing may be started')
       },
       clientVersion: 'test',
-      launch: OPEN_GATE
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
   /** A Job and its Run: driven by `drive` (an Astera-started coordinator, a session from outside, or the app). */
   const runState = (drive: { coordinator?: string; external?: string; app?: true }, job: Partial<Job> = {}): OrchState => ({
@@ -13190,7 +13195,8 @@ describe('task-create --reviewer (universal agents Task 18)', () => {
         throw new Error('nothing may be started')
       },
       clientVersion: 'test',
-      launch: OPEN_GATE
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
     const read = vi.spyOn(agents, 'command')
     const deps = Object.assign(makeDeps(initial), {
@@ -13312,7 +13318,8 @@ describe('tasks-review (task-review)', () => {
         throw new Error('nothing may be started')
       },
       clientVersion: 'test',
-      launch: OPEN_GATE
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
   /** A Run Astera drives (or `drive` says who does), with Task A completed after one attempt by external agent A, its
    *  recorded head h1, and Task B built on it, ready. Its folder is the test's own. */
@@ -13625,7 +13632,8 @@ describe('--require-different-model on task-create, tasks add and tasks delegate
         throw new Error('nothing may be started')
       },
       clientVersion: 'test',
-      launch: OPEN_GATE
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
     const deps = Object.assign(makeDeps(initial), { agents })
     return { deps, as: (cmd: string, args: Record<string, unknown>) => handleCommand(deps, person, cmd, args) }

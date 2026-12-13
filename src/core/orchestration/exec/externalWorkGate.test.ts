@@ -113,7 +113,8 @@ function gate(o: { mode?: string; permission?: AgentPermissionMode; coordinator?
         throw new Error('the agents list starts nothing')
       },
       clientVersion: '0.0.0-gate',
-      launch: OPEN_GATE
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
     })
   } as unknown as OrchServerDeps
   const forked: string[] = []

@@ -83,6 +83,8 @@ describe('independenceOf', () => {
     name: id,
     command: o.command ?? '/opt/agent',
     args: o.args ?? [],
+    trusted: false,
+    env: [],
     ...(o.preset ? { preset: o.preset } : {})
   })
 
@@ -124,7 +126,7 @@ describe('model independence', () => {
     billingKind: 'local', authKind: 'local-no-auth'
   })
   const account = (provider: 'claude' | 'codex'): AgentInstance => ({ kind: 'account', provider, accountIds: [] })
-  const opencode: AgentInstance = { kind: 'external', id: 'ext_0000000a', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
+  const opencode: AgentInstance = { kind: 'external', id: 'ext_0000000a', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode', trusted: false, env: [] }
   const id = (modelProviderId: string, modelId: string | null): ModelIdentity => ({ modelProviderId, modelId })
 
   it('reads an account as its provider with no model, an external agent as its binding, and one with no binding as unknown', () => {

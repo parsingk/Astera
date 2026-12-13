@@ -396,7 +396,8 @@ describe('jobs-create-from-source and jobs-create-from-issue with an agent coord
           throw new Error('nothing may be started')
         },
         clientVersion: 'test',
-        launch: OPEN_GATE
+        launch: OPEN_GATE,
+        trusted: async (all) => new Set(all.map((r) => r.id))
       }),
       agentTerminals: {
         create: async () => {

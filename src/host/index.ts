@@ -319,10 +319,11 @@ async function main(): Promise<void> {
   // in app-settings.json as confirmed (an upgrade), so a Host with no app attached starts them as before. Each start it
   // hands a secret to is recorded as a credential use.
   const agentStore = agentSecretStore(profileDir)
+  const trust = agentTrust(agentStore)
   const launch = createLaunchGate({
     actor: 'host',
     registrations: async () => (await readReviewerSettings(path.join(profileDir, 'app-settings.json'))).reviewers,
-    trust: agentTrust(agentStore),
+    trust,
     secrets: agentSecrets(agentStore),
     recordUse: (u) => useRecorder.record(u)
   })
@@ -1420,7 +1421,8 @@ async function main(): Promise<void> {
       },
       spawn: nodeProcFactory,
       clientVersion: hostVersion,
-      launch
+      launch,
+      trusted: (all) => trust.trusted(all)
     }),
     // The ACP agent sessions and their permission cards (S5 Task 9): `sessions create --agent`, and the sessions and chats
     // commands of an `acp_` id

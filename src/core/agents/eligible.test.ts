@@ -12,7 +12,7 @@ const ACCOUNTS = [
   { id: 'acc_x1', provider: 'codex' as const },
   { id: 'acc_c2', provider: 'claude' as const }
 ]
-const rows = (regs: ExternalReviewer[] = [AGY, BEEF]) => agentRows({ accounts: ACCOUNTS, registrations: regs, platform: 'win32' })
+const rows = (regs: ExternalReviewer[] = [AGY, BEEF]) => agentRows({ accounts: ACCOUNTS, registrations: regs, platform: 'win32', trusted: new Set() })
 const withRun = (sandboxed: boolean): OrchState => ({
   ...emptyState(),
   jobs: [{ id: 'job_1', objective: 'o', cwd: 'D:/p', ...(sandboxed ? { sandboxed: true } : {}) } as OrchState['jobs'][number]],
