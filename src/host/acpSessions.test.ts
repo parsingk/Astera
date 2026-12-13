@@ -2626,20 +2626,29 @@ describe('a model profile', () => {
    *  As OpenCode does, it offers its model option (`model`, its values `provider/model`) with every open: `models` its
    *  values (null: no model option at all), `current` the one it is on at first. It stays on the model it was last on,
    *  every process of it, as 2.x goes on with a conversation's last model whatever its config says (Run 3). A
-   *  session/set_config_option of a value it offers is confirmed (`set: 'take'`), answered with an error (`'refuse'`), or
-   *  answered with the model it was on (`'ignore'`). `usage`: each prompt result's usage, in order. `lines`: what it was
-   *  sent, oldest first. */
+   *  session/set_config_option of a value it offers is confirmed (`set: 'take'`), answered with an error (`'refuse'`),
+   *  answered with an error by an agent that exits as it answers (`'refuse-and-exit'`, its end seen before the answer is
+   *  read) or right after (`'refuse-then-exit'`, once the answer is read), never answered by one that exits (`'exit'`),
+   *  or answered with the model it was on (`'ignore'`); `answerSetsWith` changes that from then on.
+   *  `usage`: each prompt result's usage, in order. `lines`: what it was sent, oldest first. */
   function opencodeScripted(
-    o: { loadSession?: boolean; models?: string[] | null; current?: string; set?: 'take' | 'refuse' | 'ignore'; usage?: Array<Record<string, unknown> | undefined> } = {}
+    o: {
+      loadSession?: boolean
+      models?: string[] | null
+      current?: string
+      set?: 'take' | 'refuse' | 'refuse-and-exit' | 'refuse-then-exit' | 'exit' | 'ignore'
+      usage?: Array<Record<string, unknown> | undefined>
+    } = {}
   ) {
     const lines: AgentLine[] = []
     const models = o.models === undefined ? ['ollama/gpt-oss:20b', 'ollama/qwen3:4b'] : o.models
     let current = o.current ?? models?.[0] ?? ''
+    let setMode = o.set
     let prompts = 0
     const optionsNow = (): Array<Record<string, unknown>> =>
       models === null ? [] : [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: current, options: models.map((m) => ({ value: m, name: m })) }]
     const a = scriptedAgent({
-      on: (msg, say) => {
+      on: (msg, say, exit) => {
         lines.push(msg)
         const answer = (result: object): void => void setImmediate(() => say({ id: msg.id, result }))
         if (msg.method === 'initialize') {
@@ -2650,9 +2659,22 @@ describe('a model profile', () => {
         if (msg.method === 'session/new') answer({ sessionId: 's1', configOptions: optionsNow() })
         else if (msg.method === 'session/load' || msg.method === 'session/resume') answer({ configOptions: optionsNow() })
         else if (msg.method === 'session/set_config_option') {
-          if (o.set === 'refuse') setImmediate(() => say({ id: msg.id, error: { code: -32602, message: 'that model cannot be used now' } }))
+          if (setMode === 'refuse') setImmediate(() => say({ id: msg.id, error: { code: -32602, message: 'that model cannot be used now' } }))
+          else if (setMode === 'refuse-and-exit')
+            setImmediate(() => {
+              say({ id: msg.id, error: { code: -32602, message: 'that model cannot be used now' } })
+              exit({ exitCode: 1 })
+            })
+          else if (setMode === 'refuse-then-exit')
+            setImmediate(() => {
+              say({ id: msg.id, error: { code: -32602, message: 'that model cannot be used now' } })
+              void Promise.resolve()
+                .then(() => undefined)
+                .then(() => exit({ exitCode: 1 }))
+            })
+          else if (setMode === 'exit') setImmediate(() => exit({ exitCode: 1, stderrTail: 'out of memory' }))
           else {
-            if (o.set !== 'ignore') current = String(msg.params?.value)
+            if (setMode !== 'ignore') current = String(msg.params?.value)
             answer({ configOptions: optionsNow() })
           }
         } else if (msg.method === 'session/prompt') {
@@ -2665,7 +2687,10 @@ describe('a model profile', () => {
     const program = path.join(fakes, 'opencode.exe')
     fs.writeFileSync(program, '')
     const reg: ExternalReviewer = { id: AGENT_ID, name: 'OpenCode', command: program, args: ['acp'], preset: 'opencode' }
-    return { ...a, reg, lines }
+    const answerSetsWith = (m: typeof o.set): void => {
+      setMode = m
+    }
+    return { ...a, reg, lines, answerSetsWith }
   }
   const configOf = (env: Record<string, string | undefined> | undefined): Record<string, unknown> => JSON.parse(String(env?.OPENCODE_CONFIG_CONTENT)) as Record<string, unknown>
 
@@ -2827,7 +2852,7 @@ describe('a model profile', () => {
       const next = managerOf([a.reg], { ...deps, ...o.deps })
       await next.m.start()
       expect(next.m.record(row.id)?.lifecycle).toBe(o.unknown === true ? 'unknown' : 'disconnected')
-      return { ...next, ...live, id: row.id, lines: a.lines, procs: a.procs }
+      return { ...next, ...live, id: row.id, lines: a.lines, procs: a.procs, answerSetsWith: a.answerSetsWith }
     }
 
     it('refuses a native resume as MODEL_PROFILE_CHANGED and spawns, checks and writes nothing; accepted, it opens on the profile as it is now', async () => {
@@ -3079,6 +3104,7 @@ describe('a model profile', () => {
         ['offers no model option', { models: null }, 'no-model-option', false],
         ["does not offer the profile's model", { models: ['ollama/gpt-oss:20b'] }, 'model-not-offered', false],
         ['refuses the set', { set: 'refuse' as const }, 'refused', true],
+        ['refuses the set and ends right after', { set: 'refuse-then-exit' as const }, 'refused', true],
         ['confirms another model', { set: 'ignore' as const }, 'refused', true]
       ])('an agent that %s refuses the reopen MODEL_PROFILE_NOT_SELECTABLE: its agent closed, the session as it was', async (_what, agent, reason, setSent) => {
         const h = await leftBehind([MOVED], { agent })
@@ -3108,11 +3134,18 @@ describe('a model profile', () => {
         expect(await errorOf(h.m.resume(h.id, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false }))).toMatchObject({ code: 'MODEL_PROFILE_NOT_SELECTABLE', reason })
       })
 
-      it('a session left unknown stays unknown when the reopen is refused', async () => {
+      it('a session left unknown stays unknown when the reopen is refused, with the options and the binding it had', async () => {
         const h = await leftBehind([MOVED], { agent: { models: ['ollama/gpt-oss:20b'] }, unknown: true })
+        const before = await onDisk(h.id)
+        expect(before?.lifecycle).toBe('unknown')
         expect(await errorOf(h.m.resume(h.id, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false }))).toMatchObject({ code: 'MODEL_PROFILE_NOT_SELECTABLE' })
         expect(h.m.record(h.id)?.lifecycle).toBe('unknown')
         expect(states(h.id).at(-1)).toBe('recovering>unknown')
+        // Put back as it was by the refusal of its model (refuseReopen), not left unknown by a failed resume (failResume)
+        expect(ofKind<{ reason: string }>(h.id, 'session.state').at(-1)?.reason).toBe('model-not-selectable')
+        const after = await onDisk(h.id)
+        expect(after?.configOptions).toEqual(before?.configOptions)
+        expect(after?.modelBinding).toEqual(bindingOf(STARTED))
       })
 
       it('a new chat on the conversation from History is set to the profile’s model before its first prompt', async () => {
@@ -3132,6 +3165,31 @@ describe('a model profile', () => {
         expect(e).toMatchObject({ code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'model-not-offered' })
         expect(asked(h.lines.slice(from))).not.toContain('session/prompt')
         expect(h.procs.at(-1)?.killed).toBe(true)
+        expect(h.m.rows().map((r) => r.id)).toEqual([h.id])
+        expect((await readAcpRegistry(profileDir)).map((r) => r.id)).toEqual([h.id])
+      })
+
+      // The conversation opened: a set the agent refuses is the model's refusal, never CONVERSATION_REFUSED, though the
+      // agent ends right after answering; an agent that ends without answering is an agent's end
+      it.each([
+        ['refuses the set', 'refuse' as const, { code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'refused' }],
+        ['refuses the set and ends right after', 'refuse-then-exit' as const, { code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'refused' }],
+        // The connection saw the end before it read the answer: the end is what it reports
+        ['ends as it refuses the set', 'refuse-and-exit' as const, { message: expect.stringContaining('exited with code 1') }],
+        ['ends before it answers the set', 'exit' as const, { message: expect.stringContaining('exited with code 1') }]
+      ])('a new chat on the conversation from History whose agent %s is refused so and leaves nothing', async (_what, set, refusal) => {
+        // The conversation's first session took its model; this agent answers the next set so
+        const h = await leftBehind([MOVED], { conversation: true })
+        h.answerSetsWith(set)
+        const from = h.lines.length
+        const e = await errorOf(h.m.create({ agentId: AGENT_ID, cwd, conversation: { id: CONV, store: 'opencode-v2' }, acceptModelChange: true, prompt: 'go on' }, { callerBoxed: false }))
+        expect(e).toMatchObject(refusal)
+        expect(e).not.toMatchObject({ code: 'CONVERSATION_REFUSED' })
+        // An agent's end stays an agent's end, never the model's refusal
+        if (set === 'refuse-and-exit' || set === 'exit') expect(e).not.toMatchObject({ code: 'MODEL_PROFILE_NOT_SELECTABLE' })
+        expect(setsOf(h.lines.slice(from))).toHaveLength(1)
+        expect(asked(h.lines.slice(from))).not.toContain('session/prompt')
+        await until(() => h.procs.at(-1)?.exitedAt !== null)
         expect(h.m.rows().map((r) => r.id)).toEqual([h.id])
         expect((await readAcpRegistry(profileDir)).map((r) => r.id)).toEqual([h.id])
       })

@@ -2623,10 +2623,10 @@ astera sessions create --agent ext_0a1b2c3d --kind terminal --cwd . --model-prof
   agent may not accept it for the person: `--accept-model-change` from inside an agent session is a 5.
 - **A chat reopened on its model profile answers on the profile's model.** A chat that `sessions resume` reopens in
   place, and a new chat Astera opens on its conversation from History, is set to the profile's model once the
-  conversation is open and before anything is sent to it, through the chat's `model` option as `sessions option` sets
+  conversation is open and before any prompt is sent to it, through the chat's `model` option as `sessions option` sets
   it (OpenCode 2.x otherwise goes on with the conversation's last model), and a model picked in the chat before is not
-  kept. When OpenCode offers no model option, does not offer the profile's model or does not take it, nothing is sent,
-  the agent is closed, the session is left as it was, and it is a 1 (`MODEL_PROFILE_NOT_SELECTABLE`, `reason`
+  kept. When OpenCode offers no model option, does not offer the profile's model or does not take it, no prompt is
+  sent, the agent is closed, the session is left as it was, and it is a 1 (`MODEL_PROFILE_NOT_SELECTABLE`, `reason`
   `no-model-option`, `model-not-offered` or `refused`). A checkpoint restart, like a chat started afresh, begins on the
   profile's model already; a terminal goes on as above.
 

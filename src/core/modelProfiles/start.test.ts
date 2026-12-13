@@ -8,6 +8,7 @@ import { ko } from '../i18n/messages/ko'
 import type { ModelProfile, ModelProfilesPort } from './types'
 import { bindingOf } from './store'
 import { opencodeProfileConfig } from './opencodeConfig'
+import { observedModelOfOptions } from './usage'
 import { bindingsHeldAfter, heldBindingsOf, modelNotSelectable, modelOptionOf, modelProfileReopen, modelProfileStart, profileModelPick } from './start'
 
 const T = '2026-12-13T00:00:00.000Z'
@@ -162,6 +163,9 @@ describe('docs/jobs.md on a reopen after a model profile changed', () => {
     expect(para).toContain('다시 연 채팅은 언제나 프로필의 모델로 답합니다')
     expect(para).toContain('그 전에 채팅에서 고른 모델은 이어지지 않습니다')
     expect(para).toContain('`MODEL_PROFILE_NOT_SELECTABLE`')
+    // The set itself is sent to the agent: what is held back is the prompt
+    expect(para).toContain('프롬프트를 보내지 않고')
+    expect(para).not.toContain('아무것도 보내지 않고')
     // The old sentence said only that a chat uses the new model
     expect(para).not.toContain('채팅과 1.x 터미널은 새 모델을 쓰고')
   })
@@ -173,11 +177,22 @@ describe("a reopened chat's model pick", () => {
   const b = bindingOf(MOVED)
   const option = (o: Record<string, unknown> = {}) => ({ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'ollama/gpt-oss:20b', options: [{ value: 'ollama/gpt-oss:20b', name: 'gpt-oss:20b' }, { value: 'ollama/qwen3:4b', name: 'qwen3:4b' }], ...o })
   const mode = { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'build', options: [{ value: 'build', name: 'Build' }] }
-  it("finds the model option by its category, else by its id 'model'", () => {
+  it("finds the model option by its category 'model' alone, as the chat's model menu and the usage key do", () => {
     expect(modelOptionOf([mode, option()])?.id).toBe('model')
     expect(modelOptionOf([mode, option({ id: 'llm' })])?.id).toBe('llm')
-    expect(modelOptionOf([mode, option({ category: undefined })])?.id).toBe('model')
+    // An option named `model` outside the category is not the model the menu shows or the usage is keyed under
+    expect(modelOptionOf([mode, option({ category: undefined })])).toBeUndefined()
+    expect(modelOptionOf([mode, option({ category: 'other' })])).toBeUndefined()
     expect(modelOptionOf([mode])).toBeUndefined()
+    expect(profileModelPick([mode, option({ category: undefined })], b)).toEqual({ ok: false, reason: 'no-model-option' })
+  })
+  it('sets the option the usage reads: once set, the observed model is the profile\'s', () => {
+    const decoy = option({ id: 'model', category: undefined, currentValue: 'ollama/gpt-oss:20b' })
+    const options = [decoy, option({ id: 'llm' }), mode]
+    const pick = profileModelPick(options, b)
+    expect(pick).toEqual({ ok: true, configId: 'llm', value: 'ollama/qwen3:4b' })
+    const after = options.map((o) => (pick.ok && o.id === pick.configId ? { ...o, currentValue: pick.value } : o))
+    expect(observedModelOfOptions(after)).toEqual({ modelProviderId: 'ollama', modelId: 'qwen3:4b' })
   })
   it("picks the binding's model as OpenCode values it, though the agent is on another one or on it already", () => {
     expect(profileModelPick([mode, option()], b)).toEqual({ ok: true, configId: 'model', value: 'ollama/qwen3:4b' })

@@ -185,10 +185,12 @@ export async function modelProfileReopen(
  *  confirmed). */
 export type ModelNotSelectableReason = 'no-model-option' | 'model-not-offered' | 'refused'
 
-/** The model option among a session's config options, found as the chat's model menu finds it (ADR-UA-24,
- *  acpModelControl.ts): the one in the `model` category, else the one whose id is `model`. */
+/** The model option among a session's config options: the one in the `model` category, whatever its id, as the chat's
+ *  model menu (acpModelControl.ts, selectOf) and the usage key (usage.ts, observedModelOfOptions) find it, so the model a
+ *  reopen sets is the one the menu shows and the usage is counted under. An option named `model` outside the category
+ *  is not it. */
 export function modelOptionOf<T extends { id: string; category?: string }>(options: readonly T[]): T | undefined {
-  return options.find((o) => o.category === 'model') ?? options.find((o) => o.id === 'model')
+  return options.find((o) => o.category === 'model')
 }
 
 /** What a chat reopened on `binding` sets (ruling 29): its model option to the binding's model as OpenCode values it

@@ -373,7 +373,7 @@ describe('cliUsage and docs/cli.md — model usage and each attempt’s model', 
   // refused with its own code, in the usage and in docs/cli.md alike
   it('sessions resume says a reopened chat answers on its profile’s model, and names MODEL_PROFILE_NOT_SELECTABLE', () => {
     const detail = USAGE['sessions-resume'].detail ?? ''
-    for (const said of ['MODEL_PROFILE_NOT_SELECTABLE', 'no-model-option', 'model-not-offered', 'refused', "set to the profile's model"]) {
+    for (const said of ['MODEL_PROFILE_NOT_SELECTABLE', 'no-model-option', 'model-not-offered', 'refused', "set to the profile's model", 'no prompt is sent']) {
       expect(detail, said).toContain(said)
       expect(flat, said).toContain(said)
     }

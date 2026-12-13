@@ -57,10 +57,10 @@ export function mergeOpencodeContent(own: string | undefined, o: { permission?: 
   if (p !== undefined) {
     out.provider = { ...(isObject(base.provider) ? base.provider : {}), ...(isObject(p.provider) ? p.provider : {}) }
     if (p.model !== undefined) out.model = p.model
-    const theirs: unknown[] = Array.isArray(base.disabled_providers) ? base.disabled_providers.filter((x) => x !== 'ollama') : []
+    const theirs: unknown[] = Array.isArray(base.disabled_providers) ? base.disabled_providers.filter((x) => x !== PROVIDER) : []
     const profiles: unknown[] = Array.isArray(p.disabled_providers) ? p.disabled_providers : []
     out.disabled_providers = [...new Set([...theirs, ...profiles])]
-    if (Array.isArray(base.enabled_providers)) out.enabled_providers = [...new Set([...base.enabled_providers, 'ollama'])]
+    if (Array.isArray(base.enabled_providers)) out.enabled_providers = [...new Set([...base.enabled_providers, PROVIDER])]
   }
   return JSON.stringify(out)
 }
