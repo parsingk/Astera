@@ -12,30 +12,48 @@ export const activeModelProfiles = (profiles: readonly ModelProfile[]): ModelPro
  *  and "OpenCode 설정 그대로" start with the args they always had. */
 export const modelProfileFields = (preset: string | undefined, id: string): { modelProfile?: string } => (preset === 'opencode' && id !== '' ? { modelProfile: id } : {})
 
-/** An OpenCode form's choice: what the person picked, else the one remembered for the folder (`rememberAt`) while it is still
- *  an active profile, else '' (OpenCode's own settings). A remembered profile that was archived or deleted reads as ''. */
+/** The profile id a form uses: what the person picked (`''` is a pick too, OpenCode's own settings) beats the one remembered
+ *  for the folder, which counts only while it is still an active profile; anything else is ''. */
+export function resolveModelProfile(chosen: string | undefined, remembered: string | null, active: readonly ModelProfile[]): string {
+  if (chosen !== undefined) return chosen
+  return remembered !== null && activeModelProfiles(active).some((p) => p.id === remembered) ? remembered : ''
+}
+
+/** What a form holds of its choice, for one preset and folder (`key`). */
+export interface ModelProfileChoiceState {
+  key: string
+  chosen: string | undefined
+  saved: string | null
+}
+
+export const modelProfileChoiceKey = (preset: string | undefined, rememberAt: string | null): string => `${preset ?? ''}|${rememberAt ?? ''}`
+
+/** The state for `key`: the held one while the preset and folder are the same, else a fresh one, so another agent's or
+ *  another folder's pick and remembered id never carry over. */
+export const choiceStateFor = (held: ModelProfileChoiceState, key: string): ModelProfileChoiceState => (held.key === key ? held : { key, chosen: undefined, saved: null })
+
+/** An OpenCode form's choice: see resolveModelProfile. The remembered id is read for OpenCode with a folder only. */
 export function useModelProfileChoice(preset: string | undefined, rememberAt: string | null): { value: string; setValue: (id: string) => void; modelId: string | undefined } {
   const { profiles } = useModelProfiles()
-  const [chosen, setChosen] = useState<string | null>(null)
-  const [saved, setSaved] = useState<string | null>(null)
+  const key = modelProfileChoiceKey(preset, rememberAt)
+  const [held, setHeld] = useState<ModelProfileChoiceState>({ key, chosen: undefined, saved: null })
   useEffect(() => {
-    setChosen(null)
-    setSaved(null)
     if (preset !== 'opencode' || rememberAt === null) return
     let cancelled = false
     void window.api.projects.getDefaultModelProfile(rememberAt).then(
       (id) => {
-        if (!cancelled) setSaved(id)
+        if (!cancelled) setHeld((h) => ({ ...choiceStateFor(h, key), saved: id }))
       },
       () => {}
     )
     return () => {
       cancelled = true
     }
-  }, [preset, rememberAt])
+  }, [preset, rememberAt, key])
+  const cur = choiceStateFor(held, key)
   const active = activeModelProfiles(profiles)
-  const value = chosen ?? (saved !== null && active.some((p) => p.id === saved) ? saved : '')
-  return { value, setValue: setChosen, modelId: active.find((p) => p.id === value)?.modelId }
+  const value = resolveModelProfile(cur.chosen, cur.saved, active)
+  return { value, setValue: (id) => setHeld((h) => ({ ...choiceStateFor(h, key), chosen: id })), modelId: active.find((p) => p.id === value)?.modelId }
 }
 
 /** The "모델 프로필" picker an OpenCode session form shows right under its account field (design 3.2): "OpenCode 설정 그대로"
@@ -60,6 +78,8 @@ export function ModelProfileField({
   const { profiles } = useModelProfiles()
   if (preset !== 'opencode') return null
   const active = activeModelProfiles(profiles)
+  // No profile to pick (or none read yet): the form looks exactly as it did before profiles, unless it follows a Job's
+  if (active.length === 0 && followName === undefined) return null
   const picked = active.find((p) => p.id === value)
   const name = label ?? t('modelProfiles.pick.label')
   const items: SelectOption[] = [

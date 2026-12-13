@@ -237,7 +237,12 @@ describe('ProjectSettings', () => {
       const p = absPath('y')
       await s.setDefaultModelProfile(p, 'not-an-id')
       expect(s.getDefaultModelProfile(p)).toBeNull()
-      await fs.writeFile(file, JSON.stringify({ ['modelProfile:' + Object.keys({ [absPath('y').toLowerCase()]: 1 })[0]]: 'bad' }), 'utf8')
+      // The entry is built by the setter itself, then its value is corrupted, so the key is the real one
+      await s.setDefaultModelProfile(p, MP)
+      const stored = JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, string>
+      const key = Object.keys(stored).find((k) => k.startsWith('modelProfile:'))!
+      expect(stored[key]).toBe(MP)
+      await fs.writeFile(file, JSON.stringify({ [key]: 'bad' }), 'utf8')
       const again = new ProjectSettings(file, 'win32')
       await again.load()
       expect(again.getDefaultModelProfile(p)).toBeNull()

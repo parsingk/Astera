@@ -20,7 +20,7 @@ vi.mock('../lib/modelProfiles', () => ({ useModelProfiles: () => ({ profiles: li
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key) })
 }))
-const { ModelProfileField, modelProfileFields } = await import('./ModelProfileField')
+const { ModelProfileField, modelProfileFields, resolveModelProfile, choiceStateFor } = await import('./ModelProfileField')
 const { createAgentSessionArgs, acpRefusalMessage, acpTabOf, sameAcpTab } = await import('../lib/acpSessions')
 const { createAgentTerminalArgs, agentTerminalTabOf, agentTerminalRefusalMessage } = await import('../lib/agentTerminals')
 
@@ -36,6 +36,16 @@ describe('ModelProfileField', () => {
   it('draws nothing for any preset but opencode', () => {
     list = [profile({})]
     for (const preset of ['antigravity', 'claude', 'codex', undefined]) expect(draw({ preset }), String(preset)).toBe('')
+  })
+
+  it('draws nothing while there is no active OpenCode profile (or the list is not loaded), unless it follows a Job', () => {
+    list = []
+    expect(draw({ preset: 'opencode' })).toBe('')
+    list = [profile({ status: 'archived' }), profile({ id: 'mp_aaaaaaaaaaaa', agentProviderId: 'other' })]
+    expect(draw({ preset: 'opencode' })).toBe('')
+    expect(draw({ preset: 'opencode', followName: 'Gpt oss' })).toContain('modelProfiles.pick.followJob')
+    list = [profile({})]
+    expect(draw({ preset: 'opencode' })).toContain('<div class="field">')
   })
 
   it('draws a .field with the label and the Select for opencode, the empty choice first, and no hint while none is picked', () => {
@@ -137,11 +147,31 @@ describe('the session forms and the dialog', () => {
 })
 
 describe('the remembered choice', () => {
-  it('reads from getDefaultModelProfile only for OpenCode with a folder, and only while the profile is active', () => {
+  const A = profile({}), B = profile({ id: 'mp_bbbbbbbbbbbb', name: 'B' }), ARCH = profile({ id: 'mp_cccccccccccc', status: 'archived' })
+  it('resolves: remembered active id when nothing was picked', () => {
+    expect(resolveModelProfile(undefined, A.id, [A, B])).toBe(A.id)
+  })
+  it('resolves: a remembered id that is archived, unknown or absent reads as the empty choice', () => {
+    expect(resolveModelProfile(undefined, ARCH.id, [A, ARCH])).toBe('')
+    expect(resolveModelProfile(undefined, 'mp_dddddddddddd', [A])).toBe('')
+    expect(resolveModelProfile(undefined, null, [A])).toBe('')
+    expect(resolveModelProfile(undefined, A.id, [])).toBe('')
+  })
+  it('resolves: an explicit empty choice beats a remembered id, and an explicit id wins', () => {
+    expect(resolveModelProfile('', A.id, [A, B])).toBe('')
+    expect(resolveModelProfile(B.id, A.id, [A, B])).toBe(B.id)
+  })
+  it('resets the choice and the remembered id when the preset or the folder changes, and keeps them otherwise', () => {
+    const held = { key: 'opencode|D:/a', chosen: B.id as string | undefined, saved: A.id as string | null }
+    expect(choiceStateFor(held, 'opencode|D:/a')).toBe(held)
+    for (const key of ['antigravity|D:/a', 'opencode|D:/b', 'opencode|']) expect(choiceStateFor(held, key)).toEqual({ key, chosen: undefined, saved: null })
+  })
+
+  it('reads from getDefaultModelProfile only for OpenCode with a folder', () => {
     const src = read('ModelProfileField.tsx')
     expect(src).toContain("if (preset !== 'opencode' || rememberAt === null) return")
     expect(src).toContain('window.api.projects.getDefaultModelProfile(rememberAt)')
-    expect(src).toContain("saved !== null && active.some((p) => p.id === saved) ? saved : ''")
+    expect(src).toContain('resolveModelProfile(cur.chosen, cur.saved, active)')
   })
 })
 
