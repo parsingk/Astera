@@ -2312,7 +2312,7 @@ describe('agent terminals: usage by model from OpenCode’s store (model profile
     expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(3)
   })
 
-  it('an ended session keeps the usage last read, and its store is not read again', async () => {
+  it('an ended session reads its store once more, whatever the 15 s, so its last answers count; then holds that', async () => {
     const { profileDir, cwd, root } = folders()
     const dataHome = path.join(root, 'scratch-data')
     const file = seed(dataHome, [['gpt-oss:20b', 10]])
@@ -2320,11 +2320,37 @@ describe('agent terminals: usage by model from OpenCode’s store (model profile
     const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, now: () => new Date(at), env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
     const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
     expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
+    // Its last answer, written 5 s after that read and before it ended
+    append(file, 'gpt-oss:20b', 5)
+    at += 5_000
     ptys.exit(ptys.opened[0].id)
     await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
-    // Another OpenCode on the same store wrote since; this session ended before it, and its usage is what it was
-    append(file, 'gpt-oss:20b', 5)
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(2)
+    // Another OpenCode on the same store wrote since; this session had ended, and its store is not read again
+    append(file, 'gpt-oss:20b', 1)
     at += 60_000
+    expect(attemptsOf(await m.modelUsageOf(row.id, { fresh: true }))).toBe(2)
+  })
+
+  it('an ended session whose read after its end gave null reads again only once the store changed, then holds that', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = path.join(dataHome, 'opencode', 'opencode.db')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    const logs: string[] = []
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere'), log: (l) => logs.push(l) })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    ptys.exit(ptys.opened[0].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    expect(await m.modelUsageOf(row.id, { fresh: true })).toBeNull()
+    expect(logs.filter((l) => l.includes('could not read opencode.db'))).toHaveLength(1)
+    // The store is a database now: it changed, so it is read, and what it gave is held
+    fs.rmSync(file)
+    seed(dataHome, [['gpt-oss:20b', 10]])
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
+    append(file, 'gpt-oss:20b', 1)
     expect(attemptsOf(await m.modelUsageOf(row.id, { fresh: true }))).toBe(1)
   })
 

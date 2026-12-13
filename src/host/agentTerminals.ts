@@ -41,7 +41,7 @@
 // - **Usage by model** (model profiles design 3.9): an OpenCode session's is read from OpenCode's own store, a copy of it,
 //   by its conversation (modelUsageOf), never written. Each read copies the whole database and the status bar asks every
 //   few seconds, so a store that has not changed is not read again, and one read in the last USAGE_READ_MIN_MS stands
-//   unless the caller asks fresh (`sessions read`).
+//   unless the caller asks fresh (`sessions read`). A session that ended has it read once more, then held.
 // - **A name a person gives it** (release step 7, `rename`) is its record's `customTitle`, the row's title while it is set;
 //   the title it was started with stays in the record and in its pty's note.
 import { randomUUID } from 'node:crypto'
@@ -304,8 +304,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   const lastUsage = new Map<string, AgentUsageRecord>()
 
   /** The last read of each OpenCode session's store (model profiles design 3.9): where, which conversation, the store's size
-   *  and times then, when, and what it gave. */
-  const usageReads = new Map<string, { dbPath: string; conversation: string; stamp: string; at: number; value: OpencodeUsage | null }>()
+   *  and times then, when, what it gave, and whether it is the one after the session ended (`final`). */
+  const usageReads = new Map<string, { dbPath: string; conversation: string; stamp: string; at: number; value: OpencodeUsage | null; final: boolean }>()
   /** A read under way per session: a second ask meanwhile waits for it. */
   const usagePending = new Map<string, Promise<OpencodeUsage | null>>()
   /** The sessions whose store could not be read, told once in the log until a read succeeds again. */
@@ -571,20 +571,30 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   }
 
   /** AgentTerminalsPort.modelUsageOf. OpenCode reads the environment its session was started with (its XDG_DATA_HOME /
-   *  OPENCODE_DB), not the Host's bare one, so the store is found as lastAnswer finds it. A session that ended keeps what
-   *  was last read for it: nothing it ran adds to its store any more. */
+   *  OPENCODE_DB), not the Host's bare one, so the store is found as lastAnswer finds it. A session that ended has its store
+   *  read once more, whatever the 15 s (unless it has not changed since the read held), so the answers it gave after the
+   *  last read count; what that read gave is held and served from then on, the store not read again. A read after the end
+   *  that gave null is tried again only once the store changed. */
   async function modelUsageOf(id: string, o: { fresh?: boolean } = {}): Promise<OpencodeUsage | null> {
     const s = sessions.get(id)
     const conversation = s?.rec.conversationId
     if (s === undefined || s.rec.preset !== 'opencode' || !conversation) return null
+    const ended = !s.alive
     const held = usageReads.get(id)
-    if (!s.alive && held !== undefined && held.conversation === conversation) return held.value
+    const same = held !== undefined && held.conversation === conversation
+    if (ended && same && held.final && held.value !== null) return held.value
     const dbPath = opencodeDbPath(d.env(s.rec.cwd), d.homedir?.() ?? osHomedir())
     const stamp = await storeStamp(dbPath)
     if (stamp === null) return null
     const at = now().getTime()
-    if (held !== undefined && held.dbPath === dbPath && held.conversation === conversation && (held.stamp === stamp || (o.fresh !== true && at - held.at < USAGE_READ_MIN_MS)))
-      return held.value
+    if (same && held.dbPath === dbPath) {
+      // Unchanged since the read held: after the end, that read is the last there will be
+      if (held.stamp === stamp) {
+        if (ended) held.final = true
+        return held.value
+      }
+      if (!ended && o.fresh !== true && at - held.at < USAGE_READ_MIN_MS) return held.value
+    }
     const pending = usagePending.get(id)
     if (pending !== undefined) return pending
     const binding = modelBindingOf(s.rec.modelBinding)
@@ -600,7 +610,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       .then((read) => {
         if (read !== null) usageUnread.delete(id)
         const value = read && redactedUsage(read)
-        usageReads.set(id, { dbPath, conversation, stamp, at, value })
+        usageReads.set(id, { dbPath, conversation, stamp, at, value, final: ended })
         return value
       })
       .catch((e: unknown) => {
