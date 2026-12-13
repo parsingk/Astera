@@ -102,6 +102,8 @@ export interface ProfilePaths {
   /** The agent terminal sessions' folder (S5b): `registry.json`, the agy status capture script and one folder per session
    *  (its agy settings or OpenCode config folder, and its `status.json`). */
   agentTerminals: string
+  /** The owner-only secret store of registered agents: trust key and fingerprints, secret environment values. */
+  agentSecrets: string
 }
 
 export function profilePaths(profileDir: string): ProfilePaths {
@@ -120,6 +122,7 @@ export function profilePaths(profileDir: string): ProfilePaths {
     findingsIgnored: path.join(profileDir, 'findings-ignored.json'),
     findingsHistory: path.join(profileDir, 'findings-history.json'),
     acpSessions: path.join(profileDir, 'acp-sessions'),
-    agentTerminals: path.join(profileDir, 'agent-terminals')
+    agentTerminals: path.join(profileDir, 'agent-terminals'),
+    agentSecrets: path.join(profileDir, 'agent-secrets')
   }
 }
