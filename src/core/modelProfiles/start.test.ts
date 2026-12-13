@@ -169,6 +169,11 @@ describe('docs/jobs.md on a reopen after a model profile changed', () => {
     // The old sentence said only that a chat uses the new model
     expect(para).not.toContain('채팅과 1.x 터미널은 새 모델을 쓰고')
   })
+  // Ruling 31: the Model Profile Gate passed in real runs (2026-12-13, Runs 1-4), so the support table reads Supported
+  it('says the feature was checked with real OpenCode and Ollama and is Supported in the support table', () => {
+    expect(para).toContain('실제 OpenCode 와 Ollama 로 돌려 확인했고, 지원표에서는 `Supported` 입니다')
+    expect(para).not.toContain('`Unverified`')
+  })
 })
 
 // Ruling 29: a chat reopened on a model profile is set to the profile's model through its model option, found as the chat's

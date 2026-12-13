@@ -52,11 +52,14 @@ describe('agentSupportTable', () => {
     expect(cells(row)[20]).toBe('2026-12-12')
   })
 
-  it('the Model profiles column: Unverified for OpenCode (contract tests only), Unsupported for every other agent', () => {
+  // Ruling 31: the Model Profile Gate passed in real runs (2026-12-13, Runs 1-4)
+  it('the Model profiles column: Supported for OpenCode (real-account runs), Unsupported for every other agent; OpenCode\'s usage is Supported', () => {
     for (const e of BUILTIN_CATALOG) {
       const row = agentSupportTable().split('\n').find(l => l.startsWith(`| ${e.name}`))!
-      expect(cells(row)[10], e.id).toBe(e.id === 'opencode' ? 'Unverified' : 'Unsupported')
+      expect(cells(row)[10], e.id).toBe(e.id === 'opencode' ? 'Supported' : 'Unsupported')
     }
+    const opencode = agentSupportTable().split('\n').find(l => l.startsWith('| OpenCode'))!
+    expect(cells(opencode)[11]).toBe('Supported')
   })
 
   it('the limit-resume preview says so', () => {
