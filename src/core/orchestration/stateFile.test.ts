@@ -306,6 +306,32 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
     }
   })
 
+  // Final review M2: a Task's model profile is a profile id or nothing, and a Dispatch's binding a whole binding or nothing,
+  // so a damaged or hand-edited file never reaches the timeline as "undefined · undefined" or a profile lookup as a number
+  it('a Task keeps a model profile id and a Dispatch a whole model binding; anything else is dropped, the record kept', async () => {
+    const binding = { profileId: 'mp_0123456789ab', revision: 2, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' }
+    const kept = await load((x) => { x.tasks[0].modelProfileId = 'mp_0123456789ab'; x.dispatches[0].modelBinding = binding })
+    expect(kept.tasks[0].modelProfileId).toBe('mp_0123456789ab')
+    expect(kept.dispatches[0].modelBinding).toEqual(binding)
+    for (const bad of ['gpt', 'mp_0123', 'MP_0123456789AB', 7, null, {}]) {
+      const s = await load((x) => { x.tasks[0].modelProfileId = bad })
+      expect(s.tasks[0], String(bad)).not.toHaveProperty('modelProfileId')
+      expect(s.tasks[0].id).toBe('tsk_a')
+    }
+    for (const bad of [{}, { ...binding, modelId: 7 }, { ...binding, revision: '2' }, 'mp_0123456789ab', 7, null]) {
+      const s = await load((x) => { x.dispatches[0].modelBinding = bad })
+      expect(s.dispatches[0], JSON.stringify(bad)).not.toHaveProperty('modelBinding')
+      expect(s.dispatches[0].id).toBeDefined()
+    }
+    // A binding with a field of its own beyond the binding's keeps only the binding's; an unknown billing reads as unknown
+    const extra = await load((x) => { x.dispatches[0].modelBinding = { ...binding, billingKind: 'free', secret: 'x' } })
+    expect(extra.dispatches[0].modelBinding).toEqual({ ...binding, billingKind: 'unknown' })
+    // The Host's own load takes the same path (migrateLoadedState)
+    const st = emptyState()
+    st.tasks = [{ id: 'tsk_a', runId: 'r', title: 't', spec: 's', deps: [], status: 'pending', consecutiveFailures: 0, createdAt: 'T', updatedAt: 'T', modelProfileId: 7 as unknown as string }]
+    expect(migrateLoadedState(st).tasks[0]).not.toHaveProperty('modelProfileId')
+  })
+
   // Universal agents Task 14: whether the end of a Dispatch a cancel stopped was seen, which confirms the cancel, is a
   // boolean or nothing
   it('a Dispatch keeps whether the end of the process a cancel stopped was seen, and loses any other value', async () => {

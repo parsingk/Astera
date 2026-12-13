@@ -113,6 +113,13 @@ describe('the bindings a terminal record has held', () => {
   })
 })
 
+// Final review M2: a profile named by something that is not text (a damaged state's Task) is refused as unknown
+describe('a profile named by a value that is not text', () => {
+  it('is refused MODEL_PROFILE_UNKNOWN, not a TypeError', async () => {
+    await expect(modelProfileStart(portOf([STARTED]), 7 as never, OPENCODE)).rejects.toMatchObject({ code: 'MODEL_PROFILE_UNKNOWN' })
+  })
+})
+
 // Fix round 1: a caller with no model profiles (no port, such as the app's own driver) is told they are not available to
 // it, not that its Host keeps none
 describe('a caller with no model profiles', () => {

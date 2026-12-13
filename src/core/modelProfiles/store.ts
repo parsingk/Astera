@@ -8,7 +8,7 @@ import { profilePaths } from '../profile/paths'
 import { keepDamaged, readStoreFile } from '../storeFile'
 import { writeThroughTmp } from '../accounts/fileQueue'
 import { RepairNeeded } from '../settings/repairNeeded'
-import type { ModelBinding, ModelBindingChange, ModelProfile, ModelProfileInput, ModelProfileRejection, ModelProfileStore } from './types'
+import { isModelBillingKind, type ModelBinding, type ModelBindingChange, type ModelProfile, type ModelProfileInput, type ModelProfileRejection, type ModelProfileStore } from './types'
 
 const FILE = 'model-profiles.json'
 const NAME_MAX = 60
@@ -110,8 +110,10 @@ export function validateModelProfile(
   }
 }
 
-/** By id exactly, else by name in any case. */
-export function findModelProfile(s: ModelProfileStore, idOrName: string): ModelProfile | null {
+/** By id exactly, else by name in any case. Null for none, and for a value that is not text (a damaged state's, final
+ *  review M2): never a TypeError, so a start on it is refused as an unknown profile. */
+export function findModelProfile(s: ModelProfileStore, idOrName: unknown): ModelProfile | null {
+  if (typeof idOrName !== 'string') return null
   const byId = s.profiles.find((p) => p.id === idOrName)
   if (byId) return byId
   const lower = idOrName.trim().toLowerCase()
@@ -133,7 +135,8 @@ export function bindingOf(p: ModelProfile): ModelBinding {
 }
 
 /** A record's binding as a row shows it: its own fields, copied, when it has them all; undefined for anything else (a
- *  record an edit spoiled shows none). */
+ *  record an edit spoiled shows none). A billing that is not one of the billing kinds (isModelBillingKind) reads as
+ *  `unknown` (final review M3), never cast: it would flow into usage keys and the status bar's local test. */
 export function modelBindingOf(v: unknown): ModelBinding | undefined {
   if (v === null || typeof v !== 'object') return undefined
   const b = v as Record<string, unknown>
@@ -148,7 +151,7 @@ export function modelBindingOf(v: unknown): ModelBinding | undefined {
     modelId: s.modelId,
     baseUrl: s.baseUrl,
     runtimeId: s.runtimeId,
-    billingKind: s.billingKind,
+    billingKind: isModelBillingKind(s.billingKind) ? s.billingKind : 'unknown',
     authKind: s.authKind
   }
 }

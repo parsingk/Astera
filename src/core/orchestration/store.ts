@@ -22,6 +22,7 @@ import {
   type OrchState
 } from './state'
 import { MODEL_PROFILE_ID } from '../modelProfiles/types'
+import { modelBindingOf } from '../modelProfiles/store'
 import { latestImplDispatch } from './convergence'
 import { stampResultMessages } from './inbox'
 import { isLifecycleTask } from './lifecycleTask'
@@ -197,6 +198,8 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
   if (t.hostPlaced !== undefined && t.hostPlaced !== true) delete t.hostPlaced
   // A different model required of its reviews (model profiles design 3.11): true or nothing
   if (t.requireDifferentModel !== undefined && t.requireDifferentModel !== true) delete t.requireDifferentModel
+  // The model profile its OpenCode agent runs on (model profiles design 3.7): a profile id or nothing (final review M2)
+  if (t.modelProfileId !== undefined && !(typeof t.modelProfileId === 'string' && MODEL_PROFILE_ID.test(t.modelProfileId))) delete t.modelProfileId
   if (t.reviewer !== undefined) {
     const r = obj(t.reviewer)
     // An external reviewer keeps the model profile it reviews on (model profiles design 3.7), a profile id only
@@ -229,9 +232,16 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
   }
 }
 
-/** Narrows a Dispatch record's `revision`, `report`, `independence` and `modelIndependence` in place. */
+/** Narrows a Dispatch record's `revision`, `report`, `independence`, `modelIndependence` and `modelBinding` in place. */
 function narrowDispatchExtras(d: Record<string, unknown>): void {
   if (d.revision !== undefined && !isRev(d.revision, 1)) delete d.revision
+  // The model profile its attempt ran on (model profiles design 3.10): a whole binding, its own fields only (modelBindingOf),
+  // or nothing (final review M2), so the timeline never says "undefined · undefined"
+  if (d.modelBinding !== undefined) {
+    const binding = modelBindingOf(d.modelBinding)
+    if (binding !== undefined) d.modelBinding = binding
+    else delete d.modelBinding
+  }
   if (d.independence !== undefined && !(REVIEW_INDEPENDENCE as readonly unknown[]).includes(d.independence)) delete d.independence
   if (d.modelIndependence !== undefined && !(MODEL_INDEPENDENCE as readonly unknown[]).includes(d.modelIndependence)) delete d.modelIndependence
   // Whether a cancel's stop was seen (universal agents Task 14): a boolean or nothing

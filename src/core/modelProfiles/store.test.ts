@@ -9,7 +9,7 @@ import { profilePaths } from '../profile/paths'
 import { RepairNeeded } from '../settings/repairNeeded'
 import { MODEL_PROFILE_ID, type ModelProfile, type ModelProfileStore } from './types'
 import {
-  readModelProfiles, writeModelProfiles, validateModelProfile, findModelProfile, bindingOf, bindingChange, normalizeBaseUrl
+  readModelProfiles, writeModelProfiles, validateModelProfile, findModelProfile, bindingOf, bindingChange, modelBindingOf, normalizeBaseUrl
 } from './store'
 
 const dirs: string[] = []
@@ -119,6 +119,21 @@ describe('find and binding', () => {
     expect(findModelProfile(s, a.id)).toBe(a)
     expect(findModelProfile(s, ' LOCAL ')).toBe(a)
     expect(findModelProfile(s, 'nope')).toBeNull()
+  })
+
+  // Final review M2: an id that is not text (a damaged state's) is no profile, never a TypeError
+  it('finds nothing for an id that is not text', () => {
+    const s: ModelProfileStore = { version: 1, profiles: [made()], allowedEndpoints: [] }
+    for (const bad of [7, null, undefined, {}, ['LOCAL']]) expect(findModelProfile(s, bad as never)).toBeNull()
+  })
+
+  // Final review M3: a record's billing is one of the billing kinds; any other value reads as unknown, never cast
+  it("reads a record's binding with a billing it does not know as unknown billing", () => {
+    const b = bindingOf(made())
+    expect(modelBindingOf(b)).toEqual(b)
+    expect(modelBindingOf({ ...b, billingKind: 'free' })).toEqual({ ...b, billingKind: 'unknown' })
+    expect(modelBindingOf({ ...b, billingKind: 'metered-api' })?.billingKind).toBe('metered-api')
+    expect(modelBindingOf({ ...b, billingKind: 7 })).toBeUndefined()
   })
 
   it('tells what moved under a binding', () => {
