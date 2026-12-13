@@ -43,6 +43,13 @@ import { readReviewerSettings } from '../core/settings/externalReviewersFile'
 
 /** The gate of every test that is not about it: each registration confirmed, nothing to add to its environment. */
 const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
+/** A spawn that throws, for a test whose registration names a real program (`opencode`) and expects a refusal before any
+ *  spawn: should that refusal regress, nothing real starts, and the spy says it was asked (managerOf's own `spawns` keeps
+ *  only the spawns that returned). */
+const neverSpawn = () =>
+  vi.fn<ProcFactory>(() => {
+    throw new Error('nothing is spawned here')
+  })
 
 // 20 s: a real child process on a loaded machine.
 const until = <T>(check: () => T | undefined | false | Promise<T | undefined | false>, ms = 20_000): Promise<T> =>
@@ -1494,13 +1501,15 @@ describe('the launch gate', () => {
     // The store's key exists already, so nothing is marked as confirmed on this first check
     await g.trust.confirm([])
     const checkVersion = vi.fn(async () => null)
-    const { m, spawns } = managerOf([reg], { launch: g.launch, checkVersion })
+    const spawn = neverSpawn()
+    const { m, spawns } = managerOf([reg], { spawn, launch: g.launch, checkVersion })
     await expect(m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })).rejects.toMatchObject({ code: 'AGENT_UNTRUSTED', agent: 'My Agent' })
     // A create on a past conversation is refused the same way
     await expect(m.create({ agentId: AGENT_ID, cwd, conversation: { id: 'ses_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3', store: 'opencode-v2' } }, { callerBoxed: false })).rejects.toMatchObject({
       code: 'AGENT_UNTRUSTED'
     })
     expect(spawns).toHaveLength(0)
+    expect(spawn).not.toHaveBeenCalled()
     expect(checkVersion).not.toHaveBeenCalled()
     expect(m.rows()).toEqual([])
     expect(await readAcpRegistry(profileDir)).toEqual([])
@@ -2573,7 +2582,9 @@ describe('a new chat session on a past conversation', () => {
     ]
     for (const [reg, conv, version, code, details] of cases) {
       const reads: Array<{ fresh?: boolean }> = []
+      const spawn = neverSpawn()
       const { m, spawns } = managerOf([reg], {
+        spawn,
         checkVersion: async (_a, _e, o) => {
           reads.push(o ?? {})
           return reg.preset === 'opencode' ? { version, min: null, refusal: null } : null
@@ -2583,6 +2594,7 @@ describe('a new chat session on a past conversation', () => {
       expect(e.code, code).toBe(code)
       if (details !== undefined) expect(e.details).toEqual(details)
       expect(spawns).toEqual([])
+      expect(spawn, code).not.toHaveBeenCalled()
       await nothingLeft(m)
       // An unreadable OpenCode version is read once more, afresh, as the terminal's start reads it
       if (code === 'CONVERSATION_VERSION_UNKNOWN') expect(reads).toEqual([{}, { fresh: true, timeoutMs: 15_000 }])
