@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { HideOnlyFields, PluginsCallAnswer } from '../../../core/types'
-import type { HideOnlyEntry, Hiding } from '../../../core/credentials/types'
+import type { AgentSecretEntry, HideOnlyEntry, Hiding } from '../../../core/credentials/types'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal } from '../lib/confirm'
@@ -27,6 +27,21 @@ type Failure = Extract<PluginsCallAnswer, { ok: false }>
 /** A call that threw (main gone, an IPC error) answers like one the Host refused, so every path says why. */
 const failed = (e: unknown): PluginsCallAnswer => ({ ok: false, code: 'FAILED', message: e instanceof Error ? e.message : String(e) })
 
+/** A registered agent's secret variables, as a row after the MCP rows: their names, whose they are and when they were last
+ *  handed to the agent. A sign of the registration, not an entry: no switch, edit or delete here; it is managed in
+ *  Settings › Agents › Reviewer › Details. */
+export function AgentCredentialRow({ entry, t }: { entry: AgentSecretEntry; t: ReturnType<typeof useI18n>['t'] }): React.JSX.Element {
+  return (
+    <div className="ext-row">
+      <div className="ext-row-head">
+        <span className="plugin-name">{entry.envNames.join(', ')}</span>
+        <span className="plugin-status">{t('settings.credentials.agent.only', { agent: entry.agentName })}</span>
+        {entry.lastUsedAt !== undefined && <span className="settings-hint">{t('settings.credentials.lastUsed', { time: recordTime(entry.lastUsedAt) })}</span>}
+      </div>
+    </div>
+  )
+}
+
 /** Settings › Security & Access › Credentials, under its heading (credentials design §5): what Astera keeps out of the
  *  agent sessions it starts. Shared MCP servers that hold a stored key appear on their own; the person adds the other
  *  keys by variable name and CLI logins by preset. Nothing here holds or shows a value. The Host owns the list and checks
@@ -35,6 +50,7 @@ const failed = (e: unknown): PluginsCallAnswer => ({ ok: false, code: 'FAILED', 
 export function CredentialsSection({ onChanged }: { onChanged?: () => void } = {}): React.JSX.Element {
   const { t } = useI18n()
   const [entries, setEntries] = useState<ListedEntry[] | null>(null)
+  const [agents, setAgents] = useState<AgentSecretEntry[]>([])
   const [presets, setPresets] = useState<ListedPreset[]>([])
   const [projects, setProjects] = useState<ListedProject[]>([])
   const [failure, setFailure] = useState<Failure | null>(null)
@@ -58,6 +74,7 @@ export function CredentialsSection({ onChanged }: { onChanged?: () => void } = {
     const l = listOf(r.body)
     setFailure(null)
     setEntries(l.entries)
+    setAgents(l.agents)
     setPresets(l.presets)
     setProjects(l.projects)
   }
@@ -124,8 +141,8 @@ export function CredentialsSection({ onChanged }: { onChanged?: () => void } = {
       )}
       {entries !== null && (
         <>
-          {entries.length === 0 && !adding && <p className="settings-hint">{t('settings.credentials.none')}</p>}
-          {entries.length > 0 && (
+          {entries.length === 0 && agents.length === 0 && !adding && <p className="settings-hint">{t('settings.credentials.none')}</p>}
+          {(entries.length > 0 || agents.length > 0) && (
             <div className="ext-list is-uncapped">
               {entries.map((e) => {
                 const isOpen = open.has(e.id)
@@ -186,6 +203,9 @@ export function CredentialsSection({ onChanged }: { onChanged?: () => void } = {
                   </div>
                 )
               })}
+              {agents.map((a) => (
+                <AgentCredentialRow key={a.id} entry={a} t={t} />
+              ))}
             </div>
           )}
           {adding ? (

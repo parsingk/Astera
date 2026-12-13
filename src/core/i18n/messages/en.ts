@@ -507,6 +507,8 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.credentials.filter.allProviders': 'All kinds',
   'settings.credentials.provider.mcp': 'MCP server',
   'settings.credentials.provider.github': 'GitHub',
+  'settings.credentials.provider.agent': 'Agent',
+  'settings.credentials.agent.only': '{agent} only',
   'settings.credentials.col.who': 'Who',
   'settings.credentials.col.result': 'Result',
   'settings.credentials.action.github.read': 'read from GitHub',

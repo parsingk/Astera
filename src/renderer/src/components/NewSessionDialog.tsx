@@ -138,7 +138,7 @@ export function NewSessionDialog({
   // account is picked.
   const terminalAgentsOn = agentSessions && onAgentTerminal !== undefined
   const chatAgentsOn = agentSessions && onAgentSession !== undefined
-  const [agentData, setAgentData] = useState<{ regs: ExternalReviewer[]; detection: AgentDetection | null; usage: AgentUsageStore } | null>(null)
+  const [agentData, setAgentData] = useState<{ regs: ExternalReviewer[]; detection: AgentDetection | null; usage: AgentUsageStore; untrusted?: ReadonlySet<string> } | null>(null)
   const [agentPick, setAgentPick] = useState<string | null>(null)
   const [folderAgent, setFolderAgent] = useState<DefaultAgent | null>(null)
   // The folder's remembered agent is the first pick for that folder only (design §8.6, when the window opens): true once it
@@ -422,7 +422,7 @@ export function NewSessionDialog({
   }
   // The one account list (S5c Task 5): slot 0's accounts under Claude and Codex, then the agents this kind lists. A picked
   // agent the list no longer offers, or whose program is missing, leaves the dialog on the account form.
-  const groups = sessionPickGroups({ sessionKind: kind, accounts: options(0), regs: agentData?.regs ?? [], commandExists: agentData?.detection?.commandExists ?? {}, usage: agentData?.usage ?? {}, now: Date.now(), terminalAgents: terminalAgentsOn, chatAccounts: chatEnabled, chatAgents: chatAgentsOn })
+  const groups = sessionPickGroups({ sessionKind: kind, accounts: options(0), regs: agentData?.regs ?? [], commandExists: agentData?.detection?.commandExists ?? {}, usage: agentData?.usage ?? {}, now: Date.now(), terminalAgents: terminalAgentsOn, chatAccounts: chatEnabled, chatAgents: chatAgentsOn, untrusted: agentData?.untrusted })
   const groupsKey = groups.map((g) => g.kind + ':' + g.items.map((i) => pickValue(i.pick) + (i.disabled ? '!' : '')).join(',')).join('|')
   // The kind switch (R15): only an agent pick the new list lacks moves, or an account pick when no account is offered.
   // Not while Chat is still being checked: an unanswered Host lists no account there yet, which is not "none offered".

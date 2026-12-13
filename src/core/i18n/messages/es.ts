@@ -501,6 +501,8 @@ export const es: Catalog = {
   'settings.credentials.filter.allProviders': 'Todos los tipos',
   'settings.credentials.provider.mcp': 'Servidor MCP',
   'settings.credentials.provider.github': 'GitHub',
+  'settings.credentials.provider.agent': 'Agente',
+  'settings.credentials.agent.only': 'Solo {agent}',
   'settings.credentials.col.who': 'Quién',
   'settings.credentials.col.result': 'Resultado',
   'settings.credentials.action.github.read': 'leer de GitHub',

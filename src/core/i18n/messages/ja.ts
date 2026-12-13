@@ -497,6 +497,8 @@ export const ja: Catalog = {
   'settings.credentials.filter.allProviders': 'すべての種類',
   'settings.credentials.provider.mcp': 'MCP サーバー',
   'settings.credentials.provider.github': 'GitHub',
+  'settings.credentials.provider.agent': 'エージェント',
+  'settings.credentials.agent.only': '{agent} 専用',
   'settings.credentials.col.who': '誰が',
   'settings.credentials.col.result': '結果',
   'settings.credentials.action.github.read': 'GitHub から読む',

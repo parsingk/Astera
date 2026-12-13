@@ -200,3 +200,11 @@ describe('spawnErrorMessage for a continue from History', () => {
     expect(spawnErrorMessage(raw('WORKTREE_NO_CONVERSATION: x')).key).not.toBe('session.resume.nothingToCarry')
   })
 })
+
+describe('agentTerminalCodeMessage agent launch refusals', () => {
+  it('words the three refusals of the agent confirmation in a terminal', () => {
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'AGENT_UNTRUSTED' } }, 'Mine')).toEqual({ key: 'agents.refusal.untrusted', params: { agent: 'Mine' } })
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'AGENT_SECRET_MISSING', agent: 'A', details: { missing: ['K'] } } }, 'Mine')).toEqual({ key: 'agents.refusal.secretMissing', params: { agent: 'A', names: 'K' } })
+    expect(agentTerminalCodeMessage({ status: 424, body: { code: 'AGENT_TRUST_UNAVAILABLE' } }, 'Mine')).toEqual({ key: 'agents.refusal.unavailable', params: { agent: 'Mine' } })
+  })
+})

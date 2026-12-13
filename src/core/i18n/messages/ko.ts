@@ -513,6 +513,8 @@ export const ko = {
   'settings.credentials.filter.allProviders': '모든 종류',
   'settings.credentials.provider.mcp': 'MCP 서버',
   'settings.credentials.provider.github': 'GitHub',
+  'settings.credentials.provider.agent': '에이전트',
+  'settings.credentials.agent.only': '{agent} 전용',
   'settings.credentials.col.who': '누가',
   'settings.credentials.col.result': '결과',
   'settings.credentials.action.github.read': 'GitHub 에서 읽기',

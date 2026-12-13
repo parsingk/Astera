@@ -74,13 +74,13 @@ export function CoordinatorField({
   children?: React.ReactNode
 }): React.JSX.Element {
   const { t } = useI18n()
-  const [data, setData] = useState<{ regs: ExternalReviewer[]; commandExists: Record<string, boolean>; usage: AgentUsageStore } | null>(null)
+  const [data, setData] = useState<{ regs: ExternalReviewer[]; commandExists: Record<string, boolean>; usage: AgentUsageStore; untrusted?: ReadonlySet<string> } | null>(null)
   const [unverified, setUnverified] = useState<ReadonlySet<string>>(new Set())
   useEffect(() => {
     if (!agentsOffered) return
     let alive = true
     void loadAgentPickData(window.api)
-      .then((d) => alive && setData({ regs: d.regs, commandExists: d.detection.commandExists, usage: d.usage }))
+      .then((d) => alive && setData({ regs: d.regs, commandExists: d.detection.commandExists, usage: d.usage, untrusted: d.untrusted }))
       .catch(() => alive && setData({ regs: [], commandExists: {}, usage: {} }))
     return () => {
       alive = false
@@ -103,7 +103,7 @@ export function CoordinatorField({
     if (!agentsOffered) return []
     return sessionPickGroups({
       sessionKind: 'terminal', accounts, regs: data?.regs ?? [], commandExists: data?.commandExists ?? {}, usage: data?.usage ?? {},
-      now: Date.now(), terminalAgents: true, chatAccounts: false, chatAgents: false
+      now: Date.now(), terminalAgents: true, chatAccounts: false, chatAgents: false, untrusted: data?.untrusted
     }).map((g) => ({ ...g, items: g.items.map((i) => (i.pick.kind === 'agent' && unverified.has(i.pick.id) ? { ...i, unverified: true } : i)) }))
   }, [agentsOffered, accounts, data, unverified])
 
