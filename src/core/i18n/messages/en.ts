@@ -1700,6 +1700,8 @@ export const en: Record<keyof typeof ko, string> = {
   'context.preview.heldUntilFree': 'It goes in when the session finishes its work',
   'context.preview.heldReplaced': 'Replaced what was waiting with the new one',
   'context.preview.heldDropped': 'The session ended, so it was not put in',
+  'context.preview.agentNoStatus': 'This session does not report its state, so the app cannot send to it. Type into the terminal instead.',
+  'context.preview.agentTypedHeld': 'The scheduled text was typed in, but the agent is working or a confirmation is showing, so Enter was not pressed.',
   'shortcut.problems.open': 'Show problems',
   'problems.tab': 'Problems',
   'problems.tabCount': 'Errors: {errors}, warnings: {warnings}',

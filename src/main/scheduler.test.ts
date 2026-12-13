@@ -522,4 +522,26 @@ describe('agent sessions', () => {
     expect(h.delivered).toEqual([])
     expect(h.coord.stateOf('agt_1')).not.toBeNull() // the schedule itself stays
   })
+
+  it('a round typed with its Enter withheld says so once, in a schedState event with typedHeld', async () => {
+    const h = agentHarness({ codes: ['AGENT_BUSY'], typed: true })
+    h.coord.registerAgent('agt_1', everyMin('go'), 'terminal')
+    h.coord.handleBusy('agt_1', false)
+    const before = h.sent.filter((s) => s.channel === 'session:schedState').length
+    await vi.advanceTimersByTimeAsync(60_000 + 15_000)
+    const held = h.sent.filter((s) => s.channel === 'session:schedState' && (s.payload as { typedHeld?: true }).typedHeld === true)
+    expect(held).toHaveLength(1)
+    expect(held[0].payload).toMatchObject({ sessionId: 'agt_1', state: 'active', typedHeld: true })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(h.sent.filter((s) => (s.payload as { typedHeld?: true }).typedHeld === true)).toHaveLength(1)
+    expect(h.sent.filter((s) => s.channel === 'session:schedState').length).toBeGreaterThan(before)
+  })
+
+  it('a refusal that is not typed sends no typedHeld', async () => {
+    const h = agentHarness({ codes: ['AGENT_BUSY'] })
+    h.coord.registerAgent('agt_1', everyMin('go'), 'terminal')
+    h.coord.handleBusy('agt_1', false)
+    await vi.advanceTimersByTimeAsync(60_000 + 30_000)
+    expect(h.sent.some((s) => (s.payload as { typedHeld?: true }).typedHeld === true)).toBe(false)
+  })
 })

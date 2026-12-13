@@ -108,14 +108,17 @@ export function createAgentSendHold(d: {
   }
 }
 
-/** Where an agent session stands for a send: free, working (or not yet known, or not ready), showing a prompt, or gone. */
-export type AgentSendNow = 'free' | 'busy' | 'prompt' | 'gone'
+/** Where an agent session stands for a send: free, working (or not yet known, or not ready), showing a prompt, gone, or
+ *  `none`: its state is never reported, so it can never be seen free and a send is refused at once. */
+export type AgentSendNow = 'free' | 'busy' | 'prompt' | 'gone' | 'none'
 
 /** An agent terminal: free only while alive, waiting and showing no prompt (the Host's agentTerminalBusy); any prompt is a
  *  prompt, whatever its state says; ended or no tab is gone. */
-export function agentTerminalSendNow(tab: Pick<AgentTerminalTab, 'alive' | 'state' | 'prompt'> | null | undefined): AgentSendNow {
+export function agentTerminalSendNow(tab: Pick<AgentTerminalTab, 'alive' | 'state' | 'prompt' | 'statusless'> | null | undefined): AgentSendNow {
   if (!tab || !tab.alive) return 'gone'
   if (tab.prompt !== null) return 'prompt'
+  // Only a session the Host says reports no state; one whose state is merely not known yet stays busy (held)
+  if (tab.statusless === true) return 'none'
   return tab.state === 'waiting' ? 'free' : 'busy'
 }
 
@@ -249,7 +252,7 @@ export async function pasteWhenFree(o: { now: () => AgentSendNow; paste: () => b
   for (let i = 0; i < o.tries; i++) {
     await o.wait()
     const now = o.now()
-    if (now !== 'free') return now
+    if (now !== 'free') return now === 'none' ? 'gone' : now
     if (o.paste()) return 'sent'
   }
   return 'busy'

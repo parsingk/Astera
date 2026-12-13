@@ -371,6 +371,8 @@ export class SchedulerCoordinator {
         if (entry.agent && e.typed === true) {
           entry.rejections = 0
           this.deps.log(`schedule round dropped session=${liveId}: typed, Enter withheld (${err instanceof Error ? err.message : String(err)})`)
+          // The agent tab says so once (App toasts it for an agent terminal tab only)
+          this.deps.send('session:schedState', { ...this.activeState(entry), typedHeld: true } satisfies SchedStateEvent)
           return
         }
         // An agent session that is gone (unknown, or ended): there is nothing to retry into. The entry goes the way

@@ -2123,6 +2123,11 @@ export default function App(): React.JSX.Element {
     })
     const offSchedState = window.api.on('session:schedState', (ev) => {
       heardSchedRef.current.add(ev.sessionId)
+      // A scheduled round that typed into an Antigravity or OpenCode tab and held its Enter back: said on that tab only (the
+      // schedule banner and the Claude and Codex panes do not read it)
+      if (ev.typedHeld === true && isAgentTerminalId(ev.sessionId) && agentTabsRef.current.some((a) => a.sessionId === ev.sessionId)) {
+        toast.info(tRef.current('context.preview.agentTypedHeld'))
+      }
       setSchedStates((prev) => {
         if (ev.state === 'off') {
           const { [ev.sessionId]: _dropped, ...rest } = prev
@@ -4809,7 +4814,7 @@ export default function App(): React.JSX.Element {
             const target = agentSendTargetNow(sessionId)
             if (target === null || target.now === 'gone') return 'no-terminal'
             if (target.now === 'prompt') return 'waiting'
-            agentSendHold.send(sessionId, { text, submit: true }, target.now === 'free')
+            agentSendHold.send(sessionId, { text, submit: true }, target.now === 'free' || target.now === 'none')
             return 'handed'
           }
           // A session showing a dialog swallows the paste and answers the dialog with the Enter that
@@ -5815,7 +5820,7 @@ export default function App(): React.JSX.Element {
       if (target.now === 'prompt') return 'waiting'
       // A terminal's paste is asked now, as a Claude terminal's is; a chat's composer is there only while its tab shows
       if (!target.chat && !sessionBus.canPaste(sessionId, p.text)) return 'notReady'
-      agentSendHold.send(sessionId, { text: p.text, submit: false }, target.now === 'free')
+      agentSendHold.send(sessionId, { text: p.text, submit: false }, target.now === 'free' || target.now === 'none')
       setContextPreview(null)
       return 'sent'
     }
@@ -5850,6 +5855,11 @@ export default function App(): React.JSX.Element {
   const deliverAgentSend = async (id: string, item: HeldSend, atSend: boolean): Promise<AgentSendOutcome> => {
     const target = agentSendTargetNow(id)
     if (target === null) return 'gone'
+    // A session whose state is never reported is never free: refused at once, said in its own words, never held
+    if (target.now === 'none') {
+      agentSendSaidRef.current.set(id, t('context.preview.agentNoStatus'))
+      return 'gone'
+    }
     if (target.now !== 'free') return target.now
     const name = agentSendName(target)
     if (!item.submit) {

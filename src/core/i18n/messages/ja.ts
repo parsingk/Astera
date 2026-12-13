@@ -1639,6 +1639,8 @@ export const ja: Catalog = {
   'context.preview.heldUntilFree': '作業が終わったら入れます',
   'context.preview.heldReplaced': '待っていた内容を新しい内容に置き換えました',
   'context.preview.heldDropped': 'セッションが終了したため入れられませんでした',
+  'context.preview.agentNoStatus': 'このセッションは状態を知らせないため、アプリから送れません。ターミナルに直接入力してください。',
+  'context.preview.agentTypedHeld': '予約した文章は入力しましたが、エージェントが作業中か確認画面が表示されているため、Enter は押していません。',
   'shortcut.problems.open': '問題を表示',
   'problems.tab': '問題',
   'problems.tabCount': 'エラー {errors} 件、警告 {warnings} 件',

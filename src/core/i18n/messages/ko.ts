@@ -1784,6 +1784,8 @@ export const ko = {
   'context.preview.heldUntilFree': '일이 끝나면 넣습니다',
   'context.preview.heldReplaced': '기다리던 내용을 새 내용으로 바꿨습니다',
   'context.preview.heldDropped': '세션이 끝나 넣지 못했습니다',
+  'context.preview.agentNoStatus': '이 세션은 상태를 알려 주지 않아 앱에서 보낼 수 없습니다. 터미널에 직접 입력하세요.',
+  'context.preview.agentTypedHeld': '예약한 글을 넣었지만 에이전트가 일하는 중이거나 확인 창이 떠 있어 Enter는 누르지 않았습니다.',
   'shortcut.problems.open': '문제 보기',
   'problems.tab': '문제',
   'problems.tabCount': '오류 {errors}개, 경고 {warnings}개',

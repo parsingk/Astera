@@ -519,6 +519,9 @@ export interface SchedStateEvent {
   state: 'active' | 'off' // off covers turning it off, the session ending, and clearing the old id when rolling re-keys it
   nextAt?: string // ISO — the next run time, when state='active'
   rule?: ScheduleRule // for the rule summary shown in the banner
+  /** An agent terminal session's round typed its text and withheld the Enter (the agent started working, or a confirmation
+   *  opened, while it was typed). Sent once for that round, with the entry's own state; the banner does not read it. */
+  typedHeld?: true
 }
 
 /** Where a session stands right now (core/sessions/attention.ts's own type, restated here). This file cannot

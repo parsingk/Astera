@@ -108,6 +108,20 @@ describe('the rows of an agent terminal session', () => {
   })
 })
 
+describe('a session whose status source is none', () => {
+  it('a row with sources.status none is statusless; wired, silent or absent sources are not', () => {
+    expect(agentTerminalTabOf(row({ sources: { status: 'none' } }), AGT).statusless).toBe(true)
+    expect(agentTerminalTabOf(row({ sources: { status: 'plugin' } }), AGT)).not.toHaveProperty('statusless')
+    expect(agentTerminalTabOf(row({ state: 'unknown' }), AGT)).not.toHaveProperty('statusless')
+    // A held pty (no row yet) is not known to be statusless
+    expect(tabOf()).not.toHaveProperty('statusless')
+    // The row read again later says it, and a push keeps it
+    const tab = withAgentRow(tabOf(), row({ sources: { status: 'none' } }))
+    expect(tab.statusless).toBe(true)
+    expect(withAgentState(tab, { id: AGT, state: 'waiting', prompt: null, alive: true }).statusless).toBe(true)
+  })
+})
+
 describe('agentTerminalTabOf', () => {
   it('agentTerminalTabOf builds the tab from a row', () => {
     expect(agentTerminalTabOf(row(), AGT)).toEqual({
@@ -240,6 +254,35 @@ describe('the Host’s commands of an agent terminal', () => {
     expect(await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'A' })).toEqual({
       refusal: { key: 'session.spawn.enforce.agentTerminal' }
     })
+  })
+
+  it('a start refused with LIMIT_RESUME_UNSUPPORTED goes again without the limit choice, once', async () => {
+    const command = stubHost((_cmd, args) =>
+      args.limitResume !== undefined
+        ? { status: 409, body: { error: 'cannot be asked to go on', code: 'LIMIT_RESUME_UNSUPPORTED' } }
+        : { status: 200, body: row({ state: 'unknown' }) }
+    )
+    const r = await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'OpenCode', limitResume: { prompt: 'go on' } })
+    expect(command.mock.calls).toEqual([
+      ['D:/w', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w', limitResume: { prompt: 'go on' } }],
+      ['D:/w', 'sessions-create', { agent: 'ext_0000000a', kind: 'terminal', cwd: 'D:/w' }]
+    ])
+    expect(r).toEqual({ tab: agentTerminalTabOf(row({ state: 'unknown' }), AGT, 'D:/w') })
+  })
+
+  it('any other 409 is not started again, and one with no limit choice is not either', async () => {
+    const command = stubHost(() => ({ status: 409, body: { error: 'ENFORCE_UNAVAILABLE: agent-terminal', code: 'ENFORCE_UNAVAILABLE' } }))
+    const r = await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'A', limitResume: { prompt: 'go on' } })
+    expect(command).toHaveBeenCalledTimes(1)
+    expect(r).toEqual({ refusal: { key: 'session.spawn.enforce.agentTerminal' } })
+    const again = stubHost(() => ({ status: 409, body: { error: 'x', code: 'LIMIT_RESUME_UNSUPPORTED' } }))
+    const r2 = await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'A' })
+    expect(again).toHaveBeenCalledTimes(1)
+    expect('refusal' in r2).toBe(true)
+    // a refusal that persists after the retry is the second answer's
+    const twice = stubHost(() => ({ status: 409, body: { error: 'x', code: 'LIMIT_RESUME_UNSUPPORTED' } }))
+    await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'A', limitResume: {} })
+    expect(twice).toHaveBeenCalledTimes(2)
   })
 
   it('resume refused with NO_CONVERSATION says so with the agent’s name', async () => {

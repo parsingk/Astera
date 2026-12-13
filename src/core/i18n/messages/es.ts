@@ -1651,6 +1651,8 @@ export const es: Catalog = {
   'context.preview.heldUntilFree': 'Se pondrá cuando la sesión termine su trabajo',
   'context.preview.heldReplaced': 'Se reemplazó lo que esperaba por lo nuevo',
   'context.preview.heldDropped': 'La sesión terminó y no se pudo poner',
+  'context.preview.agentNoStatus': 'Esta sesión no informa de su estado, así que la aplicación no puede enviarle nada. Escribe directamente en el terminal.',
+  'context.preview.agentTypedHeld': 'El texto programado se escribió, pero el agente está trabajando o hay una confirmación abierta, así que no se pulsó Enter.',
   'shortcut.problems.open': 'Mostrar problemas',
   'problems.tab': 'Problemas',
   'problems.tabCount': 'Errores: {errors}, avisos: {warnings}',
