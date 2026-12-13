@@ -9,7 +9,7 @@ import { agentSupportTable, SUPPORT_TABLE_END, SUPPORT_TABLE_START } from './sup
 import type { CatalogEntry } from './types'
 
 const HEADER =
-  '| Agent | Integration | Interactive | Coordinator | Worker | Reviewer | Streaming | Tool approval | Resume | Models | Usage | Account selection | Account rolling | Limit resume | MCP | Attachments | Cancel | Remote | Isolation | Tested |'
+  '| Agent | Integration | Interactive | Coordinator | Worker | Reviewer | Streaming | Tool approval | Resume | Models | Model profiles | Usage | Account selection | Account rolling | Limit resume | MCP | Attachments | Cancel | Remote | Isolation | Tested |'
 
 /** The cells of a row, without the edge pipes. */
 const cells = (row: string): string[] => row.slice(1, -1).split('|').map(c => c.trim())
@@ -36,7 +36,7 @@ describe('agentSupportTable', () => {
     })
     const row = agentSupportTable([e]).split('\n')[2]
     expect(cells(row)[6]).toBe('Unverified')
-    expect(cells(row)[19]).toBe('—')
+    expect(cells(row)[20]).toBe('—')
   })
 
   it('a real-account record gives Supported and the Tested date', () => {
@@ -49,12 +49,19 @@ describe('agentSupportTable', () => {
     })
     const row = agentSupportTable([e]).split('\n')[2]
     expect(cells(row)[6]).toBe('Supported')
-    expect(cells(row)[19]).toBe('2026-12-12')
+    expect(cells(row)[20]).toBe('2026-12-12')
+  })
+
+  it('the Model profiles column: Unverified for OpenCode (contract tests only), Unsupported for every other agent', () => {
+    for (const e of BUILTIN_CATALOG) {
+      const row = agentSupportTable().split('\n').find(l => l.startsWith(`| ${e.name}`))!
+      expect(cells(row)[10], e.id).toBe(e.id === 'opencode' ? 'Unverified' : 'Unsupported')
+    }
   })
 
   it('the limit-resume preview says so', () => {
     const row = agentSupportTable().split('\n').find(l => l.startsWith('| Google Antigravity'))!
-    expect(cells(row)[13].endsWith('(preview)')).toBe(true)
+    expect(cells(row)[14].endsWith('(preview)')).toBe(true)
   })
 
   it('names a preview or legacy agent as such and counts the agents with a real-account record', () => {

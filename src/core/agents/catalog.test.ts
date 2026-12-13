@@ -258,9 +258,9 @@ describe('catalog reasons and keys', () => {
     expect(oc.capabilities.usage).toMatchObject({ status: 'unverified', reason: 'contract tests only', value: 'reported' })
     expect(oc.capabilities.usage.evidence!.map(e => e.ref)).toEqual(expect.arrayContaining(['src/core/modelProfiles/usage.test.ts', 'src/core/agentHistory/opencodeUsage.test.ts']))
     for (const id of ['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli']) {
-      expect(catalogEntry(id)!.capabilities.modelProfiles, id).toEqual({ status: 'unsupported' })
+      expect(catalogEntry(id)!.capabilities.modelProfiles.status, id).toBe('unsupported')
     }
-    expect(customEntry('ext_0123abcd', 'Mine').capabilities.modelProfiles).toEqual({ status: 'unsupported' })
+    expect(customEntry('ext_0123abcd', 'Mine').capabilities.modelProfiles.status).toBe('unsupported')
     // the other ACP agents still report no usage
     for (const id of ['google-antigravity', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli']) expect(catalogEntry(id)!.capabilities.usage.value, id).toBe('unavailable')
   })
