@@ -3267,4 +3267,125 @@ describe('agent terminals: reopening a conversation whose model profile changed'
       expect(none.m.conversationBinding(CONV)).toEqual({ at: AT.toISOString() })
     })
   })
+
+  // Final review I1: a terminal's usage is read from its whole conversation on every read. After the person accepts a
+  // model change, the answers on the model it left (before the change, and a 2.x terminal's after it, on the model it
+  // keeps) stay counted under the binding that answered them: its profile and its billing, never "no profile, unknown"
+  describe('the usage of a terminal that accepted a model change (final review I1)', () => {
+    const A = bindingOf(STARTED)
+    const B = bindingOf(MOVED)
+    const v2Answer = (modelId: string, input: number): string => JSON.stringify({ model: { id: modelId, providerID: 'ollama' }, tokens: { input, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 })
+    const v1Answer = (modelId: string, input: number): string => JSON.stringify({ role: 'assistant', modelID: modelId, providerID: 'ollama', tokens: { input, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 })
+    /** OpenCode's store under a scratch data folder: 2.x's `session_message`, or 1.x's `message`, CONV holding `rows`. */
+    function seed(dataHome: string, store: 'v1' | 'v2', rows: Array<[modelId: string, input: number]>): string {
+      fs.mkdirSync(path.join(dataHome, 'opencode'), { recursive: true })
+      const file = path.join(dataHome, 'opencode', 'opencode.db')
+      const db = new DatabaseSync(file)
+      if (store === 'v2') {
+        db.exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+          CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+          CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, session_id TEXT, type TEXT, data TEXT, PRIMARY KEY (message_id, ordinal))`)
+      } else {
+        db.exec(`CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+          CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+          CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)`)
+      }
+      db.close()
+      append(file, store, rows)
+      return file
+    }
+    function append(file: string, store: 'v1' | 'v2', rows: Array<[modelId: string, input: number]>): void {
+      const db = new DatabaseSync(file)
+      const table = store === 'v2' ? 'session_message' : 'message'
+      let n = (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n
+      for (const [modelId, input] of rows) {
+        if (store === 'v2') db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run(`msg_${n}`, CONV, 'assistant', n, n, n, v2Answer(modelId, input))
+        else db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)').run(`msg_${String(n).padStart(4, '0')}`, CONV, n, n, v1Answer(modelId, input))
+        n += 1
+      }
+      db.close()
+    }
+    const scratch = (root: string) => ({ env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: path.join(root, 'scratch-data') }), homedir: () => path.join(root, 'nowhere') })
+    const rowsOf = (u: Awaited<ReturnType<ReturnType<typeof createAgentTerminals>['modelUsageOf']>>) => (u?.totals ?? []).map((r) => [r.modelId, r.modelProfileId, r.billingKind, r.attempts])
+
+    it('1.x, A to B accepted: the answers on A stay under the profile as it was on A, those on B under the new binding', async () => {
+      const { profileDir, cwd, root } = folders()
+      await leftBehind(profileDir, cwd)
+      const file = seed(path.join(root, 'scratch-data'), 'v1', [['gpt-oss:20b', 10], ['gpt-oss:20b', 4]])
+      const { m, ptys } = await booted(profileDir, [MOVED], { ...V1, ...scratch(root) })
+      const row = await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+      append(file, 'v1', [['qwen3:4b', 3]])
+      const got = await m.modelUsageOf(ID, { fresh: true })
+      expect(rowsOf(got)).toEqual([
+        ['gpt-oss:20b', STARTED.id, 'local', 2],
+        ['qwen3:4b', MOVED.id, 'local', 1]
+      ])
+      // The record holds the binding it left; the row, the push and every answer stay as they were
+      expect((await readAgentTerminalRegistry(profileDir))[0].modelHeld).toEqual([A])
+      expect((await readAgentTerminalRegistry(profileDir))[0].modelBinding).toEqual(B)
+      expect(row).not.toHaveProperty('modelHeld')
+      expect(m.list()[0]).not.toHaveProperty('modelHeld')
+      // A second resume on the same binding holds nothing more, and the earlier answers still count under A
+      ptys.exit(ptys.opened[0].id)
+      await until(() => m.list()[0]?.alive === false)
+      await m.resume(ID, { callerBoxed: false })
+      expect((await readAgentTerminalRegistry(profileDir))[0].modelHeld).toEqual([A])
+      expect(rowsOf(await m.modelUsageOf(ID, { fresh: true }))[0]).toEqual(['gpt-oss:20b', STARTED.id, 'local', 2])
+    })
+
+    it('2.x accepted, still answering on the model it keeps: every answer is the profile’s and local, so the bar shows no count', async () => {
+      const { profileDir, cwd, root } = folders()
+      await leftBehind(profileDir, cwd)
+      const file = seed(path.join(root, 'scratch-data'), 'v2', [['gpt-oss:20b', 10]])
+      const { m } = await booted(profileDir, [MOVED], { ...V2, ...scratch(root) })
+      await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+      expect((await readAgentTerminalRegistry(profileDir))[0].modelKept).toEqual(['gpt-oss:20b'])
+      // OpenCode 2.x goes on with the conversation's last model
+      append(file, 'v2', [['gpt-oss:20b', 5], ['gpt-oss:20b', 2]])
+      const got = await m.modelUsageOf(ID, { fresh: true })
+      expect(rowsOf(got)).toEqual([['gpt-oss:20b', STARTED.id, 'local', 3]])
+      // agentStatusBar's allLocal: the tab's profile is local and so is every row
+      expect(m.list()[0].model?.billingKind).toBe('local')
+      expect(got?.totals.every((r) => r.billingKind === 'local')).toBe(true)
+    })
+
+    it('archived or deleted and accepted: the answers the profile gave stay under it, though the record is on no profile now', async () => {
+      for (const profiles of [[profileOf({ status: 'archived', archivedAt: AT.toISOString() })], []]) {
+        const { profileDir, cwd, root } = folders()
+        await leftBehind(profileDir, cwd)
+        const file = seed(path.join(root, 'scratch-data'), 'v2', [['gpt-oss:20b', 10]])
+        const { m } = await booted(profileDir, profiles, { ...V2, ...scratch(root) })
+        await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+        append(file, 'v2', [['big-pickle', 1]])
+        expect(rowsOf(await m.modelUsageOf(ID, { fresh: true }))).toEqual([
+          ['gpt-oss:20b', STARTED.id, 'local', 1],
+          ['big-pickle', null, 'unknown', 1]
+        ])
+        const rec = (await readAgentTerminalRegistry(profileDir))[0]
+        expect(rec).not.toHaveProperty('modelBinding')
+        expect(rec.modelHeld).toEqual([A])
+      }
+    })
+
+    it('a new terminal on the conversation, the change accepted, holds the binding the conversation left', async () => {
+      const { profileDir, cwd, root } = folders()
+      await leftBehind(profileDir, cwd)
+      seed(path.join(root, 'scratch-data'), 'v2', [['gpt-oss:20b', 10]])
+      const { m } = await booted(profileDir, [MOVED], { ...V2, ...scratch(root) })
+      const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: CONV, store: 'opencode-v2' }, bypassPermissions: true, acceptModelChange: true }, { callerBoxed: false })
+      expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.modelHeld).toEqual([A])
+      expect(rowsOf(await m.modelUsageOf(row.id, { fresh: true }))).toEqual([['gpt-oss:20b', STARTED.id, 'local', 1]])
+    })
+
+    it('a record from before the field reads as having held only its current binding: answers on another model as before', async () => {
+      const { profileDir, cwd, root } = folders()
+      await leftBehind(profileDir, cwd, { modelBinding: B, modelKept: ['gpt-oss:20b'] })
+      seed(path.join(root, 'scratch-data'), 'v2', [['gpt-oss:20b', 10], ['qwen3:4b', 3]])
+      const { m } = await booted(profileDir, [MOVED], { ...V2, ...scratch(root) })
+      expect(rowsOf(await m.modelUsageOf(ID, { fresh: true }))).toEqual([
+        ['gpt-oss:20b', null, 'unknown', 1],
+        ['qwen3:4b', MOVED.id, 'local', 1]
+      ])
+    })
+  })
 })

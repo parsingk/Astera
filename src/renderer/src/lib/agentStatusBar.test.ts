@@ -443,6 +443,14 @@ describe('a session whose usage is all local billing', () => {
     expect(agentBarOf({ terminal: tab({ model: unbilled }), facts: of('agt_0123456789ab', { modelUsage: [row('local', 2075)] }) }, ko)?.tokens).toBe(2075)
   })
 
+  // Final review I1: a 2.x terminal that accepted a model change goes on answering on the model it keeps; the Host keys
+  // those answers under the binding it held on that model (host/agentTerminals.ts `modelHeld`), so every row is local
+  it('a terminal on its new local profile, its rows on the model it left still local: the model alone, no tokens', () => {
+    const moved = { modelProviderId: 'ollama', modelId: 'qwen3:4b', billingKind: 'local' as const }
+    const term = agentBarOf({ terminal: tab({ model: moved }), facts: of('agt_0123456789ab', { observedModel: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }, modelUsage: [row('local', 2075), row('local', 9, { modelId: 'qwen3:4b' })] }) }, ko)
+    expect('tokens' in (term ?? {})).toBe(false)
+  })
+
   it('Claude and Codex tabs have no agent bar, and their bar draws no tokens', () => {
     expect(agentBarOf({ terminal: null, chat: null, facts: of('agt_0123456789ab', { modelUsage: [row('local', 2075)] }) }, ko)).toBeNull()
   })

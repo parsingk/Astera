@@ -57,6 +57,33 @@ describe('answerUsageKeyOf', () => {
     expect(answerUsageKeyOf('ext_a', undefined, QWEN)).toEqual(modelUsageKeyOf('ext_a', undefined, QWEN))
     expect(answerUsageKeyOf('ext_a', undefined, null)).toEqual({ agentId: 'ext_a', ...UNKNOWN })
   })
+
+  // Final review I1: a terminal that accepted a model change on reopen keeps the bindings it held before. An answer on one
+  // of their models is that binding's, under its profile and billing; one model is one row, the latest binding naming it
+  describe('with the bindings held before the current one', () => {
+    const EARLIER: ModelBinding = { ...BINDING, revision: 1, modelId: 'qwen3:4b' }
+    it("an answer on a held binding's model is that binding's", () => {
+      expect(answerUsageKeyOf('ext_a', BINDING, QWEN, [EARLIER])).toEqual(modelUsageKeyOf('ext_a', EARLIER))
+      expect(answerUsageKeyOf('ext_a', BINDING, GPT, [EARLIER])).toEqual(modelUsageKeyOf('ext_a', BINDING))
+    })
+    it('the latest binding naming the model wins, the current one first', () => {
+      const older: ModelBinding = { ...EARLIER, profileId: 'mp_aaaaaaaaaaaa', billingKind: 'unknown' }
+      expect(answerUsageKeyOf('ext_a', BINDING, QWEN, [older, EARLIER])).toEqual(modelUsageKeyOf('ext_a', EARLIER))
+      const gptBefore: ModelBinding = { ...BINDING, profileId: 'mp_aaaaaaaaaaaa', revision: 1 }
+      expect(answerUsageKeyOf('ext_a', BINDING, GPT, [gptBefore])).toEqual(modelUsageKeyOf('ext_a', BINDING))
+    })
+    it('with no current binding (gone and accepted), a held model is still its binding’s', () => {
+      expect(answerUsageKeyOf('ext_a', undefined, QWEN, [EARLIER])).toEqual(modelUsageKeyOf('ext_a', EARLIER))
+    })
+    it("an answer naming no held binding's model keeps today's rule", () => {
+      const other = { modelProviderId: 'opencode', modelId: 'big-pickle' }
+      expect(answerUsageKeyOf('ext_a', BINDING, other, [EARLIER])).toEqual(modelUsageKeyOf('ext_a', undefined, other))
+      // The same model id from another provider is another model
+      expect(answerUsageKeyOf('ext_a', BINDING, { modelProviderId: 'lmstudio', modelId: 'qwen3:4b' }, [EARLIER])).toMatchObject({ modelProfileId: null, billingKind: 'unknown' })
+      expect(answerUsageKeyOf('ext_a', BINDING, null, [EARLIER])).toEqual(modelUsageKeyOf('ext_a', BINDING))
+      expect(answerUsageKeyOf('ext_a', undefined, null, [EARLIER])).toEqual({ agentId: 'ext_a', ...UNKNOWN })
+    })
+  })
 })
 
 describe('observedModelOf', () => {

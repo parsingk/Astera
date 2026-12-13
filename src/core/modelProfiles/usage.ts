@@ -64,12 +64,21 @@ export function modelUsageKeyOf(agentId: string, binding?: ModelBinding | null, 
   return { agentId, modelProviderId: UNKNOWN_MODEL_PROVIDER, modelId: null, modelProfileId: null, runtimeId: LOCAL_RUNTIME, billingKind: 'unknown' }
 }
 
+const namesModelOf = (b: ModelBinding, m: ObservedModel): boolean => m.modelProviderId === b.modelProviderId && m.modelId === b.modelId
+
 /** The row an answer's usage goes to (ruling 20, design 3.9): the model that gave it. The binding's, under its profile, when
  *  that model is the binding's or the answer names none; any other model on no profile, billing unknown, though the
  *  session was started on a profile (a person picked another with `/models` or the model setting). A chat's turn and a
- *  terminal's answer key so alike. */
-export function answerUsageKeyOf(agentId: string, binding: ModelBinding | null | undefined, answered: ObservedModel | null): ModelUsageKey {
-  const bound = binding && (answered === null || (answered.modelProviderId === binding.modelProviderId && answered.modelId === binding.modelId))
+ *  terminal's answer key so alike.
+ *  `held`: the bindings a terminal held before `binding`, oldest first (final review I1: a model change it accepted on
+ *  reopen, its record's `modelHeld`). An answer on one of their models is the latest one's that names it, the current
+ *  binding first, so one model is one row; an answer on none of them, or naming no model, keys as above. A chat passes
+ *  none: each of its turns is keyed when it finishes. */
+export function answerUsageKeyOf(agentId: string, binding: ModelBinding | null | undefined, answered: ObservedModel | null, held: readonly ModelBinding[] = []): ModelUsageKey {
+  if (answered !== null && !(binding && namesModelOf(binding, answered))) {
+    for (let i = held.length - 1; i >= 0; i--) if (namesModelOf(held[i], answered)) return modelUsageKeyOf(agentId, held[i])
+  }
+  const bound = binding && (answered === null || namesModelOf(binding, answered))
   return bound ? modelUsageKeyOf(agentId, binding) : modelUsageKeyOf(agentId, undefined, answered)
 }
 

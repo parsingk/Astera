@@ -152,6 +152,24 @@ describe('2.5.1', () => {
     ])
   })
 
+  // Final review I1: a terminal that accepted a model change keeps the bindings it held; an answer on one of their models is
+  // counted under that binding's profile and billing, not as a model on no profile
+  it("keys an answer on a held binding's model under that binding, and still any other model on no profile", async () => {
+    const earlier: ModelBinding = { ...BINDING, revision: 1, modelId: 'qwen3:4b' }
+    seedV2([
+      ['m1', SES, 'assistant', 1, v2Answer('qwen3:4b', { input: 10, output: 2 })],
+      ['m2', SES, 'assistant', 2, v2Answer('gpt-oss:20b', { input: 3, output: 1 })],
+      ['m3', SES, 'assistant', 3, v2Answer('qwen3:4b', { input: 1, output: 1 })],
+      ['m4', SES, 'assistant', 4, v2Answer('llama3:8b', { input: 1, output: 1 })]
+    ])
+    const got = await readOpencodeUsage(dbPath, SES, { agentId: AGENT, binding: BINDING, held: [earlier] })
+    expect(got?.totals.map((r) => [r.modelId, r.modelProfileId, r.billingKind, r.attempts])).toEqual([
+      ['qwen3:4b', 'mp_0123456789ab', 'local', 2],
+      ['gpt-oss:20b', 'mp_0123456789ab', 'local', 1],
+      ['llama3:8b', null, 'unknown', 1]
+    ])
+  })
+
   it('takes a cost OpenCode priced, in its US dollars, and leaves out a zero it could not price', async () => {
     seedV2([
       ['m1', SES, 'assistant', 1, v2Answer('gpt-oss:20b', { input: 1, output: 1 }, 0.25)],

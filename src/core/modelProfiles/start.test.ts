@@ -8,7 +8,7 @@ import { ko } from '../i18n/messages/ko'
 import type { ModelProfile, ModelProfilesPort } from './types'
 import { bindingOf } from './store'
 import { opencodeProfileConfig } from './opencodeConfig'
-import { modelProfileReopen, modelProfileStart } from './start'
+import { bindingsHeldAfter, heldBindingsOf, modelProfileReopen, modelProfileStart } from './start'
 
 const T = '2026-12-13T00:00:00.000Z'
 const BASE = 'http://127.0.0.1:11434'
@@ -88,6 +88,28 @@ describe('modelProfileReopen', () => {
     expect((await modelProfileReopen(portOf([address]), bindingOf(STARTED), OPENCODE, { accept: true, keepsLast: true })).kept).toEqual([])
     // Gone and accepted: no profile, nothing kept
     expect(await modelProfileReopen(portOf([]), bindingOf(STARTED), OPENCODE, { accept: true, keepsLast: true, kept: ['llama3:8b'] })).toEqual({})
+  })
+})
+
+// Final review I1: a terminal's record keeps the bindings it held before the one it is on, so the answers its conversation
+// gave on them stay counted under their profile (readOpencodeUsage). One that accepted a change, or a profile gone, holds the
+// binding it left; a start on the same binding (or one edited back to the same model) holds nothing more
+describe('the bindings a terminal record has held', () => {
+  const A = bindingOf(STARTED)
+  const B = bindingOf(MOVED)
+  it('reads whole bindings only, oldest first; anything else reads as none', () => {
+    expect(heldBindingsOf(undefined)).toEqual([])
+    expect(heldBindingsOf('x')).toEqual([])
+    expect(heldBindingsOf([A, { profileId: 'mp_0123456789ab' }, 7, null, B])).toEqual([A, B])
+  })
+  it('holds the binding a start left, once and last', () => {
+    expect(bindingsHeldAfter([], A, B)).toEqual([A])
+    expect(bindingsHeldAfter([], A, undefined)).toEqual([A])
+    expect(bindingsHeldAfter([A, B], A, bindingOf(profileOf({ revision: 3, modelId: 'llama3:8b' })))).toEqual([B, A])
+  })
+  it('holds nothing more for a start on the same binding, or one edited back to the same model', () => {
+    expect(bindingsHeldAfter([], A, A)).toEqual([])
+    expect(bindingsHeldAfter([B], A, bindingOf(profileOf({ revision: 3 })))).toEqual([B])
   })
 })
 

@@ -54,6 +54,11 @@ export interface AgentTerminalRecord {
    *  conversation's last model, so a profile change it accepted keeps the model it left, listed after the profile's at
    *  each start. Never the binding's own model; beside `modelBinding`, never in it. Absent for none. */
   modelKept?: string[]
+  /** The bindings it held before `modelBinding`, oldest first (final review I1): a model change it accepted on reopen, or
+   *  a profile gone and accepted, leaves the binding it was on here, so the answers its conversation gave on that model
+   *  stay counted under that profile and its billing (readOpencodeUsage). Host-internal: no row or answer carries it.
+   *  Absent for none, and in a record from before it, which reads as having held only `modelBinding`. */
+  modelHeld?: ModelBinding[]
   /** When it was last started: its create, then each resume (design 3.5: a new session on its conversation is compared
    *  against the one started last). Absent in a record from before it; `createdAt` stands for it then. */
   startedAt?: string

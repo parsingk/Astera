@@ -90,15 +90,16 @@ function answersOf(db: DatabaseSync, sessionId: string): Answer[] | null {
 /**
  * The usage of OpenCode session `sessionId` by model, and the model of its last answer. An answer with no tokens is not
  * counted (its model still counts as the last); each is keyed by answerUsageKeyOf: on the model of `binding` (the profile
- * the terminal was started on), or naming none, under that profile, any other on no profile. `agentId`: the terminal's
- * registration; absent, `opencode`.
+ * the terminal runs on), or naming none, under that profile; on the model of one of the bindings `held` before it (oldest
+ * first: a model change the terminal accepted on reopen, final review I1), under the latest such; any other on no profile.
+ * `agentId`: the terminal's registration; absent, `opencode`.
  * Null for a store that is not there, cannot be read (told through `log`) or holds tables this reader does not know:
  * never zeros in its place.
  */
 export async function readOpencodeUsage(
   dbPath: string,
   sessionId: string,
-  o: { log?: (m: string) => void; agentId?: string; binding?: ModelBinding } = {}
+  o: { log?: (m: string) => void; agentId?: string; binding?: ModelBinding; held?: readonly ModelBinding[] } = {}
 ): Promise<OpencodeUsage | null> {
   const answers = await withDbSnapshot(dbPath, (db) => answersOf(db, sessionId), { log: o.log })
   if (answers === null) return null
@@ -108,7 +109,7 @@ export async function readOpencodeUsage(
   for (const a of answers) {
     if (a.model) last = a.model
     if (!a.tokens) continue
-    totals = addModelUsage(totals, answerUsageKeyOf(agentId, o.binding, a.model), { tokens: a.tokens, ...(a.cost !== undefined ? { cost: { amount: a.cost, currency: OPENCODE_CURRENCY } } : {}) })
+    totals = addModelUsage(totals, answerUsageKeyOf(agentId, o.binding, a.model, o.held), { tokens: a.tokens, ...(a.cost !== undefined ? { cost: { amount: a.cost, currency: OPENCODE_CURRENCY } } : {}) })
   }
   return { totals, last }
 }

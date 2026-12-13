@@ -9,7 +9,7 @@
 // person accepts the change.
 import { opencodeProfileConfig } from './opencodeConfig'
 import { ollamaFailureSentence } from './ollama'
-import { bindingChange, bindingOf, findModelProfile } from './store'
+import { bindingChange, bindingOf, findModelProfile, modelBindingOf } from './store'
 import type { ModelBinding, ModelBindingChange, ModelProfile, ModelProfileStore, ModelProfilesPort } from './types'
 
 export type ModelProfileStartCode = 'MODEL_PROFILE_UNKNOWN' | 'MODEL_PROFILE_ARCHIVED' | 'MODEL_PROFILE_UNSUPPORTED' | 'MODEL_PROFILE_CHECK_FAILED'
@@ -80,6 +80,9 @@ export interface ModelProfileReopen {
 export interface ConversationModel {
   binding?: ModelBinding
   kept?: string[]
+  /** The bindings a terminal's record held before `binding` (heldBindingsOf), which a new terminal on the conversation keeps
+   *  holding; absent for none, and never a chat's (a chat keys each turn when it finishes). */
+  held?: ModelBinding[]
   /** ISO time of its last start: its create, or its last resume. */
   at: string
 }
@@ -88,6 +91,26 @@ export interface ConversationModel {
 export function keptModelsOf(v: unknown): string[] {
   if (!Array.isArray(v)) return []
   return [...new Set(v.filter((m): m is string => typeof m === 'string' && m !== ''))]
+}
+
+/** A terminal record's earlier bindings (its `modelHeld`, final review I1) as it keeps them, oldest first: each a whole
+ *  binding (modelBindingOf); anything else is left out, and a record without them reads as none. */
+export function heldBindingsOf(v: unknown): ModelBinding[] {
+  if (!Array.isArray(v)) return []
+  return v.map(modelBindingOf).filter((b): b is ModelBinding => b !== undefined)
+}
+
+/** Whether two bindings count usage under the same row (usage.ts modelUsageKeyOf's fields): a binding put on again, or a
+ *  profile edited back to the same model, is no other binding. */
+const sameUsageKey = (a: ModelBinding, b: ModelBinding): boolean =>
+  a.profileId === b.profileId && a.modelProviderId === b.modelProviderId && a.modelId === b.modelId && a.runtimeId === b.runtimeId && a.billingKind === b.billingKind
+
+/** The bindings a terminal record holds after a start that went from binding `from` to `to` (none: a profile gone and
+ *  accepted): `from` added last, once, when `to` counts usage under another row; else `held` as it is. Its conversation's
+ *  answers on `from`'s model stay that binding's (readOpencodeUsage). */
+export function bindingsHeldAfter(held: readonly ModelBinding[], from: ModelBinding, to: ModelBinding | undefined): ModelBinding[] {
+  if (to !== undefined && sameUsageKey(from, to)) return [...held]
+  return [...held.filter((b) => !sameUsageKey(b, from)), from]
 }
 
 /** `kept` with `add` after them, each once, without the model the session is on now. */
