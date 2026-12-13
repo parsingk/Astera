@@ -69,7 +69,7 @@ import { createHostWorkspaceView, type HostWorkspaceView } from './host/hostWork
 import { clampAppSize } from '../core/workspace/size'
 import { createHostMcpHttpView, type HostMcpHttpView } from './host/hostMcpHttp'
 import type { ReviewerSettings } from '../core/settings/externalReviewers'
-import { agentIdOf, saveOptionsOf, testAgentRegistration } from './agentRegistrations'
+import { agentIdOf, confirmShownOf, saveOptionsOf, testAgentRegistration } from './agentRegistrations'
 import { mcpHttpHostsProblem, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
 import { appProfileSpawn, profileSpawn } from '../core/agentProfiles/permission'
 import { readAgentProfiles } from '../core/agentProfiles/store'
@@ -7075,11 +7075,12 @@ export function registerIpc(
   ipcMain.handle('settings.getReviewerSettings', () => core.appSettings.getReviewerSettings())
   ipcMain.handle('settings.setReviewerSettings', (_e, next: unknown) => core.agentRegistrations.setSettings(next as ReviewerSettings))
   // Which registrations a person confirmed and which secret names are held (never a value); saving them with their secret
-  // values and the confirms the person gave; confirming one saved registration. The options are checked here: the ids to
-  // confirm and the secret writes, as strings within their limits.
+  // values and the confirms the person gave; confirming one saved registration, only as the person saw it (ruling R11). The
+  // options are checked here: the ids to confirm, the secret writes and what the confirm showed, as strings within their
+  // limits.
   ipcMain.handle('settings.agentStates', () => core.agentRegistrations.states())
   ipcMain.handle('settings.saveAgentRegistrations', (_e, next: unknown, o: unknown) => core.agentRegistrations.save(next as ReviewerSettings, saveOptionsOf(o)))
-  ipcMain.handle('settings.confirmAgent', (_e, id: unknown) => core.agentRegistrations.confirm(agentIdOf(id)))
+  ipcMain.handle('settings.confirmAgent', (_e, id: unknown, shown: unknown) => core.agentRegistrations.confirm(agentIdOf(id), confirmShownOf(shown)))
   // "Test this reviewer" (spec section 4): the saved registration `{ id }` names, through the launch gate first (nothing
   // runs, `--version` included, before a person confirmed it); then initialize and session/new in a temporary folder, with
   // a review's own resolution and environment and the registration's values. A malformed argument, an id not saved and a

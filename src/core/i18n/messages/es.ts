@@ -1528,6 +1528,7 @@ export const es: Catalog = {
   'agents.trust.warning': 'Este comando se ejecuta en este PC con tus permisos. Comprueba que lo registraste tú o que confías en el programa.',
   'agents.trust.allow': 'Permitir ejecución',
   'agents.trust.problem': 'No se pudo leer la información de confirmación de los agentes, así que los agentes registrados no se inician.',
+  'agents.trust.changed': 'El registro cambió mientras tanto. Revisa lo que cambió y vuelve a confirmar.',
   'agents.details.open': 'Detalles',
   'agents.details.title': '{name}: Detalles',
   'agents.details.env': 'Variables de entorno',

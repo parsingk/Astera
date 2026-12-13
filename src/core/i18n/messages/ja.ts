@@ -1516,6 +1516,7 @@ export const ja: Catalog = {
   'agents.trust.warning': 'このコマンドはこの PC であなたの権限で実行されます。自分で登録したか、信頼できるプログラムかを確認してください。',
   'agents.trust.allow': '実行を許可',
   'agents.trust.problem': 'エージェントの確認情報を読み取れなかったため、登録したエージェントを起動しません。',
+  'agents.trust.changed': '登録内容がその間に変わりました。変わった内容を見て、もう一度確認してください。',
   'agents.details.open': '詳細',
   'agents.details.title': '{name}: 詳細',
   'agents.details.env': '環境変数',

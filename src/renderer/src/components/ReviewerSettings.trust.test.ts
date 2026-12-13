@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type React from 'react'
 import type { ExternalReviewer, ReviewerSettings as Settings } from '../../../core/settings/externalReviewers'
-import type { AgentSecretWrite, AgentStates } from '../../../core/agents/trustView'
+import { canonicalOf, type AgentConfirmAnswer, type AgentSecretWrite, type AgentStates } from '../../../core/agents/trustView'
 import type { ConfirmRequest } from '../lib/confirm'
 
 const hooks = vi.hoisted(() => {
@@ -50,7 +50,8 @@ const hooks = vi.hoisted(() => {
 })
 const mocks = vi.hoisted(() => ({
   confirmModal: vi.fn<(r: ConfirmRequest) => Promise<boolean>>(),
-  toastError: vi.fn<(m: string) => void>()
+  toastError: vi.fn<(m: string) => void>(),
+  toastInfo: vi.fn<(m: string) => void>()
 }))
 
 vi.mock('react', async (importOriginal) => {
@@ -61,7 +62,7 @@ const t = (key: string, p?: Record<string, unknown>): string => (p ? `${key} ${J
 vi.mock('../i18n/I18nProvider', () => ({ useI18n: () => ({ lang: 'en', t }) }))
 vi.mock('../lib/modelProfiles', () => ({ useModelProfiles: () => ({ profiles: [], allowedEndpoints: [], loaded: true }), reloadModelProfiles: async () => {} }))
 vi.mock('../lib/confirm', () => ({ confirmModal: mocks.confirmModal }))
-vi.mock('../lib/toast', () => ({ toast: { error: mocks.toastError } }))
+vi.mock('../lib/toast', () => ({ toast: { error: mocks.toastError, info: mocks.toastInfo } }))
 
 const { ReviewerSettings } = await import('./ReviewerSettings')
 const { AgentDetailsDialog } = await import('./AgentDetailsDialog')
@@ -101,7 +102,7 @@ const api = {
     return states
   }),
   saveAgentRegistrations: vi.fn(async (v: Settings, _o: { confirm: string[]; secrets: AgentSecretWrite[] }) => ({ settings: v, states })),
-  confirmAgent: vi.fn(async (id: string) => ({ ...states, trusted: [...states.trusted, id] }))
+  confirmAgent: vi.fn(async (id: string, _shown: string): Promise<AgentConfirmAnswer> => ({ ok: true, states: { ...states, trusted: [...states.trusted, id] } }))
 }
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 12; i++) await Promise.resolve()
@@ -141,6 +142,7 @@ beforeEach(() => {
   statesHeld = null
   mocks.confirmModal.mockReset()
   mocks.toastError.mockReset()
+  mocks.toastInfo.mockReset()
   for (const f of Object.values(api)) f.mockClear()
   ;(globalThis as { window?: unknown }).window = { api: { settings: api, agentAccounts: { state: async () => ({}) } } }
 })
@@ -181,7 +183,8 @@ describe('Settings › 검토자 rows', () => {
     expect(api.confirmAgent).not.toHaveBeenCalled()
     mocks.confirmModal.mockResolvedValueOnce(true)
     tree = await press(rowOf(tree, B.id), 'agents.trust.confirm')
-    expect(api.confirmAgent).toHaveBeenCalledWith(B.id)
+    // With what the person saw (ruling R11)
+    expect(api.confirmAgent).toHaveBeenCalledWith(B.id, canonicalOf(B))
     expect(chipOf(rowOf(tree, B.id))).toBeUndefined()
     expect(labelsOf(rowOf(tree, B.id))).toEqual(ROW)
   })
@@ -289,7 +292,7 @@ describe('Settings › 검토자 Test', () => {
     expect(api.confirmAgent).not.toHaveBeenCalled()
     mocks.confirmModal.mockResolvedValueOnce(true)
     tree = await press(rowOf(tree, B.id), 'settings.reviewer.test')
-    expect(api.confirmAgent).toHaveBeenCalledWith(B.id)
+    expect(api.confirmAgent).toHaveBeenCalledWith(B.id, canonicalOf(B))
     expect(api.testExternalReviewer).toHaveBeenCalledWith({ id: B.id })
     expect(api.confirmAgent.mock.invocationCallOrder[0]).toBeLessThan(api.testExternalReviewer.mock.invocationCallOrder[0])
     expect(textOf(rowOf(tree, B.id))).toContain('settings.reviewer.test.ok')
@@ -300,6 +303,70 @@ describe('Settings › 검토자 Test', () => {
     await press(rowOf(tree, A.id), 'settings.reviewer.test')
     expect(mocks.confirmModal).not.toHaveBeenCalled()
     expect(api.testExternalReviewer).toHaveBeenCalledWith({ id: A.id })
+  })
+})
+
+// Ruling R11: main signs only what the person saw. The screen's copy can be stale (the start-up search moved an unconfirmed
+// registration, and the screen keeps its own copy of an id it knows): main answers `changed`, signs nothing, and the screen
+// reads the registrations again and says so; Test runs nothing
+describe('Settings › 검토자 when main has another registration than the one shown', () => {
+  const MOVED: ExternalReviewer = { ...B, command: 'E:\\moved\\mine.exe' }
+  const changed = async (): Promise<AgentConfirmAnswer> => {
+    stored = { reviewers: [A, MOVED], reviewBy: null }
+    return { ok: false, changed: true, states: { trusted: [A.id], stored: {} } }
+  }
+
+  it('확인 signs nothing, reads the registration again and says it changed', async () => {
+    let tree = await shown({ reviewers: [A, B], reviewBy: null }, { trusted: [A.id], stored: {} })
+    api.confirmAgent.mockImplementationOnce(changed)
+    mocks.confirmModal.mockResolvedValueOnce(true)
+    const reads = api.getReviewerSettings.mock.calls.length
+    tree = await press(rowOf(tree, B.id), 'agents.trust.confirm')
+    expect(api.confirmAgent).toHaveBeenCalledWith(B.id, canonicalOf(B))
+    expect(mocks.toastInfo).toHaveBeenCalledWith('agents.trust.changed')
+    expect(api.getReviewerSettings.mock.calls.length).toBe(reads + 1)
+    // The row shows what main has now, still needing a confirm
+    expect(textOf(kids(rowOf(tree, B.id))[2])).toBe('E:\\moved\\mine.exe --acp')
+    expect(chipOf(rowOf(tree, B.id))).toBeDefined()
+    // Asked again, the confirm shows the moved one
+    mocks.confirmModal.mockResolvedValueOnce(false)
+    await press(rowOf(tree, B.id), 'agents.trust.confirm')
+    expect(mocks.confirmModal).toHaveBeenLastCalledWith(trustPromptOf(MOVED, t as never))
+  })
+
+  it('Test runs nothing on a changed answer, reads the registration again and says so', async () => {
+    let tree = await shown({ reviewers: [A, B], reviewBy: null }, { trusted: [A.id], stored: {} })
+    api.confirmAgent.mockImplementationOnce(changed)
+    mocks.confirmModal.mockResolvedValueOnce(true)
+    tree = await press(rowOf(tree, B.id), 'settings.reviewer.test')
+    expect(api.confirmAgent).toHaveBeenCalledWith(B.id, canonicalOf(B))
+    expect(api.testExternalReviewer).not.toHaveBeenCalled()
+    expect(mocks.toastInfo).toHaveBeenCalledWith('agents.trust.changed')
+    expect(textOf(kids(rowOf(tree, B.id))[2])).toBe('E:\\moved\\mine.exe --acp')
+    // Nothing is left testing, and no result is shown
+    expect(textOf(rowOf(tree, B.id))).not.toContain('settings.reviewer.testing')
+    expect(textOf(rowOf(tree, B.id))).not.toContain('settings.reviewer.test.')
+    expect(buttonsOf(rowOf(tree, B.id)).find((b) => textOf(b) === 'settings.reviewer.test')?.props.disabled).toBe(false)
+  })
+
+  it('확인 whose confirm fails says so and reads the states again', async () => {
+    let tree = await shown({ reviewers: [A, B], reviewBy: null }, { trusted: [A.id], stored: {} })
+    api.confirmAgent.mockRejectedValueOnce(new Error('store failed'))
+    mocks.confirmModal.mockResolvedValueOnce(true)
+    const reads = api.agentStates.mock.calls.length
+    tree = await press(rowOf(tree, B.id), 'agents.trust.confirm')
+    expect(mocks.toastError).toHaveBeenCalledWith('settings.reviewer.saveFailed')
+    expect(api.agentStates.mock.calls.length).toBe(reads + 1)
+    expect(chipOf(rowOf(tree, B.id))).toBeDefined()
+  })
+
+  it('Test whose confirm fails shows the failure and runs nothing', async () => {
+    let tree = await shown({ reviewers: [A, B], reviewBy: null }, { trusted: [A.id], stored: {} })
+    api.confirmAgent.mockRejectedValueOnce(new Error('store failed'))
+    mocks.confirmModal.mockResolvedValueOnce(true)
+    tree = await press(rowOf(tree, B.id), 'settings.reviewer.test')
+    expect(api.testExternalReviewer).not.toHaveBeenCalled()
+    expect(textOf(rowOf(tree, B.id))).toContain('settings.reviewer.test.failed {"message":"store failed"}')
   })
 })
 

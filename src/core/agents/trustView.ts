@@ -6,6 +6,9 @@ export type TrustProblem = 'unsafe' | 'busy' | 'failed'
 /** `trusted`: the ids confirmed; `stored`: per id, the names of secret values held; `problem`: the store could not be read. */
 export interface AgentStates { trusted: string[]; stored: Record<string, string[]>; problem?: TrustProblem }
 export type AgentSecretWrite = { id: string; name: string; value: string }
+/** A person's confirm of one saved registration (settings.confirmAgent): signed, or `changed` when the saved registration is
+ *  not the content the confirm showed (ruling R11), and nothing was signed. Either way the states after it. */
+export type AgentConfirmAnswer = { ok: true; states: AgentStates } | { ok: false; changed: true; states: AgentStates }
 export type LaunchRefusalCode = 'AGENT_UNTRUSTED' | 'AGENT_SECRET_MISSING' | 'AGENT_TRUST_UNAVAILABLE'
 
 /** The content a confirmation covers: id, command, args in order, and each env item's name, kind and plain value (env by

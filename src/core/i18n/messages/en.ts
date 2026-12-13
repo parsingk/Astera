@@ -1589,6 +1589,7 @@ export const en: Record<keyof typeof ko, string> = {
   'agents.trust.warning': 'This command runs on this PC with your permissions. Make sure you registered it yourself or that you trust the program.',
   'agents.trust.allow': 'Allow to run',
   'agents.trust.problem': 'The agent confirmations could not be read, so registered agents are not started.',
+  'agents.trust.changed': 'The registration changed in the meantime. Look at what changed and confirm again.',
   'agents.details.open': 'Details',
   'agents.details.title': '{name}: Details',
   'agents.details.env': 'Environment variables',

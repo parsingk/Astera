@@ -8,7 +8,7 @@ import { agentSecretStore } from '../core/agents/agentStore'
 import { createLaunchGate, type LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv, secretNamesOf, secretValueProblem } from '../core/agents/registrationEnv'
 import { AgentTrustUnavailable, agentTrust } from '../core/agents/trust'
-import type { AgentSecretWrite, AgentStates } from '../core/agents/trustView'
+import { canonicalOf, type AgentConfirmAnswer, type AgentSecretWrite, type AgentStates } from '../core/agents/trustView'
 import type { CredentialUse } from '../core/audit/types'
 import type { SecretStore } from '../core/secrets/secretStore'
 import {
@@ -26,7 +26,9 @@ export interface AgentRegistrations {
   /** Saves the settings (the old Settings save), then tidies what a removed registration left. It never confirms. */
   setSettings(next: ReviewerSettings): Promise<ReviewerSettings>
   save(next: ReviewerSettings, o: { confirm: string[]; secrets: AgentSecretWrite[] }): Promise<{ settings: ReviewerSettings; states: AgentStates }>
-  confirm(id: string): Promise<AgentStates>
+  /** Signs the saved registration `id` only when it is the content the person's confirm showed (`shown`, its canonicalOf):
+   *  otherwise nothing is signed and the answer says it changed (ruling R11). */
+  confirm(id: string, shown: string): Promise<AgentConfirmAnswer>
   /** Before detection saves `next`: confirms each registration it added, and carries a confirmed one it moved. */
   signDetected(before: ReviewerSettings, next: ReviewerSettings): Promise<void>
 }
@@ -122,13 +124,15 @@ export function createAgentRegistrations(d: {
       return { settings, states: await states() }
     }),
 
-    confirm: (id) => queued(async () => {
+    confirm: (id, shown) => queued(async (): Promise<AgentConfirmAnswer> => {
       const all = saved()
       const r = all.find((x) => x.id === id)
       if (r === undefined) throw new Error(`no saved agent has the id ${id}`)
       await markBefore(all)
+      // What the person saw, or nothing: the screen's copy can be older than the file (the agent search moved it)
+      if (canonicalOf(r) !== shown) return { ok: false, changed: true, states: await states() }
       await trust.confirm([r])
-      return states()
+      return { ok: true, states: await states() }
     }),
 
     signDetected: (before, next) => queued(async () => {
@@ -167,6 +171,15 @@ export function saveOptionsOf(raw: unknown): { confirm: string[]; secrets: Agent
   if (!Array.isArray(secrets) || secrets.length > MAX_SECRET_WRITES || !secrets.every(isWrite))
     throw new Error(`INVALID_AGENT_SAVE: secrets is a list of at most ${MAX_SECRET_WRITES} { id, name, value } strings`)
   return { confirm: [...confirm], secrets: secrets.map((w) => ({ id: w.id, name: w.name, value: w.value })) }
+}
+
+/** The content settings.confirmAgent says the person's confirm showed (canonicalOf of it, ruling R11), as the renderer
+ *  sends it: a string of at most 65,536 characters. */
+export const MAX_CONFIRM_SHOWN = 65536
+
+export function confirmShownOf(raw: unknown): string {
+  if (typeof raw !== 'string' || raw.length > MAX_CONFIRM_SHOWN) throw new Error(`INVALID_AGENT_CONFIRM: what the confirm showed is a string of at most ${MAX_CONFIRM_SHOWN} characters`)
+  return raw
 }
 
 /** The id settings.confirmAgent names, as the renderer sends it. */

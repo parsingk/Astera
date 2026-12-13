@@ -1648,6 +1648,7 @@ export const ko = {
   'agents.trust.warning': '이 명령은 이 PC 에서 내 권한으로 실행됩니다. 직접 등록했거나 믿을 수 있는 프로그램인지 확인하세요.',
   'agents.trust.allow': '실행 허용',
   'agents.trust.problem': '에이전트 확인 정보를 읽지 못해 등록한 에이전트를 시작하지 않습니다.',
+  'agents.trust.changed': '등록 내용이 그사이 바뀌었습니다. 바뀐 내용을 보고 다시 확인하세요.',
   'agents.details.open': '자세히',
   'agents.details.title': '{name}: 자세히',
   'agents.details.env': '환경 변수',

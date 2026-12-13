@@ -35,7 +35,10 @@ describe('registered agents wiring', () => {
     expect(ipc).toContain(
       "ipcMain.handle('settings.saveAgentRegistrations', (_e, next: unknown, o: unknown) => core.agentRegistrations.save(next as ReviewerSettings, saveOptionsOf(o)))"
     )
-    expect(ipc).toContain("ipcMain.handle('settings.confirmAgent', (_e, id: unknown) => core.agentRegistrations.confirm(agentIdOf(id)))")
+    // Ruling R11: with what the person saw, checked as a string within its limit
+    expect(ipc).toContain(
+      "ipcMain.handle('settings.confirmAgent', (_e, id: unknown, shown: unknown) => core.agentRegistrations.confirm(agentIdOf(id), confirmShownOf(shown)))"
+    )
   })
   it('the app\'s external reviews and works start through the one gate core built, and ipc builds none of its own', () => {
     expect(ipc).not.toContain('createLaunchGate(')

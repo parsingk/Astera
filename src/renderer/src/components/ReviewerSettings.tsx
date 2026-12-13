@@ -153,19 +153,33 @@ export function ReviewerSettings(): React.JSX.Element {
   /** The person's confirm of `r` (trustPromptOf): true once they allowed it to run. */
   const allows = (r: ExternalReviewer): Promise<boolean> => confirmModal(trustPromptOf(r, t))
 
+  /** Main's signature of the saved `r`, given only for the content the confirm showed (ruling R11): true once signed. When
+   *  main's registration is another (the agent search moved it since the screen read it), nothing is signed: the screen
+   *  reads the registrations again, as it first read them, and says so. */
+  const confirmShown = (r: ExternalReviewer): Promise<boolean> =>
+    window.api.settings.confirmAgent(r.id, canonicalOf(r)).then((a) => {
+      if (!alive.current) return a.ok
+      setStates(a.states)
+      if (!a.ok) {
+        window.api.settings.getReviewerSettings().then(
+          (s) => {
+            if (alive.current) setSettings(s)
+          },
+          () => {}
+        )
+        toast.info(t('agents.trust.changed'))
+      }
+      return a.ok
+    })
+
   /** [확인] of an unconfirmed row: confirmed on 실행 허용, left as it is on cancel. */
   const confirmRow = async (r: ExternalReviewer): Promise<void> => {
     if (!(await allows(r))) return
-    window.api.settings.confirmAgent(r.id).then(
-      (s) => {
-        if (alive.current) setStates(s)
-      },
-      () => {
-        if (!alive.current) return
-        toast.error(t('settings.reviewer.saveFailed'))
-        loadStates()
-      }
-    )
+    confirmShown(r).catch(() => {
+      if (!alive.current) return
+      toast.error(t('settings.reviewer.saveFailed'))
+      loadStates()
+    })
   }
 
   const errorText = (e: FieldError): string =>
@@ -241,15 +255,12 @@ export function ReviewerSettings(): React.JSX.Element {
       const { [id]: _gone, ...rest } = r
       return rest
     })
-    const confirmed = asks
-      ? window.api.settings.confirmAgent(id).then((s) => {
-          if (alive.current) setStates(s)
-        })
-      : Promise.resolve()
+    // Nothing runs unless main signed what the person saw
+    const confirmed = asks ? confirmShown(reg) : Promise.resolve(true)
     confirmed
-      .then(() => window.api.settings.testExternalReviewer({ id }))
+      .then((signed) => (signed ? window.api.settings.testExternalReviewer({ id }) : null))
       .then((p) => {
-        if (alive.current) setResults((r) => ({ ...r, [id]: { ok: p.ok, text: probeText(p, t, name) } }))
+        if (p !== null && alive.current) setResults((r) => ({ ...r, [id]: { ok: p.ok, text: probeText(p, t, name) } }))
       })
       .catch((err) => {
         if (alive.current)

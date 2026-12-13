@@ -3,8 +3,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  agentIdOf, createAgentRegistrations, hostAgentUseRecorder, saveOptionsOf, testAgentRegistration, type AgentRegistrations
+  agentIdOf, confirmShownOf, createAgentRegistrations, hostAgentUseRecorder, saveOptionsOf, testAgentRegistration, type AgentRegistrations
 } from './agentRegistrations'
+import { canonicalOf } from '../core/agents/trustView'
 import { narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
 import { agentSecretStore } from '../core/agents/agentStore'
 import { SecretFileUnsafe, type SecretStore } from '../core/secrets/secretStore'
@@ -142,15 +143,48 @@ describe('createAgentRegistrations', () => {
 
   it('confirm marks the saved list on a fresh store before it confirms one', async () => {
     current = structuredClone(withNew)
-    const states = await reg.confirm(NEW.id)
-    expect(states.trusted).toEqual([OLD.id, NEW.id])
+    const out = await reg.confirm(NEW.id, canonicalOf(NEW))
+    expect(out).toMatchObject({ ok: true })
+    expect(out.states.trusted).toEqual([OLD.id, NEW.id])
   })
 
   it('confirm signs the saved registration and refuses an id that is not saved', async () => {
     await reg.save(withNew, { confirm: [], secrets: [] })
-    expect((await reg.confirm(NEW.id)).trusted).toEqual([OLD.id, NEW.id])
-    await expect(reg.confirm('ext_0000000f')).rejects.toThrow()
+    expect(await reg.confirm(NEW.id, canonicalOf(NEW))).toEqual({ ok: true, states: { trusted: [OLD.id, NEW.id], stored: {} } })
+    await expect(reg.confirm('ext_0000000f', canonicalOf({ ...NEW, id: 'ext_0000000f' }))).rejects.toThrow()
     expect(await storeOf().read('t.ext_0000000f')).toBeNull()
+  })
+
+  // Ruling R11: main signs only what the person saw. The confirm names the content it showed (canonicalOf); a saved
+  // registration that differs from it is not signed, and the answer says it changed
+  it('confirm signs nothing when the saved registration is not the one the person saw', async () => {
+    await reg.save(withNew, { confirm: [], secrets: [] })
+    const shownBefore = canonicalOf({ ...NEW, args: ['--old'] })
+    const out = await reg.confirm(NEW.id, shownBefore)
+    expect(out).toEqual({ ok: false, changed: true, states: { trusted: [OLD.id], stored: {} } })
+    expect(await storeOf().read(`t.${NEW.id}`)).toBeNull()
+    expect(await reg.gate.check(appSettings.getReviewerSettings().reviewers[1])).toMatchObject({ ok: false, refusal: { code: 'AGENT_UNTRUSTED' } })
+  })
+
+  // The review's case (Task 10 fix round 1): the start-up search moves an unconfirmed detected registration and leaves it
+  // unconfirmed; the screen still shows the old path. A confirm of what the screen showed signs nothing
+  it('a confirm of the path the screen showed before detection moved the registration answers changed', async () => {
+    const AGY: ExternalReviewer = { id: 'ext_000000c1', name: 'Antigravity', command: '/old/bin/agy', args: ['acp'], preset: 'antigravity', source: 'detected' }
+    current = { reviewers: [], reviewBy: null }
+    await reg.save({ reviewers: [OLD, AGY], reviewBy: null }, { confirm: [OLD.id], secrets: [] })
+    const onScreen = appSettings.getReviewerSettings().reviewers[1]
+    const before = appSettings.getReviewerSettings()
+    const moved: ReviewerSettings = { reviewers: [OLD, { ...AGY, command: '/new/bin/agy' }], reviewBy: null }
+    await reg.signDetected(before, moved)
+    await reg.setSettings(moved)
+    const out = await reg.confirm(AGY.id, canonicalOf(onScreen))
+    expect(out).toMatchObject({ ok: false, changed: true })
+    expect(out.states.trusted).not.toContain(AGY.id)
+    expect(await reg.gate.check(appSettings.getReviewerSettings().reviewers[1])).toMatchObject({ ok: false, refusal: { code: 'AGENT_UNTRUSTED' } })
+    // Shown the moved one, the person's confirm signs it
+    const again = await reg.confirm(AGY.id, canonicalOf(appSettings.getReviewerSettings().reviewers[1]))
+    expect(again).toMatchObject({ ok: true })
+    expect(again.states.trusted).toContain(AGY.id)
   })
 
   it('detection confirms a new detected registration and carries only a trusted one across a move', async () => {
@@ -259,6 +293,15 @@ describe('agentIdOf', () => {
   it('passes an external agent id and refuses anything else', () => {
     expect(agentIdOf(NEW.id)).toBe(NEW.id)
     for (const bad of ['ext_XYZ', 'ext_000000000', '', 5, null, { id: NEW.id }]) expect(() => agentIdOf(bad), String(bad)).toThrow()
+  })
+})
+
+// Ruling R11: what settings.confirmAgent says the person saw, as the renderer sends it
+describe('confirmShownOf', () => {
+  it('passes a string of at most 65,536 characters and refuses anything else', () => {
+    expect(confirmShownOf(canonicalOf(NEW))).toBe(canonicalOf(NEW))
+    expect(confirmShownOf('x'.repeat(65536))).toHaveLength(65536)
+    for (const bad of ['x'.repeat(65537), 5, null, undefined, { shown: 'x' }, ['x']]) expect(() => confirmShownOf(bad), typeof bad).toThrow(/INVALID_AGENT_CONFIRM/)
   })
 })
 
