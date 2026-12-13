@@ -12,6 +12,7 @@ import type { SessionSignal } from '../sessions/sessionSignal'
 import type { McpHttpUrl } from '../mcp/httpUrls'
 import type { LspFileDiagnostics, LspOpenFile, LspServerStatus } from '../lsp/model'
 import type { ChatRollRefusedNotice } from '../chat/types'
+import type { ModelBinding } from '../modelProfiles/types'
 import {
   HOST_FEATURE_EVENTS,
   HOST_FEATURE_ORCH,
@@ -551,6 +552,10 @@ export type HostMessage =
        *  told too. A rename is told as the state the session is in again, `notify` false. An older Host says nothing of it,
        *  and has none to say. */
       customTitle?: string | null
+      /** An OpenCode session's model profile as its row says it now (its record's binding, `HostSession.model`), null for
+       *  none, so the app's tab follows a resume made anywhere that put on a changed profile or dropped a gone one (Task 12
+       *  real run). Absent for any other agent, and from an older Host. */
+      model?: ModelBinding | null
       notify: boolean
     }
   /** An agent chat session's (`acp_`) state, to the apps that yield HOST_YIELD_ACP_SESSIONS: each change its manager tells

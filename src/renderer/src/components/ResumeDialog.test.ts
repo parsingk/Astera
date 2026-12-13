@@ -185,7 +185,8 @@ describe('ResumeDialog wiring for an agent entry', () => {
   const start = dialog.slice(dialog.indexOf('const startAgent = async'), dialog.indexOf('\n  }\n', dialog.indexOf('const startAgent = async')))
 
   it('starts the agent terminal on the conversation with 권한, Slack and the schedule as New Session’s agent terminal start does', () => {
-    expect(start).toContain('continueConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}), ...limitFields })')
+    // Model profiles, Task 7: a profile that changed since the conversation was last open is put to the person
+    expect(start).toContain('continueConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}), ...limitFields }, (d) => confirmModelChange(d, t))')
     expect(start).toContain("registerAgentScheduleAfterStart({ id: r.tab.sessionId, kind: 'terminal', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })")
     // The folder may have gone while the dialog was open: said, and nothing starts
     expect(start.indexOf('window.api.system.pathExists(entry.projectPath)')).toBeLessThan(start.indexOf('continueConversation('))
@@ -233,7 +234,7 @@ describe('ResumeDialog wiring for an agent entry', () => {
   // lock, refusal lines and confirm rules as 터미널 (F1, F7, F8)
   it('starts 대화 on the conversation as New Session’s agent chat start does, and its refusal as 터미널’s', () => {
     const chat = start.slice(start.indexOf("if (kind === 'chat') {"), start.indexOf('const r = await continueConversation('))
-    expect(chat).toContain('continueChatConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) })')
+    expect(chat).toContain('continueChatConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) }, (d) => confirmModelChange(d, t))')
     expect(chat).toContain("registerAgentScheduleAfterStart({ id: r.tab.id, kind: 'chat', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })")
     expect(chat).toContain('onOpenAgentSession?.(r.tab)')
     expect(chat).toContain("setRefusal({ text: tm(r.refusal) ?? '', final: refusalIsFinal(r.refusal) })")

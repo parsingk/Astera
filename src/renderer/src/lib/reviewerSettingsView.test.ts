@@ -10,6 +10,9 @@ import {
   externalNameOf,
   withReviewerAdded,
   withReviewerEdited,
+  withChoiceKept,
+  withReviewByModel,
+  withRequireDifferentModel,
   withReviewerRemoved,
   withSearchJoined,
   withoutKey
@@ -323,5 +326,62 @@ describe('withSearchJoined', () => {
     const empty: ReviewerSettings = { reviewers: [], reviewBy: null }
     expect(withSearchJoined(empty, null, after)).toEqual(after)
     expect(withSearchJoined({ reviewers: [rv(3)], reviewBy: rv(3).id }, null, after)).toEqual({ reviewers: [rv(3), rv(1), rv(2), agy], reviewBy: rv(3).id })
+  })
+})
+
+// Model profiles design 3.7 (Ruling 18): the model profile Settings' reviewer reviews on goes with the reviewer it was picked for
+describe('the reviewer model profile (reviewByModelProfile)', () => {
+  const MP = 'mp_0123456789ab'
+  const on: ReviewerSettings = { reviewers: [rv(1), rv(2)], reviewBy: rv(1).id, reviewByModelProfile: MP }
+
+  it('withReviewByModel picks it beside the chosen reviewer, and clears it with an empty pick', () => {
+    const { reviewByModelProfile: _m, ...off } = on
+    expect(withReviewByModel(off, MP)).toEqual(on)
+    expect(withReviewByModel(on, '')).toEqual(off)
+    // Automatic has no reviewer to pick one for
+    expect(withReviewByModel({ ...off, reviewBy: null }, MP)).toEqual({ ...off, reviewBy: null })
+  })
+
+  it('withChoiceKept keeps it while the choice stays, and drops it when the choice changes or goes to automatic', () => {
+    expect(withChoiceKept(on, { ...on, reviewers: [rv(1), rv(2), rv(3)] })).toEqual({ ...on, reviewers: [rv(1), rv(2), rv(3)] })
+    expect(withChoiceKept(on, { ...on, reviewBy: rv(2).id })).toEqual({ reviewers: [rv(1), rv(2)], reviewBy: rv(2).id })
+    expect(withChoiceKept(on, { ...on, reviewBy: null })).toEqual({ reviewers: [rv(1), rv(2)], reviewBy: null })
+  })
+
+  it('removing the chosen reviewer drops it; removing another keeps it', () => {
+    expect(withReviewerRemoved(on, rv(1).id)).toEqual({ reviewers: [rv(2)], reviewBy: null })
+    expect(withReviewerRemoved(on, rv(2).id)).toEqual({ reviewers: [rv(1)], reviewBy: rv(1).id, reviewByModelProfile: MP })
+  })
+
+  it('a search joined after keeps it beside the same choice', () => {
+    const agy = rv(3, { name: 'Antigravity' })
+    expect(withSearchJoined(on, on, { ...on, reviewers: [...on.reviewers, agy] })).toEqual({ ...on, reviewers: [...on.reviewers, agy] })
+  })
+})
+
+// Model profiles design 3.11 (controller ruling 19): 다른 모델 요구 is for every reviewer, so nothing about the choice drops it
+describe('다른 모델 요구 (reviewRequireDifferentModel)', () => {
+  const on: ReviewerSettings = { reviewers: [rv(1), rv(2)], reviewBy: rv(1).id, reviewRequireDifferentModel: true }
+  const { reviewRequireDifferentModel: _r, ...off } = on
+
+  it('withRequireDifferentModel ticks it as true and unticks it to absent, for automatic too', () => {
+    expect(withRequireDifferentModel(off, true)).toEqual(on)
+    expect(withRequireDifferentModel(on, false)).toEqual(off)
+    expect(withRequireDifferentModel({ ...off, reviewBy: null }, true)).toEqual({ ...off, reviewBy: null, reviewRequireDifferentModel: true })
+  })
+
+  it('stays when the reviewer is chosen again, goes to automatic, or is removed, and when a search joins', () => {
+    expect(withChoiceKept(on, { ...on, reviewBy: rv(2).id })).toEqual({ ...on, reviewBy: rv(2).id })
+    expect(withChoiceKept(on, { ...on, reviewBy: null })).toEqual({ ...on, reviewBy: null })
+    expect(withReviewerRemoved(on, rv(1).id)).toEqual({ reviewers: [rv(2)], reviewBy: null, reviewRequireDifferentModel: true })
+    expect(withReviewerRemoved(on, rv(2).id)).toEqual({ reviewers: [rv(1)], reviewBy: rv(1).id, reviewRequireDifferentModel: true })
+    const agy = rv(3, { name: 'Antigravity' })
+    expect(withSearchJoined(on, on, { ...off, reviewers: [...on.reviewers, agy] })).toEqual({ ...on, reviewers: [...on.reviewers, agy] })
+    expect(withSearchJoined({ ...on, reviewBy: null }, null, { ...off, reviewers: [agy] })).toEqual({ reviewers: [rv(1), rv(2), agy], reviewBy: rv(1).id, reviewRequireDifferentModel: true })
+    // A first read that failed showed it off: the file's tick is taken, so the next save does not turn it off
+    expect(withSearchJoined({ reviewers: [], reviewBy: null }, null, on)).toEqual(on)
+    expect(withSearchJoined({ reviewers: [], reviewBy: null }, null, { reviewers: [], reviewBy: null, reviewRequireDifferentModel: true })).toEqual({ reviewers: [], reviewBy: null, reviewRequireDifferentModel: true })
+    // Survives the store's narrowing unchanged
+    expect(reviewerSettingsOf({ externalReviewers: on.reviewers, reviewBy: on.reviewBy, reviewRequireDifferentModel: true })).toEqual(on)
   })
 })

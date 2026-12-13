@@ -145,6 +145,48 @@ describe('the agent terminal state push (S5b Task 8)', () => {
     expect(told).toEqual([expect.objectContaining({ id: 'agt_0123456789ab', customTitle: '쿠폰 고치기' }), expect.objectContaining({ id: 'agt_ba9876543210', customTitle: null })])
   })
 
+  // Task 12 real run, check 3: the app's tab names the profile an OpenCode session runs on (the status bar's profile side),
+  // and a resume from anywhere changes it. Every state of an OpenCode session carries the row's profile, null for none, so a
+  // tab follows a resume it did not make; an Antigravity session has no profile to say
+  it("carries an OpenCode session's model profile from its row, null for none; an Antigravity session's says nothing of it", () => {
+    const binding = {
+      profileId: 'mp_0123456789ab',
+      revision: 2,
+      name: 'GPT OSS',
+      modelProviderId: 'ollama',
+      modelId: 'qwen3:4b',
+      baseUrl: 'http://127.0.0.1:11434',
+      runtimeId: 'local',
+      billingKind: 'local' as const,
+      authKind: 'local-no-auth' as const
+    }
+    const opencode = (id: string, model?: typeof binding): HostSession => ({
+      ...row(id, true),
+      agent: { id: 'opencode', instanceId: 'ext_2', name: 'OpenCode', adapter: 'pty' },
+      ...(model !== undefined ? { model } : {})
+    })
+    const rows = [opencode('agt_0123456789ab', binding), opencode('agt_ba9876543210'), row('agt_aaaaaaaaaaaa', true)]
+    let cb: ((id: string, s: AgentTerminalSignal) => void) | null = null
+    const terminals: Pick<AgentTerminalsPort, 'subscribe' | 'list' | 'turnOf' | 'record'> = {
+      subscribe: (f) => {
+        cb = f
+        return () => {}
+      },
+      list: () => rows,
+      turnOf: () => ({ alive: true, state: 'working', prompt: null }),
+      record: () => undefined
+    }
+    const sent: HostMessage[] = []
+    const push = attachAgentTerminalPush({ terminals, broadcast: (m) => sent.push(m) })
+    for (const r of rows) cb!(r.id, { state: 'unknown', prompt: null, alive: true, notify: false })
+    expect(sent[0]).toMatchObject({ id: 'agt_0123456789ab', model: binding })
+    expect(sent[1]).toMatchObject({ id: 'agt_ba9876543210', model: null })
+    expect(sent[2]).not.toHaveProperty('model')
+    const told: HostMessage[] = []
+    push.greeted((m) => told.push(m), new Set([HOST_YIELD_AGENT_TERMINALS]))
+    expect(told.map((m) => (m as { model?: unknown }).model)).toEqual([binding, null, undefined])
+  })
+
   it('a throwing broadcast costs the manager nothing', () => {
     const f = fakeTerminals({})
     attachAgentTerminalPush({

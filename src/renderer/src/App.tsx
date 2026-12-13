@@ -69,6 +69,7 @@ import { RemoteRuntimesSettings } from './components/RemoteRuntimesSettings'
 import { PluginsSettings } from './components/PluginsSettings'
 import { ExtensionsSettings } from './components/ExtensionsSettings'
 import { AgentProfilesSettings } from './components/AgentProfilesSettings'
+import { ModelProfilesSettings } from './components/ModelProfilesSettings'
 import { profileOfConversation, spawnPermission } from './components/agentProfilesText'
 import { SecuritySettings } from './components/SecuritySettings'
 import { SECURITY_TAB, type AuditFocus } from './components/securityText'
@@ -190,6 +191,7 @@ import {
   acpRefusalMessage,
   acpTabsToAdopt,
   acpTabOf,
+  acpTabsWithRow,
   acpTabTitle,
   acpTabToOpen,
   canEndAcp,
@@ -1009,6 +1011,7 @@ export default function App(): React.JSX.Element {
     | 'plugins'
     | 'extensions'
     | 'agentProfiles'
+    | 'modelProfiles'
     | 'security'
     | 'worktree'
     | 'history'
@@ -2783,6 +2786,12 @@ export default function App(): React.JSX.Element {
   }
   const syncAgentTerminalsRef = useRef(syncAgentTerminals)
   syncAgentTerminalsRef.current = syncAgentTerminals
+  /** A chat's row as its resume answered it (Task 12 real run): its tab takes it at once, the ref too, so the status bar
+   *  names the profile the resume put on before the next look at the list. */
+  const takeAcpRow = (row: AcpSessionRow): void => {
+    acpTabsRef.current = acpTabsWithRow(acpTabsRef.current, row)
+    setAcpTabs((prev) => acpTabsWithRow(prev, row))
+  }
   /** A session restarted from an ACP session's record opens beside it, on the Host that holds both: through the folder
    *  the first one's calls go through, or on its Runtime. */
   const openAcpRow = (row: AcpSessionRow, runtimeId: string | null, route: string): void => {
@@ -6468,11 +6477,14 @@ export default function App(): React.JSX.Element {
 
   // An Antigravity or OpenCode tab on screen, terminal or chat (release step 7): the status bar shows it as it shows a
   // Claude tab
-  const agentBar = agentBarOf({ terminal: activeAgentId ? agentTabs.find((a) => a.sessionId === activeAgentId) : null, chat: activeAcpId ? acpTabs.find((a) => a.id === activeAcpId) : null }, t)
-  const agentBarId = agentBar?.id ?? null
-  const agentBarRoute = agentBar?.route ?? null
+  const agentBarTerminal = activeAgentId ? (agentTabs.find((a) => a.sessionId === activeAgentId) ?? null) : null
+  const agentBarChat = activeAcpId ? (acpTabs.find((a) => a.id === activeAcpId) ?? null) : null
+  const agentBarId = agentBarTerminal !== null ? agentBarTerminal.sessionId : (agentBarChat?.id ?? null)
+  const agentBarRoute = agentBarTerminal !== null ? agentBarTerminal.route : (agentBarChat?.route ?? null)
   // Facts read for another tab are not this one's: the frame drawn before the poll below starts again for this tab
   const agentBarFacts = agentFacts?.id === agentBarId ? agentFacts : null
+  // An OpenCode tab's facts also give the model it runs on and its tokens (model profiles design 3.6, 3.9)
+  const agentBar = agentBarOf({ terminal: agentBarTerminal, chat: agentBarChat, facts: agentBarFacts }, t)
   // The facts of the Antigravity or OpenCode tab on screen, for its chips: asked as the Claude usage above is, every 3 s
   // while the window shows and again as it takes focus, through the folder the tab's calls go through, and only while
   // that tab is the one shown
@@ -7140,6 +7152,7 @@ export default function App(): React.JSX.Element {
                 acpSessions={acpTabs}
                 acpStatus={acpStatus}
                 onOpenAcp={openAcpRow}
+                onAcpRow={takeAcpRow}
                 agentTerminals={agentTabs}
                 agentBodies={agentBodies}
                 onAgentRow={takeAgentRow}
@@ -7502,6 +7515,8 @@ export default function App(): React.JSX.Element {
             {/* An untitled session (one continued from History starts so) draws no empty item: the bar's gap stays single, as a Claude bar's */}
             {agentBar.title !== '' && <span className="status-item">{agentBar.title}</span>}
             <span className="status-item status-path">{agentBar.cwd}</span>
+            {agentBar.model !== undefined && <span className="status-item">{agentBar.model}</span>}
+            {agentBar.tokens !== undefined && <span className="status-item">{t('modelProfiles.bar.tokens', { n: agentBar.tokens.toLocaleString() })}</span>}
             {agentBar.skipsChecks === true && <span className="status-item">{t('session.usage.agentSkipsChecks')}</span>}
             {/* Only the chips the agent fills (Antigravity: no 5-hour bucket); none for OpenCode or a chat */}
             {agentChipsShown(agentBarFacts) && (
@@ -7756,6 +7771,8 @@ export default function App(): React.JSX.Element {
                     // Agent profiles (Agent Profiles design §8): accounts, MCP servers and permission under one name,
                     // right after the MCP servers they choose from.
                     ['agentProfiles', t('settings.tab.agentProfiles')],
+                    // Model profiles: a named Ollama model an OpenCode session can run on.
+                    ['modelProfiles', t('settings.tab.modelProfiles')],
                     // Security & Access (observe mode design §11): the rules agents' calls are judged by and the record of
                     // those calls, after the profiles they are made as. Its name is English in every language.
                     ['security', SECURITY_TAB],
@@ -8218,6 +8235,7 @@ export default function App(): React.JSX.Element {
                     }}
                   />
                 )}
+                {settingsTab === 'modelProfiles' && <ModelProfilesSettings />}
                 {settingsTab === 'security' && (
                   <SecuritySettings
                     {...(auditRun !== null ? { focus: auditRun } : {})}

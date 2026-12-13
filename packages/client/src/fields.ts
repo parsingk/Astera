@@ -36,6 +36,8 @@ export const JOB_FIELDS = Object.freeze([
   'github',
   // The agent profile the Job's Tasks run as by default, by its id (Agent Profiles design §6)
   'agentProfileId',
+  // The model profile its OpenCode Tasks run on by default, by its id (model profiles design 3.7)
+  'modelProfileId',
   // A registered agent that coordinates instead of an account, and the account its workers run on (release step 2):
   // public like coordinatorAccountId, since MCP's create_task and tasks.create default to the worker account
   'coordinatorAgentId',
@@ -79,15 +81,19 @@ export const TASK_FIELDS = Object.freeze([
   'kind',
   // The agent profile the Task runs as, by its id (Agent Profiles design §6)
   'agentProfileId',
-  // The external agent that works it instead of accounts, by its id (Phase 5 A1)
+  // The external agent that works it instead of accounts, by its id (Phase 5 A1), and the model profile an OpenCode one
+  // runs on, by its id (model profiles design 3.7)
   'externalAgentId',
+  'modelProfileId',
   // What the Task must satisfy, who delegated it (without the caller's key), its revision and the asks for one
   'acceptanceCriteria',
   'delegation',
   'revision',
   'revisionRequests',
-  // Who reviews it, and that it was cancelled (by whom, why, whether its stop was seen)
+  // Who reviews it, whether its reviews must be by another model than its work (model profiles design 3.11), and that it
+  // was cancelled (by whom, why, whether its stop was seen)
   'reviewer',
+  'requireDifferentModel',
   'cancelled',
   // Its last review ran with Claude Code's file-tool protection only (no sandbox on Windows)
   'reviewFileToolsOnly',
@@ -140,7 +146,7 @@ export const RUN_CONFIG_FIELDS = Object.freeze(['id', 'name', 'type'] as const)
  *  sandbox, and what protection that is (`sandbox`, or `deny-only` for Claude Code on Windows). `agent`, `lifecycle` and
  *  `restartOf`: an ACP agent session's agent, where its conversation is, and the session it was restarted from; a
  *  terminal or chat session on an account has none of them. `skipsChecks`: an agent session that runs without permission
- *  checks (release step 11). */
+ *  checks (release step 11). `model`: the model profile an OpenCode agent session was started on (model profiles). */
 export const SESSION_FIELDS = Object.freeze([
   'id',
   'kind',
@@ -158,7 +164,8 @@ export const SESSION_FIELDS = Object.freeze([
   'agent',
   'lifecycle',
   'restartOf',
-  'skipsChecks'
+  'skipsChecks',
+  'model'
 ] as const)
 
 export const CHAT_TURN_FIELDS = Object.freeze(['role', 'text', 'tools'] as const)

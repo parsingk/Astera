@@ -18,13 +18,23 @@ import type { ProcFactory } from '../../sessions/proc'
 import { chosenReviewer, type ExternalReviewer, type ReviewerSettings } from '../../settings/externalReviewers'
 import type { resolveAgentCommand } from '../../acp/spawn'
 import type { checkAgentVersion } from '../../acp/version'
+import type { ModelProfilesPort } from '../../modelProfiles/types'
 import type { OrchServerDeps } from '../command'
 import { checkConfigIdsOf, policyOf } from '../convergence'
-import { chosenAccountReviewer, independenceOf, pickReviewer, sameTaskReviewer } from '../reviewer'
+import {
+  chosenAccountReviewer,
+  differentModelAdvice,
+  independenceOf,
+  modelIdentityOf,
+  modelIndependenceOf,
+  modelRefusal,
+  pickReviewer,
+  sameTaskReviewer
+} from '../reviewer'
 import { workerOf } from '../collabResult'
 import type { AgentInstance } from '../../agents/resolve'
 import type { Provider } from '../../providers/meta'
-import type { ReviewIndependence } from '../types'
+import type { ModelIndependence, ReviewIndependence } from '../types'
 import { openReviewDispatch, workSandboxed, type OrchState } from '../state'
 import { isLifecycleTask, latestOrdinaryWork, lifecycleBriefOf } from '../lifecycleTask'
 import { reviewRevisionOf } from '../revise'
@@ -60,6 +70,10 @@ export interface ExternalReviewDeps {
   resolve?: typeof resolveAgentCommand
   /** Tests replace the version gate (acp/version.ts): an agent older than its preset's minimum does not start. */
   versionCheck?: typeof checkAgentVersion
+  /** The Host's model profiles (model profiles design 3.7), read at each external attempt's start that names one. Absent
+   *  in a process that keeps none (the app's own driver): such an attempt fails MODEL_PROFILE_UNKNOWN, never starts
+   *  without its profile. */
+  modelProfiles?: ModelProfilesPort
 }
 
 export interface ReviewContext {
@@ -234,15 +248,27 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
         reviewHead === undefined
           ? undefined
           : { ...(ownBase !== undefined ? { base: ownBase } : {}), head: reviewHead, ...(folderHead !== reviewHead ? { moved: { now: folderHead ?? null } } : {}) }
-      /** Settings' reviewers, or null when they could not be read (a Gate is open then) or this driver is disposed. */
-      const readSettings = async (ext: ExternalReviewDeps, runs: ExternalReviews): Promise<ReviewerSettings | null> => {
+      // **Whether the reviewer runs another model than the work** (model profiles design 3.11): the work's model is its
+      // Dispatch's binding, or its account's provider. Every review records it; a review requires another model when the
+      // Task asks it (Task.requireDifferentModel) or Settings › 검토자 does (reviewRequireDifferentModel), and then a
+      // reviewer on the same model, or one whose model is unknown, is refused before it runs
+      const workerModel = modelIdentityOf(workerOf(impl, []).instance, impl.modelBinding)
+      /** Settings as this start read them, when it read them. */
+      let settingsRead: ReviewerSettings | undefined
+      const modelAsked = (settings: ReviewerSettings | undefined): { worker: typeof workerModel; required?: true } => ({
+        worker: workerModel,
+        ...(task.requireDifferentModel === true || settings?.reviewRequireDifferentModel === true ? { required: true as const } : {})
+      })
+      /** Settings' reviewers, or null when they could not be read (a Gate is open then) or this driver is disposed.
+       *  `chosenWhy`: the question for the chosen reviewer then, in place of the usual one. */
+      const readSettings = async (ext: ExternalReviewDeps, runs: ExternalReviews, chosenWhy?: (why: string) => string): Promise<ReviewerSettings | null> => {
         try {
           return await ext.settings()
         } catch (e) {
           const why = e instanceof Error ? e.message : String(e)
           // A disposed driver opens no Gate either
           if (runs.disposed()) c.log(`external review of task=${taskId} not started: this driver has been disposed`)
-          else if (chosenRef !== undefined) await gateChosen(`could not read Settings for the chosen reviewer ${chosenRef}: ${why}. ${CHOSEN_ADVICE}`)
+          else if (chosenRef !== undefined) await gateChosen(chosenWhy ? chosenWhy(why) : `could not read Settings for the chosen reviewer ${chosenRef}: ${why}. ${CHOSEN_ADVICE}`)
           else await gate(`could not read the reviewer setting: ${why}`)
           return null
         }
@@ -264,7 +290,10 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
           gate: gateChosen,
           chosenForTask: true,
           record: { independence, ...(reviewHead !== undefined ? { reviewHead } : {}) },
-          madeFor: { reviewer: chosen, again }
+          madeFor: { reviewer: chosen, again },
+          // On the model profile the Task picked for its reviewer (model profiles design 3.7)
+          ...(chosen.modelProfileId !== undefined ? { modelProfileId: chosen.modelProfileId } : {}),
+          model: modelAsked(settings)
         }))
       }
       // A reviewer registered in Settings (an external agent) needs no account, so this comes before the account lookup.
@@ -272,6 +301,7 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
       if (chosen === undefined && externalReviews && c.external) {
         const settings = await readSettings(c.external, externalReviews)
         if (settings === null) return
+        settingsRead = settings
         const reviewer = chosenReviewer(settings)
         if (reviewer)
           return void (await externalReviews.start({
@@ -282,7 +312,11 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
             buildPrompt: (p) => externalPromptOf(c, { taskId, cwd, ...p, ...(judged !== undefined ? { judged } : {}) }),
             gate,
             ...(reviewHead !== undefined ? { record: { reviewHead } } : {}),
-            madeFor: { reviewer: undefined, again }
+            madeFor: { reviewer: undefined, again },
+            // On the model profile Settings picked for its reviewer (reviewByModelProfile), with no collaboration check:
+            // the person picked it there
+            ...(settings.reviewByModelProfile !== undefined ? { modelProfileId: settings.reviewByModelProfile } : {}),
+            model: modelAsked(settings)
           }))
       }
       const accounts = await c.accounts()
@@ -309,6 +343,27 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
         if (!auto)
           return void (await gate(avoid === null ? 'no logged-in account to review with' : `no logged-in account on a provider other than ${avoid}`))
         picked = auto
+      }
+      // The account's model against the work's, before anything opens or starts
+      const modelIndependence: ModelIndependence = modelIndependenceOf(
+        workerModel,
+        modelIdentityOf({ kind: 'account', provider: picked.provider, accountIds: [picked.accountId] }, undefined)
+      )
+      // A chosen account reviewer asks Settings › 검토자 too, read only when it matters (fix round 1): the Task does not
+      // ask already and its model is not known to differ. Settings that cannot be read then are a question that says so
+      if (chosen !== undefined && settingsRead === undefined && task.requireDifferentModel !== true && modelIndependence !== 'different-model' && externalReviews && c.external) {
+        const settings = await readSettings(c.external, externalReviews, (why) =>
+          `Settings could not be read (${why}), so whether this review requires a different model is not known, and the chosen reviewer ${chosenRef} runs ${
+            modelIndependence === 'same-model' ? 'the same model as the work' : "a model not known to differ from the work's"
+          }. Ask again with \`tasks review\` once Settings can be read, or complete the task by hand.`
+        )
+        if (settings === null) return
+        settingsRead = settings
+      }
+      const refusal = modelRefusal(modelAsked(settingsRead).required === true, modelIndependence)
+      if (refusal !== null) {
+        const advice = differentModelAdvice(workerModel, chosen !== undefined)
+        return void (await (chosen !== undefined ? gateChosen(`${refusal} ${advice}`) : gate(`${refusal} ${advice}`)))
       }
       // PTY 를 띄울 경로는 가드를 통과해야 한다 — validator.start 와 같은 이유(Dispatch.cwd 는
       // 오케스트레이션 소켓에서 온 값이고 정규화는 검증이 아니다, ADR-003).
@@ -351,7 +406,8 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
           cwd,
           specPath: '',
           ...(reviewHead !== undefined ? { reviewHead } : {}),
-          ...(independence !== undefined ? { independence } : {})
+          ...(independence !== undefined ? { independence } : {}),
+          modelIndependence
         },
         c.now()
       )

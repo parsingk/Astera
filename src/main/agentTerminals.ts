@@ -8,6 +8,7 @@ import type { Attention, AttentionState } from '../core/sessions/attention'
 import type { PtyLike } from '../core/sessions/pty'
 import type { AgentTerminalInfo, AgentTerminalState, CoreEvents } from '../core/types'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
+import { isModelBillingKind } from '../core/modelProfiles/types'
 
 const STATES: ReadonlySet<unknown> = new Set(['working', 'waiting', 'unknown'])
 const PROMPTS: ReadonlySet<unknown> = new Set(['permission', 'question', null])
@@ -21,6 +22,11 @@ export function agentTerminalStateOf(m: unknown): (AgentTerminalState & { notify
   if (v.title !== undefined && typeof v.title !== 'string') return null
   // The name a person gave the session (release step 7), or null for none; an older Host says nothing of it
   if (v.customTitle !== undefined && v.customTitle !== null && typeof v.customTitle !== 'string') return null
+  // An OpenCode session's model profile (Task 12 real run), or null for none: its provider and model are what the tab
+  // shows, and its billing decides whether the bar shows a count of tokens; nothing else of it goes on. An older Host says
+  // nothing of it
+  const model = v.model === undefined ? undefined : v.model === null ? null : modelOfPush(v.model)
+  if (model === false) return null
   return {
     id: v.id,
     state: v.state as AgentTerminalState['state'],
@@ -28,8 +34,18 @@ export function agentTerminalStateOf(m: unknown): (AgentTerminalState & { notify
     alive: v.alive,
     ...(typeof v.title === 'string' ? { title: v.title } : {}),
     ...(v.customTitle !== undefined ? { customTitle: v.customTitle as string | null } : {}),
+    ...(model !== undefined ? { model } : {}),
     notify: v.notify
   }
+}
+
+/** A push's model profile as the tab keeps it: its provider and model, and its billing when it is one of the kinds; false
+ *  for one that names neither. */
+function modelOfPush(v: unknown): NonNullable<AgentTerminalState['model']> | false {
+  if (typeof v !== 'object' || v === null) return false
+  const m = v as Record<string, unknown>
+  if (typeof m.modelProviderId !== 'string' || m.modelProviderId === '' || typeof m.modelId !== 'string' || m.modelId === '') return false
+  return { modelProviderId: m.modelProviderId, modelId: m.modelId, ...(isModelBillingKind(m.billingKind) ? { billingKind: m.billingKind } : {}) }
 }
 
 /**
@@ -76,12 +92,13 @@ export function createAgentTerminalStates(d: {
       const { notify, ...state } = s
       try {
         // Most pushes carry no title: the one an earlier push carried stays (what a window that mounts later reads). The name a
-        // person gave the session stays the same way through a push that says nothing of it
+        // person gave the session, and its model profile, stay the same way through a push that says nothing of them
         const before = last.get(state.id)
         const kept = {
           ...state,
           ...(state.title === undefined && before?.title !== undefined ? { title: before.title } : {}),
-          ...(state.customTitle === undefined && before?.customTitle !== undefined ? { customTitle: before.customTitle } : {})
+          ...(state.customTitle === undefined && before?.customTitle !== undefined ? { customTitle: before.customTitle } : {}),
+          ...(state.model === undefined && before?.model !== undefined ? { model: before.model } : {})
         }
         if (state.alive) last.set(state.id, kept)
         else last.delete(state.id)

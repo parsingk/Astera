@@ -24,6 +24,7 @@ const COLUMNS: readonly { title: string; of: (c: AgentCapabilities) => Capabilit
   { title: 'Tool approval', of: c => c.permission },
   { title: 'Resume', of: c => c.resume },
   { title: 'Models', of: c => c.modelSelection },
+  { title: 'Model profiles', of: c => c.modelProfiles },
   { title: 'Usage', of: c => c.usage },
   { title: 'Account selection', of: c => c.accountSelection },
   { title: 'Account rolling', of: c => c.accountRolling },

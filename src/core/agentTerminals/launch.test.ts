@@ -321,6 +321,81 @@ describe('terminalLaunchOf', () => {
     })
   })
 
+  // Model profiles (design 3.3): the profile's inline config, which both majors read (measured), merged with the person's
+  // own and with what the ask rule writes there; nothing else of the launch moves
+  describe('a model profile', () => {
+    const ASK = { edit: 'ask', bash: 'ask', webfetch: 'ask' }
+    const modelConfig = {
+      provider: { ollama: { npm: '@ai-sdk/openai-compatible', name: 'Ollama', options: { baseURL: 'http://127.0.0.1:11434/v1' }, models: { 'gpt-oss:20b': { name: 'gpt-oss:20b' } } } },
+      model: 'ollama/gpt-oss:20b',
+      disabled_providers: ['opencode']
+    }
+    const configOf = (l: TerminalLaunch): Record<string, unknown> => JSON.parse(l.env.OPENCODE_CONFIG_CONTENT) as Record<string, unknown>
+    const withoutConfig = (l: TerminalLaunch): TerminalLaunch => {
+      const env = { ...l.env }
+      delete env.OPENCODE_CONFIG_CONTENT
+      return { ...l, env }
+    }
+
+    it('sets the profile inline on a 1.x launch, which otherwise writes no inline config, and leaves the rest as it was', () => {
+      const v1 = { ...base, opencodeVersion: '1.19.6' }
+      for (const ask of [false, true]) {
+        const plain = ok(terminalLaunchOf(reviewer('opencode'), { ...v1, ask }))
+        const l = ok(terminalLaunchOf(reviewer('opencode'), { ...v1, ask, modelConfig }))
+        // 1.x asks through OPENCODE_PERMISSION alone, as before: no permission inline
+        expect(configOf(l), String(ask)).toEqual(modelConfig)
+        expect(withoutConfig(l), String(ask)).toEqual(plain)
+        if (ask) expect(l.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+      }
+    })
+
+    it("merges the profile with the person's own inline config on 1.x", () => {
+      const hostEnv = { OPENCODE_CONFIG_CONTENT: '{"provider":{"x":{}},"theme":"dark"}' }
+      const l = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: '1.19.6', hostEnv, modelConfig }))
+      expect(configOf(l)).toEqual({ provider: { x: {}, ollama: modelConfig.provider.ollama }, theme: 'dark', model: 'ollama/gpt-oss:20b', disabled_providers: ['opencode'] })
+    })
+
+    it('holds both the permission and the profile on 2.x when it asks, and the profile alone under bypass', () => {
+      const v2 = { ...base, opencodeVersion: '2.5.1', opencodeSessionId: 'ses_A' }
+      const asking = ok(terminalLaunchOf(reviewer('opencode'), { ...v2, ask: true, modelConfig }))
+      expect(configOf(asking)).toEqual({ permission: ASK, ...modelConfig })
+      expect(asking.env.OPENCODE_PERMISSION).toBeUndefined()
+      expect(withoutConfig(asking)).toEqual(withoutConfig(ok(terminalLaunchOf(reviewer('opencode'), { ...v2, ask: true }))))
+      const skipping = ok(terminalLaunchOf(reviewer('opencode'), { ...v2, ask: false, skipPermissions: true, modelConfig }))
+      expect(configOf(skipping)).toEqual(modelConfig)
+      expect(skipping.args).toEqual(['--standalone', '--session', 'ses_A', '--auto'])
+    })
+
+    // Review Focus 5: an OpenCode whose version could not be read gets the profile inline, and asks as it did
+    it('sets the profile when the version cannot be read, keeping both permission variables when it asks', () => {
+      const asking = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: null, ask: true, modelConfig }))
+      expect(configOf(asking)).toEqual({ permission: ASK, ...modelConfig })
+      expect(asking.env.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+      expect(asking.status).toBe('plugin')
+      expect(asking.args).toEqual([])
+      const bypass = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: null, ask: false, modelConfig }))
+      expect(configOf(bypass)).toEqual(modelConfig)
+      expect(bypass.env).not.toHaveProperty('OPENCODE_PERMISSION')
+    })
+
+    // Review Focus 1, through the launch: a person's malformed inline config, ask mode and a profile
+    it('gives valid JSON holding both over a malformed inline config of the person', () => {
+      const l = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: '2.5.1', ask: true, hostEnv: { OPENCODE_CONFIG_CONTENT: '{not json' }, modelConfig }))
+      expect(configOf(l)).toEqual({ permission: ASK, ...modelConfig })
+    })
+
+    it('keeps the config folder and status rules as they are', () => {
+      const own = ok(terminalLaunchOf(reviewer('opencode'), { ...base, opencodeVersion: '1.19.6', hostEnv: { OPENCODE_CONFIG_DIR: '/mine' }, modelConfig }))
+      expect(own.status).toBe('none')
+      expect(own.env.OPENCODE_CONFIG_DIR).toBeUndefined()
+      expect(configOf(own)).toEqual(modelConfig)
+    })
+
+    it('gives an agy launch nothing of it', () => {
+      expect(ok(terminalLaunchOf(reviewer('antigravity'), { ...base, modelConfig }))).toEqual(ok(terminalLaunchOf(reviewer('antigravity'), base)))
+    })
+  })
+
   it('a copilot or custom registration is refused', () => {
     expect(terminalLaunchOf(reviewer('copilot'), base)).toHaveProperty('error')
     expect(terminalLaunchOf({ id: 'ext_00000002', name: 'x', command: 'mine', args: [] }, base)).toHaveProperty('error')

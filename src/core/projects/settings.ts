@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { foldPathCase } from '../files/paths'
+import { MODEL_PROFILE_ID } from '../modelProfiles/types'
 import { EXTERNAL_AGENT_ID } from '../settings/externalReviewers'
 import type { DefaultAgent } from '../types'
 
@@ -16,6 +17,7 @@ function isValidMap(obj: unknown): obj is Record<string, string> {
 }
 
 const AGENT_PREFIX = 'agent:'
+const MODEL_PROFILE_PREFIX = 'modelProfile:'
 const AGENT_VALUE = /^(terminal|chat):(ext_[0-9a-f]{8})$/
 
 export class ProjectSettings {
@@ -90,6 +92,24 @@ export class ProjectSettings {
       const ok = !!v && (v.kind === 'terminal' || v.kind === 'chat') && typeof v.id === 'string' && EXTERNAL_AGENT_ID.test(v.id)
       if (!ok) return
       this.map[key] = `${v.kind}:${v.id}`
+    }
+    await this.save()
+  }
+
+  /** The folder's remembered model profile for an OpenCode start: a string entry `modelProfile:<folded path>` = the profile
+   *  id, beside the agent entry and never in it, so the agent entry and its older readers are untouched. Anything that does
+   *  not match an id reads as none. */
+  getDefaultModelProfile(projectPath: string): string | null {
+    const v = this.map[MODEL_PROFILE_PREFIX + this.key(projectPath)] ?? ''
+    return MODEL_PROFILE_ID.test(v) ? v : null
+  }
+
+  async setDefaultModelProfile(projectPath: string, id: string | null): Promise<void> {
+    const key = MODEL_PROFILE_PREFIX + this.key(projectPath)
+    if (id === null) delete this.map[key]
+    else {
+      if (typeof id !== 'string' || !MODEL_PROFILE_ID.test(id)) return
+      this.map[key] = id
     }
     await this.save()
   }

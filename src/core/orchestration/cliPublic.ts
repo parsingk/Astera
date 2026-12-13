@@ -131,7 +131,9 @@ const QUESTION_HIDDEN = ['resolvedBy', 'chosenReviewer'] as const
 // `github` (G7b): a GitHub line's facts for the app's timeline; the public line says them in its summary
 // `externalReviewer`: the app's chip for a review by an external reviewer; the public line says the name in its summary
 // `externalAgent` (Phase 5 A1): the same, for an external agent working a Task
-const FOLLOW_EVENT_HIDDEN = ['body', 'sessionId', 'github', 'externalReviewer', 'externalAgent'] as const
+// `model` (model profiles design 3.7): the app's line for an attempt on a model profile; the public read of it is the
+// attempt's own `modelBinding` (`dispatch-show`)
+const FOLLOW_EVENT_HIDDEN = ['body', 'sessionId', 'github', 'externalReviewer', 'externalAgent', 'model'] as const
 
 // A Job's and a Run's derived fields (the package's DERIVED_FIELDS: outcome, progress, questionsOpen) are not fields
 // of the objects, so they are on neither side of these checks.

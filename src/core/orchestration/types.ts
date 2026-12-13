@@ -8,6 +8,8 @@ import type { GitHubLifecyclePolicy, RunGitHubState } from '../github/lifecycle'
 import type { SandboxKind } from '../types'
 import type { AgentLimitChoice } from '../agentTerminals/limitChoice'
 import type { RunReport } from '../runReport/types'
+import type { ModelBinding } from '../modelProfiles/types'
+import type { ModelUsageTotal } from '../modelProfiles/usage'
 
 export type TaskStatus = 'pending' | 'ready' | 'dispatched' | 'validating' | 'reviewing' | 'completed' | 'failed' | 'blocked'
 export type Outcome = 'succeeded' | 'failed'
@@ -292,6 +294,9 @@ export interface Job {
   /** The agent profile this Job runs as (Agent Profiles design §6), its real id: only the default of its Tasks. It never
    *  picks the coordinator account, and the coordinator starts without it (Astera's own role). */
   agentProfileId?: string
+  /** The model profile its OpenCode Tasks run on by default (model profiles design 3.7), its id: a Task made for an
+   *  OpenCode external agent with no profile of its own takes it when it is made (command.ts newTaskTarget). */
+  modelProfileId?: string
   /** Made by a session that runs in its CLI's sandbox (final fix pass, C3): its coordinator and every worker of its
    *  Tasks start in the sandbox too, whatever profile they name (state.ts workSandboxed). */
   sandboxed?: true
@@ -381,14 +386,12 @@ export interface GitRange {
   head?: string
 }
 
-/** One external agent's usage over a Run (universal agents Task 21c): `attempts` is how many of its attempts reported any,
- *  `tokens` the sum of the token counts it sent and `costs` the sum of its cost, one entry per currency it named. */
-export interface ExternalUsageTotal {
-  agentId: string
-  attempts: number
-  tokens?: { input?: number; output?: number; total?: number; thought?: number; cachedRead?: number; cachedWrite?: number }
-  costs?: { currency: string; amount: number }[]
-}
+/** One external agent's usage over a Run (universal agents Task 21c), on one model (model profiles design 3.9): one row per
+ *  agent, model provider, model, model profile and runtime. `attempts` is how many of its attempts reported any, `tokens`
+ *  the sum of the token counts it sent and `costs` the sum of its cost, one entry per currency it named. An attempt with no
+ *  binding is the `unknown` provider's row. A row stored before model profiles has only the old fields, and reads as that
+ *  key (modelProfiles/usage.ts modelUsageRowsOf). */
+export type ExternalUsageTotal = ModelUsageTotal
 
 export interface JobRun {
   id: string
@@ -553,8 +556,9 @@ export interface Task {
   revisionRequests?: { revision: number; instruction: string; by: string; at: string; key?: string }[]
   /** The Host placed this Task itself (not the app); kept back from the public DTO (TASK_HIDDEN). */
   hostPlaced?: true
-  /** Who reviews this Task: one agent, or the accounts to pick from. */
-  reviewer?: { agentId: string } | { accountIds: string[] }
+  /** Who reviews this Task: one agent, or the accounts to pick from. An OpenCode agent may review on a model profile
+   *  (model profiles design 3.7), its id, read at each review's start (exec/externalReview.ts). */
+  reviewer?: { agentId: string; modelProfileId?: string } | { accountIds: string[] }
   /** The Task was cancelled (`tasks cancel`, universal agents Task 14): by whom (a session id or `'person'`), when, why,
    *  and whether its stop was confirmed: true only once the end of every process the cancel stopped was seen
    *  (Dispatch.exitObserved), or at once when nothing of it was running. Dropped when the Task leaves `failed` in any way
@@ -575,6 +579,10 @@ export interface Task {
    *  it alone, `accountIds` were copied from it then and stay fixed; the profile decides MCP and permission at each
    *  spawn, and one deleted since falls back to implicit there. */
   agentProfileId?: string
+  /** The model profile its OpenCode external agent runs on (model profiles design 3.7), its id: named when it was made,
+   *  or its Job's then. Read at each attempt's start (exec/externalWork.ts), so an attempt after the profile changed runs
+   *  on it as it is then; one archived or deleted since fails the attempt, never runs it without the profile. */
+  modelProfileId?: string
   /** Added by a session that runs in its CLI's sandbox (final fix pass, C3): its workers start in the sandbox too,
    *  whatever profile they name, in whichever Job it is (state.ts workSandboxed). Kept by a run's copy. */
   sandboxed?: true
@@ -635,6 +643,11 @@ export interface Task {
    *  켠다. 검증(validateConfigId)과 독립이고, 둘 다 걸리면 검증이 먼저다 — 컴파일도 안 되는 코드를
    *  읽으라고 에이전트 세션을 태우는 것은 낭비다. */
   reviewRequested?: boolean
+  /** Each review of this Task must be by a different model than the work it reviews (model profiles design 3.11):
+   *  `--require-different-model` on task-create, tasks add and tasks delegate, MCP's requireDifferentModel. A reviewer
+   *  whose model is the same or unknown is refused at the review's start (exec/review.ts, exec/externalReview.ts), as it
+   *  is when Settings › 검토자 asks the same (ReviewerSettings.reviewRequireDifferentModel). Absent means not asked. */
+  requireDifferentModel?: true
   /** `'lifecycle'`: the Run-level Task Astera adds when the last ordinary Task of a GitHub lifecycle Run completes
    *  (GitHub lifecycle design §3). It has no worker of its own. Absent on every other Task. */
   kind?: 'lifecycle'
@@ -792,10 +805,17 @@ export interface Dispatch {
    *  ACP, in the units it reported (universal agents Task 21c): kept apart from every account's tokens and never priced
    *  by Astera. Absent when the agent reported none; never zeros. */
   externalUsage?: { agentId: string } & AcpUsage
+  /** The model profile this external attempt or review ran on, as it was when the attempt started (model profiles design
+   *  3.4, 3.7): written before the agent is spawned. Absent for one on OpenCode's own settings and every other Dispatch. */
+  modelBinding?: ModelBinding
   /** How far the reviewer of this review Dispatch stands from the agent that did the work (universal agents Task 13,
    *  reviewer.ts independenceOf): recorded when the Task's own reviewer (Task.reviewer) took the review, absent for the
    *  automatic choice. It says nothing of the models behind either. */
   independence?: ReviewIndependence
+  /** Whether the reviewer of this review Dispatch ran another model than the work it reviewed (model profiles design
+   *  3.11, reviewer.ts modelIndependenceOf): decided at the review's start from the work's Dispatch's modelBinding and the
+   *  reviewer's account or own binding, for every review. Absent on a review from before it was recorded. */
+  modelIndependence?: ModelIndependence
   /** The revision of the Task this attempt worked on; absent means 1. */
   revision?: number
   /** The worker_done body of this attempt, at most REPORT_MAX characters, the tail kept (`capReport`). */
@@ -891,6 +911,11 @@ export const CANCEL_REASON_MAX = 2_000
  *  a separate session. Neither claims the models behind them differ. */
 export const REVIEW_INDEPENDENCE = ['cross-agent', 'same-agent-separate-session'] as const
 export type ReviewIndependence = (typeof REVIEW_INDEPENDENCE)[number]
+/** Whether a reviewer ran another model than the work it reviewed (model profiles design 3.11): only a model provider
+ *  and model id both sides name says the same or a different model; a side with no model id is unknown, unless the
+ *  providers already differ. */
+export const MODEL_INDEPENDENCE = ['same-model', 'different-model', 'model-unknown'] as const
+export type ModelIndependence = (typeof MODEL_INDEPENDENCE)[number]
 /** Consecutive failure ceiling. On reaching it, the Task is left in the failed terminal state */
 export const FAILURE_LIMIT = 3
 

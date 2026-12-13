@@ -21,10 +21,12 @@ import {
   runGatedForTask,
   type OrchState
 } from './state'
+import { MODEL_PROFILE_ID } from '../modelProfiles/types'
+import { modelBindingOf } from '../modelProfiles/store'
 import { latestImplDispatch } from './convergence'
 import { stampResultMessages } from './inbox'
 import { isLifecycleTask } from './lifecycleTask'
-import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, REVIEW_INDEPENDENCE, capReport, isResultKey } from './types'
+import { ACCEPTANCE_ITEM_MAX, ACCEPTANCE_MAX, DELEGATION_KEY_MAX, MODEL_INDEPENDENCE, REVIEW_INDEPENDENCE, capReport, isResultKey } from './types'
 import { splitLegacyRuns, type LegacyRun } from './legacy'
 
 /** Cutoff for discarding a finished Run. The same 30 days as SchedulerConfigStore's ENTRY_TTL_MS */
@@ -194,9 +196,15 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
     else delete t.revisionRequests
   }
   if (t.hostPlaced !== undefined && t.hostPlaced !== true) delete t.hostPlaced
+  // A different model required of its reviews (model profiles design 3.11): true or nothing
+  if (t.requireDifferentModel !== undefined && t.requireDifferentModel !== true) delete t.requireDifferentModel
+  // The model profile its OpenCode agent runs on (model profiles design 3.7): a profile id or nothing (final review M2)
+  if (t.modelProfileId !== undefined && !(typeof t.modelProfileId === 'string' && MODEL_PROFILE_ID.test(t.modelProfileId))) delete t.modelProfileId
   if (t.reviewer !== undefined) {
     const r = obj(t.reviewer)
-    if (r && isStr(r.agentId)) t.reviewer = { agentId: r.agentId }
+    // An external reviewer keeps the model profile it reviews on (model profiles design 3.7), a profile id only
+    if (r && isStr(r.agentId))
+      t.reviewer = { agentId: r.agentId, ...(typeof r.modelProfileId === 'string' && MODEL_PROFILE_ID.test(r.modelProfileId) ? { modelProfileId: r.modelProfileId } : {}) }
     else if (r && Array.isArray(r.accountIds) && r.accountIds.length > 0 && r.accountIds.every(isStr)) t.reviewer = { accountIds: r.accountIds }
     else delete t.reviewer
   }
@@ -224,10 +232,18 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
   }
 }
 
-/** Narrows a Dispatch record's `revision`, `report` and `independence` in place. */
+/** Narrows a Dispatch record's `revision`, `report`, `independence`, `modelIndependence` and `modelBinding` in place. */
 function narrowDispatchExtras(d: Record<string, unknown>): void {
   if (d.revision !== undefined && !isRev(d.revision, 1)) delete d.revision
+  // The model profile its attempt ran on (model profiles design 3.10): a whole binding, its own fields only (modelBindingOf),
+  // or nothing (final review M2), so the timeline never says "undefined · undefined"
+  if (d.modelBinding !== undefined) {
+    const binding = modelBindingOf(d.modelBinding)
+    if (binding !== undefined) d.modelBinding = binding
+    else delete d.modelBinding
+  }
   if (d.independence !== undefined && !(REVIEW_INDEPENDENCE as readonly unknown[]).includes(d.independence)) delete d.independence
+  if (d.modelIndependence !== undefined && !(MODEL_INDEPENDENCE as readonly unknown[]).includes(d.modelIndependence)) delete d.modelIndependence
   // Whether a cancel's stop was seen (universal agents Task 14): a boolean or nothing
   if (d.exitObserved !== undefined && typeof d.exitObserved !== 'boolean') delete d.exitObserved
   if (d.report !== undefined) {

@@ -197,6 +197,29 @@ describe('ACP sessions through remoteSessions (S5 Task 9)', () => {
     expect((facts?.body as { model: unknown }).model).toBe('OPENAI_API_KEY: [redacted]')
   })
 
+  // Model profiles Task 9 (design 3.6, 3.9): an OpenCode chat's facts carry what its record kept of each turn's usage, by
+  // model, and the model it runs now, its model option split at the first '/'. Another agent's chat carries neither.
+  it("an OpenCode chat's facts carry its usage by model and the model it runs now; another agent's chat neither", async () => {
+    const h = rig()
+    const usage = [{ agentId: 'ext_0000abcd', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: 'mp_0123456789ab', runtimeId: 'local', billingKind: 'local', attempts: 1, tokens: { input: 3 } }]
+    const model = [{ id: 'model', name: 'Model', type: 'select', category: 'model', currentValue: 'ollama/qwen3:4b', options: [] }] as never
+    const opencode = (id: string): HostSession => ({ ...row(id), agent: { id: 'opencode', instanceId: 'ext_0000abcd', name: 'OpenCode', adapter: 'acp' } })
+    h.acp.record = ((id: string) => (id === ACP || id === THEIRS ? { createdBy: 'controller:c1', configOptions: model, usage } : undefined)) as never
+    // Gemini (the rig's rows): nothing new
+    const gemini = (await h.remote.read('sessions-facts', { id: ACP }))?.body as Record<string, unknown>
+    expect(gemini).not.toHaveProperty('modelUsage')
+    expect(gemini).not.toHaveProperty('observedModel')
+    h.acp.rows = () => [opencode(ACP), opencode(THEIRS)]
+    const facts = (await h.remote.read('sessions-facts', { id: ACP }))?.body as Record<string, unknown>
+    expect(facts.modelUsage).toEqual(usage)
+    expect(facts.observedModel).toEqual({ modelProviderId: 'ollama', modelId: 'qwen3:4b' })
+    // A record with no usage yet and no model option says neither
+    h.acp.record = (id: string) => (id === ACP ? { createdBy: 'controller:c1', configOptions: [] } : undefined)
+    const bare = (await h.remote.read('sessions-facts', { id: ACP }))?.body as Record<string, unknown>
+    expect(bare).not.toHaveProperty('modelUsage')
+    expect(bare).not.toHaveProperty('observedModel')
+  })
+
   it('sessions-facts serves the options with the agent\'s text redacted', async () => {
     const h = rig()
     h.acp.record = (id: string) => (id === ACP ? { createdBy: 'controller:c1', configOptions: [] } : undefined)
@@ -324,6 +347,47 @@ describe('sessions-resume through remoteSessions (S5 Task 10)', () => {
     expect(theirs.status).toBe(403)
     expect(error(theirs)).toContain(THEIRS)
     expect(h.acp.resume).not.toHaveBeenCalledWith(THEIRS, expect.anything(), expect.anything())
+  })
+
+  // Model profiles, Task 7: a person accepts a model profile that changed; an agent may not accept it for them
+  it('passes acceptModelChange on, answers MODEL_PROFILE_CHANGED 409 with its details, and refuses the acceptance to an agent', async () => {
+    const h = rig()
+    let marks = 0
+    const marked = () => void (marks += 1)
+    const details = { change: { kind: 'changed', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434' }, to: { modelId: 'qwen3:4b', baseUrl: 'http://127.0.0.1:11434' } }, terminalKeepsLast: false }
+    const changed = Object.assign(new Error('model profile GPT OSS changed since this conversation started'), { code: 'MODEL_PROFILE_CHANGED', details })
+    h.acp.resume.mockRejectedValueOnce(changed)
+    expect(await h.remote.change('sessions-resume', { id: ACP }, marked)).toEqual({ status: 409, body: { error: changed.message, code: 'MODEL_PROFILE_CHANGED', details } })
+    expect(marks).toBe(0)
+    expect(await h.remote.change('sessions-resume', { id: ACP, acceptModelChange: true }, marked)).toEqual({ status: 200, body: row(ACP) })
+    expect(h.acp.resume).toHaveBeenLastCalledWith(ACP, { checkpoint: false, acceptModelChange: true }, { callerBoxed: false })
+    await h.remote.change('sessions-resume', { id: ACP, checkpoint: true, acceptModelChange: true }, marked)
+    expect(h.acp.resume).toHaveBeenLastCalledWith(ACP, { checkpoint: true, acceptModelChange: true }, { callerBoxed: false })
+    // A switch, with no value
+    const flag = (await h.remote.change('sessions-resume', { id: ACP, acceptModelChange: 'yes' }, marked))!
+    expect(flag.status).toBe(400)
+    expect(error(flag)).toContain('--accept-model-change')
+    // An agent, on its own session too, may not accept the change for the person; a person's controller may
+    h.acp.resume.mockClear()
+    const agent = await h.call('sessions-resume', { id: ACP, acceptModelChange: true }, h.controller('c1', 'agent'))
+    expect(agent.status).toBe(403)
+    expect(error(agent)).toContain('person')
+    expect(h.acp.resume).not.toHaveBeenCalled()
+    expect((await h.call('sessions-resume', { id: ACP, acceptModelChange: true }, h.controller('c1', 'person'))).status).toBe(200)
+    expect((await h.call('sessions-resume', { id: ACP, acceptModelChange: true }, h.cli)).status).toBe(200)
+  })
+
+  // Ruling 29: a chat reopened on its model profile whose agent did not take the profile's model, a 424 with its reason
+  it('answers MODEL_PROFILE_NOT_SELECTABLE as a 424 with its reason, and marks nothing', async () => {
+    const h = rig()
+    let marks = 0
+    const refused = Object.assign(new Error('OpenCode does not offer ollama/qwen3:4b'), { code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'model-not-offered', agent: 'OpenCode' })
+    h.acp.resume.mockRejectedValueOnce(refused)
+    expect(await h.remote.change('sessions-resume', { id: ACP, acceptModelChange: true }, () => void (marks += 1))).toEqual({
+      status: 424,
+      body: { error: refused.message, code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'model-not-offered' }
+    })
+    expect(marks).toBe(0)
   })
 
   it('sessions-resume from a sandboxed session is passed on as boxed, so the manager refuses it', async () => {

@@ -10,6 +10,7 @@ import type { PresetKey } from '../settings/externalReviewers'
 import type { TerminalLaunch } from './launch'
 import type { NotedThread } from '../slack/threadNote'
 import type { AgentLimitChoice, AgentLimitWait } from './limitChoice'
+import type { ModelBinding } from '../modelProfiles/types'
 
 export type { AgentLimitChoice, AgentLimitWait } from './limitChoice'
 
@@ -46,6 +47,21 @@ export interface AgentTerminalRecord {
   /** The session's last start gave the agent its skip flag (release step 11: the tab's status bar says so); absent for
    *  none. Written at the start and at each resume from what that start did, so a resume under a changed setting rewrites it. */
   skipsChecks?: true
+  /** The model profile an OpenCode session was started on (model profiles design 3.10), as it was then; absent for one
+   *  started on OpenCode's own settings. */
+  modelBinding?: ModelBinding
+  /** The earlier models its conversation may still be on (design 3.5): an OpenCode 2.x terminal goes on with the
+   *  conversation's last model, so a profile change it accepted keeps the model it left, listed after the profile's at
+   *  each start. Never the binding's own model; beside `modelBinding`, never in it. Absent for none. */
+  modelKept?: string[]
+  /** The bindings it held before `modelBinding`, oldest first (final review I1): a model change it accepted on reopen, or
+   *  a profile gone and accepted, leaves the binding it was on here, so the answers its conversation gave on that model
+   *  stay counted under that profile and its billing (readOpencodeUsage). Host-internal: no row or answer carries it.
+   *  Absent for none, and in a record from before it, which reads as having held only `modelBinding`. */
+  modelHeld?: ModelBinding[]
+  /** When it was last started: its create, then each resume (design 3.5: a new session on its conversation is compared
+   *  against the one started last). Absent in a record from before it; `createdAt` stands for it then. */
+  startedAt?: string
   ask: boolean
   status: TerminalLaunch['status']
   statusReason?: string

@@ -944,7 +944,7 @@ astera jobs    list   [--status <pending|paused|scheduled|waiting|running|comple
 astera jobs    get    --id <jobId | runId>
 astera jobs    run    --id <jobId>
 astera jobs    wait   --id <jobId>  [--timeout-ms <n>]
-astera jobs    create --objective <text> [--cwd <path>] [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--agent-profile <id|name>]
+astera jobs    create --objective <text> [--cwd <path>] [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]] [--agent-profile <id|name>] [--model-profile <id|name>]
 astera jobs    create-from-source --source <sourceId> --item <itemId> --project <projectId> [--concurrency <n>] [--coordinator-account <accountId>] [--coordinator-provider <claude|codex>] [--coordinator-agent <agentId> [--worker-account <accountId>]] [--convergence [--max-fix-attempts <n>] [--max-review-rounds <n>] [--blocking-severity <high|medium>] [--max-total-minutes <n>]] [--github-lifecycle [--github-checks <name,...>]]
 
 astera runs    list   [--job <jobId>] [--project <path>]
@@ -957,8 +957,8 @@ astera runs    checks --id <runId>
 astera runs    reconverge --id <runId>
 
 astera tasks   list   [--run <runId>] [--status <s>] [--ready] [--brief]
-astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>]
-astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--validate <configId,…>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--key <text>]
+astera tasks   add    [--job <jobId> | --run <runId>] --spec <text|-> [--account <id,…>] [--agent-profile <id|name>] [--external-agent <ext_id>] [--title <text>] [--deps <json array>] [--parent <taskId>] [--validate <configId,…>] [--review] [--reviewer <accountId|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--require-different-model]
+astera tasks   delegate --run <runId> --objective <text|-> --agent <accountId,…|ext_id> [--acceptance <text>] [--validate <configId,…>] [--title <text>] [--deps <json array>] [--review] [--reviewer <accountId,…|ext_id>] [--model-profile <id|name>] [--reviewer-model-profile <id|name>] [--require-different-model] [--key <text>]
 astera tasks   result --task <taskId> [--revision <n>]
 astera tasks   revise --task <taskId> --instruction <text|-> [--key <text>]
 astera tasks   review --task <taskId> --reviewer <accountId|ext_id> [--revision <n>] [--require-independent]
@@ -999,6 +999,9 @@ astera agent-profiles audit   [--all]
 astera agent-profiles audit-ignore   <key> [--note <text>]
 astera agent-profiles audit-unignore <key>
 
+astera model-profiles list
+astera model-profiles show --id <profileId|name>
+
 astera audit   list    [--session <sessionId>] [--job <jobId>] [--run <runId>] [--task <taskId>] [--agent-profile <id|name>] [--action <action>] [--decision <allow|would-deny|unknown|blocked>] [--since <time>] [--until <time>] [--before-id <recordId>] [--limit <n>]
 astera audit   summary [--session <sessionId>] [--job <jobId>] [--run <runId>] [--task <taskId>] [--agent-profile <id|name>] [--action <action>] [--decision <allow|would-deny|unknown|blocked>] [--since <time>] [--until <time>]
 
@@ -1021,11 +1024,11 @@ astera mcp     status                    would mcp serve work here: the Host, MC
 astera sessions list  [--status <alive|ended|working|waiting|unknown>] [--provider <claude|codex>] [--project <path>] [--acp]
 astera sessions read   --id <sessionId> [--lines <n>] [--turns <n>]
 astera sessions send   --id <sessionId> --text <text|-> [--no-enter] [--wait [--timeout-ms <n>]]
-astera sessions create [--account <accountId>] [--agent-profile <id|name>] [--agent <ext_id>] --cwd <path> [--kind <terminal|chat>] [--title <text>] [--prompt <text|->] [--roll-accounts <id,…>] [--unattended <hold|deny-after-60s>]
+astera sessions create [--account <accountId>] [--agent-profile <id|name>] [--agent <ext_id>] [--model-profile <id|name>] --cwd <path> [--kind <terminal|chat>] [--title <text>] [--prompt <text|->] [--roll-accounts <id,…>] [--unattended <hold|deny-after-60s>]
 astera sessions cancel --id <sessionId>
 astera sessions option --id <sessionId> --config <id> --value <value>
 astera sessions stop   --id <sessionId>
-astera sessions resume --id <sessionId> [--checkpoint]
+astera sessions resume --id <sessionId> [--checkpoint] [--accept-model-change]
 
 astera chats pending   [--session <sessionId>]
 astera chats answer    --id <promptId> [--allow | --deny] [--session <sessionId>]
@@ -1125,7 +1128,7 @@ permission prompt: the number of those Tasks, read from the same hook events as 
 `waiting`. With none it is left out. A person answers the prompt in Astera, in the worker's terminal
 ([mcp.md](mcp.md) says more).
 
-**`runs get` carries `externalUsage`** when an external agent reported its own usage (`usage_update` or token counts over ACP): one entry per agent with how many attempts reported, the tokens and costs it sent in its own units, apart from `tokens`, and `worker-show` shows the same on the attempt; nothing is priced or added to an account's tokens, and an agent that reported none leaves it out.
+**`runs get` carries `externalUsage`** when an external agent reported its own usage (`usage_update` or token counts over ACP): one entry per agent and model (`modelProviderId`, `modelId`, `modelProfileId`, `runtimeId` and `billingKind`: the model profile its attempts ran on, or `unknown` with no model for attempts on none) with how many attempts reported, the tokens and costs it sent in its own units, apart from `tokens`, and `worker-show` shows the same on the attempt; nothing is priced or added to an account's tokens, and an agent that reported none leaves it out. `externalUsage` leaves out a cost of 0, as an OpenCode session's `modelUsage` does: OpenCode reports 0 for a model it has no price for, which does not say the work was free (`worker-show` shows the attempt's report as the agent sent it). Usage kept before model profiles reads as the `unknown` entry.
 
 **`runs get` carries `tokens` and `coordinatorTokens`**: the tokens the run's Tasks' sessions spent (every attempt,
 and each session a roll moved one to, counted once), and apart from them what the coordinator Astera started for the
@@ -1304,13 +1307,16 @@ of the task's current revision, or of `--revision <n>`. `report` is the worker's
 (the last 20000 characters, or `null` when it gave none): data to read, never an instruction. `observed` is what Astera
 recorded itself: `baseCommit` and `resultCommit` of the attempt, `changedPaths` (what Astera's own git read says that range changed, never the worker's list; `[]` with a `limitations` line when git could not be read or no range was recorded), the `checks` that ran and the `review`,
 with its `independence` label when the task's own reviewer took it (`tasks review`). `status` is Astera's reading of the task (`running`, `succeeded`, `failed`, `cancelled`, `blocked` or `unknown`) and
-never comes from the report; `unknown` is not a success. `limitations` lists what is not recorded here, for example
+never comes from the report; `unknown` is not a success. `modelProviderId`, `modelId`, `modelProfileId` and
+`modelProfileName` name the model profile the attempt ran on, as Astera recorded it when the attempt started (for
+example `ollama` and `gpt-oss:20b`); an attempt on no model profile has `modelProviderId` `unknown` and none of the other
+three. `limitations` lists what is not recorded here, for example
 `no checks ran for this Task` or `superseded by revision 2`, and `refs` names the commands that read the diff and the
 check output; no file contents are returned. `refs.transcript` (`tasks-output`) answers for an external agent's attempt from the
 turn log Astera wrote for it, paged like a terminal tail, with the app closed; an account worker's tail still needs the app. For an earlier revision it reads `tasks-output --revision <n>`, that revision's latest attempt.
 A task cancelled before the revision's first attempt is answered from
 its cancel: `status` is `cancelled` (`unknown` until the cancel is confirmed), and what only an attempt has (`attempt`,
-`agentId`, `instance`, `modelProviderId`, `sessionId`, `report`, `baseCommit`, `resultCommit`, `review`,
+`agentId`, `instance`, the model fields, `sessionId`, `report`, `baseCommit`, `resultCommit`, `review`,
 `refs.diff` and `refs.transcript`) is left out. A `--revision` above the task's is a 2; any other revision with no attempt, and an id nothing
 has, are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host.
 
@@ -1377,7 +1383,10 @@ with 5. From inside a sandboxed session, a task whose worker would not start in 
 account id or a registered external agent's `ext_` id that `agents eligible --run <runId> --role reviewer` lists as
 eligible, whichever agent did the work. No pair of agents is preferred. The reviewer is kept as the task's own, so
 every later review of the task is that reviewer's too, whatever Settings chooses (an external reviewer chosen there
-included). A completed task goes back to reviewing and Astera starts the review of its current revision; the tasks
+included). A reviewer chosen with `tasks review --reviewer` runs on OpenCode's own settings unless the task names a
+reviewer profile for it (`tasks add --reviewer-model-profile`, kept when the same agent is named again): the model
+profile picked under Settings › Reviewer applies only when Settings choose the reviewer, even when you name the same
+agent. A completed task goes back to reviewing and Astera starts the review of its current revision; the tasks
 waiting on it go back to pending until it completes again, and a run that has ended runs again. The reviewer judges the
 range from the task's own base to the head its last attempt recorded (`git diff <base>..<head>`, in its brief with the
 paths it changes), not the folder as it is now: when the folder has moved on since, by another task's commit or your
@@ -1391,13 +1400,22 @@ review starts. In a run a person made with `run-create` from their own shell, th
 `note`: what the verdict sends back is theirs to start with `worker-start`. The answer is the task and the review:
 
 ```json
-{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"reviewing","reviewer":{"accountIds":["acc_x1"]}},"review":{"reviewer":"acc_x1","independence":{"sameAgent":false,"sameProvider":false,"label":"cross-agent"}}}}
+{"ok":true,"data":{"task":{"id":"tsk_7","runId":"run_9f8e","title":"Fix the parser","status":"reviewing","reviewer":{"accountIds":["acc_x1"]}},"review":{"reviewer":"acc_x1","independence":{"sameAgent":false,"sameProvider":false,"label":"cross-agent","model":"different-model"}}}}
 ```
 
 `independence` says how the reviewer stands to the agent that did the work: `sameAgent` when it is the same external
 agent or shares an account with it, `sameProvider` when both are the same catalog agent (`claude`, `codex`, or one
 external agent's entry), and the `label`, `cross-agent` or `same-agent-separate-session`. The label never says the
-models behind them differ. The review records the label, and `tasks result` shows it beside the review.
+models behind them differ. The review records the label, and `tasks result` shows it beside the review. `model` says
+whether the models differ: `different-model`, `same-model` or `model-unknown`, from the work's model and the
+reviewer's (see *A review says whether its reviewer ran a different model* below); a model profile that is archived
+or deleted names no model, so it is `model-unknown`. The human output puts it beside the label when the work or the
+reviewer runs on a model profile: `reviewer ext_0a1b2c3d (cross-agent, different-model)`; a review where neither does
+(Claude Code and Codex accounts) prints the label alone, `reviewer acc_x1 (cross-agent)`, and the JSON says `model`
+on every review. When the task or Astera's settings require a different model and `model` is not
+`different-model`, the answer's `review.modelRefusal` says the review will be refused when it starts, and why (the
+human output adds `the review will be refused when it starts: …`); the task still goes to reviewing, and the refusal
+comes as a question then.
 `--require-independent` refuses the agent that did the work with a 6 (`the reviewer is the same agent that did the
 work`). `--revision <n>` says which revision you mean: an earlier one is a 6 (`revision <n> is superseded`), since an
 old revision's result never stands for the work now, and one above the task's is a 2. It is a 6 for any other status
@@ -2185,11 +2203,11 @@ astera policies rules-add --effect allow --action git.remote.write --at 0
 
 **`mcp serve` is for an MCP client to launch, not for a person to type**: its stdout carries the MCP
 protocol. It connects to the Host of this profile, starting one when none answers, and serves
-fifty-one tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
+fifty-two tools that create, plan, run, observe, answer, stop and resume Jobs, read and use
 sessions when Settings allows it, read pull requests, CI and issues on GitHub and, when Settings
 allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
 read the How It Works records of a project
-and regenerate one, list the agent profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to, ask for a revision, put it before a chosen reviewer and cancel it, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
+and regenerate one, list the agent profiles, the model profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to, ask for a revision, put it before a chosen reviewer and cancel it, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
 Settings (CLI tab). The ten Job tools that change something (`create_job`, `create_task`, `delegate_task`, `request_revision`, `request_review`, `cancel_task`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`) take an optional `requestId`, and so do `send_message`, `create_session`, the four
 GitHub writes (`create_pr`, `retry_ci`, `create_job_from_issue`, `reconverge_run`), `create_job_from_source` and
@@ -2236,6 +2254,10 @@ or Codex, and each chat session. A session's id is the one `ASTERA_SESSION` hold
   version could not be read starts in OpenCode's own mode). A chat with no choice of its own follows Astera's
   permission mode, and only `sessions list` settles it for that chat: the answer of `sessions create` or a
   resume leaves it out.
+- `model`, for an OpenCode agent session started with `sessions create --model-profile` (below): the model
+  profile it started on, as it was then (`profileId`, `name`, `modelProviderId`, `modelId`, `baseUrl` and the
+  rest). `--human` prints `[<modelProviderId> · <modelId>]` after the title, and `sessions read --human` starts
+  with a `model:` line naming it. It is left out for every other session.
 - `sources`, where the Host reads each fact of the session: `status`, `prompt`, `usage` and
   `conversation`. Each is `hooks`, `statusline`, `rollout`, `transcript` or `chat`, or `none` when that
   agent and kind give the Host no way to read it. A fact with no source is reported unknown, never idle.
@@ -2570,6 +2592,115 @@ astera sessions resume --id agt_0123456789ab
   same id, folder and title. One that never reported a conversation is a 6 (start a new session), and so
   are one that runs and one whose registration is gone or no longer opens in a terminal. `--checkpoint`
   is a 2. From inside an agent session, only the session that started it stops or resumes it.
+
+**`sessions create --agent <ext_id> --model-profile <id|name>` starts an OpenCode agent session on a model
+profile**, in a chat or with `--kind terminal` in its own terminal: the model profile (an id or a name from
+`model-profiles list`) names an Ollama model, and OpenCode starts on it rather than on its own settings. The
+Host checks the profile's Ollama first (the model is there and takes tools), and the row names what it
+started on in `model`.
+
+```sh
+astera sessions create --agent ext_0a1b2c3d --kind terminal --cwd . --model-profile "GPT OSS"
+```
+
+- Beside an account (no `--agent`) it is a 2, and so is a flag with no value.
+- An unknown profile is a 4 (`MODEL_PROFILE_UNKNOWN`) and an archived one a 6 (`MODEL_PROFILE_ARCHIVED`). An
+  agent that is not OpenCode is a 2 (`MODEL_PROFILE_UNSUPPORTED`, `reason` `agent`), and so is a start on a
+  remote Runtime (`reason` `runtime`): a profile belongs to the computer whose Astera keeps it. An Ollama that
+  does not pass the check is a 1 (`MODEL_PROFILE_CHECK_FAILED`, with a `reason` such as `unreachable`,
+  `model-missing` or `no-tools`). From inside an agent session, a profile not allowed in collaboration is a 5
+  (`MODEL_PROFILE_NOT_ALLOWED`). Each names its code in `error.details.code`, and its reason in
+  `error.details.reason`.
+- A refused start starts nothing, and never falls back to another model, another profile or OpenCode's own
+  settings.
+- **`sessions resume`** starts a session on its model profile again, in a chat (natively or with `--checkpoint`) and in
+  a terminal. When the profile's model or address changed since the session started, or the profile was archived or
+  deleted, nothing is started and it is a 6 (`MODEL_PROFILE_CHANGED`). Its `error.details.details` says what changed:
+  `change` is `changed` with the model and address it was `from` and is now `to`, or `gone` with `from`, and
+  `terminalKeepsLast` is true for an OpenCode 2.x terminal, which goes on with the conversation's last model whatever
+  the profile says (pick another with `/models` there). Run it again with `--accept-model-change` to go on: on the
+  profile as it is now, or for one that is gone on OpenCode's own settings, and the session keeps that from then on. An
+  agent may not accept it for the person: `--accept-model-change` from inside an agent session is a 5.
+- **A chat reopened on its model profile answers on the profile's model.** A chat that `sessions resume` reopens in
+  place, and a new chat Astera opens on its conversation from History, is set to the profile's model once the
+  conversation is open and before any prompt is sent to it, through the chat's `model` option as `sessions option` sets
+  it (OpenCode 2.x otherwise goes on with the conversation's last model), and a model picked in the chat before is not
+  kept. When OpenCode offers no model option, does not offer the profile's model or does not take it, no prompt is
+  sent, the agent is closed, the session is left as it was, and it is a 1 (`MODEL_PROFILE_NOT_SELECTABLE`, `reason`
+  `no-model-option`, `model-not-offered` or `refused`). A checkpoint restart, like a chat started afresh, begins on the
+  profile's model already; a terminal goes on as above.
+
+```sh
+astera sessions resume --id agt_0123456789ab --accept-model-change
+```
+
+**Tasks, Jobs and reviewers run OpenCode on a model profile too.** `tasks add --external-agent <ext_id>` and `tasks
+delegate --agent <ext_id>` take `--model-profile <id|name>` for an OpenCode agent, and `--reviewer-model-profile
+<id|name>` for an OpenCode `--reviewer`; `jobs create --model-profile <id|name>` gives a Job a default, which a task
+made for an OpenCode agent with no profile of its own takes when it is made. Each is stored as the profile's id.
+
+```sh
+astera tasks add --run <runId> --spec "fix the parser" --external-agent ext_0a1b2c3d --model-profile "GPT OSS"
+```
+
+- A profile is refused as `sessions create` refuses one: for any other worker or reviewer, accounts included (a 2,
+  `MODEL_PROFILE_UNSUPPORTED`, `reason` `agent`), from a remote Runtime (`reason` `runtime`), when nobody made it (a 4,
+  `MODEL_PROFILE_UNKNOWN`) or it is archived (a 6, `MODEL_PROFILE_ARCHIVED`), and from inside an agent session when it
+  is not allowed in collaboration (a 5, `MODEL_PROFILE_NOT_ALLOWED`). A task that only takes its Job's profile is not
+  asked that last question: the person picked it for the Job.
+- **Each attempt reads the profile as it is when it starts**, checks its Ollama after the agent's version check, and
+  records what it ran on in its dispatch's `modelBinding` (`dispatch-show`); the run's timeline names the model. An
+  attempt after the profile changed runs on it as it is then. One whose profile is archived or gone by then, or whose
+  Ollama does not answer, fails into a question with the code (`MODEL_PROFILE_ARCHIVED`, `MODEL_PROFILE_UNKNOWN`,
+  `MODEL_PROFILE_CHECK_FAILED` and its reason), and never runs without it.
+- The reviewer Settings choose reviews on the model profile picked for it under Settings › Reviewer when it is
+  OpenCode; a task's own reviewer reviews on the one the task gave it. `tasks review --reviewer` keeps that profile when
+  it names the same agent again, and drops it for another. A reviewer it names never takes Settings' profile, the same
+  agent Settings choose included: with no profile of the task's it runs on OpenCode's own settings.
+
+**A review says whether its reviewer ran a different model, and a task may require one.** Every review records, when
+it starts, how the reviewer's model stands to the work's: `different-model`, `same-model` or `model-unknown`. A model is
+an account's provider (`anthropic` for Claude Code, `openai` for Codex, with no model of its own recorded) or the model
+profile an external agent runs on (its model provider and model id); an external agent on no model profile has an
+unknown model. Two different providers are `different-model`; the same provider and model id are `same-model`; the same
+provider where either names no model id (two accounts of one provider among them) is `model-unknown`. The profile and
+its address never count: two profiles on the same Ollama model are the same model. `tasks result` shows it as
+`observed.review.modelIndependence`, and `tasks review` as `independence.model`.
+
+```sh
+astera tasks add --run <runId> --spec "fix the parser" --account acc_c1 --review --require-different-model
+```
+
+- `--require-different-model` on `tasks add` and `tasks delegate` makes each review of the task require a different
+  model (the task's `requireDifferentModel`); so does Settings › Reviewer's *Require a different model* box, for every
+  review. Either is enough.
+- When one is required, a reviewer on the same model, or one whose model is unknown, is refused when the review starts:
+  an account before anything opens, an external agent once its model profile is read and before it is spawned. The
+  reviewer never runs, and the task is blocked with a question giving the reason `the reviewer runs the same model as
+  the work, or its model is unknown`. A task's own reviewer refused so can be replaced with `tasks review --reviewer`.
+  An external agent's work that ran on no model profile has an unknown model, so no reviewer would do (account work has a
+  known provider): its question says to run the work on a
+  model profile, turn off the box or make the task again without the flag, or complete it by hand.
+- A task's own account reviewer on another provider than the work never needs Settings read; Settings are read
+  for the box when the reviewer's model is not known to differ from the work's, and Settings that cannot be read are a
+  question saying so.
+- A task added to a job's plan with `--require-different-model` keeps it in the copy every run of the job makes.
+- Without either, every review runs as before; only the recorded `model` is new.
+
+**An OpenCode session's usage is kept by model.** `sessions read` of an OpenCode chat or terminal carries
+`modelUsage`: one entry per model it ran on (the fields of `runs get`'s `externalUsage`), with the answers that
+reported and their tokens. Each answer counts under the model that gave it: under the session's model profile while
+that is the profile's model, and on no profile (`billingKind` `unknown`) after another was picked. A chat's comes from
+what OpenCode reported at the end of each turn; a terminal's is read from OpenCode's own conversation store, never
+written, and an ended terminal keeps what was last read. A total counts every kind of token, cached reads and writes
+included: the one OpenCode reported, else (an OpenCode 2.x store keeps none) the sum of the counts it kept. A terminal's
+costs are OpenCode's own US-dollar figures (a cost of 0 is left out), and a chat's usage carries no cost: what OpenCode
+reports of it is the session's running total, not a turn's. `modelUsage` is left out when nothing is known or the store
+cannot be read; `sessions list` rows and any other agent's sessions carry none. Astera's status bar shows the model
+OpenCode says the session runs on now (a chat's model setting, a terminal's last answer), with the profile's beside it
+when the two differ (after `/models`, or another model picked in the chat's model menu), and the session's tokens. A
+session whose usage is all local billing (an Ollama profile, and no other model answered) shows the model alone there:
+its tokens stay in `sessions read` and `runs get`.
 
 **`runs stop` is reversible, which is why it is not called cancel.** It closes the run's open worker
 dispatches, stops the run's coordinator session when it has one, and pauses the run. A run that has

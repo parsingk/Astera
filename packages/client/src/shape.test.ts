@@ -538,6 +538,59 @@ describe('publicFor', () => {
     expect(publicFor('sessions-create', row)).toEqual(shown)
   })
 
+  // Model profiles (Task 5): an OpenCode session started on a model profile names the model it started on, in its row and
+  // in what `sessions read` answers
+  it("keeps the model an OpenCode session started on, in its row and its read", () => {
+    const model = {
+      profileId: 'mp_0123456789ab',
+      revision: 2,
+      name: 'GPT OSS',
+      modelProviderId: 'ollama',
+      modelId: 'gpt-oss:20b',
+      baseUrl: 'http://127.0.0.1:11434',
+      runtimeId: 'local',
+      billingKind: 'local',
+      authKind: 'local-no-auth'
+    }
+    expect(pkg.SESSION_FIELDS).toContain('model')
+    const row = { id: 'agt_0123456789ab', kind: 'terminal', title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown', model }
+    expect(publicFor('sessions-list', [row])).toEqual([row])
+    expect(publicFor('sessions-create', row)).toEqual(row)
+    expect(publicFor('sessions-read', { id: 'agt_0123456789ab', kind: 'terminal', alive: true, model, screen: [], scrollback: [] })).toEqual({
+      id: 'agt_0123456789ab',
+      kind: 'terminal',
+      alive: true,
+      model,
+      screen: [],
+      scrollback: []
+    })
+  })
+
+  // Task 12 real run, check 5: `sessions read` of an OpenCode terminal or chat carries its usage by model, which the public
+  // shaping used to drop. A Claude or Codex read carries none and reads as before
+  it("keeps an OpenCode session's usage by model in its read, a terminal's and a chat's; a Claude or Codex read is unchanged", () => {
+    const modelUsage = [
+      { agentId: 'ext_0000c0de', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: 'mp_0123456789ab', runtimeId: 'local', billingKind: 'local', attempts: 2, tokens: { input: 2046, output: 11, cachedRead: 4, total: 2061 } },
+      { agentId: 'ext_0000c0de', modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { input: 3, output: 1, total: 4 }, costs: [{ currency: 'USD', amount: 0.25 }] }
+    ]
+    const terminal = { id: 'agt_0123456789ab', kind: 'terminal', alive: true, cols: 80, rows: 24, screen: [], scrollback: [], modelUsage, raw: 'x' }
+    const { raw: _raw, ...terminalShown } = terminal
+    expect(publicFor('sessions-read', terminal)).toEqual(terminalShown)
+    const chat = { id: 'acp_0123456789ab', kind: 'chat', alive: true, turns: [], pending: null, modelUsage }
+    expect(publicFor('sessions-read', chat)).toEqual(chat)
+    // A Claude terminal and a Codex chat: nothing added, nothing else kept
+    expect(publicFor('sessions-read', { id: 's1', kind: 'terminal', alive: true, cols: 80, rows: 24, screen: ['hi'], scrollback: [], raw: 'x' })).toEqual({
+      id: 's1',
+      kind: 'terminal',
+      alive: true,
+      cols: 80,
+      rows: 24,
+      screen: ['hi'],
+      scrollback: []
+    })
+    expect(publicFor('sessions-read', { id: 'c1', kind: 'chat', alive: true, turns: [], pending: null, threadId: 't' })).toEqual({ id: 'c1', kind: 'chat', alive: true, turns: [], pending: null })
+  })
+
   it('객체가 아닌 것은 그대로 둔다', () => {
     expect(publicFor('jobs-list', [])).toEqual([])
     expect(publicFor('questions-get', null)).toBe(null)

@@ -293,7 +293,11 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
             platform: process.platform,
             clientVersion: 'host',
             ...externalReviewIo(log),
-            treeState: trackedTreeState
+            treeState: trackedTreeState,
+            // The Host's model profiles (model profiles design 3.7), the port sessions start on, read at each review start
+            get modelProfiles() {
+              return d.deps().modelProfiles
+            }
           }
         }
       : {})
@@ -316,7 +320,11 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
           clientVersion: 'host',
           ...externalReviewIo(log),
           treeState: trackedTreeState,
-          permissionMode: () => readAgentPermissionMode(settingsPath)
+          permissionMode: () => readAgentPermissionMode(settingsPath),
+          // The Host's model profiles (model profiles design 3.7), read at each attempt's start that names one
+          get modelProfiles() {
+            return d.deps().modelProfiles
+          }
         }
       })
     : undefined

@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { BUILTIN_CATALOG, catalogEntry, catalogIdOf, customEntry } from './catalog'
 import { statusFrom } from './evidence'
 import { ROLES, type Capability } from './types'
@@ -34,7 +37,7 @@ describe('built-in agent catalog', () => {
     }
   })
 
-  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A), in a conversation session (S5 real run) and a terminal session (S5b real run); OpenCode cancel, a terminal session (S5b real run) and the roles and chat capabilities from release step 3 runs (R3, 2026-12-11)', () => {
+  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A), in a conversation session (S5 real run) and a terminal session (S5b real run); OpenCode cancel, a terminal session (S5b real run), the roles and chat capabilities from release step 3 runs (R3, 2026-12-11), and model profiles and usage from the model profiles real runs (2026-12-13)', () => {
     const supported: string[] = []
     for (const e of BUILTIN_CATALOG.filter(x => x.kind !== 'native')) {
       const { roles, ...rest } = e.capabilities
@@ -45,8 +48,8 @@ describe('built-in agent catalog', () => {
       'google-antigravity configOptions', 'google-antigravity interactive', 'google-antigravity permission', 'google-antigravity reasoningSelection',
       'google-antigravity resume', 'google-antigravity streaming', 'google-antigravity structuredChat', 'google-antigravity terminalSession', 'google-antigravity toolCalls',
       'google-antigravity worker',
-      'opencode cancel', 'opencode configOptions', 'opencode coordinator', 'opencode interactive', 'opencode modelSelection', 'opencode reviewer',
-      'opencode streaming', 'opencode structuredChat', 'opencode terminalSession', 'opencode toolCalls', 'opencode worker',
+      'opencode cancel', 'opencode configOptions', 'opencode coordinator', 'opencode interactive', 'opencode modelProfiles', 'opencode modelSelection', 'opencode reviewer',
+      'opencode streaming', 'opencode structuredChat', 'opencode terminalSession', 'opencode toolCalls', 'opencode usage', 'opencode worker',
     ])
   })
 
@@ -249,8 +252,51 @@ describe('catalog reasons and keys', () => {
   it('limitResume is supported for claude and codex', () => {
     for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.limitResume.status, id).toBe('supported')
   })
+  // Ruling 31: the Model Profile Gate passed in real runs (task-12-run-report.md, Runs 1-4 of 2026-12-13), so OpenCode's
+  // model profiles and its usage carry real-account records beside their contract rows, and statusFrom makes them supported
+  it('model profiles and usage: the 2026-12-13 Runs 1-4 are real-account records beside the contract rows', () => {
+    const oc = catalogEntry('opencode')!
+    for (const cap of ['modelProfiles', 'usage'] as const) {
+      const evidence = oc.capabilities[cap].evidence!
+      const real = evidence.filter(e => e.kind === 'real-account')
+      expect(real.length, cap).toBeGreaterThan(0)
+      for (const e of real) expect(e, cap).toMatchObject({ date: '2026-12-13', platform: 'win32' })
+      expect(real.some(e => e.version === '2.5.1'), cap).toBe(true)
+      expect(real.map(e => e.ref).join(' '), cap).toMatch(/Run 1/)
+      // the contract rows stay
+      expect(evidence.some(e => e.kind === 'contract'), cap).toBe(true)
+    }
+    const refs = (cap: 'modelProfiles' | 'usage'): string => oc.capabilities[cap].evidence!.filter(e => e.kind === 'real-account').map(e => e.ref).join(' ')
+    for (const said of ['acp_1e59235aa853', 'acp_e9dbdd21813e', 'acp_7655940addbb', 'agt_563e21688614']) expect(refs('modelProfiles'), said).toContain(said)
+    expect(refs('usage')).toContain('job_4b0f14bf8dc506ff')
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'evidence.ts'), 'utf8')
+    const comment = src.slice(src.indexOf('// Model profiles (Ollama) for OpenCode'), src.indexOf("agentId: 'opencode', capability: 'modelProfiles'"))
+    expect(comment).toContain('Runs 1-4')
+    expect(comment).not.toContain('still lacks')
+  })
+  it('model profiles: OpenCode only, supported; its usage is the reported kind, also supported', () => {
+    const oc = catalogEntry('opencode')!
+    expect(oc.modelProviderHints).toEqual(['ollama'])
+    expect(oc.capabilities.modelProfiles.status).toBe('supported')
+    expect(oc.capabilities.modelProfiles.evidence!.map(e => e.ref)).toEqual(expect.arrayContaining(['src/core/modelProfiles/store.test.ts', 'src/core/modelProfiles/start.test.ts', 'src/host/agentTerminals.test.ts', 'src/host/acpSessions.test.ts']))
+    expect(oc.capabilities.usage).toMatchObject({ status: 'supported', value: 'reported' })
+    expect(oc.capabilities.usage.evidence!.map(e => e.ref)).toEqual(expect.arrayContaining(['src/core/modelProfiles/usage.test.ts', 'src/core/agentHistory/opencodeUsage.test.ts']))
+    for (const id of ['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli']) {
+      expect(catalogEntry(id)!.capabilities.modelProfiles.status, id).toBe('unsupported')
+    }
+    expect(customEntry('ext_0123abcd', 'Mine').capabilities.modelProfiles.status).toBe('unsupported')
+    // the other ACP agents still report no usage
+    for (const id of ['google-antigravity', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli']) expect(catalogEntry(id)!.capabilities.usage.value, id).toBe('unavailable')
+  })
+  it('claude and codex keep every capability they had', () => {
+    for (const id of ['claude', 'codex']) {
+      const { modelProfiles, ...rest } = catalogEntry(id)!.capabilities
+      expect(modelProfiles).toEqual({ status: 'unsupported' })
+      expect(Object.keys(rest).sort()).toEqual(['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'limitResume', 'mcp', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage'])
+    }
+  })
   it('every entry has exactly the contract capability keys', () => {
-    const keys = ['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'limitResume', 'mcp', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage']
+    const keys = ['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'limitResume', 'mcp', 'modelProfiles', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage']
     for (const e of BUILTIN_CATALOG) expect(Object.keys(e.capabilities).sort()).toEqual(keys)
   })
 })

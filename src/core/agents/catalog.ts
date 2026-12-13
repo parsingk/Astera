@@ -43,6 +43,7 @@ function nativeCaps(id: string, usageReported: boolean): AgentCapabilities {
     resume: cap(id, 'resume', true, 'native' as const),
     fork: cap(id, 'fork', false),
     modelSelection: cap(id, 'modelSelection', true),
+    modelProfiles: cap(id, 'modelProfiles', false),
     reasoningSelection: cap(id, 'reasoningSelection', false),
     configOptions: cap(id, 'configOptions', false),
     usage: usageReported ? cap(id, 'usage', true, 'reported' as const) : cap(id, 'usage', false, 'unavailable' as const),
@@ -78,9 +79,12 @@ function acpCaps(id: string): AgentCapabilities {
     fork: cap(id, 'fork', false),
     // The chat picks the model, thought level and mode from the agent's own config options (session/set_config_option); a row the agent does not offer is absent.
     modelSelection: cap(id, 'modelSelection', true),
+    // A model profile (Ollama) starts OpenCode only; no other ACP agent reads one.
+    modelProfiles: cap(id, 'modelProfiles', id === 'opencode'),
     reasoningSelection: cap<boolean>(id, 'reasoningSelection', !NO_REASONING_AGENTS.includes(id), undefined, NO_REASONING_AGENTS.includes(id) ? NO_REASONING_REASON : undefined),
     configOptions: cap(id, 'configOptions', true),
-    usage: cap(id, 'usage', false, 'unavailable' as const),
+    // OpenCode's own reports (ACP prompt results, and its store for terminals) give usage; the other ACP agents report none.
+    usage: id === 'opencode' ? cap(id, 'usage', true, 'reported' as const) : cap(id, 'usage', false, 'unavailable' as const),
     accountSelection: cap(id, 'accountSelection', false),
     accountRolling: cap(id, 'accountRolling', false),
     // Only Antigravity's terminal sessions are built to wait out a limit; with no real record it reads unverified, and the other ACP agents report no quota.
@@ -135,6 +139,7 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
     id: 'opencode', name: 'OpenCode', publisher: 'SST', stage: 'stable', presetKey: 'opencode',
     launch: { command: 'opencode', args: ['acp'], transport: 'stdio' },
     upstream: { docs: 'https://opencode.ai/docs/cli/acp/', registryId: 'opencode' },
+    modelProviderHints: ['ollama'],
   }),
   acp({
     id: 'gemini-cli', name: 'Gemini CLI', publisher: 'Google', stage: 'legacy', presetKey: 'gemini',

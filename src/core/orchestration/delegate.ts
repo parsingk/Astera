@@ -37,9 +37,15 @@ export interface DelegateRequest {
    *  unchecked against the Run's Job. Absent: none. */
   validate?: string[]
   target: DelegateTarget
+  /** `--model-profile`: the model profile an OpenCode worker runs on, by id or name, still unchecked. */
+  modelProfile?: string
   deps: string[]
   review: boolean
   reviewer?: DelegateTarget
+  /** `--reviewer-model-profile`: the model profile an OpenCode reviewer runs on, by id or name, still unchecked. */
+  reviewerModelProfile?: string
+  /** `--require-different-model` (model profiles design 3.11): each review must be by another model than the work. */
+  requireDifferentModel: boolean
   key?: string
 }
 
@@ -95,6 +101,14 @@ export function parseDelegation(args: Record<string, unknown>): { ok: true; req:
     if (typeof t === 'string') return no(t)
     reviewer = t
   }
+  // The model profiles (model profiles design 3.7): a value each, checked by the command's ports
+  const models: { modelProfile?: string; reviewerModelProfile?: string } = {}
+  for (const [key, flag] of [['modelProfile', '--model-profile'], ['reviewerModelProfile', '--reviewer-model-profile']] as const) {
+    if (args[key] === undefined) continue
+    const v = text(args[key])
+    if (v === null) return no(`${flag} needs a value: a model profile id or name (from \`model-profiles list\`)`)
+    models[key] = v.trim()
+  }
   const deps = args.deps ?? []
   if (!Array.isArray(deps) || !deps.every((d) => typeof d === 'string' && d !== '')) return no('--deps must be a JSON array of task ids')
   let key: string | undefined
@@ -113,9 +127,11 @@ export function parseDelegation(args: Record<string, unknown>): { ok: true; req:
       ...(acceptance !== undefined ? { acceptance } : {}),
       ...(validate !== undefined ? { validate } : {}),
       target,
+      ...models,
       deps: deps as string[],
       review: args.review === true,
       ...(reviewer !== undefined ? { reviewer } : {}),
+      requireDifferentModel: args.requireDifferentModel === true,
       ...(key !== undefined ? { key } : {})
     }
   }
@@ -142,9 +158,21 @@ const reviewerOf = (t: DelegateTarget, accountIds?: string[]): NonNullable<Task[
 const sameList = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
   (a ?? []).length === (b ?? []).length && (a ?? []).every((x, i) => x === (b ?? [])[i])
 
-/** Whether a Task this key made is the same request: its stored title, spec, criteria, checks, worker, deps, review and
- *  reviewer. What Astera derived (the sandbox mark, the inherited agent profile) is not the caller's and is not compared. */
-export function sameDelegation(task: Task, req: DelegateRequest): boolean {
+/** The ids a retry's model profiles name, read from the store (DelegatePorts.modelProfileIdOf): null for a name or id the
+ *  store does not have, or a store that cannot be read, which matches no stored id. `job` is the Run's Job's profile, which
+ *  a Task that named none may have taken. */
+export interface NamedProfileIds {
+  worker?: string | null
+  reviewer?: string | null
+  job?: string
+}
+
+/** Whether a Task this key made is the same request: its stored title, spec, criteria, checks, worker, deps, review,
+ *  reviewer, whether its reviews require a different model (model profiles design 3.11), and the model profiles of its
+ *  worker and reviewer (model profiles design 3.7, fix round 1), compared by the
+ *  ids `ids` resolves the request's names to. What Astera derived (the sandbox mark, the inherited agent profile) is not
+ *  the caller's and is not compared; a model profile the Task took from its Job matches a retry that again names none. */
+export function sameDelegation(task: Task, req: DelegateRequest, ids: NamedProfileIds = {}): boolean {
   const worker = 'externalAgentId' in req.target
     ? task.externalAgentId === req.target.externalAgentId && (task.accountIds?.length ?? 0) === 0
     : task.externalAgentId === undefined && sameList(task.accountIds, accountIdsOf(req.target.accounts))
@@ -156,6 +184,13 @@ export function sameDelegation(task: Task, req: DelegateRequest): boolean {
       : 'agentId' in want
         ? 'agentId' in has && has.agentId === want.agentId
         : 'accountIds' in has && sameList(has.accountIds, want.accountIds)
+  const workerProfile =
+    req.modelProfile === undefined
+      ? task.modelProfileId === undefined || task.modelProfileId === ids.job
+      : typeof ids.worker === 'string' && task.modelProfileId === ids.worker
+  const hasReviewerProfile = has !== undefined && 'agentId' in has ? has.modelProfileId : undefined
+  const reviewerProfile =
+    req.reviewerModelProfile === undefined ? hasReviewerProfile === undefined : typeof ids.reviewer === 'string' && hasReviewerProfile === ids.reviewer
   return (
     task.title === req.title &&
     task.spec === req.spec &&
@@ -164,17 +199,31 @@ export function sameDelegation(task: Task, req: DelegateRequest): boolean {
     worker &&
     sameList(task.deps, req.deps) &&
     (task.reviewRequested === true) === req.review &&
-    reviewer
+    (task.requireDifferentModel === true) === req.requireDifferentModel &&
+    reviewer &&
+    workerProfile &&
+    reviewerProfile
   )
 }
 
 /** The Task a key already made in this Run, answered again (200, nothing started), or the refusal of a key reused for
- *  another request (409). Null when the key is new to the Run, or no key was given. */
-export function keyedAnswer(s: OrchState, req: DelegateRequest): Reply | null {
+ *  another request (409). Null when the key is new to the Run, or no key was given. The model profiles the request names
+ *  are read from the store only when a Task is there to compare with (`profileIdOf`). */
+export async function keyedAnswer(
+  s: OrchState,
+  req: DelegateRequest,
+  profileIdOf: (named: string) => Promise<string | null>
+): Promise<Reply | null> {
   if (req.key === undefined) return null
   const made = s.tasks.find((t) => t.runId === req.runId && t.delegation?.key === req.key)
   if (made === undefined) return null
-  if (!sameDelegation(made, req)) return conflict(`the key ${req.key} was used for a different delegation in this Run`)
+  const job = s.jobs.find((j) => j.id === s.runs.find((r) => r.id === req.runId)?.jobId)?.modelProfileId
+  const ids: NamedProfileIds = {
+    ...(req.modelProfile !== undefined ? { worker: await profileIdOf(req.modelProfile) } : {}),
+    ...(req.reviewerModelProfile !== undefined ? { reviewer: await profileIdOf(req.reviewerModelProfile) } : {}),
+    ...(job !== undefined ? { job } : {})
+  }
+  if (!sameDelegation(made, req, ids)) return conflict(`the key ${req.key} was used for a different delegation in this Run`)
   return { status: 200, body: { task: made, deduplicated: true } }
 }
 
@@ -199,7 +248,11 @@ export interface DelegatePorts {
   callerBoxed: boolean
   /** task-create's checks of a new Task's worker in this Run (command.ts), with the coordinator's refusal of an external
    *  agent lifted, since Astera places this Task: the ids it runs on and the agent profile it inherits, or the refusal. */
-  target(runId: string, target: DelegateTarget): Promise<{ ok: true; accountIds?: string[]; externalAgentId?: string; agentProfileId?: string } | { ok: false; reply: Reply }>
+  target(
+    runId: string,
+    target: DelegateTarget,
+    modelProfile?: string
+  ): Promise<{ ok: true; accountIds?: string[]; externalAgentId?: string; agentProfileId?: string; modelProfileId?: string } | { ok: false; reply: Reply }>
   /** tasks add's check of `--validate`'s ids against the Run's Job (its run configurations, and the plugins that offer
    *  checks): the refusal, or null when each may be named. */
   checks(runId: string, ids: string[]): Promise<Reply | null>
@@ -209,6 +262,15 @@ export interface DelegatePorts {
   eligible(runId: string, role: 'worker' | 'reviewer'): Promise<EligibleAgent[] | Reply>
   /** task-create's refusal while the Run is carried through GitHub (its lifecycle Task is open), or null. */
   carried(s: OrchState, runId: string): Reply | null
+  /** task-create's check of `--reviewer-model-profile` (command.ts reviewerOnModelProfile): the reviewer on the profile,
+   *  by its id, or the refusal (no OpenCode reviewer, a profile that cannot be named here). */
+  reviewerModelProfile(
+    reviewer: NonNullable<Task['reviewer']> | undefined,
+    named: string
+  ): Promise<{ ok: true; reviewer?: NonNullable<Task['reviewer']> } | { ok: false; reply: Reply }>
+  /** The id of the model profile `named` names, by id or name, archived included, for comparing a retry (keyedAnswer);
+   *  null when the store does not have it or cannot be read. */
+  modelProfileIdOf(named: string): Promise<string | null>
   commit(r: Res<Task>): Promise<Reply>
 }
 
@@ -223,10 +285,11 @@ export async function delegateTask(io: DelegatePorts, args: Record<string, unkno
   if (!s.runs.some((r) => r.id === req.runId)) return notFound(`unknown run: ${req.runId}`)
   const who = delegatorRefusal(s, io.caller, req.runId)
   if (who) return who
-  // A retry is answered before anything is asked again: the agent it named may be gone since, and the Task stands
-  const again = keyedAnswer(s, req)
+  // A retry is answered before anything is asked again: the agent it named may be gone since, and the Task stands. Only
+  // the ids of the model profiles it names are read, to compare them; a profile archived since still compares.
+  const again = await keyedAnswer(s, req, io.modelProfileIdOf)
   if (again) return again
-  const target = await io.target(req.runId, req.target)
+  const target = await io.target(req.runId, req.target, req.modelProfile)
   if (!target.ok) return target.reply
   const workers = await io.eligible(req.runId, 'worker')
   if (!Array.isArray(workers)) return workers
@@ -249,13 +312,18 @@ export async function delegateTask(io: DelegatePorts, args: Record<string, unkno
     if (refused) return refused
     reviewer = reviewerOf(named, ids)
   }
+  if (req.reviewerModelProfile !== undefined) {
+    const on = await io.reviewerModelProfile(reviewer, req.reviewerModelProfile)
+    if (!on.ok) return on.reply
+    reviewer = on.reviewer
+  }
   if (req.validate !== undefined) {
     const refused = await io.checks(req.runId, req.validate)
     if (refused) return refused
   }
   // The state again: the checks above awaited, and a second delegate with this key may have landed meanwhile
   const latest = io.state()
-  const raced = keyedAnswer(latest, req)
+  const raced = await keyedAnswer(latest, req, io.modelProfileIdOf)
   if (raced) return raced
   const carried = io.carried(latest, req.runId)
   if (carried) return carried
@@ -269,12 +337,14 @@ export async function delegateTask(io: DelegatePorts, args: Record<string, unkno
       ...(target.accountIds !== undefined ? { accountIds: target.accountIds } : {}),
       ...(target.externalAgentId !== undefined ? { externalAgentId: target.externalAgentId } : {}),
       ...(target.agentProfileId !== undefined ? { agentProfileId: target.agentProfileId } : {}),
+      ...(target.modelProfileId !== undefined ? { modelProfileId: target.modelProfileId } : {}),
       ...(io.callerBoxed ? { sandboxed: true } : {}),
       ...(req.review ? { reviewRequested: true } : {}),
       ...(req.acceptance !== undefined ? { acceptanceCriteria: req.acceptance } : {}),
       ...(req.validate !== undefined ? { validateConfigIds: req.validate } : {}),
       delegation: { by: io.caller.agent ? io.caller.sessionId : 'person', ...(req.key !== undefined ? { key: req.key } : {}), at: io.now },
       ...(reviewer !== undefined ? { reviewer } : {}),
+      ...(req.requireDifferentModel ? { requireDifferentModel: true as const } : {}),
       hostPlaced: true
     },
     io.now

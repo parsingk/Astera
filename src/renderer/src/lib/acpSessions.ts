@@ -9,6 +9,7 @@ import { CHECKPOINT_FROM, NATIVE_RESUME_FROM, type AcpLifecycle } from '../../..
 import { LANGS, t, type Message, type MessageKey } from '../../../core/i18n'
 import type { ChatAnswer } from '../../../core/chat/types'
 import { callErrorText, createFactsReader, readFacts, remoteCall, type RemoteFacts } from './remoteSessions'
+import { modelOf, modelProfileRefusalMessage, sameModel, type TabModel } from './modelProfilesText'
 import { acpStartRefusalMessage } from './spawnErrors'
 import type { AcpConfigOptionFact } from './acpModelControl'
 
@@ -115,7 +116,7 @@ export function headerActionsOf(f: Pick<AcpFacts, 'lifecycle' | 'resume' | 'load
  *  and a first prompt only when given. Nothing a start with --agent refuses (an account, a profile, a roll, a kind). The
  *  form's "권한 확인 없이 실행" (release step 5, Task 7a) goes either way it is given: unticked, the session's requests open
  *  cards even under the app-wide bypass. */
-export function createAgentSessionArgs(f: { agentId: string; cwd: string; title: string; prompt: string; slack?: boolean; bypassPermissions?: boolean }): Record<string, unknown> {
+export function createAgentSessionArgs(f: { agentId: string; cwd: string; title: string; prompt: string; slack?: boolean; bypassPermissions?: boolean; modelProfile?: string }): Record<string, unknown> {
   const title = f.title.trim()
   const prompt = f.prompt.trim()
   return {
@@ -124,7 +125,8 @@ export function createAgentSessionArgs(f: { agentId: string; cwd: string; title:
     ...(title ? { title } : {}),
     ...(prompt ? { prompt } : {}),
     ...(f.slack === true ? { slack: true } : {}),
-    ...(typeof f.bypassPermissions === 'boolean' ? { bypassPermissions: f.bypassPermissions } : {})
+    ...(typeof f.bypassPermissions === 'boolean' ? { bypassPermissions: f.bypassPermissions } : {}),
+    ...(typeof f.modelProfile === 'string' && f.modelProfile !== '' ? { modelProfile: f.modelProfile } : {})
   }
 }
 
@@ -144,6 +146,8 @@ export interface AcpSessionRow {
   customTitle?: string
   /** The chat's permission requests are answered by Astera itself (the Host's `skipsChecks`). */
   skipsChecks?: true
+  /** The model profile the session started on (the Host's `model`): the status bar names its provider and model. */
+  model?: TabModel
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -174,6 +178,8 @@ export interface AcpTabRef {
   agentId?: string
   /** The Host's row says the chat runs without permission checks: the status bar says so. Absent otherwise. */
   skipsChecks?: true
+  /** The provider and model of the profile the session runs on (the Host's `model`): the status bar says them. Absent otherwise. */
+  model?: TabModel
 }
 
 /** A tab for a row reached through `route`. */
@@ -189,7 +195,8 @@ export function acpTabOf(row: AcpSessionRow, route: string): AcpTabRef {
     lifecycle: row.lifecycle ?? null,
     ...(customTitle !== null ? { customTitle } : {}),
     ...(typeof row.agent?.id === 'string' && row.agent.id !== '' ? { agentId: row.agent.id } : {}),
-    ...(row.skipsChecks === true ? { skipsChecks: true as const } : {})
+    ...(row.skipsChecks === true ? { skipsChecks: true as const } : {}),
+    ...(modelOf(row.model) !== null ? { model: modelOf(row.model)! } : {})
   }
 }
 
@@ -199,6 +206,21 @@ export function acpTabOf(row: AcpSessionRow, route: string): AcpTabRef {
 export function withAcpRow(tab: AcpTabRef, row: AcpSessionRow): AcpTabRef {
   const next = acpTabOf(row, tab.route)
   return next.customTitle ? { ...next, title: tab.title } : next
+}
+
+/** The tabs after a row of one of them, the answer of its resume (Task 12 real run): that tab through withAcpRow at once,
+ *  so the status bar names the profile the resume put on without waiting for the next look at the list. The same list when
+ *  no tab is the row's or nothing changed. */
+export function acpTabsWithRow(tabs: readonly AcpTabRef[], row: AcpSessionRow): AcpTabRef[] {
+  let changed = false
+  const next = tabs.map((tab) => {
+    if (tab.id !== row.id) return tab
+    const after = withAcpRow(tab, row)
+    if (sameAcpTab(tab, after)) return tab
+    changed = true
+    return after
+  })
+  return changed ? next : (tabs as AcpTabRef[])
 }
 
 /** The mark an ACP session's tab shows in its dot's place (release step 7): a live session waiting on the person, which
@@ -226,7 +248,8 @@ export const sameAcpTab = (a: AcpTabRef, b: AcpTabRef): boolean =>
   a.lifecycle === b.lifecycle &&
   (a.customTitle ?? null) === (b.customTitle ?? null) &&
   (a.agentId ?? null) === (b.agentId ?? null) &&
-  a.skipsChecks === b.skipsChecks
+  a.skipsChecks === b.skipsChecks &&
+  sameModel(a.model, b.model)
 
 /** A tab's name: the name a person gave the session alone (release step 7), else its title and the agent it talks to. */
 export function acpTabTitle(r: Pick<AcpTabRef, 'title' | 'agentName'> & { id?: string; customTitle?: string | null }): string {
@@ -239,9 +262,12 @@ export function acpTabTitle(r: Pick<AcpTabRef, 'title' | 'agentName'> & { id?: s
  *  Host's `error` and a card's `detail` are the CLI's sentences and never reach the person (Tasks 8 and 9). `agent`
  *  names the session's agent where the answer does not; `lifecycle`, what the session is now, for a refusal that is
  *  the lifecycle's (BUSY, which carries no code). */
-export function acpRefusalMessage(r: { status: number; body: unknown }, o: { agent?: string | null; lifecycle?: AcpLifecycle | null } = {}): Message {
+export function acpRefusalMessage(r: { status: number; body: unknown }, o: { agent?: string | null; lifecycle?: AcpLifecycle | null; model?: string } = {}): Message {
   const b = (isRecord(r.body) ? r.body : {}) as { code?: unknown; reason?: unknown; field?: unknown; agent?: unknown }
   const agent = typeof b.agent === 'string' && b.agent !== '' ? b.agent : (o.agent ?? '')
+  // A model profile the start was refused for (its 424 is the profile's check, not the agent's own failure)
+  const profile = modelProfileRefusalMessage(r, o.model ?? '')
+  if (profile) return profile
   // A start the Host answered as the agent's own failure (a 424 naming it) is that, whatever its code: an agent whose
   // initialize timed out is not a route that went unanswered (app check D1)
   if (r.status === 424) {

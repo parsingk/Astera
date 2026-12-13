@@ -16,6 +16,7 @@ import {
   actionsOf,
   canEndAcp,
   acpTabsToAdopt,
+  acpTabsWithRow,
   closeAcpSession,
   createAcpAnswer,
   createAgentSessionArgs,
@@ -240,6 +241,23 @@ describe('the rows and tabs of ACP sessions', () => {
     expect(withAcpRow(tab, off)).not.toHaveProperty('skipsChecks')
     expect(sameAcpTab(tab, withAcpRow(tab, off))).toBe(false)
     expect(sameAcpTab(tab, withAcpRow(tab, on))).toBe(true)
+  })
+
+  // Task 12 real run, check 3: a chat resumed after a change of its model profile was accepted showed the old profile in
+  // the status bar until the next look at the list. The resume's own answer is the session's row, and its tab takes it at once
+  it("a resume's row is its tab's at once: the profile it runs on now, through the tab's own folder; other tabs as they were", () => {
+    const old = { profileId: 'mp_0123456789ab', revision: 1, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434' }
+    const [before] = acpRowsOf([row({ model: old })])
+    const tab = acpTabOf(before, 'D:/route')
+    const other = acpTabOf(acpRowsOf([row({ id: 'acp_ba9876543210' })])[0], 'D:/route')
+    const tabs = [tab, other]
+    const [after] = acpRowsOf([row({ model: { ...old, revision: 2, modelId: 'qwen3:4b' } })])
+    const next = acpTabsWithRow(tabs, after)
+    expect(next[0]).toMatchObject({ route: 'D:/route', model: { modelProviderId: 'ollama', modelId: 'qwen3:4b' } })
+    expect(next[1]).toBe(other)
+    // The same row again, or a row of no tab here, changes nothing
+    expect(acpTabsWithRow(next, after)).toBe(next)
+    expect(acpTabsWithRow(next, acpRowsOf([row({ id: 'acp_ffffffffffff' })])[0])).toBe(next)
   })
 
   it('names a tab by its title and agent', () => {

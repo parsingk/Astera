@@ -30,6 +30,7 @@ import { trackWorktreeCreate } from '../lib/worktreeCreate'
 import { useI18n } from '../i18n/I18nProvider'
 import { AccountSelect } from './AccountSelect'
 import { AgentProfileField } from './AgentProfileField'
+import { ModelProfileField, modelProfileFields, useModelProfileChoice } from './ModelProfileField'
 import { permissionFields } from './agentProfilesText'
 import { useAgentProfiles } from '../lib/agentProfiles'
 import { BranchGlyph } from './BranchGlyph'
@@ -736,6 +737,7 @@ export function NewSessionDialog({
           <AgentChatStart
             picker={picker}
             agent={{ id: agentChosen.pick.id, name: agentChosen.name }}
+            preset={agentChosen.kind}
             cwd={cwd}
             onOpen={onAgentSession}
             onCancel={onCancel}
@@ -1013,6 +1015,7 @@ function AgentSchedSlackRows({
 export function AgentChatStart({
   picker,
   agent,
+  preset,
   cwd,
   onOpen,
   onCancel,
@@ -1029,6 +1032,8 @@ export function AgentChatStart({
 }: {
   picker: React.ReactNode
   agent: { id: string; name: string }
+  /** The picked registration's preset: the model profile field is OpenCode's alone. */
+  preset?: string
   cwd: string | null
   onOpen: (tab: AcpTabRef) => void
   onCancel: () => void
@@ -1052,6 +1057,7 @@ export function AgentChatStart({
   const [schedOn, setSchedOn] = useState(false)
   const [schedule, setSchedule] = useState<ScheduleConfig | null>(null)
   const [slack, setSlack] = useState(false)
+  const modelProfile = useModelProfileChoice(preset, rememberAt)
   const [error, setError] = useState<string | null>(null)
   const mounted = useRef(true)
   useEffect(() => {
@@ -1075,7 +1081,7 @@ export function AgentChatStart({
       if (folder.kind === 'cancelled') return setError(t('worktree.error.cancelled'))
       if (folder.kind === 'failed') return setError(tm(spawnErrorMessage(folder.raw)))
       kept = folder.worktreeName
-      const r = await localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '', bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}) }))
+      const r = await localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '', bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}), ...modelProfileFields(preset, modelProfile.value) }))
       if (!mounted.current) return
       const [row] = r.status === 200 ? acpRowsOf([r.body]) : []
       // Its calls go through the folder it was started in, which main has just allowed
@@ -1084,9 +1090,10 @@ export function AgentChatStart({
         await registerAgentScheduleAfterStart({ id: row.id, kind: 'chat', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
         // The tab opens either way; a remember that fails needs no words
         if (remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'chat' }).catch(() => {})
+        if (remember && rememberAt !== null && preset === 'opencode') void window.api.projects.setDefaultModelProfile(rememberAt, modelProfile.value || null).catch(() => {})
         return onOpen(acpTabOf(row, folder.cwd))
       }
-      setError(agentStartFailureText(tm(acpRefusalMessage(r, { agent: agent.name })) ?? '', kept, t))
+      setError(agentStartFailureText(tm(acpRefusalMessage(r, { agent: agent.name, model: modelProfile.modelId })) ?? '', kept, t))
     } catch (err) {
       if (mounted.current) setError(agentStartFailureText(callErrorText(err), kept, t))
     } finally {
@@ -1108,6 +1115,7 @@ export function AgentChatStart({
           {picker}
         </div>
       </div>
+      <ModelProfileField preset={preset} value={modelProfile.value} onChange={modelProfile.setValue} />
       {worktree}
       <AgentSchedSlackRows
         chat={true}
@@ -1185,6 +1193,7 @@ export function AgentTerminalStart({
   const [schedOn, setSchedOn] = useState(false)
   const [schedule, setSchedule] = useState<ScheduleConfig | null>(null)
   const [slack, setSlack] = useState(false)
+  const modelProfile = useModelProfileChoice(preset, rememberAt)
   // The Antigravity limit auto-resume choice (release step 9, preview): unticked on every open and never remembered
   const [limitOn, setLimitOn] = useState(false)
   const [limitPrompt, setLimitPrompt] = useState('')
@@ -1216,12 +1225,13 @@ export function AgentTerminalStart({
       if (folder.kind === 'failed') return setError(tm(spawnErrorMessage(folder.raw)))
       kept = folder.worktreeName
       // Through the folder it starts in (a new worktree's path once made), which main allows; its tab's calls go through it too
-      const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}), ...limitResumeFields(preset === 'antigravity', limitOn, limitPrompt) })
+      const r = await startAgentTerminal(localAcpCall(folder.cwd), { agentId: agent.id, cwd: folder.cwd, title: '', agentName: agent.name, bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}), ...limitResumeFields(preset === 'antigravity', limitOn, limitPrompt), ...modelProfileFields(preset, modelProfile.value), ...(modelProfile.modelId !== undefined ? { modelId: modelProfile.modelId } : {}) })
       if (!mounted.current) return
       // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
       if ('tab' in r) await registerAgentScheduleAfterStart({ id: r.tab.sessionId, kind: 'terminal', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
       // The tab opens either way; a remember that fails needs no words
       if ('tab' in r && remember && rememberAt !== null) void window.api.projects.setDefaultAgent(rememberAt, { id: agent.id, kind: 'terminal' }).catch(() => {})
+      if ('tab' in r && remember && rememberAt !== null && preset === 'opencode') void window.api.projects.setDefaultModelProfile(rememberAt, modelProfile.value || null).catch(() => {})
       if ('tab' in r) return onOpen(r.tab)
       setError(agentStartFailureText(tm(r.refusal) ?? '', kept, t))
     } catch (err) {
@@ -1245,6 +1255,7 @@ export function AgentTerminalStart({
           {picker}
         </div>
       </div>
+      <ModelProfileField preset={preset} value={modelProfile.value} onChange={modelProfile.setValue} />
       {worktree}
       {preset === 'antigravity' && <LimitResumeRow on={limitOn} onOn={setLimitOn} prompt={limitPrompt} onPrompt={setLimitPrompt} />}
       <AgentSchedSlackRows

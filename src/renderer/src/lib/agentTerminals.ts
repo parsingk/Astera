@@ -10,6 +10,8 @@ import { sessionTab } from '../../../core/panes/tabId'
 import type { Message, MessageKey, MessageParams } from '../../../core/i18n'
 import type { AgentTerminalInfo, AgentTerminalState } from '../../../core/types'
 import { acpRefusalMessage, closeAcpSession, type AcpCall } from './acpSessions'
+import { modelOf, sameModel, type TabModel } from './modelProfilesText'
+import { sendAcceptingModelChange, type ModelChangeConfirm } from './modelProfileChange'
 import { callErrorText } from './remoteSessions'
 import { agentTerminalCodeMessage } from './spawnErrors'
 import type { AgentHistoryStore } from '../../../core/agentHistory/types'
@@ -47,6 +49,8 @@ export interface AgentTerminalRow {
   sources?: { status?: string }
   /** The session runs without permission checks (the Host's `skipsChecks`). */
   skipsChecks?: true
+  /** The model profile the session started on (the Host's `model`). */
+  model?: TabModel
 }
 
 /** An agent terminal session's tab as the app holds it: its tab is `key` (`sessionTab(sessionId)`). `termId` is the
@@ -73,6 +77,8 @@ export interface AgentTerminalTab {
   statusless?: true
   /** The Host's row says the session runs without permission checks: the status bar says so. Absent otherwise. */
   skipsChecks?: true
+  /** The provider and model of the profile the session runs on (the Host's `model`): the status bar says them. Absent otherwise. */
+  model?: TabModel
 }
 
 /** A registration New Session › Terminal offers to open as a terminal session. */
@@ -120,7 +126,8 @@ export function agentTerminalTabOf(row: AgentTerminalRow, termId: string, route:
     route,
     ...(customTitle !== null ? { customTitle } : {}),
     ...(isRecord(row.sources) && row.sources.status === 'none' ? { statusless: true as const } : {}),
-    ...(row.skipsChecks === true ? { skipsChecks: true as const } : {})
+    ...(row.skipsChecks === true ? { skipsChecks: true as const } : {}),
+    ...(modelOf(row.model) !== null ? { model: modelOf(row.model)! } : {})
   }
 }
 
@@ -159,21 +166,29 @@ const sameTab = (a: AgentTerminalTab, b: AgentTerminalTab): boolean =>
   a.route === b.route &&
   (a.customTitle ?? null) === (b.customTitle ?? null) &&
   a.statusless === b.statusless &&
-  a.skipsChecks === b.skipsChecks
+  a.skipsChecks === b.skipsChecks &&
+  sameModel(a.model, b.model)
 
 /** A tab after main's push for its session: its state, its prompt and whether it lives. A push carries the agent's title
  *  only now and then, so one without keeps the tab's; the name a person gave the session (release step 7) is set or
- *  cleared (null) by a push that carries it, and kept through one from an older Host, which does not. The tab itself when
- *  the push is another session's or changes nothing (each push is the current state: two in a row can be the same). */
+ *  cleared (null) by a push that carries it, and kept through one from an older Host, which does not. An OpenCode
+ *  session's model profile is the same (Task 12 real run): a push sets it, or clears it with null, so the status bar
+ *  follows a resume made anywhere. The tab itself when the push is another session's or changes nothing (each push is the
+ *  current state: two in a row can be the same). */
 export function withAgentState(tab: AgentTerminalTab, s: AgentTerminalState): AgentTerminalTab {
   if (s.id !== tab.sessionId) return tab
-  const next = {
+  const next: AgentTerminalTab = {
     ...tab,
     state: s.state,
     prompt: s.prompt,
     alive: s.alive,
     ...(s.title !== undefined ? { title: s.title } : {}),
     ...(s.customTitle !== undefined ? { customTitle: nameOf(s.customTitle) } : {})
+  }
+  if (s.model !== undefined) {
+    const model = modelOf(s.model)
+    if (model !== null) next.model = model
+    else delete next.model
   }
   return sameTab(tab, next) ? tab : next
 }
@@ -309,6 +324,8 @@ export function createAgentTerminalArgs(f: {
   conversationStore?: AgentHistoryStore
   /** The Antigravity limit auto-resume choice (release step 9, preview): sent only when set; a blank text is left out. */
   limitResume?: AgentLimitChoice
+  /** The model profile an OpenCode start runs on (`mp_` id): sent only when it is a non-empty string. */
+  modelProfile?: string
 }): Record<string, unknown> {
   const title = f.title.trim()
   const limitText = f.limitResume?.prompt?.trim()
@@ -320,7 +337,8 @@ export function createAgentTerminalArgs(f: {
     ...(f.slack === true ? { slack: true } : {}),
     ...(typeof f.bypassPermissions === 'boolean' ? { bypassPermissions: f.bypassPermissions } : {}),
     ...(f.conversation !== undefined && f.conversationStore !== undefined ? { conversation: f.conversation, conversationStore: f.conversationStore } : {}),
-    ...(f.limitResume !== undefined ? { limitResume: limitText ? { prompt: limitText } : {} } : {})
+    ...(f.limitResume !== undefined ? { limitResume: limitText ? { prompt: limitText } : {} } : {}),
+    ...(typeof f.modelProfile === 'string' && f.modelProfile !== '' ? { modelProfile: f.modelProfile } : {})
   }
 }
 
@@ -333,36 +351,57 @@ export function limitResumeFields(offered: boolean, on: boolean, prompt: string)
 /** What a refusal of an agent terminal session's command says, in the app's words: its own codes (UNSUPPORTED_AGENT,
  *  NO_CONVERSATION, BUSY), then an agent session's (Enforce, the sandbox, the folder, a failed start, the Host down, the
  *  session gone). `agent` names the session's agent where the answer does not. */
-export function agentTerminalRefusalMessage(r: { status: number; body: unknown }, o: { agent?: string | null }): Message {
-  return agentTerminalCodeMessage(r, o.agent ?? '') ?? acpRefusalMessage(r, { agent: o.agent ?? null })
+export function agentTerminalRefusalMessage(r: { status: number; body: unknown }, o: { agent?: string | null; model?: string }): Message {
+  return agentTerminalCodeMessage(r, o.agent ?? '') ?? acpRefusalMessage(r, { agent: o.agent ?? null, ...(o.model !== undefined ? { model: o.model } : {}) })
 }
 
 /** A start from New Session through the folder picked (`call`, one main allows): its tab, or the refusal in the app's
  *  words. A call that failed before any Host answered throws, its own words. */
 export async function startAgentTerminal(
   call: AcpCall,
-  f: { agentId: string; cwd: string; title: string; agentName: string; slack?: boolean; bypassPermissions?: boolean; limitResume?: AgentLimitChoice }
+  f: { agentId: string; cwd: string; title: string; agentName: string; slack?: boolean; bypassPermissions?: boolean; limitResume?: AgentLimitChoice; modelProfile?: string; modelId?: string }
 ): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
   return sendAgentTerminalCreate(call, createAgentTerminalArgs(f), f)
 }
 
-/** `sessions-create` with its args already built (a start on a past conversation builds its own): the tab or the refusal. */
+/** `sessions-create` with its args already built (a start on a past conversation builds its own): the tab or the refusal.
+ *  With `confirm` (a start on a past conversation, from History), a model profile that changed since the conversation was
+ *  last open is put to the person (modelProfileChange.ts): the start goes again accepting it when they agree, and is
+ *  `canceled` when they do not. */
 export async function sendAgentTerminalCreate(
   call: AcpCall,
   args: Record<string, unknown>,
-  f: { cwd: string; agentName: string }
-): Promise<{ tab: AgentTerminalTab } | { refusal: Message }> {
-  let r = await call('sessions-create', args)
-  // A dialog that still reads the registration as Antigravity after it was edited to another agent sends a limit-resume
-  // choice the Host refuses: the start goes again without it, as the Host's own coordinator start does (agentCoordinator)
-  if (args.limitResume !== undefined && r.status === 409 && isRecord(r.body) && r.body.code === 'LIMIT_RESUME_UNSUPPORTED') {
-    const { limitResume: _dropped, ...without } = args
-    r = await call('sessions-create', without)
+  f: { cwd: string; agentName: string; modelId?: string }
+): Promise<{ tab: AgentTerminalTab } | { refusal: Message }>
+export async function sendAgentTerminalCreate(
+  call: AcpCall,
+  args: Record<string, unknown>,
+  f: { cwd: string; agentName: string; modelId?: string },
+  confirm: ModelChangeConfirm
+): Promise<{ tab: AgentTerminalTab } | { refusal: Message } | { canceled: true }>
+export async function sendAgentTerminalCreate(
+  call: AcpCall,
+  args: Record<string, unknown>,
+  f: { cwd: string; agentName: string; modelId?: string },
+  confirm?: ModelChangeConfirm
+): Promise<{ tab: AgentTerminalTab } | { refusal: Message } | { canceled: true }> {
+  const send = async (extra: { acceptModelChange?: true }): Promise<{ status: number; body: unknown }> => {
+    const sent: Record<string, unknown> = { ...args, ...extra }
+    const first = await call('sessions-create', sent)
+    // A dialog that still reads the registration as Antigravity after it was edited to another agent sends a limit-resume
+    // choice the Host refuses: the start goes again without it, as the Host's own coordinator start does (agentCoordinator)
+    if (sent.limitResume !== undefined && first.status === 409 && isRecord(first.body) && first.body.code === 'LIMIT_RESUME_UNSUPPORTED') {
+      const { limitResume: _dropped, ...without } = sent
+      return call('sessions-create', without)
+    }
+    return first
   }
+  const r = await sendAcceptingModelChange(send, confirm)
+  if (r === 'canceled') return { canceled: true }
   const [row] = r.status === 200 ? agentTerminalRowsOf([r.body]) : []
   // Its calls go through the folder it was started in
   if (row) return { tab: agentTerminalTabOf(row, row.id, f.cwd) }
-  return { refusal: agentTerminalRefusalMessage(r, { agent: f.agentName }) }
+  return { refusal: agentTerminalRefusalMessage(r, { agent: f.agentName, ...(f.modelId !== undefined ? { model: f.modelId } : {}) }) }
 }
 
 /** The Host's row of one agent terminal session, read from its folder's list (`sessions-list`, `acp: true`) for a tab
@@ -375,9 +414,16 @@ export async function readAgentRow(call: AcpCall, id: string): Promise<AgentTerm
 }
 
 /** An ended session started again on its own conversation (`sessions-resume`): its row, or the refusal in the app's
- *  words (NO_CONVERSATION when its agent never reported one). */
-export async function resumeAgentTerminal(call: AcpCall, tab: AgentTerminalTab): Promise<{ row: AgentTerminalRow } | { refusal: Message }> {
-  const r = await call('sessions-resume', { id: tab.sessionId })
+ *  words (NO_CONVERSATION when its agent never reported one). With `confirm`, a model profile that changed since the
+ *  session started is put to the person (modelProfileChange.ts): the resume goes again accepting it when they agree, and
+ *  is `canceled`, with nothing more to say, when they do not. */
+export async function resumeAgentTerminal(
+  call: AcpCall,
+  tab: AgentTerminalTab,
+  confirm?: ModelChangeConfirm
+): Promise<{ row: AgentTerminalRow } | { refusal: Message } | { canceled: true }> {
+  const r = await sendAcceptingModelChange((extra) => call('sessions-resume', { id: tab.sessionId, ...extra }), confirm)
+  if (r === 'canceled') return { canceled: true }
   const [row] = r.status === 200 ? agentTerminalRowsOf([r.body]) : []
   if (row) return { row }
   return { refusal: agentTerminalRefusalMessage(r, { agent: tab.name }) }

@@ -16,7 +16,10 @@
 //   and the agent gets its own flag that approves without asking (none for an OpenCode whose version could not be read).
 // - **The environment**: the agent's own (agentChildEnv: without Astera's keys, the parent session's identity and the
 //   Host's switches), then what a Claude terminal gets from Astera (the CLI with its shuttle on PATH, the profile, the
-//   skills, the session id), a workload token with no shared server granted, and the launch's own variables.
+//   skills, the session id), a workload token with no shared server granted, and the launch's own variables. An OpenCode
+//   start on a model profile (model profiles design 3.3) reads the profile with the request's refusals, and checks its
+//   Ollama once the start's cheap refusals have passed, before anything is written or minted; its inline config is the
+//   launch's, and its record keeps the binding it started on.
 // - **The pty** is opened in the Host's registry under an `agent` note and announced to no app.
 // - **Where a session stands** (Task 5). agy's state is the OSC 7501 records in its pty's output (one data subscription
 //   for the manager, routed by pty id); OpenCode's is the `status.json` its plugin writes. agy's `status.json`, written by
@@ -35,6 +38,12 @@
 //   first state is.
 // - **A Host restart** (`boot`): ptys die with the Host, so every record an earlier Host left is listed as ended, and is
 //   resumed like any ended session.
+// - **Usage by model** (model profiles design 3.9): an OpenCode session's is read from OpenCode's own store, a copy of it,
+//   by its conversation (modelUsageOf), never written. Its answers are keyed against the binding it runs on and the ones
+//   its record held before (`modelHeld`, final review I1: a model change it accepted on reopen leaves the binding it was
+//   on there), so an answer on an earlier binding's model stays that profile's. Each read copies the whole database and the status bar asks every
+//   few seconds, so a store that has not changed is not read again, and one read in the last USAGE_READ_MIN_MS stands
+//   unless the caller asks fresh (`sessions read`). A session that ended has it read once more, then held.
 // - **A name a person gives it** (release step 7, `rename`) is its record's `customTitle`, the row's title while it is set;
 //   the title it was started with stays in the record and in its pty's note.
 import { randomUUID } from 'node:crypto'
@@ -46,6 +55,8 @@ import { checkAgentVersion, findOnPosixPath, isExecutableFile, type VersionCheck
 import { catalogIdOf } from '../core/agents/catalog'
 import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
 import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
+import { readOpencodeUsage, type OpencodeUsage } from '../core/agentHistory/opencodeUsage'
+import { redactAgentText } from '../core/acp/shared'
 import type { AgentHistoryStore } from '../core/agentHistory/types'
 import { agentErrorOf } from '../core/agents/errors'
 import { isAgentTerminalId, newAgentTerminalId, newOpencodeSessionId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
@@ -69,6 +80,9 @@ import { sandboxUnavailable } from '../core/sandbox/unavailable'
 import { prependToPath } from '../core/sessions/manager'
 import { checkCwd } from '../core/sessions/pathProbe'
 import { EXTERNAL_AGENT_ID, presetOf, REVIEWER_PRESETS, type ExternalReviewer, type PresetKey } from '../core/settings/externalReviewers'
+import { bindingsHeldAfter, heldBindingsOf, keptModelsOf, modelProfileReopen, modelProfileStart, type ConversationModel, type ModelProfileStart } from '../core/modelProfiles/start'
+import { modelBindingOf } from '../core/modelProfiles/store'
+import type { ModelBinding, ModelProfilesPort } from '../core/modelProfiles/types'
 import { checkConversationStore, conversationOpen } from './agentConversation'
 import type { PtyRegistry } from './registry'
 import { sourcesOf } from './sessions'
@@ -98,6 +112,9 @@ export interface AgentTerminalDeps {
   /** The Host's agent chat session that holds a conversation, live or starting on it (round 3, R10): a start or a resume on
    *  it is refused as CONVERSATION_OPEN naming that session. Absent, none. */
   conversationHolder?(conversationId: string): string | undefined
+  /** The last agent chat session on a conversation (model profiles design 3.5): a new terminal on it is compared against
+   *  whichever of the two kinds was started last. Absent, none. */
+  conversationBinding?(conversationId: string): ConversationModel | undefined
   /** What to hand the pty for the agent's command and arguments, `env` being the environment the agent gets before
    *  agentChildEnv; absent, resolveTerminalCommand. */
   resolveCommand?(r: { command: string; args: string[] }, platform: NodeJS.Platform, env?: NodeJS.ProcessEnv): Promise<TerminalCommand>
@@ -108,6 +125,11 @@ export interface AgentTerminalDeps {
   now?(): Date
   /** The home folder agy's history is under; absent, the OS's. Test seam. */
   homedir?(): string
+  /** How an OpenCode session's usage is read from its store; absent, readOpencodeUsage. Test seam. */
+  readModelUsage?: typeof readOpencodeUsage
+  /** The model profiles an OpenCode start names (model profiles design 3.3): read, and the profile's Ollama checked, at each
+   *  such start. Absent, a start that names one is refused as MODEL_PROFILE_UNKNOWN. */
+  modelProfiles?: ModelProfilesPort
   log(m: string): void
 }
 
@@ -153,6 +175,11 @@ const STATUS_POLL_MS = 1000
  *  rename), and a writer may write twice in a moment; one read after them holds the file open once, not each time. On
  *  Windows a writer's rename over a file being read is refused, so every read is a chance to lose a write. */
 const WATCH_SETTLE_MS = 30
+/** How long an OpenCode session's store read stands although the store changed since, for the status bar's polls: each
+ *  read copies the whole database. */
+const USAGE_READ_MIN_MS = 15_000
+/** The longest model name a usage read keeps, as a chat's (remoteSessions.ts ACP_MODEL_MAX). */
+const MODEL_TEXT_MAX = 200
 const TERMINAL_NAMES = REVIEWER_PRESETS.filter((p) => TERMINAL_PRESETS.has(p.key))
   .map((p) => p.name)
   .join(' and ')
@@ -235,6 +262,13 @@ export interface AgentTerminalManager extends AgentTerminalsPort {
   /** The session of this manager that holds the conversation: running, being resumed, or starting on it; undefined for
    *  none. Its own sessions alone: it never asks the chat sessions back. */
   conversationHolder(conversationId: string): string | undefined
+
+  /** The session of this manager started last on a conversation, whether or not on a model profile (design 3.5): its
+   *  profile, the earlier models it keeps and its last start; undefined for none. Its own sessions alone. */
+  conversationBinding(conversationId: string): ConversationModel | undefined
+
+  /** AgentTerminalsPort.modelUsageOf, which this manager always has. */
+  modelUsageOf(id: string, o?: { fresh?: boolean }): Promise<OpencodeUsage | null>
 }
 
 export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager {
@@ -272,6 +306,14 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   const listeners = new Set<(id: string, s: AgentTerminalSignal) => void>()
   /** The last usage record written per registration, so a status line that changed nothing writes nothing (R1). */
   const lastUsage = new Map<string, AgentUsageRecord>()
+
+  /** The last read of each OpenCode session's store (model profiles design 3.9): where, which conversation, the store's size
+   *  and times then, when, what it gave, and whether it is the one after the session ended (`final`). */
+  const usageReads = new Map<string, { dbPath: string; conversation: string; stamp: string; at: number; value: OpencodeUsage | null; final: boolean }>()
+  /** A read under way per session: a second ask meanwhile waits for it. */
+  const usagePending = new Map<string, Promise<OpencodeUsage | null>>()
+  /** The sessions whose store could not be read, told once in the log until a read succeeds again. */
+  const usageUnread = new Set<string>()
 
   const agyListeners = new Set<(id: string, e: AgyEvent) => void>()
   /** Tells every `onAgyEvent` subscriber, each apart as `tell` does. The callers keep `status` and `osc` to Antigravity
@@ -515,9 +557,103 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   /** A session folder whose start failed, removed as far as it can be. */
   const discard = (dir: string): Promise<void> => fs.rm(dir, { recursive: true, force: true }).catch(() => {})
 
+  /** The store's model names are OpenCode's own text: redacted, as a chat's model is (remoteSessions.ts ACP_MODEL_MAX). */
+  function redactedUsage(u: OpencodeUsage): OpencodeUsage {
+    const text = (t: string): string => redactAgentText(t, MODEL_TEXT_MAX)
+    return {
+      totals: u.totals.map((r) => ({ ...r, modelProviderId: text(r.modelProviderId), modelId: r.modelId === null ? null : text(r.modelId) })),
+      last: u.last && { modelProviderId: text(u.last.modelProviderId), modelId: text(u.last.modelId) }
+    }
+  }
+
+  /** The store's size and modification times, its WAL's too: what changes when OpenCode writes. Null when it is not there. */
+  async function storeStamp(dbPath: string): Promise<string | null> {
+    const db = await fs.stat(dbPath).catch(() => null)
+    if (db === null) return null
+    const wal = await fs.stat(`${dbPath}-wal`).catch(() => null)
+    return `${db.size}:${db.mtimeMs}:${wal === null ? '-' : `${wal.size}:${wal.mtimeMs}`}`
+  }
+
+  /** AgentTerminalsPort.modelUsageOf. OpenCode reads the environment its session was started with (its XDG_DATA_HOME /
+   *  OPENCODE_DB), not the Host's bare one, so the store is found as lastAnswer finds it. Each read copies the whole
+   *  database, so a read stands while the store has not changed, and for USAGE_READ_MIN_MS although it has, unless asked
+   *  fresh. A session that ended has its store read once more, whatever that bound (unless it has not changed since the
+   *  read held), so the answers it gave after the last read count; what that read gave is held and served from then on,
+   *  never read again. One that gave null (a store it cannot read, or a read that threw) is tried again within the same
+   *  bound only: the store changed, and USAGE_READ_MIN_MS passed unless asked fresh. A resume drops what is held, so its
+   *  run's end reads once more of its own. */
+  async function modelUsageOf(id: string, o: { fresh?: boolean } = {}): Promise<OpencodeUsage | null> {
+    const s = sessions.get(id)
+    const conversation = s?.rec.conversationId
+    if (s === undefined || s.rec.preset !== 'opencode' || !conversation) return null
+    const ended = !s.alive
+    const held = usageReads.get(id)
+    const same = held !== undefined && held.conversation === conversation
+    // `final` counts only while the session is ended: it is the read after this end
+    const final = ended && same && held.final
+    if (final && held.value !== null) return held.value
+    const dbPath = opencodeDbPath(d.env(s.rec.cwd), d.homedir?.() ?? osHomedir())
+    const stamp = await storeStamp(dbPath)
+    if (stamp === null) return null
+    const at = now().getTime()
+    if (same && held.dbPath === dbPath) {
+      // Unchanged since the read held: after the end, that read is the last there will be
+      if (held.stamp === stamp) {
+        if (ended) held.final = true
+        return held.value
+      }
+      // Changed: within the bound, the read held stands; the first read after an end does not wait for it
+      const recent = o.fresh !== true && at - held.at < USAGE_READ_MIN_MS
+      if (recent && (!ended || final)) return held.value
+    }
+    const pending = usagePending.get(id)
+    if (pending !== undefined) return pending
+    const binding = modelBindingOf(s.rec.modelBinding)
+    // The bindings it held before (final review I1): its conversation's answers on their models stay theirs
+    const heldBindings = heldBindingsOf(s.rec.modelHeld)
+    const tellOnce = (m: string): void => {
+      if (usageUnread.has(id)) return
+      usageUnread.add(id)
+      log(`agent terminal ${id}: ${m}`)
+    }
+    /** What a read gave, held unless a resume dropped this read since it began. */
+    const hold = (value: OpencodeUsage | null): OpencodeUsage | null => {
+      if (usagePending.get(id) === read) usageReads.set(id, { dbPath, conversation, stamp, at, value, final: ended })
+      return value
+    }
+    const read: Promise<OpencodeUsage | null> = (d.readModelUsage ?? readOpencodeUsage)(dbPath, conversation, {
+      agentId: s.rec.agentId,
+      ...(binding !== undefined ? { binding } : {}),
+      ...(heldBindings.length > 0 ? { held: heldBindings } : {}),
+      log: tellOnce
+    })
+      .then((got) => {
+        if (got !== null) usageUnread.delete(id)
+        return hold(got && redactedUsage(got))
+      })
+      .catch((e: unknown) => {
+        // withDbSnapshot answers null for what it cannot read; anything else is told once and held null the same way
+        tellOnce(`its usage could not be read (${codeOf(e)})`)
+        return hold(null)
+      })
+      .finally(() => {
+        if (usagePending.get(id) === read) usagePending.delete(id)
+      })
+    usagePending.set(id, read)
+    return read
+  }
+
+  /** A resume's new run: what was read of the last one is not its own. */
+  function forgetUsage(id: string): void {
+    usageReads.delete(id)
+    usagePending.delete(id)
+    usageUnread.delete(id)
+  }
+
   function rowOf(s: Live): HostSession {
     const r = s.rec
     const custom = customTitleOf(r)
+    const model = modelBindingOf(r.modelBinding)
     return {
       id: r.id,
       kind: 'terminal',
@@ -531,6 +667,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       ...(s.ptyId !== null ? { ptyId: s.ptyId } : {}),
       agent: { id: catalogIdOf({ id: r.agentId, command: r.command, args: [], preset: r.preset }), instanceId: r.agentId, name: r.name, adapter: 'pty' },
       sources: sourcesOf('terminal', undefined, { preset: r.preset, status: r.status }),
+      ...(model !== undefined ? { model } : {}),
       ...(r.skipsChecks === true ? { skipsChecks: true as const } : {}),
       ...(r.slack !== undefined ? { slack: r.slack } : {}),
       ...(r.slackThread !== undefined ? { slackThread: r.slackThread } : {})
@@ -599,6 +736,24 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     env: Record<string, string | undefined>
     /** The orchestration guide's text, when the agent is started with it. */
     guide?: string
+    /** The model profile the agent is started on, which its record keeps; absent for none. */
+    modelBinding?: ModelBinding
+    /** The earlier models of its conversation its record keeps beside that profile (modelProfileReopen); absent for none. */
+    modelKept?: string[]
+    /** The bindings its record holds before that profile (bindingsHeldAfter, final review I1): a reopen's, with the binding
+     *  it left when an accepted change or a profile gone replaced it; absent for none. */
+    modelHeld?: ModelBinding[]
+  }
+
+  /** A conversation reopened on the profile its session started on (model profiles design 3.5): the binding of the session
+   *  it was last open in, and whether the person accepted a change of it. */
+  interface Reopen {
+    binding: ModelBinding
+    /** The earlier models of the conversation that session's record keeps. */
+    kept: readonly string[]
+    /** The bindings that session's record held before `binding` (heldBindingsOf); none for a chat's. */
+    held: readonly ModelBinding[]
+    accept: boolean
   }
 
   /** The rest of what can refuse a start, a create's and a resume's alike, before anything is written: the folder, the
@@ -607,12 +762,17 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
    *  coordinator's launch prompt); a resume never passes one. `coordinator`: a Run's coordinator, refused where it could
    *  not coordinate. `bypass`: the session's own choice (release step 5, Task 7a), which needs no settings file; absent,
    *  Astera's permission mode is read. `conversationStore`: the store a new start's `resume` was read from (release step 6),
-   *  checked against the agent and its settled version before anything is read, written or minted. */
+   *  checked against the agent and its settled version before anything is read, written or minted. `model`: the model
+   *  profile an OpenCode start runs on (modelProfileStart): its inline config is handed to the launch, and its Ollama is
+   *  checked once every other refusal here has passed, before the token is minted. `reopen`: the binding of a conversation
+   *  reopened (a resume, a new terminal on it), held to the profile as it is now once the version is settled
+   *  (modelProfileReopen): a 2.x terminal goes on with the conversation's last model, which a change then keeps in its
+   *  menu. A change not accepted is refused MODEL_PROFILE_CHANGED here, before anything is written, minted or started. */
   async function prepare(
     reg: ExternalReviewer,
     id: string,
     cwd: string,
-    o: { resume?: string; conversationStore?: AgentHistoryStore; initialPrompt?: string; coordinator?: true; bypass?: boolean } = {}
+    o: { resume?: string; conversationStore?: AgentHistoryStore; initialPrompt?: string; coordinator?: true; bypass?: boolean; model?: ModelProfileStart; reopen?: Reopen } = {}
   ): Promise<Prepared> {
     const { resume, initialPrompt } = o
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
@@ -640,6 +800,21 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       throw coded(`${reg.name}'s version could not be read, so it cannot coordinate a Run: it would start without Astera's commands`, 'UNSUPPORTED_VERSION', reg.name)
     // The store against the agent and its settled version (agentConversation.ts, as an agent chat's start on it checks it)
     if (o.conversationStore !== undefined) checkConversationStore(reg, o.conversationStore, version?.version ?? null)
+    let model = o.model
+    let modelBinding = o.model?.binding
+    let modelKept: string[] | undefined
+    let modelHeld: ModelBinding[] | undefined
+    if (o.reopen !== undefined) {
+      // OpenCode 2.x reopened on a conversation goes on with its last model, whatever the config says (measured, r12); a
+      // version that could not be read is taken for 2.x, the cautious reading
+      const keepsLast = isOpencode && (opencodeMajor(version?.version ?? null) ?? 2) >= 2
+      const reopened = await modelProfileReopen(d.modelProfiles, o.reopen.binding, { name: reg.name, opencode: isOpencode }, { accept: o.reopen.accept, keepsLast, kept: o.reopen.kept })
+      model = reopened.start
+      modelBinding = reopened.binding
+      modelKept = reopened.kept
+      // The binding it leaves, when the change accepted (or the profile gone) replaces it: its answers stay its own
+      modelHeld = bindingsHeldAfter(o.reopen.held, o.reopen.binding, reopened.binding)
+    }
     // An unreadable OpenCode is never forced into a flag it may not have: a ticked box gives it no --auto there
     const skip = ticked && !unreadable
     if (isOpencode) {
@@ -648,7 +823,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     }
     const guide = unreadable ? undefined : await readGuide()
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, ...(skip ? { skipPermissions: true } : {}), opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}) })
+    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, ...(skip ? { skipPermissions: true } : {}), opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}), ...(model !== undefined ? { modelConfig: model.config } : {}) })
     if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
     const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
     if (!resolved.ok) {
@@ -656,6 +831,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       if (resolved.missing) throw cannotStart(reg, resolved.error)
       throw coded(`${reg.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', reg.name)
     }
+    // The model profile's Ollama, a request: after every cheap refusal, before the token is minted
+    if (model !== undefined) await model.check()
 
     const env = agentChildEnv(base, d.platform)
     const orch = unreadable ? undefined : d.orchEnv()
@@ -667,7 +844,19 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       prependToPath(env, path.dirname(orch.cliPath))
     }
     Object.assign(env, unreadable ? {} : mintGateway(), launch.env)
-    return { ask, skip, sessionDir, launch, file: resolved.file, args: resolved.args, env, ...(guide !== undefined ? { guide } : {}) }
+    return {
+      ask,
+      skip,
+      sessionDir,
+      launch,
+      file: resolved.file,
+      args: resolved.args,
+      env,
+      ...(guide !== undefined ? { guide } : {}),
+      ...(modelBinding !== undefined ? { modelBinding } : {}),
+      ...(modelBinding !== undefined && modelKept !== undefined && modelKept.length > 0 ? { modelKept } : {}),
+      ...(modelHeld !== undefined && modelHeld.length > 0 ? { modelHeld } : {})
+    }
   }
 
   /** The session's files, each written whole through a temp file of its own, and agy's capture script or OpenCode's shared plugin beside them. */
@@ -719,32 +908,68 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     // Antigravity's alone: refused before anything is written
     if (o.limitResume !== undefined && preset !== 'antigravity')
       throw coded(`${reg.name} cannot be asked to go on when its limit lifts: that is for Google Antigravity`, 'LIMIT_RESUME_UNSUPPORTED', reg.name)
+    // The model profile it names (OpenCode's alone), read here with the request's refusals; its Ollama is checked in
+    // `prepare`, after the start's own. Refused before anything is written or started, and never a start without it
+    const model = o.modelProfile !== undefined ? await modelProfileStart(d.modelProfiles, o.modelProfile, { name: reg.name, opencode: preset === 'opencode' }) : undefined
     let id = newAgentTerminalId()
     while (sessions.has(id)) id = newAgentTerminalId()
     const conversation = o.conversation?.id
-    if (conversation === undefined) return start(o, reg, preset, id)
+    if (conversation === undefined) return start(o, reg, preset, id, model)
     refuseHeldConversation(conversation, id)
+    // A conversation whose last session, of either kind, was on a profile is held to that profile as it is now (design
+    // 3.5), unless the start names a profile itself. One whose last session was on OpenCode's own settings starts as ever
+    const last = model === undefined ? lastOnConversation(conversation) : undefined
+    const reopen = last?.binding !== undefined ? { binding: last.binding, kept: last.kept ?? [], held: last.held ?? [], accept: o.acceptModelChange === true } : undefined
     // Claimed until the session is held (or its start failed): two starts at once would each pass the other's check
     opening.set(conversation, id)
     try {
-      return await start(o, reg, preset, id)
+      return await start(o, reg, preset, id, model, reopen)
     } finally {
       if (opening.get(conversation) === id) opening.delete(conversation)
     }
   }
 
-  /** A create past the refusals of the request itself: a start's own refusals, then the files, the pty and the record. */
-  async function start(o: AgentTerminalCreate, reg: ExternalReviewer, preset: PresetKey, id: string): Promise<HostSession> {
+  /** The session of this manager started last on a conversation (its `startedAt`, else its `createdAt`; of two at the same
+   *  time the one listed later), with or without a profile: its binding (none for one an edit spoiled), its earlier models,
+   *  the bindings it held before (final review I1) and its last start. */
+  function ownLastOn(conversationId: string): ConversationModel | undefined {
+    const startOf = (r: AgentTerminalRecord): string => (typeof r.startedAt === 'string' ? r.startedAt : r.createdAt)
+    let latest: AgentTerminalRecord | undefined
+    for (const s of sessions.values()) {
+      if (s.rec.conversationId !== conversationId) continue
+      if (latest === undefined || startOf(s.rec) >= startOf(latest)) latest = s.rec
+    }
+    if (latest === undefined) return undefined
+    const binding = modelBindingOf(latest.modelBinding)
+    const kept = keptModelsOf(latest.modelKept)
+    const held = heldBindingsOf(latest.modelHeld)
+    return { ...(binding !== undefined ? { binding } : {}), ...(binding !== undefined && kept.length > 0 ? { kept } : {}), ...(held.length > 0 ? { held } : {}), at: startOf(latest) }
+  }
+
+  /** The last session on a conversation of either kind: this manager's, or the chats' when that one was started later. */
+  function lastOnConversation(conversationId: string): ConversationModel | undefined {
+    const own = ownLastOn(conversationId)
+    const chat = d.conversationBinding?.(conversationId)
+    return chat !== undefined && (own === undefined || chat.at > own.at) ? chat : own
+  }
+
+  /** A create past the refusals of the request itself: a start's own refusals, then the files, the pty and the record.
+   *  `model`: the model profile it starts on, as modelProfileStart answered it. `reopen`: the binding of the session its
+   *  conversation was last open in, held to the profile as it is now. */
+  async function start(o: AgentTerminalCreate, reg: ExternalReviewer, preset: PresetKey, id: string, model?: ModelProfileStart, reopen?: Reopen): Promise<HostSession> {
     const p = await prepare(reg, id, o.cwd, {
       // A past conversation is the agent's resume input, on a new session
       ...(o.conversation !== undefined ? { resume: o.conversation.id, conversationStore: o.conversation.store } : {}),
       ...(o.initialPrompt !== undefined ? { initialPrompt: o.initialPrompt } : {}),
       ...(o.coordinator === true ? { coordinator: true as const } : {}),
-      ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {})
+      ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(reopen !== undefined ? { reopen } : {})
     })
 
     // A start's own minted id (OpenCode 2.x), or the past conversation it is opened on (agy's own id arrives later)
     const conversationId = o.conversation?.id ?? p.launch.conversationId
+    const at = now().toISOString()
     const rec: AgentTerminalRecord = {
       id,
       agentId: reg.id,
@@ -753,13 +978,17 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       command: reg.command,
       cwd: o.cwd,
       title: o.title ?? null,
-      createdAt: now().toISOString(),
+      createdAt: at,
+      startedAt: at,
       ...(o.createdBy !== undefined ? { createdBy: o.createdBy } : {}),
       ...(o.startedBy !== undefined ? { startedBy: o.startedBy } : {}),
       ...(o.slack === true ? { slack: true } : {}),
       ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}),
       ...(o.limitResume !== undefined ? { limitResume: o.limitResume } : {}),
       ...(p.skip ? { skipsChecks: true as const } : {}),
+      ...(p.modelBinding !== undefined ? { modelBinding: p.modelBinding } : {}),
+      ...(p.modelKept !== undefined ? { modelKept: p.modelKept } : {}),
+      ...(p.modelHeld !== undefined ? { modelHeld: p.modelHeld } : {}),
       ask: p.ask,
       status: p.launch.status,
       ...(p.launch.statusReason !== undefined ? { statusReason: p.launch.statusReason } : {}),
@@ -829,7 +1058,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     return { via: 'killed' }
   }
 
-  async function resume(id: string, c: { callerBoxed: boolean }): Promise<HostSession> {
+  async function resume(id: string, c: { callerBoxed: boolean; acceptModelChange?: boolean }): Promise<HostSession> {
     const s = sessions.get(id)
     if (s === undefined) throw noSession(id)
     if (s.resuming) throw coded(`session ${id} is being resumed already`, 'BUSY')
@@ -842,14 +1071,16 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     refuseHeldConversation(conversation, id)
     s.resuming = true
     try {
-      return await relaunch(s, conversation, c.callerBoxed)
+      return await relaunch(s, conversation, c.callerBoxed, c.acceptModelChange === true)
     } finally {
       s.resuming = false
     }
   }
 
-  /** A resume past its own refusals: a start's, then the same session's folder, files, a new pty and its record. */
-  async function relaunch(s: Live, checked: string, callerBoxed: boolean): Promise<HostSession> {
+  /** A resume past its own refusals: a start's, then the same session's folder, files, a new pty and its record. A session
+   *  of a model profile is held to the profile as it is now (`accept`: the person accepted a change of it), and its record
+   *  keeps what it started on this time. */
+  async function relaunch(s: Live, checked: string, callerBoxed: boolean, accept: boolean): Promise<HostSession> {
     const id = s.rec.id
     await refuseUnsandboxed(callerBoxed)
     const reg = await registrationOf(s.rec.agentId)
@@ -863,7 +1094,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     const conversation = s.rec.conversationId ?? checked
     // Its own choice, as it was started; a record without one (or with one an edit spoiled) reads the permission mode
     const own = typeof s.rec.bypass === 'boolean' ? s.rec.bypass : undefined
-    const p = await prepare(reg, id, s.rec.cwd, { resume: conversation, ...(own !== undefined ? { bypass: own } : {}) })
+    // A record without one (or with one an edit spoiled) resumes as it always has, on OpenCode's own settings
+    const binding = modelBindingOf(s.rec.modelBinding)
+    const p = await prepare(reg, id, s.rec.cwd, { resume: conversation, ...(own !== undefined ? { bypass: own } : {}), ...(binding !== undefined ? { reopen: { binding, kept: keptModelsOf(s.rec.modelKept), held: heldBindingsOf(s.rec.modelHeld), accept } } : {}) })
 
     // The last run's status goes, and its reading with it (S5b ruling R8): the first read is the new run's, and a read
     // the last run began is not taken
@@ -872,11 +1105,12 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     await writeFiles(preset, p)
     const ptyId = openPty(reg, id, s.rec.cwd, p, { agentId: reg.id, cwd: s.rec.cwd, title: s.rec.title, conversationId: conversation })
 
-    // As it is started now: its registration's name and command, asking, and where its status comes from
+    // As it is started now: its registration's name and command, asking, where its status comes from, and when
     const patch = {
       name: reg.name,
       command: reg.command,
       conversationId: conversation,
+      startedAt: now().toISOString(),
       ...(p.skip ? { skipsChecks: true as const } : {}),
       ask: p.ask,
       status: p.launch.status,
@@ -886,11 +1120,23 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       const next = { ...r, ...patch }
       if (patch.statusReason === undefined) delete next.statusReason
       if (!p.skip) delete next.skipsChecks
+      // The profile it runs on now: the same, the changed one accepted, or none for one gone and accepted
+      if (binding !== undefined) {
+        if (p.modelBinding !== undefined) next.modelBinding = p.modelBinding
+        else delete next.modelBinding
+        if (p.modelKept !== undefined) next.modelKept = p.modelKept
+        else delete next.modelKept
+        // What it held, and the binding it left when this start replaced it (final review I1)
+        if (p.modelHeld !== undefined) next.modelHeld = p.modelHeld
+        else delete next.modelHeld
+      }
       return next
     }
     s.rec = updated(s.rec)
     s.ptyId = ptyId
     s.alive = true
+    // Usage by model (design 3.9): its new run's end reads the store once more of its own
+    forgetUsage(id)
     s.state = 'unknown'
     s.prompt = null
     s.auth = false
@@ -975,6 +1221,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     rename,
     boot,
     conversationHolder: (conversationId) => ownHolderOf(conversationId, ''),
+    conversationBinding: (conversationId) => ownLastOn(conversationId),
     list: () => [...sessions.values()].map(rowOf),
     has: (id) => sessions.has(id),
     record: (id) => {
@@ -1045,6 +1292,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     },
     usageOf: (id) => sessions.get(id)?.usage ?? null,
     modelOf: (id) => sessions.get(id)?.model ?? null,
+    modelUsageOf,
     subscribe: (cb) => {
       listeners.add(cb)
       return () => {

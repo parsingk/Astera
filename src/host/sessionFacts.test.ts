@@ -157,3 +157,80 @@ describe('createSessionFacts', () => {
     expect((await f.factsOf('h1'))?.usage).toBeNull()
   })
 })
+
+// Model profiles Task 9 (design 3.6, 3.9): an OpenCode terminal's facts carry its usage by model and the model of its last
+// answer, read from OpenCode's own store by its manager. Every other session's facts are as they were.
+describe('usage by model in the facts', () => {
+  const TOTALS = [{ agentId: 'ext_0000c0de', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown' as const, attempts: 2, tokens: { input: 10, output: 2 } }]
+  const LAST = { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }
+  const term = (catalogId: string, preset: 'opencode' | 'antigravity'): HostSession => ({
+    id: 'agt_0123456789ab',
+    kind: 'terminal',
+    title: null,
+    accountId: null,
+    cwd: 'D:/repo',
+    alive: true,
+    state: 'unknown',
+    agent: { id: catalogId, instanceId: 'ext_0000c0de', name: 'OpenCode', adapter: 'pty' },
+    sources: sourcesOf('terminal', undefined, { preset, status: 'osc7501' })
+  })
+  const terminals = (answer: { totals: typeof TOTALS; last: typeof LAST | null } | null) => {
+    const asked: string[] = []
+    return {
+      asked,
+      port: {
+        usageOf: () => null,
+        modelOf: () => null,
+        modelUsageOf: async (id: string) => {
+          asked.push(id)
+          return answer
+        }
+      }
+    }
+  }
+
+  it("an OpenCode terminal: its usage by model and its last answer's model, from its manager", async () => {
+    const s = term('opencode', 'opencode')
+    const t = terminals({ totals: TOTALS, last: LAST })
+    const f = createSessionFacts(deps({ sessionById: async (id) => (id === s.id ? s : null), agentTerminals: t.port }))
+    expect(await f.factsOf(s.id)).toMatchObject({ id: s.id, usage: null, model: null, modelUsage: TOTALS, observedModel: LAST })
+    expect(t.asked).toEqual([s.id])
+  })
+
+  it('leaves each field out when the store says nothing: no rows, no answer yet, or a store it could not read', async () => {
+    const s = term('opencode', 'opencode')
+    for (const answer of [null, { totals: [], last: null }]) {
+      const f = createSessionFacts(deps({ sessionById: async (id) => (id === s.id ? s : null), agentTerminals: terminals(answer).port }))
+      const got = await f.factsOf(s.id)
+      expect(got).not.toHaveProperty('modelUsage')
+      expect(got).not.toHaveProperty('observedModel')
+    }
+    const broken = { usageOf: () => null, modelOf: () => null, modelUsageOf: async () => Promise.reject(new Error('disk gone')) }
+    const f = createSessionFacts(deps({ sessionById: async (id) => (id === s.id ? s : null), agentTerminals: broken }))
+    expect(await f.factsOf(s.id)).toMatchObject({ id: s.id, alive: true })
+  })
+
+  it('an Antigravity terminal is not asked', async () => {
+    const s = term('google-antigravity', 'antigravity')
+    const t = terminals({ totals: TOTALS, last: LAST })
+    const f = createSessionFacts(deps({ sessionById: async (id) => (id === s.id ? s : null), agentTerminals: t.port }))
+    const got = await f.factsOf(s.id)
+    expect(got).not.toHaveProperty('modelUsage')
+    expect(t.asked).toEqual([])
+  })
+
+  it('a Claude or Codex terminal and an account chat are as they were: no usage by model, no observed model', async () => {
+    const t = terminals({ totals: TOTALS, last: LAST })
+    const claude = row({ id: 'c1', kind: 'terminal', provider: 'claude', ptyId: 'p1' })
+    const codex = row({ id: 'x1', kind: 'terminal', provider: 'codex', ptyId: 'p2' })
+    const chat = row({ id: 'h1', kind: 'chat', provider: 'claude', procId: 'q1' })
+    const byId = new Map([claude, codex, chat].map((x) => [x.id, x]))
+    const chats = { turnOf: () => null, requests: () => [], chosenModelOf: () => null, subscribe: () => () => {} }
+    const f = createSessionFacts(deps({ sessionById: async (id) => byId.get(id) ?? null, agentTerminals: t.port, chats: chats as never }))
+    for (const id of byId.keys()) {
+      const got = await f.factsOf(id)
+      expect(Object.keys(got ?? {}).sort(), id).toEqual(['alive', 'id', 'model', 'prompt', 'sources', 'status', 'usage', ...(id === 'h1' ? ['requests'] : [])].sort())
+    }
+    expect(t.asked).toEqual([])
+  })
+})

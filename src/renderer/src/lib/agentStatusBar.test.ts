@@ -286,11 +286,36 @@ describe('App.tsx’s status bar', () => {
     expect(bar.replace(agent, '')).not.toContain('skipsChecks')
   })
 
+  it('draws the model item before the skipsChecks item, only in the agent branch and only when the bar has one', () => {
+    const agent = between(') : agentBar ? (', ') : (', bar)
+    expect(agent).toContain("{agentBar.model !== undefined && <span className=\"status-item\">{agentBar.model}</span>}")
+    expect(agent.match(/agentBar\.model/g)).toHaveLength(2)
+    expect(agent.indexOf('agentBar.model')).toBeLessThan(agent.indexOf('agentBar.skipsChecks'))
+    expect(agent.indexOf('agentBar.cwd')).toBeLessThan(agent.indexOf('agentBar.model'))
+    expect(bar.replace(agent, '')).not.toContain('agentBar.model')
+  })
+
   it('takes the agent tab on screen, terminal or chat, and only the facts read for that tab', () => {
-    expect(app).toContain(
-      'const agentBar = agentBarOf({ terminal: activeAgentId ? agentTabs.find((a) => a.sessionId === activeAgentId) : null, chat: activeAcpId ? acpTabs.find((a) => a.id === activeAcpId) : null }, t)'
-    )
+    expect(app).toContain('const agentBarTerminal = activeAgentId ? (agentTabs.find((a) => a.sessionId === activeAgentId) ?? null) : null')
+    expect(app).toContain('const agentBarChat = activeAcpId ? (acpTabs.find((a) => a.id === activeAcpId) ?? null) : null')
+    // The terminal first, as agentBarOf takes it
+    expect(app).toContain('const agentBarId = agentBarTerminal !== null ? agentBarTerminal.sessionId : (agentBarChat?.id ?? null)')
+    expect(app).toContain('const agentBarRoute = agentBarTerminal !== null ? agentBarTerminal.route : (agentBarChat?.route ?? null)')
     expect(app).toContain('const agentBarFacts = agentFacts?.id === agentBarId ? agentFacts : null')
+    // Model profiles Task 9: the bar reads the model OpenCode reports and its tokens from those facts
+    expect(app).toContain('const agentBar = agentBarOf({ terminal: agentBarTerminal, chat: agentBarChat, facts: agentBarFacts }, t)')
+  })
+
+  it('draws the tokens after the model item, before the skipsChecks item, only in the agent branch and only when the bar has them', () => {
+    const agent = between(') : agentBar ? (', ') : (', bar)
+    expect(agent).toContain("{agentBar.tokens !== undefined && <span className=\"status-item\">{t('modelProfiles.bar.tokens', { n: agentBar.tokens.toLocaleString() })}</span>}")
+    expect(agent.match(/agentBar\.tokens/g)).toHaveLength(2)
+    expect(agent.indexOf('agentBar.model')).toBeLessThan(agent.indexOf('agentBar.tokens'))
+    expect(agent.indexOf('agentBar.tokens')).toBeLessThan(agent.indexOf('agentBar.skipsChecks'))
+    expect(bar.replace(agent, '')).not.toContain('agentBar.tokens')
+    expect(bar.replace(agent, '')).not.toContain('modelProfiles.bar')
+    expect(translate('ko', 'modelProfiles.bar.tokens', { n: '1,234' })).toBe('1,234 토큰')
+    for (const lang of LANGS) expect(translate(lang, 'modelProfiles.bar.tokens', { n: 5 }), lang).toContain('5')
   })
 
   it('reads its facts only while that tab is on screen and the window shows, as the Claude usage is read', () => {
@@ -306,5 +331,134 @@ describe('App.tsx’s status bar', () => {
     // The Claude usage poll is as it was
     expect(app).toContain('.session(usageSessionId)')
     expect(app).toContain('}, [usageSessionId])')
+  })
+})
+
+describe('the model item', () => {
+  const tab = (over: Partial<AgentTerminalTab> = {}): AgentTerminalTab => ({
+    key: 'k', sessionId: 'agt_0123456789ab', termId: 'agt_0123456789ab', name: 'OpenCode', preset: 'opencode', cwd: 'D:/w', title: null, alive: true, state: 'unknown', prompt: null, route: 'D:/w', ...over
+  })
+  it('names the provider and the model of a terminal tab, and is absent without one', () => {
+    expect(agentBarOf({ terminal: tab({ model: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' } }) }, ko)?.model).toBe('Ollama · gpt-oss:20b')
+    expect(agentBarOf({ terminal: tab() }, ko)?.model).toBeUndefined()
+    expect('model' in (agentBarOf({ terminal: tab() }, ko) ?? {})).toBe(false)
+  })
+  it('does the same for a chat tab, and says another provider by its id', () => {
+    const chat: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/w', cwd: 'D:/w', title: null, agentName: 'OpenCode', alive: true, lifecycle: 'ready', agentId: 'opencode', model: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' } }
+    expect(agentBarOf({ chat }, ko)?.model).toBe('Ollama · gpt-oss:20b')
+    expect(agentBarOf({ chat: { ...chat, model: { modelProviderId: 'other', modelId: 'm' } } }, ko)?.model).toBe('other · m')
+    const { model: _m, ...without } = chat
+    expect(agentBarOf({ chat: without }, ko)?.model).toBeUndefined()
+  })
+})
+
+// Model profiles Task 9 (design 3.6, 3.9): the model OpenCode reports it runs on, beside the profile's when they differ,
+// and the session's tokens, from the facts the Host read for that tab
+describe('the observed model and the tokens', () => {
+  const tab = (over: Partial<AgentTerminalTab> = {}): AgentTerminalTab => ({
+    key: 'k', sessionId: 'agt_0123456789ab', termId: 'agt_0123456789ab', name: 'OpenCode', preset: 'opencode', cwd: 'D:/w', title: null, alive: true, state: 'unknown', prompt: null, route: 'D:/w', ...over
+  })
+  const chat: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/w', cwd: 'D:/w', title: null, agentName: 'OpenCode', alive: true, lifecycle: 'ready', agentId: 'opencode' }
+  const GPT = { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }
+  const QWEN = { modelProviderId: 'ollama', modelId: 'qwen3:4b' }
+  const of = (id: string, over: Partial<SessionFacts>): SessionFacts => facts('none', { id, ...over })
+  const row = (tokens: Record<string, number> | undefined, modelId = 'gpt-oss:20b') => ({
+    agentId: 'ext_0000c0de', modelProviderId: 'ollama', modelId, modelProfileId: null, runtimeId: 'local', billingKind: 'unknown' as const, attempts: 1, ...(tokens ? { tokens } : {})
+  })
+
+  it('says the observed model and the profile’s when they differ, and the profile’s alone when they agree', () => {
+    const term = tab({ model: GPT })
+    expect(agentBarOf({ terminal: term, facts: of(term.sessionId, { observedModel: QWEN }) }, ko)?.model).toBe('Ollama · qwen3:4b (프로필: Ollama · gpt-oss:20b)')
+    expect(translate('ko', 'modelProfiles.bar.observedDiffers', { observed: 'A', profile: 'B' })).toBe('A (프로필: B)')
+    expect(agentBarOf({ terminal: term, facts: of(term.sessionId, { observedModel: GPT }) }, ko)?.model).toBe('Ollama · gpt-oss:20b')
+    expect(agentBarOf({ chat: { ...chat, model: GPT }, facts: of(chat.id, { observedModel: QWEN }) }, ko)?.model).toBe('Ollama · qwen3:4b (프로필: Ollama · gpt-oss:20b)')
+  })
+
+  it('with no profile, the observed model alone; with neither, no model item', () => {
+    expect(agentBarOf({ terminal: tab(), facts: of('agt_0123456789ab', { observedModel: QWEN }) }, ko)?.model).toBe('Ollama · qwen3:4b')
+    expect(agentBarOf({ chat, facts: of(chat.id, { observedModel: QWEN }) }, ko)?.model).toBe('Ollama · qwen3:4b')
+    const none = agentBarOf({ terminal: tab(), facts: of('agt_0123456789ab', {}) }, ko)
+    expect(none?.model).toBeUndefined()
+    expect('model' in (none ?? {})).toBe(false)
+  })
+
+  it('gives the tokens: each row’s total, or its input and output when it has no total', () => {
+    const term = tab()
+    const bar = agentBarOf({ terminal: term, facts: of(term.sessionId, { modelUsage: [row({ total: 12, input: 10, output: 2 }), row({ input: 5, output: 3 }, 'qwen3:4b')] }) }, ko)
+    expect(bar?.tokens).toBe(20)
+  })
+
+  it('has no tokens when none are known, and never takes facts read for another session', () => {
+    const term = tab()
+    for (const f of [null, of(term.sessionId, {}), of(term.sessionId, { modelUsage: [row(undefined)] })]) {
+      const bar = agentBarOf({ terminal: term, facts: f }, ko)
+      expect('tokens' in (bar ?? {})).toBe(false)
+    }
+    const other = agentBarOf({ terminal: tab({ model: GPT }), facts: of('agt_ffffffffffff', { observedModel: QWEN, modelUsage: [row({ total: 9 })] }) }, ko)
+    expect(other?.model).toBe('Ollama · gpt-oss:20b')
+    expect('tokens' in (other ?? {})).toBe(false)
+  })
+
+  it('an Antigravity tab with its chips gets no model item and no tokens from its facts', () => {
+    const agy = agentBarOf({ terminal: tab({ preset: 'antigravity', name: 'Google Antigravity' }), facts: facts('agent-statusline', { model: 'Gemini 3 Pro' }) }, ko)
+    expect(agy).not.toHaveProperty('model')
+    expect(agy).not.toHaveProperty('tokens')
+  })
+})
+
+// The person's decision (2026-12-13, "표시줄에서만 숨기기"): a session whose usage is all local billing shows the model alone
+// in the status bar, no count of tokens. The count shows when any row is not local (another provider picked in the chat,
+// or a model OpenCode reports with no profile) or when the session has no profile (OpenCode's own settings: billing
+// unknown). What is recorded, and `runs get`, `sessions read` and the facts, are unchanged: only the bar leaves it out
+describe('a session whose usage is all local billing', () => {
+  const tab = (over: Partial<AgentTerminalTab> = {}): AgentTerminalTab => ({
+    key: 'k', sessionId: 'agt_0123456789ab', termId: 'agt_0123456789ab', name: 'OpenCode', preset: 'opencode', cwd: 'D:/w', title: null, alive: true, state: 'unknown', prompt: null, route: 'D:/w', ...over
+  })
+  const chat: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/w', cwd: 'D:/w', title: null, agentName: 'OpenCode', alive: true, lifecycle: 'ready', agentId: 'opencode' }
+  const LOCAL = { modelProviderId: 'ollama', modelId: 'gpt-oss:20b', billingKind: 'local' as const }
+  const of = (id: string, over: Partial<SessionFacts>): SessionFacts => facts('none', { id, ...over })
+  const row = (billingKind: 'local' | 'unknown', total: number, over: Record<string, unknown> = {}) => ({
+    agentId: 'ext_0000c0de', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: billingKind === 'local' ? 'mp_0123456789ab' : null, runtimeId: 'local', billingKind, attempts: 1, tokens: { total }, ...over
+  })
+
+  it('a local profile and only local rows: the model alone, no tokens, a terminal or a chat', () => {
+    const term = agentBarOf({ terminal: tab({ model: LOCAL }), facts: of('agt_0123456789ab', { modelUsage: [row('local', 2075)] }) }, ko)
+    expect(term?.model).toBe('Ollama · gpt-oss:20b')
+    expect('tokens' in (term ?? {})).toBe(false)
+    const c = agentBarOf({ chat: { ...chat, model: LOCAL }, facts: of(chat.id, { modelUsage: [row('local', 2075), row('local', 9, { modelId: 'qwen3:4b' })] }) }, ko)
+    expect(c?.model).toBe('Ollama · gpt-oss:20b')
+    expect('tokens' in (c ?? {})).toBe(false)
+  })
+
+  it('a local profile with one row of unknown billing: the tokens show, all of them', () => {
+    const mixed = [row('local', 2075), row('unknown', 25, { modelProviderId: 'opencode', modelId: 'big-pickle' })]
+    expect(agentBarOf({ terminal: tab({ model: LOCAL }), facts: of('agt_0123456789ab', { modelUsage: mixed }) }, ko)?.tokens).toBe(2100)
+    expect(agentBarOf({ chat: { ...chat, model: LOCAL }, facts: of(chat.id, { modelUsage: mixed }) }, ko)?.tokens).toBe(2100)
+  })
+
+  it("no profile (OpenCode's own settings), or one whose billing is not known: the tokens show as before", () => {
+    expect(agentBarOf({ terminal: tab(), facts: of('agt_0123456789ab', { modelUsage: [row('local', 2075)] }) }, ko)?.tokens).toBe(2075)
+    expect(agentBarOf({ chat, facts: of(chat.id, { modelUsage: [row('unknown', 7)] }) }, ko)?.tokens).toBe(7)
+    const unbilled = { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }
+    expect(agentBarOf({ terminal: tab({ model: unbilled }), facts: of('agt_0123456789ab', { modelUsage: [row('local', 2075)] }) }, ko)?.tokens).toBe(2075)
+  })
+
+  // Final review I1: a 2.x terminal that accepted a model change goes on answering on the model it keeps; the Host keys
+  // those answers under the binding it held on that model (host/agentTerminals.ts `modelHeld`), so every row is local
+  it('a terminal on its new local profile, its rows on the model it left still local: the model alone, no tokens', () => {
+    const moved = { modelProviderId: 'ollama', modelId: 'qwen3:4b', billingKind: 'local' as const }
+    const term = agentBarOf({ terminal: tab({ model: moved }), facts: of('agt_0123456789ab', { observedModel: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }, modelUsage: [row('local', 2075), row('local', 9, { modelId: 'qwen3:4b' })] }) }, ko)
+    expect('tokens' in (term ?? {})).toBe(false)
+  })
+
+  it('Claude and Codex tabs have no agent bar, and their bar draws no tokens', () => {
+    expect(agentBarOf({ terminal: null, chat: null, facts: of('agt_0123456789ab', { modelUsage: [row('local', 2075)] }) }, ko)).toBeNull()
+  })
+
+  it('the tab keeps the billing of the profile its row names, so the bar can tell', () => {
+    const [r] = acpRowsOf([{ id: 'acp_0123456789ab', cwd: 'D:/w', title: null, agent: { id: 'opencode', name: 'OpenCode' }, alive: true, lifecycle: 'ready', model: { profileId: 'mp_0123456789ab', revision: 1, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' } }])
+    expect(r).toBeDefined()
+    expect(acpTabOf(r!, 'D:/w').model).toEqual(LOCAL)
+    expect(sameAcpTab({ ...chat, model: LOCAL }, { ...chat, model: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' } })).toBe(false)
   })
 })

@@ -44,7 +44,8 @@ export interface CliError {
  *  Run a `check --ack` of no such batch was checked against, for its `check --run <runId>` step), and
  *  `reason` (a refusal that says why in a word: an agent profile's `agent-profile-bypass-refused`, `in-use`,
  *  `name-taken`, …), and `agent` with its `code` (an ACP agent that did not start, S5 Task 9), and the `code` and `field`
- *  of a refused `sessions resume` (BINDING_MISMATCH, UNSUPPORTED_CAPABILITY, S5 Task 10). Undefined rather than an empty
+ *  of a refused `sessions resume` (BINDING_MISMATCH, UNSUPPORTED_CAPABILITY, S5 Task 10), and the `code`, `reason` and
+ *  `details` of every model profile refusal (`MODEL_PROFILE_*`, Task 5). Undefined rather than an empty
  *  object so a failure that names none prints `details: {}`
  *  exactly as it did before.
  *  Here rather than in run.ts because `astera mcp serve` builds the same details (cli/mcp/server.ts). */
@@ -72,6 +73,13 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
     const field = (body as Record<string, unknown>).field
     if (typeof field === 'string' && field !== '') out.field = field
   }
+  // Model profiles (Task 5): every MODEL_PROFILE_ refusal names its own code (the envelope's is the status's), with the
+  // `reason` above (a runtime, an agent, the Ollama check's failure) and the `details` of a profile that changed
+  if (typeof code === 'string' && code.startsWith('MODEL_PROFILE_')) {
+    out.code = code
+    const details = (body as Record<string, unknown>).details
+    if (details !== null && typeof details === 'object' && !Array.isArray(details)) out.details = details
+  }
   return Object.keys(out).length > 0 ? out : undefined
 }
 
@@ -97,6 +105,7 @@ const LIST_FIELD: Record<string, string> = {
   'sessions-list': 'sessions',
   'understanding-list': 'records',
   'agents-list': 'agents',
+  'model-profiles-list': 'profiles',
   'agents-eligible': 'eligible',
   // 아래 셋은 공개 표면이 아니지만 코디네이터가 읽는다. "약속 밖" 은 무엇을 돌려줄지
   // 고칠 수 있다는 뜻이지, 읽는 쪽에게 일부러 불친절해도 된다는 뜻이 아니다 — 세을 한 이름으로

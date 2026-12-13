@@ -286,6 +286,108 @@ describe('cliUsage — 전역 플래그는 사용법과 문서에도 있다', ()
   })
 })
 
+// Model profiles (Task 5): `sessions create --model-profile <id|name>` starts an OpenCode agent session on a model profile
+describe('cliUsage — sessions create --model-profile', () => {
+  it('takes a value, is not required, and the usage says what it refuses', () => {
+    expect(USAGE['sessions-create'].flags).toContainEqual(expect.objectContaining({ name: 'model-profile', value: '<id|name>' }))
+    expect(USAGE['sessions-create'].flags?.find((f) => f.name === 'model-profile')?.required).not.toBe(true)
+    for (const code of ['MODEL_PROFILE_UNKNOWN', 'MODEL_PROFILE_ARCHIVED', 'MODEL_PROFILE_UNSUPPORTED', 'MODEL_PROFILE_CHECK_FAILED', 'MODEL_PROFILE_NOT_ALLOWED'])
+      expect(USAGE['sessions-create'].detail, code).toContain(code)
+  })
+})
+
+// Model profiles design 3.7: `jobs create`, `tasks add` and `tasks delegate` name a model profile for OpenCode work, and
+// `tasks add` and `tasks delegate` one for an OpenCode reviewer; each takes a value, none is required, and the usage says
+// what it refuses
+describe('cliUsage — the model profile flags of Jobs and Tasks', () => {
+  const flag = (cmd: PublicCommand, name: string) => USAGE[cmd].flags?.find((f) => f.name === name)
+  it('takes a value and is not required', () => {
+    const named: Array<[PublicCommand, string]> = [
+      ['jobs-create', 'model-profile'],
+      ['tasks-add', 'model-profile'],
+      ['tasks-add', 'reviewer-model-profile'],
+      ['tasks-delegate', 'model-profile'],
+      ['tasks-delegate', 'reviewer-model-profile']
+    ]
+    for (const [cmd, name] of named) {
+      expect(flag(cmd, name)?.value, `${cmd} --${name}`).toBe('<id|name>')
+      expect(flag(cmd, name)?.required, `${cmd} --${name}`).not.toBe(true)
+    }
+    for (const cmd of ['jobs-create', 'tasks-add', 'tasks-delegate'] as const)
+      for (const code of ['MODEL_PROFILE_UNKNOWN', 'MODEL_PROFILE_ARCHIVED', 'MODEL_PROFILE_UNSUPPORTED', 'MODEL_PROFILE_NOT_ALLOWED'])
+        expect(USAGE[cmd].detail, `${cmd} ${code}`).toContain(code)
+  })
+  it('tasks review says it keeps the model profile for the same agent and drops it for another', () => {
+    expect(USAGE['tasks-review'].detail).toContain('model profile')
+  })
+  // Final review M5 (ruling 27): behaviour unchanged. A reviewer chosen with `tasks review --reviewer` runs on OpenCode's own
+  // settings unless the task names a reviewer profile; Settings' reviewer profile applies only when Settings pick the reviewer
+  it("tasks review says a chosen reviewer takes no Settings' reviewer profile, in the docs and the usage", () => {
+    const flat = readFileSync(docPath, 'utf8').replace(/\s+/g, ' ')
+    const said = "A reviewer chosen with `tasks review --reviewer` runs on OpenCode's own settings unless the task names a reviewer profile for it"
+    expect(flat).toContain(said)
+    expect(flat).toContain('the model profile picked under Settings › Reviewer applies only when Settings choose the reviewer, even when you name the same agent')
+    expect(USAGE['tasks-review'].detail).toContain(said)
+  })
+})
+
+// Model profiles design 3.11: `tasks add` and `tasks delegate` may require the Task's reviews to be by a different model
+// than its work; a bare flag, not required, whose usage says what it refuses and why. `tasks review` says the model word
+describe('cliUsage — --require-different-model', () => {
+  const flag = (cmd: PublicCommand, name: string) => USAGE[cmd].flags?.find((f) => f.name === name)
+  it('is a bare flag of tasks add and tasks delegate, not required, and says the refusal', () => {
+    for (const cmd of ['tasks-add', 'tasks-delegate'] as const) {
+      expect(flag(cmd, 'require-different-model'), cmd).toBeDefined()
+      expect(flag(cmd, 'require-different-model')?.value, cmd).toBeUndefined()
+      expect(flag(cmd, 'require-different-model')?.required, cmd).not.toBe(true)
+      expect(USAGE[cmd].detail, cmd).toContain('the reviewer runs the same model as the work, or its model is unknown')
+    }
+    expect(unknownFlagError('tasks-add', ['--run', 'r', '--spec', 's', '--require-different-model'])).toBeNull()
+    expect(unknownFlagError('tasks-add', ['--require-different-model=yes'])).toContain('takes no value')
+  })
+  // The person's ruling 26: the human line says the model word only when the work or the reviewer runs on a model profile
+  it('docs/cli.md says the human line names the model only when a model profile is in the review', () => {
+    const flat = readFileSync(docPath, 'utf8').replace(/\s+/g, ' ')
+    expect(flat).toContain('The human output puts it beside the label when the work or the reviewer runs on a model profile: `reviewer ext_0a1b2c3d (cross-agent, different-model)`')
+    expect(flat).toContain('a review where neither does (Claude Code and Codex accounts) prints the label alone, `reviewer acc_x1 (cross-agent)`')
+  })
+  it('tasks review says the model word beside the label', () => {
+    for (const word of ['same-model', 'different-model', 'model-unknown']) expect(USAGE['tasks-review'].detail, word).toContain(word)
+  })
+})
+
+// Task 12 real run, check 5: `sessions read` carries an OpenCode session's `modelUsage`, and the usage and docs say so.
+// `sessions facts` is no command, only the Host route the app's status bar reads: the docs name what a person sees there
+// (the model OpenCode reports, and the tokens) and never a `sessions facts` to run. `tasks result` names each attempt's
+// model (design 3.7)
+describe('cliUsage and docs/cli.md — model usage and each attempt’s model', () => {
+  const doc = readFileSync(docPath, 'utf8')
+  const flat = doc.replace(/\s+/g, ' ')
+  it('says sessions read carries modelUsage, and names no sessions facts command', () => {
+    expect(USAGE['sessions-read'].detail).toContain('`modelUsage`')
+    expect(flat).toContain('`sessions read` of an OpenCode chat or terminal carries `modelUsage`')
+    expect(doc).not.toMatch(/sessions facts/)
+    expect(flat).toContain("Astera's status bar shows the model OpenCode says the session runs on now")
+  })
+  // Ruling 29: a chat reopened on its model profile is set to the profile's model, and one whose agent cannot take it is
+  // refused with its own code, in the usage and in docs/cli.md alike
+  it('sessions resume says a reopened chat answers on its profile’s model, and names MODEL_PROFILE_NOT_SELECTABLE', () => {
+    const detail = USAGE['sessions-resume'].detail ?? ''
+    for (const said of ['MODEL_PROFILE_NOT_SELECTABLE', 'no-model-option', 'model-not-offered', 'refused', "set to the profile's model", 'no prompt is sent']) {
+      expect(detail, said).toContain(said)
+      expect(flat, said).toContain(said)
+    }
+    expect(flat).toContain('a model picked in the chat before is not kept')
+  })
+  it('tasks result names the attempt’s model profile, and unknown only without one', () => {
+    for (const field of ['`modelProfileId`', '`modelProfileName`']) {
+      expect(USAGE['tasks-result'].detail, field).toContain(field)
+      expect(flat, field).toContain(field)
+    }
+    expect(flat).toContain('an attempt on no model profile has `modelProviderId` `unknown`')
+  })
+})
+
 describe('cliUsage — docs/cli.md 의 명령 목록과 같다', () => {
   const lines = commandReferenceBlock(readFileSync(docPath, 'utf8'))
     .split('\n')
@@ -521,9 +623,13 @@ describe('unknownFlagError — 공개 명령은 모르는 플래그를 거절한
     const flags = USAGE['sessions-resume'].flags ?? []
     expect(flags.map((f) => [f.name, f.required === true, f.value ?? null])).toEqual([
       ['id', true, '<sessionId>'],
-      ['checkpoint', false, null]
+      ['checkpoint', false, null],
+      // Model profiles, Task 7: a switch, the person's acceptance of a model profile that changed
+      ['accept-model-change', false, null]
     ])
     expect(USAGE['sessions-resume'].detail).toContain('--checkpoint')
+    expect(USAGE['sessions-resume'].detail).toContain('MODEL_PROFILE_CHANGED')
+    expect(USAGE['sessions-resume'].detail).toContain('--accept-model-change')
   })
 
   // S5b Task 7: an agent's own terminal (Antigravity, OpenCode), started with --agent --kind terminal

@@ -22,12 +22,13 @@
 // as superseded and the review starts, as for a completed Task (fix round 1, minor 2). Any other blocked Task is refused.
 import type { EligibleAgent } from '../agents/eligible'
 import type { AgentInstance } from '../agents/resolve'
+import type { ModelBinding } from '../modelProfiles/types'
 import { EXTERNAL_AGENT_ID } from '../settings/externalReviewers'
 import { attemptsOf, workerOf } from './collabResult'
 import { delegatorRefusal, eligibilityRefusal } from './delegate'
 import { workRanSandboxed } from './exec/checkSandbox'
 import { isLifecycleTask } from './lifecycleTask'
-import { independenceOf, type Independence } from './reviewer'
+import { independenceOf, modelRefusal, type Independence } from './reviewer'
 import { nothingMovedOn, placementOf } from './revise'
 import { runGatedForTask, workSandboxed, type OrchState } from './state'
 import { builtOn } from './taskRepair'
@@ -37,6 +38,15 @@ type Reply = { status: number; body: unknown }
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
 const conflict = (error: string): Reply => ({ status: 409, body: { error } })
 
+/** The reviewer `tasks review --reviewer` keeps on the Task: the one named, with the model profile the Task already held
+ *  for that same agent (model profiles design 3.7). Another agent, or accounts, drops it: a profile was picked for one
+ *  OpenCode reviewer, and `tasks review` names none. */
+export function reviewKept(had: Task['reviewer'], named: NonNullable<Task['reviewer']>): NonNullable<Task['reviewer']> {
+  if (had !== undefined && 'agentId' in had && 'agentId' in named && had.agentId === named.agentId && had.modelProfileId !== undefined)
+    return { agentId: named.agentId, modelProfileId: had.modelProfileId }
+  return named
+}
+
 /** What `tasks review` answers beside the Task (and `placedBy: 'hand'` with a `note`, when nothing but the person would
  *  place what a verdict sends back). `dispatchId` is absent: the Host's review start opens the review Dispatch after this
  *  answer (`tasks result` shows it). `queued` when the review was still to come and takes this reviewer. */
@@ -45,6 +55,9 @@ export interface ReviewAnswer {
   reviewer: string
   independence: Independence
   queued?: true
+  /** The review will be refused when it starts (model profiles design 3.11): the Task or Settings requires a different
+   *  model and the reviewer's is the same or unknown. Only told here; the start decides (exec/review.ts). */
+  modelRefusal?: string
 }
 
 /** What the command layer lends `tasks review`: the state, the time, who calls, whether a folder is there, which sessions
@@ -65,6 +78,11 @@ export interface ReviewRequestPorts {
   commit(next: OrchState): Promise<void>
   /** The review start every review takes (OrchServerDeps.startReview), called after the commit. */
   startReview(taskId: string): void
+  /** The model a model profile names (model profiles design 3.11), read from the store; null when the store does not
+   *  have it or cannot be read. Without it an external reviewer's model is unknown in the answer. */
+  reviewerModel?(profileId: string): Promise<Pick<ModelBinding, 'modelProviderId' | 'modelId'> | null>
+  /** Whether Settings › 검토자 asks every review for a different model; false when it does not or cannot be read. */
+  settingsRequireDifferentModel?(): Promise<boolean>
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
@@ -147,6 +165,17 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
   const chosen = eligibleReviewer(entries, named.ref)
   if (!chosen.ok) return chosen.reply
   const entry = chosen.entry
+  // The model the review will run on (model profiles design 3.11): the model profile the Task keeps for this reviewer,
+  // read here, before the state is read again, and taken below only if the Task then still keeps that profile
+  const keptProfile = (t: Task): string | undefined => {
+    const k = reviewKept(t.reviewer, named.stored)
+    return 'agentId' in k ? k.modelProfileId : undefined
+  }
+  const profileId = keptProfile(task)
+  const profileModel = profileId !== undefined && io.reviewerModel ? await io.reviewerModel(profileId) : null
+  // And whether Settings ask every review for a different model, read now for the same reason (asked only when the Task
+  // does not ask itself)
+  const settingsAsk = task.requireDifferentModel !== true && io.settingsRequireDifferentModel ? await io.settingsRequireDifferentModel() : false
 
   // The state again: the eligibility read awaited. Nothing awaits from here to the commit.
   const fresh = io.state()
@@ -167,10 +196,20 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
   // The implementer as the review start reads it: an external agent through its registration, which the rows carry
   const registrations = entries.flatMap((e) => (e.instance.kind === 'external' ? [e.instance] : []))
   const implementer: AgentInstance = workerOf(attempt, registrations).instance
-  const independence = independenceOf(implementer, entry.instance)
+  // The model of each: the work's recorded binding, and an account's provider or the profile the reviewer will run on.
+  // Only said here; a review that requires a different model is refused at its start (exec/review.ts), as the start
+  // reads the profile again then
+  const reviewerModel = profileModel !== null && keptProfile(now) === profileId ? profileModel : undefined
+  const independence = independenceOf(implementer, entry.instance, {
+    ...(attempt.modelBinding ? { implementer: attempt.modelBinding } : {}),
+    ...(reviewerModel ? { reviewer: reviewerModel } : {})
+  })
   if (requireIndependent && independence.sameAgent) return conflict('the reviewer is the same agent that did the work')
+  // Said when the review will be refused at its start for its reviewer's model (fix round 1); the ask still stands
+  const refusal = modelRefusal(now.requireDifferentModel === true || settingsAsk, independence.model)
+  const refused = refusal !== null ? { modelRefusal: refusal } : {}
 
-  const kept: Task = { ...now, reviewer: named.stored, reviewRequested: true, updatedAt: io.now }
+  const kept: Task = { ...now, reviewer: reviewKept(now.reviewer, named.stored), reviewRequested: true, updatedAt: io.now }
   /** A Run a person drives from their own shell: what a verdict sends back is theirs to start, and the answer says so. */
   const byHand = (placement: string) =>
     placement === 'hand'
@@ -180,7 +219,7 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
     await io.commit({ ...fresh, tasks: fresh.tasks.map((t) => (t.id === taskId ? kept : t)) })
     return {
       status: 200,
-      body: { task: kept, review: { reviewer: named.ref, independence, queued: true } satisfies ReviewAnswer, ...byHand(placementOf(fresh, now, run, io.now, io.sessionAlive)) }
+      body: { task: kept, review: { reviewer: named.ref, independence, queued: true, ...refused } satisfies ReviewAnswer, ...byHand(placementOf(fresh, now, run, io.now, io.sessionAlive)) }
     }
   }
   // A reviewer is a session the Host starts for this Run: not while a person has it stopped (exec/reviewGate.ts asks the same)
@@ -211,5 +250,5 @@ export async function requestReview(io: ReviewRequestPorts, args: Record<string,
       : {})
   })
   io.startReview(taskId)
-  return { status: 200, body: { task: reviewing, review: { reviewer: named.ref, independence } satisfies ReviewAnswer, ...byHand(still.placement) } }
+  return { status: 200, body: { task: reviewing, review: { reviewer: named.ref, independence, ...refused } satisfies ReviewAnswer, ...byHand(still.placement) } }
 }

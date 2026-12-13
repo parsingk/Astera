@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { answerFromFile, fileAnswerable, readStateFile } from './stateFile'
 import { emptyState } from './state'
+import { migrateLoadedState } from './store'
 
 describe('fileAnswerable', () => {
   // 아무도 안 쓰는 파일은 기다려도 바뀌지 않는다 — 기다리는 명령은 여기서 답할 수 없다.
@@ -205,6 +206,21 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
     expect(s3.tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d' })
   })
 
+  // Model profiles fix round 1 (a Task 8 bug): the model profile a Task's chosen reviewer reviews on outlives a restart.
+  // Only a model profile id is kept; anything else is dropped and the reviewer stays.
+  it("a Task's chosen reviewer keeps its model profile across a load, and loses one that is not a profile id", async () => {
+    const kept = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' } })
+    expect(kept.tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' })
+    for (const bad of ['gpt', 'mp_0123', 'MP_0123456789AB', 7, null]) {
+      const s = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d', modelProfileId: bad } })
+      expect(s.tasks[0].reviewer, String(bad)).toEqual({ agentId: 'ext_0a1b2c3d' })
+    }
+    // The Host's own load takes the same path (migrateLoadedState)
+    const st = emptyState()
+    st.tasks = [{ id: 'tsk_a', runId: 'r', title: 't', spec: 's', deps: [], status: 'pending', consecutiveFailures: 0, createdAt: 'T', updatedAt: 'T', reviewer: { agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' } }]
+    expect(migrateLoadedState(st).tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' })
+  })
+
   it('malformed values are dropped on load, the Task is kept', async () => {
     const s = await load((x) => {
       Object.assign(x.tasks[0], {
@@ -268,6 +284,52 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
       expect(s.dispatches[0]).not.toHaveProperty('independence')
       expect(s.dispatches[0].id).toBeDefined()
     }
+  })
+
+  // Model profiles design 3.11: a review Dispatch's model independence is one of the three or nothing, and a Task's ask
+  // for a different model is true or nothing
+  it('a review Dispatch keeps a model independence it knows and a Task keeps requireDifferentModel only as true', async () => {
+    for (const m of ['same-model', 'different-model', 'model-unknown']) {
+      const s = await load((x) => { x.dispatches[0].modelIndependence = m })
+      expect(s.dispatches[0].modelIndependence).toBe(m)
+    }
+    for (const bad of ['independent', 7, null]) {
+      const s = await load((x) => { x.dispatches[0].modelIndependence = bad })
+      expect(s.dispatches[0]).not.toHaveProperty('modelIndependence')
+      expect(s.dispatches[0].id).toBeDefined()
+    }
+    expect((await load((x) => { x.tasks[0].requireDifferentModel = true })).tasks[0].requireDifferentModel).toBe(true)
+    for (const bad of [false, 'true', 1]) {
+      const s = await load((x) => { x.tasks[0].requireDifferentModel = bad })
+      expect(s.tasks[0]).not.toHaveProperty('requireDifferentModel')
+      expect(s.tasks[0].id).toBeDefined()
+    }
+  })
+
+  // Final review M2: a Task's model profile is a profile id or nothing, and a Dispatch's binding a whole binding or nothing,
+  // so a damaged or hand-edited file never reaches the timeline as "undefined · undefined" or a profile lookup as a number
+  it('a Task keeps a model profile id and a Dispatch a whole model binding; anything else is dropped, the record kept', async () => {
+    const binding = { profileId: 'mp_0123456789ab', revision: 2, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' }
+    const kept = await load((x) => { x.tasks[0].modelProfileId = 'mp_0123456789ab'; x.dispatches[0].modelBinding = binding })
+    expect(kept.tasks[0].modelProfileId).toBe('mp_0123456789ab')
+    expect(kept.dispatches[0].modelBinding).toEqual(binding)
+    for (const bad of ['gpt', 'mp_0123', 'MP_0123456789AB', 7, null, {}]) {
+      const s = await load((x) => { x.tasks[0].modelProfileId = bad })
+      expect(s.tasks[0], String(bad)).not.toHaveProperty('modelProfileId')
+      expect(s.tasks[0].id).toBe('tsk_a')
+    }
+    for (const bad of [{}, { ...binding, modelId: 7 }, { ...binding, revision: '2' }, 'mp_0123456789ab', 7, null]) {
+      const s = await load((x) => { x.dispatches[0].modelBinding = bad })
+      expect(s.dispatches[0], JSON.stringify(bad)).not.toHaveProperty('modelBinding')
+      expect(s.dispatches[0].id).toBeDefined()
+    }
+    // A binding with a field of its own beyond the binding's keeps only the binding's; an unknown billing reads as unknown
+    const extra = await load((x) => { x.dispatches[0].modelBinding = { ...binding, billingKind: 'free', secret: 'x' } })
+    expect(extra.dispatches[0].modelBinding).toEqual({ ...binding, billingKind: 'unknown' })
+    // The Host's own load takes the same path (migrateLoadedState)
+    const st = emptyState()
+    st.tasks = [{ id: 'tsk_a', runId: 'r', title: 't', spec: 's', deps: [], status: 'pending', consecutiveFailures: 0, createdAt: 'T', updatedAt: 'T', modelProfileId: 7 as unknown as string }]
+    expect(migrateLoadedState(st).tasks[0]).not.toHaveProperty('modelProfileId')
   })
 
   // Universal agents Task 14: whether the end of a Dispatch a cancel stopped was seen, which confirms the cancel, is a

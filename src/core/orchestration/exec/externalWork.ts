@@ -38,6 +38,7 @@ import { recordExternalUsage } from './externalUsage'
 import { observeStopEnd } from '../cancelTask'
 import { dispatchesWorkingIn } from '../integrate'
 import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX, transcriptFileOf } from './externalReview'
+import { attemptEnv, attemptProfile, withModelBinding } from './externalProfile'
 import type { ExternalReviewDeps } from './review'
 
 /** The budget of one external agent's work, counted while it works: a permission question a person has not answered yet
@@ -473,10 +474,22 @@ export function createExternalWorks(c: {
       if (dropped()) return
       if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
+      let env = agentChildEnv(baseEnv, ext.platform)
+      // The Task's model profile (model profiles design 3.7), read as it is now and its Ollama checked, after the version
+      // gate and before the spawn: a refusal fails this attempt, and none starts without it. The binding is recorded first.
+      if (task.modelProfileId !== undefined) {
+        const model = await attemptProfile(ext.modelProfiles, task.modelProfileId, agent)
+        if (dropped()) return
+        if (!model.ok) return await fail(`the external agent ${name} could not be started: ${model.reason}`)
+        await c.setState(withModelBinding(c.getState(), d.id, model.binding))
+        if (dropped()) return
+        env = attemptEnv(env, baseEnv.OPENCODE_CONFIG_CONTENT, model.config)
+        log(`model profile: ${model.binding.name} (${model.binding.modelProviderId}/${model.binding.modelId})`)
+      }
       try {
         const watched = watchExit(
           // The protocol line cap on the process too: a line that never ends is cut at it, not held (S5 Task 12 follow-up)
-          ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env: agentChildEnv(baseEnv, ext.platform), group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
+          ext.spawn(resolved.file, resolved.args, { cwd: d.cwd, env, group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
         )
         exited = watched.exited
         hasExited = watched.hasExited

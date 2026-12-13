@@ -457,6 +457,8 @@ const NOT_FORWARDED = [
   'github',
   'readUnderstanding',
   'readAgentProfiles',
+  'modelProfiles',
+  'reviewerSettings',
   'appWideYolo',
   'changes',
   'readExternalLog',
@@ -614,6 +616,13 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (Agent Profiles design §6): a read of this Host's agent-profiles.json, which only this Host
   // writes, never the app's. It leaves nothing outside the call.
   readAgentProfiles: false,
+  // NOT_FORWARDED as well (model profiles design 3.3): a read of this Host's model-profiles.json and a check of a profile's
+  // Ollama, never the app's. A check asks the Ollama for its model list and one model's facts, and leaves nothing outside
+  // the call.
+  modelProfiles: false,
+  // NOT_FORWARDED as well (model profiles design 3.11): a read of this Host's app-settings.json for Settings › 검토자,
+  // never the app's. It leaves nothing outside the call.
+  reviewerSettings: false,
   // NOT_FORWARDED as well (Agent Profiles final review): a read of this Host's app-settings.json, the file its spawns
   // read the bypass from, never the app's. It leaves nothing outside the call.
   appWideYolo: false,
@@ -772,6 +781,12 @@ export function hostOrchDeps(a: {
   /** The agent profile store (Agent Profiles design §6): this Host's agent-profiles.json, read per call; the app's own
    *  deps read the same file. Absent: a Job or Task named with a profile answers 409. */
   readAgentProfiles?: OrchServerDeps['readAgentProfiles']
+  /** The model profile store and its Ollama check (model profiles design 3.3): this Host's model-profiles.json, read per
+   *  call. Absent: a session named with a model profile is refused as MODEL_PROFILE_UNKNOWN. */
+  modelProfiles?: OrchServerDeps['modelProfiles']
+  /** Settings › 검토자 from this Host's app-settings.json, read per call by `tasks review` (model profiles design 3.11).
+   *  Absent: only a Task's own ask for a different model is told in its answer. */
+  reviewerSettings?: OrchServerDeps['reviewerSettings']
   /** Whether this Host's app-settings.json skips permission checks, read per call when an agent starts work as a profile
    *  that runs without them. Absent: such a caller is refused. */
   appWideYolo?: OrchServerDeps['appWideYolo']
@@ -1024,7 +1039,9 @@ export function hostOrchDeps(a: {
       const held = await a.agentTerminals!.rename(id, title)
       if (held) a.onEffect?.()
       return held
-    }
+    },
+    // An OpenCode terminal's usage by model, for `sessions read` (model profiles Task 9): a read, unmarked
+    ...(a.agentTerminals.modelUsageOf ? { modelUsageOf: (id: string, o?: { fresh?: boolean }) => a.agentTerminals!.modelUsageOf!(id, o) } : {})
   }
   /** An `acp_` id the Host's ACP sessions hold: answered by them before any chat name forwards it to an app. */
   const acpHolds = (id: string | undefined): boolean => id !== undefined && acpSessions !== undefined && acpSessions.has(id)
@@ -1504,6 +1521,8 @@ export function hostOrchDeps(a: {
     ...(github ? { github } : {}),
     ...(a.readUnderstanding ? { readUnderstanding: a.readUnderstanding } : {}),
     ...(a.readAgentProfiles ? { readAgentProfiles: a.readAgentProfiles } : {}),
+    ...(a.modelProfiles ? { modelProfiles: a.modelProfiles } : {}),
+    ...(a.reviewerSettings ? { reviewerSettings: a.reviewerSettings } : {}),
     ...(a.appWideYolo ? { appWideYolo: a.appWideYolo } : {}),
     ...(a.changes ? { changes: a.changes } : {}),
     ...(a.readExternalLog ? { readExternalLog: a.readExternalLog } : {}),

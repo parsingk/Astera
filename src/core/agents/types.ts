@@ -38,6 +38,8 @@ export interface AgentCapabilities {
   resume: Capability<ResumeKind>
   fork: Capability
   modelSelection: Capability
+  /** A model profile (an Ollama endpoint and model) the agent can be started on: OpenCode only. */
+  modelProfiles: Capability
   reasoningSelection: Capability
   configOptions: Capability
   usage: Capability<UsageKind>

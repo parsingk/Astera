@@ -556,6 +556,51 @@ function runtimeDetailText(d: RuntimeDetail): string {
   ].join('\n\n')
 }
 
+/** What `sessions read` reads, as before model profiles: a terminal's screen, its earlier rows first, or a chat's turns. */
+function sessionReadText(data: Record<string, unknown>): string {
+  if (data.kind !== 'chat') return [...asList(data, 'scrollback'), ...asList(data, 'screen')].map(str).join('\n')
+  const turns = asList(data, 'turns').map((t) =>
+    [
+      `${str(t.role)}:`,
+      ...(str(t.text) === '' ? [] : [str(t.text).split('\n').map((l) => (l === '' ? '' : `  ${l}`)).join('\n')]),
+      ...(Array.isArray(t.tools) ? (t.tools as unknown[]).map((x) => `  [tool] ${str(x)}`) : [])
+    ].join('\n')
+  )
+  const p = data.pending !== null && typeof data.pending === 'object' ? (data.pending as Record<string, unknown>) : null
+  const tail = p === null ? [] : [`waiting on ${p.kind === 'approval' ? 'an approval' : 'a question'}: ${str(p.summary)}`]
+  const body = [...turns, ...tail]
+  return body.length === 0 ? '(no turns yet)' : body.join('\n\n')
+}
+
+/** The model profile a session row or read names (`model`, Task 5), when it is one; null otherwise, and the line prints as
+ *  before. */
+function sessionModelOf(x: Record<string, unknown>): { name: string; modelProviderId: string; modelId: string } | null {
+  const m = x.model
+  if (m === null || typeof m !== 'object') return null
+  const { name, modelProviderId, modelId } = m as Record<string, unknown>
+  return typeof name === 'string' && typeof modelProviderId === 'string' && typeof modelId === 'string' ? { name, modelProviderId, modelId } : null
+}
+
+const TOKEN_WORDS = ['input', 'output', 'total', 'thought', 'cachedRead', 'cachedWrite'] as const
+
+/** One row of a Run's external usage (model profiles design 3.9): the agent, the model it ran on (`unknown` for a run on no
+ *  profile whose model nobody reported), the profile or `-`, the runtime, the attempts, the tokens and the costs. */
+function usageRow(u: Record<string, unknown>): string[] {
+  const model = u.modelProviderId === 'unknown' || typeof u.modelProviderId !== 'string' ? 'unknown' : `${u.modelProviderId} · ${str(u.modelId)}`
+  const attempts = typeof u.attempts === 'number' ? u.attempts : 0
+  const tokens = u.tokens !== null && typeof u.tokens === 'object' ? (u.tokens as Record<string, unknown>) : {}
+  const costs = Array.isArray(u.costs) ? (u.costs as Record<string, unknown>[]) : []
+  return [
+    str(u.agentId),
+    model,
+    typeof u.modelProfileId === 'string' ? u.modelProfileId : '-',
+    str(u.runtimeId),
+    `${attempts} ${attempts === 1 ? 'attempt' : 'attempts'}`,
+    TOKEN_WORDS.filter((k) => typeof tokens[k] === 'number').map((k) => `${k} ${String(tokens[k])}`).join(', '),
+    costs.map((c) => `${str(c.currency)} ${str(c.amount)}`).join(', ')
+  ]
+}
+
 /** `args`: the flags the command was typed with, as the parser keys them, for an answer that names how to ask again;
  *  `shell`, the family a hint is quoted for (this machine's). The CLI's words differ from the screen's (strings in
  *  en.ts) for decisions, coverage classes and levels: they are the flag words and terse column heads a script reads back. */
@@ -818,6 +863,14 @@ export function humanFor(
           ]
         })
       )
+    // Model profiles: one line each, what it runs and where, and whether it is archived
+    case 'model-profiles-list':
+      return asList(data, 'profiles')
+        .map((p) => {
+          const endpoint = p.endpoint !== null && typeof p.endpoint === 'object' ? (p.endpoint as Record<string, unknown>) : {}
+          return `${str(p.name)}  ${str(p.modelProviderId)} · ${str(p.modelId)} · ${str(endpoint.baseUrl)}${p.status === 'archived' ? '  [archived]' : ''}`
+        })
+        .join('\n')
     case 'plugins-list': {
       // PE-D part 3: the kept data of removed plugins, under the installed ones
       const keptRows = asList(data, 'kept').map((k) => [
@@ -1018,17 +1071,21 @@ export function humanFor(
         asList(data, 'runConfigs').map((c) => [str(c.id), str(c.type), str(c.name)])
       )
     // The protection a session has: its CLI's own sandbox (`sandbox`), Claude Code's deny rules on Windows (`deny-only`),
-    // `sandboxed` for a kind this build does not name, `-` outside the sandbox
+    // `sandboxed` for a kind this build does not name, `-` outside the sandbox. An OpenCode session on a model profile says
+    // its model after its title
     case 'sessions-list':
       return columns(
-        asList(data, 'sessions').map((x) => [
-          x.alive === true ? 'ALIVE' : 'ENDED',
-          str(x.state),
-          str(x.id),
-          str(x.kind),
-          x.sandboxed === true ? (typeof x.sandboxKind === 'string' ? x.sandboxKind : 'sandboxed') : '-',
-          str(x.title)
-        ])
+        asList(data, 'sessions').map((x) => {
+          const model = sessionModelOf(x)
+          return [
+            x.alive === true ? 'ALIVE' : 'ENDED',
+            str(x.state),
+            str(x.id),
+            str(x.kind),
+            x.sandboxed === true ? (typeof x.sandboxKind === 'string' ? x.sandboxKind : 'sandboxed') : '-',
+            model === null ? str(x.title) : [str(x.title), `[${model.modelProviderId} · ${model.modelId}]`].filter((t) => t !== '').join(' ')
+          ]
+        })
       )
     // 프롬프트 하나에 한 줄. 앱에 묻지 못했으면 목록이 짧을 수 있다고 표 아래에 적는다 — 빈 목록이
     // "열린 것이 없다" 로 읽히면 안 된다.
@@ -1043,18 +1100,10 @@ export function humanFor(
     // 대화 세션은 화면이 아니라 턴이다 — 누가 말했는지 줄을 세우고, 글은 들여 쓰고, 도구는 한 줄씩.
     // 열린 카드는 맨 끝이다: 사람이 그 세션에서 가장 먼저 알아야 할 것이 거기 있다.
     case 'sessions-read': {
-      if (data.kind !== 'chat') return [...asList(data, 'scrollback'), ...asList(data, 'screen')].map(str).join('\n')
-      const turns = asList(data, 'turns').map((t) =>
-        [
-          `${str(t.role)}:`,
-          ...(str(t.text) === '' ? [] : [str(t.text).split('\n').map((l) => (l === '' ? '' : `  ${l}`)).join('\n')]),
-          ...(Array.isArray(t.tools) ? (t.tools as unknown[]).map((x) => `  [tool] ${str(x)}`) : [])
-        ].join('\n')
-      )
-      const p = data.pending !== null && typeof data.pending === 'object' ? (data.pending as Record<string, unknown>) : null
-      const tail = p === null ? [] : [`waiting on ${p.kind === 'approval' ? 'an approval' : 'a question'}: ${str(p.summary)}`]
-      const body = [...turns, ...tail]
-      return body.length === 0 ? '(no turns yet)' : body.join('\n\n')
+      // An OpenCode session on a model profile says it first
+      const model = sessionModelOf(data)
+      const read = sessionReadText(data)
+      return model === null ? read : `model: ${model.name} (${model.modelProviderId} · ${model.modelId})\n${read}`
     }
     // 계정×스킬 한 줄씩. install 은 설정이 꺼져 심지 않은 것과 그것을 켜는 설정, 그리고 이미 열린
     // 세션은 새 스킬을 못 본다는 한 줄을 표 아래에 붙인다(cli/skills.ts).
@@ -1137,6 +1186,7 @@ export function humanFor(
     case 'runs-wait':
     case 'projects-get':
     case 'agent-profiles-show':
+    case 'model-profiles-show':
     case 'agent-profiles-create':
     case 'agent-profiles-update':
     case 'agent-profiles-archive':
@@ -1170,8 +1220,18 @@ ${data.deduplicated === true ? `revised before with this key: still revision ${S
       const independence = review.independence !== null && typeof review.independence === 'object' ? (review.independence as Record<string, unknown>) : {}
       // A Run a person drives by hand: the note says what a verdict sends back is theirs to start
       const note = typeof data.note === 'string' && data.note !== '' ? `\n${data.note}` : ''
+      // Whether the reviewer runs another model (model profiles design 3.11), beside the label; an older Host says none. Said
+      // only when a model profile is in the review (the person's ruling 26): the work's, the Task's modelProfileId, from
+      // which each attempt's Dispatch records its binding, or the reviewer's, its reviewer.modelProfileId. A review where
+      // neither side runs on one (Claude to Codex) prints the line as it was before model profiles; the JSON keeps
+      // independence.model on every review
+      const reviewerOfTask = task.reviewer !== null && typeof task.reviewer === 'object' ? (task.reviewer as Record<string, unknown>) : {}
+      const onProfile = typeof task.modelProfileId === 'string' || typeof reviewerOfTask.modelProfileId === 'string'
+      const model = onProfile && typeof independence.model === 'string' ? `, ${independence.model}` : ''
+      // A review that will be refused for its reviewer's model says so (model profiles design 3.11, fix round 1)
+      const refused = typeof review.modelRefusal === 'string' ? `\nthe review will be refused when it starts: ${review.modelRefusal}` : ''
       return `${fields(task)}
-reviewer ${String(review.reviewer)} (${String(independence.label)}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}${note}`
+reviewer ${String(review.reviewer)} (${String(independence.label)}${model}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}${refused}${note}`
     }
     // Universal agents Task 19: a header, then a row per directed pair with its status, the kinds of record that show it
     // ran (`ran`, so real-account reads as a kind of run, not as an account it runs on) and why it is blocked. Then the
@@ -1216,8 +1276,14 @@ ${data.repeated === true ? `cancelled before, by ${String(record.by)} at ${Strin
 left pending: ${dependents.join(', ')}` : ''
       }`
     }
+    // Model profiles Task 9 (design 3.9): a Run's external usage, a line per agent and the model it ran on, under its fields
+    case 'runs-get': {
+      const { externalUsage, ...run } = data
+      const usage = Array.isArray(externalUsage) ? (externalUsage as Record<string, unknown>[]) : []
+      if (usage.length === 0) return fields(data)
+      return [fields(run), '', 'external usage:', ...columns(usage.map(usageRow)).split('\n').map((l) => `  ${l}`)].join('\n')
+    }
     case 'projects-find':
-    case 'runs-get':
     case 'questions-get':
     case 'jobs-create':
     case 'jobs-create-from-source':

@@ -114,6 +114,45 @@ describe('reviewerSettingsOf', () => {
     expect(reviewerSettingsOf([] as unknown as Record<string, unknown>)).toEqual(EMPTY_REVIEWER_SETTINGS)
     expect(of([[entry()]]).reviewers).toEqual([])
   })
+  // Model profiles design 3.7 (Ruling 18): the reviewer's model profile is kept only as a profile id beside a reviewBy
+  it('keeps reviewByModelProfile only when it is a model profile id and a reviewer is chosen', () => {
+    const oc = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_0000c0de', reviewByModelProfile: 'mp_0123456789ab' })).toMatchObject({
+      reviewBy: 'ext_0000c0de',
+      reviewByModelProfile: 'mp_0123456789ab'
+    })
+    for (const bad of ['gpt', 'mp_0123', 'mp_0123456789AB', 7, {}])
+      expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_0000c0de', reviewByModelProfile: bad }), String(bad)).not.toHaveProperty('reviewByModelProfile')
+    // No reviewer chosen, or one that is not registered: nothing to review on it
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewByModelProfile: 'mp_0123456789ab' })).toEqual({ reviewers: [oc], reviewBy: null })
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_99999999', reviewByModelProfile: 'mp_0123456789ab' })).toEqual({ reviewers: [oc], reviewBy: null })
+  })
+  // Final review M6: a reviewer registration whose preset is no longer OpenCode (or another reviewer's) hides the field, so
+  // a profile stored beside it could never be cleared and would make every review UNSUPPORTED: it is not read
+  it('drops reviewByModelProfile when Settings\' reviewer is not an OpenCode registration', () => {
+    const oc = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    const gemini = entry({ id: 'ext_0000ce11' })
+    // The same id, its command changed to another agent's since the profile was picked
+    const changed = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'gemini', args: ['--acp'], preset: 'opencode' })
+    expect(reviewerSettingsOf({ externalReviewers: [oc, gemini], reviewBy: 'ext_0000ce11', reviewByModelProfile: 'mp_0123456789ab' })).toEqual({ reviewers: [oc, gemini], reviewBy: 'ext_0000ce11' })
+    expect(reviewerSettingsOf({ externalReviewers: [changed], reviewBy: 'ext_0000c0de', reviewByModelProfile: 'mp_0123456789ab' })).not.toHaveProperty('reviewByModelProfile')
+    // An OpenCode registered by its own path is still OpenCode
+    const byPath = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'C:\\tools\\opencode.exe', args: ['acp'] })
+    expect(reviewerSettingsOf({ externalReviewers: [byPath], reviewBy: 'ext_0000c0de', reviewByModelProfile: 'mp_0123456789ab' }).reviewByModelProfile).toBe('mp_0123456789ab')
+  })
+  // Model profiles design 3.11 (controller ruling 19): 다른 모델 요구 under Settings › 검토자, for every reviewer, so kept
+  // with no reviewer chosen too; only true is kept, and an older build's file (no key) reads as off
+  it('keeps reviewRequireDifferentModel only as true, with or without a reviewer chosen', () => {
+    const oc = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    expect(reviewerSettingsOf({ reviewRequireDifferentModel: true })).toEqual({ reviewers: [], reviewBy: null, reviewRequireDifferentModel: true })
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_0000c0de', reviewRequireDifferentModel: true })).toMatchObject({
+      reviewBy: 'ext_0000c0de',
+      reviewRequireDifferentModel: true
+    })
+    for (const bad of [false, 'true', 1, null, {}])
+      expect(reviewerSettingsOf({ externalReviewers: [oc], reviewRequireDifferentModel: bad }), String(bad)).toEqual({ reviewers: [oc], reviewBy: null })
+    expect(reviewerSettingsOf({ externalReviewers: [oc] })).not.toHaveProperty('reviewRequireDifferentModel')
+  })
 })
 
 describe('helpers', () => {
@@ -197,6 +236,15 @@ describe('readReviewerSettings', () => {
   it('narrows a valid file', async () => {
     await fs.writeFile(file(), JSON.stringify({ externalReviewers: [entry()], reviewBy: 'ext_0123abcd' }))
     expect((await readReviewerSettings(file())).reviewBy).toBe('ext_0123abcd')
+  })
+  it('reads 다른 모델 요구 the app saved', async () => {
+    await fs.writeFile(file(), JSON.stringify({ reviewRequireDifferentModel: true }))
+    expect(await readReviewerSettings(file())).toEqual({ reviewers: [], reviewBy: null, reviewRequireDifferentModel: true })
+  })
+  it("reads the reviewer's model profile the app saved", async () => {
+    const oc = entry({ name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    await fs.writeFile(file(), JSON.stringify({ externalReviewers: [oc], reviewBy: 'ext_0123abcd', reviewByModelProfile: 'mp_0123456789ab' }))
+    expect((await readReviewerSettings(file())).reviewByModelProfile).toBe('mp_0123456789ab')
   })
   it('is empty for a valid file that does not name the fields', async () => {
     await fs.writeFile(file(), JSON.stringify({ theme: 'dark' }))

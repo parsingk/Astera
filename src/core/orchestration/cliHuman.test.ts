@@ -183,6 +183,13 @@ describe('humanFor', () => {
     expect(humanFor('agent-profiles-delete', { id: 'ap_1', name: 'Reviewer', deleted: true })).toContain('ap_1')
   })
 
+  it('prints one line a model profile, with archived ones marked', () => {
+    const p = (name: string, status: string) => ({ name, status, modelProviderId: 'ollama', modelId: 'qwen3:4b', endpoint: { baseUrl: 'http://127.0.0.1:11434' } })
+    expect(humanFor('model-profiles-list', { profiles: [p('Qwen', 'active'), p('Old', 'archived')], allowedEndpoints: [] })).toBe(
+      ['Qwen  ollama · qwen3:4b · http://127.0.0.1:11434', 'Old  ollama · qwen3:4b · http://127.0.0.1:11434  [archived]'].join(String.fromCharCode(10))
+    )
+  })
+
   // Phase 3 Part 1: what a repair request did, or would do
   it('tasks repair says the attempt it opened, or how the Task would take one', () => {
     expect(humanFor('tasks-repair', { taskId: 't1', via: 'reopen', repairDispatchId: 'dsp_2', asked: 3 })).toBe('asked task t1 to fix 3 findings (attempt dsp_2)')
@@ -371,6 +378,29 @@ describe('humanFor', () => {
     expect(out).toBe(['id        run_1', 'ordinal   2', 'progress  1/4'].join('\n'))
   })
 
+  // Model profiles Task 9 (design 3.9): a Run's external usage, one line per agent, model, profile and runtime; a run on
+  // no profile says unknown, never another model
+  it('runs get prints the external usage under the fields, one line per agent and model', () => {
+    const out = humanFor('runs-get', {
+      id: 'run_1',
+      ordinal: 2,
+      externalUsage: [
+        { agentId: 'ext_a', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: 'mp_0123456789ab', runtimeId: 'local', billingKind: 'local', attempts: 2, tokens: { input: 10, output: 2, total: 12 }, costs: [{ currency: 'USD', amount: 0.75 }] },
+        { agentId: 'ext_b', modelProviderId: 'unknown', modelId: null, modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1 }
+      ]
+    })
+    expect(out).toBe(
+      [
+        'id       run_1',
+        'ordinal  2',
+        '',
+        'external usage:',
+        '  ext_a  ollama · gpt-oss:20b  mp_0123456789ab  local  2 attempts  input 10, output 2, total 12  USD 0.75',
+        '  ext_b  unknown               -                local  1 attempt'
+      ].join('\n')
+    )
+  })
+
   // features 는 배열이다 — fields() 가 객체를 다루는 자리(단건 칸)를 그대로 타므로 [object
   // Object] 가 아니라 읽을 수 있는 모양으로 나와야 한다.
   it('host status 는 배열 칸(features)도 읽을 수 있게 편다', () => {
@@ -530,6 +560,46 @@ describe('humanFor', () => {
       ['id  t1', 'reviewer acc_x1 (cross-agent): the review starts now', 'start it by hand'].join('\n')
     )
     expect(quietFor({ task: { id: 't1' }, review: { reviewer: 'acc_x1', independence } }, 'tasks-review')).toBe('t1')
+  })
+
+  // Model profiles design 3.11 and the person's ruling 26: the model word beside the label only when a model profile is in
+  // the review, the work's (the Task's `modelProfileId`, which each attempt's Dispatch records its binding from) or the
+  // reviewer's (its `reviewer.modelProfileId`). A review where neither side runs on one prints the line from before the
+  // feature, and a Host from before it prints the label alone; the JSON keeps `independence.model` on every review
+  it('tasks review says whether the reviewer runs a different model beside the label, when a model profile is in the review', () => {
+    const independence = { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'different-model' }
+    const work = { id: 't1', modelProfileId: 'mp_0123456789ab' }
+    expect(humanFor('tasks-review', { task: work, review: { reviewer: 'ext_0000000b', independence } })).toBe(
+      ['id              t1', 'modelProfileId  mp_0123456789ab', 'reviewer ext_0000000b (cross-agent, different-model): the review starts now'].join('\n')
+    )
+    const unknown = { ...independence, model: 'model-unknown' }
+    const byProfile = { id: 't1', reviewer: { agentId: 'ext_0000000b', modelProfileId: 'mp_0123456789ab' } }
+    expect(humanFor('tasks-review', { task: byProfile, review: { reviewer: 'ext_0000000b', independence: unknown, queued: true } })).toContain(
+      'reviewer ext_0000000b (cross-agent, model-unknown): it takes the review still to come'
+    )
+    const same = { ...independence, model: 'same-model' }
+    expect(humanFor('tasks-review', { task: work, review: { reviewer: 'ext_0000000b', independence: same } })).toContain('reviewer ext_0000000b (cross-agent, same-model): the review starts now')
+  })
+
+  it('a review with no model profile on either side (Claude to Codex) prints the line from before model profiles', () => {
+    const independence = { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'different-model' }
+    const task = { id: 't1', status: 'reviewing', reviewer: { accountIds: ['acc_x1'] } }
+    const before = humanFor('tasks-review', { task, review: { reviewer: 'acc_x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' } } })
+    expect(humanFor('tasks-review', { task, review: { reviewer: 'acc_x1', independence } })).toBe(before)
+    expect(before).toContain('reviewer acc_x1 (cross-agent): the review starts now')
+    // An external agent on no model profile, reviewed by one on none: no word either
+    expect(humanFor('tasks-review', { task: { id: 't1', reviewer: { agentId: 'ext_0000000b' } }, review: { reviewer: 'ext_0000000b', independence: { ...independence, model: 'model-unknown' } } })).toContain(
+      'reviewer ext_0000000b (cross-agent): the review starts now'
+    )
+    // A refusal for a different model still says its reason
+    const refused = humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'acc_x2', independence: { ...independence, model: 'model-unknown' }, modelRefusal: 'the reviewer runs the same model as the work, or its model is unknown (model-unknown), and this review requires a different model.' } })
+    expect(refused).toBe(
+      [
+        'id  t1',
+        'reviewer acc_x2 (cross-agent): the review starts now',
+        'the review will be refused when it starts: the reviewer runs the same model as the work, or its model is unknown (model-unknown), and this review requires a different model.'
+      ].join('\n')
+    )
   })
 
   // Universal agents Task 14: the Task, whether its stop was seen, and the Tasks it leaves waiting
@@ -768,6 +838,50 @@ describe('humanFor', () => {
         'ALIVE  unknown  s5  chat      sandboxed  old'
       ].join('\n')
     )
+  })
+
+  // Model profiles (Task 5): an OpenCode session started on a model profile says its model after its title, and a read of
+  // one says it on its first line; every other row and read prints as before
+  describe('a session on a model profile', () => {
+    const model = {
+      profileId: 'mp_0123456789ab',
+      revision: 2,
+      name: 'GPT OSS',
+      modelProviderId: 'ollama',
+      modelId: 'gpt-oss:20b',
+      baseUrl: 'http://127.0.0.1:11434',
+      runtimeId: 'local',
+      billingKind: 'local',
+      authKind: 'local-no-auth'
+    }
+
+    it('sessions list puts the model after the title, and a Claude row is as it was', () => {
+      expect(
+        humanFor('sessions-list', {
+          sessions: [
+            { id: 'agt_1', kind: 'terminal', title: 'build', alive: true, state: 'working', model },
+            { id: 's1', kind: 'terminal', title: 'repo', alive: true, state: 'working' }
+          ]
+        })
+      ).toBe(['ALIVE  working  agt_1  terminal  -  build [ollama · gpt-oss:20b]', 'ALIVE  working  s1     terminal  -  repo'].join('\n'))
+    })
+
+    it('sessions list gives a row with no title the model alone, with no space before it', () => {
+      for (const title of [null, '', undefined])
+        expect(humanFor('sessions-list', { sessions: [{ id: 'agt_1', kind: 'terminal', title, alive: true, state: 'working', model }] }), String(title)).toBe(
+          'ALIVE  working  agt_1  terminal  -  [ollama · gpt-oss:20b]'
+        )
+    })
+
+    it('sessions read starts with the model line, for a terminal and a chat', () => {
+      expect(humanFor('sessions-read', { id: 'agt_1', kind: 'terminal', alive: true, model, screen: ['c'], scrollback: ['a'] })).toBe(
+        'model: GPT OSS (ollama · gpt-oss:20b)\na\nc'
+      )
+      expect(humanFor('sessions-read', { id: 'acp_1', kind: 'chat', alive: true, model, turns: [{ role: 'user', text: 'hi', tools: [] }] })).toBe(
+        'model: GPT OSS (ollama · gpt-oss:20b)\nuser:\n  hi'
+      )
+      expect(humanFor('sessions-read', { id: 'acp_1', kind: 'chat', alive: true, model, turns: [] })).toBe('model: GPT OSS (ollama · gpt-oss:20b)\n(no turns yet)')
+    })
   })
 
   // 읽으라고 부른 것이므로 화면 그대로다 — 표로 싸면 사람이 읽으려던 것을 가린다.

@@ -77,8 +77,9 @@ const costOf = (v: unknown): AcpUsage['cost'] => {
   return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 && currency !== undefined && currency !== '' ? { amount, currency: currency.slice(0, 16) } : undefined
 }
 
-/** The token counts of a prompt response's `usage`. */
-const tokensOf = (v: unknown): AcpUsage['tokens'] => {
+/** The token counts of a prompt response's `usage`; the Host's chat sessions read theirs with it too (model profiles
+ *  Task 9). */
+export const tokensOf = (v: unknown): AcpUsage['tokens'] => {
   const u = obj(v)
   if (!u) return undefined
   const out: NonNullable<AcpUsage['tokens']> = {}

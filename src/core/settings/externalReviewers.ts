@@ -3,6 +3,7 @@
 // which one is chosen (`reviewBy`); the app's store and the Host's read narrow them with the same function.
 // Node-free (the renderer's settings pane and AppApi in types.ts use it): the Host's file read is in
 // externalReviewersFile.ts.
+import { MODEL_PROFILE_ID } from '../modelProfiles/types'
 
 export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness'
 /** `preset`: the preset the agent was added from (batch C 9), absent on a custom agent and on one saved before the key was
@@ -15,7 +16,17 @@ export interface ExternalReviewer {
   /** True: out of the account list (only the list reads it). Only true is kept; false reads as absent. */
   hidden?: boolean
 }
-export interface ReviewerSettings { reviewers: ExternalReviewer[]; reviewBy: string | null }
+/** `reviewByModelProfile`: the model profile Settings' reviewer reviews on when it is OpenCode (model profiles design 3.7,
+ *  Settings › Reviewer), its id. Kept only beside a `reviewBy` that is an OpenCode registration (final review M6), and
+ *  dropped when `reviewBy` changes; absent: OpenCode's own settings. An older build ignores the key. */
+export interface ReviewerSettings {
+  reviewers: ExternalReviewer[]
+  reviewBy: string | null
+  reviewByModelProfile?: string
+  /** Settings › 검토자's 다른 모델 요구 (model profiles design 3.11, controller ruling 19): every review must be by another
+   *  model than the work, whoever reviews it, so it is kept whatever reviewBy is. Absent means off, as in an older file. */
+  reviewRequireDifferentModel?: true
+}
 
 export const MAX_EXTERNAL_REVIEWERS = 10
 const MAX_NAME_LENGTH = 40
@@ -82,7 +93,8 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
 }
 
 /** Narrowing over the parsed app-settings.json object (fields `externalReviewers`, `reviewBy`). Never
- *  throws: a hand-edited file that does not fit reads as fewer reviewers, down to none (automatic). */
+ *  throws: a hand-edited file that does not fit reads as fewer reviewers, down to none (automatic).
+ *  `reviewByModelProfile` is read only beside a chosen reviewer that is OpenCode (presetOf). */
 export function reviewerSettingsOf(obj: Record<string, unknown> | null): ReviewerSettings {
   if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return { reviewers: [], reviewBy: null }
   const raw = obj.externalReviewers
@@ -98,7 +110,18 @@ export function reviewerSettingsOf(obj: Record<string, unknown> | null): Reviewe
     }
   }
   const by = obj.reviewBy
-  return { reviewers, reviewBy: typeof by === 'string' && reviewers.some((r) => r.id === by) ? by : null }
+  const chosen = typeof by === 'string' ? reviewers.find((r) => r.id === by) : undefined
+  const reviewBy = chosen?.id ?? null
+  const model = obj.reviewByModelProfile
+  // Only an OpenCode reviewer reviews on a model profile (final review M6): beside any other, Settings hides the field, so a
+  // profile left from before its registration changed could never be cleared and would refuse every review UNSUPPORTED
+  const onProfile = chosen !== undefined && presetOf(chosen) === 'opencode' && typeof model === 'string' && MODEL_PROFILE_ID.test(model)
+  return {
+    reviewers,
+    reviewBy,
+    ...(onProfile ? { reviewByModelProfile: model } : {}),
+    ...(obj.reviewRequireDifferentModel === true ? { reviewRequireDifferentModel: true as const } : {})
+  }
 }
 
 export function newExternalReviewerId(): string {

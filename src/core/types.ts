@@ -1,4 +1,5 @@
 import type { PanelAnswer, PanelAsk } from './plugins/broker'
+import type { ModelBillingKind } from './modelProfiles/types'
 import type { RerunScope, RerunWhy, TestRunResult } from './tests/model'
 import type { LanguageServerSettings, LspInstalled, LspOpenFile, LspServerStatus } from './lsp/model'
 import type { GitHubLifecycleDefaults } from './github/lifecycleDefaults'
@@ -74,6 +75,7 @@ import type {
 } from './chat/types'
 import type { ThemeId } from './theme/themes'
 import type { ProfilePermission } from './agentProfiles/types'
+import type { ModelProfileInput } from './modelProfiles/types'
 import type { AuditDecision, AuditMode, AuditRule } from './audit/types'
 import type { Hiding } from './credentials/types'
 import type { RuntimeFacts, RuntimeSnapshot } from './controlPlane/report'
@@ -573,7 +575,9 @@ export interface AgentTerminalInfo {
  *  `waiting` (on a person, with `prompt` when that is a permission or a question) or `unknown`; `alive` is false once
  *  its pty ended, and true again after a resume. `title` is the agent's own, when its report carried one. `customTitle` is
  *  the name a person gave the session (release step 7, `agent-rename`), null once it is cleared; absent from an older
- *  Host, which has none. Two in a row can be the same. */
+ *  Host, which has none. `model` is the provider and model of an OpenCode session's model profile as the Host says it now
+ *  (Task 12 real run), and its billing when it is one the app knows (a local one's status bar shows no count of tokens),
+ *  null for none; absent for another agent and from an older Host. Two in a row can be the same. */
 export interface AgentTerminalState {
   id: string
   state: 'working' | 'waiting' | 'unknown'
@@ -581,6 +585,7 @@ export interface AgentTerminalState {
   alive: boolean
   title?: string
   customTitle?: string | null
+  model?: { modelProviderId: string; modelId: string; billingKind?: ModelBillingKind } | null
 }
 
 /** An agent terminal session main holds, with its replay buffer (what `terminal.list` is to a shell) and the state the
@@ -766,6 +771,9 @@ export interface JobEvent {
    *  없기 때문이다 — `Task.checks` 는 **마지막 라운드**만 갖고 `checkHistory` 는 통과/실패 수열만
    *  가진다. 지어내지 않는다(설계 §3 의 W4, 그리고 그 대가를 §6 에 적어 두었다). */
   repair?: RepairReason
+  /** `dispatch-started` of an external attempt or review on a model profile (model profiles design 3.7): the model it ran
+   *  on, '<Provider> · <model>' (modelLineOf), from the binding its start recorded. Absent without one. */
+  model?: string
   /** 이 앱이 아직 아는 세션이면 그 id — 클릭하면 그 탭으로 간다. view.ts 의 jobTaskOf 와 같은
    *  판정이고 같은 이유로 주입받는다 */
   sessionId?: string
@@ -837,6 +845,9 @@ export interface JobRow {
   concurrency?: number
   /** The agent profile the Job runs as (Job.agentProfileId), its id; the screen shows its name from the profile list. */
   agentProfileId?: string
+  /** The model profile the Job's OpenCode Tasks run on by default (Job.modelProfileId), its id; the New Task form names it
+   *  from the model profile list (model profiles design 3.7). */
+  modelProfileId?: string
   /** 저장된 값이 아니라 Task 에서 계산된다 — core/orchestration/view.ts 의 outcomeOf */
   outcome: RunOutcome
   done: number
@@ -1435,6 +1446,9 @@ export interface CoreApi {
     setDefaultAccount(projectPath: string, accountId: string | null): Promise<void>
     getDefaultAgent(projectPath: string): Promise<DefaultAgent | null>
     setDefaultAgent(projectPath: string, v: DefaultAgent | null): Promise<void>
+    /** The model profile an OpenCode start in this folder was last remembered with (its `mp_` id), or null. */
+    getDefaultModelProfile(projectPath: string): Promise<string | null>
+    setDefaultModelProfile(projectPath: string, id: string | null): Promise<void>
   }
   worktrees: {
     // Splitting a session off into a git worktree.
@@ -2602,6 +2616,25 @@ export interface AgentProfilesApi {
   sandboxDefaultRemove(profileId: string, accountId: string): Promise<PluginsCallAnswer>
 }
 
+/** Settings and the session forms' way to the model profiles (a named model an OpenCode session can run on): the Host's
+ *  `model-profiles-*` commands, as the app. A refusal carries the Host's `reason` (name-taken, url-invalid, ...), and a
+ *  failed `models` or `check` the code MODEL_PROFILE_CHECK_FAILED with its `reason`. Saving or listing makes no network
+ *  call; only `models` and `check` reach an Ollama. */
+export interface ModelProfilesApi {
+  /** `{ profiles, allowedEndpoints }` */
+  list(): Promise<PluginsCallAnswer>
+  create(fields: ModelProfileInput): Promise<PluginsCallAnswer>
+  update(id: string, changes: Partial<ModelProfileInput>): Promise<PluginsCallAnswer>
+  archive(id: string): Promise<PluginsCallAnswer>
+  restore(id: string): Promise<PluginsCallAnswer>
+  /** The models an Ollama at `baseUrl` has: `{ models }`. */
+  models(baseUrl: string): Promise<PluginsCallAnswer>
+  /** Whether a stored profile (`id`), or a model not stored yet (`baseUrl` and `modelId`), can be used: `{ ok: true }`. */
+  check(args: { id: string } | { baseUrl: string; modelId: string }): Promise<PluginsCallAnswer>
+  /** The endpoints the person allowed beyond the local default. */
+  setEndpoints(endpoints: string[]): Promise<PluginsCallAnswer>
+}
+
 /** What Audit Logs asks for (observe mode design §8, §11): audit-list's and audit-summary's filters, the period's start,
  *  and the next page's cursor as audit-list's `next` gives it. */
 export interface AuditQuery {
@@ -2832,6 +2865,7 @@ export type RendererApi = CoreApi & {
   extensions: ExtensionsApi
   /** Settings › Agent profiles and the profile pickers: the Host's agent profiles, as the app. */
   agentProfiles: AgentProfilesApi
+  modelProfiles: ModelProfilesApi
   /** Settings › Security & Access and Run detail's token totals: the Host's observe rules, records and tokens, as the app. */
   audit: AuditApi
   /** Settings › Security & Access › Credentials and Audit Logs' credential uses: the Host's Credentials list, as the app. */

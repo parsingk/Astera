@@ -1720,6 +1720,21 @@ describe('hostOrchDeps — acpSessions (S5 Task 9)', () => {
     expect(hostOrchDeps(base()).agentTerminals).toBeUndefined()
   })
 
+  // Model profiles Task 9: `sessions read` of an OpenCode terminal reads its usage by model through the manager, unmarked: a
+  // read leaves nothing. A manager without it reads none.
+  it("an OpenCode terminal's usage by model passes through for sessions read, unmarked", async () => {
+    const row = { id: 'agt_0123456789ab', kind: 'terminal' as const, title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown' as const }
+    const usage = { totals: [], last: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' } }
+    const modelUsageOf = vi.fn(async () => usage)
+    let effects = 0
+    const held = { create: vi.fn(async () => row), list: vi.fn(() => [row]), stop: vi.fn(async () => ({ via: 'killed' as const })), rename: vi.fn(async () => true) }
+    const deps = hostOrchDeps(base({ onEffect: () => void (effects += 1), agentTerminals: { ...held, modelUsageOf } }))
+    expect(await deps.agentTerminals?.modelUsageOf?.(row.id, { fresh: true })).toBe(usage)
+    expect(modelUsageOf).toHaveBeenCalledWith(row.id, { fresh: true })
+    expect(effects).toBe(0)
+    expect(hostOrchDeps(base({ agentTerminals: held })).agentTerminals?.modelUsageOf).toBeUndefined()
+  })
+
   // Release step 7: a name given to a session it holds is marked, so a keyed retry replays it; an unknown id is not
   it('a rename is marked when the manager held the session, and not for an unknown id', async () => {
     const row = { id: 'agt_0123456789ab', kind: 'terminal' as const, title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown' as const }

@@ -113,6 +113,30 @@ const OUTPUT_TEXT: Record<string, readonly string[]> = {
   get_task_output: ['lines']
 }
 
+/** The fields list_model_profiles answers of each profile, and its endpoint's address as `baseUrl` (model profiles design
+ *  3.7, fix round 1): named one by one, so a field the store gains later (a credential's reference) never reaches an MCP
+ *  client. The allowed endpoints are addresses alone. */
+const MODEL_PROFILE_FIELDS = ['id', 'name', 'agentProviderId', 'modelProviderId', 'modelId', 'status', 'allowInCollaboration'] as const
+
+export function mcpModelProfiles(body: unknown): { profiles: Array<Record<string, unknown>>; allowedEndpoints: string[] } {
+  const o = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {}
+  const profiles = (Array.isArray(o.profiles) ? o.profiles : [])
+    .filter((p): p is Record<string, unknown> => p !== null && typeof p === 'object' && !Array.isArray(p))
+    .map((p) => {
+      const out: Record<string, unknown> = {}
+      for (const k of MODEL_PROFILE_FIELDS) if (Object.hasOwn(p, k)) out[k] = p[k]
+      const baseUrl = (p.endpoint as { baseUrl?: unknown } | null | undefined)?.baseUrl
+      if (typeof baseUrl === 'string') out.baseUrl = baseUrl
+      return out
+    })
+  const allowedEndpoints = (Array.isArray(o.allowedEndpoints) ? o.allowedEndpoints : []).filter((e): e is string => typeof e === 'string')
+  return { profiles, allowedEndpoints }
+}
+
+/** A tool whose answer MCP names field by field itself, after the public allowlist (publicFor), which passes this one whole. */
+const TOOL_SHAPE: Record<string, (v: unknown) => unknown> = { list_model_profiles: mcpModelProfiles }
+const shapeForTool = (tool: string, v: unknown): unknown => (Object.hasOwn(TOOL_SHAPE, tool) ? TOOL_SHAPE[tool](v) : v)
+
 const redactOutput = (tool: string, v: unknown): unknown => {
   const keys = OUTPUT_TEXT[tool]
   if (keys === undefined || v === null || typeof v !== 'object' || Array.isArray(v)) return v
@@ -274,7 +298,7 @@ export async function hostRead(link: HostLink, cmd: string, tool: string, args: 
   if ('code' in r) return { ok: false, code: r.code, message: r.message }
   if (r.status < 200 || r.status >= 300)
     return { ok: false, code: bodyCodeOf(r.body) ?? codeForStatus(r.status), message: refusalMessage(r.status, r.body), body: r.body }
-  return { ok: true, shaped: redactOutput(tool, redact(dropCheckOutput(publicFor(cmd, r.body)))), replayed: r.replayed === true }
+  return { ok: true, shaped: redactOutput(tool, redact(dropCheckOutput(shapeForTool(tool, publicFor(cmd, r.body))))), replayed: r.replayed === true }
 }
 
 async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown>, memory: WaitMemory): Promise<CallToolResult> {

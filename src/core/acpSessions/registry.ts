@@ -11,6 +11,8 @@ import { hasKeptCopy, keepDamaged, readStoreFile, StoreUnread } from '../storeFi
 import { oneAtATime, writeThroughTmp } from '../accounts/fileQueue'
 import type { AcpLifecycle } from './lifecycle'
 import type { NotedThread } from '../slack/threadNote'
+import type { ModelBinding } from '../modelProfiles/types'
+import type { ModelUsageTotal } from '../modelProfiles/usage'
 
 /** `command`/`args` are the registration's own, never the resolved spawn values (a Windows shim would read as changed). */
 export interface AcpBinding {
@@ -48,6 +50,16 @@ export interface AcpSessionRecord {
    *  requests within a turn are answered allow_once at once (true) or put to a card (false). Absent, Astera's permission
    *  mode is read at each request. */
   bypass?: boolean
+  /** The model profile an OpenCode chat was started on (model profiles design 3.10), as it was then; absent for one started
+   *  on OpenCode's own settings. Beside `binding`, never in it: bindingMismatch compares that one. */
+  modelBinding?: ModelBinding
+  /** What an OpenCode chat's turns reported of their usage, by model (model profiles design 3.9): each turn's prompt result
+   *  added under its binding, else under the model it ran on. Absent until a turn reported any, and for every other agent. */
+  usage?: ModelUsageTotal[]
+  /** When it was last started: its create, then each native resume that opened it (design 3.5: a new session on its
+   *  conversation is compared against the one started last). Absent in a record from before it; `createdAt` stands for it
+   *  then. */
+  startedAt?: string
   restartOf?: string
   uncertain?: true
   journalIncomplete?: true

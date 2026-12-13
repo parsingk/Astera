@@ -24,6 +24,7 @@ import {
 } from '../lib/agentHistory'
 import { registerAgentScheduleAfterStart } from '../lib/agentSchedule'
 import { limitResumeFields, type AgentTerminalTab } from '../lib/agentTerminals'
+import { confirmModelChange } from '../lib/modelProfileChange'
 import { callErrorText } from '../lib/remoteSessions'
 import type { SessionPick } from '../lib/sessionPick'
 import { toast } from '../lib/toast'
@@ -470,8 +471,11 @@ export function ResumeDialog({
         return
       }
       if (kind === 'chat') {
-        const r = await continueChatConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) })
+        // A model profile that changed since the conversation was last open is put to the person (model profiles design 3.5)
+        const r = await continueChatConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}) }, (d) => confirmModelChange(d, t))
         if (!mounted.current) return
+        // Canceled: the window stays as it is, with nothing more to say
+        if ('canceled' in r) return
         if ('tab' in r) {
           // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
           await registerAgentScheduleAfterStart({ id: r.tab.id, kind: 'chat', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })
@@ -481,8 +485,9 @@ export function ResumeDialog({
         setRefusal({ text: tm(r.refusal) ?? '', final: refusalIsFinal(r.refusal) })
         return
       }
-      const r = await continueConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}), ...limitFields })
+      const r = await continueConversation(localAcpCall(entry.projectPath), entry, { agentId: chosen.id, agentName: chosen.name, bypassPermissions, ...(slackReady && slackNotify ? { slack: true } : {}), ...limitFields }, (d) => confirmModelChange(d, t))
       if (!mounted.current) return
+      if ('canceled' in r) return
       if ('tab' in r) {
         // The schedule is the session's, by the id the Host gave it; the tab opens whether or not it was taken
         await registerAgentScheduleAfterStart({ id: r.tab.sessionId, kind: 'terminal', schedOn, schedule, register: window.api.scheduler.registerAgent, warn: (k) => toast.error(t(k)) })

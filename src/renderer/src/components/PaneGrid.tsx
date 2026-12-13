@@ -124,6 +124,7 @@ export function PaneGrid({
   acpSessions = [],
   acpStatus = {},
   onOpenAcp,
+  onAcpRow,
   agentTerminals = [],
   agentBodies = {},
   onAgentRow,
@@ -148,6 +149,8 @@ export function PaneGrid({
   /** A session restarted from an ACP session's record, to open: on this computer's Host (null), through the folder the
    *  first one's calls go through, or on a Runtime. */
   onOpenAcp?: (row: AcpSessionRow, runtimeId: string | null, route: string) => void
+  /** A session's row after a resume from its tab, on this computer's Host. */
+  onAcpRow?: (row: AcpSessionRow) => void
   /** Sessions on paired Runtimes (Phase 9b), each in the tab `sessionTab(ref.key)`. */
   remoteSessions?: RemoteSessionRef[]
   /** A remote session's status by key, from its Runtime's facts; absent is unknown. */
@@ -509,6 +512,7 @@ export function PaneGrid({
                   agentName={a.agentName}
                   schedState={schedStates[a.id] ?? null}
                   onOpen={(row) => onOpenAcp?.(row, null, a.route)}
+                  onRow={onAcpRow}
                 />
               )}
             </div>

@@ -124,6 +124,28 @@ describe('a session whose row says it skips permission checks', () => {
   })
 })
 
+// Task 12 real run, check 3: the status bar names the profile from the tab, so the tab follows the profile the Host says
+// the session runs on now: from a row, and from a push (a resume from the CLI or another window answers no tab). A push
+// that says null clears it (a profile gone and accepted); one from an older Host, which says nothing of it, keeps it
+describe("a session's model profile, from its row and its pushes", () => {
+  const GPT = { profileId: 'mp_0123456789ab', revision: 1, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local' as const, authKind: 'local-no-auth' }
+  it('takes the model a push carries, clears it on null, and keeps it through a push that says nothing of it', () => {
+    // The tab keeps the profile's billing too (a local session's bar shows no count of tokens, 2026-12-13)
+    const tab = withAgentRow(tabOf(), row({ model: GPT }))
+    expect(tab.model).toEqual({ modelProviderId: 'ollama', modelId: 'gpt-oss:20b', billingKind: 'local' })
+    const moved = withAgentState(tab, { id: AGT, state: 'unknown', prompt: null, alive: true, model: { modelProviderId: 'ollama', modelId: 'qwen3:4b', billingKind: 'local' } })
+    expect(moved.model).toEqual({ modelProviderId: 'ollama', modelId: 'qwen3:4b', billingKind: 'local' })
+    expect(withAgentState(moved, { id: AGT, state: 'working', prompt: null, alive: true }).model).toEqual({ modelProviderId: 'ollama', modelId: 'qwen3:4b', billingKind: 'local' })
+    expect(withAgentState(moved, { id: AGT, state: 'unknown', prompt: null, alive: true, model: null })).not.toHaveProperty('model')
+    // The same model again is the same tab; the same model with its billing no longer said is not
+    const same = withAgentState(tab, { id: AGT, state: tab.state, prompt: tab.prompt, alive: tab.alive, model: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b', billingKind: 'local' } })
+    expect(same).toBe(tab)
+    const unbilled = withAgentState(tab, { id: AGT, state: tab.state, prompt: tab.prompt, alive: tab.alive, model: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' } })
+    expect(unbilled).not.toBe(tab)
+    expect(unbilled.model).toEqual({ modelProviderId: 'ollama', modelId: 'gpt-oss:20b' })
+  })
+})
+
 describe('a session whose status source is none', () => {
   it('a row with sources.status none is statusless; wired, silent or absent sources are not', () => {
     expect(agentTerminalTabOf(row({ sources: { status: 'none' } }), AGT).statusless).toBe(true)
@@ -311,6 +333,22 @@ describe('the Host’s commands of an agent terminal', () => {
   it('a resume that worked hands back the session’s row', async () => {
     stubHost(() => ({ status: 200, body: row({ state: 'unknown' }) }))
     expect(await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }))).toEqual({ row: row({ state: 'unknown' }) })
+  })
+
+  // Model profiles, Task 7: a session whose model profile changed is asked about, and resent once when the person agrees
+  it('a resume whose model profile changed asks, resends once with acceptModelChange on yes, and is canceled on no', async () => {
+    const details = { change: { kind: 'changed', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434' }, to: { modelId: 'qwen3:4b', baseUrl: 'http://127.0.0.1:11434' } }, terminalKeepsLast: true }
+    const command = stubHost((_cmd, args) => (args.acceptModelChange === true ? { status: 200, body: row({ state: 'unknown' }) } : { status: 409, body: { error: 'x', code: 'MODEL_PROFILE_CHANGED', details } }))
+    const confirm = vi.fn(async () => true)
+    expect(await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }), confirm)).toEqual({ row: row({ state: 'unknown' }) })
+    expect(confirm.mock.calls).toEqual([[details]])
+    expect(command.mock.calls).toEqual([
+      ['D:/work', 'sessions-resume', { id: AGT }],
+      ['D:/work', 'sessions-resume', { id: AGT, acceptModelChange: true }]
+    ])
+    command.mockClear()
+    expect(await resumeAgentTerminal(localAcpCall('D:/work'), tabOf({ alive: false }), async () => false)).toEqual({ canceled: true })
+    expect(command).toHaveBeenCalledTimes(1)
   })
 
   // Final review, Important 1: a tab adopted after startup reads its row through its folder's list

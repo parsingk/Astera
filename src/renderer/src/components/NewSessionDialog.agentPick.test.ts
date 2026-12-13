@@ -78,7 +78,7 @@ describe('New Session › the account start', () => {
     expect(dialog).toMatch(/slot === 0 \? \(?\s*picker\s*\)? : \(?\s*<AccountSelect/)
     expect(dialog).toContain('const chatOffered = chatEnabled || chatAgentsOn')
     expect(dialog).toContain("if (kind === 'chat' && !chatOffered && !chatChecking) setKind('terminal')")
-    expect(dialog).toContain("localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '', bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}) }))")
+    expect(dialog).toContain("localAcpCall(folder.cwd)('sessions-create', createAgentSessionArgs({ agentId: agent.id, cwd: folder.cwd, title: '', prompt: '', bypassPermissions: bypass, ...(slackReady && slack ? { slack: true } : {}), ...modelProfileFields(preset, modelProfile.value) }))")
     expect(dialog).toContain("const blocked = kind === 'chat' && !chatEnabled && !chatChecking ? 'no-account' : startBlockedBy({")
   })
 })
@@ -220,7 +220,7 @@ describe('New Session › an agent starts in a new worktree', () => {
       expect(body).toContain('agentStartFailureText(callErrorText(err), kept, t)')
       expect(body).toContain('kept = folder.worktreeName')
     }
-    expect(dialog).toContain("setError(agentStartFailureText(tm(acpRefusalMessage(r, { agent: agent.name })) ?? '', kept, t))")
+    expect(dialog).toContain("setError(agentStartFailureText(tm(acpRefusalMessage(r, { agent: agent.name, model: modelProfile.modelId })) ?? '', kept, t))")
     expect(dialog).toContain("setError(agentStartFailureText(tm(r.refusal) ?? '', kept, t))")
   })
   it('each agent form prepares the folder before it calls the Host, and starts with that folder', () => {

@@ -21,7 +21,8 @@ const TOOLS = [
   'get_pr_status', 'get_ci', 'get_issue', 'create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run',
   'list_work_records', 'get_work_record', 'wait_for_run', 'regenerate_work_record',
   'list_job_sources', 'list_source_items', 'get_source_item', 'create_job_from_source',
-  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents', 'list_eligible_agents', 'delegate_task', 'get_task_result', 'request_revision', 'request_review', 'cancel_task'
+  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents', 'list_eligible_agents', 'delegate_task', 'get_task_result', 'request_revision', 'request_review', 'cancel_task',
+  'list_model_profiles'
 ]
 
 /** The list tools MCP does not page itself. list_runtimes answers this machine's few pairings whole (remote runtime
@@ -30,7 +31,8 @@ const TOOLS = [
 // list_agent_profiles answers this machine's few profiles whole (Agent Profiles design §6), list_plugin_tools the few tools
 // the running plugins offer (at most 20 a plugin, plugin agent tools design §1), list_agents the seven catalog agents and at
 // most ten registered ones (universal agents Task 6).
-const UNPAGED = new Set(['list_runtimes', 'list_job_sources', 'list_source_items', 'list_agent_profiles', 'list_plugin_tools', 'list_agents', 'list_eligible_agents'])
+// list_model_profiles answers this machine's few model profiles whole, as list_agent_profiles does (model profiles design 3.7).
+const UNPAGED = new Set(['list_runtimes', 'list_job_sources', 'list_source_items', 'list_agent_profiles', 'list_plugin_tools', 'list_agents', 'list_eligible_agents', 'list_model_profiles'])
 
 async function connected(link: HostLink) {
   const server = createMcpServer({ link, version: '1.4.1', log: () => {} })
@@ -809,8 +811,94 @@ describe('the MCP server', () => {
     expect(r.structuredContent).toEqual({ profiles: [shaped] })
     const { tools } = await client.listTools()
     expect(tools.find((t) => t.name === 'list_agent_profiles')?.annotations?.readOnlyHint).toBe(true)
-    // No tool changes a profile: they change only from the app and the CLI
-    expect(tools.map((t) => t.name).filter((n) => n.includes('profile'))).toEqual(['list_agent_profiles'])
+    // No tool changes a profile: they change only from the app and the CLI (model profiles only from the app)
+    expect(tools.map((t) => t.name).filter((n) => n.includes('profile'))).toEqual(['list_agent_profiles', 'list_model_profiles'])
+  })
+
+  // Model profiles design 3.7: the model profiles a Task may name, read only, as the Host answers model-profiles-list
+  // Fix round 1: each profile by its listed fields alone, its endpoint as baseUrl, so a field the store gains later (a
+  // credential's reference) never reaches an MCP client
+  it('list_model_profiles reads model-profiles-list whole, each profile by its listed fields alone, and is a read', async () => {
+    const shown = { id: 'mp_0123456789ab', name: 'GPT OSS', agentProviderId: 'opencode', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', status: 'active', allowInCollaboration: true }
+    const stored = {
+      ...shown,
+      revision: 3,
+      runtimeId: 'local',
+      authKind: 'local-no-auth',
+      endpoint: { baseUrl: 'http://127.0.0.1:11434', headers: { authorization: 'Bearer x' } },
+      billingKind: 'local',
+      credentialRef: 'cred_secret',
+      createdAt: '2026-12-13T00:00:00.000Z',
+      updatedAt: '2026-12-13T00:00:00.000Z'
+    }
+    const { link, calls } = answering({ 'model-profiles-list': { status: 200, body: { profiles: [stored], allowedEndpoints: ['http://10.0.0.5:11434'], secret: 'x' } } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'list_model_profiles', arguments: {} })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(calls).toEqual([{ cmd: 'model-profiles-list', args: {}, request: undefined }])
+    expect(r.structuredContent).toEqual({ profiles: [{ ...shown, baseUrl: 'http://127.0.0.1:11434' }], allowedEndpoints: ['http://10.0.0.5:11434'] })
+    expect(JSON.stringify(r.content)).not.toContain('cred_secret')
+    expect(JSON.stringify(r.content)).not.toContain('Bearer')
+    const { tools } = await client.listTools()
+    const tool = tools.find((t) => t.name === 'list_model_profiles')
+    expect(tool?.annotations?.readOnlyHint).toBe(true)
+    expect(tool?.description).toContain('modelProfileId')
+  })
+
+  it('create_task and delegate_task send a model profile id as --model-profile and --reviewer-model-profile, ids only', async () => {
+    const task = { id: 'tsk_1', runId: 'run_1', title: 'o', spec: 'o', deps: [], status: 'ready' }
+    const { link, calls } = answering({ 'tasks-add': { status: 200, body: task }, 'tasks-delegate': { status: 201, body: { task, placedBy: 'astera' } } })
+    const client = await connected(link)
+    const made = await client.callTool({
+      name: 'create_task',
+      arguments: { runId: 'run_1', spec: 'Fix', externalAgentId: 'ext_0000c0de', modelProfileId: 'mp_0123456789ab', reviewer: 'ext_0000c0de', reviewerModelProfileId: 'mp_aaaaaaaaaaaa' }
+    })
+    expect(made.isError, JSON.stringify(made.content)).toBeFalsy()
+    expect(calls.find((c) => c.cmd === 'tasks-add')?.args).toEqual({
+      run: 'run_1', spec: 'Fix', externalAgent: 'ext_0000c0de', reviewer: 'ext_0000c0de', modelProfile: 'mp_0123456789ab', reviewerModelProfile: 'mp_aaaaaaaaaaaa'
+    })
+    const delegated = await client.callTool({
+      name: 'delegate_task',
+      arguments: { runId: 'run_1', objective: 'o', agent: 'ext_0000c0de', modelProfileId: 'mp_0123456789ab', reviewer: 'ext_0000c0de', reviewerModelProfileId: 'mp_aaaaaaaaaaaa' }
+    })
+    expect(delegated.isError, JSON.stringify(delegated.content)).toBeFalsy()
+    expect(calls.find((c) => c.cmd === 'tasks-delegate')?.args).toEqual({
+      run: 'run_1', objective: 'o', agent: 'ext_0000c0de', reviewer: 'ext_0000c0de', modelProfile: 'mp_0123456789ab', reviewerModelProfile: 'mp_aaaaaaaaaaaa'
+    })
+    // None given: none sent
+    await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', externalAgentId: 'ext_0000c0de' } })
+    expect(calls.filter((c) => c.cmd === 'tasks-add').at(-1)?.args).not.toHaveProperty('modelProfile')
+    const before = calls.length
+    // A name is not an id: refused before anything is sent
+    for (const [name, args] of [
+      ['create_task', { runId: 'run_1', spec: 'Fix', externalAgentId: 'ext_0000c0de', modelProfileId: 'GPT OSS' }],
+      ['create_task', { runId: 'run_1', spec: 'Fix', reviewer: 'ext_0000c0de', reviewerModelProfileId: 'mp_123' }],
+      ['delegate_task', { runId: 'run_1', objective: 'o', agent: 'ext_0000c0de', modelProfileId: 'gpt' }],
+      ['delegate_task', { runId: 'run_1', objective: 'o', agent: 'ext_0000c0de', reviewerModelProfileId: 'MP_0123456789AB' }]
+    ] as const)
+      expect((await client.callTool({ name, arguments: args })).isError, `${name} ${JSON.stringify(args)}`).toBe(true)
+    expect(calls).toHaveLength(before)
+  })
+
+  // Model profiles design 3.11: a Task may require its reviews to be by a different model, sent as the bare
+  // --require-different-model; false or absent sends nothing
+  it('create_task and delegate_task send requireDifferentModel as the bare flag, and only when true', async () => {
+    const task = { id: 'tsk_1', runId: 'run_1', title: 'o', spec: 'o', deps: [], status: 'ready', requireDifferentModel: true }
+    const { link, calls } = answering({ 'tasks-add': { status: 200, body: task }, 'tasks-delegate': { status: 201, body: { task, placedBy: 'astera' } } })
+    const client = await connected(link)
+    const made = await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', accountId: 'acc1', review: true, requireDifferentModel: true } })
+    expect(made.isError, JSON.stringify(made.content)).toBeFalsy()
+    expect(calls.find((c) => c.cmd === 'tasks-add')?.args).toEqual({ run: 'run_1', spec: 'Fix', account: 'acc1', review: true, requireDifferentModel: true })
+    const delegated = await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc1', requireDifferentModel: true } })
+    expect(delegated.isError, JSON.stringify(delegated.content)).toBeFalsy()
+    expect(calls.find((c) => c.cmd === 'tasks-delegate')?.args).toEqual({ run: 'run_1', objective: 'o', agent: 'acc1', requireDifferentModel: true })
+    await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', accountId: 'acc1', requireDifferentModel: false } })
+    expect(calls.filter((c) => c.cmd === 'tasks-add').at(-1)?.args).not.toHaveProperty('requireDifferentModel')
+    await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc1' } })
+    expect(calls.filter((c) => c.cmd === 'tasks-delegate').at(-1)?.args).not.toHaveProperty('requireDifferentModel')
+    const { tools } = await client.listTools()
+    for (const name of ['create_task', 'delegate_task'])
+      expect(JSON.stringify(tools.find((t) => t.name === name)?.inputSchema), name).toContain('requireDifferentModel')
   })
 
   // Universal agents Task 6: the agents and the roles each may take, read only; an `agent` reads one with its evidence
@@ -1271,6 +1359,17 @@ describe('the session and output tools (MCP P1)', () => {
     expect((next.structuredContent as { sessions: Array<{ id: string }> }).sessions.map((s) => s.id)).toEqual(['s1'])
   })
 
+  // Task 12 real run: an OpenCode session's read carries the model profile it runs on (`model`) and its usage by model
+  // (`modelUsage`), and get_session passes both on, as `sessions read` does
+  it("get_session carries an OpenCode session's model profile and its usage by model", async () => {
+    const model = { profileId: 'mp_0123456789ab', revision: 2, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'qwen3:4b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' }
+    const modelUsage = [{ agentId: 'opencode', modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: 'mp_0123456789ab', runtimeId: 'local', billingKind: 'local', attempts: 1, tokens: { input: 2046, output: 25, cachedRead: 4, total: 2075 } }]
+    const { link } = answering({ 'sessions-read': { status: 200, body: { id: 'acp_0123456789ab', kind: 'chat', alive: true, model, modelUsage, turns: [], pending: null } } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'get_session', arguments: { sessionId: 'acp_0123456789ab', turns: 5 } })
+    expect(r.structuredContent).toMatchObject({ id: 'acp_0123456789ab', model, modelUsage })
+  })
+
   // The Host refuses `--lines` for a chat session and defaults a terminal to 200 rows; MCP's terminal
   // default is 100, so with neither bound given the session's kind is read first.
   it('get_session with no bound reads a terminal session at 100 rows and a chat at the Host default', async () => {
@@ -1701,9 +1800,9 @@ describe('the GitHub tools (MCP P2-B)', () => {
     return { r, calls }
   }
 
-  it('lists forty-nine tools, seven of them GitHub: the reads read-only, the writes not', async () => {
+  it('lists fifty tools, seven of them GitHub: the reads read-only, the writes not', async () => {
     const { tools } = await (await connected(answering({}).link)).listTools()
-    expect(tools).toHaveLength(49)
+    expect(tools).toHaveLength(50)
     const by = (n: string) => tools.find((t) => t.name === n)
     for (const n of ['get_pr_status', 'get_ci', 'get_issue']) expect(by(n)?.annotations?.readOnlyHint).toBe(true)
     for (const n of ['create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run']) expect(by(n)?.annotations?.readOnlyHint).toBe(false)

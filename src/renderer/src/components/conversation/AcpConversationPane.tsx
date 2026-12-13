@@ -14,6 +14,7 @@ import * as sessionBus from "../../lib/sessionBus";
 import { takeHeldText } from "../../lib/agentSendHold";
 import { draftOf, forgetDraft } from "./drafts";
 import { confirmModal } from "../../lib/confirm";
+import { confirmModelChange, sendAcceptingModelChange } from "../../lib/modelProfileChange";
 import type { Message } from "../../../../core/i18n";
 import { callErrorText, pollEvery, sameOrNext, type RemoteSessionRef } from "../../lib/remoteSessions";
 import { headShowsModel } from "../../lib/acpModelControl";
@@ -41,6 +42,7 @@ export function AcpConversationPane({
   sessionKey,
   agentName,
   onOpen,
+  onRow,
   schedState = null,
   route
 }: {
@@ -56,6 +58,8 @@ export function AcpConversationPane({
   agentName?: string | null;
   /** A session restarted from this one's record, to open beside it. */
   onOpen?: (row: AcpSessionRow) => void;
+  /** This session's row, as its native resume answered it: the tab takes it at once (the profile the resume put on). */
+  onRow?: (row: AcpSessionRow) => void;
   /** The session's schedule, when it has a live one (release step 5): the banner a Claude chat wears, in a strip of its own. */
   schedState?: SchedStateEvent | null;
   /** The folder this computer's Host's session was opened through (`call`'s route): its `@` list searches it. A paired
@@ -158,11 +162,15 @@ export function AcpConversationPane({
     [tm, name, lifecycle]
   );
 
+  // `askModelChange`: a resume whose model profile changed since the session started puts it to the person first (model
+  // profiles design 3.5), and goes again accepting it when they agree. "canceled" when they did not: nothing more is said
   const act = useCallback(
-    async (cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown } | null> => {
+    async (cmd: string, args: Record<string, unknown>, o: { askModelChange?: boolean } = {}): Promise<{ status: number; body: unknown } | "canceled" | null> => {
       setBusy(true);
       try {
-        const r = await callRef.current(cmd, { id: sessionId, ...args });
+        const send = (extra: { acceptModelChange?: true }) => callRef.current(cmd, { id: sessionId, ...args, ...extra });
+        const r = o.askModelChange === true ? await sendAcceptingModelChange(send, (d) => confirmModelChange(d, t)) : await send({});
+        if (r === "canceled") return "canceled";
         if (r.status === 200) return r;
         toast.error(word(r));
         return null;
@@ -174,19 +182,24 @@ export function AcpConversationPane({
         setBusy(false);
       }
     },
-    [sessionId, word]
+    [sessionId, word, t]
   );
 
   const cancel = (): void => void act("sessions-cancel", {});
   const resume = async (): Promise<void> => {
-    const r = await act("sessions-resume", {});
-    if (!r) setResumeFailed(true);
+    const r = await act("sessions-resume", {}, { askModelChange: true });
+    // A canceled resume failed at nothing: no restart is offered for it
+    if (r === null) setResumeFailed(true);
+    // What it answered is the session's row: its tab takes it now, not at the next look at the list (Task 12 real run: the
+    // status bar named the old profile until then)
+    const resumed = r === null || r === "canceled" ? undefined : acpRowsOf([r.body])[0];
+    if (resumed?.id === sessionId) onRow?.(resumed);
   };
   const checkpoint = async (): Promise<void> => {
     const ok = await confirmModal({ title: t("acp.session.checkpoint"), body: t("acp.session.checkpointBody"), confirmLabel: t("acp.session.checkpoint") });
     if (!ok) return;
-    const r = await act("sessions-resume", { checkpoint: true });
-    if (!r) return;
+    const r = await act("sessions-resume", { checkpoint: true }, { askModelChange: true });
+    if (r === null || r === "canceled") return;
     // The new session, briefed from this one's record: it opens beside this one, which stays as it is
     const [row] = acpRowsOf([r.body]);
     if (row && row.id !== sessionId) onOpen?.(row);

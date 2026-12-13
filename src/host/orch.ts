@@ -6,12 +6,14 @@ import { PLUGIN_COMMANDS, pluginsCommand } from './plugins/commands'
 import { EXTENSION_COMMANDS, type HostExtensions } from './extensions/commands'
 import { LSP_COMMANDS, lspCommand } from './lsp/commands'
 import { AGENT_PROFILE_COMMANDS, type HostAgentProfiles } from './agentProfiles/commands'
+import { MODEL_PROFILE_COMMANDS, type HostModelProfiles } from './modelProfiles/commands'
 import { POLICY_COMMANDS, type HostPolicies } from './audit/policyCommands'
 import { CREDENTIAL_COMMANDS, type HostCredentials } from './credentials/commands'
 import { AUDIT_COMMANDS, type HostAudit } from './audit/auditCommands'
 import { FINDINGS_COMMANDS, type HostFindings } from './findings/commands'
 import { readAgentProfiles } from '../core/agentProfiles/store'
 import { readAgentPermissionMode } from '../core/settings/agentPermissionMode'
+import { readReviewerSettings } from '../core/settings/externalReviewersFile'
 import type { PluginManager } from './plugins/manager'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
@@ -616,6 +618,10 @@ export function createHostOrch(a: {
   /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts), passed through to `hostOrchDeps`. Absent:
    *  `sessions create --agent --kind terminal` answers 409. */
   agentTerminals?: OrchServerDeps['agentTerminals']
+  /** This Host's model profile store and its Ollama check (model profiles design 3.3), passed through to `hostOrchDeps` as
+   *  its `modelProfiles` (this `modelProfiles` is the `model-profiles-*` commands'). Absent: `sessions create
+   *  --model-profile` answers MODEL_PROFILE_UNKNOWN. */
+  modelProfilePort?: OrchServerDeps['modelProfiles']
   /** The one input path into agent sessions (release step 5, host/agentInput.ts), passed through to `hostOrchDeps`. */
   agentInput?: OrchServerDeps['agentInput']
   /** How It Works records (MCP P2-C), passed through to `hostOrchDeps`. Absent: the `understanding-*`
@@ -662,6 +668,9 @@ export function createHostOrch(a: {
   /** The agent profiles (Agent Profiles design §4): every `agent-profiles-*` command, for this machine's app and CLI,
    *  routed like the extensions. Absent: all of them answer 501. */
   agentProfiles?: Pick<HostAgentProfiles, 'command'>
+  /** The model profiles (a named model an OpenCode session can run on): every `model-profiles-*` command, routed like the
+   *  agent profiles; only the app changes them. Absent: all of them answer 501. */
+  modelProfiles?: Pick<HostModelProfiles, 'command'>
   /** Observe mode's rules and mode (observe mode design §7, §12): every `policies-*` command, for this machine's app
    *  and CLI, routed like the agent profiles. Absent: all of them answer 501. */
   policies?: Pick<HostPolicies, 'command'>
@@ -976,6 +985,8 @@ export function createHostOrch(a: {
       // The app-wide mode from the same app-settings.json this Host's spawns read the bypass from, asked when an agent
       // starts work as a profile that runs without permission checks (Agent Profiles final review)
       appWideYolo: async () => (await readAgentPermissionMode(path.join(a.profileDir, 'app-settings.json'))) === 'yolo',
+      // Settings › 검토자 from the same file, for `tasks review` to say whether its review will be refused for its model
+      reviewerSettings: () => readReviewerSettings(path.join(a.profileDir, 'app-settings.json')),
       ...(a.changes ? { changes: a.changes } : {}),
       // An external agent's turn log is a file this Host's driver writes in its own profile (exec/externalWork.ts), so
       // `tasks-output` reads it here, with no app. A log that is not there is null; any other failure throws.
@@ -991,6 +1002,7 @@ export function createHostOrch(a: {
       ...(a.agents ? { agents: a.agents } : {}),
       ...(a.acpSessions ? { acpSessions: a.acpSessions } : {}),
       ...(a.agentTerminals ? { agentTerminals: a.agentTerminals } : {}),
+      ...(a.modelProfilePort ? { modelProfiles: a.modelProfilePort } : {}),
       ...(a.agentInput ? { agentInput: a.agentInput } : {}),
       // Where an Antigravity or OpenCode coordinator's brief is written (release step 2): this Host's spec folder, given
       // with its spawner, whose load sweep then keeps the brief while its session lives
@@ -2437,6 +2449,19 @@ export function createHostOrch(a: {
                 marks
               })
             : { status: 501, body: { error: 'this Host does not keep agent profiles' } }
+          return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+        }
+        // **Model profiles**, the same way. The MCP gate admits only the list, and the plugin gate's closed list names the reads.
+        if (MODEL_PROFILE_COMMANDS.has(cmd)) {
+          const answered = a.modelProfiles
+            ? await a.modelProfiles.command({
+                cmd,
+                args,
+                role: from?.role,
+                ...(agentShell(from, sessionId) ? { agentRefusal: AGENT_REFUSAL(cmd) } : {}),
+                marks
+              })
+            : { status: 501, body: { error: 'this Host does not keep model profiles' } }
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
         }
         // **Observe mode's rules** (observe mode design §7, §12), the same way. No gate lists them.

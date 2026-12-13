@@ -89,6 +89,7 @@ import { createPanelAsker } from './plugins/panelAsk'
 import { createPanelFiles } from './plugins/panelFiles'
 import { createExtensionsRoute } from './host/extensionsRoute'
 import { createAgentProfilesRoute } from './host/agentProfilesRoute'
+import { createModelProfilesRoute } from './host/modelProfilesRoute'
 import { forgetReadiness } from '../core/sandbox/windowsReadiness'
 import { claudeUsernsCheck, sandboxWarningMessage } from '../core/sandbox/startWarnings'
 import { createAuditRoute } from './host/auditRoute'
@@ -107,6 +108,7 @@ import { buildRunContext } from '../core/run/build'
 import { needsHostGitHub } from '../core/orchestration/hostGitHub'
 import { needsHostAgents } from '../core/orchestration/hostAgents'
 import { needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordinator'
+import { needsHostModelProfiles } from '../core/orchestration/hostModelProfiles'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation } from '../core/orchestration/hostAcpSessions'
@@ -4683,6 +4685,8 @@ export function registerIpc(
   ipcMain.handle('projects.setDefaultAccount', (_e, p, id) => core.projects.setDefaultAccount(p, id))
   ipcMain.handle('projects.getDefaultAgent', (_e, p) => core.projects.getDefaultAgent(p))
   ipcMain.handle('projects.setDefaultAgent', (_e, p, v) => core.projects.setDefaultAgent(p, v))
+  ipcMain.handle('projects.getDefaultModelProfile', (_e, p) => core.projects.getDefaultModelProfile(p))
+  ipcMain.handle('projects.setDefaultModelProfile', (_e, p, v) => core.projects.setDefaultModelProfile(p, v))
 
   // The in-use verdict before a delete — settled from the sessions and run processes the app owns.
   // Used for worktrees and, in the history tab, for the project whose transcripts are being removed.
@@ -5282,6 +5286,13 @@ export function registerIpc(
     call: (m) => orchCall(m),
     notRunning: 'The Astera Host is not running, and it knows the agents that may review. Start it and try again.'
   })
+  // A Task for an external agent, and a Task or Job that names a model profile (model profiles design 3.7, fix round 1,
+  // `needsHostModelProfiles`): the agents and the model profiles are the Host's, and this process's copy of the command
+  // layer answered a picked profile 404 and could not tell whether an agent inherits its Job's profile.
+  const hostModelProfiles = createHostRoute({
+    call: (m) => orchCall(m),
+    notRunning: 'The Astera Host is not running, and it keeps the agents and the model profiles. Start it and try again.'
+  })
   // The ACP agent sessions (S5 Task 9, `needsHostAcpSessions`): the Host holds them, and this process's copy of the
   // command layer knows none. A start (`sessions-create --agent`) waits as long as an agent's start may take (its
   // initialize and session/new, 120 s and 60 s in core/acp/connection.ts), with room for the Host to answer; a resume
@@ -5332,6 +5343,7 @@ export function registerIpc(
       if (needsHostGitHub(orch.deps.getState(), cmd, args ?? {})) return hostGitHub(cmd, args ?? {})
       if (needsHostAgents(cmd, args ?? {})) return hostAgents(cmd, args ?? {})
       if (needsHostAgentCoordinator(orch.deps.getState(), cmd, args ?? {})) return hostAgentCoordinator(cmd, args ?? {})
+      if (needsHostModelProfiles(cmd, args ?? {})) return hostModelProfiles(cmd, args ?? {})
       // A start on a past conversation waits as long as a resume: it may open it by session/load (round 3, R10)
       if (needsHostAcpSessions(cmd, args ?? {})) return (cmd === 'sessions-resume' || opensPastConversation(cmd, args ?? {}) ? hostAcpResume : cmd === 'sessions-create' ? hostAcpStart : hostAcpSessions)(cmd, args ?? {})
       // A person's dismissals are the Host's records: written there, then pushed here (Phase 3 Part 1b)
@@ -5440,6 +5452,18 @@ export function registerIpc(
   ipcMain.handle('agentProfiles.sandboxDefaultRemove', (_e, profileId: unknown, accountId: unknown) =>
     agentProfiles.sandboxDefaultRemove(profileId as string, accountId as string)
   )
+  // Model profiles: the Host checks every argument; this only passes them on
+  const modelProfiles = createModelProfilesRoute({ call: (m) => orchCall(m) })
+  ipcMain.handle('modelProfiles.list', () => modelProfiles.list())
+  ipcMain.handle('modelProfiles.create', (_e, fields: unknown) => modelProfiles.create(fields as Parameters<typeof modelProfiles.create>[0]))
+  ipcMain.handle('modelProfiles.update', (_e, id: unknown, changes: unknown) =>
+    modelProfiles.update(id as string, changes as Parameters<typeof modelProfiles.update>[1])
+  )
+  ipcMain.handle('modelProfiles.archive', (_e, id: unknown) => modelProfiles.archive(id as string))
+  ipcMain.handle('modelProfiles.restore', (_e, id: unknown) => modelProfiles.restore(id as string))
+  ipcMain.handle('modelProfiles.models', (_e, baseUrl: unknown) => modelProfiles.models(baseUrl as string))
+  ipcMain.handle('modelProfiles.check', (_e, args: unknown) => modelProfiles.check(args as Parameters<typeof modelProfiles.check>[0]))
+  ipcMain.handle('modelProfiles.setEndpoints', (_e, endpoints: unknown) => modelProfiles.setEndpoints(endpoints as string[]))
   // Settings › Security & Access and Run detail's token totals (observe mode design §11): the Host checks every
   // argument; this only passes them on
   const audit = createAuditRoute({ call: (m) => orchCall(m) })

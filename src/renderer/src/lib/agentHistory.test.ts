@@ -3,7 +3,7 @@ import type { Account, HistoryEntry } from '../../../core/types'
 import type { Message } from '../../../core/i18n'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
 import {
-  agentChoices, agentPickAfterLoad, assistantLabel, continueArgs, continueBriefRefusal, continueChatArgs, continueChatConversation, continueDialogState, continueInAgent,
+  agentChoices, agentPickAfterLoad, assistantLabel, continueArgs, continueBriefRefusal, continueChatArgs, continueChatConversation, continueConversation, continueDialogState, continueInAgent,
   continueMemoChatArgs, continueMemoTerminalArgs, continueOtherCanOpen, continuePickGroups, continueTargetChat, continueTargetLabel, continueTargets, refusalIsFinal, resumeScheduleHintKey,
   type ContinueTarget
 } from './agentHistory'
@@ -110,6 +110,46 @@ describe('continueChatArgs', () => {
   it('asks for Slack only when the box is ticked', () => {
     expect(continueChatArgs(base, { agentId: 'a', bypassPermissions: false, slack: true })).toMatchObject({ slack: true })
     expect(continueChatArgs(base, { agentId: 'a', bypassPermissions: false })).not.toHaveProperty('slack')
+  })
+})
+
+// Model profiles, Task 7: opening a conversation again whose model profile changed asks the person, and resends once
+describe('History open of a conversation whose model profile changed', () => {
+  const details = { change: { kind: 'gone', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434' } }, terminalKeepsLast: true }
+  const changedThenRow = (row: unknown) =>
+    vi.fn(async (_cmd: string, args: Record<string, unknown>) => (args.acceptModelChange === true ? { status: 200, body: row } : { status: 409, body: { error: 'x', code: 'MODEL_PROFILE_CHANGED', details } }))
+
+  it('a terminal: asks, resends once with acceptModelChange on yes, and is canceled on no', async () => {
+    const row = { id: 'agt_0123456789ab', kind: 'terminal', title: null, cwd: 'D:/work/app', alive: true, state: 'unknown', agent: { id: 'opencode', instanceId: 'b', name: 'OpenCode', adapter: 'pty' } }
+    const f = { agentId: 'b', agentName: 'OpenCode', bypassPermissions: false }
+    const call = changedThenRow(row)
+    const confirm = vi.fn(async () => true)
+    const r = await continueConversation(call, opencode, f, confirm)
+    expect('tab' in r && r.tab.sessionId).toBe('agt_0123456789ab')
+    expect(confirm.mock.calls).toEqual([[details]])
+    expect(call.mock.calls).toEqual([
+      ['sessions-create', continueArgs(opencode, f)],
+      ['sessions-create', { ...continueArgs(opencode, f), acceptModelChange: true }]
+    ])
+    const again = changedThenRow(row)
+    expect(await continueConversation(again, opencode, f, async () => false)).toEqual({ canceled: true })
+    expect(again).toHaveBeenCalledTimes(1)
+  })
+
+  it('a chat: asks, resends once with acceptModelChange on yes, and is canceled on no', async () => {
+    const row = { id: 'acp_0123456789ab', kind: 'chat', title: 't', cwd: 'D:/work/app', alive: true, state: 'running', agent: { id: 'opencode', instanceId: 'b', name: 'OpenCode', adapter: 'acp' }, lifecycle: 'ready' }
+    const f = { agentId: 'b', agentName: 'OpenCode', bypassPermissions: false }
+    const call = changedThenRow(row)
+    const confirm = vi.fn(async () => true)
+    const r = await continueChatConversation(call, opencode, f, confirm)
+    expect('tab' in r && r.tab.id).toBe('acp_0123456789ab')
+    expect(call.mock.calls).toEqual([
+      ['sessions-create', continueChatArgs(opencode, f)],
+      ['sessions-create', { ...continueChatArgs(opencode, f), acceptModelChange: true }]
+    ])
+    const again = changedThenRow(row)
+    expect(await continueChatConversation(again, opencode, f, async () => false)).toEqual({ canceled: true })
+    expect(again).toHaveBeenCalledTimes(1)
   })
 })
 

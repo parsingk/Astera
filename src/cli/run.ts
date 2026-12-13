@@ -31,6 +31,7 @@ import { pluginDevCommand } from './pluginDev'
 import { readConsoleLine } from './consoleLine'
 import { chokidarWatch, devEventLine, runPluginDev, type DevEvent } from './pluginDevWatch'
 import { agentProfilesCommand } from './agentProfiles'
+import { modelProfilesCommand } from './modelProfiles'
 import { auditCommand, policiesCommand } from './audit'
 import { readExtensionRegistry } from '../core/extensions/registry'
 import { serveMcp } from './mcp/server'
@@ -1926,6 +1927,23 @@ export async function main(): Promise<void> {
           call: (cmd, callArgs, request) =>
             timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) }),
           mcpEntries: async () => (await readExtensionRegistry(profileDir)).entries
+        })
+      )
+      conn.close()
+      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      if ('stuck' in answered) fail({ code: SILENT_HOST_CODE, message: answered.stuck, details: lost })
+      if ('unreachable' in answered) return withoutHost(answered.unreachable, lost)
+      return answered
+    }
+    // **`model-profiles` is one call** (cli/modelProfiles.ts): `show` sends the Host's `model-profiles-get`
+    if (parsed.cmd.startsWith('model-profiles-')) {
+      const answered = await keepaliveDuring(keepalive, () =>
+        modelProfilesCommand({
+          cmd: parsed.cmd,
+          args,
+          request: carried.send,
+          call: (cmd, callArgs, request) =>
+            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })
       )
       conn.close()

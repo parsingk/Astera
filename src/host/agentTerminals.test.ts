@@ -25,6 +25,11 @@ import { createAgentTerminals, resolveTerminalCommand, type AgentTerminalDeps } 
 import { attachAgentTerminalPush } from './agentTerminalPush'
 import { registrySessions } from './sessions'
 import { createSessionFacts } from './sessionFacts'
+import type { ModelProfile, ModelProfilesPort } from '../core/modelProfiles/types'
+import type { OllamaFailure } from '../core/modelProfiles/ollama'
+import { bindingOf } from '../core/modelProfiles/store'
+import { opencodeProfileConfig } from '../core/modelProfiles/opencodeConfig'
+import { readOpencodeUsage } from '../core/agentHistory/opencodeUsage'
 
 const FAKE_TUI = fileURLToPath(new URL('../core/agentTerminals/__fixtures__/fakeTui.mjs', import.meta.url))
 const AT = new Date('2026-12-10T09:00:00.000Z')
@@ -215,6 +220,8 @@ describe('agent terminals: create', () => {
         cwd,
         title: 'agy work',
         createdAt: AT.toISOString(),
+        // Model profiles, Task 7 fix round 1: when it was last started
+        startedAt: AT.toISOString(),
         skipsChecks: true,
         ask: false,
         status: 'osc7501'
@@ -1154,7 +1161,8 @@ describe('agent terminals: state', () => {
 
   it("agy usage reaches sessions facts; an opencode row's usage is null", async () => {
     const { profileDir, cwd } = folders()
-    const { m } = managerOf(profileDir, [AGY, OPENCODE])
+    // Its OpenCode store is under a home that holds none: the person's own is never read by a test
+    const { m } = managerOf(profileDir, [AGY, OPENCODE], { homedir: () => path.join(profileDir, 'nowhere') })
     const agy = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
     const oc = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
     await writeStatus(statusFileOf(profileDir, agy.id), {
@@ -1295,7 +1303,7 @@ describe('agent terminals: stop and resume', () => {
     expect(resumed).toEqual({ ...asked1, alive: true, state: 'unknown', ptyId: o.id })
     expect(m.list()).toEqual([resumed])
     expect(await readAgentTerminalRegistry(profileDir)).toEqual([
-      { id: row.id, agentId: AGY.id, name: 'Google Antigravity', preset: 'antigravity', command: 'agy', cwd, title: 'agy work', createdAt: AT.toISOString(), ask: true, status: 'osc7501', conversationId: 'conv-1' }
+      { id: row.id, agentId: AGY.id, name: 'Google Antigravity', preset: 'antigravity', command: 'agy', cwd, title: 'agy work', createdAt: AT.toISOString(), startedAt: AT.toISOString(), ask: true, status: 'osc7501', conversationId: 'conv-1' }
     ])
     // Told it is live again, then its new run's states, from the new pty alone
     expect(told).toEqual([{ state: 'unknown', prompt: null, alive: true, notify: false }])
@@ -2229,6 +2237,239 @@ describe('agent terminals: the last answer of a terminal (release step 6, Task 5
   })
 })
 
+// Model profiles Task 9 (design 3.9): an OpenCode terminal's usage by model, and the model of its last answer, read from
+// OpenCode's own store (a copy of it) by its conversation; read again only once the store changed, and at most every so
+// often unless asked fresh, since the status bar asks every few seconds and each read copies the whole database.
+describe('agent terminals: usage by model from OpenCode’s store (model profiles Task 9)', () => {
+  const SES = 'ses_a1B2c3D4e5F6g7H8i9J0k1L2m3'
+  const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+  const answer = (modelId: string, input: number): string => JSON.stringify({ model: { id: modelId, providerID: 'ollama' }, tokens: { input, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 })
+
+  /** An OpenCode 2.x database under a scratch data folder, `ses` holding the answers `inputs` (one model each). */
+  function seed(dataHome: string, rows: Array<[modelId: string, input: number]>): string {
+    fs.mkdirSync(path.join(dataHome, 'opencode'), { recursive: true })
+    const file = path.join(dataHome, 'opencode', 'opencode.db')
+    const db = new DatabaseSync(file)
+    db.exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+      CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, session_id TEXT, type TEXT, data TEXT, PRIMARY KEY (message_id, ordinal))`)
+    rows.forEach(([modelId, input], i) => db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run(`msg_${i}`, SES, 'assistant', i, i, i, answer(modelId, input)))
+    db.close()
+    return file
+  }
+  /** One more answer, written as OpenCode writes it: the file changes. */
+  function append(file: string, modelId: string, input: number): void {
+    const db = new DatabaseSync(file)
+    const n = (db.prepare('SELECT count(*) AS n FROM session_message').get() as { n: number }).n
+    db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run(`msg_${n}`, SES, 'assistant', n, n, n, answer(modelId, input))
+    db.close()
+  }
+  const attemptsOf = (u: { totals: Array<{ attempts: number }> } | null | undefined): number => (u?.totals ?? []).reduce((a, r) => a + r.attempts, 0)
+
+  it('reads an OpenCode terminal’s usage by model and its last answer’s model from the store its environment names', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    seed(dataHome, [['gpt-oss:20b', 10], ['qwen3:4b', 3]])
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.modelUsageOf(row.id)).toEqual({
+      totals: [
+        { agentId: OPENCODE.id, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { total: 11, input: 10, output: 1, thought: 0, cachedRead: 0, cachedWrite: 0 } },
+        { agentId: OPENCODE.id, modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { total: 4, input: 3, output: 1, thought: 0, cachedRead: 0, cachedWrite: 0 } }
+      ],
+      last: { modelProviderId: 'ollama', modelId: 'qwen3:4b' }
+    })
+  })
+
+  it('is null for an id it does not hold, an Antigravity session, and a store that is not there', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { m } = managerOf(profileDir, [AGY, OPENCODE], {
+      checkVersion: async (a) => ({ version: a.preset === 'opencode' ? '2.5.1' : '1.19.6', min: null, refusal: null }),
+      homedir: () => path.join(root, 'nowhere')
+    })
+    expect(await m.modelUsageOf('agt_000000000000')).toBeNull()
+    const agy = await m.create({ agentId: AGY.id, cwd, conversation: { id: '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10', store: 'agy' } }, { callerBoxed: false })
+    expect(await m.modelUsageOf(agy.id)).toBeNull()
+    const oc = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.modelUsageOf(oc.id)).toBeNull()
+  })
+
+  it('reads the store again only once it changed, and at most every 15 s unless asked fresh', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = seed(dataHome, [['gpt-oss:20b', 10]])
+    let at = AT.getTime()
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, now: () => new Date(at), env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
+    append(file, 'gpt-oss:20b', 5)
+    at += 5_000
+    // Changed, but read 5 s ago: the last read stands
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
+    // `sessions read` asks fresh
+    expect(attemptsOf(await m.modelUsageOf(row.id, { fresh: true }))).toBe(2)
+    append(file, 'gpt-oss:20b', 1)
+    at += 15_000
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(3)
+  })
+
+  it('an ended session reads its store once more, whatever the 15 s, so its last answers count; then holds that', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = seed(dataHome, [['gpt-oss:20b', 10]])
+    let at = AT.getTime()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, now: () => new Date(at), env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
+    // Its last answer, written 5 s after that read and before it ended
+    append(file, 'gpt-oss:20b', 5)
+    at += 5_000
+    ptys.exit(ptys.opened[0].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(2)
+    // Another OpenCode on the same store wrote since; this session had ended, and its store is not read again
+    append(file, 'gpt-oss:20b', 1)
+    at += 60_000
+    expect(attemptsOf(await m.modelUsageOf(row.id, { fresh: true }))).toBe(2)
+  })
+
+  it('an ended session whose read after its end gave null reads again only once the store changed, then holds that', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = path.join(dataHome, 'opencode', 'opencode.db')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    const logs: string[] = []
+    let at = AT.getTime()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, now: () => new Date(at), env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere'), log: (l) => logs.push(l) })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    ptys.exit(ptys.opened[0].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    expect(await m.modelUsageOf(row.id, { fresh: true })).toBeNull()
+    expect(logs.filter((l) => l.includes('could not read opencode.db'))).toHaveLength(1)
+    // The store is a database now: it changed (and the 15 s passed), so it is read, and what it gave is held
+    fs.rmSync(file)
+    seed(dataHome, [['gpt-oss:20b', 10]])
+    at += 15_000
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
+    append(file, 'gpt-oss:20b', 1)
+    expect(attemptsOf(await m.modelUsageOf(row.id, { fresh: true }))).toBe(1)
+  })
+
+  // Fix round 3: a store other OpenCodes keep writing changes at every poll; an ended session holding null still copies it
+  // at most once per 15 s, unless asked fresh
+  it('an ended session holding null reads again only once the store changed and 15 s passed, unless asked fresh', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = path.join(dataHome, 'opencode', 'opencode.db')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    let at = AT.getTime()
+    let reads = 0
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], {
+      ...V2,
+      now: () => new Date(at),
+      env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }),
+      homedir: () => path.join(root, 'nowhere'),
+      readModelUsage: (...a) => ((reads += 1), readOpencodeUsage(...a))
+    })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    ptys.exit(ptys.opened[0].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    expect(reads).toBe(1)
+    for (let i = 0; i < 14; i++) {
+      fs.appendFileSync(file, `write ${i}`)
+      at += 1_000
+      expect(await m.modelUsageOf(row.id)).toBeNull()
+    }
+    expect(reads).toBe(1)
+    fs.appendFileSync(file, 'write 14')
+    at += 1_000
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    expect(reads).toBe(2)
+    // Fresh (`sessions read`) reads a changed store at once, and never an unchanged one
+    expect(await m.modelUsageOf(row.id, { fresh: true })).toBeNull()
+    expect(reads).toBe(2)
+    fs.appendFileSync(file, 'write 15')
+    expect(await m.modelUsageOf(row.id, { fresh: true })).toBeNull()
+    expect(reads).toBe(3)
+  })
+
+  it('a read that throws is held as null with its time: not tried again before 15 s, and told once', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = seed(dataHome, [['gpt-oss:20b', 10]])
+    let at = AT.getTime()
+    let reads = 0
+    const logs: string[] = []
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], {
+      ...V2,
+      now: () => new Date(at),
+      env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }),
+      homedir: () => path.join(root, 'nowhere'),
+      log: (l) => logs.push(l),
+      readModelUsage: async () => {
+        reads += 1
+        throw new Error('boom')
+      }
+    })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    ptys.exit(ptys.opened[0].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    append(file, 'gpt-oss:20b', 1)
+    at += 5_000
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    expect(reads).toBe(1)
+    at += 10_000
+    expect(await m.modelUsageOf(row.id)).toBeNull()
+    expect(reads).toBe(2)
+    expect(logs.filter((l) => l.includes('its usage could not be read'))).toHaveLength(1)
+  })
+
+  it('a resumed session counts its new run: its second end reads the store once more', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = seed(dataHome, [['gpt-oss:20b', 10]])
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    ptys.exit(ptys.opened[0].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
+    await m.resume(row.id, { callerBoxed: false })
+    append(file, 'gpt-oss:20b', 5)
+    ptys.exit(ptys.opened[1].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(2)
+  })
+
+  it("redacts the store's model names, as a chat's are: the totals and the last answer's", async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    seed(dataHome, [['password=hunter2', 10]])
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    const got = await m.modelUsageOf(row.id)
+    expect(got?.totals.map((r) => r.modelId)).toEqual(['password=[redacted]'])
+    expect(got?.last).toEqual({ modelProviderId: 'ollama', modelId: 'password=[redacted]' })
+  })
+
+  it('a store that cannot be read gives null, told in the Host’s log once for the session', async () => {
+    const { profileDir, cwd, root } = folders()
+    const db = path.join(root, 'broken.db')
+    fs.writeFileSync(db, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
+    const logs: string[] = []
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', OPENCODE_DB: db }), log: (l) => logs.push(l) })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(await m.modelUsageOf(row.id, { fresh: true })).toBeNull()
+    fs.appendFileSync(db, 'more text')
+    expect(await m.modelUsageOf(row.id, { fresh: true })).toBeNull()
+    expect(logs.filter((l) => l.includes('could not read broken.db'))).toHaveLength(1)
+  })
+})
+
 // Release step 7, Task 1: the name a person gives an Antigravity or OpenCode terminal session, kept on its record by the
 // Host. It is the row's title while it is set, and every state the app is told carries it.
 describe('agent terminals: the name a person gives a session (release step 7, Task 1)', () => {
@@ -2499,5 +2740,652 @@ describe('agent terminals: limit resume (release step 9)', () => {
     expect(versions).toEqual([])
     expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
     expect(m.list()).toEqual([])
+  })
+})
+
+// Model profiles (design 3.3, 3.10): an OpenCode terminal started on a profile gets the profile's inline config in its
+// environment, and its record and row hold what it started on. The profile is read and its Ollama checked through the
+// port (a fake here: no test reaches an Ollama), once per create, before anything is written or started.
+describe('agent terminals: a model profile', () => {
+  const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+  const profileOf = (over: Partial<ModelProfile> = {}): ModelProfile => ({
+    id: 'mp_0123456789ab',
+    revision: 2,
+    name: 'GPT OSS',
+    agentProviderId: 'opencode',
+    modelProviderId: 'ollama',
+    modelId: 'gpt-oss:20b',
+    runtimeId: 'local',
+    authKind: 'local-no-auth',
+    endpoint: { baseUrl: 'http://127.0.0.1:11434' },
+    billingKind: 'local',
+    allowInCollaboration: false,
+    status: 'active',
+    createdAt: AT.toISOString(),
+    updatedAt: AT.toISOString(),
+    ...over
+  })
+  const GPT = profileOf()
+  const QWEN = profileOf({ id: 'mp_aaaaaaaaaaaa', name: 'Qwen', modelId: 'qwen3:4b', revision: 1 })
+  const OLD = profileOf({ id: 'mp_bbbbbbbbbbbb', name: 'Old', status: 'archived', archivedAt: AT.toISOString() })
+  /** A port over `profiles`; `check` answers each check, recorded with the endpoints it was given. */
+  function portOf(profiles: ModelProfile[], check: (p: ModelProfile) => Promise<{ ok: true } | { ok: false; reason: OllamaFailure }> = async () => ({ ok: true })) {
+    const checks: Array<{ id: string; allowed: readonly string[] }> = []
+    const reads: number[] = []
+    const port: ModelProfilesPort = {
+      read: async () => {
+        reads.push(reads.length)
+        return { version: 1, profiles, allowedEndpoints: ['http://10.0.0.5:11434'] }
+      },
+      check: async (p, allowed) => {
+        checks.push({ id: p.id, allowed })
+        return check(p)
+      }
+    }
+    return { port, checks, reads }
+  }
+  const configOf = (o: Opened): Record<string, unknown> => JSON.parse(String(o.opts.env?.OPENCODE_CONFIG_CONTENT)) as Record<string, unknown>
+
+  it("starts an OpenCode terminal on the profile, by id or by name: the child's inline config, the record and the row", async () => {
+    const { profileDir, cwd } = folders()
+    const { port, checks, reads } = portOf([GPT, QWEN])
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, bypass: async () => true, modelProfiles: port })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, modelProfile: GPT.id }, { callerBoxed: false })
+    // Read once and checked once, against the endpoints of the same read
+    expect(reads).toHaveLength(1)
+    expect(checks).toEqual([{ id: GPT.id, allowed: ['http://10.0.0.5:11434'] }])
+    expect(ptys.opened).toHaveLength(1)
+    expect(configOf(ptys.opened[0])).toEqual(opencodeProfileConfig(bindingOf(GPT)))
+    expect(row.model).toEqual(bindingOf(GPT))
+    expect(m.list()[0].model).toEqual(bindingOf(GPT))
+    expect((await readAgentTerminalRegistry(profileDir))[0].modelBinding).toEqual(bindingOf(GPT))
+    // By its name, in any case
+    const named = await m.create({ agentId: OPENCODE.id, cwd, modelProfile: 'qwen' }, { callerBoxed: false })
+    expect(configOf(ptys.opened[1])).toEqual(opencodeProfileConfig(bindingOf(QWEN)))
+    expect(named.model).toEqual(bindingOf(QWEN))
+  })
+
+  it('asks as it would without one: a 1.x asking start keeps OPENCODE_PERMISSION, and its inline config holds the profile alone', async () => {
+    const { profileDir, cwd } = folders()
+    const { port } = portOf([GPT])
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { modelProfiles: port })
+    await m.create({ agentId: OPENCODE.id, cwd, modelProfile: GPT.id }, { callerBoxed: false })
+    expect(ptys.opened[0].opts.env?.OPENCODE_PERMISSION).toBe('{"edit":"ask","bash":"ask","webfetch":"ask"}')
+    expect(configOf(ptys.opened[0])).toEqual(opencodeProfileConfig(bindingOf(GPT)))
+  })
+
+  it('a start without one is as before: no inline config, no binding, no model on the row', async () => {
+    const { profileDir, cwd } = folders()
+    const { port, reads } = portOf([GPT])
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, bypass: async () => true, modelProfiles: port })
+    const row = await m.create({ agentId: OPENCODE.id, cwd }, { callerBoxed: false })
+    expect(ptys.opened[0].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    expect(row).not.toHaveProperty('model')
+    expect((await readAgentTerminalRegistry(profileDir))[0]).not.toHaveProperty('modelBinding')
+    expect(reads).toEqual([])
+  })
+
+  it('refuses an unknown or archived profile, another agent, and a failed check, and starts and writes nothing', async () => {
+    // The store's refusals read no version; the check runs after the version (fix round 1), and still nothing is written
+    const cases: Array<[string, ExternalReviewer, ModelProfilesPort | undefined, Record<string, unknown>]> = [
+      ['mp_000000000000', OPENCODE, portOf([GPT]).port, { code: 'MODEL_PROFILE_UNKNOWN' }],
+      // A Host that keeps no store knows no profile
+      [GPT.id, OPENCODE, undefined, { code: 'MODEL_PROFILE_UNKNOWN' }],
+      [OLD.id, OPENCODE, portOf([OLD]).port, { code: 'MODEL_PROFILE_ARCHIVED' }],
+      [GPT.id, AGY, portOf([GPT]).port, { code: 'MODEL_PROFILE_UNSUPPORTED', reason: 'agent' }],
+      [GPT.id, OPENCODE, portOf([GPT], async () => ({ ok: false, reason: 'model-missing' })).port, { code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'model-missing' }]
+    ]
+    for (const [modelProfile, reg, port, expected] of cases) {
+      const { profileDir, cwd } = folders()
+      // The manager's own version read, which records each agent it reads
+      const { m, ptys, versions } = managerOf(profileDir, [reg], port !== undefined ? { modelProfiles: port } : {})
+      const e = await errorOf(m.create({ agentId: reg.id, cwd, modelProfile }, { callerBoxed: false }))
+      expect(e, String(expected.code)).toMatchObject(expected)
+      expect(ptys.opened).toEqual([])
+      expect(versions).toEqual(expected.code === 'MODEL_PROFILE_CHECK_FAILED' ? [reg.id] : [])
+      expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+      expect(m.list()).toEqual([])
+    }
+  })
+
+  // Fix round 1: the profile's Ollama is asked only once the cheap refusals have passed
+  it("answers a missing folder, a refused version and a held conversation before asking the profile's Ollama", async () => {
+    const { profileDir, cwd, root } = folders()
+    const failing = () => portOf([GPT], async () => ({ ok: false, reason: 'unreachable' }))
+    const missing = path.join(root, 'gone')
+    const noFolder = failing()
+    const a = managerOf(profileDir, [OPENCODE], { ...V2, modelProfiles: noFolder.port })
+    expect((await errorOf(a.m.create({ agentId: OPENCODE.id, cwd: missing, modelProfile: GPT.id }, { callerBoxed: false }))).message).toBe(`CWD_MISSING: ${missing} does not exist`)
+    expect(noFolder.checks).toEqual([])
+    const tooOld = failing()
+    const b = managerOf(profileDir, [OPENCODE], { checkVersion: async () => ({ version: '1.0.0', min: '1.19.6', refusal: 'OpenCode 1.0.0 is older than 1.19.6' }), modelProfiles: tooOld.port })
+    expect(await errorOf(b.m.create({ agentId: OPENCODE.id, cwd, modelProfile: GPT.id }, { callerBoxed: false }))).toMatchObject({ code: 'UNSUPPORTED_VERSION', agent: 'OpenCode' })
+    expect(tooOld.checks).toEqual([])
+    // A conversation another session of this manager holds
+    const held = portOf([GPT])
+    const c = managerOf(profileDir, [OPENCODE], { ...V2, bypass: async () => true, modelProfiles: held.port })
+    const conversation = { id: 'ses_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3', store: 'opencode-v2' as const }
+    const first = await c.m.create({ agentId: OPENCODE.id, cwd, conversation }, { callerBoxed: false })
+    expect(await errorOf(c.m.create({ agentId: OPENCODE.id, cwd, conversation, modelProfile: GPT.id }, { callerBoxed: false }))).toMatchObject({ code: 'CONVERSATION_OPEN' })
+    expect(held.checks).toEqual([])
+    expect([...a.ptys.opened, ...b.ptys.opened]).toEqual([])
+    expect(c.ptys.opened.map((o) => o.meta?.id)).toEqual([first.id])
+  })
+
+  // Review Focus 4: two starts at once on different profiles each get their own model; nothing is shared between them
+  it('gives two starts at once on different profiles each its own model', async () => {
+    const { profileDir, cwd, root } = folders()
+    const other = path.join(root, 'other')
+    fs.mkdirSync(other)
+    // The first one's check answers once the second one's pty is open: the two are in flight together
+    const ptys = fakePtys()
+    const { port } = portOf([GPT, QWEN], async (p) => {
+      while (p.id === GPT.id && ptys.opened.length === 0) await sleep(5)
+      return { ok: true }
+    })
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, bypass: async () => true, modelProfiles: port, ptys })
+    const [a, b] = await Promise.all([
+      m.create({ agentId: OPENCODE.id, cwd, modelProfile: GPT.id }, { callerBoxed: false }),
+      m.create({ agentId: OPENCODE.id, cwd: other, modelProfile: QWEN.id }, { callerBoxed: false })
+    ])
+    expect(ptys.opened.map((o) => o.meta?.id)).toEqual([b.id, a.id])
+    const byId = new Map(ptys.opened.map((o) => [o.meta?.id, o]))
+    expect(configOf(byId.get(a.id)!)).toEqual(opencodeProfileConfig(bindingOf(GPT)))
+    expect(configOf(byId.get(b.id)!)).toEqual(opencodeProfileConfig(bindingOf(QWEN)))
+    expect([a.model?.modelId, b.model?.modelId]).toEqual(['gpt-oss:20b', 'qwen3:4b'])
+  })
+})
+
+// Model profiles, Task 7 (design 3.5): a terminal reopened on its conversation, in place or as a new session from History,
+// whose profile changed since. Refused MODEL_PROFILE_CHANGED with what changed, before anything is spawned or written;
+// accepted, it starts on the profile as it is now, and the record keeps that. A 2.x terminal goes on with the
+// conversation's last model (measured, r12), so that model stays in the menu beside the new one.
+describe('agent terminals: reopening a conversation whose model profile changed', () => {
+  const V2 = { checkVersion: async () => ({ version: '2.5.1', min: null, refusal: null }) }
+  const V1 = { checkVersion: async () => ({ version: '1.19.6', min: null, refusal: null }) }
+  const ID = 'agt_00000000c0de'
+  const CONV = 'ses_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3'
+  const BASE = 'http://127.0.0.1:11434'
+  const profileOf = (over: Partial<ModelProfile> = {}): ModelProfile => ({
+    id: 'mp_0123456789ab',
+    revision: 1,
+    name: 'GPT OSS',
+    agentProviderId: 'opencode',
+    modelProviderId: 'ollama',
+    modelId: 'gpt-oss:20b',
+    runtimeId: 'local',
+    authKind: 'local-no-auth',
+    endpoint: { baseUrl: BASE },
+    billingKind: 'local',
+    allowInCollaboration: false,
+    status: 'active',
+    createdAt: AT.toISOString(),
+    updatedAt: AT.toISOString(),
+    ...over
+  })
+  /** What the session started on, and the same profile since moved to another model. */
+  const STARTED = profileOf()
+  const MOVED = profileOf({ revision: 2, modelId: 'qwen3:4b' })
+  function portOf(profiles: ModelProfile[]) {
+    const checks: string[] = []
+    const reads: number[] = []
+    const port: ModelProfilesPort = {
+      read: async () => {
+        reads.push(reads.length)
+        return { version: 1, profiles, allowedEndpoints: [] }
+      },
+      check: async (p) => {
+        checks.push(`${p.id}@${p.revision}`)
+        return { ok: true }
+      }
+    }
+    return { port, checks, reads }
+  }
+  /** An ended OpenCode session an earlier Host left, on CONV, started on `binding` (none: OpenCode's own settings). */
+  async function leftBehind(profileDir: string, cwd: string, over: Record<string, unknown> = {}): Promise<void> {
+    await updateAgentTerminalRegistry(profileDir, () => [
+      { id: ID, agentId: OPENCODE.id, name: 'OpenCode', preset: 'opencode', command: 'opencode', cwd, title: null, createdAt: AT.toISOString(), bypass: true, ask: false, status: 'plugin', conversationId: CONV, modelBinding: bindingOf(STARTED), ...over }
+    ])
+  }
+  const configOf = (o: Opened): Record<string, unknown> => JSON.parse(String(o.opts.env?.OPENCODE_CONFIG_CONTENT)) as Record<string, unknown>
+  const modelsOf = (o: Opened): string[] => Object.keys(((configOf(o).provider as Record<string, Record<string, unknown>>).ollama.models as Record<string, unknown>) ?? {})
+  async function booted(profileDir: string, profiles: ModelProfile[], over: Partial<AgentTerminalDeps> = V2) {
+    const p = portOf(profiles)
+    const made = managerOf(profileDir, [OPENCODE], { ...over, modelProfiles: p.port })
+    await made.m.boot()
+    return { ...made, ...p }
+  }
+
+  it('refuses a resume as MODEL_PROFILE_CHANGED, saying what changed, and starts, checks and writes nothing', async () => {
+    const { profileDir, cwd } = folders()
+    await leftBehind(profileDir, cwd)
+    const before = await readAgentTerminalRegistry(profileDir)
+    const { m, ptys, checks } = await booted(profileDir, [MOVED])
+    const e = (await errorOf(m.resume(ID, { callerBoxed: false }))) as Error & { code?: string; details?: unknown }
+    expect(e.code).toBe('MODEL_PROFILE_CHANGED')
+    expect(e.details).toEqual({ change: { kind: 'changed', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: BASE }, to: { modelId: 'qwen3:4b', baseUrl: BASE } }, terminalKeepsLast: true })
+    // The CLI's sentence names the models, never a revision
+    expect(e.message).toContain('qwen3:4b')
+    expect(e.message).not.toMatch(/revision/)
+    expect(ptys.opened).toEqual([])
+    expect(checks).toEqual([])
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual(before)
+    expect(fs.existsSync(path.join(terminalsDir(profileDir), ID))).toBe(false)
+    expect(m.list()[0]).toMatchObject({ id: ID, alive: false, model: bindingOf(STARTED) })
+  })
+
+  it('accepted on 2.x: starts on the moved profile with the last model still in the menu, checks it, and the record keeps it', async () => {
+    const { profileDir, cwd } = folders()
+    await leftBehind(profileDir, cwd)
+    const { m, ptys, checks } = await booted(profileDir, [MOVED])
+    const row = await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+    expect(checks).toEqual([`${MOVED.id}@2`])
+    expect(ptys.opened).toHaveLength(1)
+    expect(ptys.opened[0].args).toEqual(['--standalone', '--session', CONV, '--auto'])
+    expect(configOf(ptys.opened[0])).toMatchObject({ model: 'ollama/qwen3:4b' })
+    expect(modelsOf(ptys.opened[0])).toEqual(['qwen3:4b', 'gpt-oss:20b'])
+    expect(configOf(ptys.opened[0])).toEqual(opencodeProfileConfig(bindingOf(MOVED), ['gpt-oss:20b']))
+    expect(row.model).toEqual(bindingOf(MOVED))
+    expect((await readAgentTerminalRegistry(profileDir))[0].modelBinding).toEqual(bindingOf(MOVED))
+  })
+
+  // Task 12 real run, check 3: the app's status bar names a session's profile from its tab, which only a row or a push
+  // tells, and a resume from the CLI or another window answers no tab. The push the resume makes, and the list right after
+  // it, carry the profile it runs on now: the moved one (its new revision) once accepted, and null for one gone and accepted
+  it('the push a resume makes, and the row listed after it, carry the profile it runs on now: the moved one, or none for one gone', async () => {
+    for (const [profiles, model] of [[[MOVED], bindingOf(MOVED)], [[], null]] as const) {
+      const { profileDir, cwd } = folders()
+      await leftBehind(profileDir, cwd)
+      const { m } = await booted(profileDir, [...profiles])
+      const sent: HostMessage[] = []
+      const push = attachAgentTerminalPush({ terminals: m, broadcast: (msg) => sent.push(msg) })
+      await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+      const resumed = sent.filter((x): x is Extract<HostMessage, { t: 'agent-terminal-state' }> => x.t === 'agent-terminal-state' && x.id === ID && x.alive)
+      expect(resumed).not.toHaveLength(0)
+      for (const x of resumed) expect(x.model).toEqual(model)
+      if (model !== null) expect(resumed[0].model?.revision).toBe(2)
+      expect(m.list().find((r) => r.id === ID)?.model ?? null).toEqual(model)
+      push.dispose()
+    }
+  })
+
+  it('on 1.x the refusal says the terminal does not keep its last model, and the accepted start lists the new model alone', async () => {
+    const { profileDir, cwd } = folders()
+    await leftBehind(profileDir, cwd)
+    const { m, ptys } = await booted(profileDir, [MOVED], V1)
+    const e = (await errorOf(m.resume(ID, { callerBoxed: false }))) as Error & { details?: { terminalKeepsLast?: boolean } }
+    expect(e.details?.terminalKeepsLast).toBe(false)
+    await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+    expect(modelsOf(ptys.opened[0])).toEqual(['qwen3:4b'])
+    expect(configOf(ptys.opened[0])).toEqual(opencodeProfileConfig(bindingOf(MOVED)))
+  })
+
+  it('an OpenCode whose version cannot be read is taken for 2.x: it keeps its last model', async () => {
+    const { profileDir, cwd } = folders()
+    await leftBehind(profileDir, cwd)
+    const { m } = await booted(profileDir, [MOVED], { checkVersion: async () => ({ version: null, min: null, refusal: null }) })
+    const e = (await errorOf(m.resume(ID, { callerBoxed: false }))) as Error & { details?: { terminalKeepsLast?: boolean } }
+    expect(e.details?.terminalKeepsLast).toBe(true)
+  })
+
+  it('an address that moved adds no model on 2.x: the model is the same one', async () => {
+    const { profileDir, cwd } = folders()
+    await leftBehind(profileDir, cwd)
+    const moved = profileOf({ revision: 2, endpoint: { baseUrl: 'http://10.0.0.5:11434' } })
+    const { m, ptys } = await booted(profileDir, [moved])
+    const e = (await errorOf(m.resume(ID, { callerBoxed: false }))) as Error & { details?: unknown }
+    expect(e.details).toEqual({ change: { kind: 'changed', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: BASE }, to: { modelId: 'gpt-oss:20b', baseUrl: 'http://10.0.0.5:11434' } }, terminalKeepsLast: true })
+    await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+    expect(configOf(ptys.opened[0])).toEqual(opencodeProfileConfig(bindingOf(moved)))
+  })
+
+  it('an archived or deleted profile is gone; accepted, the terminal starts on OpenCode’s own settings and the record drops it', async () => {
+    for (const profiles of [[profileOf({ status: 'archived', archivedAt: AT.toISOString() })], []]) {
+      const { profileDir, cwd } = folders()
+      await leftBehind(profileDir, cwd)
+      const { m, ptys, checks } = await booted(profileDir, profiles)
+      const e = (await errorOf(m.resume(ID, { callerBoxed: false }))) as Error & { code?: string; details?: unknown }
+      expect(e.code).toBe('MODEL_PROFILE_CHANGED')
+      expect(e.details).toEqual({ change: { kind: 'gone', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: BASE } }, terminalKeepsLast: true })
+      expect(ptys.opened).toEqual([])
+      const row = await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+      expect(checks).toEqual([])
+      // The record's own bypass: no permission map either, so no inline config at all
+      expect(ptys.opened[0].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+      expect(row).not.toHaveProperty('model')
+      expect((await readAgentTerminalRegistry(profileDir))[0]).not.toHaveProperty('modelBinding')
+    }
+  })
+
+  it('a profile that has not changed is put on again: a plain resume never drops it, and its Ollama is checked', async () => {
+    const { profileDir, cwd } = folders()
+    await leftBehind(profileDir, cwd)
+    // Renamed since: a name is no change of model or address, so no new revision
+    const { m, ptys, checks } = await booted(profileDir, [profileOf({ name: 'Renamed' })])
+    const row = await m.resume(ID, { callerBoxed: false })
+    expect(checks).toEqual([`${STARTED.id}@1`])
+    expect(configOf(ptys.opened[0])).toEqual(opencodeProfileConfig(bindingOf(STARTED)))
+    expect(row.model).toEqual(bindingOf(STARTED))
+    expect((await readAgentTerminalRegistry(profileDir))[0].modelBinding).toEqual(bindingOf(STARTED))
+  })
+
+  it('a record without a binding resumes exactly as before: no profile read, no inline config', async () => {
+    const { profileDir, cwd } = folders()
+    await leftBehind(profileDir, cwd, { modelBinding: undefined })
+    const { m, ptys, reads } = await booted(profileDir, [MOVED])
+    const row = await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+    expect(reads).toEqual([])
+    expect(ptys.opened[0].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    expect(row).not.toHaveProperty('model')
+    expect((await readAgentTerminalRegistry(profileDir))[0]).not.toHaveProperty('modelBinding')
+  })
+
+  it('a new terminal on the conversation from History is refused the same way, and accepted starts on the profile as it is now', async () => {
+    const { profileDir, cwd } = folders()
+    await leftBehind(profileDir, cwd)
+    const { m, ptys } = await booted(profileDir, [MOVED])
+    const conversation = { id: CONV, store: 'opencode-v2' as const }
+    const e = (await errorOf(m.create({ agentId: OPENCODE.id, cwd, conversation, bypassPermissions: true }, { callerBoxed: false }))) as Error & { code?: string; details?: unknown }
+    expect(e.code).toBe('MODEL_PROFILE_CHANGED')
+    expect(e.details).toEqual({ change: { kind: 'changed', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: BASE }, to: { modelId: 'qwen3:4b', baseUrl: BASE } }, terminalKeepsLast: true })
+    expect(ptys.opened).toEqual([])
+    expect((await readAgentTerminalRegistry(profileDir)).map((r) => r.id)).toEqual([ID])
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation, bypassPermissions: true, acceptModelChange: true }, { callerBoxed: false })
+    expect(row.id).not.toBe(ID)
+    expect(modelsOf(ptys.opened[0])).toEqual(['qwen3:4b', 'gpt-oss:20b'])
+    expect(row.model).toEqual(bindingOf(MOVED))
+    expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.modelBinding).toEqual(bindingOf(MOVED))
+  })
+
+  it('a new terminal on the conversation that names a profile itself starts on that one, with nothing compared', async () => {
+    const { profileDir, cwd } = folders()
+    await leftBehind(profileDir, cwd)
+    const other = profileOf({ id: 'mp_aaaaaaaaaaaa', name: 'Qwen', modelId: 'qwen3:4b' })
+    const { m, ptys } = await booted(profileDir, [MOVED, other])
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: CONV, store: 'opencode-v2' }, bypassPermissions: true, modelProfile: other.id }, { callerBoxed: false })
+    expect(configOf(ptys.opened[0])).toEqual(opencodeProfileConfig(bindingOf(other)))
+    expect(row.model).toEqual(bindingOf(other))
+  })
+
+  it('a new terminal on a conversation no session of a profile held starts as before', async () => {
+    const { profileDir, cwd } = folders()
+    await leftBehind(profileDir, cwd, { modelBinding: undefined })
+    const { m, ptys, reads } = await booted(profileDir, [MOVED])
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: CONV, store: 'opencode-v2' }, bypassPermissions: true }, { callerBoxed: false })
+    expect(reads).toEqual([])
+    expect(ptys.opened[0].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    expect(row).not.toHaveProperty('model')
+  })
+
+  // Fix round 1 of Task 7 (the controller's rulings 1 to 4)
+  describe('fix round 1', () => {
+    /** Each start a second later than the last, all after the records left behind (AT) */
+    const ticking = (): { now: () => Date } => {
+      let t = AT.getTime() + 60_000
+      return { now: () => new Date((t += 1000)) }
+    }
+
+    it('a 2.x terminal keeps its earlier model on every resume after a change it accepted', async () => {
+      const { profileDir, cwd } = folders()
+      await leftBehind(profileDir, cwd)
+      const { m, ptys } = await booted(profileDir, [MOVED], { ...V2, ...ticking() })
+      await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+      expect(modelsOf(ptys.opened[0])).toEqual(['qwen3:4b', 'gpt-oss:20b'])
+      expect((await readAgentTerminalRegistry(profileDir))[0].modelKept).toEqual(['gpt-oss:20b'])
+      ptys.exit(ptys.opened[0].id)
+      // The same revision now: no question, and the earlier model is still in the menu
+      await m.resume(ID, { callerBoxed: false })
+      expect(modelsOf(ptys.opened[1])).toEqual(['qwen3:4b', 'gpt-oss:20b'])
+      expect(configOf(ptys.opened[1])).toEqual(opencodeProfileConfig(bindingOf(MOVED), ['gpt-oss:20b']))
+      expect((await readAgentTerminalRegistry(profileDir))[0].modelKept).toEqual(['gpt-oss:20b'])
+    })
+
+    it('a 1.x terminal never lists an earlier model, on the change or after it', async () => {
+      const { profileDir, cwd } = folders()
+      await leftBehind(profileDir, cwd)
+      const { m, ptys } = await booted(profileDir, [MOVED], { ...V1, ...ticking() })
+      await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+      ptys.exit(ptys.opened[0].id)
+      await m.resume(ID, { callerBoxed: false })
+      expect(modelsOf(ptys.opened[1])).toEqual(['qwen3:4b'])
+      // Kept from a 2.x start before: still not listed on 1.x
+      const other = folders('profile-b', 'work-b')
+      await leftBehind(other.profileDir, other.cwd, { modelBinding: bindingOf(MOVED), modelKept: ['gpt-oss:20b'] })
+      const b = await booted(other.profileDir, [MOVED], V1)
+      await b.m.resume(ID, { callerBoxed: false })
+      expect(modelsOf(b.ptys.opened[0])).toEqual(['qwen3:4b'])
+    })
+
+    it('the earlier models go to a new terminal on the conversation, and the model it is on now is never one of them', async () => {
+      const { profileDir, cwd } = folders()
+      await leftBehind(profileDir, cwd, { modelBinding: bindingOf(MOVED), modelKept: ['gpt-oss:20b'] })
+      const { m, ptys } = await booted(profileDir, [MOVED], { ...V2, ...ticking() })
+      const conversation = { id: CONV, store: 'opencode-v2' as const }
+      const row = await m.create({ agentId: OPENCODE.id, cwd, conversation, bypassPermissions: true }, { callerBoxed: false })
+      expect(modelsOf(ptys.opened[0])).toEqual(['qwen3:4b', 'gpt-oss:20b'])
+      expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.modelKept).toEqual(['gpt-oss:20b'])
+      // Back to the first model since (a new revision): accepted, the model it left is kept and the one it is on is not
+      ptys.exit(ptys.opened[0].id)
+      const back = profileOf({ revision: 3, modelId: 'gpt-oss:20b' })
+      const d = folders('profile-d', 'work-d')
+      await leftBehind(d.profileDir, d.cwd, { modelBinding: bindingOf(MOVED), modelKept: ['gpt-oss:20b'] })
+      const h = await booted(d.profileDir, [back], { ...V2, ...ticking() })
+      await h.m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+      expect(modelsOf(h.ptys.opened[0])).toEqual(['gpt-oss:20b', 'qwen3:4b'])
+      expect((await readAgentTerminalRegistry(d.profileDir))[0].modelKept).toEqual(['qwen3:4b'])
+    })
+
+    it('a profile edited and edited back to the same model and address is no change: put on again, the record on the new revision', async () => {
+      const { profileDir, cwd } = folders()
+      await leftBehind(profileDir, cwd)
+      const back = profileOf({ revision: 3 })
+      const { m, ptys, checks } = await booted(profileDir, [back])
+      const row = await m.resume(ID, { callerBoxed: false })
+      expect(checks).toEqual([`${STARTED.id}@3`])
+      expect(configOf(ptys.opened[0])).toEqual(opencodeProfileConfig(bindingOf(back)))
+      expect(row.model).toEqual(bindingOf(back))
+      expect((await readAgentTerminalRegistry(profileDir))[0].modelBinding).toEqual(bindingOf(back))
+    })
+
+    it('History compares against the conversation’s last session, with or without a profile', async () => {
+      const { profileDir, cwd } = folders()
+      await leftBehind(profileDir, cwd)
+      const profiles: ModelProfile[] = []
+      const { m, ptys, reads } = await booted(profileDir, profiles, { ...V2, ...ticking() })
+      const conversation = { id: CONV, store: 'opencode-v2' as const }
+      const open = (accept = false) => m.create({ agentId: OPENCODE.id, cwd, conversation, bypassPermissions: true, ...(accept ? { acceptModelChange: true } : {}) }, { callerBoxed: false })
+      expect((await errorOf(open())).code).toBe('MODEL_PROFILE_CHANGED')
+      const gone = await open(true)
+      expect(gone).not.toHaveProperty('model')
+      ptys.exit(ptys.opened[0].id)
+      // The last session ran on OpenCode's own settings: nothing to compare
+      const readsBefore = reads.length
+      const again = await open()
+      expect(again).not.toHaveProperty('model')
+      expect(reads.length).toBe(readsBefore)
+      ptys.exit(ptys.opened[1].id)
+      // The profile restored: still none, and no question, since the last session ran without one
+      profiles.push(STARTED)
+      const restored = await open()
+      expect(restored).not.toHaveProperty('model')
+      expect(ptys.opened[2].opts.env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
+    })
+
+    it('the last session is the one started last: a resume of an older one makes it the last', async () => {
+      const { profileDir, cwd } = folders()
+      const OLD = 'agt_00000000beef'
+      // The bound session first, a session on OpenCode's own settings after it
+      await updateAgentTerminalRegistry(profileDir, () => [
+        { id: OLD, agentId: OPENCODE.id, name: 'OpenCode', preset: 'opencode', command: 'opencode', cwd, title: null, createdAt: new Date(AT.getTime() - 3_600_000).toISOString(), bypass: true, ask: false, status: 'plugin', conversationId: CONV, modelBinding: bindingOf(STARTED) },
+        { id: ID, agentId: OPENCODE.id, name: 'OpenCode', preset: 'opencode', command: 'opencode', cwd, title: null, createdAt: AT.toISOString(), bypass: true, ask: false, status: 'plugin', conversationId: CONV }
+      ])
+      const { m, ptys } = await booted(profileDir, [STARTED], { ...V2, ...ticking() })
+      const conversation = { id: CONV, store: 'opencode-v2' as const }
+      const plain = await m.create({ agentId: OPENCODE.id, cwd, conversation, bypassPermissions: true }, { callerBoxed: false })
+      expect(plain).not.toHaveProperty('model')
+      ptys.exit(ptys.opened[0].id)
+      // The bound one resumed: started last now, so History holds a new one to its profile
+      await m.resume(OLD, { callerBoxed: false })
+      expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === OLD)?.startedAt).toBeDefined()
+      ptys.exit(ptys.opened[1].id)
+      const bound = await m.create({ agentId: OPENCODE.id, cwd, conversation, bypassPermissions: true }, { callerBoxed: false })
+      expect(bound.model).toEqual(bindingOf(STARTED))
+    })
+
+    it('a conversation last open in a chat on a profile is held to it in a new terminal; a later terminal session wins over an earlier chat', async () => {
+      const { profileDir, cwd } = folders()
+      const conversation = { id: CONV, store: 'opencode-v2' as const }
+      const later = new Date(AT.getTime() + 3_600_000).toISOString()
+      const earlier = new Date(AT.getTime() - 3_600_000).toISOString()
+      // No terminal ever held it; a chat on STARTED did
+      const fromChat = await booted(profileDir, [MOVED], { ...V2, conversationBinding: () => ({ binding: bindingOf(STARTED), at: later }) })
+      const e = (await errorOf(fromChat.m.create({ agentId: OPENCODE.id, cwd, conversation, bypassPermissions: true }, { callerBoxed: false }))) as Error & { code?: string; details?: unknown }
+      expect(e.code).toBe('MODEL_PROFILE_CHANGED')
+      expect(e.details).toEqual({ change: { kind: 'changed', name: 'GPT OSS', from: { modelId: 'gpt-oss:20b', baseUrl: BASE }, to: { modelId: 'qwen3:4b', baseUrl: BASE } }, terminalKeepsLast: true })
+      expect(fromChat.ptys.opened).toEqual([])
+      // A chat after the terminal session on OpenCode's own settings: nothing to compare
+      const b = folders('profile-b', 'work-b')
+      await leftBehind(b.profileDir, b.cwd)
+      const chatLater = await booted(b.profileDir, [MOVED], { ...V2, conversationBinding: () => ({ at: later }) })
+      expect(await chatLater.m.create({ agentId: OPENCODE.id, cwd: b.cwd, conversation, bypassPermissions: true }, { callerBoxed: false })).not.toHaveProperty('model')
+      // A chat before the terminal session: the terminal's profile is the one compared
+      const c = folders('profile-c', 'work-c')
+      await leftBehind(c.profileDir, c.cwd)
+      const chatEarlier = await booted(c.profileDir, [MOVED], { ...V2, conversationBinding: () => ({ at: earlier }) })
+      expect((await errorOf(chatEarlier.m.create({ agentId: OPENCODE.id, cwd: c.cwd, conversation, bypassPermissions: true }, { callerBoxed: false }))).code).toBe('MODEL_PROFILE_CHANGED')
+    })
+
+    it('tells the chats the profile, the earlier models and the start of its last session on a conversation', async () => {
+      const { profileDir, cwd } = folders()
+      await leftBehind(profileDir, cwd, { modelKept: ['llama3:8b'] })
+      const { m } = await booted(profileDir, [STARTED])
+      expect(m.conversationBinding(CONV)).toEqual({ binding: bindingOf(STARTED), kept: ['llama3:8b'], at: AT.toISOString() })
+      expect(m.conversationBinding('ses_' + 'zzzzzzzzzzzzzzzzzzzzzzzzzz')).toBeUndefined()
+      const b = folders('profile-b', 'work-b')
+      await leftBehind(b.profileDir, b.cwd, { modelBinding: undefined })
+      const none = await booted(b.profileDir, [STARTED])
+      expect(none.m.conversationBinding(CONV)).toEqual({ at: AT.toISOString() })
+    })
+  })
+
+  // Final review I1: a terminal's usage is read from its whole conversation on every read. After the person accepts a
+  // model change, the answers on the model it left (before the change, and a 2.x terminal's after it, on the model it
+  // keeps) stay counted under the binding that answered them: its profile and its billing, never "no profile, unknown"
+  describe('the usage of a terminal that accepted a model change (final review I1)', () => {
+    const A = bindingOf(STARTED)
+    const B = bindingOf(MOVED)
+    const v2Answer = (modelId: string, input: number): string => JSON.stringify({ model: { id: modelId, providerID: 'ollama' }, tokens: { input, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 })
+    const v1Answer = (modelId: string, input: number): string => JSON.stringify({ role: 'assistant', modelID: modelId, providerID: 'ollama', tokens: { input, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 })
+    /** OpenCode's store under a scratch data folder: 2.x's `session_message`, or 1.x's `message`, CONV holding `rows`. */
+    function seed(dataHome: string, store: 'v1' | 'v2', rows: Array<[modelId: string, input: number]>): string {
+      fs.mkdirSync(path.join(dataHome, 'opencode'), { recursive: true })
+      const file = path.join(dataHome, 'opencode', 'opencode.db')
+      const db = new DatabaseSync(file)
+      if (store === 'v2') {
+        db.exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+          CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+          CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, session_id TEXT, type TEXT, data TEXT, PRIMARY KEY (message_id, ordinal))`)
+      } else {
+        db.exec(`CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+          CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+          CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)`)
+      }
+      db.close()
+      append(file, store, rows)
+      return file
+    }
+    function append(file: string, store: 'v1' | 'v2', rows: Array<[modelId: string, input: number]>): void {
+      const db = new DatabaseSync(file)
+      const table = store === 'v2' ? 'session_message' : 'message'
+      let n = (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n
+      for (const [modelId, input] of rows) {
+        if (store === 'v2') db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run(`msg_${n}`, CONV, 'assistant', n, n, n, v2Answer(modelId, input))
+        else db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)').run(`msg_${String(n).padStart(4, '0')}`, CONV, n, n, v1Answer(modelId, input))
+        n += 1
+      }
+      db.close()
+    }
+    const scratch = (root: string) => ({ env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: path.join(root, 'scratch-data') }), homedir: () => path.join(root, 'nowhere') })
+    const rowsOf = (u: Awaited<ReturnType<ReturnType<typeof createAgentTerminals>['modelUsageOf']>>) => (u?.totals ?? []).map((r) => [r.modelId, r.modelProfileId, r.billingKind, r.attempts])
+
+    it('1.x, A to B accepted: the answers on A stay under the profile as it was on A, those on B under the new binding', async () => {
+      const { profileDir, cwd, root } = folders()
+      await leftBehind(profileDir, cwd)
+      const file = seed(path.join(root, 'scratch-data'), 'v1', [['gpt-oss:20b', 10], ['gpt-oss:20b', 4]])
+      const { m, ptys } = await booted(profileDir, [MOVED], { ...V1, ...scratch(root) })
+      const row = await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+      append(file, 'v1', [['qwen3:4b', 3]])
+      const got = await m.modelUsageOf(ID, { fresh: true })
+      expect(rowsOf(got)).toEqual([
+        ['gpt-oss:20b', STARTED.id, 'local', 2],
+        ['qwen3:4b', MOVED.id, 'local', 1]
+      ])
+      // The record holds the binding it left; the row, the push and every answer stay as they were
+      expect((await readAgentTerminalRegistry(profileDir))[0].modelHeld).toEqual([A])
+      expect((await readAgentTerminalRegistry(profileDir))[0].modelBinding).toEqual(B)
+      expect(row).not.toHaveProperty('modelHeld')
+      expect(m.list()[0]).not.toHaveProperty('modelHeld')
+      // A second resume on the same binding holds nothing more, and the earlier answers still count under A
+      ptys.exit(ptys.opened[0].id)
+      await until(() => m.list()[0]?.alive === false)
+      await m.resume(ID, { callerBoxed: false })
+      expect((await readAgentTerminalRegistry(profileDir))[0].modelHeld).toEqual([A])
+      expect(rowsOf(await m.modelUsageOf(ID, { fresh: true }))[0]).toEqual(['gpt-oss:20b', STARTED.id, 'local', 2])
+    })
+
+    it('2.x accepted, still answering on the model it keeps: every answer is the profile’s and local, so the bar shows no count', async () => {
+      const { profileDir, cwd, root } = folders()
+      await leftBehind(profileDir, cwd)
+      const file = seed(path.join(root, 'scratch-data'), 'v2', [['gpt-oss:20b', 10]])
+      const { m } = await booted(profileDir, [MOVED], { ...V2, ...scratch(root) })
+      await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+      expect((await readAgentTerminalRegistry(profileDir))[0].modelKept).toEqual(['gpt-oss:20b'])
+      // OpenCode 2.x goes on with the conversation's last model
+      append(file, 'v2', [['gpt-oss:20b', 5], ['gpt-oss:20b', 2]])
+      const got = await m.modelUsageOf(ID, { fresh: true })
+      expect(rowsOf(got)).toEqual([['gpt-oss:20b', STARTED.id, 'local', 3]])
+      // agentStatusBar's allLocal: the tab's profile is local and so is every row
+      expect(m.list()[0].model?.billingKind).toBe('local')
+      expect(got?.totals.every((r) => r.billingKind === 'local')).toBe(true)
+    })
+
+    it('archived or deleted and accepted: the answers the profile gave stay under it, though the record is on no profile now', async () => {
+      for (const profiles of [[profileOf({ status: 'archived', archivedAt: AT.toISOString() })], []]) {
+        const { profileDir, cwd, root } = folders()
+        await leftBehind(profileDir, cwd)
+        const file = seed(path.join(root, 'scratch-data'), 'v2', [['gpt-oss:20b', 10]])
+        const { m } = await booted(profileDir, profiles, { ...V2, ...scratch(root) })
+        await m.resume(ID, { callerBoxed: false, acceptModelChange: true })
+        append(file, 'v2', [['big-pickle', 1]])
+        expect(rowsOf(await m.modelUsageOf(ID, { fresh: true }))).toEqual([
+          ['gpt-oss:20b', STARTED.id, 'local', 1],
+          ['big-pickle', null, 'unknown', 1]
+        ])
+        const rec = (await readAgentTerminalRegistry(profileDir))[0]
+        expect(rec).not.toHaveProperty('modelBinding')
+        expect(rec.modelHeld).toEqual([A])
+      }
+    })
+
+    it('a new terminal on the conversation, the change accepted, holds the binding the conversation left', async () => {
+      const { profileDir, cwd, root } = folders()
+      await leftBehind(profileDir, cwd)
+      seed(path.join(root, 'scratch-data'), 'v2', [['gpt-oss:20b', 10]])
+      const { m } = await booted(profileDir, [MOVED], { ...V2, ...scratch(root) })
+      const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: CONV, store: 'opencode-v2' }, bypassPermissions: true, acceptModelChange: true }, { callerBoxed: false })
+      expect((await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.modelHeld).toEqual([A])
+      expect(rowsOf(await m.modelUsageOf(row.id, { fresh: true }))).toEqual([['gpt-oss:20b', STARTED.id, 'local', 1]])
+    })
+
+    it('a record from before the field reads as having held only its current binding: answers on another model as before', async () => {
+      const { profileDir, cwd, root } = folders()
+      await leftBehind(profileDir, cwd, { modelBinding: B, modelKept: ['gpt-oss:20b'] })
+      seed(path.join(root, 'scratch-data'), 'v2', [['gpt-oss:20b', 10], ['qwen3:4b', 3]])
+      const { m } = await booted(profileDir, [MOVED], { ...V2, ...scratch(root) })
+      expect(rowsOf(await m.modelUsageOf(ID, { fresh: true }))).toEqual([
+        ['gpt-oss:20b', null, 'unknown', 1],
+        ['qwen3:4b', MOVED.id, 'local', 1]
+      ])
+    })
   })
 })
