@@ -1695,7 +1695,8 @@ or `legacy`), `notice` when there is one (Gemini CLI's says that Antigravity CLI
 registration, with its `ext_` id, name, command and arguments, `trusted` (whether a person confirmed its command,
 arguments and variables as they are now) and `env` (each variable's name and whether it is secret), and never a value,
 a plain one included. When the store that holds the confirmations cannot be read, every registration says `trusted:
-false`. `agents inspect` prints the same. `roles` has
+false`. `agents inspect` prints the same. `trusted` is there only in what the Host answers; where Astera does not know it, as in
+offline `agents capabilities` or a run's result, the key is absent. `roles` has
 `interactive`, `coordinator`, `worker` and `reviewer`, each with `status`, `eligible` and the `reason` when it is not
 eligible. A status is `supported` only where a run with a real account showed it, `unverified` where only contract
 tests did or nothing has, and `unsupported` where Astera does not do it: an unknown is never shown as supported. An

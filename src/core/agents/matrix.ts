@@ -174,8 +174,6 @@ function uninstanced(row: AgentRow): EligibleAgent[] {
           name: entry.name,
           command: entry.launch?.command ?? '',
           args: [...(entry.launch?.args ?? [])],
-          trusted: false,
-          env: [],
           ...(entry.presetKey !== undefined ? { preset: entry.presetKey } : {})
         }
   return COLLABORATION_ROLES.map((role) => {

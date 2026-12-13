@@ -8,7 +8,7 @@ import { ROLES } from './types'
 
 export type AgentInstance =
   | { kind: 'account'; provider: Provider; accountIds: string[] }
-  | { kind: 'external'; id: string; name: string; command: string; args: string[]; preset?: PresetKey; trusted: boolean; env: { name: string; secret: boolean }[] }
+  | { kind: 'external'; id: string; name: string; command: string; args: string[]; preset?: PresetKey; trusted?: boolean; env?: { name: string; secret: boolean }[] }
 
 export interface AdmissionContext {
   platform: NodeJS.Platform

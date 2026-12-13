@@ -140,6 +140,12 @@ describe('agentRows, a registration with variables', () => {
     expect(JSON.stringify(row)).not.toContain('ap-northeast-2')
   })
 
+  it('omits trusted when trust is unknown (null), and still shows the names', () => {
+    const [row] = agentRows({ accounts: [], registrations: [R], platform: 'win32', trusted: null }).filter((r) => r.agentId === 'custom.ext_00c0ffee')
+    expect('trusted' in row.instances[0]).toBe(false)
+    expect(row.instances[0]).toMatchObject({ env: [{ name: 'MY_REGION', secret: false }, { name: 'MY_API_KEY', secret: true }] })
+  })
+
   it('says trusted for the ids it is given', () => {
     const [row] = agentRows({ accounts: [], registrations: [R], platform: 'win32', trusted: new Set([R.id]) }).filter((r) => r.agentId === 'custom.ext_00c0ffee')
     expect(row.instances[0]).toMatchObject({ trusted: true })

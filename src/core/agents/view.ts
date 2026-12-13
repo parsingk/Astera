@@ -36,9 +36,9 @@ export interface AccountRef {
 const NO_ACCOUNT = 'AUTH_REQUIRED: no account of this provider is in Astera; add one in Settings › Accounts'
 const NO_REGISTRATION = 'NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents'
 
-/** The registration as an instance: its id, name, command, arguments and preset, whether a person confirmed it, and the
- *  names of its variables with whether each is secret. A value, a plain one included, is never part of it. */
-function externalOf(r: ExternalReviewer, trusted: ReadonlySet<string>): AgentInstance {
+/** The registration as an instance: its id, name, command, arguments and preset, whether a person confirmed it (only when trust is
+ *  known: `trusted` is not null), and the names of its variables with whether each is secret. A value, a plain one included, is never part of it. */
+function externalOf(r: ExternalReviewer, trusted: ReadonlySet<string> | null): AgentInstance {
   const preset = presetOf(r)
   return {
     kind: 'external',
@@ -47,7 +47,7 @@ function externalOf(r: ExternalReviewer, trusted: ReadonlySet<string>): AgentIns
     command: r.command,
     args: [...r.args],
     ...(preset !== null ? { preset } : {}),
-    trusted: trusted.has(r.id),
+    ...(trusted !== null ? { trusted: trusted.has(r.id) } : {}),
     env: (r.env ?? []).map((v) => ({ name: v.name, secret: v.secret }))
   }
 }
@@ -77,7 +77,7 @@ function rowOf(entry: CatalogEntry, instances: AgentInstance[], ctx: AdmissionCo
 /** Catalog entries first in catalog order, then `custom.*` in registration order. A native entry's one instance holds
  *  every account of its provider; an ACP entry has one instance per registration of it. A row's roles are its first
  *  instance's, resolved with nothing installed asked (not checked) outside any sandbox. */
-export function agentRows(input: { accounts: AccountRef[]; registrations: ExternalReviewer[]; platform: NodeJS.Platform; trusted: ReadonlySet<string> }): AgentRow[] {
+export function agentRows(input: { accounts: AccountRef[]; registrations: ExternalReviewer[]; platform: NodeJS.Platform; trusted: ReadonlySet<string> | null }): AgentRow[] {
   const ctx: AdmissionContext = { platform: input.platform, jobSandboxed: false, callerSandboxed: false }
   const rows: AgentRow[] = []
   for (const entry of BUILTIN_CATALOG) {
