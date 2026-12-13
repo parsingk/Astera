@@ -59,7 +59,7 @@ export function AgentDetailsDialog({
 
   return (
     <div className="modal-backdrop" {...backdropProps(onClose)}>
-      <div ref={box} className="modal confirm-modal" role="dialog" aria-modal="true" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className="modal bypass-retry" role="dialog" aria-modal="true" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <h2>{t('agents.details.title', { name: registration.name })}</h2>
         <div className="field">
           <label>{t('agents.details.env')}</label>

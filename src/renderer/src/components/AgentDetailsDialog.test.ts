@@ -101,7 +101,8 @@ beforeEach(() => {
 describe('AgentDetailsDialog', () => {
   it('draws a .modal with the name, a row per variable, the two hints and Cancel and Save', () => {
     const html = renderToStaticMarkup(draw())
-    expect(html).toMatch(/^<div class="modal-backdrop"><div class="modal confirm-modal" role="dialog" aria-modal="true" tabindex="-1">/)
+    // Ruling R14: the wider existing pair (520px, scrolling past 80vh), so a variable's row fits on one line
+    expect(html).toMatch(/^<div class="modal-backdrop"><div class="modal bypass-retry" role="dialog" aria-modal="true" tabindex="-1">/)
     expect(html).toContain('<h2>agents.details.title {&quot;name&quot;:&quot;My Agent&quot;}</h2>')
     expect(html).toContain('<div class="field"><label>agents.details.env</label>')
     expect(html).toContain('agents.details.secretHint')
@@ -221,7 +222,7 @@ describe('AgentDetailsDialog', () => {
     draw()
     expect(focus.calls).toHaveLength(1)
     expect(focus.calls[0]).toMatchObject([expect.anything(), true, { onClose }])
-    expect(SRC).toMatch(/<div ref=\{box\} className="modal confirm-modal" role="dialog" aria-modal="true" tabIndex=\{-1\}/)
+    expect(SRC).toMatch(/<div ref=\{box\} className="modal bypass-retry" role="dialog" aria-modal="true" tabIndex=\{-1\}/)
     expect(SRC).toContain('{...backdropProps(onClose)}')
     expect(SRC).not.toMatch(/from '\.\/ReviewerSettings'|reviewerSettingsView/)
   })
