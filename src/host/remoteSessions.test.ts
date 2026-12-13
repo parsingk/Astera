@@ -17,6 +17,10 @@ import { UNSAID_CLI_NOTE } from '../core/host/controllerGate'
 import type { Account } from '../core/types'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import { createAgentTerminals } from './agentTerminals'
+import type { LaunchGate } from '../core/agents/launchGate'
+
+/** The launch gate these tests start through: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 
 const NOW = '2026-10-08T00:00:00.000Z'
 let dir: string
@@ -431,6 +435,7 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
       // No status reads here: the records already hold what a resume needs
       statusPollMs: 60_000,
       watch: () => ({ close: () => {}, on: () => undefined }),
+      launch: OPEN_GATE,
       log: () => {}
     })
     await agentTerminals.boot()

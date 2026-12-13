@@ -30,6 +30,10 @@ import type { OllamaFailure } from '../core/modelProfiles/ollama'
 import { bindingOf } from '../core/modelProfiles/store'
 import { opencodeProfileConfig } from '../core/modelProfiles/opencodeConfig'
 import { readOpencodeUsage } from '../core/agentHistory/opencodeUsage'
+import { createLaunchGate, type LaunchContext, type LaunchGate } from '../core/agents/launchGate'
+import { agentTrust } from '../core/agents/trust'
+import { agentSecrets } from '../core/agents/agentSecrets'
+import { agentSecretStore } from '../core/agents/agentStore'
 
 const FAKE_TUI = fileURLToPath(new URL('../core/agentTerminals/__fixtures__/fakeTui.mjs', import.meta.url))
 const AT = new Date('2026-12-10T09:00:00.000Z')
@@ -37,6 +41,9 @@ const AT = new Date('2026-12-10T09:00:00.000Z')
 const AGY: ExternalReviewer = { id: 'ext_0000a9a9', name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
 const OPENCODE: ExternalReviewer = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
 const COPILOT: ExternalReviewer = { id: 'ext_0000c0b1', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], preset: 'copilot' }
+
+/** The gate of every test that is not about it: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 
 const roots: string[] = []
 const pids: number[] = []
@@ -157,6 +164,7 @@ function managerOf(profileDir: string, agents: ExternalReviewer[], over: Partial
     // Read often, so a test waits a moment rather than the Host's second
     statusPollMs: 25,
     log: () => {},
+    launch: OPEN_GATE,
     ...over
   }
   return { m: createAgentTerminals(deps), ptys: (over.ptys as ReturnType<typeof fakePtys> | undefined) ?? ptys, asked, versions }
@@ -1249,6 +1257,116 @@ async function endedWith(profileDir: string, ptys: ReturnType<typeof fakePtys>, 
   await untilAsync(async () => (await readAgentTerminalRegistry(profileDir)).find((r) => r.id === row.id)?.conversationId === conversation)
   ptys.exit(row.ptyId!)
 }
+
+/** The Host's launch gate over `profileDir`, as index.ts builds it, with the real agent store: its registrations are
+ *  `regs()`, and each check it is asked is kept. */
+function hostGate(profileDir: string, regs: () => Promise<readonly ExternalReviewer[]>) {
+  const store = agentSecretStore(profileDir)
+  const trust = agentTrust(store)
+  const gate = createLaunchGate({ actor: 'host', registrations: regs, trust, secrets: agentSecrets(store) })
+  const asked: Array<{ id: string; ctx: LaunchContext | undefined }> = []
+  const launch: LaunchGate = {
+    check: (r, ctx) => {
+      asked.push({ id: r.id, ctx })
+      return gate.check(r, ctx)
+    }
+  }
+  return { launch, trust, asked }
+}
+
+// Custom agents Task 6: no registered agent's program runs in a terminal, `--version` included, before the launch gate
+// answers; the registration's env goes over agentChildEnv's and under Astera's own values.
+describe('agent terminals: the launch gate', () => {
+  it('refuses an untrusted terminal the same way', async () => {
+    const { profileDir, cwd } = folders()
+    const g = hostGate(profileDir, async () => [AGY])
+    // The store's key exists already, so nothing is marked as confirmed on this first check
+    await g.trust.confirm([])
+    const { m, ptys, asked, versions } = managerOf(profileDir, [AGY], { launch: g.launch })
+    expect(await errorOf(m.create({ agentId: AGY.id, cwd }, { callerBoxed: false }))).toMatchObject({ code: 'AGENT_UNTRUSTED', agent: 'Google Antigravity' })
+    // No PTY, no version asked, no command looked up, nothing written
+    expect(ptys.opened).toEqual([])
+    expect(versions).toEqual([])
+    expect(asked).toEqual([])
+    expect(await readAgentTerminalRegistry(profileDir)).toEqual([])
+    expect(fs.existsSync(terminalsDir(profileDir))).toBe(false)
+    expect(m.list()).toEqual([])
+  })
+
+  it('a gate that fails stops the start too: it is never read as an answer', async () => {
+    const { profileDir, cwd } = folders()
+    const broken: LaunchGate = {
+      check: async () => {
+        throw new Error('the gate broke')
+      }
+    }
+    const { m, ptys, versions } = managerOf(profileDir, [AGY], { launch: broken })
+    expect((await errorOf(m.create({ agentId: AGY.id, cwd }, { callerBoxed: false }))).message).toBe('the gate broke')
+    expect(ptys.opened).toEqual([])
+    expect(versions).toEqual([])
+  })
+
+  it("adds the registration env after agentChildEnv and before Astera's own, over a hidden name, the version check's too", async () => {
+    // The base env from d.env(cwd) has no MY_API_KEY (Credentials hid it) and a MY_REGION of its own; the gate answers both,
+    // and an Astera name it could never hold (reserved) to show Astera's own value is set after it
+    const { profileDir, cwd } = folders()
+    const versionEnvs: NodeJS.ProcessEnv[] = []
+    const lookupEnvs: Array<NodeJS.ProcessEnv | undefined> = []
+    const asked: Array<LaunchContext | undefined> = []
+    const launch: LaunchGate = {
+      check: async (_r, ctx) => {
+        asked.push(ctx)
+        return { ok: true, env: { MY_REGION: 'ap-northeast-2', MY_API_KEY: 'sk-test-12345678', ASTERA_SESSION: 'from-the-gate' }, secretNames: ['MY_API_KEY'] }
+      }
+    }
+    const { m, ptys } = managerOf(profileDir, [AGY], {
+      launch,
+      env: () => ({ PATH: '/usr/bin', MY_REGION: 'from-the-host' }),
+      checkVersion: async (_a, env) => {
+        versionEnvs.push(env)
+        return { version: '1.19.6', min: null, refusal: null }
+      },
+      resolveCommand: async (r, _p, env) => {
+        lookupEnvs.push(env)
+        return { ok: true, file: r.command, args: r.args }
+      }
+    })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    const spawnedEnv = ptys.opened[0].opts.env as Record<string, string | undefined>
+    expect(spawnedEnv.MY_API_KEY).toBe('sk-test-12345678')
+    expect(spawnedEnv.MY_REGION).toBe('ap-northeast-2')
+    expect(spawnedEnv.NO_BROWSER).toBe('true')
+    expect(spawnedEnv.ASTERA_SESSION).toBe(row.id)
+    expect(versionEnvs[0].MY_API_KEY).toBe('sk-test-12345678')
+    expect(versionEnvs[0].MY_REGION).toBe('ap-northeast-2')
+    // The program is looked up on the PATH the agent gets: the same environment
+    expect(lookupEnvs[0]?.MY_API_KEY).toBe('sk-test-12345678')
+    // Asked once, with the session's id
+    expect(asked).toEqual([{ sessionId: row.id }])
+    // Nothing of it in the record
+    expect(JSON.stringify(await readAgentTerminalRegistry(profileDir))).not.toContain('sk-test-12345678')
+  })
+
+  it('a resume of a registration changed and not confirmed is refused, and starts once it is', async () => {
+    const { profileDir, cwd } = folders()
+    let agents = [AGY]
+    const g = hostGate(profileDir, async () => agents)
+    await g.trust.confirm([AGY])
+    const { m, ptys, versions } = managerOf(profileDir, [], { agents: async () => agents, launch: g.launch })
+    const row = await m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    await endedWith(profileDir, ptys, row, 'antigravity', 'conv-g')
+    const changed: ExternalReviewer = { ...AGY, args: ['acp', '--verbose'] }
+    agents = [changed]
+    expect(await errorOf(m.resume(row.id, { callerBoxed: false }))).toMatchObject({ code: 'AGENT_UNTRUSTED', agent: 'Google Antigravity' })
+    expect(ptys.opened).toHaveLength(1)
+    expect(versions).toHaveLength(1)
+    await g.trust.confirm([changed])
+    const before = g.asked.length
+    expect(await m.resume(row.id, { callerBoxed: false })).toMatchObject({ id: row.id, alive: true })
+    expect(g.asked.slice(before)).toEqual([{ id: AGY.id, ctx: { sessionId: row.id } }])
+    expect(ptys.opened).toHaveLength(2)
+  })
+})
 
 // S5b Task 6: a stop kills the pty and keeps the record and the folder; a resume relaunches the agent on its own
 // conversation in the same session (same id, folder, cwd, title and record); after a Host restart the records list as

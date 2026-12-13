@@ -114,6 +114,10 @@ import { composeHostSlack, type HostSlackWiring } from './slackWiring'
 import { createHostSpawner } from './spawner'
 import { createHostAgents } from './agents'
 import { readReviewerSettings } from '../core/settings/externalReviewersFile'
+import { createLaunchGate } from '../core/agents/launchGate'
+import { agentTrust } from '../core/agents/trust'
+import { agentSecretStore } from '../core/agents/agentStore'
+import { agentSecrets } from '../core/agents/agentSecrets'
 import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import type { Account } from '../core/types'
 import { isLoggedIn } from '../core/accounts/loginCheck'
@@ -308,6 +312,20 @@ async function main(): Promise<void> {
   // Credential-use records (credentials design §6): the Gateway's tool calls, and the GitHub operations the command layer
   // and the lifecycle run, each for whoever asked. `orch` is read inside the calls, long after it is made below.
   const useRecorder = createUseRecorder({ profileDir, log: (m) => log.write(m) })
+  // **The Host's launch gate** (custom agents design): no registered agent's program runs here, `--version` included,
+  // before a person confirmed its exact command, args and env and every secret it needs is stored. One gate for every
+  // start of a registered agent this Host makes: the agent chats and terminals and `agents doctor` take it below, and it
+  // is made this early so the driving's checks can take it too. Its first read with no trust key marks the registrations
+  // in app-settings.json as confirmed (an upgrade), so a Host with no app attached starts them as before. Each start it
+  // hands a secret to is recorded as a credential use.
+  const agentStore = agentSecretStore(profileDir)
+  const launch = createLaunchGate({
+    actor: 'host',
+    registrations: async () => (await readReviewerSettings(path.join(profileDir, 'app-settings.json'))).reviewers,
+    trust: agentTrust(agentStore),
+    secrets: agentSecrets(agentStore),
+    recordUse: (u) => useRecorder.record(u)
+  })
   const sessionOfOwner = (ownerId: string): string | undefined => {
     const meta = registry.metaOf(ownerId) ?? procs.list().find((e) => e.id === ownerId)?.meta ?? null
     return meta && (meta.kind === 'session' || meta.kind === 'chat' || meta.kind === 'agent') ? meta.id : undefined
@@ -865,6 +883,7 @@ async function main(): Promise<void> {
     // A new terminal on a conversation is compared against its last session, a chat's too (model profiles design 3.5)
     conversationBinding: (c) => acpSessions?.conversationBinding(c),
     modelProfiles: modelProfilePort,
+    launch,
     log: (m) => log.write(m)
   })
   // Their last answers are read from a copy of the agent's store in the temp folder; copies an earlier Host left there (it
@@ -921,6 +940,7 @@ async function main(): Promise<void> {
     // A new chat on a conversation is compared against its last session, a terminal's too (model profiles design 3.5)
     conversationBinding: (c) => agentTerminals.conversationBinding(c),
     modelProfiles: modelProfilePort,
+    launch,
     log: (m) => log.write(m)
   })
   const acp = acpSessions
@@ -1398,7 +1418,8 @@ async function main(): Promise<void> {
         return cwd !== undefined && spawner?.checkEnv ? spawner.checkEnv(base, cwd).env : base
       },
       spawn: nodeProcFactory,
-      clientVersion: hostVersion
+      clientVersion: hostVersion,
+      launch
     }),
     // The ACP agent sessions and their permission cards (S5 Task 9): `sessions create --agent`, and the sessions and chats
     // commands of an `acp_` id

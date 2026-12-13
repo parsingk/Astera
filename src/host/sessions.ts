@@ -11,7 +11,8 @@
 // - `chat` — a chat session's line process, in the other registry (core/chat/manager.ts). Listed.
 // - `agent` — an Antigravity or OpenCode terminal session the Host started (host/agentTerminals.ts). Listed as `terminal`,
 //   from that manager's own rows (`agentTerminals`), which know its agent and its sources; never from the note. Read and
-//   typed into through its note, as a `session` pty is.
+//   typed into through its note, as a `session` pty is; its screen is read redacted (redactedScreen), since its agent
+//   was handed its registration's secret values and can print them.
 // - `terminal` — a plain shell tab (main/terminalManager.ts): no account, no agent. Not listed.
 // - `run` — a run configuration's process (main/runManager.ts), a build or a server. Not listed.
 //
@@ -46,6 +47,7 @@ import { readChatTurns, type ChatTurn } from '../core/sessions/chatRead'
 import { findClaudeTranscript } from '../core/history/strategies/claude'
 import { encodeUserTurn } from '../core/chat/claudeProtocol'
 import { encodeRequest, turnStartParams } from '../core/chat/codexProtocol'
+import { redactSecrets } from '../core/remote/redact'
 import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 
@@ -193,6 +195,38 @@ function emptyScreen(size: { cols: number; rows: number }): SessionScreen {
   return { ...size, screen: [], scrollback: [], screenWrapped: [], scrollbackWrapped: [] }
 }
 
+/** An agent terminal's screen as `sessions read` answers it, with what redactSecrets takes out gone, every secret value
+ *  this Host handed to an agent (launchGate.ts) first: the agent's own output can print one. A line wider than the tab sits
+ *  on several rows, so the rows its wrap marks join are redacted as one line and laid back over them at their own lengths
+ *  (the last takes what is left), the row count and order kept; each row is redacted on its own as well. Not caught: a
+ *  value a TUI wraps itself (no mark), one with a space where the line wrapped (a row's trailing spaces are trimmed), and
+ *  the tail of one that starts above the rows read. */
+export function redactedScreen(s: SessionScreen): SessionScreen {
+  const rows = [...s.scrollback, ...s.screen]
+  const marks = s.scrollbackWrapped !== undefined && s.screenWrapped !== undefined ? [...s.scrollbackWrapped, ...s.screenWrapped] : []
+  const joins = marks.length === rows.length
+  const out: string[] = []
+  for (let i = 0; i < rows.length; ) {
+    let end = i + 1
+    while (joins && end < rows.length && marks[end]) end++
+    const parts = rows.slice(i, end)
+    const line = parts.join('')
+    const clean = redactSecrets(line)
+    if (clean === line) out.push(...parts)
+    else {
+      let at = 0
+      parts.forEach((p, k) => {
+        const take = k === parts.length - 1 ? Math.max(0, clean.length - at) : p.length
+        out.push(clean.slice(at, at + take).trimEnd())
+        at += take
+      })
+    }
+    i = end
+  }
+  const kept = out.map(redactSecrets)
+  return { ...s, scrollback: kept.slice(0, s.scrollback.length), screen: kept.slice(s.scrollback.length) }
+}
+
 export function registrySessions(a: {
   ptys: Pick<PtyRegistry, 'list' | 'buffer' | 'write' | 'size' | 'lastWrite' | 'lastOutput' | 'readScreen'>
   procs: Pick<ProcRegistry, 'list' | 'write'>
@@ -213,10 +247,11 @@ export function registrySessions(a: {
   /** The session's pty: the live one, else the one opened last. A roll keeps the session id and opens a new pty, and so
    *  does an agent terminal's resume, and an ended pty is now readable for a while (Phase 8), so the first match could be
    *  the old one. */
-  const ptyOf = (id: string): string | null => {
+  const ptyEntryOf = (id: string): PtyEntry | null => {
     const all = a.ptys.list().filter((e) => (e.meta?.kind === 'session' || e.meta?.kind === 'agent') && e.meta.id === id)
-    return ([...all].reverse().find((e) => e.alive) ?? all[all.length - 1])?.id ?? null
+    return [...all].reverse().find((e) => e.alive) ?? all[all.length - 1] ?? null
   }
+  const ptyOf = (id: string): string | null => ptyEntryOf(id)?.id ?? null
 
   /** A chat session's line process by the app's id: the live one when an ended process and its
    *  replacement share the id (`respawnWithBypass`), as `listSessions` picks. */
@@ -290,14 +325,18 @@ export function registrySessions(a: {
       return [...byId.values(), ...(a.agentTerminals?.list() ?? [])]
     },
     readSession: (id, lines) => {
-      const pty = ptyOf(id)
+      const entry = ptyEntryOf(id)
+      const pty = entry?.id ?? null
       const size = (pty === null ? null : a.ptys.size(pty)) ?? { cols: 80, rows: 24 }
       // The pty's live terminal (remote runtime design §3.7): it has seen every byte at every size, so a header
       // painted long ago and rows painted before a resize read as they were. A pty never here or whose exited
-      // retention ended reads as an empty screen.
+      // retention ended reads as an empty screen. An agent terminal's is read redacted: its agent holds secret values
       return pty === null
         ? Promise.resolve(emptyScreen(size))
-        : a.ptys.readScreen(pty, lines).then((s) => s ?? emptyScreen(size))
+        : a.ptys.readScreen(pty, lines).then((s) => {
+            const screen = s ?? emptyScreen(size)
+            return entry?.meta?.kind === 'agent' ? redactedScreen(screen) : screen
+          })
     },
     sendSession: (id, value, enter, by) => serial(id, () => deliver(id, value, enter, by)),
     sessionTurn: async (id, since) => {

@@ -18,6 +18,10 @@ import { nodeProcFactory } from '../../sessions/nodeProcFactory'
 import { removeFixture, waitPidsGone } from '../../testFixtures'
 import type { AgentPermissionMode } from '../../types'
 import { createHostAgents } from '../../../host/agents'
+import type { LaunchGate } from '../../agents/launchGate'
+
+/** The launch gate these tests start through: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 
 const AGENT_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
 const AGENT = { id: 'ext_0a1b2c3d', name: 'Fake OpenCode', command: 'fake-opencode', args: [] }
@@ -108,7 +112,8 @@ function gate(o: { mode?: string; permission?: AgentPermissionMode; coordinator?
       spawn: () => {
         throw new Error('the agents list starts nothing')
       },
-      clientVersion: '0.0.0-gate'
+      clientVersion: '0.0.0-gate',
+      launch: OPEN_GATE
     })
   } as unknown as OrchServerDeps
   const forked: string[] = []
