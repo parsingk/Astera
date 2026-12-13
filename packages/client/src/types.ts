@@ -524,7 +524,7 @@ export type AgentInstance =
       readonly preset?: string
     }
 
-/** Whether an agent may take a role now, and why not when it may not (the reason ends in its code, as AUTH_REQUIRED). */
+/** Whether an agent may take a role now, and why not when it may not (a reason that has a code starts with it, as `AUTH_REQUIRED: …`; a policy reason has none). */
 export interface AgentRoleAdmission {
   readonly role: AgentRole
   readonly eligible: boolean

@@ -1239,7 +1239,8 @@ describe('the session and output tools (MCP P1)', () => {
       // offset and limit page the redacted log in the server, never the Host's raw one.
       ['get_check_output', { taskId: 't1', check: 'test', offset: 10, limit: 20 }, 'tasks-check-output', { id: 't1', check: 'test' }],
       ['get_task_output', { taskId: 't1' }, 'tasks-output', { id: 't1' }],
-      ['get_task_output', { taskId: 't1', skipLines: 200, lines: 50 }, 'tasks-output', { id: 't1', skipLines: 200, lines: 50 }]
+      ['get_task_output', { taskId: 't1', skipLines: 200, lines: 50 }, 'tasks-output', { id: 't1', skipLines: 200, lines: 50 }],
+      ['get_task_output', { taskId: 't1', revision: 2 }, 'tasks-output', { id: 't1', revision: 2 }]
     ]
     const { link, calls } = answering({})
     const client = await connected(link)
@@ -1308,7 +1309,8 @@ describe('the session and output tools (MCP P1)', () => {
       ['get_check_output', { taskId: 't1', offset: -1 }],
       ['get_task_output', { taskId: 't1', lines: 0 }],
       ['get_task_output', { taskId: 't1', lines: 501 }],
-      ['get_task_output', { taskId: 't1', skipLines: -1 }]
+      ['get_task_output', { taskId: 't1', skipLines: -1 }],
+      ['get_task_output', { taskId: 't1', revision: 0 }]
     ] as const) {
       const r = await client.callTool({ name, arguments: input })
       expect(r.isError, `${name} ${JSON.stringify(input).slice(0, 80)}`).toBe(true)

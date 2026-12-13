@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BUILTIN_CATALOG } from './catalog'
+import { statusFrom } from './evidence'
 import { agentSupportTable, SUPPORT_TABLE_END, SUPPORT_TABLE_START } from './supportTable'
 import type { CatalogEntry } from './types'
 
@@ -31,7 +32,7 @@ describe('agentSupportTable', () => {
 
   it('a capability with contract evidence only is Unverified, never Supported', () => {
     const e = fixture({
-      streaming: { status: 'unverified', reason: 'contract tests only', evidence: [{ kind: 'contract', ref: 'x.test.ts', date: '2026-12-09' }] }
+      streaming: statusFrom(true, [{ kind: 'contract', ref: 'x.test.ts', date: '2026-12-09' }])
     })
     const row = agentSupportTable([e]).split('\n')[2]
     expect(cells(row)[6]).toBe('Unverified')
@@ -40,11 +41,11 @@ describe('agentSupportTable', () => {
 
   it('a real-account record gives Supported and the Tested date', () => {
     const e = fixture({
-      streaming: { status: 'supported', evidence: [
+      streaming: statusFrom(true, [
         { kind: 'real-account', ref: 'a', date: '2026-12-10' },
         { kind: 'real-account', ref: 'b', date: '2026-12-12' },
         { kind: 'contract', ref: 'c', date: '2026-12-13' }
-      ] }
+      ])
     })
     const row = agentSupportTable([e]).split('\n')[2]
     expect(cells(row)[6]).toBe('Supported')

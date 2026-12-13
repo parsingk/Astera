@@ -765,14 +765,16 @@ const LISTED_TOOLS: ToolDef[] = [
     title: 'Get task output',
     readOnly: true,
     cmd: 'tasks-output',
-    description: `What the latest worker of a Task printed, counted from the end: skip skipLines newest lines and return the next lines older ones, oldest first; more: true says older lines remain. Anything that looks like a secret is redacted. An account worker's output exists only while the process that started the worker runs, and only its last 64 KB: after Astera restarts, recorded: false says there is none. An external agent's attempt is read from its turn log, also its last 64 KB, which Astera keeps on disk and which stays after a restart. Needs MCP access "Read only" or "Read and control".`,
+    description: `What the latest worker of a Task (or of the revision you name) printed, counted from the end: skip skipLines newest lines and return the next lines older ones, oldest first; more: true says older lines remain. Anything that looks like a secret is redacted. An account worker's output exists only while the process that started the worker runs, and only its last 64 KB: after Astera restarts, recorded: false says there is none. An external agent's attempt is read from its turn log, also its last 64 KB, which Astera keeps on disk and which stays after a restart. Needs MCP access "Read only" or "Read and control".`,
     inputSchema: {
       taskId: id,
       skipLines: z.number().int().min(0).optional().describe('Newest lines to skip (default 0).'),
-      lines: z.number().int().min(1).max(MCP_LIMITS.taskLines).optional().describe(`Lines to return, 1 to ${MCP_LIMITS.taskLines} (default 200).`)
+      lines: z.number().int().min(1).max(MCP_LIMITS.taskLines).optional().describe(`Lines to return, 1 to ${MCP_LIMITS.taskLines} (default 200).`),
+      revision: z.number().int().min(1).optional().describe('A revision of the Task, from 1 (default: its latest worker of any revision).')
     },
     args: (i) => ({
       id: i.taskId,
+      ...(i.revision !== undefined ? { revision: i.revision } : {}),
       ...(i.skipLines !== undefined ? { skipLines: i.skipLines } : {}),
       ...(i.lines !== undefined ? { lines: i.lines } : {})
     })
