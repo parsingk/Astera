@@ -2081,14 +2081,7 @@ changed only in the app, so an agent cannot switch off its own hiding; an agent 
 `credentials show` lists. `credentials doctor` says what hiding reaches and what it cannot: a program running as you can
 still read your files and OS stores, git and Docker hand their stored logins to any program that asks, and a variable
 your shell startup files set can come back in the commands an agent runs through a shell. Astera does not search the
-machine for credentials. The secret variables of registered agents are listed apart, under `data.agents` of `credentials
-list`: one entry per registration that has any, with `id` `agent:<ext id>`, `kind` `agent-secret`, the variable names and
-`lastUsedAt`, never a value. `credentials uses --provider agent` lists the uses: each start that hands secrets to an
-agent records one, `agent.env`. **Only a person confirms a registered agent, in the app** (Settings › Agents); nothing
-in the CLI, MCP or an agent session does. Until then a start, a chat, a terminal, a Task attempt or a review by that agent
-is refused: `AGENT_UNTRUSTED` (HTTP 409, exit 6, confirm it in the app), `AGENT_SECRET_MISSING` (409, exit 6, a secret
-variable has no stored value; `error.details.missing` names them) or `AGENT_TRUST_UNAVAILABLE` (424, exit 1, the store
-could not be read; `error.details.problem` says why). Each refusal carries `details.registrationId` and `nextSteps`. Doctor then says, one line each and for every OS whatever this machine is, what an agent
+machine for credentials. Doctor then says, one line each and for every OS whatever this machine is, what an agent
 profile's sandbox does for Codex and for Claude Code (`Sandbox, Codex on Windows: …`; Claude Code on Windows is a
 warning, since its shell is not restricted there unless Codex's sandbox runs it), that a sandboxed Claude Code session's git on Linux reads an excludes
 file of Astera's so `git add -A` works, and the sandbox's limits: `curl` fails TLS inside a sandboxed Codex session on
@@ -2097,6 +2090,17 @@ Windows, a chain keeps the sandbox state it started with, a worktree a sandboxed
 `config.worktree` its sandbox profile does not name, setting up one Codex account's Windows sandbox can leave another
 account's setup stale (from Codex's source, not measured), and Claude Code's use of its sandbox settings was measured on
 the runtime it uses (srt), not with Claude Code itself.
+
+**The secret variables of registered agents** are listed apart, under `data.agents` of `credentials list`: one entry per
+registration that has any, with `id` `agent:<ext id>`, `kind` `agent-secret`, the variable names and `lastUsedAt`, never
+a value. Each start that hands secrets to an agent records a credential use, `agent.env`; the uses appear in the app,
+under Settings › Security & Access › Audit Logs › Credential uses, filtered by provider "Agent". **Only a person confirms
+a registered agent, in the app** (Settings › Agents); nothing in the CLI, MCP or an agent session does. Until then a
+start, a chat, a terminal, a Task attempt or a review by that agent is refused: `AGENT_UNTRUSTED` (HTTP 409, exit 6,
+confirm it in the app), `AGENT_SECRET_MISSING` (409, exit 6, a secret variable has no stored value;
+`error.details.missing` names them) or `AGENT_TRUST_UNAVAILABLE` (424, exit 1, the store could not be read;
+`error.details.problem` says why). Each refusal carries `details.registrationId` and `nextSteps`, whose sentence says
+where in the app the person fixes it (Settings › Agents › Reviewers).
 
 **`audit` and `policies` are observe mode**, the same as **Settings › Security & Access** in the app. After
 `policies set-mode --mode observe`, every session Astera starts records the tool calls it makes once each has run
