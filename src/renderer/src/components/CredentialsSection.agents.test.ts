@@ -34,6 +34,11 @@ describe('AgentCredentialRow', () => {
     const els = elements(row)
     expect(els.some((e) => e.type === 'input' || e.type === 'button')).toBe(false)
   })
+  it('is a flat row of existing non-interactive classes, not the clickable head', () => {
+    const row = AgentCredentialRow({ entry: E, t: t as never }) as El
+    expect(row.props.className).toBe('ext-row security-rule')
+    expect(elements(row).some((e) => String(e.props.className ?? '').includes('ext-row-head'))).toBe(false)
+  })
   it('omits the last use when there is none', () => {
     expect(textOf(AgentCredentialRow({ entry: { ...E, lastUsedAt: undefined }, t: t as never }))).not.toContain('lastUsed')
   })

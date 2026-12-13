@@ -32,12 +32,11 @@ const failed = (e: unknown): PluginsCallAnswer => ({ ok: false, code: 'FAILED', 
  *  Settings › Agents › Reviewer › Details. */
 export function AgentCredentialRow({ entry, t }: { entry: AgentSecretEntry; t: ReturnType<typeof useI18n>['t'] }): React.JSX.Element {
   return (
-    <div className="ext-row">
-      <div className="ext-row-head">
-        <span className="plugin-name">{entry.envNames.join(', ')}</span>
-        <span className="plugin-status">{t('settings.credentials.agent.only', { agent: entry.agentName })}</span>
-        {entry.lastUsedAt !== undefined && <span className="settings-hint">{t('settings.credentials.lastUsed', { time: recordTime(entry.lastUsedAt) })}</span>}
-      </div>
+    // `.ext-row` for the list's divider and `.security-rule` for a flat flex line: neither has a pointer or a hover
+    <div className="ext-row security-rule">
+      <span className="plugin-name">{entry.envNames.join(', ')}</span>
+      <span className="plugin-status">{t('settings.credentials.agent.only', { agent: entry.agentName })}</span>
+      {entry.lastUsedAt !== undefined && <span className="settings-hint">{t('settings.credentials.lastUsed', { time: recordTime(entry.lastUsedAt) })}</span>}
     </div>
   )
 }
