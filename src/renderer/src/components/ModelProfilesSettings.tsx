@@ -6,6 +6,7 @@ import type { PluginsCallAnswer } from '../../../core/types'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { reloadModelProfiles, useModelProfiles } from '../lib/modelProfiles'
+import { checkKey, whereOf } from '../lib/modelProfilesText'
 import { failureLine } from './extensionsText'
 import { Select } from './Select'
 
@@ -24,33 +25,7 @@ const draftOf = (p?: ModelProfile): Draft => ({
   allowInCollaboration: p?.allowInCollaboration ?? false
 })
 
-/** Where the Ollama is: this computer for a loopback address, else the host name. */
-export function whereOf(baseUrl: string, t: T): string {
-  try {
-    const host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, '')
-    if (host === 'localhost' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return t('settings.modelProfiles.thisComputer')
-    return host
-  } catch {
-    return baseUrl
-  }
-}
-
-/** The words for why a load or a try failed: six sentences, every refusal of the address policy being one of them. */
-export function checkKey(reason: string): MessageKey {
-  switch (reason) {
-    case 'model-missing':
-      return 'settings.modelProfiles.check.modelMissing'
-    case 'no-tools':
-      return 'settings.modelProfiles.check.noTools'
-    case 'unreachable':
-      return 'settings.modelProfiles.check.unreachable'
-    case 'redirect':
-    case 'bad-answer':
-      return 'settings.modelProfiles.check.badAnswer'
-    default:
-      return 'settings.modelProfiles.check.refused'
-  }
-}
+export { whereOf, checkKey }
 
 /** The words for a refused save, or null for a reason this build does not know. */
 export function rejectionKey(reason: string): MessageKey | null {

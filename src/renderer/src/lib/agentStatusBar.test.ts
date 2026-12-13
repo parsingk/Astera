@@ -286,6 +286,15 @@ describe('App.tsx’s status bar', () => {
     expect(bar.replace(agent, '')).not.toContain('skipsChecks')
   })
 
+  it('draws the model item before the skipsChecks item, only in the agent branch and only when the bar has one', () => {
+    const agent = between(') : agentBar ? (', ') : (', bar)
+    expect(agent).toContain("{agentBar.model !== undefined && <span className=\"status-item\">{agentBar.model}</span>}")
+    expect(agent.match(/agentBar\.model/g)).toHaveLength(2)
+    expect(agent.indexOf('agentBar.model')).toBeLessThan(agent.indexOf('agentBar.skipsChecks'))
+    expect(agent.indexOf('agentBar.cwd')).toBeLessThan(agent.indexOf('agentBar.model'))
+    expect(bar.replace(agent, '')).not.toContain('agentBar.model')
+  })
+
   it('takes the agent tab on screen, terminal or chat, and only the facts read for that tab', () => {
     expect(app).toContain(
       'const agentBar = agentBarOf({ terminal: activeAgentId ? agentTabs.find((a) => a.sessionId === activeAgentId) : null, chat: activeAcpId ? acpTabs.find((a) => a.id === activeAcpId) : null }, t)'
@@ -306,5 +315,23 @@ describe('App.tsx’s status bar', () => {
     // The Claude usage poll is as it was
     expect(app).toContain('.session(usageSessionId)')
     expect(app).toContain('}, [usageSessionId])')
+  })
+})
+
+describe('the model item', () => {
+  const tab = (over: Partial<AgentTerminalTab> = {}): AgentTerminalTab => ({
+    key: 'k', sessionId: 'agt_0123456789ab', termId: 'agt_0123456789ab', name: 'OpenCode', preset: 'opencode', cwd: 'D:/w', title: null, alive: true, state: 'unknown', prompt: null, route: 'D:/w', ...over
+  })
+  it('names the provider and the model of a terminal tab, and is absent without one', () => {
+    expect(agentBarOf({ terminal: tab({ model: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' } }) }, ko)?.model).toBe('Ollama · gpt-oss:20b')
+    expect(agentBarOf({ terminal: tab() }, ko)?.model).toBeUndefined()
+    expect('model' in (agentBarOf({ terminal: tab() }, ko) ?? {})).toBe(false)
+  })
+  it('does the same for a chat tab, and says another provider by its id', () => {
+    const chat: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/w', cwd: 'D:/w', title: null, agentName: 'OpenCode', alive: true, lifecycle: 'ready', agentId: 'opencode', model: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' } }
+    expect(agentBarOf({ chat }, ko)?.model).toBe('Ollama · gpt-oss:20b')
+    expect(agentBarOf({ chat: { ...chat, model: { modelProviderId: 'other', modelId: 'm' } } }, ko)?.model).toBe('other · m')
+    const { model: _m, ...without } = chat
+    expect(agentBarOf({ chat: without }, ko)?.model).toBeUndefined()
   })
 })

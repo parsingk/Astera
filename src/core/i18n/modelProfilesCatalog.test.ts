@@ -58,4 +58,15 @@ describe('model profiles catalog', () => {
     for (const key of keysOf())
       for (const lang of LANGS) expect(holes((CATALOGS[lang].messages as Record<string, string>)[key]), `${lang} ${key}`).toEqual(holes((CATALOGS.ko.messages as Record<string, string>)[key]))
   })
+
+  it('has the New Session field’s copy', () => {
+    const ko = CATALOGS.ko.messages
+    expect(ko['modelProfiles.pick.none']).toBe('OpenCode 설정 그대로')
+    expect(ko['modelProfiles.pick.label']).toBe('모델 프로필')
+    expect(ko['modelProfiles.billing.local']).toBe('로컬')
+    expect(ko['modelProfiles.pick.hint']).toBe('{provider} · {where} · {auth}')
+    for (const code of ['unknown', 'archived', 'unsupportedAgent', 'unsupportedRuntime', 'checkFailed', 'notAllowed'])
+      for (const lang of LANGS) expect(CATALOGS[lang].messages[`modelProfiles.refused.${code}` as keyof typeof ko], `${lang} ${code}`).toBeTruthy()
+    for (const lang of LANGS) expect(CATALOGS[lang].messages['modelProfiles.refused.checkFailed'], lang).toContain('{reason}')
+  })
 })

@@ -200,4 +200,47 @@ describe('ProjectSettings', () => {
       expect(s.getDefaultAgent(absPath('x'))).toEqual({ id: 'ext_0a1b2c3d', kind: 'chat' })
     })
   })
+
+  describe('default model profile', () => {
+    const MP = 'mp_0a1b2c3d4e5f'
+    const winSettings = async (name: string): Promise<{ s: ProjectSettings; file: string }> => {
+      const file = path.join(tmp, name)
+      const s = new ProjectSettings(file, 'win32')
+      await s.load()
+      return { s, file }
+    }
+
+    it('is null for a folder with none, and round-trips folded on win32', async () => {
+      const { s } = await winSettings('mp1.json')
+      expect(s.getDefaultModelProfile(absPath('Some', 'Proj'))).toBeNull()
+      await s.setDefaultModelProfile(absPath('Some', 'Proj'), MP)
+      expect(s.getDefaultModelProfile(absPath('some', 'proj'))).toBe(MP)
+    })
+
+    it('is its own string entry: the agent and account entries are untouched, and it is never read as either', async () => {
+      const { s, file } = await winSettings('mp2.json')
+      const p = absPath('x')
+      await s.setDefaultAgent(p, { id: 'ext_0a1b2c3d', kind: 'terminal' })
+      await s.setDefaultModelProfile(p, MP)
+      const raw = JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, string>
+      expect(Object.values(raw).every((v) => typeof v === 'string')).toBe(true)
+      expect(Object.keys(raw).some((k) => k.startsWith('modelProfile:') && raw[k] === MP)).toBe(true)
+      expect(s.getDefaultAgent(p)).toEqual({ id: 'ext_0a1b2c3d', kind: 'terminal' })
+      expect(s.getDefaultAccount(p)).toBeNull()
+      await s.setDefaultModelProfile(p, null)
+      expect(s.getDefaultModelProfile(p)).toBeNull()
+      expect(s.getDefaultAgent(p)).toEqual({ id: 'ext_0a1b2c3d', kind: 'terminal' })
+    })
+
+    it('a stored value that is not a profile id reads as null, and one that is not an id is not stored', async () => {
+      const { s, file } = await winSettings('mp3.json')
+      const p = absPath('y')
+      await s.setDefaultModelProfile(p, 'not-an-id')
+      expect(s.getDefaultModelProfile(p)).toBeNull()
+      await fs.writeFile(file, JSON.stringify({ ['modelProfile:' + Object.keys({ [absPath('y').toLowerCase()]: 1 })[0]]: 'bad' }), 'utf8')
+      const again = new ProjectSettings(file, 'win32')
+      await again.load()
+      expect(again.getDefaultModelProfile(p)).toBeNull()
+    })
+  })
 })

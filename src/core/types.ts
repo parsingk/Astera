@@ -1436,6 +1436,9 @@ export interface CoreApi {
     setDefaultAccount(projectPath: string, accountId: string | null): Promise<void>
     getDefaultAgent(projectPath: string): Promise<DefaultAgent | null>
     setDefaultAgent(projectPath: string, v: DefaultAgent | null): Promise<void>
+    /** The model profile an OpenCode start in this folder was last remembered with (its `mp_` id), or null. */
+    getDefaultModelProfile(projectPath: string): Promise<string | null>
+    setDefaultModelProfile(projectPath: string, id: string | null): Promise<void>
   }
   worktrees: {
     // Splitting a session off into a git worktree.

@@ -7504,6 +7504,7 @@ export default function App(): React.JSX.Element {
             {/* An untitled session (one continued from History starts so) draws no empty item: the bar's gap stays single, as a Claude bar's */}
             {agentBar.title !== '' && <span className="status-item">{agentBar.title}</span>}
             <span className="status-item status-path">{agentBar.cwd}</span>
+            {agentBar.model !== undefined && <span className="status-item">{agentBar.model}</span>}
             {agentBar.skipsChecks === true && <span className="status-item">{t('session.usage.agentSkipsChecks')}</span>}
             {/* Only the chips the agent fills (Antigravity: no 5-hour bucket); none for OpenCode or a chat */}
             {agentChipsShown(agentBarFacts) && (

@@ -8,6 +8,7 @@ import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { SessionUsage } from '../../../core/types'
 import { acpTabTitle, type AcpTabRef } from './acpSessions'
 import type { AgentTerminalTab } from './agentTerminals'
+import { modelLineOf } from './modelProfilesText'
 import type { RemoteFacts } from './remoteSessions'
 
 type Words = (key: MessageKey, params?: MessageParams) => string
@@ -73,6 +74,8 @@ export interface AgentBar {
   cwd: string
   /** The session runs without permission checks: the bar draws one more item. Absent otherwise. */
   skipsChecks?: true
+  /** The provider and model of the profile the session runs on, as 'Ollama · gpt-oss:20b': the bar draws one more item. Absent otherwise. */
+  model?: string
 }
 
 /** The bar of the agent tab on screen, a terminal or a chat one; null for none. The title follows the tab's rule with the
@@ -87,7 +90,8 @@ export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTa
       account: t('session.pick.agentAccount', { name: term.name }),
       title: acpTabTitle({ title: term.title, agentName: null, customTitle: term.customTitle }),
       cwd: term.cwd,
-      ...(term.skipsChecks === true ? { skipsChecks: true as const } : {})
+      ...(term.skipsChecks === true ? { skipsChecks: true as const } : {}),
+      ...(term.model ? { model: modelLineOf(term.model) } : {})
     }
   }
   const chat = o.chat
@@ -99,7 +103,8 @@ export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTa
       account: chat.agentName === null ? '' : t('session.pick.agentAccount', { name: chat.agentName }),
       title: acpTabTitle({ title: chat.title, agentName: null, customTitle: chat.customTitle }),
       cwd: chat.cwd,
-      ...(chat.skipsChecks === true ? { skipsChecks: true as const } : {})
+      ...(chat.skipsChecks === true ? { skipsChecks: true as const } : {}),
+      ...(chat.model ? { model: modelLineOf(chat.model) } : {})
     }
   }
   return null

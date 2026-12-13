@@ -4684,6 +4684,8 @@ export function registerIpc(
   ipcMain.handle('projects.setDefaultAccount', (_e, p, id) => core.projects.setDefaultAccount(p, id))
   ipcMain.handle('projects.getDefaultAgent', (_e, p) => core.projects.getDefaultAgent(p))
   ipcMain.handle('projects.setDefaultAgent', (_e, p, v) => core.projects.setDefaultAgent(p, v))
+  ipcMain.handle('projects.getDefaultModelProfile', (_e, p) => core.projects.getDefaultModelProfile(p))
+  ipcMain.handle('projects.setDefaultModelProfile', (_e, p, v) => core.projects.setDefaultModelProfile(p, v))
 
   // The in-use verdict before a delete — settled from the sessions and run processes the app owns.
   // Used for worktrees and, in the history tab, for the project whose transcripts are being removed.
