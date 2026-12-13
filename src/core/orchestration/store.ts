@@ -21,6 +21,7 @@ import {
   runGatedForTask,
   type OrchState
 } from './state'
+import { MODEL_PROFILE_ID } from '../modelProfiles/types'
 import { latestImplDispatch } from './convergence'
 import { stampResultMessages } from './inbox'
 import { isLifecycleTask } from './lifecycleTask'
@@ -198,7 +199,9 @@ function narrowTaskExtras(t: Record<string, unknown>): void {
   if (t.requireDifferentModel !== undefined && t.requireDifferentModel !== true) delete t.requireDifferentModel
   if (t.reviewer !== undefined) {
     const r = obj(t.reviewer)
-    if (r && isStr(r.agentId)) t.reviewer = { agentId: r.agentId }
+    // An external reviewer keeps the model profile it reviews on (model profiles design 3.7), a profile id only
+    if (r && isStr(r.agentId))
+      t.reviewer = { agentId: r.agentId, ...(typeof r.modelProfileId === 'string' && MODEL_PROFILE_ID.test(r.modelProfileId) ? { modelProfileId: r.modelProfileId } : {}) }
     else if (r && Array.isArray(r.accountIds) && r.accountIds.length > 0 && r.accountIds.every(isStr)) t.reviewer = { accountIds: r.accountIds }
     else delete t.reviewer
   }

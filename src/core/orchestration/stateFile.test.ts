@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { answerFromFile, fileAnswerable, readStateFile } from './stateFile'
 import { emptyState } from './state'
+import { migrateLoadedState } from './store'
 
 describe('fileAnswerable', () => {
   // 아무도 안 쓰는 파일은 기다려도 바뀌지 않는다 — 기다리는 명령은 여기서 답할 수 없다.
@@ -203,6 +204,21 @@ describe('Task and Dispatch fields for delegation, revisions, reviewers and canc
     expect(s2.tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d' })
     const s3 = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d', accountIds: 5 } })
     expect(s3.tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d' })
+  })
+
+  // Model profiles fix round 1 (a Task 8 bug): the model profile a Task's chosen reviewer reviews on outlives a restart.
+  // Only a model profile id is kept; anything else is dropped and the reviewer stays.
+  it("a Task's chosen reviewer keeps its model profile across a load, and loses one that is not a profile id", async () => {
+    const kept = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' } })
+    expect(kept.tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' })
+    for (const bad of ['gpt', 'mp_0123', 'MP_0123456789AB', 7, null]) {
+      const s = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d', modelProfileId: bad } })
+      expect(s.tasks[0].reviewer, String(bad)).toEqual({ agentId: 'ext_0a1b2c3d' })
+    }
+    // The Host's own load takes the same path (migrateLoadedState)
+    const st = emptyState()
+    st.tasks = [{ id: 'tsk_a', runId: 'r', title: 't', spec: 's', deps: [], status: 'pending', consecutiveFailures: 0, createdAt: 'T', updatedAt: 'T', reviewer: { agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' } }]
+    expect(migrateLoadedState(st).tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' })
   })
 
   it('malformed values are dropped on load, the Task is kept', async () => {
