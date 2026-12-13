@@ -263,4 +263,10 @@ describe('readReviewerSettings', () => {
     await fs.mkdir(file())
     await expect(readReviewerSettings(file())).rejects.toThrow(/could not be read/)
   })
+
+  it('reads env through reviewerSettingsOf and leaves it out when empty', () => {
+    const s = reviewerSettingsOf({ externalReviewers: [{ id: 'ext_0000000a', name: 'A', command: 'C:\\a.exe', args: [], env: [{ name: 'K', secret: false, value: 'v' }, { name: 'ASTERA_X', secret: false, value: 'v' }] }] })
+    expect(s.reviewers[0].env).toEqual([{ name: 'K', secret: false, value: 'v' }])
+    expect('env' in reviewerSettingsOf({ externalReviewers: [{ id: 'ext_0000000b', name: 'B', command: 'C:\\b.exe', args: [], env: [] }] }).reviewers[0]).toBe(false)
+  })
 })
