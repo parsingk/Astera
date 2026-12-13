@@ -10,7 +10,7 @@ import { sessionTab } from '../../../core/panes/tabId'
 import type { Message, MessageKey, MessageParams } from '../../../core/i18n'
 import type { AgentTerminalInfo, AgentTerminalState } from '../../../core/types'
 import { acpRefusalMessage, closeAcpSession, type AcpCall } from './acpSessions'
-import { modelOf, sameModel } from './modelProfilesText'
+import { modelOf, sameModel, type TabModel } from './modelProfilesText'
 import { sendAcceptingModelChange, type ModelChangeConfirm } from './modelProfileChange'
 import { callErrorText } from './remoteSessions'
 import { agentTerminalCodeMessage } from './spawnErrors'
@@ -50,7 +50,7 @@ export interface AgentTerminalRow {
   /** The session runs without permission checks (the Host's `skipsChecks`). */
   skipsChecks?: true
   /** The model profile the session started on (the Host's `model`). */
-  model?: { modelProviderId: string; modelId: string }
+  model?: TabModel
 }
 
 /** An agent terminal session's tab as the app holds it: its tab is `key` (`sessionTab(sessionId)`). `termId` is the
@@ -78,7 +78,7 @@ export interface AgentTerminalTab {
   /** The Host's row says the session runs without permission checks: the status bar says so. Absent otherwise. */
   skipsChecks?: true
   /** The provider and model of the profile the session runs on (the Host's `model`): the status bar says them. Absent otherwise. */
-  model?: { modelProviderId: string; modelId: string }
+  model?: TabModel
 }
 
 /** A registration New Session › Terminal offers to open as a terminal session. */

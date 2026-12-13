@@ -9,7 +9,7 @@ import { CHECKPOINT_FROM, NATIVE_RESUME_FROM, type AcpLifecycle } from '../../..
 import { LANGS, t, type Message, type MessageKey } from '../../../core/i18n'
 import type { ChatAnswer } from '../../../core/chat/types'
 import { callErrorText, createFactsReader, readFacts, remoteCall, type RemoteFacts } from './remoteSessions'
-import { modelOf, modelProfileRefusalMessage, sameModel } from './modelProfilesText'
+import { modelOf, modelProfileRefusalMessage, sameModel, type TabModel } from './modelProfilesText'
 import { acpStartRefusalMessage } from './spawnErrors'
 import type { AcpConfigOptionFact } from './acpModelControl'
 
@@ -147,7 +147,7 @@ export interface AcpSessionRow {
   /** The chat's permission requests are answered by Astera itself (the Host's `skipsChecks`). */
   skipsChecks?: true
   /** The model profile the session started on (the Host's `model`): the status bar names its provider and model. */
-  model?: { modelProviderId: string; modelId: string }
+  model?: TabModel
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -179,7 +179,7 @@ export interface AcpTabRef {
   /** The Host's row says the chat runs without permission checks: the status bar says so. Absent otherwise. */
   skipsChecks?: true
   /** The provider and model of the profile the session runs on (the Host's `model`): the status bar says them. Absent otherwise. */
-  model?: { modelProviderId: string; modelId: string }
+  model?: TabModel
 }
 
 /** A tab for a row reached through `route`. */

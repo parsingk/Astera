@@ -725,7 +725,7 @@ const LISTED_TOOLS: ToolDef[] = [
     title: 'Get a session',
     readOnly: true,
     cmd: 'sessions-read',
-    description: `What a session shows now. A terminal session gives its last rendered rows (screen, the visible rows, and scrollback, the rows above them); a chat session gives its last turns and, when it holds one open, the approval or question it waits on (pending). Anything in the text that looks like a secret is redacted. One answer holds at most ${SESSION_TEXT_CAP} characters of text, the newest: over that, the oldest rows or turns are left out and truncated: true says so. ${SESSIONS_READ}`,
+    description: `What a session shows now. A terminal session gives its last rendered rows (screen, the visible rows, and scrollback, the rows above them); a chat session gives its last turns and, when it holds one open, the approval or question it waits on (pending). An OpenCode session of either kind also gives the model profile it runs on (\`model\`), when it runs on one, and its usage by model (\`modelUsage\`, the same rows as get_run's externalUsage), when any is known. Anything in the text that looks like a secret is redacted. One answer holds at most ${SESSION_TEXT_CAP} characters of text, the newest: over that, the oldest rows or turns are left out and truncated: true says so. ${SESSIONS_READ}`,
     inputSchema: {
       sessionId: id,
       lines: z

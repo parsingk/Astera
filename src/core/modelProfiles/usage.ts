@@ -4,7 +4,7 @@
 // row, never another model's. A Run's external usage, an OpenCode chat's record and an OpenCode terminal's store read all
 // use these rows. Type imports only: the renderer's status bar reads them too.
 import type { AcpUsage } from '../acp/usage'
-import type { ModelBillingKind, ModelBinding } from './types'
+import { isModelBillingKind, type ModelBillingKind, type ModelBinding } from './types'
 
 export interface ModelUsageTotal {
   /** The agent's registration (an `ext_` id). */
@@ -34,7 +34,6 @@ export interface ObservedModel {
 export const UNKNOWN_MODEL_PROVIDER = 'unknown'
 /** The runtime a run with no binding ran on: the Host's own, where every external attempt and agent session runs. */
 const LOCAL_RUNTIME = 'local'
-const BILLING_KINDS: readonly ModelBillingKind[] = ['subscription', 'metered-api', 'local', 'unknown']
 const TOKEN_FIELDS = ['input', 'output', 'total', 'thought', 'cachedRead', 'cachedWrite'] as const
 /** What a total is made of: every count but the total itself. */
 const TOKEN_PARTS = ['input', 'output', 'thought', 'cachedRead', 'cachedWrite'] as const
@@ -180,7 +179,7 @@ export function modelUsageRowsOf(v: unknown): ModelUsageTotal[] {
       modelId: provider !== UNKNOWN_MODEL_PROVIDER && typeof r.modelId === 'string' ? r.modelId : null,
       modelProfileId: typeof r.modelProfileId === 'string' ? r.modelProfileId : null,
       runtimeId: typeof r.runtimeId === 'string' && r.runtimeId !== '' ? r.runtimeId : LOCAL_RUNTIME,
-      billingKind: BILLING_KINDS.includes(r.billingKind as ModelBillingKind) ? (r.billingKind as ModelBillingKind) : 'unknown',
+      billingKind: isModelBillingKind(r.billingKind) ? r.billingKind : 'unknown',
       attempts: r.attempts
     }
     if (isRecord(r.tokens)) {

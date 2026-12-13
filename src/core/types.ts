@@ -1,4 +1,5 @@
 import type { PanelAnswer, PanelAsk } from './plugins/broker'
+import type { ModelBillingKind } from './modelProfiles/types'
 import type { RerunScope, RerunWhy, TestRunResult } from './tests/model'
 import type { LanguageServerSettings, LspInstalled, LspOpenFile, LspServerStatus } from './lsp/model'
 import type { GitHubLifecycleDefaults } from './github/lifecycleDefaults'
@@ -575,7 +576,8 @@ export interface AgentTerminalInfo {
  *  its pty ended, and true again after a resume. `title` is the agent's own, when its report carried one. `customTitle` is
  *  the name a person gave the session (release step 7, `agent-rename`), null once it is cleared; absent from an older
  *  Host, which has none. `model` is the provider and model of an OpenCode session's model profile as the Host says it now
- *  (Task 12 real run), null for none; absent for another agent and from an older Host. Two in a row can be the same. */
+ *  (Task 12 real run), and its billing when it is one the app knows (a local one's status bar shows no count of tokens),
+ *  null for none; absent for another agent and from an older Host. Two in a row can be the same. */
 export interface AgentTerminalState {
   id: string
   state: 'working' | 'waiting' | 'unknown'
@@ -583,7 +585,7 @@ export interface AgentTerminalState {
   alive: boolean
   title?: string
   customTitle?: string | null
-  model?: { modelProviderId: string; modelId: string } | null
+  model?: { modelProviderId: string; modelId: string; billingKind?: ModelBillingKind } | null
 }
 
 /** An agent terminal session main holds, with its replay buffer (what `terminal.list` is to a shell) and the state the

@@ -62,7 +62,10 @@ describe('agentTerminalStateOf: the Host push, narrowed (never trust the wire)',
   it("reads an OpenCode session's model profile as its provider and model, and a clear of it", () => {
     const good = { t: 'agent-terminal-state', id: ID, state: 'working', prompt: null, alive: true, notify: false }
     const binding = { profileId: 'mp_0123456789ab', revision: 2, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'qwen3:4b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' }
-    expect(agentTerminalStateOf({ ...good, model: binding })).toEqual({ id: ID, state: 'working', prompt: null, alive: true, notify: false, model: { modelProviderId: 'ollama', modelId: 'qwen3:4b' } })
+    // and its billing, which decides whether the status bar shows a count of tokens (2026-12-13: a local session's does not)
+    expect(agentTerminalStateOf({ ...good, model: binding })).toEqual({ id: ID, state: 'working', prompt: null, alive: true, notify: false, model: { modelProviderId: 'ollama', modelId: 'qwen3:4b', billingKind: 'local' } })
+    // A billing word it does not know is not carried, and the model still is
+    expect(agentTerminalStateOf({ ...good, model: { ...binding, billingKind: 'free' } })?.model).toEqual({ modelProviderId: 'ollama', modelId: 'qwen3:4b' })
     expect(agentTerminalStateOf({ ...good, model: null })).toEqual({ id: ID, state: 'working', prompt: null, alive: true, notify: false, model: null })
     expect(agentTerminalStateOf(good)).not.toHaveProperty('model')
   })
@@ -143,7 +146,7 @@ describe("createAgentTerminalStates: an OpenCode session's model profile (Task 1
   it('forwards the model and keeps it, takes a clear, and keeps it through a push from a Host that says nothing of it', () => {
     const sent: unknown[] = []
     const states = createAgentTerminalStates({ attention: createAttentionState(), send: (_c, p) => void sent.push(p) })
-    const model = { modelProviderId: 'ollama', modelId: 'qwen3:4b' }
+    const model = { modelProviderId: 'ollama', modelId: 'qwen3:4b', billingKind: 'local' }
     states.pushed({ t: 'agent-terminal-state', id: ID, state: 'unknown', prompt: null, alive: true, notify: false, model: { ...model, profileId: 'mp_0123456789ab', revision: 2, name: 'GPT OSS', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' } })
     expect(sent.at(-1)).toEqual({ id: ID, state: 'unknown', prompt: null, alive: true, model })
     states.pushed({ t: 'agent-terminal-state', id: ID, state: 'working', prompt: null, alive: true, notify: false })

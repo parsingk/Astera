@@ -310,10 +310,12 @@ describe('an agent terminal tab', () => {
     const html = renderToStaticMarkup(React.createElement(AgentTerminalHead, { tab: ended, resuming: false, error: words, onResume: () => {} }))
     expect(html).toContain('Antigravity (work) reported no conversation for this session, so there is none to resume. Start a new session.')
     expect(html).toContain('>agentTerminal.resume</button>')
-    // The pane words a refusal through the same function, and shows it in its head
-    expect(pane).toContain('const r = await resumeAgentTerminal(localAcpCall(tab.route), tab)')
+    // The pane words a refusal through the same function, and shows it in its head. Since model profiles (d150115a1) it
+    // also hands the function the dialog that asks about a changed profile, and a canceled dialog says nothing; a refusal
+    // is shown as before
+    expect(pane).toContain('const r = await resumeAgentTerminal(localAcpCall(tab.route), tab, (d) => confirmModelChange(d, t))')
     expect(pane).toContain('onRow?.(r.row)')
-    expect(pane).toContain('else setError(tm(r.refusal))')
+    expect(pane).toContain("else if ('refusal' in r) setError(tm(r.refusal))")
   })
 
   it('offers Resume only once the session ended', () => {

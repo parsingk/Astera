@@ -2684,7 +2684,9 @@ costs are OpenCode's own US-dollar figures (a cost of 0 is left out), and a chat
 reports of it is the session's running total, not a turn's. `modelUsage` is left out when nothing is known or the store
 cannot be read; `sessions list` rows and any other agent's sessions carry none. Astera's status bar shows the model
 OpenCode says the session runs on now (a chat's model setting, a terminal's last answer), with the profile's beside it
-when the two differ (after `/models`, or another model picked in the chat's model menu), and the session's tokens.
+when the two differ (after `/models`, or another model picked in the chat's model menu), and the session's tokens. A
+session whose usage is all local billing (an Ollama profile, and no other model answered) shows the model alone there:
+its tokens stay in `sessions read` and `runs get`.
 
 **`runs stop` is reversible, which is why it is not called cancel.** It closes the run's open worker
 dispatches, stops the run's coordinator session when it has one, and pauses the run. A run that has

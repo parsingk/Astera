@@ -1,6 +1,7 @@
 // The words about a model profile that more than one screen says: where its Ollama is, why a check of it failed, and how a
 // provider and a model are named. Settings and the session forms share them. Node-free.
 import type { Message, MessageKey, MessageParams } from '../../../core/i18n'
+import { isModelBillingKind, type ModelBillingKind } from '../../../core/modelProfiles/types'
 
 type T = (key: MessageKey, params?: MessageParams) => string
 
@@ -35,15 +36,21 @@ export function checkKey(reason: string): MessageKey {
 // A provider's name and a model's line are core's (a Run's timeline says them too), and read here as before
 export { modelLineOf, providerName } from '../../../core/modelProfiles/types'
 
-/** The model a Host row names, narrowed to the two words the status bar says; null for none or anything else. */
-export function modelOf(v: unknown): { modelProviderId: string; modelId: string } | null {
+/** The model profile a tab runs on, as the status bar needs it: the two words it says, and the profile's billing, which
+ *  decides whether it shows a count of tokens (agentStatusBar.ts agentBarOf). The billing is absent when the Host's row
+ *  did not say one the app knows. */
+export type TabModel = { modelProviderId: string; modelId: string; billingKind?: ModelBillingKind }
+
+/** The model a Host row names, narrowed to what a tab keeps (TabModel); null for none or anything else. */
+export function modelOf(v: unknown): TabModel | null {
   if (typeof v !== 'object' || v === null) return null
-  const m = v as { modelProviderId?: unknown; modelId?: unknown }
-  return typeof m.modelProviderId === 'string' && typeof m.modelId === 'string' && m.modelId !== '' ? { modelProviderId: m.modelProviderId, modelId: m.modelId } : null
+  const m = v as { modelProviderId?: unknown; modelId?: unknown; billingKind?: unknown }
+  if (typeof m.modelProviderId !== 'string' || typeof m.modelId !== 'string' || m.modelId === '') return null
+  return { modelProviderId: m.modelProviderId, modelId: m.modelId, ...(isModelBillingKind(m.billingKind) ? { billingKind: m.billingKind } : {}) }
 }
 
-export const sameModel = (a: { modelProviderId: string; modelId: string } | undefined, b: { modelProviderId: string; modelId: string } | undefined): boolean =>
-  a?.modelProviderId === b?.modelProviderId && a?.modelId === b?.modelId
+export const sameModel = (a: TabModel | undefined, b: TabModel | undefined): boolean =>
+  a?.modelProviderId === b?.modelProviderId && a?.modelId === b?.modelId && a?.billingKind === b?.billingKind
 
 /** What the Host's refusal of a start on a model profile says, in the app's words, from its code (`MODEL_PROFILE_*`); null
  *  for any other answer. A failed check says why in the words Settings uses; `model` fills the one that names the model. */

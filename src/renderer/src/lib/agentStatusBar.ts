@@ -4,13 +4,14 @@
 // Host's facts say the agent fills: Context and weekly, from agy's statusLine. There is no 5-hour chip, because
 // Antigravity has no 5-hour bucket. OpenCode and a chat get no chips. The session count keeps its old words while no
 // agent tab is open. An OpenCode tab (model profiles design 3.6, 3.9) also says the model it runs on, the profile's beside
-// the one OpenCode reports when the two differ, and its tokens, from the Host's facts. Node-free.
+// the one OpenCode reports when the two differ, and its tokens, from the Host's facts, except a session whose usage is all
+// local billing (the person's decision, 2026-12-13): it says the model alone. Node-free.
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { SessionUsage } from '../../../core/types'
 import { modelUsageTokens, type ModelUsageTotal, type ObservedModel } from '../../../core/modelProfiles/usage'
 import { acpTabTitle, type AcpTabRef } from './acpSessions'
 import type { AgentTerminalTab } from './agentTerminals'
-import { modelLineOf } from './modelProfilesText'
+import { modelLineOf, type TabModel } from './modelProfilesText'
 import type { RemoteFacts } from './remoteSessions'
 
 type Words = (key: MessageKey, params?: MessageParams) => string
@@ -85,7 +86,7 @@ export interface AgentBar {
    *  when neither is known. */
   model?: string
   /** The session's tokens as OpenCode reported them (model profiles design 3.9): the bar draws them after the model. Absent
-   *  when none are known, never 0 for unknown. */
+   *  when none are known, never 0 for unknown, and for a session whose usage is all local billing (allLocal). */
   tokens?: number
 }
 
@@ -99,11 +100,20 @@ function modelItemOf(profile: ModelRef | undefined, observed: ModelRef | undefin
   return shown ? modelLineOf(shown) : undefined
 }
 
+/** Whether a session's usage is all local billing: its profile's is local and so is every row of its usage. The person's
+ *  decision (2026-12-13, "표시줄에서만 숨기기"): such a session's bar shows the model alone, no count of tokens. A row of other
+ *  billing (another provider picked in the chat, a model OpenCode reports with no profile) shows the count again, and so
+ *  does a session with no profile (OpenCode's own settings: billing unknown). Only the bar: what is recorded and every
+ *  command's answer keep the counts. */
+function allLocal(profile: TabModel | undefined, rows: readonly ModelUsageTotal[] | undefined): boolean {
+  return profile?.billingKind === 'local' && (rows ?? []).every((r) => r.billingKind === 'local')
+}
+
 /** What the facts add to the bar: the model and the tokens, from facts read for this session alone. */
-function factsItemsOf(id: string, profile: ModelRef | undefined, facts: SessionFacts | null | undefined, t: Words): Pick<AgentBar, 'model' | 'tokens'> {
+function factsItemsOf(id: string, profile: TabModel | undefined, facts: SessionFacts | null | undefined, t: Words): Pick<AgentBar, 'model' | 'tokens'> {
   const own = facts?.id === id ? facts : null
   const model = modelItemOf(profile, own?.observedModel, t)
-  const tokens = modelUsageTokens(own?.modelUsage)
+  const tokens = allLocal(profile, own?.modelUsage) ? undefined : modelUsageTokens(own?.modelUsage)
   return { ...(model !== undefined ? { model } : {}), ...(tokens !== undefined ? { tokens } : {}) }
 }
 

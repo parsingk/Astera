@@ -405,3 +405,52 @@ describe('the observed model and the tokens', () => {
     expect(agy).not.toHaveProperty('tokens')
   })
 })
+
+// The person's decision (2026-12-13, "표시줄에서만 숨기기"): a session whose usage is all local billing shows the model alone
+// in the status bar, no count of tokens. The count shows when any row is not local (another provider picked in the chat,
+// or a model OpenCode reports with no profile) or when the session has no profile (OpenCode's own settings: billing
+// unknown). What is recorded, and `runs get`, `sessions read` and the facts, are unchanged: only the bar leaves it out
+describe('a session whose usage is all local billing', () => {
+  const tab = (over: Partial<AgentTerminalTab> = {}): AgentTerminalTab => ({
+    key: 'k', sessionId: 'agt_0123456789ab', termId: 'agt_0123456789ab', name: 'OpenCode', preset: 'opencode', cwd: 'D:/w', title: null, alive: true, state: 'unknown', prompt: null, route: 'D:/w', ...over
+  })
+  const chat: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/w', cwd: 'D:/w', title: null, agentName: 'OpenCode', alive: true, lifecycle: 'ready', agentId: 'opencode' }
+  const LOCAL = { modelProviderId: 'ollama', modelId: 'gpt-oss:20b', billingKind: 'local' as const }
+  const of = (id: string, over: Partial<SessionFacts>): SessionFacts => facts('none', { id, ...over })
+  const row = (billingKind: 'local' | 'unknown', total: number, over: Record<string, unknown> = {}) => ({
+    agentId: 'ext_0000c0de', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: billingKind === 'local' ? 'mp_0123456789ab' : null, runtimeId: 'local', billingKind, attempts: 1, tokens: { total }, ...over
+  })
+
+  it('a local profile and only local rows: the model alone, no tokens, a terminal or a chat', () => {
+    const term = agentBarOf({ terminal: tab({ model: LOCAL }), facts: of('agt_0123456789ab', { modelUsage: [row('local', 2075)] }) }, ko)
+    expect(term?.model).toBe('Ollama · gpt-oss:20b')
+    expect('tokens' in (term ?? {})).toBe(false)
+    const c = agentBarOf({ chat: { ...chat, model: LOCAL }, facts: of(chat.id, { modelUsage: [row('local', 2075), row('local', 9, { modelId: 'qwen3:4b' })] }) }, ko)
+    expect(c?.model).toBe('Ollama · gpt-oss:20b')
+    expect('tokens' in (c ?? {})).toBe(false)
+  })
+
+  it('a local profile with one row of unknown billing: the tokens show, all of them', () => {
+    const mixed = [row('local', 2075), row('unknown', 25, { modelProviderId: 'opencode', modelId: 'big-pickle' })]
+    expect(agentBarOf({ terminal: tab({ model: LOCAL }), facts: of('agt_0123456789ab', { modelUsage: mixed }) }, ko)?.tokens).toBe(2100)
+    expect(agentBarOf({ chat: { ...chat, model: LOCAL }, facts: of(chat.id, { modelUsage: mixed }) }, ko)?.tokens).toBe(2100)
+  })
+
+  it("no profile (OpenCode's own settings), or one whose billing is not known: the tokens show as before", () => {
+    expect(agentBarOf({ terminal: tab(), facts: of('agt_0123456789ab', { modelUsage: [row('local', 2075)] }) }, ko)?.tokens).toBe(2075)
+    expect(agentBarOf({ chat, facts: of(chat.id, { modelUsage: [row('unknown', 7)] }) }, ko)?.tokens).toBe(7)
+    const unbilled = { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }
+    expect(agentBarOf({ terminal: tab({ model: unbilled }), facts: of('agt_0123456789ab', { modelUsage: [row('local', 2075)] }) }, ko)?.tokens).toBe(2075)
+  })
+
+  it('Claude and Codex tabs have no agent bar, and their bar draws no tokens', () => {
+    expect(agentBarOf({ terminal: null, chat: null, facts: of('agt_0123456789ab', { modelUsage: [row('local', 2075)] }) }, ko)).toBeNull()
+  })
+
+  it('the tab keeps the billing of the profile its row names, so the bar can tell', () => {
+    const [r] = acpRowsOf([{ id: 'acp_0123456789ab', cwd: 'D:/w', title: null, agent: { id: 'opencode', name: 'OpenCode' }, alive: true, lifecycle: 'ready', model: { profileId: 'mp_0123456789ab', revision: 1, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' } }])
+    expect(r).toBeDefined()
+    expect(acpTabOf(r!, 'D:/w').model).toEqual(LOCAL)
+    expect(sameAcpTab({ ...chat, model: LOCAL }, { ...chat, model: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' } })).toBe(false)
+  })
+})

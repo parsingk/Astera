@@ -5,6 +5,9 @@ export const OLLAMA_DEFAULT_URL = 'http://127.0.0.1:11434'
 
 export type ModelAuthKind = 'provider-native' | 'api-key' | 'local-no-auth' | 'unknown'
 export type ModelBillingKind = 'subscription' | 'metered-api' | 'local' | 'unknown'
+const MODEL_BILLING_KINDS: readonly ModelBillingKind[] = ['subscription', 'metered-api', 'local', 'unknown']
+/** Whether a value read off the wire is one of the billing kinds. */
+export const isModelBillingKind = (v: unknown): v is ModelBillingKind => MODEL_BILLING_KINDS.includes(v as ModelBillingKind)
 
 export interface ModelProfile {
   id: string

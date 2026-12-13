@@ -8,6 +8,7 @@ import type { Attention, AttentionState } from '../core/sessions/attention'
 import type { PtyLike } from '../core/sessions/pty'
 import type { AgentTerminalInfo, AgentTerminalState, CoreEvents } from '../core/types'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
+import { isModelBillingKind } from '../core/modelProfiles/types'
 
 const STATES: ReadonlySet<unknown> = new Set(['working', 'waiting', 'unknown'])
 const PROMPTS: ReadonlySet<unknown> = new Set(['permission', 'question', null])
@@ -22,7 +23,8 @@ export function agentTerminalStateOf(m: unknown): (AgentTerminalState & { notify
   // The name a person gave the session (release step 7), or null for none; an older Host says nothing of it
   if (v.customTitle !== undefined && v.customTitle !== null && typeof v.customTitle !== 'string') return null
   // An OpenCode session's model profile (Task 12 real run), or null for none: its provider and model are what the tab
-  // shows, and nothing else of it goes on; an older Host says nothing of it
+  // shows, and its billing decides whether the bar shows a count of tokens; nothing else of it goes on. An older Host says
+  // nothing of it
   const model = v.model === undefined ? undefined : v.model === null ? null : modelOfPush(v.model)
   if (model === false) return null
   return {
@@ -37,13 +39,13 @@ export function agentTerminalStateOf(m: unknown): (AgentTerminalState & { notify
   }
 }
 
-/** A push's model profile as the tab keeps it, its provider and model; false for one that names neither. */
-function modelOfPush(v: unknown): { modelProviderId: string; modelId: string } | false {
+/** A push's model profile as the tab keeps it: its provider and model, and its billing when it is one of the kinds; false
+ *  for one that names neither. */
+function modelOfPush(v: unknown): NonNullable<AgentTerminalState['model']> | false {
   if (typeof v !== 'object' || v === null) return false
   const m = v as Record<string, unknown>
-  return typeof m.modelProviderId === 'string' && m.modelProviderId !== '' && typeof m.modelId === 'string' && m.modelId !== ''
-    ? { modelProviderId: m.modelProviderId, modelId: m.modelId }
-    : false
+  if (typeof m.modelProviderId !== 'string' || m.modelProviderId === '' || typeof m.modelId !== 'string' || m.modelId === '') return false
+  return { modelProviderId: m.modelProviderId, modelId: m.modelId, ...(isModelBillingKind(m.billingKind) ? { billingKind: m.billingKind } : {}) }
 }
 
 /**

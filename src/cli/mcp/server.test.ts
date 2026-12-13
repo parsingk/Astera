@@ -1359,6 +1359,17 @@ describe('the session and output tools (MCP P1)', () => {
     expect((next.structuredContent as { sessions: Array<{ id: string }> }).sessions.map((s) => s.id)).toEqual(['s1'])
   })
 
+  // Task 12 real run: an OpenCode session's read carries the model profile it runs on (`model`) and its usage by model
+  // (`modelUsage`), and get_session passes both on, as `sessions read` does
+  it("get_session carries an OpenCode session's model profile and its usage by model", async () => {
+    const model = { profileId: 'mp_0123456789ab', revision: 2, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'qwen3:4b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' }
+    const modelUsage = [{ agentId: 'opencode', modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: 'mp_0123456789ab', runtimeId: 'local', billingKind: 'local', attempts: 1, tokens: { input: 2046, output: 25, cachedRead: 4, total: 2075 } }]
+    const { link } = answering({ 'sessions-read': { status: 200, body: { id: 'acp_0123456789ab', kind: 'chat', alive: true, model, modelUsage, turns: [], pending: null } } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'get_session', arguments: { sessionId: 'acp_0123456789ab', turns: 5 } })
+    expect(r.structuredContent).toMatchObject({ id: 'acp_0123456789ab', model, modelUsage })
+  })
+
   // The Host refuses `--lines` for a chat session and defaults a terminal to 200 rows; MCP's terminal
   // default is 100, so with neither bound given the session's kind is read first.
   it('get_session with no bound reads a terminal session at 100 rows and a chat at the Host default', async () => {

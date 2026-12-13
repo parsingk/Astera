@@ -33,6 +33,16 @@ describe('docs/mcp.md', () => {
     const row = mcpDoc.split('\n').find((l) => l.startsWith('| `get_work_record` |'))!
     expect(row).toMatch(/GitHub evidence \(`github`/)
   })
+  // Task 12 real run: get_session, as `sessions read`, carries an OpenCode session's model profile and its usage by model
+  it('says get_session carries an OpenCode session’s model profile and usage by model', () => {
+    const tool = TOOLS.find((t) => t.name === 'get_session')!
+    const row = mcpDoc.split('\n').find((l) => l.startsWith('| `get_session` |'))!
+    for (const text of [tool.description, row]) {
+      expect(text).toContain('`model`')
+      expect(text).toContain('`modelUsage`')
+    }
+    expect(row).toContain('[cli.md](cli.md)')
+  })
   it('says which list tools do not take a limit or a cursor of MCP’s own', () => {
     const at = mcpDoc.indexOf('Every list tool takes a `limit`')
     const rules = mcpDoc.slice(at, mcpDoc.indexOf('\nEvery result carries the data twice', at))

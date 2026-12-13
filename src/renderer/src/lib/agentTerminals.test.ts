@@ -128,17 +128,21 @@ describe('a session whose row says it skips permission checks', () => {
 // the session runs on now: from a row, and from a push (a resume from the CLI or another window answers no tab). A push
 // that says null clears it (a profile gone and accepted); one from an older Host, which says nothing of it, keeps it
 describe("a session's model profile, from its row and its pushes", () => {
-  const GPT = { profileId: 'mp_0123456789ab', revision: 1, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' }
+  const GPT = { profileId: 'mp_0123456789ab', revision: 1, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local' as const, authKind: 'local-no-auth' }
   it('takes the model a push carries, clears it on null, and keeps it through a push that says nothing of it', () => {
+    // The tab keeps the profile's billing too (a local session's bar shows no count of tokens, 2026-12-13)
     const tab = withAgentRow(tabOf(), row({ model: GPT }))
-    expect(tab.model).toEqual({ modelProviderId: 'ollama', modelId: 'gpt-oss:20b' })
-    const moved = withAgentState(tab, { id: AGT, state: 'unknown', prompt: null, alive: true, model: { modelProviderId: 'ollama', modelId: 'qwen3:4b' } })
-    expect(moved.model).toEqual({ modelProviderId: 'ollama', modelId: 'qwen3:4b' })
-    expect(withAgentState(moved, { id: AGT, state: 'working', prompt: null, alive: true }).model).toEqual({ modelProviderId: 'ollama', modelId: 'qwen3:4b' })
+    expect(tab.model).toEqual({ modelProviderId: 'ollama', modelId: 'gpt-oss:20b', billingKind: 'local' })
+    const moved = withAgentState(tab, { id: AGT, state: 'unknown', prompt: null, alive: true, model: { modelProviderId: 'ollama', modelId: 'qwen3:4b', billingKind: 'local' } })
+    expect(moved.model).toEqual({ modelProviderId: 'ollama', modelId: 'qwen3:4b', billingKind: 'local' })
+    expect(withAgentState(moved, { id: AGT, state: 'working', prompt: null, alive: true }).model).toEqual({ modelProviderId: 'ollama', modelId: 'qwen3:4b', billingKind: 'local' })
     expect(withAgentState(moved, { id: AGT, state: 'unknown', prompt: null, alive: true, model: null })).not.toHaveProperty('model')
-    // The same model again is the same tab
-    const same = withAgentState(tab, { id: AGT, state: tab.state, prompt: tab.prompt, alive: tab.alive, model: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' } })
+    // The same model again is the same tab; the same model with its billing no longer said is not
+    const same = withAgentState(tab, { id: AGT, state: tab.state, prompt: tab.prompt, alive: tab.alive, model: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b', billingKind: 'local' } })
     expect(same).toBe(tab)
+    const unbilled = withAgentState(tab, { id: AGT, state: tab.state, prompt: tab.prompt, alive: tab.alive, model: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' } })
+    expect(unbilled).not.toBe(tab)
+    expect(unbilled.model).toEqual({ modelProviderId: 'ollama', modelId: 'gpt-oss:20b' })
   })
 })
 
