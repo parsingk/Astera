@@ -69,6 +69,7 @@ import { RemoteRuntimesSettings } from './components/RemoteRuntimesSettings'
 import { PluginsSettings } from './components/PluginsSettings'
 import { ExtensionsSettings } from './components/ExtensionsSettings'
 import { AgentProfilesSettings } from './components/AgentProfilesSettings'
+import { ModelProfilesSettings } from './components/ModelProfilesSettings'
 import { profileOfConversation, spawnPermission } from './components/agentProfilesText'
 import { SecuritySettings } from './components/SecuritySettings'
 import { SECURITY_TAB, type AuditFocus } from './components/securityText'
@@ -1009,6 +1010,7 @@ export default function App(): React.JSX.Element {
     | 'plugins'
     | 'extensions'
     | 'agentProfiles'
+    | 'modelProfiles'
     | 'security'
     | 'worktree'
     | 'history'
@@ -7756,6 +7758,8 @@ export default function App(): React.JSX.Element {
                     // Agent profiles (Agent Profiles design §8): accounts, MCP servers and permission under one name,
                     // right after the MCP servers they choose from.
                     ['agentProfiles', t('settings.tab.agentProfiles')],
+                    // Model profiles: a named Ollama model an OpenCode session can run on.
+                    ['modelProfiles', t('settings.tab.modelProfiles')],
                     // Security & Access (observe mode design §11): the rules agents' calls are judged by and the record of
                     // those calls, after the profiles they are made as. Its name is English in every language.
                     ['security', SECURITY_TAB],
@@ -8218,6 +8222,7 @@ export default function App(): React.JSX.Element {
                     }}
                   />
                 )}
+                {settingsTab === 'modelProfiles' && <ModelProfilesSettings />}
                 {settingsTab === 'security' && (
                   <SecuritySettings
                     {...(auditRun !== null ? { focus: auditRun } : {})}
