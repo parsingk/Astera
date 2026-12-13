@@ -379,6 +379,27 @@ describe('external agent work', () => {
     expect(r.transcript.some((l) => l.includes('FOO_API_KEY=[redacted] is set'))).toBe(true)
   })
 
+  // S-02: what the agent says is stored in state.json and shown, so it is redacted before it is stored
+  it('a secret in the final text is redacted in the stored report, subject and body', async () => {
+    const r = rig({ permission: 'yolo', agentArgs: ['--message', 'Wrote work.txt with FOO_API_KEY=sk-live-4242\nNote: Authorization: Bearer tok.abc123 and clientSecret=cs-9'] })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    const done = r.state().messages.find((m) => m.type === 'worker_done' && m.dispatchId === id)!
+    expect(done.subject).toBe('Wrote work.txt with FOO_API_KEY=[redacted]')
+    expect(done.body).toContain('Authorization: Bearer [redacted] and clientSecret=[redacted]')
+    expect(`${done.subject}\n${done.body}`).not.toMatch(/sk-live-4242|tok\.abc123|cs-9/)
+  })
+
+  it('a Gate reason that quotes the agent words is redacted', async () => {
+    const r = rig({ mode: 'stop-reason', agentArgs: ['--stop-reason', 'refusal FOO_API_KEY=sk-live-4242 Bearer tok.abc123'] })
+    await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    const question = r.state().gates[0].question
+    expect(question).toContain('ended its turn with refusal FOO_API_KEY=[redacted] Bearer [redacted]')
+    expect(question).not.toMatch(/sk-live-4242|tok\.abc123/)
+  })
+
   it('a Dispatch closed under it (a Run stopped) ends the work silently and kills the agent', async () => {
     const r = rig({ mode: 'hang-prompt' })
     const id = await r.start()

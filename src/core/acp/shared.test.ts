@@ -34,6 +34,23 @@ describe('redactAgentText keys', () => {
     expect(redactAgentText('secretary: Bob, password_hint: blue', 500)).toBe('secretary: Bob, password_hint: blue')
   })
 
+  it('hides camel-case secret names, bare and in JSON, and keeps look-alike words', () => {
+    expect(redactAgentText('{"accessToken":"a","refreshToken":"b","clientSecret":"c"}', 500)).toBe(
+      '{"accessToken":"[redacted]","refreshToken":"[redacted]","clientSecret":"[redacted]"}'
+    )
+    expect(redactAgentText('clientSecret=abc accessToken: def', 500)).toBe('clientSecret=[redacted] accessToken: [redacted]')
+    expect(redactAgentText('{"dbPassword":"p","myApiKey":"k"}', 500)).toBe('{"dbPassword":"[redacted]","myApiKey":"[redacted]"}')
+    expect(redactAgentText('secretary=x', 500)).toBe('secretary=x')
+    expect(redactAgentText('passwordHint=y', 500)).toBe('passwordHint=y')
+    expect(redactAgentText('mySecretary=z', 500)).toBe('mySecretary=z')
+  })
+
+  it('a short unclosed JSON value is hidden to the end of the text', () => {
+    const out = redactAgentText('{"apiKey":"ab} more text', 500)
+    expect(out).toContain('{"apiKey":"[redacted]')
+    expect(out).not.toContain('ab}')
+  })
+
   it('a token run glued to a marker is taken in, so a chunk redacted alone leaves no tail once merged', () => {
     // `Bearer eyJhbG` was one chunk (redacted alone), `ciOiJIUzI1NiJ9.e30.sig` the next
     expect(redactAgentText('Authorization: Bearer [redacted]ciOiJIUzI1NiJ9.e30.sig', 500)).toBe('Authorization: Bearer [redacted]')

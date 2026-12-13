@@ -649,6 +649,24 @@ describe('createReviewStarter with an external reviewer', () => {
     await gone(h.pid())
   })
 
+  // S-02: the verdict is stored in state.json and shown, so it is redacted before it is stored
+  it('a secret in the verdict summary and in an issue is redacted in the stored settle', async () => {
+    const h = rig({
+      message: verdictMessage({
+        outcome: 'rejected',
+        summary: 'Leaks FOO_API_KEY=sk-live-4242 in the log',
+        issues: [{ severity: 'high', title: 'token Bearer tok.abc123 is printed', description: 'sets clientSecret=cs-9 in the config', file: 'lib/x.js', line: 3 }]
+      })
+    })
+    await h.run()
+    expect(h.handled).toHaveLength(1)
+    const args = h.handled[0].args
+    expect(args.subject).toBe('Leaks FOO_API_KEY=[redacted] in the log')
+    expect(args.body).toBe('Leaks FOO_API_KEY=[redacted] in the log\n\n- [high] token Bearer [redacted] is printed (lib/x.js:3): sets clientSecret=[redacted] in the config')
+    expect(`${String(args.subject)}\n${String(args.body)}`).not.toMatch(/sk-live-4242|tok\.abc123|cs-9/)
+    await gone(h.pid())
+  })
+
   it('a folder that changed while the reviewer ran, with nobody else there, makes a Gate and settles nothing', async () => {
     const h = rig({ trees: ['before', 'after'] })
     await h.run()
