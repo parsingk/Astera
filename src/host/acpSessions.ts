@@ -897,13 +897,26 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
   /** Everything that can refuse a spawn, before anything is written or started: create's and a checkpoint restart's.
    *  `modelProfile`: the one a create names, refused here after the registration. `reopen`: a checkpoint restart's, the
-   *  binding of the session it is made from (startable). */
-  async function prepare(agentId: string, cwd: string, callerBoxed: boolean, o: { modelProfile?: string; reopen?: Reopen } = {}): Promise<Prepared> {
+   *  binding of the session it is made from (startable). `ctx`: what the launch gate is asked with, the id the new session
+   *  will have (ruling R16). */
+  async function prepare(agentId: string, cwd: string, callerBoxed: boolean, o: { modelProfile?: string; reopen?: Reopen; ctx?: LaunchContext } = {}): Promise<Prepared> {
     await refuseUnsandboxed(callerBoxed)
     const registration = await registrationOf(agentId)
     if (registration === undefined) throw coded(`no agent is registered as ${agentId}`, 'NOT_FOUND')
     const model = await modelOf(registration, o.modelProfile)
-    return startable(registration, cwd, { ...(model !== undefined ? { model } : {}), ...(o.reopen !== undefined ? { reopen: o.reopen } : {}) })
+    return startable(registration, cwd, {
+      ...(model !== undefined ? { model } : {}),
+      ...(o.reopen !== undefined ? { reopen: o.reopen } : {}),
+      ...(o.ctx !== undefined ? { ctx: o.ctx } : {})
+    })
+  }
+
+  /** The id a new session will have, made before its start is checked so the launch gate is asked with it (ruling R16), as
+   *  a create on a past conversation makes its own. Only made: nothing holds it until startNew writes its record. */
+  function freshSessionId(): string {
+    let id = newAcpSessionId()
+    while (sessions.has(id)) id = newAcpSessionId()
+    return id
   }
 
   const checkVersion =
@@ -1120,8 +1133,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     // round, H6): before the holder, the folder and any read of its version
     checkConversationAgent(registration, conversation.store)
     refuseHeldConversation(conversation.id)
-    let id = newAcpSessionId()
-    while (sessions.has(id)) id = newAcpSessionId()
+    const id = freshSessionId()
     claims.set(conversation.id, id)
     try {
       const model = await modelOf(registration, o.modelProfile)
@@ -1369,15 +1381,22 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
 
   /** A new session of `p`'s agent: create's, and a checkpoint restart's (`restart`: the session it is made from, and how
    *  many of that one's turns its briefing carries). `past` (round 3, R10): the past conversation it opens instead of a new
-   *  one, and the id its create claimed it under; a start of it that fails is forgotten, not left failed. */
-  async function startNew(o: AcpSessionCreate, p: Prepared, restart?: { from: string; turns: number; customTitle?: string }, past?: { id: string; conversationId: string }): Promise<HostSession> {
+   *  one, and the id its create claimed it under; a start of it that fails is forgotten, not left failed. `madeId`: the id
+   *  a create or a restart made before its launch gate was asked (freshSessionId, ruling R16). */
+  async function startNew(
+    o: AcpSessionCreate,
+    p: Prepared,
+    restart?: { from: string; turns: number; customTitle?: string },
+    past?: { id: string; conversationId: string },
+    madeId?: string
+  ): Promise<HostSession> {
     const shuttingDown = (): CodedError => coded('the Host is shutting down: no ACP session is started', 'CANCELED')
     // Each wait may outlast the Host: a create it disposed under writes and spawns nothing more
     if (disposed) throw shuttingDown()
     const reg = p.registration
     const runtimeId = await localRuntimeId(d.profileDir)
     if (disposed) throw shuttingDown()
-    let id = past?.id ?? newAcpSessionId()
+    let id = past?.id ?? madeId ?? newAcpSessionId()
     while (sessions.has(id)) id = newAcpSessionId()
     const at = now().toISOString()
     const rec: AcpSessionRecord = {
@@ -1695,7 +1714,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     try {
       const old = s.rec
       const binding = modelBindingOf(old.modelBinding)
-      const p = await prepare(old.agent.instanceId, old.cwd, callerBoxed, binding !== undefined ? { reopen: { binding, accept } } : {})
+      const nextId = freshSessionId()
+      const p = await prepare(old.agent.instanceId, old.cwd, callerBoxed, { ...(binding !== undefined ? { reopen: { binding, accept } } : {}), ctx: { sessionId: nextId } })
       goOn()
       const turns = await turnsOf(s)
       goOn()
@@ -1726,7 +1746,9 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           ...(typeof old.bypass === 'boolean' ? { bypassPermissions: old.bypass } : {})
         },
         p,
-        { from: s.id, turns: turns.length, customTitle: customTitleOf(s.rec) }
+        { from: s.id, turns: turns.length, customTitle: customTitleOf(s.rec) },
+        undefined,
+        nextId
       )
     } finally {
       s.restarting = false
@@ -1787,7 +1809,9 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     async create(o, c) {
       if (disposed) throw new Error('the ACP session manager has been disposed')
       if (o.conversation !== undefined) return createOnConversation(o, o.conversation, c.callerBoxed)
-      return startNew(o, await prepare(o.agentId, o.cwd, c.callerBoxed, o.modelProfile !== undefined ? { modelProfile: o.modelProfile } : {}))
+      const id = freshSessionId()
+      const p = await prepare(o.agentId, o.cwd, c.callerBoxed, { ...(o.modelProfile !== undefined ? { modelProfile: o.modelProfile } : {}), ctx: { sessionId: id } })
+      return startNew(o, p, undefined, undefined, id)
     },
 
     conversationHolder: (conversationId) => ownHolderOf(conversationId),

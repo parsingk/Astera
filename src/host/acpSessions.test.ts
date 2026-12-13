@@ -1556,8 +1556,8 @@ describe('the launch gate', () => {
     expect(spawnedEnv.NO_BROWSER).toBe('true')
     expect(versionEnvs[0].MY_API_KEY).toBe(SECRET)
     expect(versionEnvs[0].MY_REGION).toBe('ap-northeast-2')
-    // Asked once for the one start; a create knows no session id yet
-    expect(asked).toEqual([{}])
+    // Asked once for the one start, with the id the session gets (ruling R16)
+    expect(asked).toEqual([{ sessionId: row.id }])
     await m.stop(row.id)
   })
 
@@ -2052,6 +2052,29 @@ describe('resume and checkpoint restart', () => {
     expect(await m.resume(id, { checkpoint: false }, { callerBoxed: false })).toMatchObject({ lifecycle: 'ready' })
     expect(g.asked.slice(before)).toEqual([{ id: AGENT_ID, ctx: { sessionId: id } }])
     expect(spawns).toHaveLength(2)
+  })
+
+  // Ruling R16: a create and a checkpoint restart ask the gate with the id their new session gets, as a create on a past
+  // conversation and a native resume do, so each credential use names its session
+  it('a create and a checkpoint restart ask the gate with the new session’s id, so each use names it', async () => {
+    const { reg: fake } = registered({ turns: [] })
+    const reg: ExternalReviewer = { ...fake, env: [{ name: 'MY_API_KEY', secret: true }] }
+    const store = agentSecretStore(profileDir)
+    const trust = agentTrust(store)
+    const secrets = agentSecrets(store)
+    await trust.confirm([reg])
+    await secrets.put([{ id: reg.id, name: 'MY_API_KEY', value: 'sk-test-session-r16' }])
+    const uses: Array<{ actor: string; sessionId?: string; action: string }> = []
+    const launch = createLaunchGate({ actor: 'host', registrations: async () => [reg], trust, secrets, recordUse: (u) => void uses.push(u) })
+    const { m, spawns } = managerOf([reg], { launch })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(uses).toEqual([expect.objectContaining({ actor: 'session', sessionId: row.id, action: 'agent.env' })])
+    await lose(m, spawns, row.id)
+    const next = await m.resume(row.id, { checkpoint: true }, { callerBoxed: false })
+    expect(next.id).not.toBe(row.id)
+    expect(m.record(next.id)).toMatchObject({ restartOf: row.id })
+    expect(uses.slice(1)).toEqual([expect.objectContaining({ actor: 'session', sessionId: next.id, action: 'agent.env' })])
+    await m.stop(next.id)
   })
 
   it('an agent that answers initialize with another name or version is refused before session/resume', async () => {
