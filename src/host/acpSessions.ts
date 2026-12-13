@@ -104,7 +104,7 @@ import { mergeOpencodeContent } from '../core/modelProfiles/opencodeConfig'
 import { modelProfileReopen, modelProfileStart, type ConversationModel, type ModelProfileStart } from '../core/modelProfiles/start'
 import { modelBindingOf } from '../core/modelProfiles/store'
 import type { ModelBinding, ModelProfilesPort } from '../core/modelProfiles/types'
-import { addModelUsage, modelUsageKeyOf, modelUsageRowsOf, observedModelOfOptions } from '../core/modelProfiles/usage'
+import { addModelUsage, answerUsageKeyOf, modelUsageRowsOf, observedModelOfOptions } from '../core/modelProfiles/usage'
 import { tokensOf } from '../core/acp/client'
 
 export type { AcpSessionCreate } from '../core/orchestration/command'
@@ -664,17 +664,21 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     return true
   }
 
-  /** What an OpenCode chat's turn reported of its usage in its prompt result, added to its record by model (model profiles
-   *  design 3.9): under the binding it was started on, else under the model its model option names now (`provider/model`
-   *  split at the first `/`), else under the unknown provider. A result with no `usage` adds nothing. Another agent's chat
-   *  keeps none: the new fields are OpenCode's alone, and its option need not name a provider. */
+  /** What an OpenCode chat's turn reported of its usage in its prompt result, added to its record by the model that answered
+   *  (model profiles design 3.9, ruling 20), as a terminal's answers are (answerUsageKeyOf): the model its model option
+   *  names now (`provider/model` split at the first `/`). Under the binding it was started on while that is the binding's
+   *  model or the option names none; any other model on no profile, billing unknown; with neither, the unknown provider.
+   *  A result with no `usage` adds nothing. Another agent's chat keeps none: the new fields are OpenCode's alone, and its
+   *  option need not name a provider. */
   function keepTurnUsage(s: Live, reported: unknown): void {
     if (reported === undefined || s.rec.agent.id !== OPENCODE_CATALOG_ID) return
+    // Tokens only, never a cost: the cost OpenCode reports (usage_update) is the session's running total, not the turn's,
+    // so adding it at each turn would count it again; the prompt result carries none
     const tokens = tokensOf(reported)
     // The option is the agent's own text: kept redacted, as every agent text shown is, so each reader serves the same
     const seen = observedModelOfOptions(s.rec.configOptions)
     const observed = seen && { modelProviderId: redactAgentText(seen.modelProviderId, MODEL_MAX), modelId: redactAgentText(seen.modelId, MODEL_MAX) }
-    const key = modelUsageKeyOf(s.rec.agent.instanceId, modelBindingOf(s.rec.modelBinding), observed)
+    const key = answerUsageKeyOf(s.rec.agent.instanceId, modelBindingOf(s.rec.modelBinding), observed)
     s.rec.usage = addModelUsage(modelUsageRowsOf(s.rec.usage), key, tokens ? { tokens } : {})
     void persist(s)
   }

@@ -2312,6 +2312,33 @@ describe('agent terminals: usage by model from OpenCode’s store (model profile
     expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(3)
   })
 
+  it('an ended session keeps the usage last read, and its store is not read again', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    const file = seed(dataHome, [['gpt-oss:20b', 10]])
+    let at = AT.getTime()
+    const { m, ptys } = managerOf(profileDir, [OPENCODE], { ...V2, now: () => new Date(at), env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    expect(attemptsOf(await m.modelUsageOf(row.id))).toBe(1)
+    ptys.exit(ptys.opened[0].id)
+    await until(() => m.list().find((r) => r.id === row.id)?.alive === false)
+    // Another OpenCode on the same store wrote since; this session ended before it, and its usage is what it was
+    append(file, 'gpt-oss:20b', 5)
+    at += 60_000
+    expect(attemptsOf(await m.modelUsageOf(row.id, { fresh: true }))).toBe(1)
+  })
+
+  it("redacts the store's model names, as a chat's are: the totals and the last answer's", async () => {
+    const { profileDir, cwd, root } = folders()
+    const dataHome = path.join(root, 'scratch-data')
+    seed(dataHome, [['password=hunter2', 10]])
+    const { m } = managerOf(profileDir, [OPENCODE], { ...V2, env: () => ({ PATH: '/usr/bin', XDG_DATA_HOME: dataHome }), homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: OPENCODE.id, cwd, conversation: { id: SES, store: 'opencode-v2' } }, { callerBoxed: false })
+    const got = await m.modelUsageOf(row.id)
+    expect(got?.totals.map((r) => r.modelId)).toEqual(['password=[redacted]'])
+    expect(got?.last).toEqual({ modelProviderId: 'ollama', modelId: 'password=[redacted]' })
+  })
+
   it('a store that cannot be read gives null, told in the Host’s log once for the session', async () => {
     const { profileDir, cwd, root } = folders()
     const db = path.join(root, 'broken.db')

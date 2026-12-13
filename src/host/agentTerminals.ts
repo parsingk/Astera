@@ -54,6 +54,7 @@ import { catalogIdOf } from '../core/agents/catalog'
 import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
 import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
 import { readOpencodeUsage, type OpencodeUsage } from '../core/agentHistory/opencodeUsage'
+import { redactAgentText } from '../core/acp/shared'
 import type { AgentHistoryStore } from '../core/agentHistory/types'
 import { agentErrorOf } from '../core/agents/errors'
 import { isAgentTerminalId, newAgentTerminalId, newOpencodeSessionId, TERMINAL_PRESETS } from '../core/agentTerminals/ids'
@@ -173,6 +174,8 @@ const WATCH_SETTLE_MS = 30
 /** How long an OpenCode session's store read stands although the store changed since, for the status bar's polls: each
  *  read copies the whole database. */
 const USAGE_READ_MIN_MS = 15_000
+/** The longest model name a usage read keeps, as a chat's (remoteSessions.ts ACP_MODEL_MAX). */
+const MODEL_TEXT_MAX = 200
 const TERMINAL_NAMES = REVIEWER_PRESETS.filter((p) => TERMINAL_PRESETS.has(p.key))
   .map((p) => p.name)
   .join(' and ')
@@ -550,6 +553,15 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   /** A session folder whose start failed, removed as far as it can be. */
   const discard = (dir: string): Promise<void> => fs.rm(dir, { recursive: true, force: true }).catch(() => {})
 
+  /** The store's model names are OpenCode's own text: redacted, as a chat's model is (remoteSessions.ts ACP_MODEL_MAX). */
+  function redactedUsage(u: OpencodeUsage): OpencodeUsage {
+    const text = (t: string): string => redactAgentText(t, MODEL_TEXT_MAX)
+    return {
+      totals: u.totals.map((r) => ({ ...r, modelProviderId: text(r.modelProviderId), modelId: r.modelId === null ? null : text(r.modelId) })),
+      last: u.last && { modelProviderId: text(u.last.modelProviderId), modelId: text(u.last.modelId) }
+    }
+  }
+
   /** The store's size and modification times, its WAL's too: what changes when OpenCode writes. Null when it is not there. */
   async function storeStamp(dbPath: string): Promise<string | null> {
     const db = await fs.stat(dbPath).catch(() => null)
@@ -559,16 +571,18 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   }
 
   /** AgentTerminalsPort.modelUsageOf. OpenCode reads the environment its session was started with (its XDG_DATA_HOME /
-   *  OPENCODE_DB), not the Host's bare one, so the store is found as lastAnswer finds it. */
+   *  OPENCODE_DB), not the Host's bare one, so the store is found as lastAnswer finds it. A session that ended keeps what
+   *  was last read for it: nothing it ran adds to its store any more. */
   async function modelUsageOf(id: string, o: { fresh?: boolean } = {}): Promise<OpencodeUsage | null> {
     const s = sessions.get(id)
     const conversation = s?.rec.conversationId
     if (s === undefined || s.rec.preset !== 'opencode' || !conversation) return null
+    const held = usageReads.get(id)
+    if (!s.alive && held !== undefined && held.conversation === conversation) return held.value
     const dbPath = opencodeDbPath(d.env(s.rec.cwd), d.homedir?.() ?? osHomedir())
     const stamp = await storeStamp(dbPath)
     if (stamp === null) return null
     const at = now().getTime()
-    const held = usageReads.get(id)
     if (held !== undefined && held.dbPath === dbPath && held.conversation === conversation && (held.stamp === stamp || (o.fresh !== true && at - held.at < USAGE_READ_MIN_MS)))
       return held.value
     const pending = usagePending.get(id)
@@ -583,8 +597,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
         log(`agent terminal ${id}: ${m}`)
       }
     })
-      .then((value) => {
-        if (value !== null) usageUnread.delete(id)
+      .then((read) => {
+        if (read !== null) usageUnread.delete(id)
+        const value = read && redactedUsage(read)
         usageReads.set(id, { dbPath, conversation, stamp, at, value })
         return value
       })

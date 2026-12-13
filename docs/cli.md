@@ -2636,8 +2636,12 @@ astera tasks add --run <runId> --spec "fix the parser" --external-agent ext_0a1b
 
 **An OpenCode session's usage is kept by model.** `sessions read` of an OpenCode chat or terminal carries
 `modelUsage`: one entry per model it ran on (the fields of `runs get`'s `externalUsage`), with the answers that
-reported and their tokens. A chat's comes from what OpenCode reported at the end of each turn; a terminal's is read from
-OpenCode's own conversation store, never written. `sessions facts` carries the same, and `observedModel`, the model
+reported and their tokens. Each answer counts under the model that gave it: under the session's model profile while
+that is the profile's model, and on no profile (`billingKind` `unknown`) after another was picked. A chat's comes from
+what OpenCode reported at the end of each turn; a terminal's is read from OpenCode's own conversation store, never
+written, and an ended terminal keeps what was last read. A terminal's costs are OpenCode's own US-dollar figures (a
+cost of 0 is left out), and a chat's usage carries no cost: what OpenCode reports of it is the session's running total,
+not a turn's. `sessions facts` carries the same, and `observedModel`, the model
 OpenCode says the session runs on now (a chat's model setting, a terminal's last answer), which can differ from its
 profile's after `/models`. Each is left out when nothing is known or the store cannot be read; `sessions list` rows and
 any other agent's sessions carry neither.

@@ -45,6 +45,15 @@ export function modelUsageKeyOf(agentId: string, binding?: ModelBinding | null, 
   return { agentId, modelProviderId: UNKNOWN_MODEL_PROVIDER, modelId: null, modelProfileId: null, runtimeId: LOCAL_RUNTIME, billingKind: 'unknown' }
 }
 
+/** The row an answer's usage goes to (ruling 20, design 3.9): the model that gave it. The binding's, under its profile, when
+ *  that model is the binding's or the answer names none; any other model on no profile, billing unknown, though the
+ *  session was started on a profile (a person picked another with `/models` or the model setting). A chat's turn and a
+ *  terminal's answer key so alike. */
+export function answerUsageKeyOf(agentId: string, binding: ModelBinding | null | undefined, answered: ObservedModel | null): ModelUsageKey {
+  const bound = binding && (answered === null || (answered.modelProviderId === binding.modelProviderId && answered.modelId === binding.modelId))
+  return bound ? modelUsageKeyOf(agentId, binding) : modelUsageKeyOf(agentId, undefined, answered)
+}
+
 /** OpenCode's `provider/model` (its `model` config option's value) split at the first `/`; null for a value that does not
  *  name both. */
 export function observedModelOf(value: unknown): ObservedModel | null {
@@ -165,13 +174,15 @@ export function modelUsageRowsOf(v: unknown): ModelUsageTotal[] {
 }
 
 /** The tokens of all the rows, as one number for the status bar: each row's total, or its input and output when it kept no
- *  total. Undefined when no row knows a count, never 0. */
+ *  total or a smaller one (a row's total sums only the answers that reported one, its input and output every answer's).
+ *  Undefined when no row knows a count, never 0. */
 export function modelUsageTokens(totals: readonly ModelUsageTotal[] | undefined): number | undefined {
   let sum: number | undefined
   for (const r of totals ?? []) {
     const t = r.tokens
     if (!t) continue
-    const n = t.total ?? (t.input !== undefined || t.output !== undefined ? (t.input ?? 0) + (t.output ?? 0) : undefined)
+    const inOut = t.input !== undefined || t.output !== undefined ? (t.input ?? 0) + (t.output ?? 0) : undefined
+    const n = t.total === undefined ? inOut : inOut !== undefined && t.total < inOut ? inOut : t.total
     if (n !== undefined) sum = (sum ?? 0) + n
   }
   return sum

@@ -2,7 +2,7 @@
 // in the units the agent reported. Nothing is priced and nothing is filled in: a usage with no tokens counts an attempt
 // and no zeros, and a run with no binding is the `unknown` row, never another model's.
 import { describe, it, expect } from 'vitest'
-import { addModelUsage, addModelUsageTotal, modelUsageKeyOf, modelUsageRowsOf, modelUsageTokens, observedModelOf, observedModelOfOptions, type ModelUsageTotal } from './usage'
+import { addModelUsage, addModelUsageTotal, answerUsageKeyOf, modelUsageKeyOf, modelUsageRowsOf, modelUsageTokens, observedModelOf, observedModelOfOptions, type ModelUsageTotal } from './usage'
 import type { ModelBinding } from './types'
 
 const BINDING: ModelBinding = {
@@ -36,6 +36,26 @@ describe('modelUsageKeyOf', () => {
       runtimeId: 'local',
       billingKind: 'unknown'
     })
+  })
+})
+
+// Ruling 20 (design 3.9): an answer counts under the model that gave it. The binding's profile only while that model is
+// the binding's, or when the answer names none; any other model on no profile, billing unknown. A chat and a terminal
+// both key so.
+describe('answerUsageKeyOf', () => {
+  const GPT = { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }
+  const QWEN = { modelProviderId: 'ollama', modelId: 'qwen3:4b' }
+  it("is the binding's key when the answer's model is the binding's, or the answer names none", () => {
+    expect(answerUsageKeyOf('ext_a', BINDING, GPT)).toEqual(modelUsageKeyOf('ext_a', BINDING))
+    expect(answerUsageKeyOf('ext_a', BINDING, null)).toEqual(modelUsageKeyOf('ext_a', BINDING))
+  })
+  it('is the answering model on no profile, billing unknown, when it is another model or another provider', () => {
+    expect(answerUsageKeyOf('ext_a', BINDING, QWEN)).toEqual({ agentId: 'ext_a', modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown' })
+    expect(answerUsageKeyOf('ext_a', BINDING, { modelProviderId: 'lmstudio', modelId: 'gpt-oss:20b' })).toMatchObject({ modelProviderId: 'lmstudio', modelProfileId: null, billingKind: 'unknown' })
+  })
+  it('with no binding, the answering model, else the unknown key', () => {
+    expect(answerUsageKeyOf('ext_a', undefined, QWEN)).toEqual(modelUsageKeyOf('ext_a', undefined, QWEN))
+    expect(answerUsageKeyOf('ext_a', undefined, null)).toEqual({ agentId: 'ext_a', ...UNKNOWN })
   })
 })
 
@@ -118,6 +138,11 @@ describe('modelUsageTokens', () => {
   it('sums each row’s total, or its input and output when it has no total', () => {
     expect(modelUsageTokens([{ ...key, attempts: 1, tokens: { total: 12, input: 10, output: 2 } }, { ...key, modelProviderId: 'x', attempts: 1, tokens: { input: 5, output: 3 } }])).toBe(20)
     expect(modelUsageTokens([{ ...key, attempts: 1, tokens: { input: 5 } }])).toBe(5)
+  })
+  it('takes input and output over a total smaller than them: a total only some of the answers reported', () => {
+    expect(modelUsageTokens([{ ...key, attempts: 2, tokens: { input: 15, output: 3, total: 12, thought: 3 } }])).toBe(18)
+    // A total over them (reasoning counted in it) stands
+    expect(modelUsageTokens([{ ...key, attempts: 1, tokens: { input: 10, output: 2, total: 15 } }])).toBe(15)
   })
   it('is undefined when no row knows a count, never 0', () => {
     expect(modelUsageTokens(undefined)).toBeUndefined()

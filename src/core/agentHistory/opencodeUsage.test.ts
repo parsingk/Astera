@@ -85,6 +85,19 @@ describe('1.19.6', () => {
     })
   })
 
+  it("counts only the assistant's answers: a person's message with tokens and a model of its own is not one", async () => {
+    seedV1([
+      ['m1', SES, 1, { role: 'user', modelID: 'qwen3:4b', providerID: 'ollama', tokens: { total: 50, input: 50, output: 0 }, cost: 1 }],
+      ['m2', SES, 2, v1Answer('gpt-oss:20b', { total: 5, input: 4, output: 1 })],
+      ['m3', SES, 3, { role: 'user', modelID: 'qwen3:4b', providerID: 'ollama', tokens: { total: 7, input: 7, output: 0 } }]
+    ])
+    const got = await readOpencodeUsage(dbPath, SES, { agentId: AGENT })
+    expect(got).toEqual({
+      totals: [{ agentId: AGENT, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', ...NO_PROFILE, attempts: 1, tokens: { total: 5, input: 4, output: 1 } }],
+      last: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }
+    })
+  })
+
   it('skips a message without tokens, and a line that is not JSON', async () => {
     seedV1([
       ['m1', SES, 1, v1Answer('gpt-oss:20b', { total: 5, input: 4, output: 1 })],
@@ -145,6 +158,27 @@ describe('2.5.1', () => {
     seedV2([['m1', SES, 'assistant', 1, { tokens: { input: 1, output: 1 } }]])
     const got = await readOpencodeUsage(dbPath, SES, { agentId: AGENT })
     expect(got).toEqual({ totals: [{ agentId: AGENT, modelProviderId: 'unknown', modelId: null, ...NO_PROFILE, attempts: 1, tokens: { input: 1, output: 1 } }], last: null })
+  })
+
+  // Ruling 20: the rule a chat keys by too. An answer that names no model, from a terminal started on a profile, is the
+  // profile's
+  it('a message without a model, in a terminal on a profile, counts under the profile', async () => {
+    seedV2([['m1', SES, 'assistant', 1, { tokens: { input: 1, output: 1 } }]])
+    const got = await readOpencodeUsage(dbPath, SES, { agentId: AGENT, binding: BINDING })
+    expect(got?.totals.map((r) => [r.modelProviderId, r.modelId, r.modelProfileId, r.billingKind])).toEqual([['ollama', 'gpt-oss:20b', 'mp_0123456789ab', 'local']])
+  })
+
+  it('counts only the assistant messages: no other type, though it carries tokens and a model', async () => {
+    seedV2([
+      ['m1', SES, 'synthetic', 1, v2Answer('qwen3:4b', { input: 40, output: 4, reasoning: 0, cache: { read: 0, write: 0 } })],
+      ['m2', SES, 'assistant', 2, v2Answer('gpt-oss:20b', { input: 9, output: 1, reasoning: 0, cache: { read: 0, write: 0 } })],
+      ['m3', SES, 'user', 3, v2Answer('qwen3:4b', { input: 6, output: 0, reasoning: 0, cache: { read: 0, write: 0 } })]
+    ])
+    const got = await readOpencodeUsage(dbPath, SES, { agentId: AGENT })
+    expect(got).toEqual({
+      totals: [{ agentId: AGENT, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', ...NO_PROFILE, attempts: 1, tokens: { input: 9, output: 1, thought: 0, cachedRead: 0, cachedWrite: 0 } }],
+      last: { modelProviderId: 'ollama', modelId: 'gpt-oss:20b' }
+    })
   })
 
   it('a session with no answer yet has no rows and no model', async () => {

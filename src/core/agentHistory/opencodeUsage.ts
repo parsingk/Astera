@@ -10,7 +10,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { AcpUsage } from '../acp/usage'
 import type { ModelBinding } from '../modelProfiles/types'
-import { addModelUsage, modelUsageKeyOf, type ModelUsageTotal, type ObservedModel } from '../modelProfiles/usage'
+import { addModelUsage, answerUsageKeyOf, type ModelUsageTotal, type ObservedModel } from '../modelProfiles/usage'
 import { jsonOf, storeOf } from './opencodeStore'
 import { withDbSnapshot } from './snapshot'
 
@@ -85,8 +85,9 @@ function answersOf(db: DatabaseSync, sessionId: string): Answer[] | null {
 
 /**
  * The usage of OpenCode session `sessionId` by model, and the model of its last answer. An answer with no tokens is not
- * counted (its model still counts as the last); one on the model of `binding` (the profile the terminal was started on)
- * goes under that profile, any other on no profile. `agentId`: the terminal's registration; absent, `opencode`.
+ * counted (its model still counts as the last); each is keyed by answerUsageKeyOf: on the model of `binding` (the profile
+ * the terminal was started on), or naming none, under that profile, any other on no profile. `agentId`: the terminal's
+ * registration; absent, `opencode`.
  * Null for a store that is not there, cannot be read (told through `log`) or holds tables this reader does not know:
  * never zeros in its place.
  */
@@ -98,14 +99,12 @@ export async function readOpencodeUsage(
   const answers = await withDbSnapshot(dbPath, (db) => answersOf(db, sessionId), { log: o.log })
   if (answers === null) return null
   const agentId = o.agentId ?? 'opencode'
-  const b = o.binding
   let totals: ModelUsageTotal[] = []
   let last: ObservedModel | null = null
   for (const a of answers) {
     if (a.model) last = a.model
     if (!a.tokens) continue
-    const bound = b !== undefined && a.model !== null && a.model.modelProviderId === b.modelProviderId && a.model.modelId === b.modelId ? b : undefined
-    totals = addModelUsage(totals, modelUsageKeyOf(agentId, bound, a.model), { tokens: a.tokens, ...(a.cost !== undefined ? { cost: { amount: a.cost, currency: OPENCODE_CURRENCY } } : {}) })
+    totals = addModelUsage(totals, answerUsageKeyOf(agentId, o.binding, a.model), { tokens: a.tokens, ...(a.cost !== undefined ? { cost: { amount: a.cost, currency: OPENCODE_CURRENCY } } : {}) })
   }
   return { totals, last }
 }

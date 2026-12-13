@@ -2956,15 +2956,17 @@ describe('a model profile', () => {
 
   // Task 9 (design 3.9): what OpenCode's prompt result reports of each turn adds to the record, by model
   describe('usage by model', () => {
-    const OC_MODEL = { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'ollama/qwen3:4b', options: [{ value: 'ollama/qwen3:4b', name: 'qwen3:4b' }] }
-    /** The scripted agent offering OpenCode's model option at session/new, each prompt answering the next of `usages` as
-     *  its result's `usage` (none for undefined). `opencode`: registered as OpenCode's preset, else as another agent. */
-    function reporting(usages: Array<Record<string, unknown> | undefined>, opencode = true) {
+    /** OpenCode's model option, its current value `model` (`provider/model`). */
+    const ocModel = (model = 'ollama/qwen3:4b') => ({ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: model, name: model.slice(model.indexOf('/') + 1) }] })
+    /** The scripted agent offering OpenCode's model option at session/new (on `model`), each prompt answering the next of
+     *  `usages` as its result's `usage` (none for undefined). `opencode`: registered as OpenCode's preset, else as another
+     *  agent. */
+    function reporting(usages: Array<Record<string, unknown> | undefined>, opencode = true, model?: string) {
       let n = 0
       const a = scriptedAgent({
         on: (msg, say) => {
           if (msg.method === 'session/new') {
-            setImmediate(() => say({ id: msg.id, result: { sessionId: 's1', configOptions: [OC_MODEL] } }))
+            setImmediate(() => say({ id: msg.id, result: { sessionId: 's1', configOptions: [ocModel(model)] } }))
             return true
           }
           if (msg.method === 'session/prompt') {
@@ -2986,16 +2988,29 @@ describe('a model profile', () => {
       await until(() => m.record(id)?.lifecycle === 'ready')
     }
 
-    it("adds each turn's prompt-result usage under the session's binding, and keeps it in the record on the disk", async () => {
-      const a = reporting([{ inputTokens: 10, outputTokens: 2, totalTokens: 12 }, { inputTokens: 5, outputTokens: 1, thoughtTokens: 3 }])
+    it("adds each turn's prompt-result usage under the session's binding while its model option names the profile's model, and keeps it in the record on the disk", async () => {
+      const a = reporting([{ inputTokens: 10, outputTokens: 2, totalTokens: 12 }, { inputTokens: 5, outputTokens: 1, thoughtTokens: 3, totalTokens: 9 }], true, 'ollama/gpt-oss:20b')
       const { m } = managerOf([a.reg], { spawn: a.factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH }), modelProfiles: portOf([GPT]).port })
       const row = await m.create({ agentId: AGENT_ID, cwd, modelProfile: GPT.id }, { callerBoxed: false })
       expect(m.record(row.id)).not.toHaveProperty('usage')
       await turn(m, row.id)
       await turn(m, row.id)
-      const usage = [{ agentId: AGENT_ID, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: GPT.id, runtimeId: 'local', billingKind: 'local', attempts: 2, tokens: { input: 15, output: 3, total: 12, thought: 3 } }]
+      const usage = [{ agentId: AGENT_ID, modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: GPT.id, runtimeId: 'local', billingKind: 'local', attempts: 2, tokens: { input: 15, output: 3, total: 21, thought: 3 } }]
       expect(m.record(row.id)?.usage).toEqual(usage)
       await until(async () => JSON.stringify((await onDisk(row.id))?.usage) === JSON.stringify(usage))
+      await m.stop(row.id)
+    })
+
+    // Ruling 20 (design 3.9): the model that answered, as for a terminal. A chat on a profile whose model option names
+    // another model (a person picked it) counts that model's turns on no profile, billing unknown
+    it("a turn on a model other than the binding's goes under the model that answered, on no profile", async () => {
+      const a = reporting([{ inputTokens: 4, outputTokens: 2, totalTokens: 6 }])
+      const { m } = managerOf([a.reg], { spawn: a.factory, checkVersion: V2, env: () => ({ PATH: process.env.PATH }), modelProfiles: portOf([GPT]).port })
+      const row = await m.create({ agentId: AGENT_ID, cwd, modelProfile: GPT.id }, { callerBoxed: false })
+      await turn(m, row.id)
+      expect(m.record(row.id)?.usage).toEqual([
+        { agentId: AGENT_ID, modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { input: 4, output: 2, total: 6 } }
+      ])
       await m.stop(row.id)
     })
 
