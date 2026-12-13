@@ -458,6 +458,7 @@ const NOT_FORWARDED = [
   'readUnderstanding',
   'readAgentProfiles',
   'modelProfiles',
+  'reviewerSettings',
   'appWideYolo',
   'changes',
   'readExternalLog',
@@ -619,6 +620,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // Ollama, never the app's. A check asks the Ollama for its model list and one model's facts, and leaves nothing outside
   // the call.
   modelProfiles: false,
+  // NOT_FORWARDED as well (model profiles design 3.11): a read of this Host's app-settings.json for Settings › 검토자,
+  // never the app's. It leaves nothing outside the call.
+  reviewerSettings: false,
   // NOT_FORWARDED as well (Agent Profiles final review): a read of this Host's app-settings.json, the file its spawns
   // read the bypass from, never the app's. It leaves nothing outside the call.
   appWideYolo: false,
@@ -780,6 +784,9 @@ export function hostOrchDeps(a: {
   /** The model profile store and its Ollama check (model profiles design 3.3): this Host's model-profiles.json, read per
    *  call. Absent: a session named with a model profile is refused as MODEL_PROFILE_UNKNOWN. */
   modelProfiles?: OrchServerDeps['modelProfiles']
+  /** Settings › 검토자 from this Host's app-settings.json, read per call by `tasks review` (model profiles design 3.11).
+   *  Absent: only a Task's own ask for a different model is told in its answer. */
+  reviewerSettings?: OrchServerDeps['reviewerSettings']
   /** Whether this Host's app-settings.json skips permission checks, read per call when an agent starts work as a profile
    *  that runs without them. Absent: such a caller is refused. */
   appWideYolo?: OrchServerDeps['appWideYolo']
@@ -1515,6 +1522,7 @@ export function hostOrchDeps(a: {
     ...(a.readUnderstanding ? { readUnderstanding: a.readUnderstanding } : {}),
     ...(a.readAgentProfiles ? { readAgentProfiles: a.readAgentProfiles } : {}),
     ...(a.modelProfiles ? { modelProfiles: a.modelProfiles } : {}),
+    ...(a.reviewerSettings ? { reviewerSettings: a.reviewerSettings } : {}),
     ...(a.appWideYolo ? { appWideYolo: a.appWideYolo } : {}),
     ...(a.changes ? { changes: a.changes } : {}),
     ...(a.readExternalLog ? { readExternalLog: a.readExternalLog } : {}),

@@ -31,7 +31,8 @@ import { FAILURE_LIMIT, MAX_REVIEW_ROUNDS, type CheckResult, type Dispatch, type
 import { parseArgs } from './cliArgs'
 import { publicFor } from './cliPublic'
 import { lifecycleToStart, slotsToFill } from './schedule'
-import { stateWord } from './cliHuman'
+import { humanFor, stateWord } from './cliHuman'
+import { DIFFERENT_MODEL_REFUSAL } from './reviewer'
 import { outcomeOf, runningRunCount } from './running'
 import { isQueueableReport } from './pendingReports'
 import { DEFAULT_BLOCKING_SEVERITY, checkConfigIdsOf } from './convergence'
@@ -13554,6 +13555,39 @@ describe('tasks-review (task-review)', () => {
     const gone = setup(onModel(seeded({}, { reviewer: { agentId: EXT_B.id, modelProfileId: 'mp_aaaaaaaaaaaa' } })))
     withProfiles(gone, [])
     expect(body(await gone.as(person, { task: 'tA', reviewer: EXT_B.id })).review.independence.model).toBe('model-unknown')
+    // Fix round 1, ruling 6: an archived profile starts no review, so its model is unknown too
+    const archived = setup(onModel(seeded({}, { reviewer: { agentId: EXT_B.id, modelProfileId: 'mp_aaaaaaaaaaaa' } })))
+    withProfiles(archived, [{ ...profile('mp_aaaaaaaaaaaa', 'qwen3:4b'), status: 'archived' } as never])
+    expect(body(await archived.as(person, { task: 'tA', reviewer: EXT_B.id })).review.independence.model).toBe('model-unknown')
+  })
+
+  // Fix round 1, ruling 6: when the Task or Settings requires a different model and the reviewer's is not known to differ,
+  // the answer says the review will be refused when it starts; nothing else of the answer changes
+  it('says the review will be refused when a different model is required and the reviewer’s is not known to differ', async () => {
+    type WithRefusal = { review: { modelRefusal?: string; independence: { model: string } } }
+    const settings = (x: ReturnType<typeof setup>, on: boolean) =>
+      Object.assign(x.deps, { reviewerSettings: async () => ({ reviewers: [], reviewBy: null, ...(on ? { reviewRequireDifferentModel: true } : {}) }) })
+    // The Task asks: ext_B on no profile has an unknown model
+    const byTask = setup(seeded({}, { requireDifferentModel: true }))
+    const r = await byTask.as(person, { task: 'tA', reviewer: EXT_B.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect((r.body as WithRefusal).review.modelRefusal).toContain(DIFFERENT_MODEL_REFUSAL)
+    expect(byTask.task().status).toBe('reviewing')
+    expect(humanFor('tasks-review', r.body as Record<string, unknown>)).toContain('the review will be refused when it starts')
+    expect((publicFor('tasks-review', r.body) as WithRefusal).review.modelRefusal).toBe((r.body as WithRefusal).review.modelRefusal)
+    // Settings ask: the same
+    const bySettings = setup(seeded())
+    settings(bySettings, true)
+    expect((body(await bySettings.as(person, { task: 'tA', reviewer: EXT_B.id })) as unknown as WithRefusal).review.modelRefusal).toContain(DIFFERENT_MODEL_REFUSAL)
+    // Neither asks, or the models are known to differ: nothing is said
+    const neither = setup(seeded())
+    settings(neither, false)
+    expect(body(await neither.as(person, { task: 'tA', reviewer: EXT_B.id })).review).not.toHaveProperty('modelRefusal')
+    const OLLAMA = { profileId: 'mp_cccccccccccc', revision: 1, name: 'W', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local' as const, authKind: 'local-no-auth' as const }
+    const differs = setup({ ...seeded({}, { requireDifferentModel: true }), dispatches: seeded().dispatches.map((d) => (d.id === 'dA1' ? { ...d, modelBinding: OLLAMA } : d)) })
+    const ok = await differs.as(person, { task: 'tA', reviewer: 'x1' })
+    expect(body(ok).review.independence.model).toBe('different-model')
+    expect(body(ok).review).not.toHaveProperty('modelRefusal')
   })
 })
 
@@ -13613,6 +13647,19 @@ describe('--require-different-model on task-create, tasks add and tasks delegate
     expect(deps.getState().tasks).toHaveLength(1)
     const plain = await as('tasks-delegate', { ...without, key: 'k2' })
     expect((plain.body as { task: Task }).task).not.toHaveProperty('requireDifferentModel')
+  })
+
+  // Fix round 1, ruling 1: a Task added to a Job's plan keeps the ask in the copy each Run of the Job makes
+  it('a Task in a Job’s plan keeps it in the copy the Job’s Run makes', async () => {
+    const initial: OrchState = { ...emptyState(), jobs: [{ id: 'jP', objective: 'o', cwd: 'D:/p', createdAt: NOW }] }
+    const deps = makeDeps(initial)
+    const planned = await handleCommand(deps, person, 'tasks-add', { job: 'jP', spec: 's', account: 'acc1', review: true, requireDifferentModel: true })
+    expect(planned.status, JSON.stringify(planned.body)).toBe(200)
+    expect(planned.body).toMatchObject({ jobId: 'jP', requireDifferentModel: true })
+    const ran = await handleCommand(deps, person, 'jobs-run', { id: 'jP' })
+    expect(ran.status, JSON.stringify(ran.body)).toBe(200)
+    const copy = deps.getState().tasks.find((t) => t.runId !== undefined)
+    expect(copy).toMatchObject({ requireDifferentModel: true, reviewRequested: true })
   })
 
   it('the CLI reads the bare flag on tasks add and tasks delegate, and the public Task shows it', async () => {

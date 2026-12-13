@@ -13,6 +13,7 @@ import { AUDIT_COMMANDS, type HostAudit } from './audit/auditCommands'
 import { FINDINGS_COMMANDS, type HostFindings } from './findings/commands'
 import { readAgentProfiles } from '../core/agentProfiles/store'
 import { readAgentPermissionMode } from '../core/settings/agentPermissionMode'
+import { readReviewerSettings } from '../core/settings/externalReviewersFile'
 import type { PluginManager } from './plugins/manager'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
@@ -984,6 +985,8 @@ export function createHostOrch(a: {
       // The app-wide mode from the same app-settings.json this Host's spawns read the bypass from, asked when an agent
       // starts work as a profile that runs without permission checks (Agent Profiles final review)
       appWideYolo: async () => (await readAgentPermissionMode(path.join(a.profileDir, 'app-settings.json'))) === 'yolo',
+      // Settings › 검토자 from the same file, for `tasks review` to say whether its review will be refused for its model
+      reviewerSettings: () => readReviewerSettings(path.join(a.profileDir, 'app-settings.json')),
       ...(a.changes ? { changes: a.changes } : {}),
       // An external agent's turn log is a file this Host's driver writes in its own profile (exec/externalWork.ts), so
       // `tasks-output` reads it here, with no app. A log that is not there is null; any other failure throws.

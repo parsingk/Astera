@@ -28,7 +28,7 @@ import { externalReviewIo } from './externalReviewIo'
 import { sweepStaleSpecFiles } from './specFiles'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import type { ModelBinding, ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
-import { DIFFERENT_MODEL_REFUSAL } from '../reviewer'
+import { DIFFERENT_MODEL_ADVICE, DIFFERENT_MODEL_REFUSAL } from '../reviewer'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const AGENT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -130,8 +130,9 @@ interface RigOpts {
   modelProfiles?: ModelProfilesPort
   /** A reviewer command the fake agent answers besides the rig's own (an OpenCode registration's `opencode`) */
   fakeCommand?: string
-  /** The work was an external agent's, on this model (model profiles design 3.4): its Dispatch's agent and binding */
-  implModel?: ModelBinding
+  /** The work was an external agent's, on this model (model profiles design 3.4): its Dispatch's agent and binding; null
+   *  for one that ran on no model profile */
+  implModel?: ModelBinding | null
   /** A different model is required (model profiles design 3.11): by the Task, or by Settings › 검토자 */
   requireDifferent?: 'task' | 'settings'
 }
@@ -166,12 +167,12 @@ function rig(o: RigOpts = {}) {
     const git = o.implGit
     state = { ...state, dispatches: state.dispatches.map((x) => (x.id === d.value.id ? { ...x, git } : x)) }
   }
-  if (o.implModel) {
-    const modelBinding = o.implModel
+  if (o.implModel !== undefined) {
+    const bound = o.implModel !== null ? { modelBinding: o.implModel } : {}
     state = {
       ...state,
       dispatches: state.dispatches.map((x) =>
-        x.id === d.value.id ? { ...x, externalAgent: { id: 'ext_0000000a', name: 'Worker' }, accountId: '', sessionId: 'acp:0a0a0a0a', modelBinding } : x
+        x.id === d.value.id ? { ...x, externalAgent: { id: 'ext_0000000a', name: 'Worker' }, accountId: '', sessionId: 'acp:0a0a0a0a', ...bound } : x
       )
     }
   }
@@ -1381,6 +1382,18 @@ describe('an external review on a model profile', () => {
       expect(independenceIn(h)).toBe('same-model')
       // Settings' reviewer: its question is not one `tasks review` answers
       expect(h.state().gates.find((g) => g.status === 'open')?.chosenReviewer).toBeUndefined()
+    })
+
+    // Fix round 1, ruling 5: work on no model profile has an unknown model, so no reviewer would do: the advice says so
+    it('required by Settings alone: work whose own model is unknown is refused with advice on the work, never spawning', async () => {
+      const mp = port([profileOf(MP_B)])
+      const h = rig({ reviewer: OC, fakeCommand: 'opencode', reviewByModelProfile: MP_B, modelProfiles: mp.port, implModel: null, requireDifferent: 'settings' })
+      await h.run()
+      expect(h.task().status).toBe('blocked')
+      expect(h.spawned).toEqual([])
+      expect(h.gateText()).toContain(DIFFERENT_MODEL_REFUSAL)
+      expect(h.gateText()).toContain(DIFFERENT_MODEL_ADVICE.workUnknown)
+      expect(h.gateText()).not.toContain(DIFFERENT_MODEL_ADVICE.settings)
     })
 
     it('required by Settings alone: a reviewer on another Ollama model than the work’s runs', async () => {

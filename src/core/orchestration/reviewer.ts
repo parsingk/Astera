@@ -103,11 +103,20 @@ export function modelIndependenceOf(a: ModelIdentity | null, b: ModelIdentity | 
 export const DIFFERENT_MODEL_REFUSAL = 'the reviewer runs the same model as the work, or its model is unknown'
 
 /** What the question of a reviewer refused for its model advises: the Task's own reviewer is chosen again with `tasks
- *  review` (its Gate is marked for that), Settings' reviewer in Settings. */
+ *  review` (its Gate is marked for that), Settings' reviewer in Settings. When the work's own model is unknown (it ran on
+ *  no model profile) no reviewer would do, so the advice is about the work and the ask instead (fix round 1). */
 export const DIFFERENT_MODEL_ADVICE = {
   chosen: 'Ask again with `tasks review` choosing a reviewer on another model, or complete the task by hand.',
-  settings: 'Choose a reviewer on another model in Settings, or complete the task by hand.'
+  settings: 'Choose a reviewer on another model in Settings, or complete the task by hand.',
+  workUnknown:
+    "The work's own model is unknown (it ran on no model profile), so no reviewer can be shown to run another: run the work on a model profile, turn off Require a different model in Settings or make the task again without --require-different-model, or complete the task by hand."
 } as const
+
+/** The advice for a reviewer refused for its model: about the work when its model is unknown, else about the reviewer. */
+export function differentModelAdvice(worker: ModelIdentity | null, chosenForTask: boolean): string {
+  if (worker === null) return DIFFERENT_MODEL_ADVICE.workUnknown
+  return chosenForTask ? DIFFERENT_MODEL_ADVICE.chosen : DIFFERENT_MODEL_ADVICE.settings
+}
 
 /** The refusal of a reviewer when a different model is required (by the Task's requireDifferentModel or Settings ›
  *  검토자's reviewRequireDifferentModel) and its model is the same or unknown; null when it may review. */

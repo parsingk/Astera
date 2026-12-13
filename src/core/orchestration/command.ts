@@ -157,7 +157,7 @@ import { GITHUB_LIFECYCLE_DEFAULTS, LIFECYCLE_CHECKS_MAX, LIFECYCLE_CHECK_NAME_M
 import { lifecyclePreflight } from '../github/preflight'
 import type { GitHubLifecycleDefaults } from '../github/lifecycleDefaults'
 import { RepairNeeded } from '../settings/repairNeeded'
-import { EXTERNAL_AGENT_ID, presetOf, type ExternalReviewer } from '../settings/externalReviewers'
+import { EXTERNAL_AGENT_ID, presetOf, type ExternalReviewer, type ReviewerSettings } from '../settings/externalReviewers'
 import { findProfile, liveAccounts } from '../agentProfiles/store'
 import type { AgentProfile, AgentProfileStore } from '../agentProfiles/types'
 import type { AgentHistoryStore } from '../agentHistory/types'
@@ -1051,6 +1051,10 @@ export interface OrchServerDeps {
    *  Host injects it**, over its profile's model-profiles.json. Absent, a session named with a profile is refused as
    *  MODEL_PROFILE_UNKNOWN. `read` throws RepairNeeded when the file is damaged. */
   modelProfiles?: ModelProfilesPort
+  /** Settings › 검토자 as app-settings.json holds them (readReviewerSettings), read by `tasks review` to say whether the
+   *  review it asks for will be refused for its reviewer's model (model profiles design 3.11, reviewRequireDifferentModel).
+   *  Only the Host injects it; absent, only the Task's own ask is told. */
+  reviewerSettings?(): Promise<ReviewerSettings>
   /** Whether the app-wide permission mode skips permission checks (app-settings.json's agentPermissionMode is 'yolo'),
    *  read per call when an agent's shell, an MCP client or a plugin starts work as a profile that runs without them
    *  (`profileBypassRefusal`), or an agent session that does (`agentSessionBypassRefusal`). Rejects with RepairNeeded when
@@ -6913,10 +6917,23 @@ export async function handleCommand(
             ? {
                 reviewerModel: async (profileId: string) => {
                   try {
-                    const p = (await deps.modelProfiles!.read()).profiles.find((x) => x.id === profileId)
+                    // An archived profile starts no review (externalProfile.ts attemptProfile), so it names no model
+                    const p = (await deps.modelProfiles!.read()).profiles.find((x) => x.id === profileId && x.status !== 'archived')
                     return p ? { modelProviderId: p.modelProviderId, modelId: p.modelId } : null
                   } catch {
                     return null
+                  }
+                }
+              }
+            : {}),
+          // Whether Settings › 검토자 asks every review for a different model; one that cannot be read is not told
+          ...(deps.reviewerSettings
+            ? {
+                settingsRequireDifferentModel: async () => {
+                  try {
+                    return (await deps.reviewerSettings!()).reviewRequireDifferentModel === true
+                  } catch {
+                    return false
                   }
                 }
               }

@@ -475,6 +475,9 @@ export interface ReviewRequested {
       readonly model?: ModelIndependenceLabel
     }
     readonly queued?: true
+    /** The review will be refused when it starts: the Task or Astera's settings require a different model, and the
+     *  reviewer's is the same or unknown. The reason, in words. */
+    readonly modelRefusal?: string
   }
   /** `'hand'` when nothing but the person places what a verdict sends back: a Run a person made from their own shell, whose
    *  attempts that person starts (`worker-start`). Absent when Astera or the Run's coordinator places it. */

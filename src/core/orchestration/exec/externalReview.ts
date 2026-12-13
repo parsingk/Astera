@@ -31,7 +31,7 @@ import type { ExternalReviewer } from '../../settings/externalReviewers'
 import { policyOf } from '../convergence'
 import { endedUnproven, openReviewDispatch, workSandboxed, type OrchState } from '../state'
 import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch, type ReviewIndependence, type Task } from '../types'
-import { DIFFERENT_MODEL_ADVICE, modelIndependenceOf, modelRefusal, sameTaskReviewer, type ModelIdentity } from '../reviewer'
+import { differentModelAdvice, modelIndependenceOf, modelRefusal, sameTaskReviewer, type ModelIdentity } from '../reviewer'
 import { mergeUsage, recordExternalUsage } from './externalUsage'
 import { attemptEnv, attemptProfile, withModelBinding } from './externalProfile'
 import type { AcpUsage } from '../../acp/client'
@@ -364,7 +364,7 @@ export function createExternalReviews(c: {
         log(`model independence: ${m}`)
         const refused = modelRefusal(a.model.required === true, m)
         if (refused !== null) {
-          const advice = a.chosenForTask ? DIFFERENT_MODEL_ADVICE.chosen : DIFFERENT_MODEL_ADVICE.settings
+          const advice = differentModelAdvice(a.model.worker, a.chosenForTask === true)
           return await fail(`the external reviewer ${name} was not started: ${refused} ${advice}`, a.chosenForTask ? reviewer.id : undefined)
         }
       }

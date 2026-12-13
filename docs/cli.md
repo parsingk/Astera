@@ -1402,8 +1402,12 @@ agent or shares an account with it, `sameProvider` when both are the same catalo
 external agent's entry), and the `label`, `cross-agent` or `same-agent-separate-session`. The label never says the
 models behind them differ. The review records the label, and `tasks result` shows it beside the review. `model` says
 whether the models differ: `different-model`, `same-model` or `model-unknown`, from the work's model and the
-reviewer's (see *A review says whether its reviewer ran a different model* below). The human output puts it beside the
-label: `reviewer acc_x1 (cross-agent, different-model)`.
+reviewer's (see *A review says whether its reviewer ran a different model* below); a model profile that is archived
+or deleted names no model, so it is `model-unknown`. The human output puts it beside the label: `reviewer acc_x1
+(cross-agent, different-model)`. When the task or Astera's settings require a different model and `model` is not
+`different-model`, the answer's `review.modelRefusal` says the review will be refused when it starts, and why (the
+human output adds `the review will be refused when it starts: …`); the task still goes to reviewing, and the refusal
+comes as a question then.
 `--require-independent` refuses the agent that did the work with a 6 (`the reviewer is the same agent that did the
 work`). `--revision <n>` says which revision you mean: an earlier one is a 6 (`revision <n> is superseded`), since an
 old revision's result never stands for the work now, and one above the task's is a 2. It is a 6 for any other status
@@ -2657,6 +2661,11 @@ astera tasks add --run <runId> --spec "fix the parser" --account acc_c1 --review
   an account before anything opens, an external agent once its model profile is read and before it is spawned. The
   reviewer never runs, and the task is blocked with a question giving the reason `the reviewer runs the same model as
   the work, or its model is unknown`. A task's own reviewer refused so can be replaced with `tasks review --reviewer`.
+  Work that ran on no model profile has an unknown model, so no reviewer would do: its question says to run the work on
+  a model profile, turn off the box or make the task again without the flag, or complete it by hand.
+- A task's own account reviewer on another provider than the work never needs Settings read; on the same provider,
+  Settings are read for the box, and Settings that cannot be read are a question saying so.
+- A task added to a job's plan with `--require-different-model` keeps it in the copy every run of the job makes.
 - Without either, every review runs as before; only the recorded `model` is new.
 
 **An OpenCode session's usage is kept by model.** `sessions read` of an OpenCode chat or terminal carries

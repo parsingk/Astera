@@ -292,7 +292,7 @@ function shapeReviewRequested(body: unknown): unknown {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return body
   const out = pick(['task', 'review', 'placedBy', 'note'], body)
   if (out.task !== null && typeof out.task === 'object') out.task = pickTask(out.task)
-  if (out.review !== null && typeof out.review === 'object' && !Array.isArray(out.review)) out.review = pick(['dispatchId', 'reviewer', 'independence', 'queued'], out.review)
+  if (out.review !== null && typeof out.review === 'object' && !Array.isArray(out.review)) out.review = pick(['dispatchId', 'reviewer', 'independence', 'queued', 'modelRefusal'], out.review)
   return out
 }
 

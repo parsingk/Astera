@@ -23,7 +23,7 @@ import type { OrchServerDeps } from '../command'
 import { checkConfigIdsOf, policyOf } from '../convergence'
 import {
   chosenAccountReviewer,
-  DIFFERENT_MODEL_ADVICE,
+  differentModelAdvice,
   independenceOf,
   modelIdentityOf,
   modelIndependenceOf,
@@ -259,15 +259,16 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
         worker: workerModel,
         ...(task.requireDifferentModel === true || settings?.reviewRequireDifferentModel === true ? { required: true as const } : {})
       })
-      /** Settings' reviewers, or null when they could not be read (a Gate is open then) or this driver is disposed. */
-      const readSettings = async (ext: ExternalReviewDeps, runs: ExternalReviews): Promise<ReviewerSettings | null> => {
+      /** Settings' reviewers, or null when they could not be read (a Gate is open then) or this driver is disposed.
+       *  `chosenWhy`: the question for the chosen reviewer then, in place of the usual one. */
+      const readSettings = async (ext: ExternalReviewDeps, runs: ExternalReviews, chosenWhy?: (why: string) => string): Promise<ReviewerSettings | null> => {
         try {
           return await ext.settings()
         } catch (e) {
           const why = e instanceof Error ? e.message : String(e)
           // A disposed driver opens no Gate either
           if (runs.disposed()) c.log(`external review of task=${taskId} not started: this driver has been disposed`)
-          else if (chosenRef !== undefined) await gateChosen(`could not read Settings for the chosen reviewer ${chosenRef}: ${why}. ${CHOSEN_ADVICE}`)
+          else if (chosenRef !== undefined) await gateChosen(chosenWhy ? chosenWhy(why) : `could not read Settings for the chosen reviewer ${chosenRef}: ${why}. ${CHOSEN_ADVICE}`)
           else await gate(`could not read the reviewer setting: ${why}`)
           return null
         }
@@ -318,14 +319,6 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
             model: modelAsked(settings)
           }))
       }
-      // A chosen account reviewer asks Settings › 검토자 too, unless the Task already asks for a different model: read
-      // as the automatic choice reads it, and one that cannot be read is a question naming the chosen reviewer
-      if (settingsRead === undefined && task.requireDifferentModel !== true && externalReviews && c.external) {
-        const settings = await readSettings(c.external, externalReviews)
-        if (settings === null) return
-        settingsRead = settings
-      }
-      const required = modelAsked(settingsRead).required === true
       const accounts = await c.accounts()
       // core.ts 의 defaultAccountIdFor 와 같은 모양 — 로그인 조회는 계정마다 파일(또는 macOS 에서는
       // Keychain)을 읽으므로 순차로 돌리면 계정 수만큼 늘어난다. 같은 일을 하는 자리가 이미 있으니
@@ -356,9 +349,22 @@ export function createReviewStarter(c: ReviewContext): ReviewStarter {
         workerModel,
         modelIdentityOf({ kind: 'account', provider: picked.provider, accountIds: [picked.accountId] }, undefined)
       )
-      const refusal = modelRefusal(required, modelIndependence)
-      if (refusal !== null)
-        return void (await (chosen !== undefined ? gateChosen(`${refusal} ${DIFFERENT_MODEL_ADVICE.chosen}`) : gate(`${refusal} ${DIFFERENT_MODEL_ADVICE.settings}`)))
+      // A chosen account reviewer asks Settings › 검토자 too, read only when it matters (fix round 1): the Task does not
+      // ask already and its model is not known to differ. Settings that cannot be read then are a question that says so
+      if (chosen !== undefined && settingsRead === undefined && task.requireDifferentModel !== true && modelIndependence !== 'different-model' && externalReviews && c.external) {
+        const settings = await readSettings(c.external, externalReviews, (why) =>
+          `Settings could not be read (${why}), so whether this review requires a different model is not known, and the chosen reviewer ${chosenRef} runs ${
+            modelIndependence === 'same-model' ? 'the same model as the work' : "a model not known to differ from the work's"
+          }. Ask again with \`tasks review\` once Settings can be read, or complete the task by hand.`
+        )
+        if (settings === null) return
+        settingsRead = settings
+      }
+      const refusal = modelRefusal(modelAsked(settingsRead).required === true, modelIndependence)
+      if (refusal !== null) {
+        const advice = differentModelAdvice(workerModel, chosen !== undefined)
+        return void (await (chosen !== undefined ? gateChosen(`${refusal} ${advice}`) : gate(`${refusal} ${advice}`)))
+      }
       // PTY 를 띄울 경로는 가드를 통과해야 한다 — validator.start 와 같은 이유(Dispatch.cwd 는
       // 오케스트레이션 소켓에서 온 값이고 정규화는 검증이 아니다, ADR-003).
       await c.assertAllowedPath(cwd)

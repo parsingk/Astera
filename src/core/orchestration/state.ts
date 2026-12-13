@@ -452,6 +452,8 @@ export function startJobRun(s: OrchState, jobId: string, now: string): Res<JobRu
     ...(t.reviewRequested ? { reviewRequested: true } : {}),
     // Universal agents Task 18: the reviewer a planned Task names reviews every Run's copy of it
     ...(t.reviewer !== undefined ? { reviewer: reviewerCopy(t.reviewer) } : {}),
+    // Model profiles design 3.11: and its reviews require a different model in every Run, as the plan asks
+    ...(t.requireDifferentModel === true ? { requireDifferentModel: true as const } : {}),
     status: 'pending',
     consecutiveFailures: 0,
     createdAt: now,
