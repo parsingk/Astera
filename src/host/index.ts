@@ -1253,6 +1253,7 @@ async function main(): Promise<void> {
     profileDir,
     // The app's own GitHub writes (its worktree panel's Create PR) are kept with the uses this Host records itself
     record: (u) => useRecorder.record(u),
+    registrations: async () => (await readReviewerSettings(path.join(profileDir, 'app-settings.json'))).reviewers,
     projects: async () => {
       await orch.ready()
       return orch.state().projects

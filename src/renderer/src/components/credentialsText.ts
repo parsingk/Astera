@@ -138,7 +138,8 @@ const USE_ACTIONS: Record<CredentialUse['action'], MessageKey> = {
   'github.pr.create': ACTION_PHRASES['github.pr.create'],
   'github.ci.rerun': 'settings.credentials.action.github.ci.rerun',
   'github.write': ACTION_PHRASES['github.write'],
-  'git.remote.write': ACTION_PHRASES['git.remote.write']
+  'git.remote.write': ACTION_PHRASES['git.remote.write'],
+  'agent.env': 'settings.credentials.action.agent.env'
 }
 
 const ACTORS: Record<CredentialUse['actor'], MessageKey> = {

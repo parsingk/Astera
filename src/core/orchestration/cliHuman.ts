@@ -659,7 +659,7 @@ export function humanFor(
     }
     // Credentials design §7: a row per entry (its name, kind, what it hides, where), never a value
     case 'credentials-list': {
-      const entries = asList(data, 'entries')
+      const entries = [...asList(data, 'entries'), ...asList(data, 'agents')]
       if (entries.length === 0) return '(nothing listed)'
       return columns(entries.map(credentialRow))
     }
@@ -1432,9 +1432,9 @@ function credentialRow(e: Record<string, unknown>): string[] {
   const hide = e.hide !== null && typeof e.hide === 'object' ? (e.hide as { on?: unknown; projects?: unknown }) : {}
   const where = Array.isArray(hide.projects) ? `hidden in ${(hide.projects as unknown[]).map(String).join(', ')}` : 'hidden in every agent session'
   return [
-    str(e.kind === 'mcp-secret' ? e.serverName : e.alias),
-    e.kind === 'mcp-secret' ? 'MCP server' : 'registered',
+    str(e.kind === 'mcp-secret' ? e.serverName : e.kind === 'agent-secret' ? e.agentName : e.alias),
+    e.kind === 'mcp-secret' ? 'MCP server' : e.kind === 'agent-secret' ? 'agent' : 'registered',
     [...names, ...presets].join(', ') || '-',
-    hide.on === true ? where : 'not hidden'
+    e.kind === 'agent-secret' ? 'values never shown' : hide.on === true ? where : 'not hidden'
   ]
 }

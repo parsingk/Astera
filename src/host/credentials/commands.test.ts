@@ -7,6 +7,7 @@ import path from 'node:path'
 import { CREDENTIAL_CHANGES, CREDENTIAL_COMMANDS, createHostCredentials } from './commands'
 import { appendCredentialUses } from '../../core/credentials/uses'
 import type { CredentialUse } from '../../core/audit/types'
+import type { ExternalReviewer } from '../../core/settings/externalReviewers'
 
 let dir: string
 beforeEach(async () => {
@@ -324,5 +325,34 @@ describe('credentials commands', () => {
     await h.command({ cmd: 'credentials-add-hide-only', args: { alias: 'k', envNames: ['A'], presets: [] }, ...app, marks: m })
     await h.command({ cmd: 'credentials-list', args: {}, ...app, marks: m })
     expect(m.effects).toBe(1)
+  })
+  describe('agent secrets', () => {
+    const reg: ExternalReviewer = { id: 'ext_0000000a', name: 'My Agent', command: 'C:\\a.exe', args: [], env: [{ name: 'K', secret: true }] }
+    const withAgents = (recorded: unknown[] = []) =>
+      createHostCredentials({ profileDir: dir, platform: 'win32', now: () => NOW, registrations: async () => [reg], record: (u) => recorded.push(u) })
+    const cmd = (h: ReturnType<typeof withAgents>, c: string, args: Record<string, unknown>) => h.command({ cmd: c, args, ...app, marks: marks() })
+
+    it('credentials-list answers agent entries beside the others', async () => {
+      const r = await cmd(withAgents(), 'credentials-list', {})
+      expect((body(r).agents as unknown[])[0]).toMatchObject({ id: 'agent:ext_0000000a', envNames: ['K'] })
+    })
+    it('credentials-list carries the last use of an agent entry', async () => {
+      await appendCredentialUses(dir, [{ id: 'u1', at: '2026-10-26T11:00:00.000Z', actor: 'app', provider: 'agent', action: 'agent.env', entryId: 'agent:ext_0000000a', resource: 'My Agent', outcome: 'ok', evidence: 'managed', requestId: 'r1' }])
+      const r = await cmd(withAgents(), 'credentials-list', {})
+      expect((body(r).agents as { lastUsedAt?: string }[])[0].lastUsedAt).toBe('2026-10-26T11:00:00.000Z')
+    })
+    it('credentials-record keeps an agent use as the app’s, managed', async () => {
+      const recorded: unknown[] = []
+      const r = await cmd(withAgents(recorded), 'credentials-record', { uses: [{ action: 'agent.env', entryId: 'agent:ext_0000000a', resource: 'My Agent', outcome: 'ok', taskId: 't1' }] })
+      expect(r.status).toBe(200)
+      expect(recorded[0]).toMatchObject({ actor: 'app', provider: 'agent', action: 'agent.env', entryId: 'agent:ext_0000000a', evidence: 'managed', taskId: 't1' })
+    })
+    it('credentials-record refuses an agent use with a bad entry id', async () => {
+      const r = await cmd(withAgents(), 'credentials-record', { uses: [{ action: 'agent.env', entryId: 'mcp:x', resource: 'A', outcome: 'ok' }] })
+      expect(r.status).toBe(400)
+    })
+    it('credentials-uses accepts --provider agent', async () => {
+      expect((await cmd(withAgents(), 'credentials-uses', { provider: 'agent' })).status).toBe(200)
+    })
   })
 })

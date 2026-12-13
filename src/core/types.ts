@@ -2677,7 +2677,7 @@ export interface AuditApi {
  *  last row's `at` and `id`. */
 export interface CredentialUsesQuery {
   entryId?: string
-  provider?: 'mcp' | 'github'
+  provider?: 'mcp' | 'github' | 'agent'
   sessionId?: string
   until?: string
   beforeId?: string

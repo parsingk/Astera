@@ -505,6 +505,7 @@ export const es: Catalog = {
   'settings.credentials.col.result': 'Resultado',
   'settings.credentials.action.github.read': 'leer de GitHub',
   'settings.credentials.action.github.ci.rerun': 'volver a ejecutar la CI',
+  'settings.credentials.action.agent.env': 'pasar variables de entorno a un agente',
   'settings.credentials.actor.session': 'Sesión',
   'settings.credentials.actor.mcp': 'El servidor MCP de Astera',
   'settings.credentials.actor.app': 'La app de Astera',

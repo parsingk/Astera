@@ -511,6 +511,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.credentials.col.result': 'Result',
   'settings.credentials.action.github.read': 'read from GitHub',
   'settings.credentials.action.github.ci.rerun': 'rerun CI',
+  'settings.credentials.action.agent.env': 'pass environment variables to an agent',
   'settings.credentials.actor.session': 'Session',
   'settings.credentials.actor.mcp': "Astera's MCP server",
   'settings.credentials.actor.app': 'The Astera app',

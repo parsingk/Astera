@@ -501,6 +501,7 @@ export const ja: Catalog = {
   'settings.credentials.col.result': '結果',
   'settings.credentials.action.github.read': 'GitHub から読む',
   'settings.credentials.action.github.ci.rerun': 'CI を再実行',
+  'settings.credentials.action.agent.env': 'エージェントに環境変数を渡す',
   'settings.credentials.actor.session': 'セッション',
   'settings.credentials.actor.mcp': 'Astera の MCP サーバー',
   'settings.credentials.actor.app': 'Astera アプリ',

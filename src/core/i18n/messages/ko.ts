@@ -517,6 +517,7 @@ export const ko = {
   'settings.credentials.col.result': '결과',
   'settings.credentials.action.github.read': 'GitHub 에서 읽기',
   'settings.credentials.action.github.ci.rerun': 'CI 다시 실행',
+  'settings.credentials.action.agent.env': '에이전트에 환경 변수 전달',
   'settings.credentials.actor.session': '세션',
   'settings.credentials.actor.mcp': 'Astera MCP 서버',
   'settings.credentials.actor.app': 'Astera 앱',
