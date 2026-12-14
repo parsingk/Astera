@@ -102,7 +102,7 @@ Windows는 처음부터, macOS는 1.5.6부터입니다.
 |---|---|
 | [에디터와 파일](https://astera.run/guide.ko.html#workspace) | 에디터, git 상태가 보이는 파일 트리, 마크다운 미리보기, 지운 파일을 되살리는 로컬 히스토리, 빌드 파일에서 읽어 온 실행 구성, worktree와 풀 리퀘스트, 웹 페이지의 요소를 골라 에이전트에게 보여 주는 Design Mode |
 | [Git](https://astera.run/guide.ko.html#git) | 에이전트가 일하는 저장소를 바로 옆에서 봅니다. 커밋 그래프, 파일·hunk·줄 단위 스테이징, 브랜치와 태그, 병합과 리베이스, 스태시, blame, Git-flow가 있고, 에이전트가 고치고 커밋하는 대로 패널이 따라갑니다 |
-| [검색, 문제, 테스트](https://astera.run/guide.ko.html#workspace-search) | 타이틀바 검색창에서 여는 명령 팔레트, 파일로 이동, 파일 내용에서 찾기. 검사와 리뷰, 언어 서버가 찾은 문제와 테스트 결과는 아래쪽 패널에 모입니다 |
+| [검색, 문제, 테스트](https://astera.run/guide.ko.html#workspace-search) | 타이틀바 검색창에서 여는 명령 팔레트, 파일로 이동, 파일 내용에서 찾기. 검사와 리뷰, 언어 서버가 찾은 문제와 테스트 결과는 아래쪽 패널에 모입니다([새 기능](https://astera.run/guide.ko.html#development-preview)) |
 | [에이전트 브라우저](https://astera.run/guide.ko.html#optional)와 [에이전트 앱 작업 공간](https://astera.run/guide.ko.html#agent-app) | 에이전트가 개발 서버의 페이지를 열거나 데스크톱 앱을 사람 눈에 띄지 않는 곳에서 실행해 직접 확인합니다 |
 | [Kubernetes](https://astera.run/guide.ko.html#kubernetes) | 매니페스트 옆에 실제 클러스터를 띄우고 Pod 로그와 컨테이너 셸, 포트 포워딩을 씁니다 |
 | [플러그인](https://astera.run/guide.ko.html#plugins) | 알림, 이벤트, Job 소스, 완료 검사로 Astera를 다른 도구와 잇고, 패널, 사이드바 뷰, 상태 표시줄 항목, 테마를 더합니다 |
