@@ -2391,6 +2391,8 @@ export const ko = {
   'setup.body': '사용하시려는 프로그램을 아래 설치 버튼을 눌러 설치해 주세요',
   'setup.claudeWhat': 'Anthropic 의 코딩 에이전트',
   'setup.codexWhat': 'OpenAI 의 코딩 에이전트',
+  'setup.agyWhat': 'Google의 코딩 에이전트',
+  'setup.opencodeWhat': '여러 모델을 쓰는 코딩 에이전트',
   'setup.source': '{host} 에서 받아 설치합니다',
   'setup.install': '설치',
   'setup.installing': '설치하는 중…',
@@ -4851,5 +4853,6 @@ export const ko = {
   'firstSession.signInText': '처음 쓰는 에이전트는 첫 세션에서 로그인합니다',
   'firstSession.firstChat': '첫 대화',
   'firstSession.firstChatText': '아래에서 새 세션을 시작하세요',
-  'firstSession.agentList': '에이전트 목록'
+  'firstSession.agentList': '에이전트 목록',
+  'agentSearch.searching': '에이전트를 찾는 중…'
 } as const

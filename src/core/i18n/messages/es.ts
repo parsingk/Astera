@@ -2242,6 +2242,8 @@ export const es: Catalog = {
   'setup.body': 'Pulsa Instalar, abajo, en el que quieras usar.',
   'setup.claudeWhat': 'El agente de programación de Anthropic',
   'setup.codexWhat': 'El agente de programación de OpenAI',
+  'setup.agyWhat': 'El agente de programación de Google',
+  'setup.opencodeWhat': 'Un agente de programación que usa varios modelos',
   'setup.source': 'Descarga e instala desde {host}',
   'setup.install': 'Instalar',
   'setup.installing': 'Instalando…',
@@ -4650,5 +4652,6 @@ export const es: Catalog = {
   'firstSession.signInText': 'Los agentes nuevos inician sesión en su primera sesión',
   'firstSession.firstChat': 'Primera conversación',
   'firstSession.firstChatText': 'Empieza una sesión nueva abajo',
-  'firstSession.agentList': 'Lista de agentes'
+  'firstSession.agentList': 'Lista de agentes',
+  'agentSearch.searching': 'Buscando agentes…'
 }

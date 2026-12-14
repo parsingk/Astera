@@ -2228,6 +2228,8 @@ export const ja: Catalog = {
   'setup.body': '使いたいほうの下のインストールを押してください。',
   'setup.claudeWhat': 'Anthropic のコーディングエージェント',
   'setup.codexWhat': 'OpenAI のコーディングエージェント',
+  'setup.agyWhat': 'Google のコーディングエージェント',
+  'setup.opencodeWhat': '複数のモデルを使えるコーディングエージェント',
   'setup.source': '{host} からダウンロードしてインストールします',
   'setup.install': 'インストール',
   'setup.installing': 'インストール中…',
@@ -4620,5 +4622,6 @@ export const ja: Catalog = {
   'firstSession.signInText': '初めて使うエージェントは最初のセッションでログインします',
   'firstSession.firstChat': '最初の会話',
   'firstSession.firstChatText': '下から新しいセッションを開始してください',
-  'firstSession.agentList': 'エージェント一覧'
+  'firstSession.agentList': 'エージェント一覧',
+  'agentSearch.searching': 'エージェントを探しています…'
 }

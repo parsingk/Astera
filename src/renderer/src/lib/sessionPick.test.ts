@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   sessionPickGroups, pickValue, pickOfValue, pickAfterKindSwitch, defaultAgentPick, pickUsageSummary, loadAgentPickData, untrustedIds,
-  type PickGroup
+  hasPickableAgent, type PickGroup
 } from './sessionPick'
 
 const CLAUDE = { id: 'a1', label: 'Work', provider: 'claude' as const }
@@ -117,5 +117,27 @@ describe('sessionPick untrusted marking', () => {
     expect(ok.untrusted).toEqual(new Set([OC.id]))
     const bad = await loadAgentPickData(mk(async () => { throw new Error('x') }))
     expect(bad.untrusted).toBeUndefined()
+  })
+})
+
+// The entry gate (agents screen design 4.4): the install screen covers the app only while New Session has no agent to pick,
+// by the rule its list marks `missing` by. A command not known yet counts, so a registration lets a person in before the
+// startup search answers.
+describe('hasPickableAgent', () => {
+  it('a hidden registration only: nothing to pick', () => {
+    expect(hasPickableAgent([HIDDEN], {})).toBe(false)
+    expect(hasPickableAgent([HIDDEN], { [HIDDEN.id]: true })).toBe(false)
+  })
+  it('a registration whose command is known missing: nothing to pick', () => {
+    expect(hasPickableAgent([AGY], { [AGY.id]: false })).toBe(false)
+    expect(hasPickableAgent([AGY, HIDDEN], { [AGY.id]: false, [HIDDEN.id]: true })).toBe(false)
+  })
+  it('a registration whose command is not known yet, or found: pickable', () => {
+    expect(hasPickableAgent([AGY], {})).toBe(true)
+    expect(hasPickableAgent([AGY], { [AGY.id]: true })).toBe(true)
+    expect(hasPickableAgent([HIDDEN, OC], { [OC.id]: true })).toBe(true)
+  })
+  it('no registration: nothing to pick', () => {
+    expect(hasPickableAgent([], {})).toBe(false)
   })
 })

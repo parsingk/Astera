@@ -48,6 +48,15 @@ export function pickableIds(
   return new Set(regs.filter((r) => r.hidden !== true && commandExists[r.id] !== false).map((r) => r.id))
 }
 
+/** Whether New Session has an agent to start, by pickableIds's rule: the entry gate's question (agents screen design 4.4),
+ *  whose install screen covers the app only while the answer is no. A command not answered for yet counts, so a person with
+ *  a registration gets in before the startup search answers. */
+export function hasPickableAgent(
+  regs: readonly Pick<ExternalReviewer, 'id' | 'hidden'>[], commandExists: Readonly<Record<string, boolean>>
+): boolean {
+  return pickableIds(regs, commandExists).size > 0
+}
+
 const ORDER: readonly PickKind[] = ['claude', 'codex', 'antigravity', 'opencode', 'custom']
 
 export function sessionPickGroups(o: {

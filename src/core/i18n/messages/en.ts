@@ -2269,6 +2269,8 @@ export const en: Record<keyof typeof ko, string> = {
   'setup.body': 'Press Install below on whichever one you want to use.',
   'setup.claudeWhat': "Anthropic's coding agent",
   'setup.codexWhat': "OpenAI's coding agent",
+  'setup.agyWhat': "Google's coding agent",
+  'setup.opencodeWhat': 'A coding agent that works with many models',
   'setup.source': 'Downloads and installs from {host}',
   'setup.install': 'Install',
   'setup.installing': 'Installing…',
@@ -4592,5 +4594,6 @@ export const en: Record<keyof typeof ko, string> = {
   'firstSession.signInText': 'An agent you use for the first time signs in at the first session',
   'firstSession.firstChat': 'First chat',
   'firstSession.firstChatText': 'Start a new session below',
-  'firstSession.agentList': 'Agent list'
+  'firstSession.agentList': 'Agent list',
+  'agentSearch.searching': 'Looking for agents…'
 }

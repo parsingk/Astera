@@ -1,0 +1,77 @@
+// What App draws first (agents screen design 4.4): the workbench, the line that says the startup search is still running,
+// or the install screen. The install screen covers the app only when Claude Code and Codex are both missing and New Session
+// has no agent to pick, and a person never sees the install screen or the workbench drawn on an answer the search changes.
+import { describe, it, expect } from 'vitest'
+import { entryOf, type EntryFacts } from './appEntry'
+
+const NEITHER = { claude: false, codex: false }
+const CLAUDE = { claude: true, codex: false }
+const CODEX = { claude: false, codex: true }
+const BOTH = { claude: true, codex: true }
+const facts = (over: Partial<EntryFacts>): EntryFacts => ({ cliInstalled: NEITHER, pickableNow: null, searchDone: false, pickableAfter: false, ...over })
+
+describe('entryOf', () => {
+  it('Claude or Codex present: the workbench with no wait, whatever the agent reads have answered', () => {
+    for (const cliInstalled of [CLAUDE, CODEX, BOTH]) {
+      // Nothing about the agents is read yet, and the startup search is still running
+      expect(entryOf(facts({ cliInstalled }))).toBe('workbench')
+      expect(entryOf(facts({ cliInstalled, pickableNow: false, searchDone: true, pickableAfter: false }))).toBe('workbench')
+    }
+  })
+
+  it('before the machine answered whether Claude or Codex is there: the workbench, as before', () => {
+    expect(entryOf(facts({ cliInstalled: null }))).toBe('workbench')
+    expect(entryOf(facts({ cliInstalled: null, pickableNow: false, searchDone: true }))).toBe('workbench')
+  })
+
+  it('neither present plus a pickable registration: the workbench with no wait for the search', () => {
+    expect(entryOf(facts({ pickableNow: true, searchDone: false }))).toBe('workbench')
+  })
+
+  it('neither present and nothing pickable, the search not done: the searching line', () => {
+    expect(entryOf(facts({ pickableNow: false, searchDone: false }))).toBe('searching')
+    // The registrations not read yet either: still the line, never the install screen
+    expect(entryOf(facts({ pickableNow: null, searchDone: false }))).toBe('searching')
+  })
+
+  it('neither present, the search done, nothing pickable: the install screen', () => {
+    expect(entryOf(facts({ pickableNow: false, searchDone: true, pickableAfter: false }))).toBe('install')
+  })
+
+  it('neither present, the search done and an agent found by it (or by [다시 찾기]): the workbench', () => {
+    expect(entryOf(facts({ pickableNow: false, searchDone: true, pickableAfter: true }))).toBe('workbench')
+  })
+
+  it('every combination answers by the rules above', () => {
+    let n = 0
+    for (const cliInstalled of [null, NEITHER, CLAUDE, CODEX, BOTH])
+      for (const pickableNow of [null, false, true])
+        for (const searchDone of [false, true])
+          for (const pickableAfter of [false, true]) {
+            const present = cliInstalled === null || cliInstalled.claude || cliInstalled.codex
+            const want = present || pickableNow === true ? 'workbench' : !searchDone ? 'searching' : pickableAfter ? 'workbench' : 'install'
+            expect(entryOf({ cliInstalled, pickableNow, searchDone, pickableAfter }), JSON.stringify({ cliInstalled, pickableNow, searchDone, pickableAfter })).toBe(want)
+            n++
+          }
+    expect(n).toBe(60)
+  })
+
+  // Plan review focus: a person with no Claude or Codex starts the app while the startup search runs. Neither the workbench
+  // nor the install screen may flash, and a person with a pickable registration must get in at once.
+  it('a start while the search runs: one answer once the machine has answered, never the other screen first', () => {
+    const seen = (steps: Array<Partial<EntryFacts>>): string[] => {
+      const out: string[] = []
+      for (const s of steps) {
+        const e = entryOf(facts(s))
+        if (out[out.length - 1] !== e) out.push(e)
+      }
+      return out
+    }
+    // A registration already there: in at once, while the search still runs
+    expect(seen([{ pickableNow: true }, { pickableNow: true, searchDone: true, pickableAfter: false }])).toEqual(['workbench'])
+    // The search registers the program it found: the line, then the workbench, no install screen between
+    expect(seen([{}, { pickableNow: false }, { pickableNow: false, searchDone: true, pickableAfter: true }])).toEqual(['searching', 'workbench'])
+    // Nothing anywhere: the line, then the install screen, no workbench between
+    expect(seen([{}, { pickableNow: false }, { pickableNow: false, searchDone: true, pickableAfter: false }])).toEqual(['searching', 'install'])
+  })
+})

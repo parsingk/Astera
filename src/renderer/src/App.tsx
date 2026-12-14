@@ -102,7 +102,8 @@ import { CliInstallRows } from './components/CliInstallRows'
 import { FirstRunDialog } from './components/FirstRunDialog'
 import { FirstSessionGuide } from './components/FirstSessionGuide'
 import { guideAgentsOf, type GuideAgent } from './lib/firstSessionGuide'
-import { loadAgentPickData, pickableIds } from './lib/sessionPick'
+import { hasPickableAgent, loadAgentPickData, pickableIds } from './lib/sessionPick'
+import { entryOf, type EntryFacts } from './lib/appEntry'
 import type {
   OpenSessionTask,
   OrchHostGate,
@@ -822,6 +823,10 @@ export default function App(): React.JSX.Element {
   // `cliInstalled` is existence, asked of the machine's PATH and independent of any folder.
   const [cli, setCli] = useState<{ claude: CliStatus; codex: CliStatus } | null>(null)
   const [cliInstalled, setCliInstalled] = useState<{ claude: boolean; codex: boolean } | null>(null)
+  // The entry gate's other half (agents screen design 4.4): whether New Session has an agent to pick, read at once and
+  // again after the startup search (lib/appEntry.ts says what each part means). With Claude or Codex present it decides
+  // nothing, so nothing waits on it.
+  const [agentEntry, setAgentEntry] = useState<Omit<EntryFacts, 'cliInstalled'>>({ pickableNow: null, searchDone: false, pickableAfter: false })
   const [appVersion, setAppVersion] = useState('')
   const [hostStatus, setHostStatus] = useState<HostStatus | null>(null)
   /** What the Host says it is holding, or null while it has not said — which is the state this
@@ -3370,6 +3375,42 @@ export default function App(): React.JSX.Element {
   // is not on the machine: the + button went dead and no folder could be picked to prove otherwise.
   // That is the same mistake the new-session dialog's Start gate was caught making, one screen up.
   const anyCliInstalled = cliInstalled?.claude === true || cliInstalled?.codex === true
+  // Whether a registration New Session can pick is there, asked at once and beside the machine's Claude and Codex answer, so
+  // a person whose only agent is Antigravity or OpenCode is let in without waiting for the startup search (agents screen
+  // design 4.4). Read from the settings and not through loadAgentPickData, which first awaits agentAccounts.state() and so
+  // that search; a command the search has not answered for counts as there, by hasPickableAgent's rule.
+  useEffect(() => {
+    let alive = true
+    void window.api.settings
+      .getReviewerSettings()
+      .then((s) => s.reviewers, () => [])
+      .then((regs) => {
+        if (alive) setAgentEntry((e) => ({ ...e, pickableNow: hasPickableAgent(regs, {}) }))
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+  // Claude and Codex both missing and nothing to pick at once: wait for the startup search, which registers Antigravity and
+  // OpenCode when it finds them, and read again. loadAgentPickData awaits agentAccounts.state(), which awaits that search,
+  // before it reads the registrations. Meanwhile the gate draws one line, not a screen the answer could take away.
+  useEffect(() => {
+    if (!cliInstalled || cliInstalled.claude || cliInstalled.codex || agentEntry.pickableNow !== false || agentEntry.searchDone) return
+    let alive = true
+    void loadAgentPickData(window.api).then(
+      (d) => {
+        if (alive) setAgentEntry((e) => ({ ...e, searchDone: true, pickableAfter: hasPickableAgent(d.regs, d.detection.commandExists) }))
+      },
+      () => {
+        if (alive) setAgentEntry((e) => ({ ...e, searchDone: true }))
+      }
+    )
+    return () => {
+      alive = false
+    }
+  }, [cliInstalled, agentEntry.pickableNow, agentEntry.searchDone])
+  // The gate's answer opens New Session too: the + button and the empty pane's start, for a person with no Claude or Codex
+  const agentsPickable = agentEntry.pickableNow === true || agentEntry.pickableAfter
 
   /** A group's + button — moves the active group there first so the new session becomes that group's tab.
    *  spawn's placement reads activePaneIdRef, so this one line is enough. */
@@ -3398,7 +3439,7 @@ export default function App(): React.JSX.Element {
       alive = false
     }
   }, [firstSessionMade, layout, showSettings])
-  const canStart = (): boolean => canStartSession({ cliInstalled: anyCliInstalled, pairedRuntimes: pairedRuntimes.length })
+  const canStart = (): boolean => canStartSession({ cliInstalled: anyCliInstalled, pairedRuntimes: pairedRuntimes.length, agents: agentsPickable })
   const newInGroup = (paneId: string): void => {
     setActivePaneId(paneId)
     if (canStart()) setShowNew(true)
@@ -6577,8 +6618,9 @@ export default function App(): React.JSX.Element {
     window.api.notify.activeSession({ sessionId: activeRemoteKey ?? activeAgentId ?? activeAcpId ?? usageSessionId ?? null })
   }, [usageSessionId, activeRemoteKey, activeAgentId, activeAcpId])
 
-  // Only when neither CLI is present is there nothing to launch. With one of the two installed the app
-  // opens as usual, and the new-session dialog blocks the accounts whose CLI is missing.
+  // Only when neither CLI is present, and no registered agent can be picked either, is there nothing to
+  // launch. With one of the two installed the app opens as usual, and the new-session dialog blocks the
+  // accounts whose CLI is missing.
   //
   // "Present" means installed, which is why this reads `cliInstalled` and not `cli`. A CLI a toolchain
   // manager refuses to run in the app's own working directory is installed; answering "neither CLI is
@@ -6591,21 +6633,59 @@ export default function App(): React.JSX.Element {
   // — lives in CliMissingScreen.tsx. (That line used to say "why it is English-only", which the
   // screen has not been for some time: it follows the stored language and offers a switch, because
   // the rail that normally holds one is not drawn here.)
-  if (cliInstalled && !cliInstalled.claude && !cliInstalled.codex) {
+  //
+  // The agents (agents screen design 4.4): a person whose only agents are Antigravity or OpenCode has
+  // something to launch too, so with both CLIs missing the screen covers the app only while New
+  // Session has no agent to pick (hasPickableAgent, the rule its list marks `missing` by, so getting
+  // past this screen never leads to a + with nothing to pick). A registration already there lets the
+  // person in at once. Without one, the startup search may still register one, so until it answers
+  // the title bar and one line are drawn instead of either screen: the install screen shown and taken
+  // away when the search finds Antigravity, or the workbench shown and taken away when it finds
+  // nothing, is the flash this avoids. Which of the three is drawn is entryOf's (lib/appEntry.ts).
+  // Before the machine answers about Claude and Codex the workbench is drawn, as it always was, so a
+  // person who has either one waits for nothing.
+  //
+  // [다시 찾기] on the install screen, after main's search ran again: the agents read again, and Claude
+  // and Codex asked of the machine again and handed back as onFound hands an install back (a program
+  // installed by hand from the shown command is found the same way). Either one found takes the
+  // screen away.
+  const searchAgainOnInstallScreen = async (): Promise<boolean> => {
+    const [d, installed] = await Promise.all([
+      loadAgentPickData(window.api).catch(() => null),
+      window.api.system.checkCliInstalled().catch(() => null)
+    ])
+    const agents = d !== null && hasPickableAgent(d.regs, d.detection.commandExists)
+    if (agents) setAgentEntry((e) => ({ ...e, searchDone: true, pickableAfter: true }))
+    const cliFound = installed !== null && (installed.claude || installed.codex)
+    if (cliFound) {
+      setCliInstalled(installed)
+      void window.api.system.checkCli().then(setCli)
+    }
+    return agents || cliFound
+  }
+  const entry = entryOf({ cliInstalled, ...agentEntry })
+  if (entry !== 'workbench') {
     return (
       <div className="app">
-        {/* 0, not runningCount: this screen renders no ConfirmHost, so a close confirmation would
+        {/* 0, not runningCount: neither view renders a ConfirmHost, so a close confirmation would
             never be answered and the close button would stop working entirely. */}
         <Titlebar isMax={isMax} update={update} runningCount={0} onInstall={() => void installUpdate()} />
         {/* The gate above reads `cliInstalled`, so that is what the screen hands back. `cli` is
             refreshed alongside it: Settings reads the version strings off it, and leaving it on the
             pre-install answer would have it still saying "not detected" for a CLI now installed. */}
-        <CliMissingScreen
-          onFound={(installed) => {
-            setCliInstalled(installed)
-            void window.api.system.checkCli().then(setCli)
-          }}
-        />
+        {entry === 'searching' ? (
+          <div className="cli-missing">
+            <p>{t('agentSearch.searching')}</p>
+          </div>
+        ) : (
+          <CliMissingScreen
+            onFound={(installed) => {
+              setCliInstalled(installed)
+              void window.api.system.checkCli().then(setCli)
+            }}
+            onSearchAgain={searchAgainOnInstallScreen}
+          />
+        )}
       </div>
     )
   }
