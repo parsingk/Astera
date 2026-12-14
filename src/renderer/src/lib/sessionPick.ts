@@ -170,3 +170,15 @@ export async function loadAgentPickData(
   const untrusted = s === null ? undefined : untrustedIds(s.reviewers, states)
   return { regs: s?.reviewers ?? [], settings: s, detection, usage, ...(untrusted !== undefined ? { untrusted } : {}) }
 }
+
+/** Whether New Session has an agent to pick right now, without waiting for the startup search (the entry gate's first
+ *  question, agents screen design 4.4, ruling R17): the registrations, and main's answer about their commands as it stands
+ *  (`agentAccounts.peek`), in which an absolute command answers by its file and a bare preset name reads as not found until
+ *  the search found it. A read that fails counts nothing, which leaves the answer to the search. */
+export async function pickableAtOnce(api: Pick<CoreApi, 'agentAccounts' | 'settings'>): Promise<boolean> {
+  const [s, detection] = await Promise.all([
+    api.settings.getReviewerSettings().catch((): ReviewerSettings | null => null),
+    api.agentAccounts.peek().catch((): AgentDetection | null => null)
+  ])
+  return s !== null && detection !== null && hasPickableAgent(s.reviewers, detection.commandExists)
+}

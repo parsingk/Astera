@@ -3,6 +3,7 @@
 // has no agent to pick, and a person never sees the install screen or the workbench drawn on an answer the search changes.
 import { describe, it, expect } from 'vitest'
 import { entryOf, type EntryFacts } from './appEntry'
+import { pickableAtOnce } from './sessionPick'
 
 const NEITHER = { claude: false, codex: false }
 const CLAUDE = { claude: true, codex: false }
@@ -54,6 +55,22 @@ describe('entryOf', () => {
             n++
           }
     expect(n).toBe(60)
+  })
+
+  // Ruling R17: step 1 asks main at once whether the registration's command file is there (agentAccounts.peek, whose rule
+  // agentDetect.test.ts pins). The startup search never answers here, so a step 1 that waited on it would not finish.
+  it('step 1: an absolute command whose file is gone waits for the search; one whose file is there gets in at once', async () => {
+    const reg = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe', args: ['acp'], preset: 'antigravity' }
+    const api = (file: boolean): never =>
+      ({
+        settings: { getReviewerSettings: async () => ({ reviewers: [reg], reviewBy: null }) },
+        agentAccounts: {
+          peek: async () => ({ presets: { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: { [reg.id]: file }, searchedAt: null }),
+          state: () => new Promise(() => {})
+        }
+      }) as never
+    expect(entryOf(facts({ pickableNow: await pickableAtOnce(api(false)) }))).toBe('searching')
+    expect(entryOf(facts({ pickableNow: await pickableAtOnce(api(true)) }))).toBe('workbench')
   })
 
   // Plan review focus: a person with no Claude or Codex starts the app while the startup search runs. Neither the workbench

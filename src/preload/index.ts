@@ -471,6 +471,7 @@ const api = {
   },
   agentAccounts: {
     state: invoke('agentAccounts.state'),
+    peek: invoke('agentAccounts.peek'),
     refresh: invoke('agentAccounts.refresh'),
     usage: invoke('agentAccounts.usage')
   },

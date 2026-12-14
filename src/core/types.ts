@@ -2195,6 +2195,10 @@ export interface CoreApi {
   /** Where Antigravity and OpenCode are, as main last searched (S5c). `state` starts no search; `refresh` runs one. */
   agentAccounts: {
     state(): Promise<AgentDetection>
+    /** Main's memory as it stands, without waiting for a search under way as `state` does (ruling R17: the entry gate's
+     *  question at once). An absolute command answers by its file, a bare preset name as not found until a search found it.
+     *  Starts no search and runs nothing. */
+    peek(): Promise<AgentDetection>
     refresh(): Promise<AgentDetection>
     /** Antigravity's last quota per registration, as the Host kept it in the profile; empty when it kept none. */
     usage(): Promise<AgentUsageStore>

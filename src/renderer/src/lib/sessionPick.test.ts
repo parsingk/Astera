@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
   sessionPickGroups, pickValue, pickOfValue, pickAfterKindSwitch, defaultAgentPick, pickUsageSummary, loadAgentPickData, untrustedIds,
-  hasPickableAgent, type PickGroup
+  hasPickableAgent, pickableAtOnce, type PickGroup
 } from './sessionPick'
 
 const CLAUDE = { id: 'a1', label: 'Work', provider: 'claude' as const }
@@ -139,5 +139,35 @@ describe('hasPickableAgent', () => {
   })
   it('no registration: nothing to pick', () => {
     expect(hasPickableAgent([], {})).toBe(false)
+  })
+})
+
+// Ruling R17: the entry gate's first question, asked without waiting for the startup search. Main answers its memory of
+// each registration's command as it stands (agentAccounts.peek): an absolute command by its file, a bare preset name as not
+// found until the search found it. Anything but a pickable answer leaves the question to the search.
+describe('pickableAtOnce', () => {
+  const mk = (peek: () => Promise<unknown>, regs: unknown[] = [AGY]) => {
+    const state = vi.fn(() => new Promise(() => {}))
+    const api = { agentAccounts: { peek, state, usage: async () => ({}) }, settings: { getReviewerSettings: async () => ({ reviewers: regs, reviewBy: null }) } }
+    return { api: api as never, state }
+  }
+  it('an absolute command whose file is missing: not at once, and the search is not waited on', async () => {
+    const { api, state } = mk(async () => ({ ...DET, commandExists: { [AGY.id]: false } }))
+    expect(await pickableAtOnce(api)).toBe(false)
+    expect(state).not.toHaveBeenCalled()
+  })
+  it('its file there: at once', async () => {
+    const { api, state } = mk(async () => ({ ...DET, commandExists: { [AGY.id]: true } }))
+    expect(await pickableAtOnce(api)).toBe(true)
+    expect(state).not.toHaveBeenCalled()
+  })
+  it('a hidden registration, or none, is nothing at once', async () => {
+    expect(await pickableAtOnce(mk(async () => ({ ...DET, commandExists: { [HIDDEN.id]: true } }), [HIDDEN]).api)).toBe(false)
+    expect(await pickableAtOnce(mk(async () => DET, []).api)).toBe(false)
+  })
+  it('a read that fails counts nothing, which leaves the answer to the search', async () => {
+    expect(await pickableAtOnce(mk(async () => { throw new Error('no handler') }).api)).toBe(false)
+    const noSettings = { agentAccounts: { peek: async () => ({ ...DET, commandExists: { [AGY.id]: true } }) }, settings: { getReviewerSettings: async () => { throw new Error('x') } } }
+    expect(await pickableAtOnce(noSettings as never)).toBe(false)
   })
 })

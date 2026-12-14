@@ -74,7 +74,12 @@ let refreshAnswer: Promise<unknown> = Promise.resolve({ presets: {}, commandExis
 const api = {
   platform: 'win32',
   agentAccounts: { refresh: vi.fn(() => refreshAnswer) },
-  system: { openExternal: vi.fn(async (_url: string) => {}), relaunch: vi.fn(async () => {}) }
+  system: {
+    openExternal: vi.fn(async (_url: string) => {}),
+    relaunch: vi.fn(async () => {}),
+    // Runs `claude --version` / `codex --version`: [다시 찾기] never calls it (ruling R16)
+    checkCli: vi.fn(async () => ({}))
+  }
 }
 const onFound = vi.fn()
 const onSearchAgain = vi.fn(async () => false)
@@ -105,7 +110,7 @@ beforeEach(() => {
   api.platform = 'win32'
   refreshAnswer = Promise.resolve({ presets: {}, commandExists: {}, searchedAt: null })
   cli.phase = { state: 'idle' }
-  for (const f of [api.agentAccounts.refresh, api.system.openExternal, api.system.relaunch, onFound, onSearchAgain, cli.install]) f.mockClear()
+  for (const f of [api.agentAccounts.refresh, api.system.openExternal, api.system.relaunch, api.system.checkCli, onFound, onSearchAgain, cli.install]) f.mockClear()
   onSearchAgain.mockImplementation(async () => false)
   ;(globalThis as { window?: unknown }).window = { api }
 })
@@ -164,8 +169,9 @@ describe('the install screen › [다시 찾기]', () => {
     expect(api.agentAccounts.refresh).toHaveBeenCalledTimes(1)
     expect(onSearchAgain).toHaveBeenCalledTimes(1)
     expect(api.agentAccounts.refresh.mock.invocationCallOrder[0]).toBeLessThan(onSearchAgain.mock.invocationCallOrder[0])
-    // Finding programs runs no installer
+    // Finding programs runs no installer and no program
     expect(cli.install).not.toHaveBeenCalled()
+    expect(api.system.checkCli).not.toHaveBeenCalled()
   })
 
   it('waits for the search: App is asked only after it answered, and the button is held meanwhile', async () => {

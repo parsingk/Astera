@@ -100,6 +100,28 @@ describe('createAgentDetection', () => {
     const h = harness({ reviewers: [typed], located: { agy: null, opencode: null }, files: ['D:\\tools\\agy.exe'] })
     expect((await h.port.state()).commandExists['ext_0000000a']).toBe(true)
   })
+  // Ruling R17: the entry gate asks at once whether a registration's command is there. peek answers main's memory as it
+  // stands while a search is still under way, and starts none: an absolute command by its file, a bare preset name as not
+  // found until a search found it.
+  it('peek answers at once while a search runs: an absolute command by its file, a bare preset name as not found yet', async () => {
+    const there: ExternalReviewer = { id: 'ext_0000000a', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' }
+    const gone: ExternalReviewer = { id: 'ext_0000000b', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode', source: 'detected' }
+    const bare: ExternalReviewer = { id: 'ext_0000000c', name: 'agy', command: 'agy', args: ['acp'] }
+    const h = harness({ reviewers: [there, gone, bare], files: [AGY], reverse: true })
+    const search = h.port.refresh()
+    let stateAnswered = false
+    void h.port.state().then(() => (stateAnswered = true))
+    await Promise.resolve()
+    const peek = h.port.peek()
+    expect(peek.commandExists).toEqual({ [there.id]: true, [gone.id]: false, [bare.id]: false })
+    expect(peek.searchedAt).toBeNull()
+    // The search's own seven lookups, and nothing asked for peek; state still waits for the search
+    expect(h.calls).toHaveLength(7)
+    expect(stateAnswered).toBe(false)
+    h.pending.splice(0).forEach((r) => r())
+    await search
+    expect(h.calls).toHaveLength(7)
+  })
   it('a second refresh while one runs shares it, and state waits for it without a search of its own', async () => {
     const h = harness()
     const a = h.port.refresh()

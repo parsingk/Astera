@@ -102,7 +102,7 @@ import { CliInstallRows } from './components/CliInstallRows'
 import { FirstRunDialog } from './components/FirstRunDialog'
 import { FirstSessionGuide } from './components/FirstSessionGuide'
 import { guideAgentsOf, type GuideAgent } from './lib/firstSessionGuide'
-import { hasPickableAgent, loadAgentPickData, pickableIds } from './lib/sessionPick'
+import { hasPickableAgent, loadAgentPickData, pickableAtOnce, pickableIds } from './lib/sessionPick'
 import { entryOf, type EntryFacts } from './lib/appEntry'
 import type {
   OpenSessionTask,
@@ -3377,16 +3377,14 @@ export default function App(): React.JSX.Element {
   const anyCliInstalled = cliInstalled?.claude === true || cliInstalled?.codex === true
   // Whether a registration New Session can pick is there, asked at once and beside the machine's Claude and Codex answer, so
   // a person whose only agent is Antigravity or OpenCode is let in without waiting for the startup search (agents screen
-  // design 4.4). Read from the settings and not through loadAgentPickData, which first awaits agentAccounts.state() and so
-  // that search; a command the search has not answered for counts as there, by hasPickableAgent's rule.
+  // design 4.4). pickableAtOnce asks main's memory as it stands (agentAccounts.peek, ruling R17), not loadAgentPickData,
+  // which first awaits agentAccounts.state() and so that search: an absolute command answers by its file, and a bare preset
+  // name, not found until the search found it, leaves the answer to the search.
   useEffect(() => {
     let alive = true
-    void window.api.settings
-      .getReviewerSettings()
-      .then((s) => s.reviewers, () => [])
-      .then((regs) => {
-        if (alive) setAgentEntry((e) => ({ ...e, pickableNow: hasPickableAgent(regs, {}) }))
-      })
+    void pickableAtOnce(window.api).then((now) => {
+      if (alive) setAgentEntry((e) => ({ ...e, pickableNow: now }))
+    })
     return () => {
       alive = false
     }
@@ -6637,18 +6635,20 @@ export default function App(): React.JSX.Element {
   // The agents (agents screen design 4.4): a person whose only agents are Antigravity or OpenCode has
   // something to launch too, so with both CLIs missing the screen covers the app only while New
   // Session has no agent to pick (hasPickableAgent, the rule its list marks `missing` by, so getting
-  // past this screen never leads to a + with nothing to pick). A registration already there lets the
-  // person in at once. Without one, the startup search may still register one, so until it answers
-  // the title bar and one line are drawn instead of either screen: the install screen shown and taken
-  // away when the search finds Antigravity, or the workbench shown and taken away when it finds
-  // nothing, is the flash this avoids. Which of the three is drawn is entryOf's (lib/appEntry.ts).
+  // past this screen never leads to a + with nothing to pick). A registration whose command main
+  // already knows is there lets the person in at once. Without one, the startup search may still
+  // register one or find its program, so until it answers the title bar and one line are drawn
+  // instead of either screen: the install screen shown and taken away when the search finds
+  // Antigravity, or the workbench shown and taken away when it finds nothing, is the flash this
+  // avoids. Which of the three is drawn is entryOf's (lib/appEntry.ts).
   // Before the machine answers about Claude and Codex the workbench is drawn, as it always was, so a
   // person who has either one waits for nothing.
   //
   // [다시 찾기] on the install screen, after main's search ran again: the agents read again, and Claude
-  // and Codex asked of the machine again and handed back as onFound hands an install back (a program
-  // installed by hand from the shown command is found the same way). Either one found takes the
-  // screen away.
+  // and Codex asked of the machine's PATH again and handed back as onFound hands an install back (a
+  // program installed by hand from the shown command is found the same way). Either one found takes
+  // the screen away. Unlike onFound it leaves `cli` as it is: that is a `claude --version` run, and
+  // [다시 찾기] runs no agent program (ruling R16).
   const searchAgainOnInstallScreen = async (): Promise<boolean> => {
     const [d, installed] = await Promise.all([
       loadAgentPickData(window.api).catch(() => null),
@@ -6657,10 +6657,7 @@ export default function App(): React.JSX.Element {
     const agents = d !== null && hasPickableAgent(d.regs, d.detection.commandExists)
     if (agents) setAgentEntry((e) => ({ ...e, searchDone: true, pickableAfter: true }))
     const cliFound = installed !== null && (installed.claude || installed.codex)
-    if (cliFound) {
-      setCliInstalled(installed)
-      void window.api.system.checkCli().then(setCli)
-    }
+    if (cliFound) setCliInstalled(installed)
     return agents || cliFound
   }
   const entry = entryOf({ cliInstalled, ...agentEntry })

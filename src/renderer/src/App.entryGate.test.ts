@@ -29,11 +29,12 @@ describe('the entry gate in App', () => {
     expect(app).not.toContain('if (cliInstalled && !cliInstalled.claude && !cliInstalled.codex) {')
   })
 
-  it('reads the registrations at once, beside the Claude and Codex answer, without waiting for the startup search', () => {
-    const body = effectFrom('void window.api.settings\n      .getReviewerSettings()')
-    expect(body).toContain('pickableNow: hasPickableAgent(regs, {})')
+  it('asks at once, beside the Claude and Codex answer, without waiting for the startup search (ruling R17)', () => {
+    const body = effectFrom('void pickableAtOnce(window.api)')
+    expect(body).toContain('pickableNow: now')
     expect(body).not.toContain('loadAgentPickData')
-    expect(body).not.toContain('agentAccounts')
+    expect(body).not.toContain('agentAccounts.state')
+    expect(app).not.toContain('hasPickableAgent(regs, {})')
   })
 
   it('waits for the startup search only when Claude and Codex are both missing and nothing could be picked at once', () => {
@@ -52,6 +53,8 @@ describe('the entry gate in App', () => {
     expect(body).toContain('setAgentEntry((e) => ({ ...e, searchDone: true, pickableAfter: true }))')
     expect(body).toContain('window.api.system.checkCliInstalled()')
     expect(body).toContain('setCliInstalled(installed)')
+    // Ruling R16: [다시 찾기] runs no agent program, and checkCli runs `claude --version` / `codex --version`
+    expect(body).not.toMatch(/checkCli\(/)
   })
 
   it('the same answer opens New Session: canStartSession hears whether an agent can be picked', () => {

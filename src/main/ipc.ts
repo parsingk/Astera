@@ -6346,6 +6346,8 @@ export function registerIpc(
   ipcMain.handle('terminal.close', (_e, id: string) => core.terminal.close(id))
   // S5c: where agy and opencode are. `state` answers main's memory of the last search and starts none; `refresh` searches again.
   ipcMain.handle('agentAccounts.state', () => core.agentAccounts.state())
+  // The entry gate's question at once (ruling R17): main's memory as it stands, not waiting for the search under way
+  ipcMain.handle('agentAccounts.peek', () => core.agentAccounts.peek())
   ipcMain.handle('agentAccounts.refresh', () => core.agentAccounts.refresh())
   ipcMain.handle('agentAccounts.usage', () => readAgentUsage(app.getPath('userData')))
   // S5b Task 8: the Host's agent terminal sessions held here, with their replay buffers and last state, for a window that

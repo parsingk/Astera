@@ -1,7 +1,8 @@
 // Finds the seven agent programs (the answer is left for the Host in agent-search.json); of those only agy and opencode are
 // registered. Points a registration of its own whose program moved at where it is now, and
 // registers each preset that has no registration (S5c). Main's memory of the last
-// search; `state` never starts one (R4). Never runs an agent: `locate` asks the OS where a program is, `exists` checks a file,
+// search; `state` never starts one (R4) but waits for one under way, and `peek` does neither. Never runs an agent:
+// `locate` asks the OS where a program is, `exists` checks a file,
 // and the only thing written is Astera's own app settings.
 import {
   agyDefaultPath, commandExistsOf, detectedCommandOf, withDetectedRegistrations, withRepointedRegistrations, TERMINAL_PRESET_ORDER,
@@ -12,6 +13,10 @@ import { MAX_EXTERNAL_REVIEWERS, newExternalReviewerId, type ReviewerSettings } 
 
 export interface AgentAccountsPort {
   state(): Promise<AgentDetection>
+  /** Main's memory as it stands, without waiting for a search under way (ruling R17: the entry gate asks at once whether a
+   *  registration's command is there). An absolute command answers by its file; a bare preset name reads as not found until
+   *  a search found it. */
+  peek(): AgentDetection
   refresh(): Promise<AgentDetection>
 }
 
@@ -113,6 +118,7 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
     async state() {
       if (running !== null) await running.catch(() => undefined)
       return snapshot()
-    }
+    },
+    peek: snapshot
   }
 }
