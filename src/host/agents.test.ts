@@ -30,7 +30,7 @@ const version = vi.fn(async () => ({ version: '1.0.0', min: null, refusal: null 
 
 const hostAgents = (registrations: ExternalReviewer[], probe?: typeof probeReviewer, launch: LaunchGate = OPEN_GATE, locate?: () => Promise<boolean>) =>
   createHostAgents({
-    checks: { read: async () => ({}), record: async () => {}, clear: async () => {} },
+    checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
     registrations: async () => registrations,
     platform: process.platform,
     env: () => ({ ...process.env }),
@@ -155,6 +155,8 @@ describe('agents-check-record and doctor --probe records', () => {
     const store = createAgentChecksStore(path.join(mkdtempSync(path.join(os.tmpdir(), 'astera-host-checks-')), 'agent-checks.json'))
     const a = createHostAgents({
       checks: store,
+      search: async () => null,
+      stored: async () => ({}),
       registrations: async () => registrations,
       platform: process.platform,
       env: () => ({}),
@@ -233,7 +235,7 @@ describe('agents-check-record and doctor --probe records', () => {
 describe('agents list, trust', () => {
   const reg: ExternalReviewer = { id: 'ext_0000000a', name: 'Mine', command: 'x', args: [] }
   const make = (trusted: (all: readonly ExternalReviewer[]) => Promise<Set<string>>) =>
-    createHostAgents({ checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, registrations: async () => [reg], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE, trusted })
+    createHostAgents({ checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}), registrations: async () => [reg], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE, trusted, locate: async () => true })
   const instanceOf = async (a: ReturnType<typeof make>) => {
     const r = await a.command({ cmd: 'agents-list', args: {}, accounts: async () => [] })
     return (r.body as { instances: Record<string, unknown>[] }[]).flatMap((x) => x.instances)[0]
@@ -243,8 +245,63 @@ describe('agents list, trust', () => {
     expect(await instanceOf(make(async (all) => new Set(all.map((r) => r.id))))).toMatchObject({ trusted: true })
   })
 
-  it('answers not trusted for every registration when the store fails', async () => {
-    expect(await instanceOf(make(async () => { throw new Error('store unreadable') }))).toMatchObject({ trusted: false })
+  it('leaves trusted out of every registration when the store fails', async () => {
+    const i = await instanceOf(make(async () => { throw new Error('store unreadable') }))
+    expect(i).not.toHaveProperty('trusted')
+    expect(i).toMatchObject({ state: 'trust-unavailable' })
   })
 })
 
+
+describe('agents list and inspect: state', () => {
+  const list = (over: Partial<Parameters<typeof createHostAgents>[0]>, regs: ExternalReviewer[] = []) =>
+    createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} },
+      registrations: async () => regs,
+      platform: 'win32',
+      env: () => ({}),
+      spawn,
+      clientVersion: 'test',
+      version: (() => { throw new Error('a list asks no version') }) as unknown as typeof version,
+      launch: { check: async () => { throw new Error('a list never asks the launch gate') } },
+      trusted: async (all) => new Set(all.map((r) => r.id)),
+      search: async () => null,
+      stored: async () => ({}),
+      locate: async () => true,
+      ...over
+    })
+  const rowsOf = async (a: ReturnType<typeof list>) => (await a.command({ cmd: 'agents-list', args: {}, accounts: async () => [] })).body as { agentId: string; state: string; install?: { docs: string; command?: string }; instances: Record<string, unknown>[] }[]
+
+  it('omits trusted and says trust-unavailable on every registration when the confirmations cannot be read', async () => {
+    const regs: ExternalReviewer[] = [{ id: 'ext_0000000a', name: 'Mine', command: 'x', args: [] }]
+    const rows = await rowsOf(list({ trusted: async () => { throw new Error('unreadable') } }, regs))
+    const mine = rows.find((r) => r.agentId === 'custom.ext_0000000a')!
+    expect(mine.state).toBe('trust-unavailable')
+    expect(mine.instances[0]).not.toHaveProperty('trusted')
+    expect(mine.instances[0]).toMatchObject({ state: 'trust-unavailable', found: true })
+  })
+
+  it('gives the install command of opencode on win32', async () => {
+    const rows = await rowsOf(list({}))
+    expect(rows.find((r) => r.agentId === 'opencode')!.install).toEqual({ docs: 'https://opencode.ai/docs', command: 'npm install -g opencode-ai' })
+  })
+
+  it('says unsearched on Gemini when the search left no record', async () => {
+    const rows = await rowsOf(list({ search: async () => null }))
+    expect(rows.find((r) => r.agentId === 'gemini-cli')!.state).toBe('unsearched')
+  })
+
+  it('says not-installed for a registration whose program is not there, and keeps the stored names out of a list that cannot read them', async () => {
+    const regs: ExternalReviewer[] = [{ id: 'ext_0000000a', name: 'Mine', command: 'x', args: [] }]
+    const gone = await rowsOf(list({ locate: async () => false }, regs))
+    expect(gone.find((r) => r.agentId === 'custom.ext_0000000a')!.state).toBe('not-installed')
+    const nostore = await rowsOf(list({ stored: async () => { throw new Error('no store') } }, regs))
+    expect(nostore.find((r) => r.agentId === 'custom.ext_0000000a')!.state).toBe('trust-unavailable')
+  })
+
+  it('inspect answers with the state too and starts nothing', async () => {
+    const regs: ExternalReviewer[] = [{ id: 'ext_0000000a', name: 'Mine', command: 'x', args: [] }]
+    const r = await list({}, regs).command({ cmd: 'agents-inspect', args: { agent: 'ext_0000000a' }, accounts: async () => [] })
+    expect(r.body).toMatchObject({ agentId: 'custom.ext_0000000a', state: 'untested' })
+  })
+})

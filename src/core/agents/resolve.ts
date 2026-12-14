@@ -1,6 +1,8 @@
 // Which roles an agent instance may take, from the catalog entry, what is installed, what the agent declared at
 // `initialize`, and policy (universal agents spec 3.2). It only narrows: a status is never raised above the catalog's.
 import type { HandshakeFacts } from '../acp/handshake'
+import type { AgentCheck } from './agentChecks'
+import type { AgentState } from './agentStateNames'
 import type { Provider } from '../providers/meta'
 import type { PresetKey } from '../settings/externalReviewers'
 import type { AgentCapabilities, Availability, Capability, CatalogEntry, ResumeKind, Role } from './types'
@@ -8,7 +10,7 @@ import { ROLES } from './types'
 
 export type AgentInstance =
   | { kind: 'account'; provider: Provider; accountIds: string[] }
-  | { kind: 'external'; id: string; name: string; command: string; args: string[]; preset?: PresetKey; trusted?: boolean; env?: { name: string; secret: boolean }[] }
+  | { kind: 'external'; id: string; name: string; command: string; args: string[]; preset?: PresetKey; trusted?: boolean; env?: { name: string; secret: boolean }[]; state?: AgentState; found?: boolean; lastCheck?: AgentCheck }
 
 export interface AdmissionContext {
   platform: NodeJS.Platform

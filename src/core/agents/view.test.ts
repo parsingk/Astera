@@ -151,3 +151,15 @@ describe('agentRows, a registration with variables', () => {
     expect(row.instances[0]).toMatchObject({ trusted: true })
   })
 })
+
+describe('agentRows without state input', () => {
+  it('gives today\'s rows: no state key anywhere, a stored fixture for two rows', () => {
+    const R: ExternalReviewer = { id: 'ext_00c0ffee', name: 'Mine', command: '/opt/x', args: ['--acp'] }
+    const rows = agentRows({ accounts: [], registrations: [R], platform: 'win32', trusted: new Set() })
+    expect(JSON.stringify(rows)).not.toMatch(/"(state|found|foundAt|path|install|lastCheck)"/)
+    const custom = rows.find((r) => r.agentId === 'custom.ext_00c0ffee')!
+    expect(Object.keys(custom)).toEqual(['agentId', 'name', 'kind', 'stage', 'source', 'instances', 'roles'])
+    expect(custom.instances).toEqual([{ kind: 'external', id: 'ext_00c0ffee', name: 'Mine', command: '/opt/x', args: ['--acp'], trusted: false, env: [] }])
+    expect(Object.keys(rows.find((r) => r.agentId === 'claude')!)).toEqual(['agentId', 'name', 'kind', 'stage', 'source', 'instances', 'roles', 'notice'].filter((k) => k !== 'notice' || 'notice' in rows.find((r) => r.agentId === 'claude')!))
+  })
+})

@@ -43,7 +43,7 @@ const setup = (job: Partial<Job> = { coordinatorAgentId: 'ext_agy', workerAccoun
       ].filter((a) => provider === undefined || a.provider === provider),
     now: () => NOW,
     agents: createHostAgents({
-      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} },
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
       registrations: async () => [EXT],
       platform: 'win32',
       env: () => ({}),

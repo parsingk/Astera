@@ -389,7 +389,7 @@ describe('jobs-create-from-source and jobs-create-from-issue with an agent coord
     Object.assign(s.deps, {
       listAccounts: () => [{ id: 'acc_c', label: 'c', provider: 'claude' }],
       agents: createHostAgents({
-        checks: { read: async () => ({}), record: async () => {}, clear: async () => {} },
+        checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
         registrations: async () => [AGY],
         platform: 'win32',
         env: () => ({}),

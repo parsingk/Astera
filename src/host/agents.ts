@@ -21,6 +21,7 @@ import { catalogEntry, catalogIdOf } from '../core/agents/catalog'
 import { agentErrorOf, codeSuffix } from '../core/agents/errors'
 import { checkOf, contentHashOf } from '../core/agents/agentChecks'
 import type { AgentChecksStore } from '../core/agents/agentChecksFile'
+import type { AgentSearchRecord } from '../core/agents/agentSearch'
 import { checkAgentVersion, findOnPosixPath } from '../core/acp/version'
 import { probeReviewer } from '../core/acp/probe'
 import type { ReviewerProbe } from '../core/acp/probeTypes'
@@ -66,8 +67,12 @@ export interface HostAgentsDeps {
    *  answers is the env the version check and the probe get. */
   launch: LaunchGate
   /** Which of the registrations a person confirmed as they are now (AgentTrust.trusted). It throws when the agent store
-   *  cannot be read; list and inspect then answer every registration as not trusted. */
+   *  cannot be read; list and inspect then leave `trusted` out and say `trust-unavailable`. */
   trusted(all: readonly ExternalReviewer[]): Promise<Set<string>>
+  /** What main's startup search found (agent-search.json); null when there is none yet. */
+  search(): Promise<AgentSearchRecord | null>
+  /** The names of the secrets stored for each registration (never a value, no use recorded); rejects when the store cannot be read. */
+  stored(all: readonly ExternalReviewer[]): Promise<Record<string, string[]>>
   /** The last Test result of each registration (agent-checks.json); the Host is its one writer. */
   checks: AgentChecksStore
   /** Tests replace these. */
@@ -244,8 +249,23 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
       if (id !== null && typeof id !== 'string') return id
       const regs = await registrations()
       if (isReply(regs)) return regs
-      const trusted = await d.trusted(regs).catch(() => new Set<string>())
-      const rows = agentRows({ accounts: await accounts(), registrations: regs, platform: d.platform, trusted })
+      // Nothing is run: the program is only looked for, and `launch.check` (which decrypts values) is not asked
+      const trusted = await d.trusted(regs).catch(() => null)
+      const locate = d.locate ?? ((x) => locateProgram(x, d.platform))
+      const [search, checks, stored, foundList] = await Promise.all([
+        d.search().catch(() => null),
+        d.checks.read().catch(() => ({})),
+        d.stored(regs).catch(() => null),
+        Promise.all(regs.map((r) => locate({ command: r.command, args: [...r.args] }).catch(() => false)))
+      ])
+      const found = Object.fromEntries(regs.map((r, i) => [r.id, foundList[i]]))
+      const rows = agentRows({
+        accounts: await accounts(),
+        registrations: regs,
+        platform: d.platform,
+        trusted,
+        state: { search, checks, stored, trustUnavailable: trusted === null, found, platform: d.platform }
+      })
       if (id === null) return { status: 200, body: rows }
       const row = findAgent(rows, id)
       return row === undefined ? notFound(id) : { status: 200, body: agentDetail(row) }

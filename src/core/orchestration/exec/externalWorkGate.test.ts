@@ -106,7 +106,7 @@ function gate(o: { mode?: string; permission?: AgentPermissionMode; coordinator?
     startExternalWork: (a: { dispatchId: string }) => works.start(a),
     // The Host's agents, which tasks-delegate asks who is eligible; nothing is started by asking
     agents: createHostAgents({
-      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} },
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
       registrations: async () => [AGENT],
       platform: process.platform,
       env: () => ({}),

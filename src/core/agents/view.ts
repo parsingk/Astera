@@ -3,7 +3,8 @@
 // its instances and the roles it may take. Pure: nothing here starts a process or reads a file, so the Host, the CLI's
 // `agents capabilities --json` and the later eligibility read all build the same rows.
 import { ACP_CONTRACT, EVIDENCE, type EvidenceRecord } from './evidence'
-import { BUILTIN_CATALOG, catalogIdOf, customEntry } from './catalog'
+import { BUILTIN_CATALOG, catalogIdOf, customEntry, installGuideFor } from './catalog'
+import { bestState, externalStateOf, nativeStateOf, unregisteredStateOf, type AgentState, type AgentStateInput } from './agentState'
 import { resolveAgent, type AdmissionContext, type AgentInstance, type RoleAdmission } from './resolve'
 import { ROLES, type AgentCapabilities, type AgentDescriptor, type AgentKind, type CatalogEntry, type Role } from './types'
 import type { Provider } from '../providers/meta'
@@ -18,6 +19,14 @@ export interface AgentRow {
   instances: AgentInstance[]
   roles: Record<Role, RoleAdmission>
   notice?: string
+  /** The fields below come only with `state` input (the Host's list and inspect), not from offline `agents capabilities`. */
+  state?: AgentState
+  /** Whether the program is there: the instances' lookup, or main's search for an agent nobody registered. Absent when unknown. */
+  found?: boolean
+  /** When main's startup search ran. */
+  foundAt?: string
+  path?: string
+  install?: { docs: string; command?: string }
 }
 
 /** A row with every capability of its entry and the evidence records its statuses rest on (`agents inspect`). */
@@ -38,8 +47,9 @@ const NO_REGISTRATION = 'NOT_REGISTERED: this agent is not registered in Astera;
 
 /** The registration as an instance: its id, name, command, arguments and preset, whether a person confirmed it (only when trust is
  *  known: `trusted` is not null), and the names of its variables with whether each is secret. A value, a plain one included, is never part of it. */
-function externalOf(r: ExternalReviewer, trusted: ReadonlySet<string> | null): AgentInstance {
+function externalOf(r: ExternalReviewer, trusted: ReadonlySet<string> | null, s?: AgentStateInput): AgentInstance {
   const preset = presetOf(r)
+  const st = s !== undefined ? externalStateOf(r, trusted, s) : undefined
   return {
     kind: 'external',
     id: r.id,
@@ -48,11 +58,36 @@ function externalOf(r: ExternalReviewer, trusted: ReadonlySet<string> | null): A
     args: [...r.args],
     ...(preset !== null ? { preset } : {}),
     ...(trusted !== null ? { trusted: trusted.has(r.id) } : {}),
-    env: (r.env ?? []).map((v) => ({ name: v.name, secret: v.secret }))
+    env: (r.env ?? []).map((v) => ({ name: v.name, secret: v.secret })),
+    ...(st !== undefined ? { state: st.state, found: st.found, ...(st.lastCheck !== undefined ? { lastCheck: st.lastCheck } : {}) } : {})
   }
 }
 
-function rowOf(entry: CatalogEntry, instances: AgentInstance[], ctx: AdmissionContext): AgentRow {
+/** The row's state fields: the best instance's state, where the program was found and how to install it. */
+function stateFieldsOf(entry: CatalogEntry, instances: AgentInstance[], s: AgentStateInput): Partial<AgentRow> {
+  const externals = instances.flatMap((i) => (i.kind === 'external' && i.state !== undefined ? [i] : []))
+  let base: { state: AgentState; found?: boolean; path?: string }
+  if (externals.length > 0) {
+    base = {
+      state: bestState(externals.map((i) => i.state as AgentState)),
+      found: externals.some((i) => i.found === true),
+      path: externals[0].command
+    }
+  } else if (entry.provider !== undefined) {
+    const accountCount = instances.reduce((n, i) => n + (i.kind === 'account' ? i.accountIds.length : 0), 0)
+    base = nativeStateOf(entry.id as 'claude' | 'codex', accountCount, s)
+  } else base = unregisteredStateOf(entry.id, s)
+  const install = installGuideFor(entry, s.platform)
+  return {
+    state: base.state,
+    ...(base.found !== undefined ? { found: base.found } : {}),
+    ...(s.search !== null ? { foundAt: s.search.searchedAt } : {}),
+    ...(base.path !== undefined ? { path: base.path } : {}),
+    ...(install !== undefined ? { install } : {})
+  }
+}
+
+function rowOf(entry: CatalogEntry, instances: AgentInstance[], ctx: AdmissionContext, s?: AgentStateInput): AgentRow {
   const roles =
     instances.length > 0
       ? resolveAgent(entry, instances[0], ctx).roles
@@ -70,14 +105,15 @@ function rowOf(entry: CatalogEntry, instances: AgentInstance[], ctx: AdmissionCo
     source: entry.source,
     instances,
     roles,
-    ...(entry.notice !== undefined ? { notice: entry.notice } : {})
+    ...(entry.notice !== undefined ? { notice: entry.notice } : {}),
+    ...(s !== undefined ? stateFieldsOf(entry, instances, s) : {})
   }
 }
 
 /** Catalog entries first in catalog order, then `custom.*` in registration order. A native entry's one instance holds
  *  every account of its provider; an ACP entry has one instance per registration of it. A row's roles are its first
  *  instance's, resolved with nothing installed asked (not checked) outside any sandbox. */
-export function agentRows(input: { accounts: AccountRef[]; registrations: ExternalReviewer[]; platform: NodeJS.Platform; trusted: ReadonlySet<string> | null }): AgentRow[] {
+export function agentRows(input: { accounts: AccountRef[]; registrations: ExternalReviewer[]; platform: NodeJS.Platform; trusted: ReadonlySet<string> | null; state?: AgentStateInput }): AgentRow[] {
   const ctx: AdmissionContext = { platform: input.platform, jobSandboxed: false, callerSandboxed: false }
   const rows: AgentRow[] = []
   for (const entry of BUILTIN_CATALOG) {
@@ -86,13 +122,13 @@ export function agentRows(input: { accounts: AccountRef[]; registrations: Extern
       const accountIds = input.accounts.filter((a) => a.provider === entry.provider).map((a) => a.id)
       if (accountIds.length > 0) instances.push({ kind: 'account', provider: entry.provider, accountIds })
     } else {
-      for (const r of input.registrations) if (catalogIdOf(r) === entry.id) instances.push(externalOf(r, input.trusted))
+      for (const r of input.registrations) if (catalogIdOf(r) === entry.id) instances.push(externalOf(r, input.trusted, input.state))
     }
-    rows.push(rowOf(entry, instances, ctx))
+    rows.push(rowOf(entry, instances, ctx, input.state))
   }
   for (const r of input.registrations) {
     const id = catalogIdOf(r)
-    if (id.startsWith('custom.')) rows.push(rowOf(customEntry(id, r.name), [externalOf(r, input.trusted)], ctx))
+    if (id.startsWith('custom.')) rows.push(rowOf(customEntry(id, r.name), [externalOf(r, input.trusted, input.state)], ctx, input.state))
   }
   return rows
 }
