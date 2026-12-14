@@ -102,8 +102,11 @@ Astera는 Claude Code와 Codex를 위한 데스크톱 앱입니다. 여러 계�
 | macOS 12 (Monterey) 이상 | `astera-<version>-universal.dmg` |
 | Ubuntu 22.04 / Debian 12 이상 | `astera-<version>-x86_64.AppImage` 또는 `astera-<version>-amd64.deb` |
 
-Astera는 [Claude Code](https://claude.com/claude-code)와 Codex CLI를 대체하지 않고 실행만 합니다. 둘 중 하나 이상을
-`PATH`에 두세요. 설치한 뒤에는 앱이 스스로 업데이트합니다. Windows는 처음부터, macOS는 1.5.6부터입니다.
+Astera는 코딩 에이전트를 대체하지 않고 실행만 합니다. [Claude Code](https://claude.com/claude-code), Codex CLI,
+Google Antigravity, OpenCode 가운데 하나 이상을 `PATH`에 두세요. 계정 여러 개와 사용량 한도에 걸렸을 때 다음 계정으로
+이어 가기는 Claude Code와 Codex에만 있습니다. 에이전트마다 무엇을 지원하는지는
+[사용 가이드](docs/usage-guide.md#what-each-agent-supports)에 있습니다. 설치한 뒤에는 앱이 스스로 업데이트합니다.
+Windows는 처음부터, macOS는 1.5.6부터입니다.
 
 - **macOS:** 1.5.6부터 서명하고 공증합니다. 1.5.5 이하를 쓰는 Mac은 1.5.6으로 한 번만 직접 업데이트해야 합니다.
   업데이트가 거절되면 앱이 수동 설치를 제안합니다. dmg를 다시 받아 설치해도 됩니다.

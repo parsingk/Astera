@@ -68,6 +68,15 @@ describe('agentSupportTable', () => {
     expect(cells(lines.find(l => l.startsWith('| Claude Code'))!)[4]).toBe('Unsupported')
   })
 
+  // The chat coordinator real run (T13, 2026-12-15): a real OpenCode chat got the Astera tools and called them.
+  it('the MCP column: Supported for OpenCode from its chat\'s real Astera tool calls, tested 2026-12-15; Unverified for Antigravity', () => {
+    const lines = agentSupportTable().split('\n')
+    const opencode = cells(lines.find(l => l.startsWith('| OpenCode'))!)
+    expect(opencode[16]).toBe('Supported')
+    expect(opencode[21]).toBe('2026-12-15')
+    expect(cells(lines.find(l => l.startsWith('| Google Antigravity'))!)[16]).toBe('Unverified')
+  })
+
   it('the limit-resume preview says so', () => {
     const row = agentSupportTable().split('\n').find(l => l.startsWith('| Google Antigravity'))!
     expect(cells(row)[15].endsWith('(preview)')).toBe(true)
