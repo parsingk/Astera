@@ -1890,18 +1890,21 @@ describe('resume and checkpoint restart', () => {
     })
 
     it('a session the lookup does not name gets exactly the ordinary briefing, and no slot moves', async () => {
-      const { f, reg, rec } = lost()
       const rekeys: unknown[] = []
-      const { m } = managerOf([reg], { coordinatorBrief: async () => null, rekeyCoordinator: async (a) => (rekeys.push(a), true) })
-      const old = await m.create({ agentId: AGENT_ID, cwd, title: 'Other' }, { callerBoxed: false })
-      await m.send(old.id, 'fix the parser')
-      await until(() => m.record(old.id)!.lifecycle === 'disconnected')
-      rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
-      await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
-      const prompt = promptsOf(rec())[1]
-      expect(prompt).toContain('BEFORE EDITING')
-      expect(prompt).toContain('You are continuing an existing Astera session.')
-      expect(prompt).not.toContain('EARLIER CONVERSATION OF THE CHAT THIS ONE REPLACES')
+      const run = async (over: Partial<AcpSessionDeps>): Promise<string> => {
+        const { f, reg, rec } = lost()
+        const { m } = managerOf([reg], over)
+        const old = await m.create({ agentId: AGENT_ID, cwd, title: 'Other' }, { callerBoxed: false })
+        await m.send(old.id, 'fix the parser')
+        await until(() => m.record(old.id)!.lifecycle === 'disconnected')
+        rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
+        await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
+        return promptsOf(rec())[1]
+      }
+      const named = await run({ coordinatorBrief: async () => null, rekeyCoordinator: async (a) => (rekeys.push(a), true) })
+      const plain = await run({})
+      expect(named).toBe(plain)
+      expect(plain).toContain('BEFORE EDITING')
       expect(rekeys).toEqual([])
     })
 
