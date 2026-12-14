@@ -349,6 +349,7 @@ async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown
   // MCP session starts in a registered project's root.
   if (
     t.name === 'create_job' ||
+    t.name === 'start_run' ||
     t.name === 'create_session' ||
     ((t.name === 'list_jobs' || t.name === 'list_sessions') && input.projectId !== undefined)
   ) {

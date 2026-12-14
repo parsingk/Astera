@@ -186,7 +186,7 @@ If the client cannot find `astera`, give `command` the full path of the installe
 
 ## The tools
 
-The server offers 52 tools: 23 for projects, accounts, Jobs and Tasks, one that lists agent profiles, one that lists model profiles, two that list the agents and who may take which role, one that reads what a Task came to, four for sessions, two
+The server offers 56 tools: 23 for projects, accounts, Jobs and Tasks, one that lists agent profiles, one that lists model profiles, two that list the agents and who may take which role, one that reads what a Task came to, four for the chat that coordinates a Run, four for sessions, two
 that read a Task's output, seven for GitHub, four for job sources, two for plugin tools, two that read How It Works
 records and one that regenerates one, and two that list the Runtimes this machine is paired with. What a client may call is set by [MCP access](#mcp-access).
 
@@ -470,7 +470,7 @@ Every result carries the data twice, as `structuredContent` and as the same JSON
 content. An error is the exception: its text content is a `CODE: message` line followed by the JSON
 (`code`, `message`, `nextSteps` and, when there are any, `details`), and it carries no
 `structuredContent`, because some clients (Cursor) validate `structuredContent` even on an error.
-The eighteen tools that change something (`create_job`, `create_task`, `delegate_task`, `request_revision`, `request_review`, `cancel_task`, `run_job`, `stop_run`,
+The twenty-two tools that change something (`start_run`, `reply_to_worker`, `ask_person`, `start_worker`, `create_job`, `create_task`, `delegate_task`, `request_revision`, `request_review`, `cancel_task`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`, `send_message`, `create_session`, `create_pr`, `retry_ci`,
 `create_job_from_issue`, `reconverge_run`, `create_job_from_source`, `regenerate_work_record`) accept an optional `requestId`. Retrying with
 the same id returns the first result instead of acting twice; for a failed GitHub write, see

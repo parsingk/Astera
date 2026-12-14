@@ -118,6 +118,9 @@ export interface OrchCaller {
   /** The MCP client an `mcp` socket's hello named, already cleaned (MCP spec §29). Only on role
    *  `mcp`, and only when the hello named one. */
   client?: { name: string; version?: string }
+  /** The call carried a live workload token, so `sessionId` is the session that token was minted for and no claim of the
+   *  caller's. Set by the Host's connection layer alone, never by anything the caller sent. */
+  byToken?: true
   /** The HTTP caller's address an `mcp` socket's hello named, already cleaned (MCP HTTP design §5). Only
    *  on role `mcp`, and only over HTTP. */
   remote?: string

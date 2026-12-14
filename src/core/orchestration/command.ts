@@ -201,6 +201,7 @@ import { collaborationResultOf, reportedAttemptOf, type ChangedPathsReading } fr
 import { dispatchView } from './dispatchView'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
+import { mcpCoordinatorRefusal } from './mcpCoordinator'
 import { appCoordinatorOf, type AppCoordinator } from './appCoordinator'
 import type { AgentInput } from '../sessions/agentInput'
 import type { NotedThread } from '../slack/threadNote'
@@ -1715,7 +1716,7 @@ const profileRefused = (reason: 'agent-profile-unavailable' | 'agent-profile-no-
 
 /** Who asks, as the agent rules read it: the Host connection's role, and on a remote controller the principal the Host
  *  bound it to (OrchCaller.principal). */
-export type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal }
+export type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal; byToken?: true }
 
 /** A caller that is an agent rather than a person: an agent session's shell (the CLI with a session id), an MCP client
  *  or a plugin. The app and a person's own shell (the CLI with none) are a person's. A remote controller is a person's
@@ -3147,7 +3148,7 @@ export async function handleCommand(
   /** `role` is the Host connection's (OrchCaller.role); absent where no Host connection exists. Only
    *  `'mcp'` changes an answer: an MCP client calls with an empty session id, as a shell does. `principal` is a remote
    *  controller's (OrchCaller.principal): its kind decides whether the agent rules apply (agentCaller). */
-  caller: { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin'; principal?: ControllerPrincipal },
+  caller: { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin'; principal?: ControllerPrincipal; byToken?: true },
   cmd: string,
   args: Record<string, unknown>
 ): Promise<Reply> {
@@ -3305,6 +3306,9 @@ export async function handleCommand(
   // COORDINATOR_ONLY, so a lifecycle Job from a worker names the command it sent, not run-create.
   if (isWorker && (GITHUB_WRITES.has(cmd) || (cmd === 'jobs-create' && args.githubLifecycle === true))) return denied(githubWriteRefusal(cmd))
   if (isWorker && COORDINATOR_ONLY.has(cmd)) return denied(`worker sessions cannot call ${cmd}`)
+  // An MCP client's coordinator commands (start_run and the rest): only the chat that coordinates the Run, proven by its token
+  const mcpRefused = mcpCoordinatorRefusal(s, caller, cmd, args)
+  if (mcpRefused) return mcpRefused
   // **The driving loop's own calls are not an agent's** (final review M3). `run-coordinator-stop --gone`
   // empties a slot with nothing stopped, and a coordinator sending it with its own id would orphan
   // itself; `run-start-marks-clear` is the loop's sweep. Refused from inside any agent session, as

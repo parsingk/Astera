@@ -11008,7 +11008,7 @@ describe('agent profiles: a profile that runs without permission checks, by who 
       await patch(own.deps, (s) => ({ ...s, runs: s.runs.map((r) => (r.id === mine.runId ? { ...r, coordinatorSessionId: 'sess_coord' } : r)) }))
       const coordinated = await own.as({ sessionId: 'sess_coord', role: 'cli' }, 'worker-start', start(mine.taskId))
       expect(coordinated.status, JSON.stringify(coordinated.body)).toBe(200)
-      for (const caller of AGENTS) {
+      for (const caller of AGENTS.filter((c) => c.role !== 'mcp')) {
         const { deps, as } = setup(true)
         const { taskId } = await readyTask(deps)
         expect((await as(caller, 'worker-start', start(taskId))).status, JSON.stringify(caller)).toBe(200)
@@ -12811,7 +12811,7 @@ describe('tasks-delegate (task-delegate)', () => {
     const made = await as({ sessionId: 'sess-drv', role: 'cli' }, { run: 'rD', objective: 'o', agent: 'acc1' })
     const taskId = body(made).task.id
     const start = { task: taskId, agent: 'claude', account: 'acc1' }
-    for (const caller of [{ sessionId: 'sess-drv', role: 'cli' as const }, person, { sessionId: '', role: 'mcp' as const }]) {
+    for (const caller of [{ sessionId: 'sess-drv', role: 'cli' as const }, person]) {
       const r = await as(caller, start, 'worker-start')
       expect(r, JSON.stringify(caller)).toEqual({
         status: 409,
@@ -14156,5 +14156,43 @@ describe('acpStartRefusal: launch refusals', () => {
       .toMatchObject({ status: 409, body: { code: 'AGENT_UNTRUSTED', agent: 'My Agent', details: { registrationId: 'ext_0000000a' }, nextSteps: ['n'] } })
     expect(acpStartRefusal(launchRefusalError(refusal('AGENT_SECRET_MISSING', { registrationId: 'ext_0000000a', name: 'A', missing: ['K'] }))).status).toBe(409)
     expect(acpStartRefusal(launchRefusalError(refusal('AGENT_TRUST_UNAVAILABLE', { registrationId: 'ext_0000000a', name: 'A', problem: 'busy' }))).status).toBe(424)
+  })
+})
+
+describe('chat coordinator tools', () => {
+  const CHAT = 'acp_00000000000c'
+  const OTHER = 'acp_00000000000d'
+  const task = { id: 'tA', runId: 'rC', title: 'A', spec: 'do A', deps: [], accountIds: ['acc1'], status: 'ready', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+  const seeded = (): OrchState =>
+    ({
+      ...emptyState(),
+      jobs: [{ id: 'jC', objective: 'o', cwd: 'D:/p', createdAt: NOW, coordinatorAccountId: 'acc1' }],
+      runs: [{ id: 'rC', jobId: 'jC', ordinal: 1, createdAt: NOW, externalCoordinatorSessionId: CHAT }],
+      tasks: [task],
+      messages: [{ id: 'msg_q', runId: 'rC', taskId: 'tA', type: 'question', body: 'q?', createdAt: NOW }]
+    }) as unknown as OrchState
+  const proven = (sessionId: string) => ({ sessionId, role: 'mcp' as const, byToken: true as const })
+
+  it('a proven non-coordinator chat’s reply is refused and the state is unchanged', async () => {
+    const deps = makeDeps(seeded())
+    const before = deps.getState()
+    const r = await handleCommand(deps, proven(OTHER), 'reply', { id: 'msg_q', body: 'x' })
+    expect(r.status).toBe(403)
+    expect(r.body).toEqual({ error: 'run rC is not a Run this session coordinates' })
+    expect(deps.getState()).toBe(before)
+  })
+
+  it('a worker session’s worker-start is the existing COORDINATOR_ONLY refusal', async () => {
+    const s = { ...seeded(), dispatches: [{ id: 'dA1', taskId: 'tA', provider: 'codex', accountId: 'acc1', sessionId: CHAT, cwd: 'D:/p', specPath: 'x', startedAt: NOW, workerState: 'ready', retained: false }] } as unknown as OrchState
+    const r = await handleCommand(makeDeps(s), proven(CHAT), 'worker-start', { taskId: 'tA', agent: 'claude', account: 'acc1' })
+    expect(r.status).toBe(403)
+    expect(r.body).toEqual({ error: 'worker sessions cannot call worker-start' })
+  })
+
+  it('a proven chat’s run-create is the chat’s Run to coordinate', async () => {
+    const deps = makeDeps()
+    const r = await handleCommand(deps, proven('acp_00000000000c'), 'run-create', { objective: 'o', cwd: 'D:/p' })
+    expect(r.status).toBe(200)
+    expect(deps.getState().runs[0].externalCoordinatorSessionId).toBe('acp_00000000000c')
   })
 })

@@ -28,6 +28,20 @@ describe('mcpRefusal', () => {
     for (const cmd of ['audit-list', 'audit-summary', 'policies-show', 'policies-set-mode', 'policies-set-otherwise', 'policies-rules-add', 'policies-rules-edit', 'policies-rules-remove', 'policies-rules-move', 'policies-rules-reset'])
       for (const access of ['read', 'control'] as const) expect(mcpRefusal(cmd, access, true, true)?.status, cmd).toBe(403)
   })
+  it('opens the four chat coordinator commands at Read and control only', () => {
+    for (const cmd of ['run-create', 'reply', 'gate-create', 'worker-start']) {
+      expect(mcpRefusal(cmd, 'control', false, false, {}), cmd).toBeNull()
+      const r = mcpRefusal(cmd, 'read', false, false, {})
+      expect(r?.status, cmd).toBe(403)
+      expect(r?.body.error, cmd).toContain('needs MCP access "Read and control"')
+    }
+  })
+  it('refuses run-create with auto from an MCP client', () => {
+    expect(mcpRefusal('run-create', 'control', true, true, { auto: true })).toEqual({
+      status: 403,
+      body: { error: 'run-create with auto is create_job; use create_job' }
+    })
+  })
   it('off refuses every command and names the setting', () => {
     const r = mcpRefusal('jobs-list', 'off', false, false)
     expect(r?.status).toBe(403)
@@ -77,7 +91,7 @@ describe('mcpRefusal', () => {
   })
   it('refuses everything else whatever the setting', () => {
     for (const sessions of [false, true])
-      for (const cmd of ['worker-start', 'chats-answer', 'state-put', 'run-delete', 'task-create', 'run-configs', 'run-resume'])
+      for (const cmd of ['chats-answer', 'state-put', 'run-delete', 'task-create', 'run-configs', 'run-resume'])
         expect(mcpRefusal(cmd, 'control', sessions, false)?.status).toBe(403)
   })
 
@@ -120,7 +134,7 @@ describe('mcpRefusal', () => {
         expect(mcpRefusal(cmd, 'control', true, false)).toBeNull()
     })
     it('mcpSessions on does not open the other commands', () => {
-      for (const cmd of ['worker-start', 'jobs-list-x', 'sessions-delete'])
+      for (const cmd of ['jobs-list-x', 'sessions-delete'])
         expect(mcpRefusal(cmd, 'control', true, false)?.status).toBe(403)
       expect(mcpRefusal('jobs-list', 'read', false, false)).toBeNull()
     })

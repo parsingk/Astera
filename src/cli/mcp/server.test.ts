@@ -22,7 +22,7 @@ const TOOLS = [
   'list_work_records', 'get_work_record', 'wait_for_run', 'regenerate_work_record',
   'list_job_sources', 'list_source_items', 'get_source_item', 'create_job_from_source',
   'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents', 'list_eligible_agents', 'delegate_task', 'get_task_result', 'request_revision', 'request_review', 'cancel_task',
-  'list_model_profiles'
+  'list_model_profiles', 'start_run', 'reply_to_worker', 'ask_person', 'start_worker'
 ]
 
 /** The list tools MCP does not page itself. list_runtimes answers this machine's few pairings whole (remote runtime
@@ -92,7 +92,7 @@ const INITIALIZE = {
 }
 
 describe('the MCP server', () => {
-  it('lists exactly the forty-five tools (a server with no Runtimes behind it)', async () => {
+  it('lists exactly the forty-nine tools (a server with no Runtimes behind it)', async () => {
     const client = await connected(answering({}).link)
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort())
@@ -941,6 +941,41 @@ describe('the MCP server', () => {
     expect((await client.callTool({ name: 'list_eligible_agents', arguments: { role: 'interactive' } })).isError).toBe(true)
     const { tools } = await client.listTools()
     expect(tools.find((t) => t.name === 'list_eligible_agents')?.annotations?.readOnlyHint).toBe(true)
+  })
+
+  // ACP chat coordinator Task 3: the chat that calls these coordinates the Run itself
+  it('start_run reads the project folder as create_job does and sends run-create with cwd', async () => {
+    const { link, calls } = answering({
+      'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } },
+      'run-create': { status: 200, body: { id: 'run_1', jobId: 'job_1' } }
+    })
+    const client = await connected(link)
+    const r = await client.callTool({
+      name: 'start_run',
+      arguments: { projectId: 'p1', objective: 'o', concurrency: 2, convergence: true, maxFixAttempts: 3, requestId: 'req-1' }
+    })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(calls[0]).toMatchObject({ cmd: 'projects-get', args: { id: 'p1' } })
+    expect(calls.at(-1)).toEqual({
+      cmd: 'run-create',
+      args: { objective: 'o', cwd: 'D:/repo', concurrency: 2, convergence: true, maxFixAttempts: 3 },
+      request: 'req-1'
+    })
+  })
+
+  it('maps reply_to_worker, ask_person and start_worker to reply, gate-create and worker-start', async () => {
+    const { link, calls } = answering({})
+    const client = await connected(link)
+    await client.callTool({ name: 'reply_to_worker', arguments: { id: 'msg_1', body: 'yes', requestId: 'r1' } })
+    await client.callTool({ name: 'ask_person', arguments: { task: 'tsk_1', question: 'which?', options: ['a', 'b'], requestId: 'r2' } })
+    await client.callTool({ name: 'start_worker', arguments: { task: 'tsk_1', agent: 'claude', account: 'acc_1', retryOf: 'dsp_1', name: 'w', worktree: 'current', requestId: 'r3' } })
+    await client.callTool({ name: 'start_worker', arguments: { task: 'tsk_1', agent: 'codex', account: 'acc_2' } })
+    expect(calls).toEqual([
+      { cmd: 'reply', args: { id: 'msg_1', body: 'yes' }, request: 'r1' },
+      { cmd: 'gate-create', args: { task: 'tsk_1', question: 'which?', options: ['a', 'b'] }, request: 'r2' },
+      { cmd: 'worker-start', args: { task: 'tsk_1', agent: 'claude', account: 'acc_1', retryOf: 'dsp_1', name: 'w', worktree: 'current' }, request: 'r3' },
+      { cmd: 'worker-start', args: { task: 'tsk_1', agent: 'codex', account: 'acc_2' }, request: undefined }
+    ])
   })
 
   // Universal agents Task 10: a Task for any eligible agent, which Astera places; a control tool with a request id
@@ -1820,9 +1855,9 @@ describe('the GitHub tools (MCP P2-B)', () => {
     return { r, calls }
   }
 
-  it('lists fifty tools, seven of them GitHub: the reads read-only, the writes not', async () => {
+  it('lists fifty-four tools, seven of them GitHub: the reads read-only, the writes not', async () => {
     const { tools } = await (await connected(answering({}).link)).listTools()
-    expect(tools).toHaveLength(50)
+    expect(tools).toHaveLength(54)
     const by = (n: string) => tools.find((t) => t.name === n)
     for (const n of ['get_pr_status', 'get_ci', 'get_issue']) expect(by(n)?.annotations?.readOnlyHint).toBe(true)
     for (const n of ['create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run']) expect(by(n)?.annotations?.readOnlyHint).toBe(false)

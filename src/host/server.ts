@@ -21,6 +21,7 @@ import {
 import { encodeLine, createLineReader } from './framing'
 import type { HostLog } from './log'
 import { sessionOfPresentedToken } from './gateway/tokens'
+import { isAcpSessionId } from '../core/acpSessions/ids'
 import { AppUnreachable, type OrchCall, type OrchCaller } from '../core/host/orchProtocol'
 import { HOST_UNRESPONSIVE_MS } from '../core/host/unresponsive'
 import { pidLives } from '../core/host/pidFile'
@@ -781,6 +782,7 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           // A token names the session, not the `session` field, which any process on the pipe can write. A Host with no
           // token table cannot vouch for one, so it refuses it too.
           let sessionId = m.session ?? ''
+          let byToken = false
           if (m.token !== undefined) {
             // A token that is no string, or longer than any this Host made, is refused outright (sessionOfPresentedToken).
             const owner = sessionOfPresentedToken(deps.sessionOfToken, m.token)
@@ -789,9 +791,13 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
               return
             }
             sessionId = owner
+            byToken = true
+          } else if (from.role === 'mcp' && isAcpSessionId(sessionId)) {
+            // A chat's id is proven by its token alone: an MCP client that names one without it is sessionless.
+            sessionId = ''
           }
           void deps.orch
-            .call({ cmd: m.cmd, args: m.args, sessionId, from, request: m.request })
+            .call({ cmd: m.cmd, args: m.args, sessionId, from: byToken ? { ...from, byToken: true } : from, request: m.request })
             .then((r) =>
               send({
                 t: 'orch-result',

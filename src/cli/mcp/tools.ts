@@ -1,4 +1,4 @@
-// The fifty-two MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10, 11, 12, 13 and 14, model profiles design 3.7). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
+// The fifty-six MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10, 11, 12, 13 and 14, model profiles design 3.7, ACP chat coordinator Task 3). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
 // tool's input to the command's arguments exactly as the CLI's parser would produce them: flag names
 // camel-cased (cliArgs.ts `camel`), so `--coordinator-account` arrives as `coordinatorAccount`.
 import { z } from 'zod'
@@ -180,13 +180,18 @@ function coordinatorArgs(i: Record<string, unknown>): Record<string, unknown> {
         ? { coordinatorAccount: i.coordinatorAccountId }
         : { coordinatorProvider: i.coordinatorProvider ?? 'claude' }),
     ...(i.workerAccountId !== undefined ? { workerAccount: i.workerAccountId } : {}),
-    ...(i.convergence === true
-      ? {
-          convergence: true,
-          ...Object.fromEntries(Object.keys(CONVERGENCE_KNOBS).filter((k) => i[k] !== undefined).map((k) => [k, i[k]]))
-        }
-      : {})
+    ...convergenceArgs(i)
   }
+}
+
+/** The convergence policy as coordinatorArgs builds it: the knobs go only with convergence: true. start_run sends it alone. */
+function convergenceArgs(i: Record<string, unknown>): Record<string, unknown> {
+  return i.convergence === true
+    ? {
+        convergence: true,
+        ...Object.fromEntries(Object.keys(CONVERGENCE_KNOBS).filter((k) => i[k] !== undefined).map((k) => [k, i[k]]))
+      }
+    : {}
 }
 
 const coordinatorProvider = z
@@ -689,6 +694,80 @@ const LISTED_TOOLS: ToolDef[] = [
       requestId
     },
     args: (i) => ({ task: i.taskId, ...(i.reason !== undefined ? { reason: i.reason } : {}) })
+  },
+  // ACP chat coordinator Task 3: the four tools an ACP chat uses to coordinate a Run itself. Sent with the session and
+  // token the server serves (hostLink.ts), so the Host knows which chat calls.
+  {
+    name: 'start_run',
+    title: 'Start a Run this chat coordinates',
+    readOnly: false,
+    cmd: 'run-create',
+    description:
+      "Open a Run in a project that this chat coordinates itself: you plan its Tasks, start its workers and answer them. Use this instead of create_job, which starts a separate Claude coordinator. concurrency is how many workers may run at once. With convergence: true, a Task whose checks or review fail gets bounded repair and recheck loops; maxFixAttempts, maxReviewRounds, blockingSeverity and maxTotalMinutes set those bounds. It takes no coordinator, account, profile, schedule or GitHub lifecycle: this chat is the coordinator. Answers the Run. Only the chat that coordinates the Run may call this tool: the server sends the Astera session it serves (ASTERA_SESSION) with its gateway token, and the Host checks that this chat coordinates the Run. A client that passes no session, or one the Host does not recognise, is refused. Needs MCP access \"Read and control\".",
+    inputSchema: {
+      projectId: id,
+      objective: z.string().min(1).max(MCP_LIMITS.objective),
+      concurrency: positive.optional().describe('How many workers may run at once (an integer >= 1).'),
+      convergence,
+      ...CONVERGENCE_KNOBS,
+      requestId
+    },
+    args: (i) => ({
+      objective: i.objective,
+      cwd: i.projectPath,
+      ...(i.concurrency !== undefined ? { concurrency: i.concurrency } : {}),
+      ...convergenceArgs(i)
+    })
+  },
+  {
+    name: 'reply_to_worker',
+    title: "Answer a worker's question",
+    readOnly: false,
+    cmd: 'reply',
+    description:
+      "Answer a question a worker of your Run asked (id is the question's message id, from list_questions); the worker reads the body and goes on. A question the person must answer, a permission request of an external agent, is not yours to answer. Only the chat that coordinates the Run may call this tool: the server sends the Astera session it serves (ASTERA_SESSION) with its gateway token, and the Host checks that this chat coordinates the Run. A client that passes no session, or one the Host does not recognise, is refused. Needs MCP access \"Read and control\".",
+    inputSchema: { id: id.describe("The question's id, from list_questions."), body: z.string().min(1).max(MCP_LIMITS.answer).describe('The answer, in full.'), requestId },
+    args: (i) => ({ id: i.id, body: i.body })
+  },
+  {
+    name: 'ask_person',
+    title: 'Ask the person a question about a Task',
+    readOnly: false,
+    cmd: 'gate-create',
+    description:
+      "Put a question to the person on a Task of your Run: the Task is blocked until they answer, and the question shows in Astera. options are answers to offer. Only the chat that coordinates the Run may call this tool: the server sends the Astera session it serves (ASTERA_SESSION) with its gateway token, and the Host checks that this chat coordinates the Run. A client that passes no session, or one the Host does not recognise, is refused. Needs MCP access \"Read and control\".",
+    inputSchema: {
+      task: id.describe('The Task the question is about, from list_tasks.'),
+      question: z.string().min(1).max(MCP_LIMITS.text).describe('The question, in full.'),
+      options: z.array(z.string().min(1).max(MCP_LIMITS.title)).min(1).optional().describe('Answers to offer the person.'),
+      requestId
+    },
+    args: (i) => ({ task: i.task, question: i.question, ...(Array.isArray(i.options) ? { options: i.options } : {}) })
+  },
+  {
+    name: 'start_worker',
+    title: 'Start a worker for a Task',
+    readOnly: false,
+    cmd: 'worker-start',
+    description:
+      "Start a worker on a Task of your Run: agent is claude or codex and account is the account id it runs on (from list_accounts). retryOf is the Dispatch it retries, name a label, and worktree where it works (default: the Run's own). A Task Astera places itself (delegated, or worked by an external agent) takes no worker-start. Only the chat that coordinates the Run may call this tool: the server sends the Astera session it serves (ASTERA_SESSION) with its gateway token, and the Host checks that this chat coordinates the Run. A client that passes no session, or one the Host does not recognise, is refused. Needs MCP access \"Read and control\".",
+    inputSchema: {
+      task: id.describe('The Task to work, from list_tasks.'),
+      agent: z.enum(['claude', 'codex']).describe('Which agent works it.'),
+      account: id.describe('The account the worker runs on, from list_accounts.'),
+      retryOf: id.optional().describe('The Dispatch this one retries.'),
+      name: z.string().min(1).max(MCP_LIMITS.title).optional().describe('A label for the worker.'),
+      worktree: id.optional().describe("Where it works; default the Run's worktree."),
+      requestId
+    },
+    args: (i) => ({
+      task: i.task,
+      agent: i.agent,
+      account: i.account,
+      ...(i.retryOf !== undefined ? { retryOf: i.retryOf } : {}),
+      ...(i.name !== undefined ? { name: i.name } : {}),
+      ...(i.worktree !== undefined ? { worktree: i.worktree } : {})
+    })
   },
   {
     name: 'list_run_configs',

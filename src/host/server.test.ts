@@ -1016,9 +1016,9 @@ describe('startHostServer', () => {
 
   describe('orch-call', () => {
     // The workload token (sandbox design §7): a call that carries one is that token's session, whatever `session` it claims.
-    const recordingOrch = (seen: Array<{ sessionId: string }>): HostServerDeps['orch'] => ({
+    const recordingOrch = (seen: Array<{ sessionId: string; byToken?: true }>): HostServerDeps['orch'] => ({
       call: async (a) => {
-        seen.push({ sessionId: a.sessionId })
+        seen.push({ sessionId: a.sessionId, ...(a.from?.byToken === true ? { byToken: true as const } : {}) })
         return { status: 200, body: { sessionId: a.sessionId } }
       }
     })
@@ -1030,7 +1030,37 @@ describe('startHostServer', () => {
       const client = await h.connect()
       client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token' })
       expect(await client.next()).toMatchObject({ t: 'orch-result', call: 'c1', status: 200, body: { sessionId: 'sess-real' } })
-      expect(seen).toEqual([{ sessionId: 'sess-real' }])
+      expect(seen).toEqual([{ sessionId: 'sess-real', byToken: true }])
+    })
+
+    it('a call with a live token is marked byToken', async () => {
+      const seen: Array<{ sessionId: string; byToken?: true }> = []
+      const h = await start({ orch: recordingOrch(seen), sessionOfToken })
+      const client = await h.connect('mcp')
+      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token' })
+      await client.next()
+      client.send({ t: 'orch-call', call: 'c2', cmd: 'status', args: {}, session: 'sess-claimed' })
+      await client.next()
+      expect(seen).toEqual([{ sessionId: 'sess-real', byToken: true }, { sessionId: 'sess-claimed' }])
+    })
+
+    it('an MCP call naming an acp_ session without a token is sessionless', async () => {
+      const seen: Array<{ sessionId: string; byToken?: true }> = []
+      const h = await start({ orch: recordingOrch(seen), sessionOfToken })
+      const client = await h.connect('mcp')
+      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'acp_00000000000a' })
+      await client.next()
+      expect(seen).toEqual([{ sessionId: '' }])
+      expect(seen[0].byToken).toBeUndefined()
+    })
+
+    it('an MCP call naming any other session without a token keeps it, as before', async () => {
+      const seen: Array<{ sessionId: string; byToken?: true }> = []
+      const h = await start({ orch: recordingOrch(seen), sessionOfToken })
+      const client = await h.connect('mcp')
+      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'agt_x' })
+      await client.next()
+      expect(seen).toEqual([{ sessionId: 'agt_x' }])
     })
 
     it('a call with a dead token is refused', async () => {

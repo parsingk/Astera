@@ -71,7 +71,15 @@ export const MCP_CONTROL_COMMANDS = [
   // cancel_task (universal agents Task 14): a Task's work stopped
   'tasks-cancel',
   // regenerate_work_record (E1 §5): a new write-up of one How It Works record, by the Host.
-  'understanding-regenerate'
+  'understanding-regenerate',
+  // start_run (ACP chat coordinator Task 3): a Run the calling chat coordinates; mcpCoordinatorRefusal asks whose chat it is
+  'run-create',
+  // reply_to_worker: a worker's question answered by the chat that coordinates its Run
+  'reply',
+  // ask_person: a gate on a Task, put to the person by the chat that coordinates its Run
+  'gate-create',
+  // start_worker: a worker for a Task, started by the chat that coordinates its Run
+  'worker-start'
 ] as const
 
 /** Session commands are a second gate on top of the access level: they need `mcpSessions` too (P1 design §1). */
@@ -115,6 +123,8 @@ export function mcpRefusal(
     return { status: 403, body: { error: `${cmd} needs MCP access "Read and control" in Astera Settings (CLI tab); it is "Read only".` } }
   }
   if (READ.has(cmd)) return null
+  // create_job's own forward carries `auto`; a client sends run-create only as start_run
+  if (cmd === 'run-create' && args?.auto === true) return { status: 403, body: { error: 'run-create with auto is create_job; use create_job' } }
   if (CONTROL.has(cmd))
     return access === 'control'
       ? null

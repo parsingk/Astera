@@ -11,7 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const mcpDoc = readFileSync(path.join(root, 'docs/mcp.md'), 'utf8')
 const cliDoc = readFileSync(path.join(root, 'docs/cli.md'), 'utf8')
 const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
-const TENS: Record<number, string> = { 30: 'thirty', 40: 'forty', 50: 'fifty' }
+const TENS: Record<number, string> = { 20: 'twenty', 30: 'thirty', 40: 'forty', 50: 'fifty' }
 const inWords = (n: number): string => (n < WORDS.length ? WORDS[n] : `${TENS[n - (n % 10)]}${n % 10 === 0 ? '' : `-${WORDS[n % 10]}`}`)
 const withRequestId = TOOLS.filter((t) => 'requestId' in t.inputSchema).map((t) => t.name).sort()
 const named = (text: string): string[] => [...new Set([...text.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]))].sort()
@@ -21,7 +21,7 @@ describe('docs/mcp.md', () => {
     expect(mcpDoc).toContain(`The server offers ${TOOLS.length} tools`)
   })
   it('names every tool that takes a requestId, and counts them', () => {
-    const m = /The (\w+) tools that change something \(([^)]*)\) accept an optional `requestId`/.exec(mcpDoc.replace(/\s+/g, ' '))
+    const m = /The ([\w-]+) tools that change something \(([^)]*)\) accept an optional `requestId`/.exec(mcpDoc.replace(/\s+/g, ' '))
     expect(m).not.toBeNull()
     expect(m![1]).toBe(inWords(withRequestId.length))
     expect(named(m![2])).toEqual(withRequestId)
