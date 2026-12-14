@@ -156,6 +156,16 @@ describe('openAcpConnection over the scenario fake', () => {
     })
   })
 
+  it('a token that crosses the 500 character cut leaves no part of itself in the failure', async () => {
+    const token = 'Zk3pQ9vL2xR7mT5wY8nB4cF6hJ1dG0sA'
+    const entry = { name: 'astera' as const, command: 'astera', args: ['mcp', 'serve'], env: [{ name: 'ASTERA_GATEWAY_TOKEN', value: token }] }
+    const message = 'x '.repeat(245) + token
+    expect(message.indexOf(token)).toBe(490)
+    const { opening } = launch({ newSession: { error: { code: -32000, message } }, turns: [] }, { mcpServers: [entry] })
+    const f = await failureOf(opening)
+    for (let i = 0; i + 8 <= token.length; i++) expect(f.message).not.toContain(token.slice(i, i + 8))
+  })
+
   it('refuses protocolVersion 2 as unsupported-version before session/new', async () => {
     const { opening, rec } = launch({ protocolVersion: 2, turns: [] })
     const f = await failureOf(opening)

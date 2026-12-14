@@ -2,6 +2,7 @@
 // tools, registered under the session's `acp_` id, forgotten when the session ends or is handed a new one. The token
 // is never logged.
 import { randomBytes } from 'node:crypto'
+import { rememberSecretValues } from '../core/remote/redact'
 import type { AcpMcpServerStdio } from '../core/acp/mcpServer'
 
 export interface ChatToolsPort {
@@ -26,6 +27,8 @@ export function createChatTools(d: {
       const entry = d.entry(sessionId, token)
       if (!entry) return []
       d.register(token, sessionId, folder)
+      // The agent's stderr and text may echo the token in a form no pattern knows (JSON): its value is taken out of every log line
+      rememberSecretValues([token])
       return [entry]
     },
     drop: (sessionId) => d.forget(sessionId)

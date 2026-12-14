@@ -234,12 +234,15 @@ export function configOptionsOf(v: unknown): AcpConfigOption[] {
   return out
 }
 
+/** `s` with each env value of `entries` replaced by `[redacted]`. */
+function scrubEnv(s: string, entries: readonly AcpMcpServerStdio[]): string {
+  return entries.flatMap((x) => x.env.map((e) => e.value)).filter((v) => v !== '').reduce((acc, v) => acc.split(v).join('[redacted]'), s)
+}
+
 /** `f` with each env value of `entries` replaced by `[redacted]` in its words and its stderr tail: a failure of an open that
  *  carried the entries may echo what it was handed (a gateway token). */
 function withoutEnv(f: AcpFailure, entries: readonly AcpMcpServerStdio[]): AcpFailure {
-  const values = entries.flatMap((x) => x.env.map((e) => e.value)).filter((v) => v !== '')
-  if (values.length === 0) return f
-  const scrub = (s: string): string => values.reduce((acc, v) => acc.split(v).join('[redacted]'), s)
+  const scrub = (s: string): string => scrubEnv(s, entries)
   const message = scrub(f.message)
   const tail = f.stderrTail !== undefined ? scrub(f.stderrTail) : undefined
   if (message === f.message && tail === f.stderrTail) return f
@@ -334,7 +337,9 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     )
   })
 
-  const agentFailure = (e: JsonRpcError): AcpFailure => new AcpFailure('agent-error', redactAgentText(e.message, ERROR_TEXT_MAX), undefined, e.code)
+  const entries = a.mcpServers ?? []
+  // The env values go before the cut: a value that crosses the cut would leave its first part in the text
+  const agentFailure = (e: JsonRpcError): AcpFailure => new AcpFailure('agent-error', redactAgentText(scrubEnv(e.message, entries), ERROR_TEXT_MAX), undefined, e.code)
 
   /** A request whose failure is an AcpFailure: the end of the connection, a timeout, the agent's error answer. A timeout
    *  here ends nothing: openAcpConnection disposes on any failure, and a later call's timeout leaves the connection open. */
@@ -477,7 +482,6 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   /** A throw of checkHandshake, passed on to the caller as it was thrown. Typed by assertion: an initial `null` would narrow
    *  it to null for the compiler, which does not see the assignment inside the try from the catch. */
   let refused = null as { error: unknown } | null
-  const entries = a.mcpServers ?? []
   try {
     const init = obj(
       await request(

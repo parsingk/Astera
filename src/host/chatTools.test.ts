@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import os from 'node:os'
 import { createTokenTable } from './gateway/tokens'
 import { createChatTools } from './chatTools'
+import { redactAgentText } from '../core/acp/shared'
 import type { AcpMcpServerStdio } from '../core/acp/mcpServer'
 
 function rig(entryOf: (token: string) => AcpMcpServerStdio | null = (token) => ({ name: 'astera', command: 'node', args: ['shuttle.js'], env: [{ name: 'ASTERA_GATEWAY_TOKEN', value: token }] })) {
@@ -17,6 +18,13 @@ function rig(entryOf: (token: string) => AcpMcpServerStdio | null = (token) => (
 }
 
 describe('createChatTools', () => {
+  it('takes the minted token out of an agent line that echoes it as JSON', () => {
+    const token = 'Qw3rTy9uIo2pAs5dFg8hJk1lZx4cVb7n'
+    const t = createChatTools({ entry: (_i, tok) => ({ name: 'astera', command: 'node', args: [], env: [{ name: 'X', value: tok }] }), register: () => {}, forget: () => {}, mint: () => token })
+    t.hand('acp_1', os.tmpdir())
+    expect(redactAgentText(`{"value":"${token}"}`, 500)).not.toContain(token)
+  })
+
   it('hands one entry with a fresh token registered under the session', () => {
     const { table, tools, dir } = rig()
     const got = tools.hand('acp_1', dir)
