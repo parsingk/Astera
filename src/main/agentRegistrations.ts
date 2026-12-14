@@ -3,6 +3,7 @@
 // starts passes. main is the only writer of confirmations besides the Host's one-time marking (trust.ts createKey). Secret
 // values go into the agent store and never come back: what this answers carries names only.
 import type { ReviewerProbe } from '../core/acp/probeTypes'
+import type { AgentRow } from '../core/agents/view'
 import { contentHashOf } from '../core/agents/agentChecks'
 import { agentSecrets } from '../core/agents/agentSecrets'
 import { agentSecretStore } from '../core/agents/agentStore'
@@ -265,6 +266,19 @@ export function hostAgentCheckRecorder(d: { call: () => HostCall | null; log(m: 
       send(r.id, { contentHash: contentHashOf(r), probe: p.ok ? p : { ...p, message: redactSecrets(p.message) } })
     },
     clear: (id) => send(id, { clear: true })
+  }
+}
+
+/** agentList.read: the Host's agents-list answers the rows as a bare array (the `{ agents }` wrapper is the CLI output
+ *  layer's, which a call from main does not go through). Never rejects. */
+export async function readAgentList(call: HostCall): Promise<{ ok: true; rows: AgentRow[] } | { ok: false; error: string }> {
+  try {
+    const r = await call({ cmd: 'agents-list', args: {}, sessionId: '' })
+    if (r.status !== 200) return { ok: false, error: `the Host answered ${r.status}` }
+    if (!Array.isArray(r.body)) return { ok: false, error: 'the Host answered no list of agents' }
+    return { ok: true, rows: r.body as AgentRow[] }
+  } catch (e) {
+    return { ok: false, error: messageOf(e) }
   }
 }
 

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  agentIdOf, confirmShownOf, createAgentRegistrations, hostAgentCheckRecorder, hostAgentUseRecorder, saveOptionsOf, testAgentRegistration, type AgentRegistrations
+  agentIdOf, confirmShownOf, createAgentRegistrations, hostAgentCheckRecorder, hostAgentUseRecorder, readAgentList, saveOptionsOf, testAgentRegistration, type AgentRegistrations
 } from './agentRegistrations'
 import { canonicalOf } from '../core/agents/trustView'
 import { narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
@@ -515,5 +515,20 @@ describe('testAgentRegistration', () => {
     expect(r).toBe(NEW)
     // On Windows the base's same name of another case (`mode`) gives way to the registration's
     expect(env).toEqual({ PATH: '/bin', MY_API_KEY: SECRET, MODE: 'fast' })
+  })
+})
+
+describe('readAgentList', () => {
+  const asks: unknown[] = []
+  it('asks agents-list and answers a bare array as the rows', async () => {
+    const rows = [{ agentId: 'x' }]
+    const out = await readAgentList(async (m) => { asks.push(m); return { status: 200, body: rows } })
+    expect(out).toEqual({ ok: true, rows })
+    expect(asks).toEqual([{ cmd: 'agents-list', args: {}, sessionId: '' }])
+  })
+  it('answers not ok for a non-array 200, a non-200 and a throw', async () => {
+    expect(await readAgentList(async () => ({ status: 200, body: { agents: [] } }))).toMatchObject({ ok: false })
+    expect(await readAgentList(async () => ({ status: 500, body: [] }))).toMatchObject({ ok: false, error: expect.stringContaining('500') })
+    expect(await readAgentList(async () => { throw new Error('no Host connection') })).toEqual({ ok: false, error: 'no Host connection' })
   })
 })
