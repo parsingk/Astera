@@ -45,7 +45,7 @@ import path from 'node:path'
 import { t } from '../core/i18n'
 import { HOST_YIELD_DISPATCH, HOST_YIELD_RECOVERY } from '../core/host/protocol'
 import { driverOf, readDispatchGate, type DispatchGate, type Driver } from '../core/host/driver'
-import { createDispatchLoop, ORCH_FIRE_TICK_MS } from '../core/orchestration/exec/dispatchLoop'
+import { createDispatchLoop, ORCH_FIRE_TICK_MS, type DispatchLoopContext } from '../core/orchestration/exec/dispatchLoop'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
 import { lostWithNobody } from '../core/orchestration/lostGate'
 import { createLostGateGuard, type LostGateGuard } from './lostGateGuard'
@@ -131,6 +131,8 @@ export function createHostDriving(d: {
   /** The chat sessions' line processes, so `sessionAlive` sees a Run's external coordinator on a chat (spec E5).
    *  Optional for the test fakes. */
   procs?: Pick<ProcRegistry, 'list'>
+  /** A chat coordinator's news door (host/chatNewsPort.ts); without it no chat is sent news. */
+  chat?: DispatchLoopContext['chat']
   specsDir: string
   log(m: string): void
   nowMs(): number
@@ -432,6 +434,7 @@ export function createHostDriving(d: {
           }
         }
       : {}),
+    ...(d.chat ? { chat: d.chat } : {}),
     mayStart,
     log,
     nowMs: () => d.nowMs()

@@ -24,6 +24,7 @@ import type { DispatchGate, Driver } from '../core/host/driver'
 import { HOST_YIELD_DISPATCH, type HostMessage } from '../core/host/protocol'
 import { createHostChecks, type HostChecks } from './checks'
 import type { LaunchGate } from '../core/agents/launchGate'
+import type { DispatchLoopContext } from '../core/orchestration/exec/dispatchLoop'
 import { createHostDriving, type HostDriving } from './driving'
 import { createHostRecovery, type HostRecovery } from './recovery'
 import { createLostGateGuard } from './lostGateGuard'
@@ -74,6 +75,8 @@ export function composeHostDriving(a: {
   spawner: HostSpawner
   /** The agent terminal manager's `turnOf`, read at the call (the manager is built after this wiring). */
   agentTurn?: (id: string) => { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
+  /** A chat coordinator's news door, read at the call (host/chatNewsPort.ts). */
+  chat?: DispatchLoopContext['chat']
   worktrees: HostWorktrees
   orch(): HostOrch
   server(): { hasApp(): boolean; appsKeep(duty: string): boolean; broadcast(m: HostMessage, to?: (yields: ReadonlySet<string>) => boolean): void; lastAppPid?(): number | null }
@@ -164,6 +167,7 @@ export function composeHostDriving(a: {
   const driving = createHostDriving({
     profileDir: a.profileDir,
     ...(a.agentTurn ? { agentTurn: a.agentTurn } : {}),
+    ...(a.chat ? { chat: a.chat } : {}),
     recovery,
     guard,
     // C5: every member is read at the call.

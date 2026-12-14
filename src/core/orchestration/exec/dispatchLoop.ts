@@ -24,6 +24,7 @@ import { providerOf } from '../../providers/meta'
 import type { Account } from '../../types'
 import { nameForRun, nameForTask } from '../../worktrees/naming'
 import { firesDue } from '../fire'
+import { CHAT_NEWS_TYPES, chatCoordinatorMail, chatNewsText, deliveryMarker } from '../chatNews'
 import { NO_COORDINATOR_ANSWER, nudgeKey, nudgeTextOf, planNudges, type NudgeMemo, unattendedQuestions, unreadUpwardMail } from '../inbox'
 import {
   buildIntegrationSpec,
@@ -39,7 +40,7 @@ import { reapableChildRuns } from '../reap'
 import { lostAttemptOf } from '../../recovery/candidates'
 import { lifecycleToStart, slotsToFill, tasksMissingAccounts, type Slot } from '../schedule'
 import { coordinatorStarting, jobOf, workSandboxed, type OrchState } from '../state'
-import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, type JobRun, type Task } from '../types'
+import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, type JobRun, type Message, type Task } from '../types'
 import { tasksOwnedBy } from '../running'
 import { outcomeOf } from '../view'
 import { ptyDriver } from '../../sessions/sessionDriver'
@@ -163,6 +164,15 @@ export interface DispatchLoopContext {
    *  alone, no nudge and no stop, and says so once: a nudge into a state nobody read is worse than none, and a stop that
    *  reaches nothing would mark the slot pending for nothing. Optional: the Host gives none, and every coordinator is its own. */
   coordinatorOutOfReach?(sessionId: string): boolean
+  /** The Run's news to a chat coordinator (an `acp_` session), sent as a turn when the chat is free (chatNews.ts).
+   *  Optional: the app gives none, and the Host's wiring does (host/chatNewsPort.ts). `send` answers `busy` when the chat
+   *  took no turn because one was running or a person's came first, `ended` when it has no agent behind it, `gone` when it
+   *  is not held; `carried` says whether a turn with the marker is already in the chat (a restart between send and ack). */
+  chat?: {
+    isChat(sessionId: string): boolean
+    send(sessionId: string, text: string): Promise<'sent' | 'busy' | 'ended' | 'gone'>
+    carried(sessionId: string, marker: string): Promise<boolean>
+  }
   /** Asked on entry and again before each slot (§4.3). */
   mayStart(): boolean
   log(m: string): void
@@ -278,7 +288,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     const out = c.coordinatorOutOfReach?.(sessionId) === true
     if (out && !outOfReachSaid.has(sessionId)) {
       outOfReachSaid.add(sessionId)
-      log(`run=${runId}: its coordinator ${sessionId} is an Antigravity or OpenCode terminal this app does not nudge or stop; the person can stop it from its tab or with astera runs stop`)
+      log(`run=${runId}: its coordinator ${sessionId} is an agent session this app does not nudge or stop; the Astera Host does, and the person can stop it from its tab or with astera runs stop`)
     }
     return out
   }
@@ -1297,6 +1307,39 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       )
       log(`coordinator nudged run=${m.runId} session=${m.sessionId} unread=${m.messageIds.length}`)
     }
+    if (c.chat) await chatNewsPass(c.chat)
+  }
+
+  /** The news for the Runs whose coordinator is a chat: one turn per batch, only while the chat is alive, not working and
+   *  showing no permission card (sessionBusy), and acked only once the chat took it. A send that fails keeps the Delivery
+   *  open, so the same batch goes again on a later pass; a turn already in the chat (the marker) is acked, not sent twice.
+   *  The ack also opens the next batch, which waits for a later pass, after this turn ends. */
+  const chatNewsPass = async (chat: NonNullable<DispatchLoopContext['chat']>): Promise<void> => {
+    for (const { runId, sessionId } of chatCoordinatorMail(c.getState())) {
+      if (!c.mayStart()) return
+      try {
+        await newsTo(chat, runId, sessionId)
+      } catch (e) {
+        // The text is never logged; the Delivery stays open and the next pass tries again
+        log(`news not sent run=${runId} session=${sessionId}: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+  }
+  const newsTo = async (chat: NonNullable<DispatchLoopContext['chat']>, runId: string, sessionId: string): Promise<void> => {
+    if (!chat.isChat(sessionId)) return
+    if (c.sessionBusy(sessionId) === true || !c.sessionAlive(sessionId)) return
+    const got = await c.handle('check', { run: runId, types: CHAT_NEWS_TYPES.join(',') })
+    const body = got.body as { deliveryId?: string; count?: number; messages?: Message[] }
+    if (got.status !== 200 || typeof body.deliveryId !== 'string' || !body.count) return
+    const ack = (): Promise<unknown> => c.handle('check', { run: runId, ack: body.deliveryId })
+    const text = chatNewsText(c.getState(), { runId, deliveryId: body.deliveryId, messages: body.messages ?? [] })
+    if (text === null || (await chat.carried(sessionId, deliveryMarker(body.deliveryId)))) {
+      await ack()
+      return
+    }
+    if ((await chat.send(sessionId, text)) !== 'sent') return
+    await ack()
+    log(`news sent run=${runId} session=${sessionId} delivery=${body.deliveryId} count=${body.count}`)
   }
 
   return {

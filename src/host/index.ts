@@ -109,6 +109,7 @@ import { outcomeOf } from '../core/orchestration/running'
 import { makeDescriptors } from '../core/providers/descriptor'
 import { readRange } from '../core/git/range'
 import { createHostOrch } from './orch'
+import { chatNewsPort } from './chatNewsPort'
 import { composeHostDriving } from './drivingWiring'
 import { composeHostRolling } from './rollingWiring'
 import { hostFeatures } from './features'
@@ -682,6 +683,8 @@ async function main(): Promise<void> {
         procs,
         spawner,
         agentTurn: (id) => agentTerminals.turnOf(id),
+        // A Run's news to a chat coordinator; the input is built below, read when the loop runs
+        chat: chatNewsPort({ acp: () => acpSessions, input: () => agentInput }),
         worktrees,
         orch: () => orch,
         server: () => server,

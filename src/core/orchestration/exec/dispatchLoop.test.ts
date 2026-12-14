@@ -2157,3 +2157,83 @@ describe('a delegated Task on a Run driven from outside with no worktree', () =>
     expect(app.startWorker.mock.calls[0][0].worktree).toBe('/wt-forked')
   })
 })
+
+// ACP chat coordinator Task 5: a chat coordinator is sent its Run's news as one turn while the chat is free
+describe('news to a chat coordinator', () => {
+  const CHAT = 'acp_00000000000a'
+  const chatRig = (answers: ('sent' | 'busy' | 'ended' | 'gone')[] = [], carried = false) => {
+    const h = rig({ coordinatorMail: true })
+    const s = h.state()
+    h.setState({ ...s, runs: s.runs.map((r) => ({ ...r, coordinatorSessionId: CHAT })) })
+    const sends: string[] = []
+    const queue = [...answers]
+    h.ctx.chat = {
+      isChat: (id) => id === CHAT,
+      send: async (_id, text) => {
+        sends.push(text)
+        return queue.shift() ?? 'sent'
+      },
+      carried: async () => carried
+    }
+    return { h, sends }
+  }
+
+  it('sends the batch as one turn when the chat is ready, then acks it', async () => {
+    const { h, sends } = chatRig()
+    await h.loop.nudge()
+    expect(sends).toHaveLength(1)
+    expect(sends[0]).toMatch(/^Astera: 1 new message for Run run_1/)
+    expect(h.state().deliveries[0].ackedAt).toBeDefined()
+    await h.loop.nudge()
+    expect(sends).toHaveLength(1)
+    expect(h.typed).toEqual([])
+  })
+
+  it('sends nothing while the chat works or shows a permission card, and sends it once when it is free', async () => {
+    const { h, sends } = chatRig()
+    h.ctx.sessionBusy = () => true
+    await h.loop.nudge()
+    await h.loop.nudge()
+    await h.loop.nudge()
+    expect(sends).toEqual([])
+    expect(h.state().deliveries).toEqual([])
+    h.ctx.sessionBusy = () => false
+    await h.loop.nudge()
+    expect(sends).toHaveLength(1)
+    expect(h.state().deliveries[0].ackedAt).toBeDefined()
+  })
+
+  it('a send refused because a person’s turn started first keeps the Delivery for the next pass', async () => {
+    const { h, sends } = chatRig(['busy', 'sent'])
+    await h.loop.nudge()
+    expect(h.state().deliveries[0].ackedAt).toBeUndefined()
+    await h.loop.nudge()
+    expect(h.state().deliveries[0].ackedAt).toBeDefined()
+    expect(sends).toHaveLength(2)
+    expect(sends[1]).toBe(sends[0])
+  })
+
+  it('a disconnected or closed chat keeps its news', async () => {
+    const { h } = chatRig(['ended'])
+    await h.loop.nudge()
+    const s = h.state()
+    expect(s.deliveries[0].ackedAt).toBeUndefined()
+    expect(s.messages.find((m) => m.id === 'msg_up')?.deliveryId).toBe(s.deliveries[0].id)
+  })
+
+  it('a batch already carried before a restart is acked without a second send', async () => {
+    const { h, sends } = chatRig([], true)
+    await h.loop.nudge()
+    expect(sends).toEqual([])
+    expect(h.state().deliveries[0].ackedAt).toBeDefined()
+  })
+
+  it('a terminal coordinator’s nudge is unchanged', async () => {
+    const { h, sends } = chatRig()
+    const s = h.state()
+    h.setState({ ...s, runs: s.runs.map((r) => ({ ...r, coordinatorSessionId: 'agt_0123456789ab' })) })
+    await h.loop.nudge()
+    expect(sends).toEqual([])
+    expect(h.typed[0]).toMatch(/unread message/)
+  })
+})
