@@ -136,11 +136,30 @@ describe('the first turn of a chat coordinator', () => {
 
   it('a tool call before the arm (the turn starts inside the create) disarms it too', () => {
     const r = rig()
-    r.watch.used('acp_1')
-    r.watch.arm('acp_1')
-    r.signal('acp_1', working)
-    r.signal('acp_1', idle)
+    r.watch.used('acp_00000000000a')
+    r.watch.arm('acp_00000000000a')
+    r.signal('acp_00000000000a', working)
+    r.signal('acp_00000000000a', idle)
     expect(r.noTools).not.toHaveBeenCalled()
+  })
+
+  it('a call by an owner that is no chat is not remembered', () => {
+    const r = rig()
+    r.watch.used('agt_x')
+    r.watch.arm('agt_x')
+    r.signal('agt_x', working)
+    r.signal('agt_x', idle)
+    expect(r.noTools).toHaveBeenCalledWith('agt_x')
+  })
+
+  it('an ended chat forgets its call', () => {
+    const r = rig()
+    r.watch.used('acp_00000000000a')
+    r.signal('acp_00000000000a', { type: 'ended' })
+    r.watch.arm('acp_00000000000a')
+    r.signal('acp_00000000000a', working)
+    r.signal('acp_00000000000a', idle)
+    expect(r.noTools).toHaveBeenCalledTimes(1)
   })
 
   it('a chat armed while its turn already runs is marked when that turn ends', () => {

@@ -3,6 +3,7 @@
 // that is only disconnected keeps it, since the session may come back; a checkpoint restart (a new chat restartOf the
 // old one) moves the slot to the new chat and releases nothing. **No automatic resume.**
 import { EXIT_DEFER_MS } from '../core/orchestration/exec/exitOwner'
+import { isAcpSessionId } from '../core/acpSessions/ids'
 import type { AcpSessionManager } from './acpSessions'
 
 /** The chats that still hold a Run slot: every row whose lifecycle is not closed or failed. */
@@ -45,7 +46,7 @@ export function watchChatCoordinators(d: {
   let closed = false
   // A chat whose first turn is watched: waiting for it to start, or in it. A disarmed one is dropped for good.
   const armed = new Map<string, 'waiting' | 'working'>()
-  // The chats that made a tool call, kept so a call made before `arm` (the first turn starts inside the create) still counts.
+  // The chats that made a tool call (bounded: only chats, dropped when one ends), kept so a call made before `arm` (the first turn starts inside the create) still counts.
   const called = new Set<string>()
 
   const rekeyTo = async (oldId: string, newId: string): Promise<boolean> => {
@@ -74,7 +75,10 @@ export function watchChatCoordinators(d: {
 
   const unsubscribe = d.acp.subscribe((id, s) => {
     if (closed) return
-    if (s.type === 'ended') armed.delete(id)
+    if (s.type === 'ended') {
+      armed.delete(id)
+      called.delete(id)
+    }
     else if (s.status === 'working' && armed.get(id) === 'waiting') armed.set(id, 'working')
     else if (s.status === 'idle' && armed.get(id) === 'working') {
       armed.delete(id)
@@ -95,7 +99,8 @@ export function watchChatCoordinators(d: {
       armed.set(sessionId, l === 'running' || l === 'awaitingApproval' ? 'working' : 'waiting')
     },
     used(sessionId) {
-      called.add(sessionId)
+      // Only a chat's call is remembered (a terminal or native session is never armed); `ended` forgets it
+      if (isAcpSessionId(sessionId) || armed.has(sessionId)) called.add(sessionId)
       armed.delete(sessionId)
     },
     close() {
