@@ -29,6 +29,7 @@ import { createTokenSources, tokenOwnerOf } from './tokens/sources'
 import { readAuditPolicy } from '../core/audit/policy'
 import { keepPruning } from '../core/audit/store'
 import { createGatewayHub } from './gateway/hub'
+import { sessionOfOwner as ownerSession } from './gateway/owners'
 import { createUseRecorder, recordPush, recordingGhRunner, workOfSession } from './credentials/recordUses'
 import { createHostCredentials } from './credentials/commands'
 import { createHostFindings } from './findings/commands'
@@ -329,10 +330,7 @@ async function main(): Promise<void> {
     secrets: agentSecrets(agentStore),
     recordUse: (u) => useRecorder.record(u)
   })
-  const sessionOfOwner = (ownerId: string): string | undefined => {
-    const meta = registry.metaOf(ownerId) ?? procs.list().find((e) => e.id === ownerId)?.meta ?? null
-    return meta && (meta.kind === 'session' || meta.kind === 'chat' || meta.kind === 'agent') ? meta.id : undefined
-  }
+  const sessionOfOwner = (ownerId: string): string | undefined => ownerSession(ownerId, { registry, procs, acp: () => acpSessions })
   const mcpGateway = createGatewayHub({
     profileDir,
     ptys: registry,

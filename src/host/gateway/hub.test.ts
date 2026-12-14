@@ -21,7 +21,7 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) await removeFixture(d)
 })
 
-async function rig() {
+async function rig(sessionOfOwner: (id: string) => string | undefined = () => undefined, log: (line: string) => void = () => {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-hub-'))
   dirs.push(root)
   const profileDir = path.join(root, 'profile')
@@ -31,7 +31,7 @@ async function rig() {
     log: () => {}
   })
   const procs = new ProcRegistry({ spawn: () => ({ pid: 2, onData: () => {}, onExit: () => {}, write() {}, kill() {} }) as unknown as RegistryProc, log: () => {} })
-  const hub = createGatewayHub({ profileDir, ptys, procs, sessionOfOwner: () => undefined, log: () => {} })
+  const hub = createGatewayHub({ profileDir, ptys, procs, sessionOfOwner, log })
   hubs.push(hub)
   const echo: McpExtension = {
     id: 'mcp-echo', kind: 'mcp', name: 'echo', transport: 'stdio', command: process.execPath, args: [FIXTURE, path.join(root, 'pids.txt')],
@@ -54,6 +54,21 @@ async function rig() {
 }
 
 describe('gateway hub', () => {
+  it('registers a chat session token under its acp_ id and forgets it with the session', async () => {
+    const lines: string[] = []
+    const h = await rig((id) => (id === 'acp_1' ? 'acp_1' : undefined), (l) => lines.push(l))
+    await h.share([h.echo])
+    const port = await h.hub.sync()
+    h.hub.registerSession(TOKEN, 'acp_1', h.root)
+    expect(h.hub.sessionOfToken(TOKEN)).toBe('acp_1')
+    // a live token with no grant is past the 401 the gateway gives an unknown one
+    expect(await h.status(port!, TOKEN)).not.toBe(401)
+    h.hub.forgetSession('acp_1')
+    expect(h.hub.sessionOfToken(TOKEN)).toBeNull()
+    expect(await h.status(port!, TOKEN)).toBe(401)
+    expect(lines.some((l) => l.includes(TOKEN))).toBe(false)
+  })
+
   // The listener also carries a sandboxed session's calls to the Host, so it is up for the Host's life, shared server or not.
   it('listens with no stdio server shared, and reaches no server through it', async () => {
     const h = await rig()

@@ -16,6 +16,10 @@ export interface GatewayHub {
   port(): number | null
   /** The app session id of a live workload token, or null. */
   sessionOfToken(token: string): string | null
+  /** Makes a chat session's token live under its `acp_` id, with no server granted. */
+  registerSession(token: string, sessionId: string, folder: string): void
+  /** Forgets every token the session held, here and in the gateway. */
+  forgetSession(sessionId: string): void
   states(): UpstreamState[]
   stopServer(serverId: string): Promise<void>
   close(): Promise<void>
@@ -84,6 +88,11 @@ export function createGatewayHub(d: {
     },
     port: () => gateway.port(),
     sessionOfToken: (token) => tokens.sessionOf(token),
+    registerSession: (token, sessionId, folder) => tokens.register(token, { ownerId: sessionId, folder, grant: new Set() }),
+    forgetSession: (sessionId) => {
+      const gone = tokens.forgetOwner(sessionId)
+      if (gone.length > 0) gateway.forgetTokens(gone)
+    },
     states: () => pool.states(),
     stopServer: (serverId) => pool.stopServer(serverId),
     close: async () => {
