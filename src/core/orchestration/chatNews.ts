@@ -57,7 +57,7 @@ function lineOf(s: OrchState, runId: string, m: Message): string | null {
     case 'question': {
       const question = titleLine(m.body !== '' ? m.body : m.subject, QUESTION_MAX)
       const opts = m.options && m.options.length > 0 ? ` Options: ${m.options.map((o) => titleLine(o, QUESTION_MAX)).join(' | ')}.` : ''
-      return `The worker on Task ${taskId} (${title}) asks: "${question}"${opts} Answer: reply_to_worker messageId=${m.id}.`
+      return `The worker on Task ${taskId} (${title}) asks: "${question}"${opts} Answer: reply_to_worker id=${m.id}.`
     }
     case 'worker_done':
       return `Task ${taskId} (${title}): its worker ended (${m.outcome ?? 'unknown'}). Read it: get_task_result taskId=${taskId}.`

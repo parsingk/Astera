@@ -31,7 +31,7 @@ describe('chatNewsText', () => {
       [
         'Astera: 2 new messages for Run run_ab12 (Fix login). [dlv_1]',
         '1. Task t_9f (Login bug) finished: succeeded, revision 1. Read it: get_task_result taskId=t_9f revision=1.',
-        '2. The worker on Task t_c3 (Old API) asks: "Keep the old API?" Answer: reply_to_worker messageId=m_77.'
+        '2. The worker on Task t_c3 (Old API) asks: "Keep the old API?" Answer: reply_to_worker id=m_77.'
       ].join('\n')
     )
   })
@@ -50,7 +50,7 @@ describe('chatNewsText', () => {
     })
     const text = chatNewsText(s, { runId: 'run_ab12', deliveryId: 'dlv_1', messages: s.messages })!
     expect(text.split('\n')[1]).toBe(
-      '1. The worker on Task t_c3 (Old API) asks: "Keep the old API? It is used by the mobile app." Options: keep | drop. Answer: reply_to_worker messageId=m_8.'
+      '1. The worker on Task t_c3 (Old API) asks: "Keep the old API? It is used by the mobile app." Options: keep | drop. Answer: reply_to_worker id=m_8.'
     )
   })
 
