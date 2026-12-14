@@ -121,11 +121,12 @@ export function Select({
   })
 
   const selected = items.find((it) => it.value === value) ?? null
-  // The footer is the cursor's last stop, so the cursor walks one list that ends with it. Its value matches no item's, and it
-  // has no group, so it draws no heading of its own.
+  // The footer is the cursor's last stop, so the cursor walks one list that ends with it. Its value matches no item's. It is
+  // drawn after the groups as a row of its own (sel-footer), so it does not read as an item of the last group.
   const footerItem: SelectOption | null = footer ? { value: FOOTER_VALUE, label: footer.label } : null
   const stops: SelectOption[] = footerItem ? [...items, footerItem] : items
-  const rows = groupRowsOf(stops)
+  const footerAt = items.length
+  const rows = groupRowsOf(items)
   // Reserve the icon column for every row once any row has an icon, so labels line up in a mixed list
   // (the account filter's "All accounts" row has no badge). This is what provider-badge-spacer used to do.
   const anyIcon = items.some((it) => it.icon !== undefined)
@@ -291,6 +292,19 @@ export function Select({
                 )}
               </li>
             )
+          )}
+          {footerItem && (
+            // An action, not a choice: no icon column and no check, ruled off from the groups above it
+            <li
+              key="footer"
+              role="option"
+              {...optionAria(footerItem, value)}
+              className={`sel-option sel-footer${footerAt === cursor ? ' cursor' : ''}`}
+              onMouseEnter={() => setCursor(footerAt)}
+              onClick={() => commit(footerItem)}
+            >
+              <span className="sel-value">{footerItem.label}</span>
+            </li>
           )}
         </ul>
       )}

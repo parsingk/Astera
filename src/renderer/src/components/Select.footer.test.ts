@@ -3,6 +3,9 @@
 // Select is called as a function with a stand-in for React's hooks, as ReviewerSettings.trust.test.ts does.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type React from 'react'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
 
 const hooks = vi.hoisted(() => {
   let slots: unknown[] = []
@@ -98,6 +101,31 @@ describe('Select footer', () => {
     key(draw(), 'Enter')
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  // Final fix F6: in New Session's grouped list the footer read as an item of the last group
+  it('draws the footer as its own row after the groups, ruled off, without the items’ icon column or check', () => {
+    const grouped = [
+      { value: 'a', label: 'A', group: 'G1', icon: 'i' },
+      { value: 'b', label: 'B', group: 'G2', icon: 'i' }
+    ]
+    const drawGrouped = (): unknown => {
+      hooks.begin()
+      return Select({ items: grouped, value: 'a', onChange, footer: { label: 'FOOT', onSelect } })
+    }
+    ;(trigger(drawGrouped()).props.onClick as () => void)()
+    const tree = drawGrouped()
+    const list = elements(tree).find((e) => e.type === 'ul')!
+    const rows = elements(list.props.children).filter((e) => e.type === 'li')
+    expect(rows.map((r) => String(r.props.className).split(' ')[0])).toEqual(['sel-group', 'sel-option', 'sel-group', 'sel-option', 'sel-option'])
+    const foot = rows.at(-1)!
+    expect(foot.props.className).toBe('sel-option sel-footer')
+    expect(textOf(foot)).toBe('FOOT')
+    expect(elements(foot.props.children).map((e) => e.props.className)).toEqual(['sel-value'])
+    // The items keep theirs
+    expect(elements(rows[1].props.children).map((e) => e.props.className)).toContain('sel-icon')
+    const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8')
+    expect(css).toMatch(/\n\.sel-footer \{[^}]*border-top: 1px solid var\(--line-soft\)/)
   })
 
   it('ArrowUp from the first item wraps to the footer', () => {

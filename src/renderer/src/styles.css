@@ -1737,6 +1737,8 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
 .session-pick-select .sel-group { text-transform: none; letter-spacing: 0; }
 .sel-option { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--radius); cursor: pointer; transition: background var(--ease); }
 .sel-option.cursor { background: var(--surface-hover); }
+/* Select's footer (New Session's 에이전트 목록…): an action after the groups, ruled off so it is not read as the last group's item */
+.sel-footer { margin-top: 4px; border-top: 1px solid var(--line-soft); border-radius: 0 0 var(--radius) var(--radius); padding-top: 7px; }
 .sel-option[aria-disabled='true'] { opacity: .5; cursor: default; }
 .sel-option[aria-selected='true'] .sel-value { color: var(--accent); }
 .sel-check { flex: none; width: 14px; height: 14px; display: grid; place-items: center; color: var(--accent); opacity: 0; }
