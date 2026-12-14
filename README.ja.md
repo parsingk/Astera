@@ -103,7 +103,7 @@ Windows は最初から、macOS は 1.5.6 からです。
 |---|---|
 | [エディタとファイル](https://astera.run/guide.html#workspace) | エディタ、git の状態が見えるファイルツリー、Markdown プレビュー、削除したファイルを戻せるローカル履歴、ビルドファイルから読み取った実行構成、worktree と Pull Request、Web ページの要素を選んでエージェントに見せる Design Mode |
 | [Git](https://astera.run/guide.html#git) | エージェントが作業しているリポジトリをすぐ横で見られます。コミットグラフ、ファイル・hunk・行単位のステージング、ブランチとタグ、マージとリベース、スタッシュ、blame、Git-flow があり、エージェントの編集やコミットにパネルが追従します |
-| [検索、問題、テスト](https://astera.run/guide.html#workspace-search) | タイトルバーの検索ボックスから開くコマンドパレット、ファイルへ移動、ファイル内を検索。チェック、レビュー、言語サーバーが見つけた問題とテスト結果は下のパネルに集まります |
+| [検索、問題、テスト](https://astera.run/guide.html#workspace-search) | タイトルバーの検索ボックスから開くコマンドパレット、ファイルへ移動、ファイル内を検索。チェック、レビュー、言語サーバーが見つけた問題とテスト結果は下のパネルに集まります ([新機能](https://astera.run/guide.html#development-preview)) |
 | [エージェントブラウザー](https://astera.run/guide.html#optional)と[エージェントアプリ作業スペース](https://astera.run/guide.html#agent-app) | エージェントが開発サーバーのページを開いたり、デスクトップアプリを人の目に入らない場所で動かしたりして、自分で確かめます |
 | [Kubernetes](https://astera.run/guide.html#kubernetes) | マニフェストの横に実際のクラスターを表示し、Pod のログ、コンテナのシェル、ポートフォワードを使えます |
 | [プラグイン](https://astera.run/guide.html#plugins) | 通知、イベント、Job のソース、完了チェックで Astera をほかのツールとつなぎ、パネル、サイドバーのビュー、ステータスバーの項目、テーマを加えます |
