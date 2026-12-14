@@ -36,6 +36,7 @@ describe("the Host's launch gate", () => {
     expect(at).toBeGreaterThanOrEqual(0)
     const agents = index.slice(at, index.indexOf('\n    }),', at))
     expect(agents).toMatch(/\n {6}launch,\n/)
-    expect(agents).toMatch(/\n {6}trusted: \(all\) => trust\.trusted\(all\)$/)
+    // Its own line of the call, whether a later part follows it (`,`) or it ends the call
+    expect(agents).toMatch(/\n {6}trusted: \(all\) => trust\.trusted\(all\)(,\n|$)/)
   })
 })
