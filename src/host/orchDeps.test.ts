@@ -1284,7 +1284,7 @@ describe('an agent coordinator', () => {
     await expect(deps.startCoordinator!(chat)).rejects.toThrow('no agent')
     expect(effects).toBe(2)
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'ext_0000a9a9', startedBy: 'agent' }), { callerBoxed: false })
-    expect(create.mock.calls[0][0]).not.toHaveProperty('prompt')
+    expect((create.mock.calls as unknown[][])[0][0]).not.toHaveProperty('prompt')
     expect(t.create).not.toHaveBeenCalled()
     await deps.stopCoordinator!(ACP, 'the run was stopped')
     expect(stop).toHaveBeenCalledWith(ACP)
