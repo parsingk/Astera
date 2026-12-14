@@ -2749,6 +2749,7 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.run.start': 'Run',
   'jobs.run.starting': 'Starting…',
   'jobs.run.pause': 'Pause',
+  'jobs.run.coordinatorNoTools': 'The coordinator did not use the Astera tools',
   'jobs.run.pauseHint': 'Holds this schedule. Running tasks stop too',
   'jobs.run.pauseConfirmTitle': 'Pause the schedule',
   'jobs.run.pauseConfirmBody': 'Every task now running stops, and starting again resumes from the next scheduled time.',

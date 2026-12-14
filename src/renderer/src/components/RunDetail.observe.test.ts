@@ -31,6 +31,11 @@ describe('Run detail observe line', () => {
     expect(KeyedRunDetail({ ...props, open: { runId: 'run_1', runtimeId: 'rt_1' } }).key).not.toBe(a.key)
   })
 
+  it('says under the head that the coordinator did not use the Astera tools', () => {
+    const src = readFileSync(path.join(here, 'RunDetail.tsx'), 'utf8')
+    expect(src).toMatch(/run\?\.coordinatorNoTools === true && <p className="jobs-disabled-reason">\{t\('jobs\.run\.coordinatorNoTools'\)\}<\/p>/)
+  })
+
   it('is the component App renders for the open Run', () => {
     expect(app).toMatch(/<KeyedRunDetail\s/)
     expect(app).not.toMatch(/<RunDetail\s/)

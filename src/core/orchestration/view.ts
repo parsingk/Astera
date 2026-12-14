@@ -442,6 +442,7 @@ export function snapshotFor(
       outcomeOfTasks(ix.owned.get(run.id) ?? []) === 'running'
         ? { coordinatorMissing: true }
         : {}),
+      ...(run?.coordinatorNoToolsAt !== undefined ? { coordinatorNoTools: true as const } : {}),
       concurrency: job.concurrency,
       // The plan's, on every row of the Job, like `source`; the screen looks its name up (Agent Profiles design §8)
       ...(job.agentProfileId !== undefined ? { agentProfileId: job.agentProfileId } : {}),

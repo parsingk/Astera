@@ -51,6 +51,7 @@ const server = async (
     bootId?: HostServerDeps['bootId']
     maxQueuedBytes?: HostServerDeps['maxQueuedBytes']
     maxAppQueuedBytes?: HostServerDeps['maxAppQueuedBytes']
+    onTokenCall?: HostServerDeps['onTokenCall']
   } = {}
 ): Promise<{
   s: HostServer
@@ -77,6 +78,7 @@ const server = async (
     liveCounts: over.liveCounts,
     orch: over.orch ?? versionOnlyOrchCall({ version }),
     ...(over.sessionOfToken ? { sessionOfToken: over.sessionOfToken } : {}),
+    ...(over.onTokenCall ? { onTokenCall: over.onTokenCall } : {}),
     features: over.features,
     onClientGone: over.onClientGone,
     onAppsChanged: over.onAppsChanged,
@@ -199,6 +201,7 @@ const start = async (
      *  by the one test that has to talk to the real command layer over a real socket. */
     orch?: HostServerDeps['orch']
     sessionOfToken?: HostServerDeps['sessionOfToken']
+    onTokenCall?: HostServerDeps['onTokenCall']
     onMessage?: HostServerDeps['onMessage']
     onClientGone?: HostServerDeps['onClientGone']
     onAppsChanged?: HostServerDeps['onAppsChanged']
@@ -1031,6 +1034,20 @@ describe('startHostServer', () => {
       client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token' })
       expect(await client.next()).toMatchObject({ t: 'orch-result', call: 'c1', status: 200, body: { sessionId: 'sess-real' } })
       expect(seen).toEqual([{ sessionId: 'sess-real', byToken: true }])
+    })
+
+    it('tells who made a recognised token call, and never the token', async () => {
+      const told: string[] = []
+      const h = await start({ orch: recordingOrch([]), sessionOfToken, onTokenCall: (id: string) => void told.push(id) })
+      const client = await h.connect('mcp')
+      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token' })
+      await client.next()
+      client.send({ t: 'orch-call', call: 'c2', cmd: 'status', args: {}, session: 'sess-claimed', token: 'dead-token' })
+      await client.next()
+      client.send({ t: 'orch-call', call: 'c3', cmd: 'status', args: {}, session: 'sess-claimed' })
+      await client.next()
+      expect(told).toEqual(['sess-real'])
+      expect(JSON.stringify(told)).not.toContain('live-token')
     })
 
     it('a call with a live token is marked byToken', async () => {

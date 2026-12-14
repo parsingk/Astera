@@ -26,11 +26,13 @@ const rig = (o: { slots?: Set<string> } = {}) => {
     return true
   })
   const exited = vi.fn(async (_e: { sessionId: string; exitCode: number }) => {})
+  const noTools = vi.fn(async (_id: string) => {})
   const watch = watchChatCoordinators({
     acp,
     slotOf: (id) => slots.has(id),
     rekey,
     exited,
+    noTools,
     log: () => {},
     deferMs: 3000,
     setTimer: (fn, ms) => {
@@ -44,7 +46,7 @@ const rig = (o: { slots?: Set<string> } = {}) => {
     for (const t of timers.splice(0)) if (!t.cancelled) t.fn()
     await new Promise((r) => setTimeout(r, 0))
   }
-  return { records, signal, advance, rekey, exited, watch, slots }
+  return { records, signal, advance, rekey, exited, noTools, watch, slots }
 }
 
 describe('watchChatCoordinators', () => {
@@ -104,6 +106,65 @@ describe('watchChatCoordinators', () => {
     await r.advance()
     expect(r.exited).not.toHaveBeenCalled()
     expect(r.rekey).not.toHaveBeenCalled()
+  })
+})
+
+describe('the first turn of a chat coordinator', () => {
+  const working = { type: 'status', status: 'working' } as const
+  const idle = { type: 'status', status: 'idle' } as const
+
+  it('marks an armed chat whose first turn ends with no tool call', () => {
+    const r = rig()
+    r.watch.arm('acp_1')
+    r.signal('acp_1', working)
+    r.signal('acp_1', idle)
+    expect(r.noTools).toHaveBeenCalledTimes(1)
+    expect(r.noTools).toHaveBeenCalledWith('acp_1')
+    r.signal('acp_1', working)
+    r.signal('acp_1', idle)
+    expect(r.noTools).toHaveBeenCalledTimes(1)
+  })
+
+  it('a tool call during the first turn disarms it', () => {
+    const r = rig()
+    r.watch.arm('acp_1')
+    r.signal('acp_1', working)
+    r.watch.used('acp_1')
+    r.signal('acp_1', idle)
+    expect(r.noTools).not.toHaveBeenCalled()
+  })
+
+  it('a tool call before the arm (the turn starts inside the create) disarms it too', () => {
+    const r = rig()
+    r.watch.used('acp_1')
+    r.watch.arm('acp_1')
+    r.signal('acp_1', working)
+    r.signal('acp_1', idle)
+    expect(r.noTools).not.toHaveBeenCalled()
+  })
+
+  it('a chat armed while its turn already runs is marked when that turn ends', () => {
+    const r = rig()
+    r.records.set('acp_1', { lifecycle: 'running' })
+    r.watch.arm('acp_1')
+    r.signal('acp_1', idle)
+    expect(r.noTools).toHaveBeenCalledTimes(1)
+  })
+
+  it('an unarmed chat is never marked', () => {
+    const r = rig()
+    r.signal('acp_1', working)
+    r.signal('acp_1', idle)
+    expect(r.noTools).not.toHaveBeenCalled()
+  })
+
+  it('a chat that ends during its first turn is not marked', () => {
+    const r = rig()
+    r.watch.arm('acp_1')
+    r.signal('acp_1', working)
+    r.signal('acp_1', { type: 'ended' })
+    r.signal('acp_1', idle)
+    expect(r.noTools).not.toHaveBeenCalled()
   })
 })
 

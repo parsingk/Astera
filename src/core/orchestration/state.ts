@@ -2648,6 +2648,7 @@ export function attachCoordinator(
     coordinatorStop: _stop,
     coordinatorStartingAt: _starting,
     coordinatorStopPending: _pending,
+    coordinatorNoToolsAt: _noTools,
     autoDispatch: _placed,
     ...rest
   } = run
@@ -2681,7 +2682,19 @@ export function detachCoordinator(s: OrchState, a: { runId: string }): Res<JobRu
   delete next.coordinatorStop
   // The session is gone, so a stop still pending for it is confirmed (limits pass L1).
   delete next.coordinatorStopPending
+  // The warning belonged to the session that is gone
+  delete next.coordinatorNoToolsAt
   return ok({ ...s, runs: replace(s.runs, next) }, next)
+}
+
+/** The chat coordinator Astera started ended its first turn without an Astera tool call: every Run whose coordinator slot
+ *  names it, and carries no stamp yet, gets one. A warning only. An external coordinator's slot is not Astera's start, so it
+ *  is never stamped. Answers the ids of the Runs marked (none: nothing changes). */
+export function markCoordinatorNoTools(s: OrchState, a: { sessionId: string }, now: string): Res<string[]> {
+  const hit = s.runs.filter((r) => r.coordinatorSessionId === a.sessionId && r.coordinatorNoToolsAt === undefined)
+  if (hit.length === 0) return ok(s, [])
+  const ids = new Set(hit.map((r) => r.id))
+  return ok({ ...s, runs: s.runs.map((r) => (ids.has(r.id) ? { ...r, coordinatorNoToolsAt: now } : r)) }, hit.map((r) => r.id))
 }
 
 /** The coordinator of a Run stopped at a usage limit (S6 limits D1). The Run is found by `runId`, or by

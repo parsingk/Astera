@@ -26,7 +26,7 @@ import type { CompletionCheckInput } from '../core/orchestration/pluginChecks'
 import { OrchestrationStore, isValidState, type OrchLoadResult } from '../core/orchestration/store'
 import { applyPendingReports, readPendingReports, type QueuedReport } from '../core/orchestration/pendingDrain'
 import { dispatchesHeldOnlyByReport, pendingReportsDirIn, reportedDispatchIdsOf } from '../core/orchestration/pendingReports'
-import { rekeyCoordinator, rekeyExternalCoordinator, writeOffDispatch, type OrchState } from '../core/orchestration/state'
+import { markCoordinatorNoTools, rekeyCoordinator, rekeyExternalCoordinator, writeOffDispatch, type OrchState } from '../core/orchestration/state'
 import { runningRunCount } from '../core/orchestration/running'
 import { isAcpSessionId } from '../core/acpSessions/ids'
 import { CHECK_TIMEOUT_MS, isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
@@ -435,6 +435,9 @@ export interface HostOrch extends OrchCall {
   rekeyCoordinatorSession(a: { oldSessionId: string; newSessionId: string }): Promise<boolean>
   /** False before the load; else whether a Run's coordinator or external coordinator slot names this session. */
   coordinatesAny(sessionId: string): boolean
+  /** A chat coordinator Astera started ended its first turn without an Astera tool call: its Runs get a warning stamp (one
+   *  commit; none when already stamped). Never stops the chat or fails the Run. */
+  coordinatorNoTools(a: { sessionId: string }): Promise<void>
   /** A command the Host issues for itself, after the load, under HOST_CALLER (R9). It answers exactly
    *  as `call` would — the same 409 rewrite from the call's own marks, so a retiring spawner's refusal
    *  arrives as 409 with `retry` (B1). No request id, so no receipt: the Host is not a caller that
@@ -629,6 +632,7 @@ export function createHostOrch(a: {
   acpSessionManager?: Parameters<typeof hostOrchDeps>[0]['acpSessionManager']
   chatCoordinators?: boolean
   chatToolsAvailable?: () => boolean
+  onChatCoordinator?: (sessionId: string) => void
   mcpAccess?: Parameters<typeof hostOrchDeps>[0]['mcpAccess']
   /** This Host's model profile store and its Ollama check (model profiles design 3.3), passed through to `hostOrchDeps` as
    *  its `modelProfiles` (this `modelProfiles` is the `model-profiles-*` commands'). Absent: `sessions create
@@ -1017,6 +1021,7 @@ export function createHostOrch(a: {
       ...(a.acpSessionManager ? { acpSessionManager: a.acpSessionManager } : {}),
       ...(a.chatCoordinators !== undefined ? { chatCoordinators: a.chatCoordinators } : {}),
       ...(a.chatToolsAvailable ? { chatToolsAvailable: a.chatToolsAvailable } : {}),
+      ...(a.onChatCoordinator ? { onChatCoordinator: a.onChatCoordinator } : {}),
       ...(a.mcpAccess ? { mcpAccess: a.mcpAccess } : {}),
       ...(a.modelProfilePort ? { modelProfiles: a.modelProfilePort } : {}),
       ...(a.agentInput ? { agentInput: a.agentInput } : {}),
@@ -1862,6 +1867,13 @@ export function createHostOrch(a: {
       return [...ids]
     },
     coordinatesAny: (sessionId) => loaded && store.get().runs.some((r) => r.coordinatorSessionId === sessionId || r.externalCoordinatorSessionId === sessionId),
+    coordinatorNoTools: async (e) => {
+      await ready()
+      const marked = markCoordinatorNoTools(store.get(), e, a.now())
+      if (!marked.ok || marked.value.length === 0) return
+      await depsFor(throwaway(), HOST_ACTOR).setState(marked.state)
+      for (const id of marked.value) a.log(`run=${id} coordinator ${e.sessionId} ended its first turn without an Astera tool call`)
+    },
     rekeyCoordinatorSession: async (r) => {
       await ready()
       let next = store.get()

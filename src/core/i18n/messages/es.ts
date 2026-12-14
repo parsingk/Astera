@@ -2799,6 +2799,7 @@ export const es: Catalog = {
   'jobs.run.start': 'Ejecutar',
   'jobs.run.starting': 'Iniciando…',
   'jobs.run.pause': 'Pausar',
+  'jobs.run.coordinatorNoTools': 'El coordinador no usó las herramientas de Astera',
   'jobs.run.pauseHint': 'Detiene esta programación; las tareas en curso también se detienen',
   'jobs.run.pauseConfirmTitle': 'Pausar la programación',
   'jobs.run.pauseConfirmBody': 'Se detienen todas las tareas en curso y, al reanudar, se ejecuta desde la próxima hora programada.',

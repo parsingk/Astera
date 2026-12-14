@@ -1057,6 +1057,7 @@ export function RunDetail({
                 폼이 다시 그려져 채워 둔 것을 잃는다. 이 버튼이 여는 것은 새 창이 아니라 아래 칸
                 (.detail-events)의 두 번째 모습이다: 그래프는 그대로 보이고 아래만 바뀐다. */}
             {lockedReason !== undefined && <p className="jobs-disabled-reason">{lockedReason}</p>}
+            {run?.coordinatorNoTools === true && <p className="jobs-disabled-reason">{t('jobs.run.coordinatorNoTools')}</p>}
             {!authoringOpen && (
               <div className="detail-graph-head">
                 {/* 명령이 도는 동안 이 줄은 남지만(authoringOpen 의 주석), 그 동안 Task 를 짓기

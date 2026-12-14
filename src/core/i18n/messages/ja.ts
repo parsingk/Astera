@@ -2778,6 +2778,7 @@ export const ja: Catalog = {
   'jobs.run.start': '実行',
   'jobs.run.starting': '開始しています…',
   'jobs.run.pause': '一時停止',
+  'jobs.run.coordinatorNoTools': 'コーディネーターが Astera のツールを使いませんでした',
   'jobs.run.pauseHint': 'この予約を止めます。実行中の Task も停止します',
   'jobs.run.pauseConfirmTitle': '予約を一時停止',
   'jobs.run.pauseConfirmBody': '実行中のすべての task が停止し、再開すると次の予約時刻から実行されます。',

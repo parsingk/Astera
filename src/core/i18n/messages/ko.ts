@@ -2965,6 +2965,7 @@ export const ko = {
   'jobs.run.start': '실행',
   'jobs.run.starting': '시작하는 중…',
   'jobs.run.pause': '일시 중지',
+  'jobs.run.coordinatorNoTools': '코디네이터가 Astera 도구를 쓰지 않았습니다',
   'jobs.run.pauseHint': '이 예약을 세웁니다. 도는 Task 도 함께 멈춥니다',
   'jobs.run.pauseConfirmTitle': '예약 일시 중지',
   'jobs.run.pauseConfirmBody': '현재 작업 중인 모든 task가 중지되며 다시 실행 시 다음 예약 시간부터 실행됩니다.',

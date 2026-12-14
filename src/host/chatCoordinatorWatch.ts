@@ -15,6 +15,10 @@ export function chatSlotHolders(acp: Pick<AcpSessionManager, 'rows'> | null): st
 }
 
 export interface ChatCoordinatorWatch {
+  /** A chat coordinator Astera just started: its first turn is watched for one Astera tool call. */
+  arm(sessionId: string): void
+  /** A recognised token call from that session reached the Host. */
+  used(sessionId: string): void
   close(): void
 }
 
@@ -25,6 +29,8 @@ export function watchChatCoordinators(d: {
   rekey(a: { oldSessionId: string; newSessionId: string }): Promise<boolean>
   exited(e: { sessionId: string; exitCode: number }): Promise<void>
   log(line: string): void
+  /** An armed chat ended its first turn without one Astera tool call: a warning on its Run, never a stop. */
+  noTools(sessionId: string): Promise<void>
   /** Default EXIT_DEFER_MS, the window every exit subscriber waits so a restart's rekey lands first. */
   deferMs?: number
   setTimer?: (fn: () => void, ms: number) => { cancel(): void }
@@ -37,6 +43,10 @@ export function watchChatCoordinators(d: {
   })
   const timers = new Map<string, { cancel(): void }>()
   let closed = false
+  // A chat whose first turn is watched: waiting for it to start, or in it. A disarmed one is dropped for good.
+  const armed = new Map<string, 'waiting' | 'working'>()
+  // The chats that made a tool call, kept so a call made before `arm` (the first turn starts inside the create) still counts.
+  const called = new Set<string>()
 
   const rekeyTo = async (oldId: string, newId: string): Promise<boolean> => {
     if (!d.slotOf(oldId)) return false
@@ -64,6 +74,13 @@ export function watchChatCoordinators(d: {
 
   const unsubscribe = d.acp.subscribe((id, s) => {
     if (closed) return
+    if (s.type === 'ended') armed.delete(id)
+    else if (s.status === 'working' && armed.get(id) === 'waiting') armed.set(id, 'working')
+    else if (s.status === 'idle' && armed.get(id) === 'working') {
+      armed.delete(id)
+      d.log(`chat coordinator ${id} ended its first turn without an Astera tool call`)
+      void d.noTools(id).catch((err) => d.log(`chat coordinator ${id}: the warning could not be recorded: ${String(err)}`))
+    }
     const of = d.acp.record(id)?.restartOf
     if (of !== undefined && d.slotOf(of)) void rekeyTo(of, id)
     if (s.type !== 'ended' || timers.has(id) || !d.slotOf(id)) return
@@ -71,11 +88,22 @@ export function watchChatCoordinators(d: {
   })
 
   return {
+    arm(sessionId) {
+      if (closed || called.has(sessionId)) return
+      // The create sends the first prompt before it answers, so the turn may already be running
+      const l = d.acp.record(sessionId)?.lifecycle
+      armed.set(sessionId, l === 'running' || l === 'awaitingApproval' ? 'working' : 'waiting')
+    },
+    used(sessionId) {
+      called.add(sessionId)
+      armed.delete(sessionId)
+    },
     close() {
       closed = true
       unsubscribe()
       for (const t of timers.values()) t.cancel()
       timers.clear()
+      armed.clear()
     }
   }
 }

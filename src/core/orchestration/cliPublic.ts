@@ -70,6 +70,8 @@ const RUN_HIDDEN = [
   'coordinatorStop',
   'coordinatorStartingAt',
   'coordinatorStopPending',
+  // The first-turn warning of a chat coordinator: the screen's (JobRow.coordinatorNoTools), not a controller's
+  'coordinatorNoToolsAt',
   'externalCoordinatorSessionId',
   'githubState',
   'endedAt',

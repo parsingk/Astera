@@ -1456,6 +1456,7 @@ async function main(): Promise<void> {
     acpSessionManager: acp,
     chatCoordinators: spawner !== null,
     chatToolsAvailable: () => chatTools?.available?.() ?? false,
+    onChatCoordinator: (id) => chatWatch?.arm(id),
     mcpAccess: () => readMcpAccess(path.join(profileDir, 'app-settings.json')),
     // The agent terminal sessions (S5b Task 7): `sessions create --agent --kind terminal`, and `sessions list --acp`. Their
     // read, send and turn go through `sessions`, which joins their rows
@@ -1787,6 +1788,7 @@ async function main(): Promise<void> {
     slotOf: (id) => orch.coordinatesAny(id),
     rekey: (a) => orch.rekeyCoordinatorSession(a),
     exited: (e) => orch.sessionExited(e),
+    noTools: (sessionId) => orch.coordinatorNoTools({ sessionId }),
     log: (m) => log.write(m)
   })
   // S5b Task 6: the agent terminal sessions an earlier Host left, listed as ended (their ptys went with it) before any
@@ -1795,6 +1797,7 @@ async function main(): Promise<void> {
   try {
     server = await startHostServer({
       sessionOfToken: (t) => mcpGateway.sessionOfToken(t),
+      onTokenCall: (id) => chatWatch?.used(id),
       address: addr.address,
       hostKey,
       // Read at each proof, so a key made after this Host started is the one checked

@@ -831,6 +831,8 @@ export function hostOrchDeps(a: {
   /** Whether a chat can be handed the Astera tools at all (the shuttle path exists, chatTools.ts). Absent: not asked. False: a
    *  chat coordinator is refused before any process starts, as a terminal coordinator with no way to run `astera` is. */
   chatToolsAvailable?: () => boolean
+  /** Called with the chat's id after `startChatCoordinator` answers: the Host starts watching its first turn for a tool call. */
+  onChatCoordinator?(sessionId: string): void
   /** The MCP access setting, read per call from this Host's app-settings.json (chat coordinator, Task 8): a chat coordinator
    *  works through the Astera tools, which only "control" allows. Absent: a chat coordinator is refused. */
   mcpAccess?: () => Promise<McpAccess>
@@ -1546,7 +1548,9 @@ export function hostOrchDeps(a: {
           throw err
         }
       }
-      return startChatCoordinator({ acp: { create }, log: a.log }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief })
+      const started = await startChatCoordinator({ acp: { create }, log: a.log }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief })
+      a.onChatCoordinator?.(started.sessionId)
+      return started
     }
     if (!agentTerminals || a.specsDir === undefined)
       throw new Error('this Astera Host cannot start an Antigravity or OpenCode coordinator: it was started without the astera command')
