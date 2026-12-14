@@ -195,8 +195,8 @@ A chat with Antigravity or OpenCode gets the Astera tools when it starts, so fro
 delegate work, read what it came to, and ask for revisions and reviews. An agent that does not accept the tools still
 gives you its chat, without them.
 
-To have an agent manage a whole Run from a chat, set MCP access to "Read and control" in Settings. **New Run** and the
-New job window then list the chat agents as coordinators, and for Antigravity and OpenCode you choose **Terminal** or
+To have an agent manage a whole Run from a chat, set MCP access to "Read and control" in Settings. the **Create a job** window
+(the **New job** button) and the **Make a job from a source** window then list the chat agents as coordinators, and for Antigravity and OpenCode you choose **Terminal** or
 **Chat** under **Coordinator session type** (Terminal unless you change it). A hidden agent is not offered, and a paired
 computer cannot be asked to use a chat coordinator.
 
@@ -225,8 +225,10 @@ Statuses come from Astera's evidence records: Supported needs a run with a real 
 Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antigravity 1.5.27–1.5.29 on Windows; OpenCode 1.19.6 and 2.5.1 on Windows.
 <!-- agent-support-table:end -->
 
-Unverified means Astera has no record of the capability running with a real account. For a chat agent, the MCP column covers only the Astera tools it is handed, not your own MCP servers. Some have
+Unverified means Astera has no record of the capability running with a real account. Some have
 contract tests only and some have no test at all, so Astera does not claim any of them works.
+
+For a chat agent, the MCP column covers only the Astera tools it is handed, not your own MCP servers.
 
 In the Agent column, (preview) or (legacy) after a name is the agent's own stage. Integration
 `native` is Astera's own Claude Code and Codex integration, and `acp` is the Agent Client Protocol.
