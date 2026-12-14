@@ -105,8 +105,11 @@ Download the latest release from **[Releases](https://github.com/parsingk/Astera
 | macOS 12 (Monterey) or later | `astera-<version>-universal.dmg` |
 | Ubuntu 22.04 / Debian 12 or later | `astera-<version>-x86_64.AppImage` or `astera-<version>-amd64.deb` |
 
-Astera runs [Claude Code](https://claude.com/claude-code) and the Codex CLI rather than replacing them, so put either
-or both on your `PATH`. Once installed, the app updates itself on Windows, and on macOS from 1.5.6.
+Astera runs your coding agents rather than replacing them, so put at least one of them on your `PATH`:
+[Claude Code](https://claude.com/claude-code), the Codex CLI, Google Antigravity or OpenCode. Several accounts and the
+move to the next account at a usage limit are for Claude Code and Codex; the
+[usage guide](docs/usage-guide.md#what-each-agent-supports) says what each agent supports. Once installed, the app
+updates itself on Windows, and on macOS from 1.5.6.
 
 - **macOS:** signed and notarized from 1.5.6. A Mac on 1.5.5 or earlier moves to 1.5.6 by hand once: the app offers
   the manual install when its update is refused, or download the dmg again.
