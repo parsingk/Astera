@@ -106,7 +106,7 @@ Descarga la última versión desde **[Releases](https://github.com/parsingk/Aste
 | Ubuntu 22.04 / Debian 12 o posterior | `astera-<version>-x86_64.AppImage` o `astera-<version>-amd64.deb` |
 
 Astera ejecuta tus agentes de programación, no los sustituye, así que pon al menos uno en tu `PATH`:
-[Claude Code](https://claude.com/claude-code), la CLI de Codex, Google Antigravity u OpenCode. Las varias cuentas y el
+[Claude Code](https://claude.com/claude-code), la CLI de Codex, Google Antigravity u OpenCode. Usar varias cuentas y el
 paso a la siguiente cuenta al alcanzar un límite de uso son solo para Claude Code y Codex; la
 [guía de uso](docs/usage-guide.md#what-each-agent-supports) dice qué admite cada agente. Una vez instalada, la
 aplicación se actualiza sola en Windows, y en macOS desde la 1.5.6.
