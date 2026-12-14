@@ -1773,8 +1773,9 @@ checked by the catalog's own launch command, such as `opencode acp`. An agent wh
 CLI, GitHub Copilot CLI, a custom one) has `version` null. Claude Code and Codex are checked in Settings › Accounts,
 and naming one is a 2. **`--probe` also starts each registration and opens an ACP session with it**, in an empty
 folder of its own that is removed afterwards, as **Test** does in Settings › Agents, and adds what it said as
-`probe`. Starting an agent is a person's to do, so `--probe` from inside an agent session, from MCP or from a plugin
-is refused with a 5 before anything starts.
+`probe`. It also keeps that result as the registration's `lastCheck`, as the app's **Test** does, so `agents list`
+and Settings › Agent list show it; a refusal is not kept. Starting an agent is a person's to do, so `--probe` from
+inside an agent session, from MCP or from a plugin is refused with a 5 before anything starts.
 
 **`agents capabilities` stays the provider table**, one row per kind of worker, with no Host. Its output is the
 table alone, the same with or without `--human`. **Given `--json` in so many words, `data` also carries `agents`**:
