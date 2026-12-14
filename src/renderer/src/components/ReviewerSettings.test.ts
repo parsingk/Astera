@@ -5,7 +5,10 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const source = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ReviewerSettings.tsx'), 'utf8')
+const here = path.dirname(fileURLToPath(import.meta.url))
+const source = readFileSync(path.join(here, 'ReviewerSettings.tsx'), 'utf8')
+// The registration actions moved into the hook both screens use
+const hook = readFileSync(path.join(here, '../hooks/useAgentRegistrations.ts'), 'utf8')
 
 describe('ReviewerSettings', () => {
   // Final fix wave E3: the Test result shown for a reviewer described its old command
@@ -13,16 +16,16 @@ describe('ReviewerSettings', () => {
     const start = source.indexOf('const saveEdit = ')
     expect(start).toBeGreaterThan(-1)
     const body = source.slice(start, source.indexOf('\n  }\n', start))
-    expect(body).toContain('setResults((r) => withoutKey(r, id))')
-    expect(body.indexOf('withoutKey')).toBeGreaterThan(body.indexOf("'error' in next"))
+    expect(body).toContain('dropResult(id)')
+    expect(body.indexOf('dropResult')).toBeGreaterThan(body.indexOf("'error' in next"))
   })
 
   // The person's rule (2026-12-12): the list loads at once, as before the agents came; the registrations the start-up agent
   // search makes join it when the search ends (S5c final review I1: a save writes the whole list back, so one read before
   // the search must not drop them). A failed state read still lets them join.
   it('reads the settings at once, and again once the agent search under way ended, joining what it registered', () => {
-    const from = source.indexOf('alive.current = true')
-    const effect = source.slice(from, source.indexOf('return () => {', from))
+    const from = hook.indexOf('alive.current = true')
+    const effect = hook.slice(from, hook.indexOf('return () => {', from))
     expect(effect).toMatch(/const first = window\.api\.settings\.getReviewerSettings\(\)/)
     expect(effect.indexOf('const first = ')).toBeLessThan(effect.indexOf('agentAccounts'))
     expect(effect).toMatch(/window\.api\.agentAccounts\s*\.state\(\)\s*\.catch\(\(\) => undefined\)\s*\.then\(async \(\) => \(\{ before: await first, after: await window\.api\.settings\.getReviewerSettings\(\)/)
@@ -30,8 +33,8 @@ describe('ReviewerSettings', () => {
   })
 
   it('a save before the search ended waits for it and keeps what it registered', () => {
-    const start = source.indexOf('const save = ')
-    const body = source.slice(start, source.indexOf('\n  }\n', start))
+    const start = hook.indexOf('const save = ')
+    const body = hook.slice(start, source.indexOf('\n  }\n', start))
     expect(body).toContain('withSearchJoined(next, before, after)')
     expect(body.indexOf('withSearchJoined')).toBeLessThan(body.indexOf('setReviewerSettings'))
   })
@@ -60,8 +63,8 @@ describe('ReviewerSettings', () => {
     expect(at("t('settings.reviewer.test')")).toBeLessThan(at("t('settings.reviewer.remove')"))
     // Custom agents (Task 8): Test names the saved registration by its id, never a command line
     expect(actions).toContain('onClick={() => test(r.id, r.name)}')
-    expect(source).toContain('.testExternalReviewer({ id })')
-    expect(source).toContain('probeText(p, t, name)')
+    expect(hook).toContain('.testExternalReviewer({ id })')
+    expect(hook).toContain('probeText(p, t, name)')
     expect(actions).toContain('save(withReviewerRemoved(settings, r.id))')
   })
 })

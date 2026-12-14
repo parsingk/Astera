@@ -65,6 +65,7 @@ vi.mock('../lib/confirm', () => ({ confirmModal: mocks.confirmModal }))
 vi.mock('../lib/toast', () => ({ toast: { error: mocks.toastError, info: mocks.toastInfo } }))
 
 const { ReviewerSettings } = await import('./ReviewerSettings')
+const { Select } = await import('./Select')
 const { AgentDetailsDialog } = await import('./AgentDetailsDialog')
 const { trustPromptOf } = await import('../lib/agentTrustText')
 
@@ -451,5 +452,40 @@ describe('Settings › 검토자 자세히', () => {
     tree = draw()
     expect(rowsOf(tree)).toHaveLength(1)
     expect(dialogOf(tree)?.props.registration).toEqual(A)
+  })
+})
+
+// focusAdd (a nonce): a new tab's "+ 직접 등록" jumps to this add form. Changing it scrolls the form into view and focuses its
+// name field with the preset custom. No DOM here: the refs are stand-ins that record what the group asked of them.
+describe('Settings › 검토자 focusAdd', () => {
+  const refOf = (el: El): { current: unknown } => el.props.ref as { current: unknown }
+  const nameInputOf = (tree: unknown): El => elements(addRowOf(tree).props.children).find((e) => e.type === 'input' && e.props['aria-label'] === 'settings.reviewer.name')!
+  const presetSelectOf = (tree: unknown): El => elements(addRowOf(tree).props.children).find((e) => e.type === Select)!
+  const drawWith = (focusAdd?: number): unknown => hooks.render(() => ReviewerSettings({ focusAdd }))
+
+  it('a changed nonce scrolls the add form into view, picks custom and focuses the name field', async () => {
+    stored = { reviewers: [A], reviewBy: null }
+    states = { trusted: [A.id], stored: {} }
+    drawWith(0)
+    await settle()
+    let tree = drawWith(0)
+    const focus = vi.fn()
+    const scroll = vi.fn()
+    refOf(nameInputOf(tree)).current = { focus }
+    refOf(addRowOf(tree)).current = { scrollIntoView: scroll }
+    // A preset was picked: the nonce brings the custom form back
+    ;(presetSelectOf(tree).props.onChange as (v: string) => void)('opencode')
+    tree = drawWith(0)
+    expect(presetSelectOf(tree).props.value).toBe('opencode')
+    expect(focus).not.toHaveBeenCalled()
+    tree = drawWith(1)
+    expect(focus).toHaveBeenCalledTimes(1)
+    expect(scroll).toHaveBeenCalledTimes(1)
+    expect(presetSelectOf(drawWith(1)).props.value).toBe('custom')
+    // The same nonce again asks nothing more
+    drawWith(1)
+    expect(focus).toHaveBeenCalledTimes(1)
+    drawWith(2)
+    expect(focus).toHaveBeenCalledTimes(2)
   })
 })
