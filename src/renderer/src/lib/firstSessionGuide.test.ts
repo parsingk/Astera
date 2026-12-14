@@ -19,10 +19,14 @@ describe('guideAgentsOf', () => {
     expect(guideAgentsOf(rows, new Set(['ext_1']))).toEqual([{ name: 'Gemini', noAccount: false }])
   })
 
-  it('does not list a hidden registration, and drops DeepSeek', () => {
+  it('does not list a hidden or missing registration', () => {
     const pickable = pickableIds([{ id: 'ext_1', hidden: true }, { id: 'ext_2' }, { id: 'ext_3' }], { ext_3: false })
     expect([...pickable]).toEqual(['ext_2'])
-    const rows = [row('opencode', { name: 'OpenCode', instances: [reg('ext_1')] }), row('deepseek-harness', { name: 'DeepSeek', instances: [reg('ext_2')] })]
-    expect(guideAgentsOf(rows, pickable)).toEqual([])
+    expect(guideAgentsOf([row('opencode', { name: 'OpenCode', instances: [reg('ext_1')] })], pickable)).toEqual([])
+  })
+
+  it('drops the DeepSeek catalog row without a registration, and lists a pickable DeepSeek registration', () => {
+    expect(guideAgentsOf([row('deepseek-harness', { name: 'DeepSeek' })], new Set())).toEqual([])
+    expect(guideAgentsOf([row('deepseek-harness', { name: 'DeepSeek', instances: [reg('ext_2')] })], new Set(['ext_2']))).toEqual([{ name: 'DeepSeek', noAccount: false }])
   })
 })
