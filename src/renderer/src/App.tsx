@@ -87,6 +87,7 @@ import { localDoor, remoteDoor, type OrchDoor } from './lib/orchDoor'
 import { deleteRun, pauseRun, restartCoordinator as restartRunCoordinator, resumeRun, type ActionUi } from './lib/jobActions'
 import { ResumeStrategySettings } from './components/ResumeStrategySettings'
 import { ReviewerSettings } from './components/ReviewerSettings'
+import { AgentListSettings } from './components/AgentListSettings'
 import { GithubSettings } from './components/GithubSettings'
 import { KubernetesSettings } from './components/KubernetesSettings'
 import { LanguageServerSettings } from './components/LanguageServerSettings'
@@ -804,6 +805,13 @@ export default function App(): React.JSX.Element {
     lastSessionIdRef.current = activeSessionId
   const [showNew, setShowNew] = useState(false)
   const [newSessionCwd, setNewSessionCwd] = useState<string | null>(null) // prefill for WorktreePanel's 'start session'
+  // The agent and kind the New Session dialog opens on, from Settings › 에이전트 목록 (openAgentTerminalDialog), with the key
+  // that mounts it afresh. For that one dialog only: a later New Session opens as before.
+  const [newSessionSeed, setNewSessionSeed] = useState<{ key: number; pick: { kind: 'agent'; id: string }; kind: SessionKind } | null>(null)
+  const newSessionKey = useRef(0)
+  useEffect(() => {
+    if (!showNew) setNewSessionSeed(null)
+  }, [showNew])
   // Two different questions, deliberately kept apart (the same split session/startBlocked.ts explains
   // for the new-session dialog). `cli` is runnability — `claude --version` actually ran and printed
   // this — and it is asked with no folder, so it answers for the app's own working directory and
@@ -997,6 +1005,7 @@ export default function App(): React.JSX.Element {
     | 'appearance'
     | 'accounts'
     | 'creativeHub'
+    | 'agentList'
     | 'agent'
     | 'cli'
     | 'hiw'
@@ -1045,6 +1054,20 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (!showSettings || settingsTab !== 'security') setFindingsFocus(false)
   }, [showSettings, settingsTab])
+  /** Settings › 에이전트 목록's + 직접 등록: a nonce that takes Settings › 에이전트 › 검토자 to its add form. Dropped once the agent
+   *  tab is left, since the group mounts afresh with each visit and a nonce it still had would ask again. */
+  const [reviewerAddFocus, setReviewerAddFocus] = useState(0)
+  useEffect(() => {
+    if (!showSettings || settingsTab !== 'agent') setReviewerAddFocus(0)
+  }, [showSettings, settingsTab])
+  /** Settings › 에이전트 목록's [터미널 열기] (agents screen design 3.2): New Session on that agent in the Terminal kind, which
+   *  the person still starts there. The new key mounts the dialog afresh even when it was already open under Settings, so
+   *  the seed applies (controller ruling R4); what was typed there goes, for an explicit action. */
+  const openAgentTerminalDialog = (id: string): void => {
+    setShowSettings(false)
+    setNewSessionSeed({ key: ++newSessionKey.current, pick: { kind: 'agent', id }, kind: 'terminal' })
+    setShowNew(true)
+  }
   /** A Job or Run a finding's button asked for, opened once the Jobs view has its project's list (the effect by the
    *  detail's below). */
   const [jobToOpen, setJobToOpen] = useState<string | null>(null)
@@ -7609,8 +7632,11 @@ export default function App(): React.JSX.Element {
       </div>
       {showNew && (
         <NewSessionDialog
+          key={newSessionSeed?.key ?? 0}
           accounts={accounts}
           defaultSessionKind={defaultSessionKind}
+          initialPick={newSessionSeed?.pick}
+          initialKind={newSessionSeed?.kind}
           runningCount={runningCount}
           initialCwd={newSessionCwd}
           // The promise is passed straight through — the dialog awaits it to show a start-pending state
@@ -7755,6 +7781,9 @@ export default function App(): React.JSX.Element {
                     ['appearance', t('settings.tab.appearance')],
                     ['accounts', t('settings.tab.accounts')],
                     ['creativeHub', t('settings.tab.creativeHub')],
+                    // Every agent Astera knows, with its state and next step (agents screen design 4.1), right before the
+                    // agent tab whose 검토자 group holds the registrations it acts on.
+                    ['agentList', t('settings.tab.agentList')],
                     // 에이전트와 How It Works — 둘 다 일반에서 갈라져 나왔고, 계정 바로 뒤가
                     // 제자리다: 어느 계정으로 무엇을 띄울지 정한 다음에 오는 이야기다.
                     // How It Works 의 이름은 사이드바·탭과 같은 키를 쓴다(새 문구를 만들지 않는다).
@@ -7869,6 +7898,16 @@ export default function App(): React.JSX.Element {
                     <McpSettings cliStatus={cliInstallStatus} />
                   </div>
                 )}
+                {settingsTab === 'agentList' && (
+                  <AgentListSettings
+                    onOpenAccounts={() => setSettingsTab('accounts')}
+                    onAddCustom={() => {
+                      setSettingsTab('agent')
+                      setReviewerAddFocus((n) => n + 1)
+                    }}
+                    onOpenTerminal={openAgentTerminalDialog}
+                  />
+                )}
                 {settingsTab === 'agent' && (
                   <div className="settings-stack">
                     {/* 권한 모드 — 이 탭의 첫 칸이다. 이 토글이 정하는 것은 Job 워커가 승인을
@@ -7904,7 +7943,7 @@ export default function App(): React.JSX.Element {
                         켜질 때 함께 움직인다(spec §3). 그 둘이 한 컴포넌트인 이유는 그 파일에 있다. */}
                     <ResumeStrategySettings />
                     {/* 검토자 — 검토를 요청한 Task 를 누가 검토하는가. 자동(상대 쪽 모델) 또는 등록한 외부 검토자 */}
-                    <ReviewerSettings />
+                    <ReviewerSettings focusAdd={reviewerAddFocus} />
                     {/* Agent browser — same settings-row/settings-hint/label shape and the same
                         optimistic-update-then-revert as the two above. Off by default: it installs a
                         skill into every account and starts the local server. */}

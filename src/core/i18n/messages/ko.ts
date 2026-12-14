@@ -4841,5 +4841,9 @@ export const ko = {
   'agentList.detail.billing': '요금',
   'agentList.detail.billingBy': '{publisher} 계정으로',
   'agentList.detail.lastTest': '마지막 테스트',
+  'agentList.role.interactive': '대화',
+  'agentList.role.coordinator': '코디네이터',
+  'agentList.role.worker': '워커',
+  'agentList.role.reviewer': '검토자',
   'session.pick.agentList': '에이전트 목록…'
 } as const

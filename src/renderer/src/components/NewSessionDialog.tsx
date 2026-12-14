@@ -67,6 +67,8 @@ export function NewSessionDialog({
   onSpawn,
   onCancel,
   defaultSessionKind,
+  initialPick,
+  initialKind,
   runtimes = [],
   onRemote,
   agentSessions = false,
@@ -79,6 +81,10 @@ export function NewSessionDialog({
   /** Which kind the dialog opens on (the Settings default). Seeds the selection below and nothing
    *  more — picking the other one here belongs to this session and is not written back. */
   defaultSessionKind: SessionKind
+  /** Settings › 에이전트 목록's [터미널 열기] (agents screen design 3.2): the agent and the kind the dialog opens on. Like
+   *  `initialCwd` and `defaultSessionKind` they seed the selection and start nothing: the person still presses 시작. */
+  initialPick?: Extract<SessionPick, { kind: 'agent' }>
+  initialKind?: SessionKind
   onSpawn: (opts: {
     accountIds: string[]
     cwd: string
@@ -125,7 +131,7 @@ export function NewSessionDialog({
   // from the Settings default and forced back to 'terminal' below whenever chat is not available, so
   // the toggle never sticks on a choice the person cannot actually start. Changing it here is this
   // session's business — it is not written back to the setting.
-  const [kind, setKind] = useState<SessionKind>(defaultSessionKind)
+  const [kind, setKind] = useState<SessionKind>(initialKind ?? defaultSessionKind)
   // A start of an agent session in flight: it may take minutes (the agent's initialize), and the dialog stays open
   const [agentStarting, setAgentStarting] = useState(false)
   // Whether the agent start under way makes a worktree: the choice when its folder step ran, so ticking the box mid-start
@@ -144,6 +150,10 @@ export function NewSessionDialog({
   // The folder's remembered agent is the first pick for that folder only (design §8.6, when the window opens): true once it
   // was applied or the person changed the kind, until the folder changes
   const folderAgentSettled = useRef(false)
+  // The agent `initialPick` names, until the person picks something else. The agents are read after the window opens, so
+  // it is picked once the list has it, and again after a folder pick drops it: it names no folder's agent, and a folder's
+  // remembered agent does not replace it.
+  const seededAgent = useRef(initialPick?.id ?? null)
   // Read once, and only while the Host holds agent sessions: a Host without them gets no agent read at all
   useEffect(() => {
     if (!agentSessions) return
@@ -446,6 +456,15 @@ export function NewSessionDialog({
     setAgentPick(p.id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderAgent, groupsKey, kind])
+  useEffect(() => {
+    const id = seededAgent.current
+    if (id === null || agentPick === id) return
+    const it = pickItemOf(groups, { kind: 'agent', id })
+    if (it === undefined || it.disabled) return
+    folderAgentSettled.current = true
+    setAgentPick(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupsKey, agentPick])
   // The person's kind: the folder's remembered agent is not applied after it
   const chooseKind = (k: SessionKind): void => {
     if (k !== kind) folderAgentSettled.current = true
@@ -454,6 +473,8 @@ export function NewSessionDialog({
   const agentItem = agentPick === null ? undefined : pickItemOf(groups, { kind: 'agent', id: agentPick })
   const agentChosen = agentItem !== undefined && !agentItem.disabled ? agentItem : undefined
   const onPick = (p: SessionPick): void => {
+    // The person's own pick ends the seeded one
+    seededAgent.current = null
     if (p.kind === 'agent') {
       // The person's choice now: a folder's default must not replace it
       touched.current = true

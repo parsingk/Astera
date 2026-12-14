@@ -4640,5 +4640,9 @@ export const es: Catalog = {
   'agentList.detail.billing': 'Precio',
   'agentList.detail.billingBy': 'Con una cuenta de {publisher}',
   'agentList.detail.lastTest': 'Última prueba',
+  'agentList.role.interactive': 'Interactivo',
+  'agentList.role.coordinator': 'Coordinador',
+  'agentList.role.worker': 'Worker',
+  'agentList.role.reviewer': 'Revisor',
   'session.pick.agentList': 'Lista de agentes…'
 }

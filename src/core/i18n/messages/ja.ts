@@ -4610,5 +4610,9 @@ export const ja: Catalog = {
   'agentList.detail.billing': '料金',
   'agentList.detail.billingBy': '{publisher} のアカウントで',
   'agentList.detail.lastTest': '前回のテスト',
+  'agentList.role.interactive': '対話',
+  'agentList.role.coordinator': 'コーディネーター',
+  'agentList.role.worker': 'ワーカー',
+  'agentList.role.reviewer': 'レビュアー',
   'session.pick.agentList': 'エージェント一覧…'
 }

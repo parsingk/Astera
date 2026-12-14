@@ -129,3 +129,36 @@ describe('useAgentRegistrations register', () => {
     expect(api.saveAgentRegistrations).not.toHaveBeenCalled()
   })
 })
+
+// The agents tab reads the Host's list again after a Test and a confirm: each settles only once main answered
+describe('useAgentRegistrations test and confirmRow settle once done', () => {
+  it('test settles after the Test answered, not before', async () => {
+    let answer: (p: { ok: true; agent: { name: string } }) => void = () => {}
+    api.testExternalReviewer.mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    const h = await ready({ reviewers: [A], reviewBy: null })
+    let done = false
+    void h.test(A.id, A.name).then(() => (done = true))
+    await settle()
+    expect(api.testExternalReviewer).toHaveBeenCalledWith({ id: A.id })
+    expect(done).toBe(false)
+    answer({ ok: true, agent: { name: 'n' } })
+    await settle()
+    expect(done).toBe(true)
+  })
+
+  it('confirmRow settles after main signed, not before', async () => {
+    let answer: (a: { ok: true; states: AgentStates }) => void = () => {}
+    api.confirmAgent.mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    const B: ExternalReviewer = { id: 'ext_0000000b', name: 'Mine', command: 'mine', args: ['--acp'] }
+    const h = await ready({ reviewers: [A, B], reviewBy: null })
+    mocks.confirmModal.mockResolvedValueOnce(true)
+    let done = false
+    void h.confirmRow(B).then(() => (done = true))
+    await settle()
+    expect(api.confirmAgent).toHaveBeenCalled()
+    expect(done).toBe(false)
+    answer({ ok: true, states: { ...states, trusted: [A.id, B.id] } })
+    await settle()
+    expect(done).toBe(true)
+  })
+})

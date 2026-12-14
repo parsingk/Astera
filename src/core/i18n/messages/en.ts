@@ -4582,5 +4582,9 @@ export const en: Record<keyof typeof ko, string> = {
   'agentList.detail.billing': 'Billing',
   'agentList.detail.billingBy': 'With a {publisher} account',
   'agentList.detail.lastTest': 'Last test',
+  'agentList.role.interactive': 'Interactive',
+  'agentList.role.coordinator': 'Coordinator',
+  'agentList.role.worker': 'Worker',
+  'agentList.role.reviewer': 'Reviewer',
   'session.pick.agentList': 'Agent list…'
 }

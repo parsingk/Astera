@@ -155,10 +155,11 @@ export function useAgentRegistrations(): {
       return a.ok
     })
 
-  /** [확인] of an unconfirmed row: confirmed on 실행 허용, left as it is on cancel. */
+  /** [확인] of an unconfirmed row: confirmed on 실행 허용, left as it is on cancel. Settles once main answered, so a screen
+   *  can read its list again after it (the agents tab). */
   const confirmRow = async (r: ExternalReviewer): Promise<void> => {
     if (!(await allows(r))) return
-    confirmShown(r).catch(() => {
+    await confirmShown(r).catch(() => {
       if (!alive.current) return
       toast.error(t('settings.reviewer.saveFailed'))
       loadStates()
@@ -178,7 +179,8 @@ export function useAgentRegistrations(): {
   }
 
   // Main tests the saved registration `id` names, through the launch gate; a refusal names the agent by `name`. An
-  // unconfirmed one is asked about first, and nothing runs on a cancel.
+  // unconfirmed one is asked about first, and nothing runs on a cancel. Settles once the Test ended, so a screen can read
+  // its list again after it (the agents tab: the Host has recorded the result by then).
   const test = async (id: string, name: string): Promise<void> => {
     const reg = settings?.reviewers.find((x) => x.id === id)
     const asks = reg !== undefined && unconfirmed(reg)
@@ -190,7 +192,7 @@ export function useAgentRegistrations(): {
     })
     // Nothing runs unless main signed what the person saw
     const confirmed = asks ? confirmShown(reg) : Promise.resolve(true)
-    confirmed
+    await confirmed
       .then((signed) => (signed ? window.api.settings.testExternalReviewer({ id }) : null))
       .then((p) => {
         if (p !== null && alive.current) setResults((r) => ({ ...r, [id]: { ok: p.ok, text: probeText(p, t, name) } }))
