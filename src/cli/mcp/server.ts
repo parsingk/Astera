@@ -24,6 +24,7 @@ import { openMcpRuntimes, type McpRuntimes } from './remoteLink'
 import { hostSaysSandboxed, inAgentSession, rememberedSandboxed } from '../callerSandboxed'
 import { remoteTarget } from '../../core/remote/targets'
 import { resolveRuntime } from '../runtimes'
+import { MCP_COORDINATOR_COMMANDS } from '../../core/orchestration/mcpCoordinator'
 import { LIST_LIMIT, cursorOffset, orderAndCut } from './lists'
 import { registerPrompts, registerResources } from './resources'
 import { SESSION_TEXT_CAP, capSession, redactRows } from './sessionText'
@@ -494,6 +495,9 @@ async function runtimeTool(runtimes: McpRuntimes | undefined, t: ToolDef, input:
 async function linkForCall(a: { link: HostLink; runtimes?: McpRuntimes }, t: ToolDef, input: Record<string, unknown>): Promise<HostLink | CallToolResult> {
   if (typeof input.runtimeId !== 'string') return a.link
   const cmd = t.cmdFor?.(input) ?? t.cmd
+  // The chat that coordinates a Run is on this computer: a Runtime's Host cannot tell which chat calls it
+  if (MCP_COORDINATOR_COMMANDS.has(cmd))
+    return errorResult('RUNTIME_CAPABILITY_MISSING', `${t.name} works on this computer only: it needs the chat that coordinates the Run`)
   if (remoteTarget(cmd) === 'no')
     return errorResult('RUNTIME_CAPABILITY_MISSING', `${t.name} works on this machine only; leave runtimeId out`)
   if (!a.runtimes) return errorResult('RUNTIME_CAPABILITY_MISSING', 'this MCP server reaches no paired Runtime')

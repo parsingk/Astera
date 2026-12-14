@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { emptyState } from './state'
 import type { OrchState } from './state'
-import { mcpCoordinatorRefusal, MCP_COORDINATOR_COMMANDS, START_RUN_REFUSED_KEYS } from './mcpCoordinator'
+import { mcpCoordinatorRefusal, MCP_COORDINATOR_COMMANDS, START_RUN_KEYS } from './mcpCoordinator'
 
 const A = 'acp_00000000000a'
 const B = 'acp_00000000000b'
@@ -15,7 +15,9 @@ const state = (): OrchState =>
     ],
     tasks: [
       { id: 'tsk_a', runId: 'run_a' },
-      { id: 'tsk_b', runId: 'run_b' }
+      { id: 'tsk_b', runId: 'run_b' },
+      { id: 'tsk_plan' },
+      { id: 'tsk_orphan', runId: 'run_gone' }
     ],
     messages: [{ id: 'msg_a', runId: 'run_a', type: 'question' }]
   }) as unknown as OrchState
@@ -60,14 +62,31 @@ describe('mcpCoordinatorRefusal', () => {
   })
   it('start_run takes none of the coordinator or schedule keys, and the nested jobs-create forward passes', () => {
     const c = { sessionId: A, role: 'mcp', byToken: true } as const
-    for (const key of START_RUN_REFUSED_KEYS)
+    for (const key of ['schedule', 'coordinatorAccount', 'coordinatorProvider', 'coordinatorAgent', 'coordinatorKind', 'workerAccount', 'coordinatorLimitResume', 'agentProfileId', 'githubLifecycle', 'modelProfile', 'somethingNew'])
       expect(mcpCoordinatorRefusal(state(), c, 'run-create', { objective: 'o', [key]: 'x' })).toEqual({
         status: 400,
         body: { error: `${key} is not taken from a chat: the chat that calls start_run coordinates the Run itself` }
       })
     expect(mcpCoordinatorRefusal(state(), c, 'run-create', { objective: 'o', cwd: 'D:/p' })).toBeNull()
+    const all = { objective: 'o', cwd: 'D:/p', concurrency: 2, convergence: true, maxFixAttempts: 1, maxReviewRounds: 1, blockingSeverity: 'high', maxTotalMinutes: 5 }
+    expect(mcpCoordinatorRefusal(state(), c, 'run-create', all)).toBeNull()
+    expect([...START_RUN_KEYS]).toEqual(expect.arrayContaining(Object.keys(all)))
     expect(mcpCoordinatorRefusal(state(), c, 'run-create', { auto: true, coordinatorAccount: 'acc' })).toBeNull()
     // jobs-create's forward carries the MCP caller as it came, proven or not
     expect(mcpCoordinatorRefusal(state(), { sessionId: '', role: 'mcp' }, 'run-create', { auto: true, coordinatorAccount: 'acc' })).toBeNull()
+  })
+  it('refuses a Task with no Run, or whose Run is gone, and passes a Task or message that is missing', () => {
+    const c = { sessionId: A, role: 'mcp', byToken: true } as const
+    expect(mcpCoordinatorRefusal(state(), c, 'gate-create', { task: 'tsk_plan' })).toEqual({
+      status: 403,
+      body: { error: 'task tsk_plan is not in a Run this session coordinates' }
+    })
+    expect(mcpCoordinatorRefusal(state(), c, 'worker-start', { taskId: 'tsk_plan' })?.status).toBe(403)
+    expect(mcpCoordinatorRefusal(state(), c, 'gate-create', { task: 'tsk_orphan' })).toEqual({
+      status: 403,
+      body: { error: 'run run_gone is not a Run this session coordinates' }
+    })
+    expect(mcpCoordinatorRefusal(state(), c, 'gate-create', { task: 'tsk_none' })).toBeNull()
+    expect(mcpCoordinatorRefusal(state(), c, 'reply', { id: 'msg_none' })).toBeNull()
   })
 })

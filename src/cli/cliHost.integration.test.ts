@@ -1874,9 +1874,9 @@ describe('MCP against the Host', { timeout: 60_000 }, () => {
       // kept the old count passing (found in G7a). 40 since list_agent_profiles (Agent Profiles Task 7, 22a03402), 42 since
       // list_plugin_tools and call_plugin_tool (plugin agent tools design §2), 44 since list_agents and list_eligible_agents (universal agents Tasks 6 and 9),
       // 45 since delegate_task (universal agents Task 10), 46 since get_task_result (Task 11), 47 since request_revision (Task 12),
-      // 48 since request_review (Task 13), 49 since cancel_task (Task 14), 50 since list_model_profiles (model profiles Task 8)
+      // 48 since request_review (Task 13), 49 since cancel_task (Task 14), 50 since list_model_profiles (model profiles Task 8), 54 since start_run, reply_to_worker, ask_person and start_worker (ACP chat coordinator Task 3)
       const listed = (await client.listTools()).tools
-      expect(listed).toHaveLength(50)
+      expect(listed).toHaveLength(54)
       expect(listed.map((t) => t.name)).toContain('list_agent_profiles')
       expect(listed.map((t) => t.name)).toContain('list_agents')
       const projects = (await client.callTool({ name: 'list_projects', arguments: {} })) as ToolResult
