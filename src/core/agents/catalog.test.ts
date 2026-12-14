@@ -124,6 +124,14 @@ describe('catalog reasons and keys', () => {
     }
     for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.chatCoordinator.status).toBe('unsupported')
   })
+  it('a chat coordinator and the Astera tools rest on the contract suite for every ACP agent', () => {
+    for (const c of [...ACP.map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
+      for (const cap of [c.chatCoordinator, c.mcp]) {
+        expect(cap).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+        expect(cap.evidence?.some(e => e.ref === 'src/core/orchestration/collabContract.test.ts')).toBe(true)
+      }
+    }
+  })
   const S5_REF = 'S5 real run 2026-12-10, acp_d3fdebad10f8'
   const NOT_ANTIGRAVITY = ACP.filter(id => id !== 'google-antigravity')
   it("an ACP agent's interactive role is unverified with contract tests only, except Antigravity's and OpenCode's", () => {

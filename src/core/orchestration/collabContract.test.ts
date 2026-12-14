@@ -17,6 +17,9 @@ import { describe, it, expect, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import net from 'node:net'
+import readline from 'node:readline'
+import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { COORDINATOR_NUDGE_MS, createDispatchLoop, FINISHED_RUN_GRACE_MS, type DispatchLoop, type DispatchLoopContext } from './exec/dispatchLoop'
 import { createExternalWorks, type ExternalWorks } from './exec/externalWork'
@@ -48,8 +51,14 @@ import { readAgentPermissionMode } from '../settings/agentPermissionMode'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { agentTerminalBusy } from '../agentTerminals/busy'
 import { isAgentTerminalId, TERMINAL_PRESETS } from '../agentTerminals/ids'
+import { isAcpSessionId } from '../acpSessions/ids'
 import type { SessionState } from '../hooks/sessionState'
 import { createHostAgents } from '../../host/agents'
+import { createTokenTable, sessionOfPresentedToken } from '../../host/gateway/tokens'
+import { asteraMcpServer } from '../acp/mcpServer'
+import { openAcpConnection, type AcpConnection } from '../acp/connection'
+import { JSONRPC_LINE_MAX_CHARS } from '../acp/jsonRpc'
+import { TOOLS } from '../../cli/mcp/tools'
 import { startAgentCoordinator } from '../../host/agentCoordinator'
 import { catalogIdOf } from '../agents/catalog'
 import type { CollaborationMatrix } from '../agents/matrix'
@@ -89,6 +98,14 @@ const AGY: ExternalReviewer = { id: 'ext_d0000004', name: 'Fake Antigravity', co
 /** The worker account of the agent coordinator's Job: the one account its Claude or Codex work starts on. Only that rig
  *  holds it, beside the two accounts above. */
 const WORKER: Account = { id: 'acc_c', label: 'Claude worker', configDir: 'claude-worker-config', color: '#888', createdAt: '2026-12-10T00:00:00.000Z', provider: 'claude' }
+/** What a chat coordinator's rig is given: how its chat opens (`open`, with the brief the Host hands it) and what the loop
+ *  reads of it, as the Host's chat news port does (host/chatNewsPort.ts). */
+interface ChatRig {
+  open(brief: string): Promise<{ sessionId: string }>
+  send(sessionId: string, text: string): Promise<'sent'>
+  busy(): boolean
+  alive(): boolean
+}
 /** What an agent terminal session shows, as its manager's turn reads it (agentTerminals.turnOf). */
 type AgentTurn = { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null }
 /** How long after its kill an agent terminal's exit comes: a stand-in for the pty's end and the Host's EXIT_DEFER_MS. */
@@ -125,7 +142,7 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) await removeFixture(d)
 })
 
-type Caller = { sessionId: string; role?: 'cli' }
+type Caller = { sessionId: string; role?: 'cli' | 'mcp'; byToken?: true }
 const PERSON: Caller = { sessionId: '', role: 'cli' }
 
 /** A Run coordinated by a session of `coordinatorAccount`'s agent, as Astera hands one over (a worktree of its own, the
@@ -134,8 +151,11 @@ const PERSON: Caller = { sessionId: '', role: 'cli' }
  *
  *  With `coordinatorAgent` (release step 2) the Run is not made here: `begin` makes it through the commands, as New Run
  *  does, and the Host's start of that registered Antigravity agent opens a fake agent terminal session, whose `agt_` id
- *  takes the slot. The rig then holds that agent and `workerAccount` besides, and the Host's agent terminal ports. */
-function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { coordinatorAgent: string; workerAccount?: string })) {
+ *  takes the slot. The rig then holds that agent and `workerAccount` besides, and the Host's agent terminal ports.
+ *
+ *  With `chat` the Job is made with `coordinatorKind: 'chat'`, and the Host's start of that agent is `chat.open`, which opens
+ *  an `acp_` chat: the loop sends the Run's news to it as turns (`chat.send`), and reads it alive and busy by `chat`. */
+function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { coordinatorAgent: string; workerAccount?: string; chat?: ChatRig })) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-collab-'))
   dirs.push(dir)
   const project = path.join(dir, 'project')
@@ -146,7 +166,11 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
   if (o.permission === 'manual') fs.writeFileSync(settingsPath, JSON.stringify({ agentPermissionMode: 'manual' }))
   const now = (): string => new Date().toISOString()
   /** What run-create is given for an agent coordinator; null for an account's Run. */
-  const agentArgs = 'coordinatorAgent' in o ? { coordinatorAgent: o.coordinatorAgent, ...(o.workerAccount !== undefined ? { workerAccount: o.workerAccount } : {}) } : null
+  const chat = 'chat' in o ? o.chat : undefined
+  const agentArgs =
+    'coordinatorAgent' in o
+      ? { coordinatorAgent: o.coordinatorAgent, ...(o.workerAccount !== undefined ? { workerAccount: o.workerAccount } : {}), ...(chat ? { coordinatorKind: 'chat' } : {}) }
+      : null
   const accounts: Account[] = agentArgs ? [...ACCOUNTS, WORKER] : ACCOUNTS
   const registrations: ExternalReviewer[] = agentArgs ? [...REGISTRATIONS, AGY] : REGISTRATIONS
 
@@ -367,6 +391,14 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
   const coordinatorStarts: Array<CoordinatorStart & { sessionId: string }> = []
   const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string }> => {
     if (s.agentId === undefined) throw new Error('this rig starts an agent coordinator only')
+    if (s.kind === 'chat') {
+      if (chat === undefined) throw new Error('this rig opens no chat')
+      const opened = await chat.open(s.brief)
+      coordinatorStarts.push({ ...s, sessionId: opened.sessionId })
+      runId = s.runId
+      coordinatorSession = opened.sessionId
+      return opened
+    }
     const started = await startAgentCoordinator({ specsDir, terminals }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief })
     coordinatorStarts.push({ ...s, sessionId: started.sessionId })
     runId = s.runId
@@ -374,7 +406,8 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
     return started
   }
   const stopCoordinator = async (sessionId: string): Promise<void> => {
-    if (!isAgentTerminalId(sessionId)) throw new Error(`this rig holds no coordinator ${sessionId}`)
+    if (!isAgentTerminalId(sessionId) && !(chat && isAcpSessionId(sessionId))) throw new Error(`this rig holds no coordinator ${sessionId}`)
+    if (isAcpSessionId(sessionId)) return
     await terminals.stop(sessionId).catch((e) => void errors.push(e))
   }
   /** The live sessions the Host's registry holds (registry.aliveSessionIds: agent sessions and agent terminals). The fake
@@ -415,7 +448,11 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
       trusted: async (all) => new Set(all.map((r) => r.id))
     }),
     // An agent coordinator's Host: its agent terminals, its coordinator start and stop, and the Run worktree it makes
-    ...(agentArgs ? { agentTerminals: terminals, startCoordinator, stopCoordinator, makeRunWorktree: async () => worktree } : {})
+    ...(agentArgs ? { agentTerminals: terminals, startCoordinator, stopCoordinator, makeRunWorktree: async () => worktree } : {}),
+    // A chat coordinator works through the Astera tools, which need MCP access "Read and control"
+    // and the Host's start of the chat (host/chatCoordinator.ts), which this rig stands in for through `chat.open`: the Host
+    // holds no chat of this rig (acpSessions.has), so no command reaches an `acp_` session of the Host's own
+    ...(chat ? { mcpAccess: async () => 'control' as const, canStartChatCoordinator: true, acpSessions: { has: () => false } } : {})
   } as unknown as OrchServerDeps
   const ctx: DispatchLoopContext = {
     handle: (cmd, args) => handleCommand(deps, { sessionId: HOST_CALLER }, cmd, args),
@@ -429,12 +466,14 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
     isRegisteredWorktree: () => false,
     // An agent coordinator's rig reads its agent terminals as the Host's loop does (host/driving.ts): alive by its pty, and
     // busy by the spawner, which answers null for an agt_ session it does not hold, then by agentTerminalBusy over its turn
-    sessionAlive: agentArgs ? (id) => turnOf(id)?.alive === true : () => false,
-    sessionBusy: agentArgs ? (id) => spawnerBusy(id) ?? agentTerminalBusy(turnOf(id)) : () => false,
+    sessionAlive: agentArgs ? (id) => (chat && isAcpSessionId(id) ? chat.alive() : turnOf(id)?.alive === true) : () => false,
+    sessionBusy: agentArgs ? (id) => (chat && isAcpSessionId(id) ? chat.busy() : (spawnerBusy(id) ?? agentTerminalBusy(turnOf(id)))) : () => false,
     typeInto: agentArgs ? (id, text) => void typed.push({ sessionId: id, text }) : () => {},
     mayStart: () => true,
     log,
-    nowMs: () => Date.now() + clockAhead
+    nowMs: () => Date.now() + clockAhead,
+    // A chat coordinator's news goes to its chat as a turn; the rig's `carried` knows of none sent before
+    ...(chat ? { chat: { isChat: (id: string) => isAcpSessionId(id), send: (id: string, text: string) => chat.send(id, text), carried: async () => false } } : {})
   }
   loop = createDispatchLoop(ctx)
 
@@ -1045,6 +1084,216 @@ describe('a coordinator Astera started as an agent terminal session', () => {
     const person = await g.as(PERSON, 'task-create', { run: g.runId, spec: SPEC, account: other })
     expect(person.status, JSON.stringify(person.body)).toBe(200)
     expect(person.body).toMatchObject({ accountIds: [other] })
+    expect(g.errors).toEqual([])
+  })
+})
+
+// A coordinator that is an ACP chat (release step: ACP chat coordinator, Task 11). The fake ACP agent (fakeToolAgent.mjs) is
+// handed the real stdio MCP server entry (asteraMcpServer: cmd.exe /d /s /c call <shuttle> mcp serve on Windows), which
+// launches a stand-in for the shuttle: mcpBridge.mjs, which speaks MCP and passes each tools/call over TCP to a token server
+// in this test. That server resolves the token through the real createTokenTable, builds the command as the MCP tool does
+// (TOOLS), and sends it through the real command layer as the Host does: role `mcp`, `byToken`. The real stdio server
+// (`astera mcp serve`) and the Host's pipe are the parts this stands in for; the built CLI is not needed.
+describe('a coordinator Astera started as a chat session, through the Astera tools', () => {
+  const FAKE_TOOL_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../acp/__fixtures__/fakeToolAgent.mjs')
+  const BRIDGE_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../acp/__fixtures__/mcpBridge.mjs')
+  // An `acp_` id is `acp_` and twelve hex digits (isAcpSessionId): the loop reads only such an id as a chat
+  const SESSION = 'acp_c0ffee000001'
+  const OTHER_SESSION = 'acp_c0ffee000002'
+  const SPEC = 'Write work.txt in your folder holding the word worked.'
+  const APPROVE = FAKES.find((f) => f.behaviour === 'approve')!.id
+  type Step = { tool: string; arguments: Record<string, unknown> }
+  type Answer = { name: string; isError?: true; text: string }
+
+  /** One chat coordinator's rig: the token server, the stand-in shuttle, the fake agent and the loop's view of its turns. */
+  async function chatRig(script: (runId: string) => Step[][]) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-chat-'))
+    dirs.push(tmp)
+    const logFile = path.join(tmp, 'prompts.log')
+    const table = createTokenTable((owner) => owner)
+    const answers: Answer[] = []
+    // eslint-disable-next-line prefer-const
+    let g: Rig
+    const answer = async (call: { token: string; name: string; arguments?: Record<string, unknown> }): Promise<Omit<Answer, 'name'>> => {
+      const owner = sessionOfPresentedToken(table.sessionOf, call.token)
+      if (owner === null) return { isError: true, text: 'workload token not recognised' }
+      const def = TOOLS.find((t) => t.name === call.name)
+      if (def === undefined) return { isError: true, text: `no tool ${call.name}` }
+      // `projectPath` is what cli/mcp/server.ts fills in from projects-get for start_run
+      const input = { ...call.arguments, ...(call.name === 'start_run' ? { projectPath: g.project } : {}) }
+      const r = await g.as({ sessionId: owner, role: 'mcp', byToken: true }, def.cmd, def.args(input))
+      return { ...(r.status >= 400 ? { isError: true as const } : {}), text: JSON.stringify(r.body) }
+    }
+    const server = net.createServer((socket) => {
+      readline.createInterface({ input: socket }).on('line', (line) => {
+        void (async () => {
+          const call = JSON.parse(line) as { token: string; name: string; arguments?: Record<string, unknown> }
+          const a = await answer(call)
+          answers.push({ name: call.name, ...a })
+          socket.end(JSON.stringify(a) + '\n')
+        })().catch((e) => socket.destroy(e instanceof Error ? e : new Error(String(e))))
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    disposers.push(() => void server.close())
+    const port = (server.address() as net.AddressInfo).port
+    // The stand-in shuttle: the file the entry names, which runs the bridge in place of `astera mcp serve`
+    const shuttle = path.join(tmp, process.platform === 'win32' ? 'astera-shuttle.cmd' : 'astera-shuttle')
+    if (process.platform === 'win32') fs.writeFileSync(shuttle, `@echo off\r\n"${process.execPath}" "${BRIDGE_JS}" ${port} %*\r\n`)
+    else {
+      fs.writeFileSync(shuttle, `#!/bin/sh\nexec "${process.execPath}" "${BRIDGE_JS}" ${port} "$@"\n`)
+      fs.chmodSync(shuttle, 0o755)
+    }
+    /** A line as the bridge sends it, over TCP, with the token it is given. */
+    const callWith = (token: string, name: string, args: Record<string, unknown>): Promise<Omit<Answer, 'name'>> =>
+      new Promise((resolve, reject) => {
+        const socket = net.connect({ host: '127.0.0.1', port }, () => socket.write(JSON.stringify({ session: SESSION, token, name, arguments: args }) + '\n'))
+        readline.createInterface({ input: socket }).on('line', (line) => {
+          socket.end()
+          resolve(JSON.parse(line) as Omit<Answer, 'name'>)
+        })
+        socket.on('error', reject)
+      })
+
+    // What the loop reads of the chat: a turn in flight is busy, as the Host's chat port reads a running prompt
+    let conn: AcpConnection | undefined
+    let inFlight = 0
+    const pending: Array<Promise<unknown>> = []
+    const track = (p: Promise<unknown>): void => {
+      inFlight++
+      const done = (): void => void inFlight--
+      p.then(done, done)
+      pending.push(p)
+    }
+    const chat: ChatRig = {
+      open: async (brief) => {
+        const token = randomBytes(24).toString('base64url')
+        table.register(token, { ownerId: SESSION, folder: tmp, grant: new Set() })
+        const entry = asteraMcpServer({ platform: process.platform, shuttlePath: shuttle, comSpec: process.env.ComSpec, sessionId: SESSION, token, profileDir: os.tmpdir() })
+        if (entry === null) throw new Error('the MCP server entry could not be made')
+        const runId = /delegate_task runId=(\S+)/.exec(brief)?.[1]
+        if (runId === undefined) throw new Error('the brief names no Run')
+        const proc = nodeProcFactory(process.execPath, [FAKE_TOOL_JS], {
+          cwd: g.project,
+          env: { ...process.env, FAKE_TOOL_SCRIPT: JSON.stringify(script(runId)), FAKE_TOOL_LOG: logFile },
+          maxLineChars: JSONRPC_LINE_MAX_CHARS
+        })
+        if (proc.pid > 0) pids.add(proc.pid)
+        const opened = await openAcpConnection({
+          proc,
+          cwd: g.project,
+          clientVersion: '0.0.0-contract',
+          open: { kind: 'new' },
+          log: () => {},
+          onUpdate: () => {},
+          onPermission: async () => ({ outcome: 'cancelled' }),
+          mcpServers: [entry]
+        })
+        conn = opened
+        disposers.push(() => opened.dispose())
+        expect(opened.tools).toBe('handed')
+        // The brief is the chat's first turn, sent once the Run's slot holds the chat, as the Host's start is committed
+        track(
+          until(
+            () => g.state().runs.some((r) => r.coordinatorSessionId === SESSION),
+            () => 'the chat to take the Run slot'
+          ).then(() => opened.prompt(brief))
+        )
+        return { sessionId: SESSION }
+      },
+      send: (_id, text) => {
+        track(conn!.prompt(text))
+        return Promise.resolve('sent')
+      },
+      busy: () => inFlight > 0,
+      alive: () => conn !== undefined && !conn.hasExited()
+    }
+    g = rig({ coordinatorAgent: AGY.id, workerAccount: WORKER.id, chat })
+    const prompts = (): string[] => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string) : [])
+    return {
+      g,
+      answers,
+      prompts,
+      /** Waits for every turn the chat has in flight to end. */
+      turns: async (): Promise<void> => void (await Promise.all(pending.splice(0))),
+      callWith,
+      /** A token Astera made live for another chat. */
+      tokenFor: (session: string): string => {
+        const token = randomBytes(24).toString('base64url')
+        table.register(token, { ownerId: session, folder: tmp, grant: new Set() })
+        return token
+      }
+    }
+  }
+
+  const begin = async (g: Rig): Promise<void> => {
+    const { made, started } = await g.agent.begin()
+    expect(made.status, JSON.stringify(made.body)).toBe(200)
+    expect(started?.status, JSON.stringify(started?.body)).toBe(200)
+  }
+
+  it('drives delegate → news → result → revise → news → review → news to done', async () => {
+    const c = await chatRig((runId) => [
+      [{ tool: 'delegate_task', arguments: { runId, objective: SPEC, agent: WORKER.id, validate: [CHECK.id] } }],
+      [
+        { tool: 'get_task_result', arguments: { taskId: '$task', revision: 1 } },
+        { tool: 'request_revision', arguments: { taskId: '$task', instruction: INSTRUCTION, key: 'chat-rev-1' } }
+      ],
+      [{ tool: 'request_review', arguments: { taskId: '$task', reviewer: APPROVE } }],
+      [{ tool: 'get_task_result', arguments: { taskId: '$task', revision: 2 } }]
+    ])
+    const { g } = c
+    await begin(g)
+    // The Host started the registered agent as a chat, with the chat brief: Astera tools, no shell command
+    expect(g.agent.starts[0]).toMatchObject({ agentId: AGY.id, kind: 'chat' })
+    expect(g.agent.starts[0].brief).toContain('delegate_task')
+    expect(g.agent.starts[0].brief).not.toContain('`astera ')
+    expect(g.agent.creates).toEqual([])
+
+    // Each round: the chat's turn ends, the work it started is driven to rest, and the loop sends the news as the next turn
+    let taskId = ''
+    for (let round = 0; round < 4; round++) {
+      await c.turns()
+      taskId = g.state().tasks[0].id
+      await g.settled(taskId, `round ${round + 1}`)
+      if (round < 3) await g.nudge()
+    }
+    await c.turns()
+
+    // Four turns, each once: the brief and three news turns, each led by Astera and ending its first line with its marker
+    const turns = c.prompts()
+    expect(turns).toHaveLength(4)
+    const markers = turns.slice(1).map((t) => /^Astera: .*\[(dlv_[^\]]+)\]$/.exec(t.split('\n')[0])?.[1])
+    expect(markers.every((m) => m !== undefined), JSON.stringify(turns.slice(1).map((t) => t.split('\n')[0]))).toBe(true)
+    expect(new Set(markers).size).toBe(3)
+    for (const m of markers) expect(turns.filter((t) => t.includes(`[${m}]`))).toHaveLength(1)
+
+    // Every call reached the Host through the token and was answered, none refused
+    expect(c.answers.map((a) => a.name)).toEqual(['delegate_task', 'get_task_result', 'request_revision', 'request_review', 'get_task_result'])
+    expect(c.answers.filter((a) => a.isError)).toEqual([])
+    expect(g.task(taskId).status).toBe('completed')
+    expect(g.state().dispatches.filter((d) => d.taskId === taskId && d.review).at(-1)?.externalReviewer?.id).toBe(APPROVE)
+    expect(g.state().deliveries.every((d) => d.ackedAt !== undefined)).toBe(true)
+    expect(g.errors).toEqual([])
+  })
+
+  it('refuses the same tools from a chat that does not coordinate the Run, and from a call with no token', async () => {
+    const c = await chatRig(() => [])
+    const { g } = c
+    await begin(g)
+    await c.turns()
+    const made = await g.as(g.coordinator, 'task-create', { run: g.runId, spec: SPEC, validate: CHECK.id })
+    expect(made.status, JSON.stringify(made.body)).toBe(200)
+    const taskId = (made.body as { id: string }).id
+    const before = JSON.stringify([g.state().tasks, g.state().dispatches])
+    // A live token of another chat: Astera knows the chat, and it does not coordinate this Run
+    const other = await c.callWith(c.tokenFor(OTHER_SESSION), 'start_worker', { task: taskId, agent: 'claude', account: WORKER.id })
+    expect(other.isError).toBe(true)
+    expect(other.text).toMatch(/run \S+ is not a Run this session coordinates/)
+    // A call with no token at all
+    const none = await c.callWith('', 'start_worker', { task: taskId, agent: 'claude', account: WORKER.id })
+    expect(none).toEqual({ isError: true, text: 'workload token not recognised' })
+    expect(JSON.stringify([g.state().tasks, g.state().dispatches])).toBe(before)
     expect(g.errors).toEqual([])
   })
 })
