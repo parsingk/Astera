@@ -6,7 +6,7 @@ import type { HandshakeFacts } from '../core/acp/handshake'
 import type { AcpBinding } from '../core/acpSessions/registry'
 import type { ConvTurn } from '../core/history/convTypes'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
-import { ACP_LOAD_OPEN_MS, BindingRefused, bindingMismatch, checkpointBriefing, handshakeMismatch, shownHandshake, UNSUPPORTED_RESUME } from './acpResume'
+import { ACP_LOAD_OPEN_MS, BindingRefused, bindingMismatch, checkpointBriefing, coordinatorRestartPrompt, handshakeMismatch, shownHandshake, UNSUPPORTED_RESUME } from './acpResume'
 import { OPEN_TIMEOUT_MS } from '../core/acp/connection'
 
 const REG: ExternalReviewer = { id: 'ext_0000abcd', name: 'Fake Agent', command: 'C:/tools/agent.exe', args: ['--acp', '--quiet'] }
@@ -123,6 +123,22 @@ describe('checkpointBriefing', () => {
     expect(b).toContain('BEFORE EDITING')
     // The same input gives the same briefing
     expect(checkpointBriefing(turns, { cwd: 'D:/work', title: 'Parser work', git })).toBe(b)
+  })
+
+  it('carries no delivery marker from an old news turn, in the handover or in the coordinator restart record', () => {
+    // chatNewsPort's `carried` reads a marker in a user turn as proof a batch was carried: the briefing is the new chat's own user turn
+    const turns = [
+      turn('user', [{ kind: 'text', text: 'Astera: 1 new message for Run run_1 (Fix). [dlv_abc123]\n1. Task t_1 needs a decision.' }], 1),
+      turn('assistant', [{ kind: 'text', text: 'on it, batch [dlv_abc123] noted' }], 2)
+    ]
+    const o = { cwd: 'D:/work', title: 'Run [dlv_abc123] chat', git: null }
+    const b = checkpointBriefing(turns, o)
+    expect(b).not.toContain('dlv_')
+    expect(b).toContain('Task t_1 needs a decision.')
+    expect(b).toContain('BEFORE EDITING')
+    const c = coordinatorRestartPrompt('BRIEF', turns, o)
+    expect(c).not.toContain('dlv_')
+    expect(c).toContain('Task t_1 needs a decision.')
   })
 
   it('with no conversation in the record, is one line naming the folder', () => {

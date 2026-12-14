@@ -525,23 +525,10 @@ describe('formatTabResume — handoff memo', () => {
 })
 
 describe('formatTabResume - record', () => {
-  const marked: TabResumeInput = {
-    ...base,
-    requests: ['Astera: 1 new message for Run run_1 (Fix). [dlv_ab12cd] go on'],
-    tail: [{ role: 'user', text: 'Astera: 2 new messages. [dlv_ef34] Answer: reply_to_worker id=m_1.' }],
-    lastCommand: { command: 'echo [dlv_zz99]', failed: false, excerpt: 'out [dlv_yy88]' }
-  }
-
-  it('carries no delivery marker, whatever the old turns held, and keeps the rest of their text', () => {
-    const out = formatTabResume(marked, 'record')!
-    expect(out).not.toContain('dlv_')
-    expect(out).toContain('go on')
-    expect(out).toContain('Answer: reply_to_worker id=m_1.')
+  it('quotes the requests and the tail without a BEFORE EDITING block', () => {
+    const out = formatTabResume(base, 'record')!
     expect(out).toContain('EARLIER CONVERSATION OF THE CHAT THIS ONE REPLACES')
+    expect(out).toContain('Refactor the authentication module.')
     expect(out).not.toContain('BEFORE EDITING')
-  })
-
-  it('leaves the handover form as it was (its text is quoted whole)', () => {
-    expect(formatTabResume(marked, 'handover')).toContain('[dlv_ef34]')
   })
 })

@@ -183,16 +183,23 @@ export function chatTurnsOf(turns: readonly ConvTurn[], last: number): ChatTurn[
 
 const textOf = (t: ConvTurn): string => t.parts.flatMap((p) => (p.kind === 'text' ? [p.text] : [])).join('\n\n')
 
-/** The briefing a checkpoint restart starts from (Task 10). `requests`: each user turn's text, oldest first. `tail`: the
+/** A delivery marker (`[dlv_…]`), which chatNewsPort's `carried` reads in a user turn as proof that batch was carried. */
+const DELIVERY_MARKER = /\[dlv_[^\]]*\]/g
+
+/** The briefing a checkpoint restart starts from (Task 10). **Without any delivery marker**, in every form it is formatted
+ *  in: the briefing is the new chat's own first user turn, and a marker quoted from an old news turn there would make an open
+ *  Delivery read as carried (chatNews's titleLine strips them for the same reason). Only the ACP side strips: the Claude and
+ *  Codex tab resume (resumePacket.ts) takes its input from elsewhere and is unchanged. `requests`: each user turn's text, oldest first. `tail`: the
  *  last six turns that have text. `editedFiles`: the paths of every `edit`, `delete` and `move` tool part, first change
  *  first, once each. Nothing here is a judgement of what the session was doing: the formatter cuts each list. */
 export function resumeInputOf(
   turns: readonly ConvTurn[],
   o: { cwd: string; title: string | null; git: TabResumeInput['git'] }
 ): TabResumeInput {
-  const requests = turns.filter((t) => t.role === 'user').map(textOf).filter((s) => s.trim() !== '')
+  const plain = (t: ConvTurn): string => textOf(t).replace(DELIVERY_MARKER, '')
+  const requests = turns.filter((t) => t.role === 'user').map(plain).filter((s) => s.trim() !== '')
   const tail: TranscriptMessage[] = turns
-    .map((t) => ({ t, text: textOf(t) }))
+    .map((t) => ({ t, text: plain(t) }))
     .filter((x) => x.text.trim() !== '')
     .slice(-RESUME_TAIL_TURNS)
     .map(({ t, text }) => ({ role: t.role, text, ...(t.timestamp !== undefined ? { timestamp: t.timestamp } : {}) }))
@@ -209,7 +216,7 @@ export function resumeInputOf(
     }
   }
   return {
-    cwd: o.cwd, title: o.title, requests, editedFiles, editedFilesSource: 'transcript', git: o.git, tail,
+    cwd: o.cwd, title: o.title?.replace(DELIVERY_MARKER, '') ?? null, requests, editedFiles, editedFilesSource: 'transcript', git: o.git, tail,
     lastCommand: null, handoff: { state: 'none' }
   }
 }
