@@ -79,6 +79,13 @@ describe('agentRows', () => {
     expect(custom.roles.interactive.status).toBe('unverified')
   })
 
+  it('an ACP row carries its chat coordinator admission, a native row none', () => {
+    const r = agentRows({ accounts: [{ id: 'acc_c1', provider: 'claude' }], registrations: [{ id: 'ext_0123abcd', name: 'Gemini', command: 'gemini', args: ['--acp'], preset: 'gemini' }], platform: 'win32', trusted: new Set(['ext_0123abcd']) })
+    expect(r.find((x) => x.agentId === 'gemini-cli')!.chatCoordinator).toEqual({ role: 'coordinator', eligible: true, status: 'unverified' })
+    expect(r.find((x) => x.agentId === 'opencode')!.chatCoordinator).toMatchObject({ role: 'coordinator', eligible: false, status: 'unverified', reason: expect.stringContaining('NOT_REGISTERED') })
+    expect(r.find((x) => x.agentId === 'claude')).not.toHaveProperty('chatCoordinator')
+  })
+
   it('carries the catalog notice of a preview or legacy agent', () => {
     const r = rows()
     expect(r.find((x) => x.agentId === 'gemini-cli')!.notice).toContain('Antigravity CLI is the successor')
@@ -233,6 +240,12 @@ const TODAYS_ROWS = [
     "stage": "stable",
     "source": "builtin",
     "instances": [],
+    "chatCoordinator": {
+      "role": "coordinator",
+      "eligible": false,
+      "status": "unverified",
+      "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+    },
     "roles": {
       "interactive": {
         "role": "interactive",
@@ -267,6 +280,12 @@ const TODAYS_ROWS = [
     "stage": "preview",
     "source": "builtin",
     "instances": [],
+    "chatCoordinator": {
+      "role": "coordinator",
+      "eligible": false,
+      "status": "unverified",
+      "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+    },
     "roles": {
       "interactive": {
         "role": "interactive",
@@ -302,6 +321,12 @@ const TODAYS_ROWS = [
     "stage": "stable",
     "source": "builtin",
     "instances": [],
+    "chatCoordinator": {
+      "role": "coordinator",
+      "eligible": false,
+      "status": "unverified",
+      "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+    },
     "roles": {
       "interactive": {
         "role": "interactive",
@@ -336,6 +361,12 @@ const TODAYS_ROWS = [
     "stage": "legacy",
     "source": "builtin",
     "instances": [],
+    "chatCoordinator": {
+      "role": "coordinator",
+      "eligible": false,
+      "status": "unverified",
+      "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+    },
     "roles": {
       "interactive": {
         "role": "interactive",
@@ -371,6 +402,12 @@ const TODAYS_ROWS = [
     "stage": "preview",
     "source": "builtin",
     "instances": [],
+    "chatCoordinator": {
+      "role": "coordinator",
+      "eligible": false,
+      "status": "unverified",
+      "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+    },
     "roles": {
       "interactive": {
         "role": "interactive",
@@ -418,6 +455,11 @@ const TODAYS_ROWS = [
         "env": []
       }
     ],
+    "chatCoordinator": {
+      "role": "coordinator",
+      "eligible": true,
+      "status": "unverified"
+    },
     "roles": {
       "interactive": {
         "role": "interactive",
@@ -428,7 +470,7 @@ const TODAYS_ROWS = [
         "role": "coordinator",
         "eligible": false,
         "status": "unsupported",
-        "reason": "external agents are kept out of coordinator Jobs; no Astera tools handed to an ACP agent (mcpServers: [])"
+        "reason": "no terminal session: this agent coordinates from a chat session"
       },
       "worker": {
         "role": "worker",

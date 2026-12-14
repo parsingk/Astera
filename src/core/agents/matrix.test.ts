@@ -101,6 +101,14 @@ describe('collaborationMatrix', () => {
     expect(new Set(m.pairs.map((p) => p.coordinator))).toEqual(new Set(['claude', 'codex', 'google-antigravity']))
   })
 
+  it('a chat coordinator entry makes no matrix pair eligible', () => {
+    const e = entries([AGY, BEEF])
+    expect(e.some((x) => x.kind === 'chat' && x.eligible)).toBe(true)
+    const m = collaborationMatrix(e, NONE)
+    for (const p of m.pairs.filter((q) => q.coordinator === 'custom.ext_0000beef')) expect(p.status).toBe('blocked')
+    expect(collaborationMatrix(e.filter((x) => x.kind !== 'chat'), NONE)).toEqual(m)
+  })
+
   it('a terminal agent may coordinate on its contract record, and any other ACP agent is a candidate coordinator whose pairs are blocked with the reason its capability gives', () => {
     const m = collaborationMatrix(entries([AGY, BEEF]), NONE)
     // Antigravity runs `astera run create` from its own terminal session: unverified (its app-started run waits for its quota reset), so its pairs follow the worker side

@@ -752,7 +752,7 @@ const STANDINS = new Set(MATRIX.pairs.map((p) => p.worker).filter((w) => !ELIGIB
  *  no role, and an ACP agent coordinates nothing (it is handed no Astera tools). A reason the matrix gives beyond these is
  *  new, and fails the suite. */
 const expectedRefusal = (agentId: string, role: 'coordinator' | 'worker'): RegExp | undefined =>
-  STANDINS.has(agentId) ? /^NOT_REGISTERED: / : role === 'coordinator' && isAcp(agentId) ? /external agents are kept out of coordinator Jobs/ : undefined
+  STANDINS.has(agentId) ? /^NOT_REGISTERED: / : role === 'coordinator' && isAcp(agentId) ? /no terminal session: this agent coordinates from a chat session/ : undefined
 
 describe('the directions not driven', () => {
   it('are the blocked ones, each for the reason its agents give, and none the suite skipped', () => {

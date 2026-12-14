@@ -18,6 +18,8 @@ export interface AgentRow {
   source: AgentDescriptor['source']
   instances: AgentInstance[]
   roles: Record<Role, RoleAdmission>
+  /** Whether the agent may coordinate a Run from a chat session; only on a row whose entry implements it. */
+  chatCoordinator?: RoleAdmission
   notice?: string
   /** The fields below come only with `state` input (the Host's list and inspect), not from offline `agents capabilities`. */
   state?: AgentState
@@ -97,6 +99,13 @@ function rowOf(entry: CatalogEntry, instances: AgentInstance[], ctx: AdmissionCo
             { role, eligible: false, status: entry.capabilities.roles[role].status, reason: entry.kind === 'native' ? NO_ACCOUNT : NO_REGISTRATION }
           ])
         ) as Record<Role, RoleAdmission>)
+  const cc = entry.capabilities.chatCoordinator
+  const chatCoordinator: RoleAdmission | undefined =
+    cc.status === 'unsupported'
+      ? undefined
+      : instances.length > 0
+        ? resolveAgent(entry, instances[0], ctx).chatCoordinator
+        : { role: 'coordinator', eligible: false, status: cc.status, reason: NO_REGISTRATION }
   return {
     agentId: entry.id,
     name: entry.name,
@@ -105,6 +114,7 @@ function rowOf(entry: CatalogEntry, instances: AgentInstance[], ctx: AdmissionCo
     source: entry.source,
     instances,
     roles,
+    ...(chatCoordinator !== undefined ? { chatCoordinator } : {}),
     ...(entry.notice !== undefined ? { notice: entry.notice } : {}),
     ...(s !== undefined ? stateFieldsOf(entry, instances, s) : {})
   }

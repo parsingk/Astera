@@ -32,7 +32,7 @@ describe('built-in agent catalog', () => {
       }
       // Antigravity's worker role (PoC-A 2026-12-10) and OpenCode's (R3 run A', 2026-12-11) have real-account records; every other ACP worker is unverified
       expect(roles.worker.status).toBe(['google-antigravity', 'opencode'].includes(e.id) ? 'supported' : 'unverified')
-      // A terminal agent coordinates from its own shell: OpenCode has real coordinator runs (R3, 2026-12-11), Antigravity's record waits for its app-started run; a chat agent is handed no Astera tools
+      // A terminal agent coordinates from its own shell: OpenCode has real coordinator runs (R3, 2026-12-11), Antigravity's record waits for its app-started run; a chat agent coordinates through its chatCoordinator capability instead, not this role
       expect(roles.coordinator.status).toBe(e.id === 'opencode' ? 'supported' : e.id === 'google-antigravity' ? 'unverified' : 'unsupported')
     }
   })
@@ -113,9 +113,16 @@ describe('catalog reasons and keys', () => {
       else expect(c.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       if (id === 'opencode') expect(c.roles.coordinator.status).toBe('supported')
       else if (id === 'google-antigravity') expect(c.roles.coordinator).toMatchObject({ status: 'unverified', reason: 'terminal sessions only; contract tests only' })
-      else expect(c.roles.coordinator.reason).toContain('mcpServers: []')
+      else expect(c.roles.coordinator.reason).toBe('no terminal session: this agent coordinates from a chat session')
       expect(c.filesystemIsolation).toMatchObject({ status: 'unverified', value: 'none', reason: 'not run' })
     }
+  })
+  it('every ACP entry and a custom one may coordinate from a chat, unverified; Claude and Codex may not', () => {
+    for (const c of [...ACP.map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
+      expect(c.chatCoordinator.status).toBe('unverified')
+      expect(c.mcp.status).toBe('unverified')
+    }
+    for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.chatCoordinator.status).toBe('unsupported')
   })
   const S5_REF = 'S5 real run 2026-12-10, acp_d3fdebad10f8'
   const NOT_ANTIGRAVITY = ACP.filter(id => id !== 'google-antigravity')
@@ -292,11 +299,11 @@ describe('catalog reasons and keys', () => {
     for (const id of ['claude', 'codex']) {
       const { modelProfiles, ...rest } = catalogEntry(id)!.capabilities
       expect(modelProfiles).toEqual({ status: 'unsupported' })
-      expect(Object.keys(rest).sort()).toEqual(['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'limitResume', 'mcp', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage'])
+      expect(Object.keys(rest).sort()).toEqual(['accountRolling', 'accountSelection', 'attachments', 'cancel', 'chatCoordinator', 'configOptions', 'filesystemIsolation', 'fork', 'limitResume', 'mcp', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage'])
     }
   })
   it('every entry has exactly the contract capability keys', () => {
-    const keys = ['accountRolling', 'accountSelection', 'attachments', 'cancel', 'configOptions', 'filesystemIsolation', 'fork', 'limitResume', 'mcp', 'modelProfiles', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage']
+    const keys = ['accountRolling', 'accountSelection', 'attachments', 'cancel', 'chatCoordinator', 'configOptions', 'filesystemIsolation', 'fork', 'limitResume', 'mcp', 'modelProfiles', 'modelSelection', 'permission', 'reasoningSelection', 'remote', 'resume', 'roles', 'streaming', 'structuredChat', 'terminalSession', 'toolCalls', 'usage']
     for (const e of BUILTIN_CATALOG) expect(Object.keys(e.capabilities).sort()).toEqual(keys)
   })
 })

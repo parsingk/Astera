@@ -25,6 +25,8 @@ export interface EligibleAgent {
   statusReason?: string
   /** Why it is not eligible; only on an entry that is not. */
   reason?: string
+  /** Which session an external coordinator entry is for: a terminal one (`astera` from its shell) or a chat one (the Astera tools handed to its chat). Absent on every other entry. */
+  kind?: 'terminal' | 'chat'
   /** What `task-delegate --agent` and `task-review --reviewer` take: an account id, or an `ext_` id. */
   ref: string
 }
@@ -78,10 +80,29 @@ export function eligibleAgents(
             status: a.status,
             ...(statusReason !== undefined ? { statusReason } : {}),
             ...(a.reason !== undefined ? { reason: a.reason } : {}),
+            ...(instance.kind === 'external' && role === 'coordinator' ? { kind: 'terminal' as const } : {}),
             ref
           },
           order: order++
         })
+        if (instance.kind === 'external' && role === 'coordinator') {
+          const cc = entry.capabilities.chatCoordinator
+          const ccReason = cc.reason ?? (cc.status === 'unsupported' ? 'not supported' : undefined)
+          out.push({
+            e: {
+              agentId: row.agentId,
+              instance,
+              role,
+              eligible: resolved.chatCoordinator.eligible,
+              status: resolved.chatCoordinator.status,
+              ...(ccReason !== undefined ? { statusReason: ccReason } : {}),
+              ...(resolved.chatCoordinator.reason !== undefined ? { reason: resolved.chatCoordinator.reason } : {}),
+              kind: 'chat',
+              ref
+            },
+            order: order++
+          })
+        }
       }
     }
   }

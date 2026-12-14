@@ -63,7 +63,7 @@ describe('resolveAgent', () => {
     expect(h.sessionCapabilities.fork).toBe(true)
     expect(r.capabilities.fork.status).toBe('unsupported')
     expect(r.capabilities.resume).toEqual(oc.capabilities.resume)
-    expect(r.capabilities.mcp.status).toBe('unsupported')
+    expect(r.capabilities.mcp.status).toBe('unverified')
   })
   it('never upgrades a status and does not mutate the catalog', () => {
     const before = JSON.stringify(oc)
@@ -78,6 +78,13 @@ describe('resolveAgent', () => {
       expect(x.status, role).not.toBe('supported')
       expect(x.status, role).toBe(mine.capabilities.roles[role as keyof typeof mine.capabilities.roles].status)
     }
+  })
+  it('admits a registered agent as a chat coordinator unless its instance is blocked', () => {
+    const gemini = (trusted: boolean, installed?: boolean): AgentInstance => ({ kind: 'external', id: 'ext_0123abcd', name: 'Gemini', command: 'gemini', args: ['--acp'], preset: 'gemini', trusted, env: [] })
+    const ok = resolveAgent(catalogEntry('gemini-cli')!, gemini(true), ctx())
+    expect(ok.chatCoordinator).toEqual({ role: 'coordinator', eligible: true, status: 'unverified' })
+    const blocked = resolveAgent(catalogEntry('gemini-cli')!, gemini(false), { ...ctx(), installed: false })
+    expect(blocked.chatCoordinator).toMatchObject({ role: 'coordinator', eligible: false, status: 'unverified', reason: expect.stringContaining('NOT_INSTALLED') })
   })
   it('resolves a custom registration like any ACP agent', () => {
     const id = catalogIdOf({ id: 'ext_0123abcd', command: 'my-agent', args: [] })

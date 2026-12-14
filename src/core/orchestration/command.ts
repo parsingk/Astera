@@ -2900,7 +2900,7 @@ async function coordinatorAgentArgs(
   if (callerSandboxed) return conflict('a sandboxed session cannot start an Antigravity or OpenCode coordinator')
   const rows = await agentRows(deps)
   if (!Array.isArray(rows)) return rows
-  const entry = eligibleAgents(s, { role: 'coordinator', rows, callerSandboxed }).find((e) => e.ref === agentId && e.instance.kind === 'external')
+  const entry = eligibleAgents(s, { role: 'coordinator', rows, callerSandboxed }).find((e) => e.ref === agentId && e.instance.kind === 'external' && e.kind === 'terminal')
   // A hidden registration is refused as an unknown one is: its start would be (host/agentTerminals.ts), so no Job is made
   // with an agent that could never start
   if (entry === undefined || (await deps.agents?.registrationHidden?.(agentId)) === true)

@@ -11851,7 +11851,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
 
   // Universal agents Task 9: agents-eligible, who may take which role in a Run
   describe('agents-eligible', () => {
-    type Row = { agentId: string; role: string; ref: string; eligible: boolean; status: string; reason?: string }
+    type Row = { agentId: string; role: string; ref: string; eligible: boolean; status: string; reason?: string; kind?: string }
 
     it('lists worker, reviewer and coordinator per account and registration, starting nothing, for any reader', async () => {
       const s = setup({ registrations: [AGY, CUSTOM] })
@@ -11884,7 +11884,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       const s = setup({ registrations: [AGY] })
       const r = await s.as(s.person, 'agents-eligible', { role: 'coordinator' })
       expect((r.body as Row[]).every((x) => x.role === 'coordinator')).toBe(true)
-      expect((r.body as Row[]).filter((x) => x.eligible).map((x) => x.agentId)).toEqual(['codex', 'google-antigravity'])
+      expect((r.body as Row[]).filter((x) => x.eligible && x.kind !== 'chat').map((x) => x.agentId)).toEqual(['codex', 'google-antigravity'])
       for (const role of ['interactive', 'nope']) expect((await s.as(s.person, 'agents-eligible', { role })).status, role).toBe(400)
     })
 
@@ -12139,7 +12139,7 @@ describe('run-create --coordinator-agent and --worker-account', () => {
     expect(said(await as(person, { ...base, workerAccount: 'acc_c' }, 'jobs-create'))).toEqual([400, '--worker-account goes with --coordinator-agent'])
     expect(said(await as(person, { ...base, coordinatorAgent: 'ext_acp' }, 'jobs-create'))).toEqual([
       409,
-      'ext_acp cannot coordinate: external agents are kept out of coordinator Jobs; no Astera tools handed to an ACP agent (mcpServers: [])'
+      'ext_acp cannot coordinate: no terminal session: this agent coordinates from a chat session'
     ])
     expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_nope' }, 'jobs-create'))).toEqual([
       400,
@@ -12207,7 +12207,7 @@ describe('run-create --coordinator-agent and --worker-account', () => {
     expect(said(await as(person, { ...base, coordinatorAgent: 'acc_c' }))).toEqual([400, 'acc_c is not a registered agent that can coordinate'])
     expect(said(await as(person, { ...base, coordinatorAgent: 'ext_acp' }))).toEqual([
       409,
-      'ext_acp cannot coordinate: external agents are kept out of coordinator Jobs; no Astera tools handed to an ACP agent (mcpServers: [])'
+      'ext_acp cannot coordinate: no terminal session: this agent coordinates from a chat session'
     ])
     expect(deps.getState().jobs).toEqual([])
     // Without the Host's agents, nothing can be checked

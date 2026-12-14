@@ -48,6 +48,8 @@ export interface AgentCapabilities {
   /** The agent waits out a usage limit and goes on by itself when it resets (the limit-resume choice). */
   limitResume: Capability
   mcp: Capability
+  /** The agent coordinates a Run from a chat session, through the Astera tools handed to it. */
+  chatCoordinator: Capability
   attachments: Capability<string[]>
   cancel: Capability
   remote: Capability
