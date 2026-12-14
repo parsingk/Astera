@@ -63,11 +63,15 @@ function fakeSource(
   return s
 }
 
+/** `F:/w/a` written another way, as far as this platform takes two spellings for one folder (comparablePath): other
+ *  separators and another case on win32, another case on darwin, and on linux only the same text. */
+const FWA_OTHER_SPELLING = process.platform === 'win32' ? 'f:\\w\\a' : process.platform === 'darwin' ? 'f:/w/a' : 'F:/w/a'
+
 describe('HistoryIndex with agent sources', () => {
   it('shows an agent project, merged with a Claude project in the same folder, and none under a Claude account filter', async () => {
     const a = account('acc-a')
     await claudeSession(a, 'F:/w/a', 's1')
-    const src = fakeSource(async () => [conv('c1', 'f:\\w\\a', '2099-01-01T00:00:00.000Z'), conv('c2', '/only/agent', '2098-01-01T00:00:00.000Z')])
+    const src = fakeSource(async () => [conv('c1', FWA_OTHER_SPELLING, '2099-01-01T00:00:00.000Z'), conv('c2', '/only/agent', '2098-01-01T00:00:00.000Z')])
     index = new HistoryIndex(() => [a], undefined, undefined, {}, [src])
     const all = await index.projectsPage()
     // one row for the shared folder, one for the agent-only folder
@@ -181,7 +185,7 @@ describe('HistoryIndex with agent sources', () => {
     await claudeSession(a, '/w/claude', 's1')
     const src = fakeSource(async () => [conv('c1', 'F:/w/a', '2099-01-01T00:00:00Z')])
     index = new HistoryIndex(() => [a], undefined, undefined, {}, [src])
-    expect(await index.hasAgentHistory(process.platform === 'linux' ? 'F:/w/a' : 'f:\\w\\a')).toBe(true)
+    expect(await index.hasAgentHistory(FWA_OTHER_SPELLING)).toBe(true)
     expect(await index.hasAgentHistory('/w/claude')).toBe(false)
     expect(await new HistoryIndex(() => [a]).hasAgentHistory('F:/w/a')).toBe(false)
   })
