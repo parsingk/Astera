@@ -31,6 +31,7 @@ import { createLostGateGuard } from './lostGateGuard'
 import type { HostJournal } from './hostJournal'
 import type { SessionState } from '../core/hooks/sessionState'
 import type { HostOrch } from './orch'
+import type { AcpSessionManager } from './acpSessions'
 import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostSpawner } from './spawner'
@@ -75,6 +76,8 @@ export function composeHostDriving(a: {
   spawner: HostSpawner
   /** The agent terminal manager's `turnOf`, read at the call (the manager is built after this wiring). */
   agentTurn?: (id: string) => { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
+  /** The ACP session manager, read at the call: a chat coordinator's liveness and turn. */
+  acp?: () => Pick<AcpSessionManager, 'record' | 'turnOf'> | null
   /** A chat coordinator's news door, read at the call (host/chatNewsPort.ts). */
   chat?: DispatchLoopContext['chat']
   worktrees: HostWorktrees
@@ -167,6 +170,7 @@ export function composeHostDriving(a: {
   const driving = createHostDriving({
     profileDir: a.profileDir,
     ...(a.agentTurn ? { agentTurn: a.agentTurn } : {}),
+    ...(a.acp ? { acp: a.acp } : {}),
     ...(a.chat ? { chat: a.chat } : {}),
     recovery,
     guard,

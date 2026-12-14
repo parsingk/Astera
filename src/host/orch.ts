@@ -26,8 +26,9 @@ import type { CompletionCheckInput } from '../core/orchestration/pluginChecks'
 import { OrchestrationStore, isValidState, type OrchLoadResult } from '../core/orchestration/store'
 import { applyPendingReports, readPendingReports, type QueuedReport } from '../core/orchestration/pendingDrain'
 import { dispatchesHeldOnlyByReport, pendingReportsDirIn, reportedDispatchIdsOf } from '../core/orchestration/pendingReports'
-import { writeOffDispatch, type OrchState } from '../core/orchestration/state'
+import { rekeyCoordinator, rekeyExternalCoordinator, writeOffDispatch, type OrchState } from '../core/orchestration/state'
 import { runningRunCount } from '../core/orchestration/running'
+import { isAcpSessionId } from '../core/acpSessions/ids'
 import { CHECK_TIMEOUT_MS, isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
 import { transcriptFileOf } from '../core/orchestration/exec/externalReview'
@@ -429,6 +430,11 @@ export interface HostOrch extends OrchCall {
    *  never loaded has closed nothing and started nothing, while loading would run the restart cleanup
    *  from an app leaving. */
   orphanedSessions(isAlive: (sessionId: string) => boolean): string[]
+  /** A checkpoint restart of a chat coordinator: the Run slots that name the old chat follow the new one. True when a
+   *  slot moved (one commit); false, with no commit, when none named it. */
+  rekeyCoordinatorSession(a: { oldSessionId: string; newSessionId: string }): Promise<boolean>
+  /** False before the load; else whether a Run's coordinator or external coordinator slot names this session. */
+  coordinatesAny(sessionId: string): boolean
   /** A command the Host issues for itself, after the load, under HOST_CALLER (R9). It answers exactly
    *  as `call` would — the same 409 rewrite from the call's own marks, so a retiring spawner's refusal
    *  arrives as 409 with `retry` (B1). No request id, so no receipt: the Host is not a caller that
@@ -1842,8 +1848,21 @@ export function createHostOrch(a: {
         if (!d.endedAt && !isPlaceholderSessionId(d.sessionId) && !isExternalReviewSessionId(d.sessionId) && !isAlive(d.sessionId))
           ids.add(d.sessionId)
       for (const r of st.runs)
-        if (r.coordinatorSessionId && !isAlive(r.coordinatorSessionId)) ids.add(r.coordinatorSessionId)
+        if (r.coordinatorSessionId && !isAcpSessionId(r.coordinatorSessionId) && !isAlive(r.coordinatorSessionId)) ids.add(r.coordinatorSessionId)
       return [...ids]
+    },
+    coordinatesAny: (sessionId) => loaded && store.get().runs.some((r) => r.coordinatorSessionId === sessionId || r.externalCoordinatorSessionId === sessionId),
+    rekeyCoordinatorSession: async (r) => {
+      await ready()
+      let next = store.get()
+      const slot = rekeyCoordinator(next, r)
+      if (!slot.ok) return false
+      next = slot.state
+      const ext = rekeyExternalCoordinator(next, r)
+      if (!ext.ok) return false
+      if (slot.value === null && ext.value === 0) return false
+      await depsFor(throwaway(), HOST_ACTOR).setState(ext.state)
+      return true
     },
     handle: hostHandle,
     internalDeps: () => depsFor(throwaway(), HOST_ACTOR),

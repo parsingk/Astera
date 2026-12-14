@@ -110,6 +110,7 @@ import { makeDescriptors } from '../core/providers/descriptor'
 import { readRange } from '../core/git/range'
 import { createHostOrch } from './orch'
 import { chatNewsPort } from './chatNewsPort'
+import { chatSlotHolders, watchChatCoordinators, type ChatCoordinatorWatch } from './chatCoordinatorWatch'
 import { composeHostDriving } from './drivingWiring'
 import { composeHostRolling } from './rollingWiring'
 import { hostFeatures } from './features'
@@ -373,6 +374,7 @@ async function main(): Promise<void> {
   /** The Host's ACP agent sessions (S5 Task 9): built beside the session registries below, started before the server
    *  answers and disposed on the way out. Declared here so the way out reads it even if it comes first. */
   let acpSessions: AcpSessionManager | null = null
+  let chatWatch: ChatCoordinatorWatch | null = null
   /** Every way out goes through here, and it ends the process whatever happened on the way. An earlier
    *  version put `process.exit(0)` after `killAll()` inside a `.then()` that nothing caught, and on
    *  win32 that was not theoretical: node-pty's ConPTY kill runs a helper process to enumerate the
@@ -425,6 +427,7 @@ async function main(): Promise<void> {
     remoteSessions?.dispose()
     // A revoke's pause still waiting to be retried is dropped (remote governance R7-2): the next Host starts with no
     // timer, and the client stays revoked on disk. Never throws.
+    chatWatch?.close()
     orch.dispose()
     // Before the close, so a Host that is on its way out is not offered up as one to end. A failure
     // here costs nothing: the app checks the executable behind the pid before acting on it, and a
@@ -683,6 +686,7 @@ async function main(): Promise<void> {
         procs,
         spawner,
         agentTurn: (id) => agentTerminals.turnOf(id),
+        acp: () => acpSessions,
         // A Run's news to a chat coordinator; the input is built below, read when the loop runs
         chat: chatNewsPort({ acp: () => acpSessions, input: () => agentInput }),
         worktrees,
@@ -1462,7 +1466,7 @@ async function main(): Promise<void> {
     // have to ask this Host for and could be told nothing about (design §6). A worker session is a
     // pty, so only `registry` is read: a line process is a chat session, and no `Dispatch.sessionId`
     // ever names one. `meta.id` is the app's own id for the session, which is what a Dispatch holds.
-    aliveSessionIds: () => registry.aliveSessionIds(),
+    aliveSessionIds: () => new Set([...registry.aliveSessionIds(), ...chatSlotHolders(acpSessions)]),
     act: (name, args) => server.act(name, args),
     hasApp: () => server.hasApp(),
     // Every commit goes to the clients, so the app can swap its mirror (design §5). Greeted sockets
@@ -1770,6 +1774,14 @@ async function main(): Promise<void> {
   // S5 Task 9: the ACP sessions' records, read and mapped before any client can ask for one (nothing is spawned or
   // prompted again: restartMapping). A registry that cannot be read is logged; new sessions still start.
   await acp.start().catch((err) => log.write(`the ACP agent sessions could not be read: ${String(err)}`))
+  // A chat coordinator that is closed or failed frees its Run's slot; a disconnected one keeps it (design call 12).
+  chatWatch = watchChatCoordinators({
+    acp,
+    slotOf: (id) => orch.coordinatesAny(id),
+    rekey: (a) => orch.rekeyCoordinatorSession(a),
+    exited: (e) => orch.sessionExited(e),
+    log: (m) => log.write(m)
+  })
   // S5b Task 6: the agent terminal sessions an earlier Host left, listed as ended (their ptys went with it) before any
   // client can ask for one, so each can be resumed. Never rejects: a registry that cannot be read is logged.
   await agentTerminals.boot()

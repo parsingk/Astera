@@ -13,7 +13,7 @@ import { promises as fs, existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createLostGateGuard, type LostGateGuard } from './lostGateGuard'
-import { APP_LEFT_GRACE_MS, TICKS_SKIPPED_BEFORE_SAYING, createHostDriving, hostSessionAlive, type HostDriving } from './driving'
+import { APP_LEFT_GRACE_MS, TICKS_SKIPPED_BEFORE_SAYING, createHostDriving, chatBusy, hostSessionAlive, type HostDriving } from './driving'
 import { createHostOrch, type HostOrch } from './orch'
 import type { HostLocal } from './spawner'
 import { emptyState, type OrchState } from '../core/orchestration/state'
@@ -1702,5 +1702,31 @@ describe('hostSessionAlive', () => {
   it('without the proc registry (test rigs) it sees terminals only', () => {
     expect(hostSessionAlive(registry, undefined, 'ses_chat')).toBe(false)
     expect(hostSessionAlive(registry, undefined, 'ses_term')).toBe(true)
+  })
+
+  it('an acp_ chat holds its slot while its record is not closed or failed', () => {
+    const lifecycles: Record<string, string> = {
+      acp_00000000000a: 'disconnected',
+      acp_00000000000b: 'ready',
+      acp_00000000000c: 'running',
+      acp_00000000000d: 'closed',
+      acp_00000000000e: 'failed'
+    }
+    const acp = { record: (id: string) => (lifecycles[id] ? ({ lifecycle: lifecycles[id] } as never) : undefined) }
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000a', acp)).toBe(true)
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000b', acp)).toBe(true)
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000c', acp)).toBe(true)
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000d', acp)).toBe(false)
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000e', acp)).toBe(false)
+    expect(hostSessionAlive(registry, procs, 'acp_0000000000ff', acp)).toBe(false)
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000a')).toBe(false)
+  })
+
+  it('a chat reads free only when idle with no card', () => {
+    expect(chatBusy({ alive: true, status: 'idle', error: null, prompt: null })).toBe(false)
+    expect(chatBusy({ alive: true, status: 'working', error: null, prompt: null })).toBe(true)
+    expect(chatBusy({ alive: true, status: 'idle', error: null, prompt: { kind: 'permission' } as never })).toBe(true)
+    expect(chatBusy({ alive: false, status: 'idle', error: null, prompt: null })).toBe(true)
+    expect(chatBusy(undefined)).toBe(true)
   })
 })
