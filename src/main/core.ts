@@ -47,7 +47,7 @@ import type { Account, DetectCandidate, Provider, SessionUsage } from '../core/t
 import type { PtyFactory } from '../core/sessions/pty'
 import type { ProcFactory } from '../core/sessions/proc'
 import type { BypassSignal } from '../core/sessions/retryBypass'
-import { detectBypassableManager, locateProgram } from './cliLocate'
+import { detectBypassableManager, locateCli, locateProgram } from './cliLocate'
 import { createAgentDetection, type AgentAccountsPort } from './agentDetect'
 import { createAgentRegistrations, hostAgentUseRecorder, type AgentRegistrations, type HostCall } from './agentRegistrations'
 import { shellLine } from './shellLine'
@@ -72,7 +72,8 @@ import { codexNoDaemonProbe } from '../core/sessions/codexNoDaemon'
 import { findInstalledHostExe } from '../core/host/installedRuntime'
 import { settingsImportCopiesCapabilities } from '../core/extensions/registry'
 import { claudePluginsShared } from '../core/extensions/claudePlugins/store'
-import { extensionPaths } from '../core/profile/paths'
+import { extensionPaths, profilePaths } from '../core/profile/paths'
+import { writeAgentSearch } from '../core/agents/agentSearchFile'
 import { withFileLock } from '../core/fileLock'
 import { hidingLog } from '../core/extensions/secrets'
 import { createHidingSource, projectOfWorktrees } from '../core/credentials/hiding'
@@ -677,6 +678,8 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     platform: process.platform,
     env: process.env,
     locate: locateProgram,
+    locateNative: locateCli,
+    writeSearch: (r) => writeAgentSearch(profilePaths(userDataDir).agentSearch, r),
     exists: existsSync,
     // What the search registers or moves is signed before the file holds it (ruling R3: the list before the change first)
     settings: {
