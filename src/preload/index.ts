@@ -464,6 +464,9 @@ const api = {
   agentTerminal: {
     list: invoke('agentTerminal.list')
   },
+  agentList: {
+    read: invoke('agentList.read')
+  },
   agentAccounts: {
     state: invoke('agentAccounts.state'),
     refresh: invoke('agentAccounts.refresh'),

@@ -21,6 +21,7 @@ import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, Kind
 import type { ReviewerSettings } from './settings/externalReviewers'
 import type { AgentConfirmAnswer, AgentSecretWrite, AgentStates } from './agents/trustView'
 import type { AgentDetection } from './agents/detect'
+import type { AgentRow } from './agents/view'
 import type { AgentUsageStore } from './agentTerminals/usage'
 import type { AgentLimitChoice } from './agentTerminals/limitChoice'
 import type { TextSearchAnswer } from './files/textMatch'
@@ -2180,6 +2181,11 @@ export interface CoreApi {
     /** Every one main holds now, with its replay buffer and last state: for a window that mounts after their
      *  `agentTerminal:created` went out (a restart takes them back before the renderer listens). */
     list(): Promise<AgentTerminalHeld[]>
+  }
+  /** The Host's agent list with each agent's state (agents-list), for the agents tab; main asks, the renderer never sends
+   *  the Host command. */
+  agentList: {
+    read(): Promise<{ ok: true; rows: AgentRow[] } | { ok: false; error: string }>
   }
   /** Where Antigravity and OpenCode are, as main last searched (S5c). `state` starts no search; `refresh` runs one. */
   agentAccounts: {

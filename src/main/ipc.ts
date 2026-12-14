@@ -69,6 +69,7 @@ import { createHostWorkspaceView, type HostWorkspaceView } from './host/hostWork
 import { clampAppSize } from '../core/workspace/size'
 import { createHostMcpHttpView, type HostMcpHttpView } from './host/hostMcpHttp'
 import type { ReviewerSettings } from '../core/settings/externalReviewers'
+import type { AgentRow } from '../core/agents/view'
 import { agentIdOf, confirmShownOf, saveOptionsOf, testAgentRegistration } from './agentRegistrations'
 import { mcpHttpHostsProblem, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
 import { appProfileSpawn, profileSpawn } from '../core/agentProfiles/permission'
@@ -7078,6 +7079,17 @@ export function registerIpc(
   // values and the confirms the person gave; confirming one saved registration, only as the person saw it (ruling R11). The
   // options are checked here: the ids to confirm, the secret writes and what the confirm showed, as strings within their
   // limits.
+  // The Host's agent list with each agent's state (agents-list on its public routing), for the agents tab
+  ipcMain.handle('agentList.read', async (): Promise<{ ok: true; rows: AgentRow[] } | { ok: false; error: string }> => {
+    try {
+      const r = await orchCall({ cmd: 'agents-list', args: {}, sessionId: '' })
+      const agents = r.status === 200 && r.body !== null && typeof r.body === 'object' ? (r.body as { agents?: unknown }).agents : undefined
+      if (r.status !== 200 || !Array.isArray(agents)) return { ok: false, error: `the Host answered ${r.status}` }
+      return { ok: true, rows: agents as AgentRow[] }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  })
   ipcMain.handle('settings.agentStates', () => core.agentRegistrations.states())
   ipcMain.handle('settings.saveAgentRegistrations', (_e, next: unknown, o: unknown) => core.agentRegistrations.save(next as ReviewerSettings, saveOptionsOf(o)))
   ipcMain.handle('settings.confirmAgent', (_e, id: unknown, shown: unknown) => core.agentRegistrations.confirm(agentIdOf(id), confirmShownOf(shown)))
@@ -7092,6 +7104,7 @@ export function registerIpc(
       gate: core.agentRegistrations.gate,
       baseEnv: process.env,
       platform: process.platform,
+      onAnswer: core.agentCheckRecorder.record,
       probe: async (r, env) => {
         const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-reviewer-test-'))
         try {
