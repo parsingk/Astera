@@ -63,7 +63,7 @@ describe('resolveAgent', () => {
     expect(h.sessionCapabilities.fork).toBe(true)
     expect(r.capabilities.fork.status).toBe('unsupported')
     expect(r.capabilities.resume).toEqual(oc.capabilities.resume)
-    expect(r.capabilities.mcp.status).toBe('unverified')
+    expect(r.capabilities.mcp).toEqual(oc.capabilities.mcp)
   })
   it('never upgrades a status and does not mutate the catalog', () => {
     const before = JSON.stringify(oc)

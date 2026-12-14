@@ -37,7 +37,7 @@ describe('built-in agent catalog', () => {
     }
   })
 
-  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A), in a conversation session (S5 real run) and a terminal session (S5b real run); OpenCode cancel, a terminal session (S5b real run), the roles and chat capabilities from release step 3 runs (R3, 2026-12-11), and model profiles and usage from the model profiles real runs (2026-12-13)', () => {
+  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A), in a conversation session (S5 real run) and a terminal session (S5b real run); OpenCode cancel, a terminal session (S5b real run), the roles and chat capabilities from release step 3 runs (R3, 2026-12-11), model profiles and usage from the model profiles real runs (2026-12-13), and the Astera tools of a chat from the chat coordinator real run (2026-12-15)', () => {
     const supported: string[] = []
     for (const e of BUILTIN_CATALOG.filter(x => x.kind !== 'native')) {
       const { roles, ...rest } = e.capabilities
@@ -48,7 +48,7 @@ describe('built-in agent catalog', () => {
       'google-antigravity configOptions', 'google-antigravity interactive', 'google-antigravity permission', 'google-antigravity reasoningSelection',
       'google-antigravity resume', 'google-antigravity streaming', 'google-antigravity structuredChat', 'google-antigravity terminalSession', 'google-antigravity toolCalls',
       'google-antigravity worker',
-      'opencode cancel', 'opencode configOptions', 'opencode coordinator', 'opencode interactive', 'opencode modelProfiles', 'opencode modelSelection', 'opencode reviewer',
+      'opencode cancel', 'opencode configOptions', 'opencode coordinator', 'opencode interactive', 'opencode mcp', 'opencode modelProfiles', 'opencode modelSelection', 'opencode reviewer',
       'opencode streaming', 'opencode structuredChat', 'opencode terminalSession', 'opencode toolCalls', 'opencode usage', 'opencode worker',
     ])
   })
@@ -117,20 +117,23 @@ describe('catalog reasons and keys', () => {
       expect(c.filesystemIsolation).toMatchObject({ status: 'unverified', value: 'none', reason: 'not run' })
     }
   })
-  it('every ACP entry and a custom one may coordinate from a chat, unverified; Claude and Codex may not', () => {
-    for (const c of [...ACP.map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
+  it('every ACP entry and a custom one may coordinate from a chat, unverified; Claude and Codex may not; only OpenCode\'s Astera tools are supported', () => {
+    for (const [id, c] of [...ACP.map(id => [id, catalogEntry(id)!.capabilities] as const), ['ext_0123abcd', customEntry('ext_0123abcd', 'Mine').capabilities] as const]) {
       expect(c.chatCoordinator.status).toBe('unverified')
-      expect(c.mcp.status).toBe('unverified')
+      expect(c.mcp.status, id).toBe(id === 'opencode' ? 'supported' : 'unverified')
     }
     for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.chatCoordinator.status).toBe('unsupported')
   })
-  it('a chat coordinator and the Astera tools rest on the contract suite for every ACP agent', () => {
-    for (const c of [...ACP.map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
-      for (const cap of [c.chatCoordinator, c.mcp]) {
-        expect(cap).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
-        expect(cap.evidence?.some(e => e.ref === 'src/core/orchestration/collabContract.test.ts')).toBe(true)
-      }
+  it('a chat coordinator and the Astera tools rest on the contract suite for every ACP agent; OpenCode\'s tools also on the chat coordinator real run', () => {
+    for (const [id, c] of [...ACP.map(id => [id, catalogEntry(id)!.capabilities] as const), ['ext_0123abcd', customEntry('ext_0123abcd', 'Mine').capabilities] as const]) {
+      expect(c.chatCoordinator).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+      for (const cap of [c.chatCoordinator, c.mcp]) expect(cap.evidence?.some(e => e.ref === 'src/core/orchestration/collabContract.test.ts'), id).toBe(true)
+      if (id !== 'opencode') expect(c.mcp, id).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
     }
+    const real = catalogEntry('opencode')!.capabilities.mcp.evidence!.filter(e => e.kind === 'real-account')
+    expect(real).toHaveLength(1)
+    expect(real[0]).toMatchObject({ date: '2026-12-15', version: '2.5.1', platform: 'win32' })
+    expect(real[0].ref).toContain('acp_2ffbb78430eb')
   })
   const S5_REF = 'S5 real run 2026-12-10, acp_d3fdebad10f8'
   const NOT_ANTIGRAVITY = ACP.filter(id => id !== 'google-antigravity')
