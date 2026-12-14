@@ -63,7 +63,7 @@ Windows は最初から、macOS は 1.5.6 からです。
 | [スマート再開](https://astera.run/guide.html#smart-resume) | 次のアカウントのセッションが、会話全体を読み込み直さず、要約した作業のチェックポイントから始まります。既定ではオフです |
 | [Antigravity と OpenCode](docs/usage-guide.md#use-antigravity-and-opencode) | この二つのエージェントのセッションも同じように開き、サインインはそれぞれのものを使います。過去の会話は履歴に並びます。どのエージェントがインストール済みで使える状態かは[エージェント一覧](docs/usage-guide.md#check-your-agents-in-the-agent-list)で確かめられます |
 | [モデルプロファイル](docs/usage-guide.md#start-opencode-on-a-model-profile) | OpenCode を Ollama のモデルで始めます |
-| [MCP & Skills](https://astera.run/guide.html#mcp-skills) | MCP サーバー、スキル、コマンドを一度設定すれば、複数のアカウントで共有できます |
+| [MCP & Skills](https://astera.run/guide.html#mcp-skills) | MCP サーバーとスキルを一度設定すれば、複数のアカウントで共有できます |
 | [エージェントプロファイル](https://astera.run/guide.html#agent-profiles) | 作業のやり方に名前を付けておきます。順に切り替えて使うアカウント、外しておく共有 MCP サーバー、権限の確認方法をまとめます |
 
 <div align="center">
@@ -79,7 +79,7 @@ Windows は最初から、macOS は 1.5.6 からです。
 | [Jobs](https://astera.run/guide.html#jobs) | Job は互いに依存する Task のグラフです。Task は Claude Code か Codex で動かし、ビルド、テスト、ベンダー横断レビューを完了チェックとして付けられます。**通過するまで自動修正** をオンにすると、チェックに失敗した Task をワーカーに戻して直させ、通るかリトライ上限に達するまで繰り返します |
 | [Issue から Pull Request まで](https://astera.run/guide.html#github-lifecycle) | GitHub の Issue から Job を始めると、CI が通り、レビューでマージを止める指摘がない Pull Request まで Astera が進めます。マージするかどうかは自分で決めます |
 | [オーケストレーション](https://astera.run/guide.html#orchestration) | 目標だけを渡し、`astera-orchestration` スキルでエージェントにワーカーの調整を任せます |
-| [レビュアーとほかのエージェント](https://astera.run/guide.html#reviewers) | どのエージェントがレビューするかを選び、OpenCode のように自分で登録したエージェントに Task を任せられます ([外部ワーカー](https://astera.run/guide.html#acp-workers)) |
+| [レビュアーとほかのエージェント](https://astera.run/guide.html#reviewers) | どのエージェントがレビューするかをアプリ全体で一つ選び、OpenCode のように自分で登録したエージェントに Task を任せられます ([外部ワーカー](https://astera.run/guide.html#acp-workers)) |
 | [プラグインによるチェック](https://astera.run/guide.html#completion-plugins) | プラグインが Task の変更を自分で決めたルールでチェックし、見つけたことを報告します |
 
 <div align="center">
@@ -104,7 +104,7 @@ Windows は最初から、macOS は 1.5.6 からです。
 | [エディタとファイル](https://astera.run/guide.html#workspace) | エディタ、git の状態が見えるファイルツリー、Markdown プレビュー、削除したファイルを戻せるローカル履歴、ビルドファイルから読み取った実行構成、worktree と Pull Request、Web ページの要素を選んでエージェントに見せる Design Mode |
 | [Git](https://astera.run/guide.html#git) | エージェントが作業しているリポジトリをすぐ横で見られます。コミットグラフ、ファイル・hunk・行単位のステージング、ブランチとタグ、マージとリベース、スタッシュ、blame、Git-flow があり、エージェントの編集やコミットにパネルが追従します |
 | [検索、問題、テスト](https://astera.run/guide.html#workspace-search) | タイトルバーの検索ボックスから開くコマンドパレット、ファイルへ移動、ファイル内を検索。チェック、レビュー、言語サーバーが見つけた問題とテスト結果は下のパネルに集まります |
-| [エージェントブラウザー](https://astera.run/guide.html#optional)と[アプリワークスペース](https://astera.run/guide.html#agent-app) | エージェントが開発サーバーのページを開いたり、デスクトップアプリを人の目に入らない場所で動かしたりして、自分で確かめます |
+| [エージェントブラウザー](https://astera.run/guide.html#optional)と[エージェントアプリ作業スペース](https://astera.run/guide.html#agent-app) | エージェントが開発サーバーのページを開いたり、デスクトップアプリを人の目に入らない場所で動かしたりして、自分で確かめます |
 | [Kubernetes](https://astera.run/guide.html#kubernetes) | マニフェストの横に実際のクラスターを表示し、Pod のログ、コンテナのシェル、ポートフォワードを使えます |
 | [プラグイン](https://astera.run/guide.html#plugins) | 通知、イベント、Job のソース、完了チェックで Astera をほかのツールとつなぎ、パネル、サイドバーのビュー、ステータスバーの項目、テーマを加えます |
 | [Creative Hub](https://astera.run/guide.html#creative-hub) | エージェントが使うクリエイティブ系プラットフォームのアカウントを、Claude Code や Codex のアカウントとは別に持ちます。最初の対応先は Higgsfield です |
@@ -123,11 +123,11 @@ Windows は最初から、macOS は 1.5.6 からです。
 
 ## ドキュメント
 
-**Astera を使う**
 - [astera.run のガイド](https://astera.run/guide.html): すべての機能を順を追って説明しています (英語)
 
 以下のドキュメントは英語です。
 
+**Astera を使う**
 - [日常の使い方ガイド](docs/usage-guide.md): セッション、アカウント、ほかのエージェントと各エージェントが対応していること、
   スケジュール、ファイル、プレビュー、復旧、設定
 - [How It Works](docs/how-it-works.md): 作業の記録、説明の読み方、実装のたどり方

@@ -62,7 +62,7 @@ Windows는 처음부터, macOS는 1.5.6부터입니다.
 | [스마트 재개](https://astera.run/guide.ko.html#smart-resume) | 다음 계정의 세션이 대화 전체를 다시 싣지 않고 간추린 작업 요약에서 시작합니다. 기본은 꺼져 있습니다 |
 | [Antigravity와 OpenCode](docs/usage-guide.md#use-antigravity-and-opencode) | 이 두 에이전트의 세션도 같은 방식으로 열고 로그인은 각자의 것을 씁니다. 지난 대화는 히스토리에 함께 나옵니다. 어떤 에이전트가 설치되어 있고 쓸 준비가 됐는지는 [에이전트 목록](docs/usage-guide.md#check-your-agents-in-the-agent-list)에서 봅니다 |
 | [모델 프로필](docs/usage-guide.md#start-opencode-on-a-model-profile) | OpenCode를 Ollama의 모델로 시작합니다 |
-| [MCP & Skills](https://astera.run/guide.ko.html#mcp-skills) | MCP 서버, 스킬, 명령을 한 번만 설정해 여러 계정이 함께 씁니다 |
+| [MCP & Skills](https://astera.run/guide.ko.html#mcp-skills) | MCP 서버와 스킬을 한 번만 설정해 여러 계정이 함께 씁니다 |
 | [에이전트 프로필](https://astera.run/guide.ko.html#agent-profiles) | 일하는 방식에 이름을 붙여 둡니다. 차례로 넘겨 쓸 계정, 빼 둘 공유 MCP 서버, 권한 확인 방식을 묶습니다 |
 
 <div align="center">
@@ -78,7 +78,7 @@ Windows는 처음부터, macOS는 1.5.6부터입니다.
 | [Jobs](https://astera.run/guide.ko.html#jobs) | Job은 서로 의존하는 Task들의 그래프입니다. Task는 Claude Code나 Codex로 돌리고 빌드와 테스트, 교차 벤더 리뷰를 완료 검사로 붙일 수 있습니다. **통과할 때까지 자동 수정**을 켜면 검사에 실패한 Task를 워커에게 돌려보내 고치게 하고 통과하거나 재시도 한도에 이를 때까지 반복합니다 |
 | [이슈에서 풀 리퀘스트까지](https://astera.run/guide.ko.html#github-lifecycle) | GitHub 이슈에서 Job을 시작하면, CI를 통과하고 리뷰에서 병합을 막을 지적이 없는 풀 리퀘스트까지 Astera가 진행합니다. 병합은 직접 결정합니다 |
 | [오케스트레이션](https://astera.run/guide.ko.html#orchestration) | 목표만 주고 `astera-orchestration` 스킬로 에이전트에게 워커 조율을 맡깁니다 |
-| [검토자와 다른 에이전트](https://astera.run/guide.ko.html#reviewers) | 어느 에이전트가 검토할지 고르고, OpenCode처럼 직접 등록한 에이전트에게 Task를 맡길 수 있습니다([외부 워커](https://astera.run/guide.ko.html#acp-workers)) |
+| [검토자와 다른 에이전트](https://astera.run/guide.ko.html#reviewers) | 어느 에이전트가 검토할지 앱 전체에 하나로 정하고, OpenCode처럼 직접 등록한 에이전트에게 Task를 맡길 수 있습니다([외부 워커](https://astera.run/guide.ko.html#acp-workers)) |
 | [플러그인 검사](https://astera.run/guide.ko.html#completion-plugins) | 플러그인이 Task의 변경을 내가 정한 규칙으로 검사하고 찾은 것을 알려 줍니다 |
 
 <div align="center">
@@ -122,11 +122,11 @@ Windows는 처음부터, macOS는 1.5.6부터입니다.
 
 ## 문서
 
-**Astera 쓰기**
 - [astera.run 가이드](https://astera.run/guide.ko.html): 모든 기능을 단계별로 설명합니다
 
 아래 문서는 영어로 되어 있습니다.
 
+**Astera 쓰기**
 - [일상 사용 가이드](docs/usage-guide.md): 세션, 계정, 다른 에이전트와 에이전트마다 지원하는 것, 예약 실행, 파일,
   미리보기, 복구, 설정
 - [How It Works](docs/how-it-works.md): 작업 기록, 설명 읽기, 구현 따라가기

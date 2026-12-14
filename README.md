@@ -62,7 +62,7 @@ Each name links to the page that covers it step by step, most of them in the [gu
 | [Smart Resume](https://astera.run/guide.html#smart-resume) | Starts that next session from a compact checkpoint instead of replaying the whole conversation. Off by default |
 | [Antigravity and OpenCode](docs/usage-guide.md#use-antigravity-and-opencode) | Their sessions open the same way, on their own sign-ins, and History lists their past conversations. The [agent list](docs/usage-guide.md#check-your-agents-in-the-agent-list) shows which agents are installed and ready |
 | [Model profiles](docs/usage-guide.md#start-opencode-on-a-model-profile) | Start OpenCode on a model from Ollama |
-| [MCP & Skills](https://astera.run/guide.html#mcp-skills) | Set up MCP servers, skills and commands once and share them across your accounts |
+| [MCP & Skills](https://astera.run/guide.html#mcp-skills) | Set up MCP servers and skills once and share them across your accounts |
 | [Agent profiles](https://astera.run/guide.html#agent-profiles) | Name a way of working: the accounts to roll through, the shared MCP servers to leave out, and how permissions are checked |
 
 <div align="center">
@@ -78,7 +78,7 @@ Each name links to the page that covers it step by step, most of them in the [gu
 | [Jobs](https://astera.run/guide.html#jobs) | A graph of dependent tasks that run on Claude Code or Codex, with builds, tests and cross-vendor reviews as completion checks. With **Auto-fix until the checks pass** on, a failed check goes back to the worker for repair until it passes or the retry limit is reached |
 | [Issue to pull request](https://astera.run/guide.html#github-lifecycle) | Start a Job from a GitHub issue and Astera carries it to a pull request whose CI is green and whose review found nothing blocking. Merging stays your call |
 | [Orchestration](https://astera.run/guide.html#orchestration) | Hand an agent the goal with the `astera-orchestration` skill and let it coordinate the workers |
-| [Reviewers and other agents](https://astera.run/guide.html#reviewers) | Choose which agent reviews the work, and hand a Task to an agent you registered, such as OpenCode ([external workers](https://astera.run/guide.html#acp-workers)) |
+| [Reviewers and other agents](https://astera.run/guide.html#reviewers) | Choose, for the whole app, which agent reviews the work, and hand a Task to an agent you registered, such as OpenCode ([external workers](https://astera.run/guide.html#acp-workers)) |
 | [Checks from plugins](https://astera.run/guide.html#completion-plugins) | A plugin checks a Task's changes by your own rules and reports what it found |
 
 <div align="center">
@@ -103,7 +103,7 @@ Each name links to the page that covers it step by step, most of them in the [gu
 | [Editor and files](https://astera.run/guide.html#workspace) | An editor, a file tree with git state, markdown preview, local history for deleted files, run configurations read from your build files, worktrees and pull requests, and Design Mode for pointing the agent at parts of your web page |
 | [Git](https://astera.run/guide.html#git) | Your repository beside the agents working in it: the commit graph, staging by file, hunk or line, branches and tags, merge and rebase, stashes, blame and Git-flow. The panel follows an agent's edits and commits as they happen |
 | [Search, problems and tests](https://astera.run/guide.html#workspace-search) | A command palette, go to file and find in files, opened from the search box in the title bar; problems from checks, reviews and language servers, and test results, in the bottom panel |
-| [Agent browser](https://astera.run/guide.html#optional) and [app workspace](https://astera.run/guide.html#agent-app) | The agent opens your dev server's pages, or runs your desktop app out of your sight, and checks them itself |
+| [Agent browser](https://astera.run/guide.html#optional) and [agent app workspace](https://astera.run/guide.html#agent-app) | The agent opens your dev server's pages, or runs your desktop app out of your sight, and checks them itself |
 | [Kubernetes](https://astera.run/guide.html#kubernetes) | The live cluster beside your manifests, pod logs, a shell in a container and port forwarding |
 | [Plugins](https://astera.run/guide.html#plugins) | Connect Astera to your tools through notifications, events, Job sources and completion checks, and add panels, sidebar views, status bar items and themes |
 | [Creative Hub](https://astera.run/guide.html#creative-hub) | Accounts for the creative platforms your agents use, Higgsfield first, kept apart from your Claude Code and Codex accounts |

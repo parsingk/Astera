@@ -63,7 +63,7 @@ Cada nombre enlaza con la página que lo explica paso a paso; la mayoría están
 | [Reanudación inteligente](https://astera.run/guide.html#smart-resume) | Empieza esa siguiente sesión desde un punto de control compacto en lugar de volver a cargar toda la conversación. Desactivada por defecto |
 | [Antigravity y OpenCode](docs/usage-guide.md#use-antigravity-and-opencode) | Sus sesiones se abren igual, con su propio inicio de sesión, y el Historial muestra sus conversaciones anteriores. La [lista de agentes](docs/usage-guide.md#check-your-agents-in-the-agent-list) indica qué agentes están instalados y listos |
 | [Perfiles de modelo](docs/usage-guide.md#start-opencode-on-a-model-profile) | Inicia OpenCode con un modelo de Ollama |
-| [MCP & Skills](https://astera.run/guide.html#mcp-skills) | Configura una vez los servidores MCP, las skills y los comandos, y compártelos entre tus cuentas |
+| [MCP & Skills](https://astera.run/guide.html#mcp-skills) | Configura una vez los servidores MCP y las skills, y compártelos entre tus cuentas |
 | [Perfiles de agente](https://astera.run/guide.html#agent-profiles) | Pon nombre a una forma de trabajar: las cuentas por las que rotar, los servidores MCP compartidos que dejar fuera y cómo se comprueban los permisos |
 
 <div align="center">
@@ -79,7 +79,7 @@ Cada nombre enlaza con la página que lo explica paso a paso; la mayoría están
 | [Jobs](https://astera.run/guide.html#jobs) | Un grafo de tareas dependientes que se ejecutan con Claude Code o con Codex, con compilaciones, pruebas y revisiones cruzadas entre proveedores como comprobaciones de finalización. Con **Corregir automáticamente hasta superar las comprobaciones** activado, una comprobación fallida vuelve al trabajador para que la repare, hasta que pasa o se alcanza el límite de reintentos |
 | [Del issue al pull request](https://astera.run/guide.html#github-lifecycle) | Empieza un Job desde un issue de GitHub y Astera lo lleva hasta un pull request con el CI en verde y una revisión sin nada que lo bloquee. La fusión sigue siendo decisión tuya |
 | [Orquestación](https://astera.run/guide.html#orchestration) | Pásale el objetivo a un agente con la skill `astera-orchestration` y deja que coordine a los trabajadores |
-| [Revisores y otros agentes](https://astera.run/guide.html#reviewers) | Elige qué agente revisa el trabajo y encarga una tarea a un agente que hayas registrado, como OpenCode ([trabajadores externos](https://astera.run/guide.html#acp-workers)) |
+| [Revisores y otros agentes](https://astera.run/guide.html#reviewers) | Elige, para toda la aplicación, qué agente revisa el trabajo y encarga una tarea a un agente que hayas registrado, como OpenCode ([trabajadores externos](https://astera.run/guide.html#acp-workers)) |
 | [Comprobaciones de plugins](https://astera.run/guide.html#completion-plugins) | Un plugin comprueba los cambios de una tarea según tus propias reglas e informa de lo que encuentra |
 
 <div align="center">
@@ -91,7 +91,7 @@ Cada nombre enlaza con la página que lo explica paso a paso; la mayoría están
 
 | | |
 |---|---|
-| [Programación](https://astera.run/guide.html#scheduling) | Ejecuta una sesión según un horario: un intervalo, o una regla diaria, semanal o mensual ([▶ grabación](https://github.com/parsingk/Astera/blob/main/assets/astera-demo-schedule.mp4)) |
+| [Ejecución programada](https://astera.run/guide.html#scheduling) | Ejecuta una sesión según un horario: un intervalo, o una regla diaria, semanal o mensual ([▶ grabación](https://github.com/parsingk/Astera/blob/main/assets/astera-demo-schedule.mp4)) |
 | [Slack](https://astera.run/guide.html#slack) | Un aviso cuando termina un turno, se alcanza un límite o hace falta tu respuesta, y tus respuestas vuelven a la sesión |
 | [Host](https://astera.run/guide.html#host) | Un proceso en segundo plano se encarga de las sesiones y los Jobs, así que siguen funcionando cuando cierras la ventana |
 | [CLI](https://astera.run/guide.html#headless-cli), [MCP](https://astera.run/guide.html#mcp), [SDK](https://astera.run/guide.html#sdk) | El comando `astera`, MCP y un SDK de TypeScript manejan los mismos Jobs desde una terminal, un CI, un agente o tu propio código |
@@ -104,9 +104,9 @@ Cada nombre enlaza con la página que lo explica paso a paso; la mayoría están
 | [Editor y archivos](https://astera.run/guide.html#workspace) | Un editor, un árbol de archivos con el estado de git, vista previa de markdown, historial local para archivos borrados, configuraciones de ejecución leídas de tus archivos de compilación, worktrees y pull requests, y Design Mode para señalarle al agente partes de tu página web |
 | [Git](https://astera.run/guide.html#git) | Tu repositorio junto a los agentes que trabajan en él: el grafo de commits, preparar cambios por archivo, hunk o línea, ramas y etiquetas, merge y rebase, stashes, blame y Git-flow. El panel sigue las ediciones y los commits de un agente a medida que ocurren |
 | [Búsqueda, problemas y pruebas](https://astera.run/guide.html#workspace-search) | Una paleta de comandos, Ir a un archivo y Buscar en los archivos, abiertos desde el cuadro de búsqueda de la barra de título; los problemas de comprobaciones, revisiones y servidores de lenguaje, y los resultados de las pruebas, en el panel inferior |
-| [Navegador del agente](https://astera.run/guide.html#optional) y [espacio de la app](https://astera.run/guide.html#agent-app) | El agente abre las páginas de tu servidor de desarrollo, o ejecuta tu aplicación de escritorio fuera de tu vista, y las comprueba él mismo |
+| [Navegador del agente](https://astera.run/guide.html#optional) y [espacio de trabajo de apps del agente](https://astera.run/guide.html#agent-app) | El agente abre las páginas de tu servidor de desarrollo, o ejecuta tu aplicación de escritorio fuera de tu vista, y las comprueba él mismo |
 | [Kubernetes](https://astera.run/guide.html#kubernetes) | El clúster en vivo junto a tus manifiestos, registros de pods, una shell en un contenedor y redirección de puertos |
-| [Plugins](https://astera.run/guide.html#plugins) | Conectan Astera con tus herramientas mediante notificaciones, eventos, fuentes de Jobs y comprobaciones de finalización, y añaden paneles, vistas de la barra lateral, elementos de la barra de estado y temas |
+| [Plugins](https://astera.run/guide.html#plugins) | Conecta Astera con tus herramientas mediante notificaciones, eventos, fuentes de Jobs y comprobaciones de finalización, y añade paneles, vistas de la barra lateral, elementos de la barra de estado y temas |
 | [Creative Hub](https://astera.run/guide.html#creative-hub) | Cuentas para las plataformas creativas que usan tus agentes, empezando por Higgsfield, separadas de tus cuentas de Claude Code y de Codex |
 | [Security & Access](https://astera.run/guide.html#security-access) | Un registro de lo que hicieron las llamadas a herramientas de los agentes, un [Sandbox](https://astera.run/guide.html#sandbox) que mantiene el trabajo de una sesión dentro de su carpeta, y [Findings](https://astera.run/guide.html#findings) sobre lo que necesita tu atención. El registro y el Sandbox están desactivados por defecto |
 | [Preferencias](https://astera.run/guide.html#preferences) | Siete temas, una interfaz en coreano, inglés, japonés y español, atajos que puedes reasignar y actualizaciones desde GitHub Releases |
@@ -123,11 +123,11 @@ detrás de cada paso. Empieza el trabajo con `/astera-task`. Desactivado por def
 
 ## Documentación
 
-**Usar Astera**
 - [Guía en astera.run](https://astera.run/guide.html): cada función, paso a paso (en inglés)
 
 Los documentos siguientes están en inglés.
 
+**Usar Astera**
 - [Guía de uso diario](docs/usage-guide.md): sesiones, cuentas, los otros agentes y qué admite cada uno, programación,
   archivos, vistas previas, recuperación y ajustes
 - [How It Works](docs/how-it-works.md): registrar una tarea, leer su explicación, seguir la implementación
