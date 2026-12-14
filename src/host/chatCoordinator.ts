@@ -7,9 +7,10 @@ import type { AcpSessionManager } from './acpSessions'
 
 /**
  * Starts a Run's chat coordinator and answers its session id. The create is asked as an unboxed caller, as the terminal
- * coordinator's is, with no `unattended` choice: the agent's permission prompts follow the app-wide permission setting. A
- * create that throws (the registration deleted or hidden, Enforce, a program that is not there) propagates, and the
- * command's start-failure path answers it as it answers any coordinator's.
+ * coordinator's is, with no `unattended` choice: the agent's permission prompts follow the app-wide permission setting.
+ * A create that throws (the registration deleted, Enforce, a program that is not there) propagates, and the command's
+ * start-failure path answers it as it answers any coordinator's. **A registration hidden since the Job was made is not
+ * refused here**: the ACP create has no such check, so hostOrchDeps' chat branch asks first, before any process starts.
  */
 export async function startChatCoordinator(
   d: { acp: Pick<AcpSessionManager, 'create'>; log?: (line: string) => void },

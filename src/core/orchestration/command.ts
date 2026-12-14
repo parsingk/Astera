@@ -2871,6 +2871,16 @@ async function agentRows(deps: OrchServerDeps): Promise<AgentRow[] | Reply> {
 const CHAT_COORDINATOR_NEEDS_MCP =
   'a chat coordinator uses the Astera tools, which need MCP access "Read and control" in Astera Settings (CLI tab)'
 
+/** Whether the MCP access setting is "Read and control". A setting that cannot be read is not control: the caller answers
+ *  the same refusal, so a Run start drops its start mark instead of throwing past it. */
+async function mcpIsControl(deps: Pick<OrchServerDeps, 'mcpAccess'>): Promise<boolean> {
+  try {
+    return (await deps.mcpAccess?.()) === 'control'
+  } catch {
+    return false
+  }
+}
+
 /** A Job-making command's agent coordinator (release step 2): `coordinatorAgent`, a registered Antigravity or OpenCode
  *  agent that coordinates the Job instead of an account, and `workerAccount`, the one Claude or Codex account the work it
  *  hands to Claude or Codex starts on. Both absent is `{}`. Nothing is started here: the Host starts the agent once the Job
@@ -2919,7 +2929,7 @@ async function coordinatorAgentArgs(
     // A chat coordinator is chosen on the computer that runs it, and works through the Astera tools (chat coordinator)
     if (caller.role === 'controller') return denied('a chat coordinator is chosen on the computer that runs it, not from a paired computer')
     if (!deps.acpSessions || deps.canStartChatCoordinator !== true) return conflict('a chat coordinator is started by the Astera Host')
-    if ((await deps.mcpAccess?.()) !== 'control') return conflict(CHAT_COORDINATOR_NEEDS_MCP)
+    if (!(await mcpIsControl(deps))) return conflict(CHAT_COORDINATOR_NEEDS_MCP)
   } else if (!deps.agentTerminals || deps.canStartAgentCoordinator === false)
     return conflict('an Antigravity or OpenCode coordinator is started by the Astera Host')
   // eligibleAgents keeps a sandboxed caller out of the worker role only, and the agent runs outside any sandbox (Ruling P1)
@@ -2932,7 +2942,7 @@ async function coordinatorAgentArgs(
   // with an agent that could never start
   if (entry === undefined || (await deps.agents?.registrationHidden?.(agentId)) === true)
     return bad(`${agentId} is not a registered agent that can coordinate`)
-  if (!entry.eligible) return conflict(`${agentId} cannot coordinate: ${entry.reason ?? 'not eligible'}`)
+  if (!entry.eligible) return conflict(`${agentId} cannot coordinate${chat ? ' from a chat' : ''}: ${entry.reason ?? 'not eligible'}`)
   if (workerAccountId !== null) {
     const account = (await deps.listAccounts()).find((a) => a.id === workerAccountId)
     if (account === undefined || (account.provider !== 'claude' && account.provider !== 'codex'))
@@ -3542,7 +3552,7 @@ export async function handleCommand(
       return conflict('a sandboxed Job cannot be coordinated by an Antigravity or OpenCode agent')
     // A chat coordinator works through the Astera tools: refused before the worktree when the MCP access was lowered since the Job
     const chatCoordinator = coord.kind === 'agent' && job.coordinatorAgentKind === 'chat'
-    if (chatCoordinator && (await deps.mcpAccess?.()) !== 'control') return conflict(CHAT_COORDINATOR_NEEDS_MCP)
+    if (chatCoordinator && !(await mcpIsControl(deps))) return conflict(CHAT_COORDINATOR_NEEDS_MCP)
     // **워크트리를 먼저 만든다.** 코디네이터를 띄운 뒤에 만들면 그 세션이 첫 명령을 부르는 사이에
     // 워크트리 없는 Run 을 보게 된다. 실패하면 아래 spawn 실패와 같은 처리다 — 아무것도 바꾸지
     // 않고 거절한다(run-start 라면 `pendingStart` 가 남는다).

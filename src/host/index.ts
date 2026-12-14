@@ -925,6 +925,15 @@ async function main(): Promise<void> {
   // policy is reviewed when an app attaches or leaves (`onAppsChanged` below, preflight finding 20) and when an app's
   // hold on a chat proc changes (the signal the Host's chats hear). Nothing runs until `start()`, before the server.
   const acpAppChanges = new Set<() => void>()
+  // Each chat's agent is handed the Astera tools as a stdio MCP server; a Host with no spawner has no shuttle, and its chats keep []
+  const chatTools = spawner
+    ? createChatTools({
+        entry: (id, token) =>
+          asteraMcpServer({ platform: process.platform, shuttlePath: spawner.orchEnvNow()?.cliPath ?? null, comSpec: process.env.ComSpec, sessionId: id, token, profileDir }),
+        register: (t, id, f) => mcpGateway.registerSession(t, id, f),
+        forget: (id) => mcpGateway.forgetSession(id)
+      })
+    : undefined
   acpSessions = createAcpSessionManager({
     profileDir,
     clientVersion: hostVersion,
@@ -953,17 +962,7 @@ async function main(): Promise<void> {
     // A new chat on a conversation is compared against its last session, a terminal's too (model profiles design 3.5)
     conversationBinding: (c) => agentTerminals.conversationBinding(c),
     modelProfiles: modelProfilePort,
-    // Each chat's agent is handed the Astera tools as a stdio MCP server; a Host with no spawner has no shuttle, and its chats keep []
-    ...(spawner
-      ? {
-          chatTools: createChatTools({
-            entry: (id, token) =>
-              asteraMcpServer({ platform: process.platform, shuttlePath: spawner.orchEnvNow()?.cliPath ?? null, comSpec: process.env.ComSpec, sessionId: id, token, profileDir }),
-            register: (t, id, f) => mcpGateway.registerSession(t, id, f),
-            forget: (id) => mcpGateway.forgetSession(id)
-          })
-        }
-      : {}),
+    ...(chatTools ? { chatTools } : {}),
     launch,
     log: (m) => log.write(m)
   })
@@ -1456,6 +1455,7 @@ async function main(): Promise<void> {
     // setting (read per call) is "control"
     acpSessionManager: acp,
     chatCoordinators: spawner !== null,
+    chatToolsAvailable: () => chatTools?.available?.() ?? false,
     mcpAccess: () => readMcpAccess(path.join(profileDir, 'app-settings.json')),
     // The agent terminal sessions (S5b Task 7): `sessions create --agent --kind terminal`, and `sessions list --acp`. Their
     // read, send and turn go through `sessions`, which joins their rows

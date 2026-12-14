@@ -1262,9 +1262,24 @@ describe('an agent coordinator', () => {
     const t = terminals()
     const act = vi.fn()
     const logs: string[] = []
-    const deps = hostOrchDeps(base({ act, local: fakeLocal(), agentTerminals: t, acpSessionManager: { create, stop }, chatCoordinators: true, log: (l) => void logs.push(l) }))
+    let effects = 0
+    const held: { id: string }[] = []
+    const rows = () => held as never
+    const deps = hostOrchDeps(base({ act, local: fakeLocal(), agentTerminals: t, onEffect: () => void (effects += 1), acpSessionManager: { create, stop, rows }, chatCoordinators: true, log: (l) => void logs.push(l) }))
     const chat = { runId: 'run_0123456789abcdef', cwd: 'D:/p', agentId: 'ext_0000a9a9', brief: 'B', kind: 'chat' as const }
     expect(await deps.startCoordinator!(chat)).toEqual({ sessionId: ACP })
+    // One mark for the start
+    expect(effects).toBe(1)
+    // A create that fails but leaves a session is marked; one that leaves none is not (a keyed retry runs again)
+    create.mockImplementationOnce(async () => {
+      held.push({ id: 'acp_00000000000b' })
+      throw new Error('the agent could not be started')
+    })
+    await expect(deps.startCoordinator!(chat)).rejects.toThrow('could not be started')
+    expect(effects).toBe(2)
+    create.mockRejectedValueOnce(Object.assign(new Error('no agent'), { code: 'NOT_FOUND' }))
+    await expect(deps.startCoordinator!(chat)).rejects.toThrow('no agent')
+    expect(effects).toBe(2)
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'ext_0000a9a9', prompt: 'B', startedBy: 'agent' }), { callerBoxed: false })
     expect(t.create).not.toHaveBeenCalled()
     await deps.stopCoordinator!(ACP, 'the run was stopped')
@@ -1278,8 +1293,21 @@ describe('an agent coordinator', () => {
     expect(logs.join('\n')).toContain(`coordinator ${ACP} could not be stopped`)
   })
 
+  it('refuses a chat start for a registration hidden since, and when no tools can be handed to a chat, before any process starts', async () => {
+    const create = vi.fn()
+    const manager = { create, stop: vi.fn(), rows: () => [] } as never
+    const chat = { runId: 'run_0123456789abcdef', cwd: 'D:/p', agentId: 'ext_0000a9a9', brief: 'B', kind: 'chat' as const }
+    const hidden = hostOrchDeps(base({ acpSessionManager: manager, chatCoordinators: true, agents: { registrationHidden: async () => true } as never }))
+    await expect(hidden.startCoordinator!(chat)).rejects.toThrow('is hidden, so it cannot coordinate a Run')
+    const noTools = hostOrchDeps(base({ acpSessionManager: manager, chatCoordinators: true, chatToolsAvailable: () => false }))
+    await expect(noTools.startCoordinator!(chat)).rejects.toThrow('ext_0000a9a9 cannot coordinate from a chat: Astera cannot hand its tools to a chat here')
+    expect(create).not.toHaveBeenCalled()
+    // A sandbox ask is refused first, as the terminal's is
+    await expect(noTools.startCoordinator!({ ...chat, sandbox: true } as never)).rejects.toThrow('never starts in a sandbox')
+  })
+
   it('can start a chat coordinator only with a spawner', () => {
-    const acpSessionManager = { create: vi.fn(), stop: vi.fn() } as never
+    const acpSessionManager = { create: vi.fn(), stop: vi.fn(), rows: () => [] } as never
     expect(hostOrchDeps(base({ acpSessionManager, chatCoordinators: true })).canStartChatCoordinator).toBe(true)
     expect(hostOrchDeps(base({ acpSessionManager })).canStartChatCoordinator).toBe(false)
     expect(hostOrchDeps(base({ acpSessionManager, chatCoordinators: false })).canStartChatCoordinator).toBe(false)

@@ -12070,7 +12070,7 @@ describe('run-create --coordinator-agent and --worker-account', () => {
   const ACP: ExternalReviewer = { id: 'ext_acp', name: 'My agent', command: '/opt/x', args: ['--acp'] }
   const person: Caller = { sessionId: '', role: 'cli' }
   const base = { objective: 'o', cwd: 'D:/p' }
-  const setup = (o: { agents?: false; terminals?: false; cannotStart?: true; sandboxed?: string; chat?: { mcp?: McpAccess; canStart?: boolean } } = {}) => {
+  const setup = (o: { agents?: false; terminals?: false; cannotStart?: true; sandboxed?: string; chat?: { mcp?: McpAccess; canStart?: boolean }; chatIneligible?: true } = {}) => {
     const create = vi.fn(async () => {
       throw new Error('nothing may be started')
     })
@@ -12086,7 +12086,21 @@ describe('run-create --coordinator-agent and --worker-account', () => {
       ...(o.agents === false
         ? {}
         : {
-            agents: createHostAgents({
+            agents: ((real) =>
+              o.chatIneligible !== true
+                ? real
+                : {
+                    ...real,
+                    // The list reads ext_acp as an agent with no chat coordinator path (a catalog row whose entry says so)
+                    command: async (c: Parameters<typeof real.command>[0]) => {
+                      const r = await real.command(c)
+                      if (c.cmd !== 'agents-list' || r.status !== 200) return r
+                      const rows = (r.body as { agentId: string; instances: { kind: string; id?: string }[] }[]).map((row) =>
+                        row.instances.some((i) => i.kind === 'external' && i.id === 'ext_acp') ? { ...row, agentId: 'claude' } : row
+                      )
+                      return { ...r, body: rows }
+                    }
+                  })(createHostAgents({
               checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
               registrations: async () => [AGY, ACP],
               platform: 'win32',
@@ -12097,7 +12111,7 @@ describe('run-create --coordinator-agent and --worker-account', () => {
               clientVersion: 'test',
               launch: OPEN_GATE,
               trusted: async (all) => new Set(all.map((r) => r.id))
-            })
+            }))
           }),
       ...(o.terminals === false ? {} : { agentTerminals: { create, list: () => [] } }),
       ...(o.cannotStart === true ? { canStartAgentCoordinator: false } : {}),
@@ -12229,6 +12243,26 @@ describe('run-create --coordinator-agent and --worker-account', () => {
     expect((await as(person, { ...base, coordinatorAgent: 'ext_agy', coordinatorKind: 'chat' })).status).toBe(200)
     expect(deps.getState().jobs[1]).toMatchObject({ coordinatorAgentId: 'ext_agy', coordinatorAgentKind: 'chat' })
     expect(create).not.toHaveBeenCalled()
+  })
+
+  it('a chat coordinator that is not eligible is refused with the chat wording', async () => {
+    const { deps, as } = setup({ chatIneligible: true })
+    const chat = { ...base, coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' }
+    expect(said(await as(person, chat))).toEqual([409, 'ext_acp cannot coordinate from a chat: Claude and Codex coordinate from their own sessions'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('a chat Job is refused as MCP access not control when the setting cannot be read', async () => {
+    const { deps, as } = setup()
+    deps.mcpAccess = async () => {
+      throw new Error('app-settings.json is unreadable')
+    }
+    const r = await as(person, { ...base, coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' })
+    expect([r.status, (r.body as { error: string }).error]).toEqual([
+      409,
+      'a chat coordinator uses the Astera tools, which need MCP access "Read and control" in Astera Settings (CLI tab)'
+    ])
+    expect(deps.getState().jobs).toEqual([])
   })
 
   it('terminal kind is the default and is stored as nothing', async () => {
@@ -12417,6 +12451,23 @@ describe('an agent coordinator is started where an account coordinator is', () =
     expect(deps.startCoordinator).not.toHaveBeenCalled()
     expect(deps.made).toEqual([])
     expect(deps.getState().jobs[0].pendingStart).toBe(true)
+  })
+
+  it('a chat Job\'s Run start with an unreadable MCP access setting is refused and drops its start mark', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps, { coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' })
+    const ok = deps.mcpAccess
+    deps.mcpAccess = async () => {
+      throw new Error('app-settings.json is unreadable')
+    }
+    const r = await as(deps, 'run-start', { run: jobId })
+    expect(r.status).toBe(409)
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    expect(deps.getState().runs[0]?.coordinatorStartingAt).toBeUndefined()
+    // The ▶ is not blocked: once the setting reads again the start goes through
+    deps.mcpAccess = ok
+    expect((await as(deps, 'run-start', { run: deps.getState().runs[0]?.id ?? jobId })).status).toBe(200)
+    expect(deps.startCoordinator).toHaveBeenCalledTimes(1)
   })
 
   it('run-create from the app passes the choice to the agent coordinator start, and a scheduled Job\'s Run starts with it too', async () => {

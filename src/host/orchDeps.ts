@@ -825,9 +825,12 @@ export function hostOrchDeps(a: {
   agentInput?: OrchServerDeps['agentInput']
   /** This Host's ACP session manager, which opens a chat coordinator and closes it (chat coordinator, Task 8). Absent: no
    *  chat coordinator is started, and an `acp_` coordinator is not closed here. */
-  acpSessionManager?: Pick<AcpSessionManager, 'create' | 'stop'>
+  acpSessionManager?: Pick<AcpSessionManager, 'create' | 'stop' | 'rows'>
   /** Whether this Host can start a chat coordinator: it has a spawner (index.ts passes `spawner !== null`). */
   chatCoordinators?: boolean
+  /** Whether a chat can be handed the Astera tools at all (the shuttle path exists, chatTools.ts). Absent: not asked. False: a
+   *  chat coordinator is refused before any process starts, as a terminal coordinator with no way to run `astera` is. */
+  chatToolsAvailable?: () => boolean
   /** The MCP access setting, read per call from this Host's app-settings.json (chat coordinator, Task 8): a chat coordinator
    *  works through the Astera tools, which only "control" allows. Absent: a chat coordinator is refused. */
   mcpAccess?: () => Promise<McpAccess>
@@ -1521,19 +1524,30 @@ export function hostOrchDeps(a: {
    */
   const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string }> => {
     if (s.agentId === undefined) return startAccountCoordinator(s)
+    // An agent runs outside any sandbox: a start that asks for one is refused, never run without it
+    if ((s as { sandbox?: unknown }).sandbox !== undefined) throw new Error('an Antigravity or OpenCode coordinator never starts in a sandbox')
     // A registered agent that coordinates from a chat (chat coordinator): the Host's ACP manager opens it, marked once it exists
     if (s.kind === 'chat') {
       const manager = a.acpSessionManager
       if (!manager || a.chatCoordinators !== true) throw new Error('this Astera Host cannot start a chat coordinator')
+      // Hidden after its Job was made: refused as a terminal coordinator is (host/agentTerminals.ts), before any process starts
+      if ((await a.agents?.registrationHidden?.(s.agentId)) === true) throw new Error(`${s.agentId} is hidden, so it cannot coordinate a Run`)
+      // A chat with no tools coordinates nothing: refused as a terminal coordinator with no way to run `astera` is
+      if (a.chatToolsAvailable?.() === false) throw new Error(`${s.agentId} cannot coordinate from a chat: Astera cannot hand its tools to a chat here`)
+      // A create that leaves a session behind is marked even when it failed, as the acpSessions wrapper marks it
       const create: typeof manager.create = async (o, c) => {
-        const row = await manager.create(o, c)
-        a.onEffect?.()
-        return row
+        const before = new Set(manager.rows().map((r) => r.id))
+        try {
+          const row = await manager.create(o, c)
+          a.onEffect?.()
+          return row
+        } catch (err) {
+          if (manager.rows().some((r) => !before.has(r.id))) a.onEffect?.()
+          throw err
+        }
       }
       return startChatCoordinator({ acp: { create }, log: a.log }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief })
     }
-    // An agent runs outside any sandbox: a start that asks for one is refused, never run without it
-    if ((s as { sandbox?: unknown }).sandbox !== undefined) throw new Error('an Antigravity or OpenCode coordinator never starts in a sandbox')
     if (!agentTerminals || a.specsDir === undefined)
       throw new Error('this Astera Host cannot start an Antigravity or OpenCode coordinator: it was started without the astera command')
     return startAgentCoordinator({ specsDir: a.specsDir, terminals: agentTerminals, log: a.log }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief, ...(s.limitResume !== undefined ? { limitResume: s.limitResume } : {}) })

@@ -25,6 +25,13 @@ describe('createChatTools', () => {
     expect(redactAgentText(`{"value":"${token}"}`, 500)).not.toContain(token)
   })
 
+  it('says whether any entry can be made, minting and registering nothing', () => {
+    const yes = rig()
+    expect(yes.tools.available?.()).toBe(true)
+    expect(yes.table.sessionOf('tok_1')).toBeNull()
+    expect(rig(() => null).tools.available?.()).toBe(false)
+  })
+
   it('hands one entry with a fresh token registered under the session', () => {
     const { table, tools, dir } = rig()
     const got = tools.hand('acp_1', dir)

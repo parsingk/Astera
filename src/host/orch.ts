@@ -628,6 +628,7 @@ export function createHostOrch(a: {
    *  `hostOrchDeps` with `chatCoordinators` and `mcpAccess`. Absent: no chat coordinator is started. */
   acpSessionManager?: Parameters<typeof hostOrchDeps>[0]['acpSessionManager']
   chatCoordinators?: boolean
+  chatToolsAvailable?: () => boolean
   mcpAccess?: Parameters<typeof hostOrchDeps>[0]['mcpAccess']
   /** This Host's model profile store and its Ollama check (model profiles design 3.3), passed through to `hostOrchDeps` as
    *  its `modelProfiles` (this `modelProfiles` is the `model-profiles-*` commands'). Absent: `sessions create
@@ -1015,6 +1016,7 @@ export function createHostOrch(a: {
       ...(a.agentTerminals ? { agentTerminals: a.agentTerminals } : {}),
       ...(a.acpSessionManager ? { acpSessionManager: a.acpSessionManager } : {}),
       ...(a.chatCoordinators !== undefined ? { chatCoordinators: a.chatCoordinators } : {}),
+      ...(a.chatToolsAvailable ? { chatToolsAvailable: a.chatToolsAvailable } : {}),
       ...(a.mcpAccess ? { mcpAccess: a.mcpAccess } : {}),
       ...(a.modelProfilePort ? { modelProfiles: a.modelProfilePort } : {}),
       ...(a.agentInput ? { agentInput: a.agentInput } : {}),

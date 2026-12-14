@@ -11,6 +11,8 @@ export interface ChatToolsPort {
   hand(sessionId: string, folder: string): readonly AcpMcpServerStdio[]
   /** Forgets the session's token. */
   drop(sessionId: string): void
+  /** Whether a chat can be handed the tools at all (a shuttle path exists): nothing is minted or registered to ask. */
+  available?(): boolean
 }
 
 export function createChatTools(d: {
@@ -31,6 +33,7 @@ export function createChatTools(d: {
       rememberSecretValues([token])
       return [entry]
     },
-    drop: (sessionId) => d.forget(sessionId)
+    drop: (sessionId) => d.forget(sessionId),
+    available: () => d.entry('acp_000000000000', 'probe') !== null
   }
 }
