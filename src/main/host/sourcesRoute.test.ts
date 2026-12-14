@@ -79,6 +79,16 @@ describe('createSourcesRoute', () => {
     ])
   })
 
+  it('sends the chat choice of a coordinator agent as coordinatorKind, and nothing for a terminal one', async () => {
+    const { route, sent } = host({ ...found, 'jobs-create-from-source': { status: 200, body: { id: 'job_1' } } })
+    await route.create({ source: 'github', item: '12', projectPath: 'D:/p', coordinatorAgent: 'ext_ag', workerAccount: 'acc_w', coordinatorKind: 'chat' })
+    await route.create({ source: 'github', item: '12', projectPath: 'D:/p', coordinatorAgent: 'ext_ag' })
+    expect(sent.filter((s) => s.cmd === 'jobs-create-from-source').map((s) => s.args)).toEqual([
+      { source: 'github', item: '12', project: 'proj_1', coordinatorAgent: 'ext_ag', workerAccount: 'acc_w', coordinatorKind: 'chat' },
+      { source: 'github', item: '12', project: 'proj_1', coordinatorAgent: 'ext_ag' }
+    ])
+  })
+
   it('sends the coordinator agent\'s limit-resume choice as the window gave it', async () => {
     const { route, sent } = host({ ...found, 'jobs-create-from-source': { status: 200, body: { id: 'job_1' } } })
     await route.create({ source: 'github', item: '12', projectPath: 'D:/p', coordinatorAgent: 'ext_ag', coordinatorLimitResume: { prompt: 'go on' } })

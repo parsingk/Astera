@@ -219,6 +219,22 @@ describe('the MCP server', () => {
     expect(calls.at(-1)?.args).not.toHaveProperty('coordinatorKind')
   })
 
+  it('create_job_from_source and create_job_from_issue send coordinatorKind as create_job does', async () => {
+    const { link, calls } = answering({
+      'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
+    })
+    const client = await connected(link)
+    const { tools } = await client.listTools()
+    for (const name of ['create_job_from_issue', 'create_job_from_source'])
+      expect(Object.keys((tools.find((t) => t.name === name)?.inputSchema as { properties: Record<string, unknown> }).properties), name).toContain('coordinatorAgentKind')
+    await client.callTool({ name: 'create_job_from_source', arguments: { source: 'github', itemId: '12', projectId: 'p1', coordinatorAgentId: 'ext_0a1b2c3d', coordinatorAgentKind: 'chat' } })
+    expect(calls.at(-1)).toMatchObject({ cmd: 'jobs-create-from-source' })
+    expect(calls.at(-1)?.args).toEqual({ source: 'github', item: '12', project: 'p1', coordinatorAgent: 'ext_0a1b2c3d', coordinatorKind: 'chat' })
+    await client.callTool({ name: 'create_job_from_issue', arguments: { projectId: 'p1', number: 7, coordinatorAgentId: 'ext_0a1b2c3d', coordinatorAgentKind: 'chat' } })
+    expect(calls.at(-1)).toMatchObject({ cmd: 'jobs-create-from-issue' })
+    expect(calls.at(-1)?.args).toMatchObject({ coordinatorAgent: 'ext_0a1b2c3d', coordinatorKind: 'chat' })
+  })
+
   it('create_job with neither still defaults coordinatorProvider to claude', async () => {
     const { link, calls } = answering({
       'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
