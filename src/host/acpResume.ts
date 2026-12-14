@@ -92,3 +92,11 @@ export function checkpointBriefing(turns: readonly ConvTurn[], o: { cwd: string;
     `Continue the work of an earlier Astera session in ${o.cwd}. Its record holds no conversation to carry over: inspect the folder and its git status before editing.`
   )
 }
+
+/** The first prompt of a checkpoint restart of a chat that coordinates a Run: the chat coordinator `brief` of that Run as
+ *  it stands now, then the old chat's conversation as a record (formatTabResume 'record': evidence, no editing
+ *  instructions). A record that holds no conversation leaves the brief alone. */
+export function coordinatorRestartPrompt(brief: string, turns: readonly ConvTurn[], o: { cwd: string; title: string | null; git: TabResumeInput['git'] }): string {
+  const record = formatTabResume(resumeInputOf(turns, o), 'record')
+  return record === null ? brief : `${brief}\n\n${record}`
+}

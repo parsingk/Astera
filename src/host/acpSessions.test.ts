@@ -1857,6 +1857,71 @@ describe('resume and checkpoint restart', () => {
     expect(m.gate.open(row.id)).toEqual([])
   })
 
+  describe('a checkpoint restart of a chat that coordinates a Run', () => {
+    const BRIEF = 'CHAT COORDINATOR BRIEF for run_9: coordinate it with the Astera tools.'
+    const lost = () => registered({ turns: [[{ update: text('half way') }, { sleepMs: 100 }, { exit: 3 }]] })
+
+    it('starts with the brief the lookup returns, then the old conversation as a record, with no editing instructions', async () => {
+      const { f, reg, rec } = lost()
+      const seen: string[] = []
+      const rekeys: Array<{ oldSessionId: string; newSessionId: string }> = []
+      const sentAtRekey: number[] = []
+      const { m } = managerOf([reg], {
+        coordinatorBrief: async (id) => (seen.push(id), BRIEF),
+        rekeyCoordinator: async (a) => (rekeys.push(a), sentAtRekey.push(promptsOf(rec()).length), true)
+      })
+      const old = await m.create({ agentId: AGENT_ID, cwd, title: 'Coordinator' }, { callerBoxed: false })
+      await m.send(old.id, 'coordinate the run')
+      await until(() => m.record(old.id)!.lifecycle === 'disconnected')
+      rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
+      const row = await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
+      expect(seen).toEqual([old.id])
+      const prompts = promptsOf(rec())
+      expect(prompts).toHaveLength(2)
+      expect(prompts[1].startsWith(BRIEF)).toBe(true)
+      expect(prompts[1]).toContain('- coordinate the run')
+      expect(prompts[1]).toContain('EARLIER CONVERSATION OF THE CHAT THIS ONE REPLACES')
+      expect(prompts[1]).not.toContain('BEFORE EDITING')
+      expect(prompts[1]).not.toContain('Continue from the current implementation')
+      expect(prompts[1]).not.toContain('Preserve the existing worktree')
+      // The slot named the new chat before the brief was sent (only the old chat's own prompt had gone)
+      expect(rekeys).toEqual([{ oldSessionId: old.id, newSessionId: row.id }])
+      expect(sentAtRekey).toEqual([1])
+    })
+
+    it('a session the lookup does not name gets exactly the ordinary briefing, and no slot moves', async () => {
+      const { f, reg, rec } = lost()
+      const rekeys: unknown[] = []
+      const { m } = managerOf([reg], { coordinatorBrief: async () => null, rekeyCoordinator: async (a) => (rekeys.push(a), true) })
+      const old = await m.create({ agentId: AGENT_ID, cwd, title: 'Other' }, { callerBoxed: false })
+      await m.send(old.id, 'fix the parser')
+      await until(() => m.record(old.id)!.lifecycle === 'disconnected')
+      rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
+      await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
+      const prompt = promptsOf(rec())[1]
+      expect(prompt).toContain('BEFORE EDITING')
+      expect(prompt).toContain('You are continuing an existing Astera session.')
+      expect(prompt).not.toContain('EARLIER CONVERSATION OF THE CHAT THIS ONE REPLACES')
+      expect(rekeys).toEqual([])
+    })
+
+    it('a lookup that throws is logged and the restart goes on with the ordinary briefing', async () => {
+      const { f, reg, rec } = lost()
+      const { m, logs } = managerOf([reg], {
+        coordinatorBrief: async () => {
+          throw new Error('state not readable')
+        }
+      })
+      const old = await m.create({ agentId: AGENT_ID, cwd, title: 'Other' }, { callerBoxed: false })
+      await m.send(old.id, 'fix the parser')
+      await until(() => m.record(old.id)!.lifecycle === 'disconnected')
+      rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
+      await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
+      expect(promptsOf(rec())[1]).toContain('BEFORE EDITING')
+      expect(logs.filter((l) => l.includes('the coordinator brief could not be read'))).toHaveLength(1)
+    })
+  })
+
   it('--checkpoint starts a new session restartOf the old one with the briefing as its first prompt', async () => {
     // UA-22: a new id, briefed from the old one's journal; the old one is closed and never reads as resumed
     const { f, reg, rec } = registered({ turns: [[{ update: text('half way') }, { sleepMs: 100 }, { exit: 3 }]] })

@@ -27,6 +27,7 @@ import { OrchestrationStore, isValidState, type OrchLoadResult } from '../core/o
 import { applyPendingReports, readPendingReports, type QueuedReport } from '../core/orchestration/pendingDrain'
 import { dispatchesHeldOnlyByReport, pendingReportsDirIn, reportedDispatchIdsOf } from '../core/orchestration/pendingReports'
 import { markCoordinatorNoTools, rekeyCoordinator, rekeyExternalCoordinator, writeOffDispatch, type OrchState } from '../core/orchestration/state'
+import { chatCoordinatorBriefOf } from '../core/orchestration/chatBrief'
 import { runningRunCount } from '../core/orchestration/running'
 import { isAcpSessionId } from '../core/acpSessions/ids'
 import { CHECK_TIMEOUT_MS, isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
@@ -435,6 +436,9 @@ export interface HostOrch extends OrchCall {
   rekeyCoordinatorSession(a: { oldSessionId: string; newSessionId: string }): Promise<boolean>
   /** False before the load; else whether a Run's coordinator or external coordinator slot names this session. */
   coordinatesAny(sessionId: string): boolean
+  /** The chat coordinator brief of the Run whose coordinator slot names this session, from the state as it is now; null
+   *  when none does (the Run finished, its Job is gone or not coordinated from a chat). */
+  coordinatorBriefOf(sessionId: string): Promise<string | null>
   /** A chat coordinator Astera started ended its first turn without an Astera tool call: its Runs get a warning stamp (one
    *  commit; none when already stamped). Never stops the chat or fails the Run. */
   coordinatorNoTools(a: { sessionId: string }): Promise<void>
@@ -1873,6 +1877,10 @@ export function createHostOrch(a: {
       if (!marked.ok || marked.value.length === 0) return
       await depsFor(throwaway(), HOST_ACTOR).setState(marked.state)
       for (const id of marked.value) a.log(`run=${id} coordinator ${e.sessionId} ended its first turn without an Astera tool call`)
+    },
+    coordinatorBriefOf: async (sessionId) => {
+      await ready()
+      return chatCoordinatorBriefOf(store.get(), sessionId)
     },
     rekeyCoordinatorSession: async (r) => {
       await ready()

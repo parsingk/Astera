@@ -963,6 +963,9 @@ async function main(): Promise<void> {
     conversationBinding: (c) => agentTerminals.conversationBinding(c),
     modelProfiles: modelProfilePort,
     ...(chatTools ? { chatTools } : {}),
+    // A checkpoint restart of a chat that coordinates a Run: its brief as the Run stands now, and the slot moved first
+    coordinatorBrief: (id) => orch.coordinatorBriefOf(id),
+    rekeyCoordinator: (a) => orch.rekeyCoordinatorSession(a),
     launch,
     log: (m) => log.write(m)
   })

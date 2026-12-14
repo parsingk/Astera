@@ -136,6 +136,7 @@ import { cleanNote, findingRevision, findingSourceOf, moveFinding } from '../pro
 import { isPathWithin } from '../files/tree'
 import { buildHandoverPrompt } from './handover'
 import { buildChatHandoverPrompt } from './chatHandover'
+import { coordinatorBriefInput } from './chatBrief'
 import { parseReviewFile, type ReviewIssueInput } from './review'
 import { nameForRun } from '../worktrees/naming'
 import type { Provider } from '../providers/meta'
@@ -3585,29 +3586,9 @@ export async function handleCommand(
     let afterAttach: (() => Promise<void>) | undefined
     try {
       const briefOf = chatCoordinator ? buildChatHandoverPrompt : buildHandoverPrompt
-      const brief = briefOf({
-        runId: target.id,
-        objective: job.objective,
-        concurrency: job.concurrency ?? DEFAULT_CONCURRENCY,
-        // 같은 이유로 `s` 가 아니다 — '실행' 이 방금 베껴 넣은 Task 들이 그 스냅샷에는 없다.
-        taskCount: base.tasks.filter((t) => t.runId === target.id).length,
-        // policyOf 로 판정한다, target.convergence !== undefined 가 아니다 — 손으로 고친
-        // "convergence": null 은 !== undefined 로는 정책이 있다고 잘못 읽혀 코디네이터 브리핑이
-        // "수렴 중인 Task 는 건드리지 말라"는 문단을 얻는데, 다른 모든 관문(reconciler.ts,
-        // core/orchestration/exec/validation.ts 의 startValidation)은 이미 이 실수를 policyOf 로 고쳐 두었다 — 여기만 남아
-        // 있었다(전체 브랜치 리뷰, Finding 2).
-        // **`s` 가 아니라 방금 만든 회차가 들어 있는 상태로 묻는다.** `s` 는 명령 진입 시점의
-        // 스냅샷이라 이 회차가 없고, 그러면 policyOf 가 회차를 찾지 못해 정책이 걸린 Job 도
-        // "정책 없음" 으로 읽힌다 — 코디네이터가 수렴 절 없는 브리핑을 받는다.
-        convergence: policyOf(base, { runId: target.id }) !== null,
-        githubLifecycle: job.github !== undefined,
-        jobId: job.id,
-        // An agent runs on no account: its planning section names the worker account it may use instead (release step 2)
-        ...(coord.kind === 'account'
-          ? { accountId: coord.id }
-          : // An empty worker account is none, as appCoordinatorOf reads an empty id
-            { coordinator: 'agent' as const, ...(job.workerAccountId ? { workerAccountId: job.workerAccountId } : {}) })
-      })
+      // 같은 이유로 `s` 가 아니라 `base` 다 — '실행' 이 방금 베껴 넣은 Task 들과 방금 만든 회차가 그 스냅샷에는 없다
+      // (Task 수도, policyOf 가 회차를 찾는 일도 그렇다). 입력은 coordinatorBriefInput 한 곳이 만든다.
+      const brief = briefOf(coordinatorBriefInput(base, job, target.id, coord))
       const spawned = await deps.startCoordinator(
         coord.kind === 'account'
           ? {
