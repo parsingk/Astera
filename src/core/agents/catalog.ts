@@ -130,7 +130,7 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
   acp({
     id: 'google-antigravity', name: 'Google Antigravity', publisher: 'Google', stage: 'stable', presetKey: 'antigravity',
     launch: { command: 'agy', args: ['acp'], transport: 'stdio' },
-    install: { docs: 'https://antigravity.google/docs/cli/install', commands: {
+    install: { docs: 'https://antigravity.google/docs/getting-started/', commands: {
       win32: 'irm https://antigravity.google/cli/install.ps1 | iex',
       darwin: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
       linux: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' } },
@@ -149,9 +149,9 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
     id: 'opencode', name: 'OpenCode', publisher: 'SST', stage: 'stable', presetKey: 'opencode',
     launch: { command: 'opencode', args: ['acp'], transport: 'stdio' },
     install: { docs: 'https://opencode.ai/docs', commands: {
-      win32: 'npm install -g opencode-ai',
-      darwin: 'curl -fsSL https://opencode.ai/install | bash',
-      linux: 'curl -fsSL https://opencode.ai/install | bash' } },
+      win32: 'npm install -g @opencode/cli',
+      darwin: 'curl -fsSL https://opencode.ai/v2/install | bash',
+      linux: 'curl -fsSL https://opencode.ai/v2/install | bash' } },
     upstream: { docs: 'https://opencode.ai/docs/cli/acp/', registryId: 'opencode' },
     modelProviderHints: ['ollama'],
   }),

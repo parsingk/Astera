@@ -283,7 +283,7 @@ describe('agents list and inspect: state', () => {
 
   it('gives the install command of opencode on win32', async () => {
     const rows = await rowsOf(list({}))
-    expect(rows.find((r) => r.agentId === 'opencode')!.install).toEqual({ docs: 'https://opencode.ai/docs', command: 'npm install -g opencode-ai' })
+    expect(rows.find((r) => r.agentId === 'opencode')!.install).toEqual({ docs: 'https://opencode.ai/docs', command: 'npm install -g @opencode/cli' })
   })
 
   it('says unsearched on Gemini when the search left no record', async () => {

@@ -138,7 +138,7 @@ describe('the install screen › Antigravity and OpenCode', () => {
     expect(buttonsOf(row).map(textOf)).toEqual(['setup.hideCommand', 'agentList.docs'])
     expect(elements(rowOf(tree, 'OpenCode')).some((e) => e.type === 'code')).toBe(false)
     tree = await press(row, 'agentList.docs')
-    expect(api.system.openExternal).toHaveBeenCalledWith('https://antigravity.google/docs/cli/install')
+    expect(api.system.openExternal).toHaveBeenCalledWith('https://antigravity.google/docs/getting-started/')
     // Hidden again by the same link
     tree = await press(rowOf(tree, 'Antigravity'), 'setup.hideCommand')
     expect(elements(rowOf(tree, 'Antigravity')).some((e) => e.type === 'code')).toBe(false)
@@ -148,7 +148,7 @@ describe('the install screen › Antigravity and OpenCode', () => {
   it('the command is this platform’s; a platform with none shows the docs link alone', async () => {
     api.platform = 'darwin'
     let tree = await press(rowOf(draw(), 'OpenCode'), 'setup.showCommand')
-    expect(textOf(elements(rowOf(tree, 'OpenCode')).find((e) => e.type === 'code'))).toBe('curl -fsSL https://opencode.ai/install | bash')
+    expect(textOf(elements(rowOf(tree, 'OpenCode')).find((e) => e.type === 'code'))).toBe('curl -fsSL https://opencode.ai/v2/install | bash')
     hooks.reset()
     api.platform = 'freebsd'
     tree = await press(rowOf(draw(), 'OpenCode'), 'setup.showCommand')

@@ -327,12 +327,12 @@ describe('customEntry', () => {
   })
   it('pins the official install commands of the ACP entries', () => {
     const g = (id: string) => catalogEntry(id)!.install
-    expect(g('google-antigravity')).toEqual({ docs: 'https://antigravity.google/docs/cli/install', commands: {
+    expect(g('google-antigravity')).toEqual({ docs: 'https://antigravity.google/docs/getting-started/', commands: {
       win32: 'irm https://antigravity.google/cli/install.ps1 | iex',
       darwin: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
       linux: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' } })
     expect(g('opencode')).toEqual({ docs: 'https://opencode.ai/docs', commands: {
-      win32: 'npm install -g opencode-ai', darwin: 'curl -fsSL https://opencode.ai/install | bash', linux: 'curl -fsSL https://opencode.ai/install | bash' } })
+      win32: 'npm install -g @opencode/cli', darwin: 'curl -fsSL https://opencode.ai/v2/install | bash', linux: 'curl -fsSL https://opencode.ai/v2/install | bash' } })
     const npm = (pkg: string) => ({ win32: `npm install -g ${pkg}`, darwin: `npm install -g ${pkg}`, linux: `npm install -g ${pkg}` })
     expect(g('gemini-cli')).toEqual({ docs: 'https://github.com/google-gemini/gemini-cli', commands: npm('@google/gemini-cli') })
     expect(g('github-copilot-cli')).toEqual({ docs: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli', commands: npm('@github/copilot') })
@@ -341,7 +341,7 @@ describe('customEntry', () => {
     expect(catalogEntry('codex')!.install).toBeUndefined()
   })
   it('gives the command of this platform only, and the docs alone where there is none', () => {
-    expect(installGuideFor(catalogEntry('opencode')!, 'win32')).toEqual({ docs: 'https://opencode.ai/docs', command: 'npm install -g opencode-ai' })
+    expect(installGuideFor(catalogEntry('opencode')!, 'win32')).toEqual({ docs: 'https://opencode.ai/docs', command: 'npm install -g @opencode/cli' })
     expect(installGuideFor(catalogEntry('opencode')!, 'freebsd')).toEqual({ docs: 'https://opencode.ai/docs' })
     expect(installGuideFor(catalogEntry('claude')!, 'win32')).toBeUndefined()
   })
