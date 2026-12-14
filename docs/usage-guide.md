@@ -200,6 +200,9 @@ To have an agent manage a whole Run from a chat, set MCP access to "Read and con
 **Chat** under **Coordinator session type** (Terminal unless you change it). A hidden agent is not offered, and a paired
 computer cannot be asked to use a chat coordinator.
 
+The job window's **Run** stays locked while a Job has no Task, so a Job made with a coordinator and no Task starts with
+`astera jobs run --id <jobId>`, or after you add one Task and press **Run** in the job window.
+
 While the coordinator is free, Astera sends it the Run's news as a message in the chat, so it does not need to check
 for it. If its first turn ends without using any Astera tool, the Run shows "The coordinator did not use the Astera
 tools" in its details, since the chat is then not coordinating anything. Closing the chat frees the Run's coordinator;
