@@ -1843,6 +1843,11 @@ export interface CoreApi {
     getFirstRunAsked(): Promise<boolean>
     /** It has been put to them. Answering and dismissing are the same thing here: it asks once. */
     markFirstRunAsked(): Promise<void>
+    /** Whether a session has ever been made here. False only on a new install (no settings file); the empty screen's
+     *  first-session guide shows while it is false. */
+    getFirstSessionMade(): Promise<boolean>
+    /** The first session tab appeared. */
+    markFirstSessionMade(): Promise<void>
     /** True once after main's load recovered app-settings.json from a damaged file (settings reset,
      *  permission prompts on); asking clears it. */
     takeRecoveryNotice(): Promise<boolean>

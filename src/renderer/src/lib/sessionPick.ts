@@ -40,6 +40,14 @@ export function untrustedIds(regs: readonly Pick<ExternalReviewer, 'id'>[], stat
   return new Set(regs.filter((r) => !trusted.has(r.id)).map((r) => r.id))
 }
 
+/** The registrations a session can start with: not hidden, and not known to be missing. The one rule behind the picker's
+ *  `missing` mark and the empty screen's guide (and the New Session gate that reads whether anything can start). */
+export function pickableIds(
+  regs: readonly Pick<ExternalReviewer, 'id' | 'hidden'>[], commandExists: Readonly<Record<string, boolean>>
+): ReadonlySet<string> {
+  return new Set(regs.filter((r) => r.hidden !== true && commandExists[r.id] !== false).map((r) => r.id))
+}
+
 const ORDER: readonly PickKind[] = ['claude', 'codex', 'antigravity', 'opencode', 'custom']
 
 export function sessionPickGroups(o: {

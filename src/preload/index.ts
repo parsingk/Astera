@@ -314,6 +314,8 @@ const api = {
     setTheme: invoke('settings.setTheme'),
     getFirstRunAsked: invoke('settings.getFirstRunAsked'),
     markFirstRunAsked: invoke('settings.markFirstRunAsked'),
+    getFirstSessionMade: invoke('settings.getFirstSessionMade'),
+    markFirstSessionMade: invoke('settings.markFirstSessionMade'),
     takeRecoveryNotice: invoke('settings.takeRecoveryNotice'),
     getDefaultSessionKind: invoke('settings.getDefaultSessionKind'),
     setDefaultSessionKind: invoke('settings.setDefaultSessionKind')

@@ -4845,5 +4845,11 @@ export const ko = {
   'agentList.role.coordinator': '코디네이터',
   'agentList.role.worker': '워커',
   'agentList.role.reviewer': '검토자',
-  'session.pick.agentList': '에이전트 목록…'
+  'session.pick.agentList': '에이전트 목록…',
+  'firstSession.installed': '설치된 에이전트',
+  'firstSession.signIn': '로그인',
+  'firstSession.signInText': '처음 쓰는 에이전트는 첫 세션에서 로그인합니다',
+  'firstSession.firstChat': '첫 대화',
+  'firstSession.firstChatText': '아래에서 새 세션을 시작하세요',
+  'firstSession.agentList': '에이전트 목록'
 } as const

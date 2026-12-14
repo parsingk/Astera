@@ -4644,5 +4644,11 @@ export const es: Catalog = {
   'agentList.role.coordinator': 'Coordinador',
   'agentList.role.worker': 'Worker',
   'agentList.role.reviewer': 'Revisor',
-  'session.pick.agentList': 'Lista de agentes…'
+  'session.pick.agentList': 'Lista de agentes…',
+  'firstSession.installed': 'Agentes instalados',
+  'firstSession.signIn': 'Iniciar sesión',
+  'firstSession.signInText': 'Los agentes nuevos inician sesión en su primera sesión',
+  'firstSession.firstChat': 'Primera conversación',
+  'firstSession.firstChatText': 'Empieza una sesión nueva abajo',
+  'firstSession.agentList': 'Lista de agentes'
 }

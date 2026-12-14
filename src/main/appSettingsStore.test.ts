@@ -75,7 +75,8 @@ describe('AppSettingsStore', () => {
     // 아직 묻지 않았다는 사실은 파일이 직접 말해야 한다(필드 주석 참조)
     expect(JSON.parse(await fs.readFile(nested, 'utf8'))).toEqual({
       lang: 'en',
-      firstRunAsked: false
+      firstRunAsked: false,
+      firstSessionMade: false
     })
   })
 
@@ -509,7 +510,8 @@ describe('닫은 업데이트 캠페인 id', () => {
       lang: 'en',
       dismissedCampaignId: 'c1',
       // 아직 묻지 않은 첫 실행 질문 — 없는 키가 "이미 물었다"라 이쪽이 파일에 남는다
-      firstRunAsked: false
+      firstRunAsked: false,
+      firstSessionMade: false
     })
     // 반대 순서도 — 캠페인을 닫은 뒤 언어를 바꿔도 닫은 기록이 남아야 한다
     await store.setLang('ko')
@@ -1477,5 +1479,27 @@ describe('workspaceFeatures', () => {
     await fs.writeFile(f, '{ not json', 'utf8')
     expect((await s.load()).recovered).toBe(true)
     expect(s.getWorkspaceFeatures()).toEqual(WORKSPACE_FEATURES_DEFAULTS)
+  })
+})
+
+describe('AppSettingsStore first session', () => {
+  it('is not made yet with no settings file, and the file says so only while unset', async () => {
+    const a = new AppSettingsStore(file())
+    await a.load()
+    expect(a.getFirstSessionMade()).toBe(false)
+    await a.setLang('en')
+    expect(JSON.parse(await fs.readFile(file(), 'utf8')).firstSessionMade).toBe(false)
+    await a.markFirstSessionMade()
+    expect(JSON.parse(await fs.readFile(file(), 'utf8')).firstSessionMade).toBeUndefined()
+    const b = new AppSettingsStore(file())
+    await b.load()
+    expect(b.getFirstSessionMade()).toBe(true)
+  })
+
+  it('is treated as made for a settings file without the key', async () => {
+    await fs.writeFile(file(), JSON.stringify({ lang: 'ko' }), 'utf8')
+    const store = new AppSettingsStore(file())
+    await store.load()
+    expect(store.getFirstSessionMade()).toBe(true)
   })
 })

@@ -4586,5 +4586,11 @@ export const en: Record<keyof typeof ko, string> = {
   'agentList.role.coordinator': 'Coordinator',
   'agentList.role.worker': 'Worker',
   'agentList.role.reviewer': 'Reviewer',
-  'session.pick.agentList': 'Agent list…'
+  'session.pick.agentList': 'Agent list…',
+  'firstSession.installed': 'Installed agents',
+  'firstSession.signIn': 'Sign in',
+  'firstSession.signInText': 'An agent you use for the first time signs in at the first session',
+  'firstSession.firstChat': 'First chat',
+  'firstSession.firstChatText': 'Start a new session below',
+  'firstSession.agentList': 'Agent list'
 }

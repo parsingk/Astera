@@ -4614,5 +4614,11 @@ export const ja: Catalog = {
   'agentList.role.coordinator': 'コーディネーター',
   'agentList.role.worker': 'ワーカー',
   'agentList.role.reviewer': 'レビュアー',
-  'session.pick.agentList': 'エージェント一覧…'
+  'session.pick.agentList': 'エージェント一覧…',
+  'firstSession.installed': 'インストール済みのエージェント',
+  'firstSession.signIn': 'ログイン',
+  'firstSession.signInText': '初めて使うエージェントは最初のセッションでログインします',
+  'firstSession.firstChat': '最初の会話',
+  'firstSession.firstChatText': '下から新しいセッションを開始してください',
+  'firstSession.agentList': 'エージェント一覧'
 }

@@ -100,6 +100,9 @@ import { ConfirmHost } from './components/ConfirmHost'
 import { CliMissingScreen } from './components/CliMissingScreen'
 import { CliInstallRows } from './components/CliInstallRows'
 import { FirstRunDialog } from './components/FirstRunDialog'
+import { FirstSessionGuide } from './components/FirstSessionGuide'
+import { guideAgentsOf, type GuideAgent } from './lib/firstSessionGuide'
+import { loadAgentPickData, pickableIds } from './lib/sessionPick'
 import type {
   OpenSessionTask,
   OrchHostGate,
@@ -1118,6 +1121,11 @@ export default function App(): React.JSX.Element {
    *  False only on a machine with no settings file at all, so an update never sees the modal
    *  (main/appSettingsStore.ts's firstRunAsked carries the whole rule). */
   const [firstRunAsked, setFirstRunAsked] = useState<boolean | null>(null)
+  /** Whether a session has ever been made here (main/appSettingsStore.ts's firstSessionMade): the empty screen's guide shows
+   *  while it is false. null until read, so nothing flashes in front of an existing user. */
+  const [firstSessionMade, setFirstSessionMade] = useState<boolean | null>(null)
+  /** What the guide lists; null until the agent list has arrived (a failed read leaves it null, so no guide). */
+  const [guideAgents, setGuideAgents] = useState<GuideAgent[] | null>(null)
   // Whether the Jobs sidebar view is showing — same convention as explorerOpen (toggleJobs mirrors
   // toggleExplorer below), just for the read-only orchestration view instead of the file tree.
   const [jobsOpen, setJobsOpen] = useState(() => savedAtStart?.panels.sidebar.view === 'jobs')
@@ -1518,6 +1526,10 @@ export default function App(): React.JSX.Element {
       .getFirstRunAsked()
       .then(setFirstRunAsked)
       .catch(() => setFirstRunAsked(true)) // could not tell — the quiet answer is the right one
+    void window.api.settings
+      .getFirstSessionMade()
+      .then(setFirstSessionMade)
+      .catch(() => setFirstSessionMade(true)) // could not tell — no guide is the quiet answer
     // A damaged settings file was reset at load, with permission prompts on. An error toast, because
     // it does not auto-dismiss: the person has to see that their settings changed.
     void announceSettingsRecovery(window.api.settings.takeRecoveryNotice, (key) => toast.error(tRef.current(key)))
@@ -3363,6 +3375,29 @@ export default function App(): React.JSX.Element {
    *  spawn's placement reads activePaneIdRef, so this one line is enough. */
   // ... or a paired Runtime to start one on: a controller with no CLI of its own still starts remote sessions. Read at
   // the call: the paired list is state declared further down.
+  // The first time the workbench has a tab while the flag says none was ever made: every way a session tab appears
+  // lands here. Never written when the flag is already true.
+  useEffect(() => {
+    if (firstSessionMade !== false || !layout) return
+    setFirstSessionMade(true)
+    void window.api.settings.markFirstSessionMade()
+  }, [firstSessionMade, layout])
+  // The guide's agents, read while the guide can show and again when Settings closes (an account or agent may have been added)
+  useEffect(() => {
+    if (firstSessionMade !== false || layout || showSettings) return
+    let alive = true
+    void (async () => {
+      const [list, pick] = await Promise.all([
+        window.api.agentList.read().catch(() => null),
+        loadAgentPickData(window.api).catch(() => null)
+      ])
+      if (!alive || list === null || !list.ok || pick === null) return
+      setGuideAgents(guideAgentsOf(list.rows, pickableIds(pick.regs, pick.detection.commandExists)))
+    })()
+    return () => {
+      alive = false
+    }
+  }, [firstSessionMade, layout, showSettings])
   const canStart = (): boolean => canStartSession({ cliInstalled: anyCliInstalled, pairedRuntimes: pairedRuntimes.length })
   const newInGroup = (paneId: string): void => {
     setActivePaneId(paneId)
@@ -7235,15 +7270,30 @@ export default function App(): React.JSX.Element {
                   place. Same guard as a group's '+' (newInGroup): with no CLI, pressing it does not open
                   the dialog */}
               {!layout && (
-                <button
-                  className="placeholder primary"
-                  disabled={!canStart()}
-                  onClick={() => {
-                    if (canStart()) setShowNew(true)
-                  }}
-                >
-                  {t('session.placeholder.start')}
-                </button>
+                <div style={{ margin: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+                  {firstSessionMade === false && guideAgents !== null && (
+                    <FirstSessionGuide
+                      agents={guideAgents}
+                      onOpenAgentList={() => {
+                        setSettingsTab('agentList')
+                        setShowSettings(true)
+                      }}
+                      onOpenAccounts={() => {
+                        setSettingsTab('accounts')
+                        setShowSettings(true)
+                      }}
+                    />
+                  )}
+                  <button
+                    className="placeholder primary"
+                    disabled={!canStart()}
+                    onClick={() => {
+                      if (canStart()) setShowNew(true)
+                    }}
+                  >
+                    {t('session.placeholder.start')}
+                  </button>
+                </div>
               )}
             </div>
             {/* 아래쪽 패널의 자리. 예전에는 탐색기 페인 안에 있었고 이름도 그랬지만, 이 패널은 탐색기의

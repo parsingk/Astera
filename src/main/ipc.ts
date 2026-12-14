@@ -7239,6 +7239,8 @@ export function registerIpc(
    *  file counts. */
   ipcMain.handle('settings.getFirstRunAsked', () => core.appSettings.getFirstRunAsked())
   ipcMain.handle('settings.markFirstRunAsked', () => core.appSettings.markFirstRunAsked())
+  ipcMain.handle('settings.getFirstSessionMade', () => core.appSettings.getFirstSessionMade())
+  ipcMain.handle('settings.markFirstSessionMade', () => core.appSettings.markFirstSessionMade())
   /** Whether this launch recovered app-settings.json from a damaged file — answered true once. */
   ipcMain.handle('settings.takeRecoveryNotice', () => core.appSettings.takeRecoveryNotice())
   ipcMain.handle('settings.getDefaultSessionKind', () => core.appSettings.getDefaultSessionKind())
