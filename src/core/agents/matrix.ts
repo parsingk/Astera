@@ -67,7 +67,7 @@ type RoleCheck = { eligible: true } | { eligible: false; reason: string }
 /** Whether any entry of the agent may take the role: one candidate per catalog agent, whatever its accounts or
  *  registrations. When none may, their reasons, each once. */
 function roleCheck(eligible: EligibleAgent[], agentId: string, role: Role): RoleCheck {
-  const mine = eligible.filter((e) => e.agentId === agentId && e.role === role)
+  const mine = eligible.filter((e) => e.agentId === agentId && e.role === role && e.kind !== 'chat')
   if (mine.some((e) => e.eligible)) return { eligible: true }
   if (mine.length === 0) return { eligible: false, reason: `nothing lists it for the ${role} role` }
   return { eligible: false, reason: [...new Set(mine.map((e) => e.reason ?? 'not eligible'))].join('; ') }

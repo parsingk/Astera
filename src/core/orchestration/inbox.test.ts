@@ -8,6 +8,8 @@ import {
   isResultMessage,
   nudgeTextOf,
   planNudges,
+  resultOf,
+  resultSubjectOf,
   stampResultMessages,
   type NudgeMemo,
   unattendedQuestions,
@@ -225,6 +227,11 @@ describe('unreadUpwardMail', () => {
   it('아직 유예 안에 있으면 깨우지 않는다', () => {
     const s = state({ runs: [withCoord()], messages: [mail()] })
     expect(unreadUpwardMail(s, { nowMs: T0 + STALE - 1, staleMs: STALE })).toEqual([])
+  })
+
+  it('never nudges a chat coordinator with an astera check line', () => {
+    const s = state({ runs: [withCoord({ coordinatorSessionId: 'acp_00000000000a' })], messages: [mail()] })
+    expect(unreadUpwardMail(s, { nowMs: T0 + STALE, staleMs: STALE })).toEqual([])
   })
 
   it('확인된 메일은 깨울 이유가 아니다 — ack 이 읽었다는 증거다', () => {
@@ -534,5 +541,12 @@ describe('nudgeTextOf', () => {
     expect(text).toContain('`astera tasks result`')
     expect(text).toContain('2 unread message(s)')
     expect(text).toContain('`astera check --wait`')
+  })
+})
+
+describe('resultOf', () => {
+  it('reads resultSubjectOf back', () => {
+    expect(resultOf({ subject: resultSubjectOf('t_9f', 2, 'failed') })).toEqual({ taskId: 't_9f', revision: 2, outcome: 'failed' })
+    expect(resultOf({ subject: 'something else' })).toBeNull()
   })
 })

@@ -52,6 +52,9 @@ export const ACP_CONTRACT: readonly { capability: Cap; evidence: Evidence }[] = 
   { capability: 'attachments', evidence: contract('src/core/acp/connection.test.ts') },
   { capability: 'attachments', evidence: contract('src/host/acpSessions.test.ts') },
   { capability: 'attachments', evidence: contract('src/core/orchestration/command.acpSessions.test.ts') },
+  // A fake ACP agent coordinates a Run from a chat through the stdio Astera tools it was handed (collabContract.test.ts)
+  { capability: 'chatCoordinator', evidence: contract('src/core/orchestration/collabContract.test.ts') },
+  { capability: 'mcp', evidence: contract('src/core/orchestration/collabContract.test.ts') },
 ]
 
 /** The records a capability of an agent rests on: its own, or, for a registered custom agent, which has none of its own,

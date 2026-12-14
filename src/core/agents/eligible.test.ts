@@ -44,6 +44,17 @@ describe('eligibleAgents', () => {
     expect(open.find((e) => e.ref === 'ext_0000beef')?.eligible).toBe(true)
   })
 
+  it('lists a terminal and a chat coordinator entry for each registered agent', () => {
+    const r = eligibleAgents(withRun(false), { runId: 'run_1', role: 'coordinator', rows: rows(), callerSandboxed: false })
+    const agy = r.filter((e) => e.ref === 'ext_0a1b2c3d')
+    expect(agy.map((e) => e.kind).sort()).toEqual(['chat', 'terminal'])
+    expect(agy.every((e) => e.eligible)).toBe(true)
+    const beef = r.filter((e) => e.ref === 'ext_0000beef')
+    expect(beef.find((e) => e.kind === 'terminal')).toMatchObject({ eligible: false, reason: expect.stringMatching(/^no terminal session: /) })
+    expect(beef.find((e) => e.kind === 'chat')).toMatchObject({ eligible: true, status: 'unverified' })
+    expect(r.filter((e) => e.instance.kind === 'account').every((e) => !('kind' in e))).toBe(true)
+  })
+
   // Universal agents Task 18: a Task of a Job's plan names its reviewer before the Job has a Run
   it('a Job id is read by that Job’s own sandbox, as for its Runs', () => {
     const plan = (sandboxed: boolean): OrchState => ({ ...withRun(sandboxed), runs: [] })
@@ -72,8 +83,8 @@ describe('eligibleAgents', () => {
       reason: expect.stringMatching(/sandbox/)
     })
     // Unsupported: the catalog's reason for it
-    const coord = r.find((e) => e.ref === 'ext_0000beef' && e.role === 'coordinator')!
-    expect(coord).toMatchObject({ eligible: false, status: 'unsupported', statusReason: expect.stringMatching(/coordinator/) })
+    const coord = r.find((e) => e.ref === 'ext_0000beef' && e.role === 'coordinator' && e.kind === 'terminal')!
+    expect(coord).toMatchObject({ eligible: false, status: 'unsupported', statusReason: expect.stringMatching(/chat session/) })
     for (const e of r) expect(e.status === 'supported' ? e.statusReason === undefined : typeof e.statusReason === 'string').toBe(true)
   })
 
@@ -92,12 +103,12 @@ describe('eligibleAgents', () => {
 
   it('role coordinator lists the claude and codex accounts and the registered terminal agent, and no other external agent', () => {
     const r = eligibleAgents(emptyState(), { role: 'coordinator', rows: rows(), callerSandboxed: false })
-    const ok = r.filter((e) => e.eligible)
+    const ok = r.filter((e) => e.eligible && e.kind !== 'chat')
     expect(new Set(ok.map((e) => e.agentId))).toEqual(new Set(['claude', 'codex', 'google-antigravity']))
     expect(ok.map((e) => e.ref).sort()).toEqual(['acc_c1', 'acc_c2', 'acc_x1', 'ext_0a1b2c3d'])
     // Antigravity's own terminal session coordinates on contract records only (its app-started run waits for its quota reset); the custom registration stays out
     expect(ok.find((e) => e.agentId === 'google-antigravity')).toMatchObject({ status: 'unverified', statusReason: 'terminal sessions only; contract tests only' })
-    expect(r.find((e) => e.ref === 'ext_0000beef' && e.role === 'coordinator')).toMatchObject({ eligible: false })
+    expect(r.find((e) => e.ref === 'ext_0000beef' && e.role === 'coordinator' && e.kind === 'terminal')).toMatchObject({ eligible: false })
     const no = r.filter((e) => !e.eligible)
     expect(no.length).toBeGreaterThan(0)
     for (const e of no) expect(e.reason).toBeTruthy()

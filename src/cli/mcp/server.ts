@@ -24,6 +24,7 @@ import { openMcpRuntimes, type McpRuntimes } from './remoteLink'
 import { hostSaysSandboxed, inAgentSession, rememberedSandboxed } from '../callerSandboxed'
 import { remoteTarget } from '../../core/remote/targets'
 import { resolveRuntime } from '../runtimes'
+import { MCP_COORDINATOR_COMMANDS } from '../../core/orchestration/mcpCoordinator'
 import { LIST_LIMIT, cursorOffset, orderAndCut } from './lists'
 import { registerPrompts, registerResources } from './resources'
 import { SESSION_TEXT_CAP, capSession, redactRows } from './sessionText'
@@ -286,6 +287,10 @@ async function sessionKind(link: HostLink, t: ToolDef, id: unknown): Promise<str
   return typeof session?.kind === 'string' ? session.kind : undefined
 }
 
+/** A link whose every call is marked as made for a `tools/call`, so the Host can tell a tool's use from the reads a resources
+ *  listing makes when a client connects (the first-turn warning of a chat coordinator). */
+const asToolCalls = (l: HostLink): HostLink => ({ call: (cmd, args, request) => l.call(cmd, args, request, { tool: true }), close: () => l.close() })
+
 /** The one read path under a tool and a resource (MCP P2-A), so they cannot drift: the Host call, the
  *  refusal mapped to its CLI code, then the public allowlist, the check-output drop and the redaction.
  *  `tool` names the tool whose result this is, for the output redaction that is per tool. */
@@ -349,6 +354,7 @@ async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown
   // MCP session starts in a registered project's root.
   if (
     t.name === 'create_job' ||
+    t.name === 'start_run' ||
     t.name === 'create_session' ||
     ((t.name === 'list_jobs' || t.name === 'list_sessions') && input.projectId !== undefined)
   ) {
@@ -493,6 +499,9 @@ async function runtimeTool(runtimes: McpRuntimes | undefined, t: ToolDef, input:
 async function linkForCall(a: { link: HostLink; runtimes?: McpRuntimes }, t: ToolDef, input: Record<string, unknown>): Promise<HostLink | CallToolResult> {
   if (typeof input.runtimeId !== 'string') return a.link
   const cmd = t.cmdFor?.(input) ?? t.cmd
+  // The chat that coordinates a Run is on this computer: a Runtime's Host cannot tell which chat calls it
+  if (MCP_COORDINATOR_COMMANDS.has(cmd))
+    return errorResult('RUNTIME_CAPABILITY_MISSING', `${t.name} works on this computer only: it needs the chat that coordinates the Run`)
   if (remoteTarget(cmd) === 'no')
     return errorResult('RUNTIME_CAPABILITY_MISSING', `${t.name} works on this machine only; leave runtimeId out`)
   if (!a.runtimes) return errorResult('RUNTIME_CAPABILITY_MISSING', 'this MCP server reaches no paired Runtime')
@@ -530,7 +539,7 @@ export function createMcpServer(a: { link: HostLink; version: string; log(m: str
           chosen === null
             ? await runtimeTool(a.runtimes, t, input)
             : isLink(chosen)
-              ? await runTool(chosen, t, input, memory)
+              ? await runTool(asToolCalls(chosen), t, input, memory)
               : chosen
         if (a.debug) a.log(`${t.name}: ${result.isError ? errorCodeOf(result) : 'ok'}`)
         return result
@@ -606,10 +615,10 @@ export async function serveMcp(a: {
   let idle: () => void = () => {}
   /** A link whose calls count toward the drain: this machine's Host's, and each paired Runtime's (review M8). */
   const counted = (l: HostLink): HostLink => ({
-    async call(cmd, args, request) {
+    async call(cmd, args, request, opts) {
       inFlight++
       try {
-        return await l.call(cmd, args, request)
+        return await l.call(cmd, args, request, opts)
       } finally {
         inFlight--
         if (inFlight === 0) idle()

@@ -5,6 +5,7 @@
 import type { ConnectFailure, HostConnection } from '../../core/host/connect'
 import { HOST_FEATURE_MCP, HOST_FEATURE_ORCH } from '../../core/host/protocol'
 import type { HostAnswer } from '../run'
+import { isAcpSessionId } from '../../core/acpSessions/ids'
 import type { CliErrorCode } from '../../core/orchestration/cliOutput'
 
 /** A call that got no answer. The local link names the four codes below; a paired Runtime's link (remoteLink.ts) names
@@ -12,7 +13,9 @@ import type { CliErrorCode } from '../../core/orchestration/cliOutput'
 export type LinkFailure = { code: CliErrorCode; message: string }
 
 export interface HostLink {
-  call(cmd: string, args: Record<string, unknown>, request?: string): Promise<HostAnswer | LinkFailure>
+  /** `opts.tool`: the call is made for an MCP `tools/call`, which the Host counts as the session using an Astera tool (the first-turn
+   *  warning). The reads a resources listing or a prompt makes do not say so. */
+  call(cmd: string, args: Record<string, unknown>, request?: string, opts?: { tool?: true }): Promise<HostAnswer | LinkFailure>
   close(): void
 }
 
@@ -21,7 +24,18 @@ const isFailure = (c: HostConnection | ConnectFailure): c is ConnectFailure => '
 /** The commands sent with the session the server serves (plugin agent tools design §2): a plugin tool call, which asks
  *  whose call it is, and `tasks-delegate`, `tasks-revise`, `tasks-review` and `tasks-cancel` (universal agents Tasks 10,
  *  12, 13 and 14), which an agent may send only for a Run its session coordinates. */
-const SESSION_COMMANDS: ReadonlySet<string> = new Set(['plugins-call', 'tasks-delegate', 'tasks-revise', 'tasks-review', 'tasks-cancel'])
+const SESSION_COMMANDS: ReadonlySet<string> = new Set([
+  'plugins-call',
+  'tasks-delegate',
+  'tasks-revise',
+  'tasks-review',
+  'tasks-cancel',
+  // the four a chat sends as its Run's coordinator (ACP chat coordinator Task 3)
+  'run-create',
+  'reply',
+  'gate-create',
+  'worker-start'
+])
 
 export function openHostLink(a: {
   connect(): Promise<HostConnection | ConnectFailure>
@@ -32,8 +46,8 @@ export function openHostLink(a: {
    *  (40 s), so the default leaves it 10 s for the Host's answer. */
   timeoutMs?: number
   /** The agent session this server serves, as its client passed it (`ASTERA_SESSION`, `ASTERA_GATEWAY_TOKEN`): sent with
-   *  the plugin tool commands and `tasks-delegate` alone (SESSION_COMMANDS), which ask whose call it is (plugin agent
-   *  tools design §2). Every other call stays sessionless, as an MCP call always was. */
+   *  the plugin tool commands, `tasks-delegate` and the rest (SESSION_COMMANDS), which ask whose call it is (plugin agent
+   *  tools design §2), and with every call when it is a chat's (`acp_`). Any other call stays sessionless, as an MCP call always was. */
   identity?: { session: string; token?: string }
 }): HostLink {
   // 50 s: Cursor cuts a tool call at 60 s and Codex documents 60 s as its default, so answering
@@ -91,7 +105,7 @@ export function openHostLink(a: {
   }
 
   return {
-    async call(cmd, args, request) {
+    async call(cmd, args, request, opts) {
       if (closed) return { code: 'HOST_NOT_RUNNING', message: 'the MCP server is shutting down' }
       if (conn === null) conn = open()
       const mine = conn
@@ -120,8 +134,8 @@ export function openHostLink(a: {
           clearTimeout(timer)
           resolve(r)
         })
-        const who = SESSION_COMMANDS.has(cmd) && a.identity !== undefined ? a.identity : { session: '' }
-        l.c.call({ t: 'orch-call', call, cmd, args, session: who.session, ...(who.token !== undefined ? { token: who.token } : {}), ...(request !== undefined ? { request } : {}) })
+        const who = a.identity !== undefined && (SESSION_COMMANDS.has(cmd) || isAcpSessionId(a.identity.session)) ? a.identity : { session: '' }
+        l.c.call({ t: 'orch-call', call, cmd, args, session: who.session, ...(who.token !== undefined ? { token: who.token } : {}), ...(request !== undefined ? { request } : {}), ...(who.token !== undefined && opts?.tool === true ? { tool: true } : {}) })
       })
     },
     close() {

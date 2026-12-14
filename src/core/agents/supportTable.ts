@@ -18,6 +18,7 @@ const WORD: Readonly<Record<Availability, string>> = {
 const COLUMNS: readonly { title: string; of: (c: AgentCapabilities) => Capability<unknown> }[] = [
   { title: 'Interactive', of: c => c.roles.interactive },
   { title: 'Coordinator', of: c => c.roles.coordinator },
+  { title: 'Chat coordinator', of: c => c.chatCoordinator },
   { title: 'Worker', of: c => c.roles.worker },
   { title: 'Reviewer', of: c => c.roles.reviewer },
   { title: 'Streaming', of: c => c.streaming },

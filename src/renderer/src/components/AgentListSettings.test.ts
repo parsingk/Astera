@@ -561,6 +561,21 @@ describe('Settings › 에이전트 목록 details', () => {
     expect(lines('Antigravity')).toEqual([])
   })
 
+  it('shows a chat coordinator line for an ACP row, unverified', async () => {
+    const withChat = ROWS.map((r) => (r.agentId === 'google-antigravity' ? { ...r, chatCoordinator: { role: 'coordinator', eligible: true, status: 'unverified' } as AgentRow['roles']['coordinator'] } : r))
+    let tree = await shown(withChat)
+    tree = await openName(tree, 'Antigravity')
+    const lines = elements(lineOf(draw(), 'Antigravity').props.children).filter((e) => e.props.className === 'settings-row').map((e) => kids(e).map(textOf).join(' = '))
+    expect(lines).toContain('agentList.detail.chatCoordinator = session.pick.unverified')
+  })
+  it('shows no chat coordinator line for Claude or Codex', async () => {
+    let tree = await shown()
+    tree = await openName(tree, 'Claude Code')
+    const lines = elements(lineOf(draw(), 'Claude Code').props.children).filter((e) => e.props.className === 'settings-row').map((e) => kids(e).map(textOf).join(' = '))
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.some((l) => l.startsWith('agentList.detail.chatCoordinator'))).toBe(false)
+  })
+
   it('the last Test line says version too old, or ready, as the row does', async () => {
     const day = `${new Date(AT).getFullYear()}-${pad(new Date(AT).getMonth() + 1)}-${pad(new Date(AT).getDate())} ${hhmm(AT)}`
     const old: AgentRow = { ...ROWS[5], state: 'too-old', instances: [ext(GEM, { trusted: true, state: 'too-old', lastCheck: check({ ok: false, kind: 'too-old', version: '0.1.0' }) })] }

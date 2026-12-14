@@ -29,6 +29,7 @@ import { createTokenSources, tokenOwnerOf } from './tokens/sources'
 import { readAuditPolicy } from '../core/audit/policy'
 import { keepPruning } from '../core/audit/store'
 import { createGatewayHub } from './gateway/hub'
+import { sessionOfOwner as ownerSession } from './gateway/owners'
 import { createUseRecorder, recordPush, recordingGhRunner, workOfSession } from './credentials/recordUses'
 import { createHostCredentials } from './credentials/commands'
 import { createHostFindings } from './findings/commands'
@@ -77,6 +78,8 @@ import { completeWindowsPath } from '../core/sessions/windowsPath'
 import { PtyRegistry } from './registry'
 import { createConhostReaper, reapWindowsConsoleHosts } from './conhostReaper'
 import { createRemoteSessions, type RemoteSessions } from './remoteSessions'
+import { createChatTools } from './chatTools'
+import { asteraMcpServer } from '../core/acp/mcpServer'
 import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
@@ -106,6 +109,8 @@ import { outcomeOf } from '../core/orchestration/running'
 import { makeDescriptors } from '../core/providers/descriptor'
 import { readRange } from '../core/git/range'
 import { createHostOrch } from './orch'
+import { chatNewsPort } from './chatNewsPort'
+import { chatSlotHolders, watchChatCoordinators, type ChatCoordinatorWatch } from './chatCoordinatorWatch'
 import { composeHostDriving } from './drivingWiring'
 import { composeHostRolling } from './rollingWiring'
 import { hostFeatures } from './features'
@@ -329,10 +334,7 @@ async function main(): Promise<void> {
     secrets: agentSecrets(agentStore),
     recordUse: (u) => useRecorder.record(u)
   })
-  const sessionOfOwner = (ownerId: string): string | undefined => {
-    const meta = registry.metaOf(ownerId) ?? procs.list().find((e) => e.id === ownerId)?.meta ?? null
-    return meta && (meta.kind === 'session' || meta.kind === 'chat' || meta.kind === 'agent') ? meta.id : undefined
-  }
+  const sessionOfOwner = (ownerId: string): string | undefined => ownerSession(ownerId, { registry, procs, acp: () => acpSessions })
   const mcpGateway = createGatewayHub({
     profileDir,
     ptys: registry,
@@ -372,6 +374,7 @@ async function main(): Promise<void> {
   /** The Host's ACP agent sessions (S5 Task 9): built beside the session registries below, started before the server
    *  answers and disposed on the way out. Declared here so the way out reads it even if it comes first. */
   let acpSessions: AcpSessionManager | null = null
+  let chatWatch: ChatCoordinatorWatch | null = null
   /** Every way out goes through here, and it ends the process whatever happened on the way. An earlier
    *  version put `process.exit(0)` after `killAll()` inside a `.then()` that nothing caught, and on
    *  win32 that was not theoretical: node-pty's ConPTY kill runs a helper process to enumerate the
@@ -424,6 +427,7 @@ async function main(): Promise<void> {
     remoteSessions?.dispose()
     // A revoke's pause still waiting to be retried is dropped (remote governance R7-2): the next Host starts with no
     // timer, and the client stays revoked on disk. Never throws.
+    chatWatch?.close()
     orch.dispose()
     // Before the close, so a Host that is on its way out is not offered up as one to end. A failure
     // here costs nothing: the app checks the executable behind the pid before acting on it, and a
@@ -664,7 +668,9 @@ async function main(): Promise<void> {
       slack: slackSdk !== null,
       workspace: workspaceSupported(process.platform),
       // The specs folder rides the spawner (below), and agentTerminals is built for every Host: orchDeps' own condition
-      agentCoordinator: spawner !== null
+      agentCoordinator: spawner !== null,
+      // A chat coordinator rides the spawner as the agent coordinator does (its tools come through the `astera mcp serve` stdio shuttle and the Host connection)
+      chatCoordinator: spawner !== null
     })
 
   // **The Host drives Jobs** (S4+S5 §4, §5.1): its own checks, the dispatch loop and its triggers, and
@@ -682,6 +688,9 @@ async function main(): Promise<void> {
         procs,
         spawner,
         agentTurn: (id) => agentTerminals.turnOf(id),
+        acp: () => acpSessions,
+        // A Run's news to a chat coordinator; the input is built below, read when the loop runs
+        chat: chatNewsPort({ acp: () => acpSessions, input: () => agentInput }),
         worktrees,
         orch: () => orch,
         server: () => server,
@@ -916,6 +925,15 @@ async function main(): Promise<void> {
   // policy is reviewed when an app attaches or leaves (`onAppsChanged` below, preflight finding 20) and when an app's
   // hold on a chat proc changes (the signal the Host's chats hear). Nothing runs until `start()`, before the server.
   const acpAppChanges = new Set<() => void>()
+  // Each chat's agent is handed the Astera tools as a stdio MCP server; a Host with no spawner has no shuttle, and its chats keep []
+  const chatTools = spawner
+    ? createChatTools({
+        entry: (id, token) =>
+          asteraMcpServer({ platform: process.platform, shuttlePath: spawner.orchEnvNow()?.cliPath ?? null, comSpec: process.env.ComSpec, sessionId: id, token, profileDir }),
+        register: (t, id, f) => mcpGateway.registerSession(t, id, f),
+        forget: (id) => mcpGateway.forgetSession(id)
+      })
+    : undefined
   acpSessions = createAcpSessionManager({
     profileDir,
     clientVersion: hostVersion,
@@ -944,6 +962,10 @@ async function main(): Promise<void> {
     // A new chat on a conversation is compared against its last session, a terminal's too (model profiles design 3.5)
     conversationBinding: (c) => agentTerminals.conversationBinding(c),
     modelProfiles: modelProfilePort,
+    ...(chatTools ? { chatTools } : {}),
+    // A checkpoint restart of a chat that coordinates a Run: its brief as the Run stands now, and the slot moved first
+    coordinatorBrief: (id) => orch.coordinatorBriefOf(id),
+    rekeyCoordinator: (a) => orch.rekeyCoordinatorSession(a),
     launch,
     log: (m) => log.write(m)
   })
@@ -1432,6 +1454,13 @@ async function main(): Promise<void> {
     // The ACP agent sessions and their permission cards (S5 Task 9): `sessions create --agent`, and the sessions and chats
     // commands of an `acp_` id
     acpSessions: acp,
+    // The same manager opens a chat coordinator and closes it; only a Host with a spawner starts one, and only while the MCP access
+    // setting (read per call) is "control"
+    acpSessionManager: acp,
+    chatCoordinators: spawner !== null,
+    chatToolsAvailable: () => chatTools?.available?.() ?? false,
+    onChatCoordinator: (id) => chatWatch?.arm(id),
+    mcpAccess: () => readMcpAccess(path.join(profileDir, 'app-settings.json')),
     // The agent terminal sessions (S5b Task 7): `sessions create --agent --kind terminal`, and `sessions list --acp`. Their
     // read, send and turn go through `sessions`, which joins their rows
     agentTerminals,
@@ -1448,7 +1477,7 @@ async function main(): Promise<void> {
     // have to ask this Host for and could be told nothing about (design §6). A worker session is a
     // pty, so only `registry` is read: a line process is a chat session, and no `Dispatch.sessionId`
     // ever names one. `meta.id` is the app's own id for the session, which is what a Dispatch holds.
-    aliveSessionIds: () => registry.aliveSessionIds(),
+    aliveSessionIds: () => new Set([...registry.aliveSessionIds(), ...chatSlotHolders(acpSessions)]),
     act: (name, args) => server.act(name, args),
     hasApp: () => server.hasApp(),
     // Every commit goes to the clients, so the app can swap its mirror (design §5). Greeted sockets
@@ -1756,12 +1785,22 @@ async function main(): Promise<void> {
   // S5 Task 9: the ACP sessions' records, read and mapped before any client can ask for one (nothing is spawned or
   // prompted again: restartMapping). A registry that cannot be read is logged; new sessions still start.
   await acp.start().catch((err) => log.write(`the ACP agent sessions could not be read: ${String(err)}`))
+  // A chat coordinator that is closed or failed frees its Run's slot; a disconnected one keeps it (design call 12).
+  chatWatch = watchChatCoordinators({
+    acp,
+    slotOf: (id) => orch.coordinatesAny(id),
+    rekey: (a) => orch.rekeyCoordinatorSession(a),
+    exited: (e) => orch.sessionExited(e),
+    noTools: (sessionId) => orch.coordinatorNoTools({ sessionId }),
+    log: (m) => log.write(m)
+  })
   // S5b Task 6: the agent terminal sessions an earlier Host left, listed as ended (their ptys went with it) before any
   // client can ask for one, so each can be resumed. Never rejects: a registry that cannot be read is logged.
   await agentTerminals.boot()
   try {
     server = await startHostServer({
       sessionOfToken: (t) => mcpGateway.sessionOfToken(t),
+      onTokenCall: (id) => chatWatch?.used(id),
       address: addr.address,
       hostKey,
       // Read at each proof, so a key made after this Host started is the one checked

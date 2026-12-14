@@ -523,3 +523,12 @@ describe('formatTabResume — handoff memo', () => {
     expect(out.toLowerCase()).toContain('inspect git status')
   })
 })
+
+describe('formatTabResume - record', () => {
+  it('quotes the requests and the tail without a BEFORE EDITING block', () => {
+    const out = formatTabResume(base, 'record')!
+    expect(out).toContain('EARLIER CONVERSATION OF THE CHAT THIS ONE REPLACES')
+    expect(out).toContain('Refactor the authentication module.')
+    expect(out).not.toContain('BEFORE EDITING')
+  })
+})

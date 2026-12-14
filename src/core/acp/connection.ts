@@ -10,6 +10,7 @@ import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ProcLike } from '../sessions/proc'
+import type { AcpMcpServerStdio } from './mcpServer'
 import { parseInitialize, type HandshakeFacts } from './handshake'
 import { createJsonRpcPeer, JsonRpcError, JsonRpcTimeout, JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS, JSONRPC_PENDING_MAX, type JsonRpcAnswer } from './jsonRpc'
 import { AcpFailure, CANCEL_WAIT_MS, killOnce, redactAgentText } from './shared'
@@ -96,6 +97,8 @@ export interface AcpConnectionOptions {
   /** Runs once initialize has answered with protocol version 1, before anything else is checked or any session/* request is
    *  sent. A throw refuses the agent: the process tree is killed and openAcpConnection rejects with that very error. */
   checkHandshake?(h: HandshakeFacts): void
+  /** The MCP servers every open (session/new, load, resume) hands the agent; absent, none, as the one-turn client sends. */
+  mcpServers?: readonly AcpMcpServerStdio[]
   timeouts?: { initializeMs?: number; openMs?: number; configMs?: number; closeMs?: number; cancelMs?: number }
 }
 /** The session modes an open answer offered: its current mode and the ids of every mode it offered (none when it offered
@@ -129,6 +132,9 @@ export interface AcpConnection {
   /** The modes the answer that opened the session offered, as it answered them (S5 Task 12, the one-turn client's switch to
    *  `default`); a later current_mode_update reaches onUpdate and does not change this. */
   readonly modes: AcpModes
+  /** What became of the MCP servers the open carried: 'handed' (the agent took them), 'none' (the open carried none), or
+   *  'refused' (the agent refused them and the session was opened again without them). */
+  readonly tools: 'handed' | 'none' | 'refused'
   /** The options the agent offered, as last answered or updated; a copy. */
   configOptions(): AcpConfigOption[]
   /** The commands the agent last offered, replaced by each update, replayed ones too; a copy. */
@@ -228,6 +234,21 @@ export function configOptionsOf(v: unknown): AcpConfigOption[] {
   return out
 }
 
+/** `s` with each env value of `entries` replaced by `[redacted]`. */
+function scrubEnv(s: string, entries: readonly AcpMcpServerStdio[]): string {
+  return entries.flatMap((x) => x.env.map((e) => e.value)).filter((v) => v !== '').reduce((acc, v) => acc.split(v).join('[redacted]'), s)
+}
+
+/** `f` with each env value of `entries` replaced by `[redacted]` in its words and its stderr tail: a failure of an open that
+ *  carried the entries may echo what it was handed (a gateway token). */
+function withoutEnv(f: AcpFailure, entries: readonly AcpMcpServerStdio[]): AcpFailure {
+  const scrub = (s: string): string => scrubEnv(s, entries)
+  const message = scrub(f.message)
+  const tail = f.stderrTail !== undefined ? scrub(f.stderrTail) : undefined
+  if (message === f.message && tail === f.stderrTail) return f
+  return new AcpFailure(f.kind, message, tail, f.agentCode)
+}
+
 export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpConnection> {
   const { log } = a
   const tree = killOnce(a.proc)
@@ -316,7 +337,9 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     )
   })
 
-  const agentFailure = (e: JsonRpcError): AcpFailure => new AcpFailure('agent-error', redactAgentText(e.message, ERROR_TEXT_MAX), undefined, e.code)
+  const entries = a.mcpServers ?? []
+  // The env values go before the cut: a value that crosses the cut would leave its first part in the text
+  const agentFailure = (e: JsonRpcError): AcpFailure => new AcpFailure('agent-error', redactAgentText(scrubEnv(e.message, entries), ERROR_TEXT_MAX), undefined, e.code)
 
   /** A request whose failure is an AcpFailure: the end of the connection, a timeout, the agent's error answer. A timeout
    *  here ends nothing: openAcpConnection disposes on any failure, and a later call's timeout leaves the connection open. */
@@ -487,11 +510,13 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     if (how.kind === 'resume' && !handshake.sessionCapabilities.resume) throw new AcpFailure('unsupported-capability', 'the agent did not offer session/resume')
 
     const openMs = a.timeouts?.openMs ?? OPEN_TIMEOUT_MS
-    let providerSessionId: string
+    let providerSessionId = ''
     let modes: AcpModes = { availableModeIds: [] }
-    try {
+    let tools: 'handed' | 'none' | 'refused' = entries.length > 0 ? 'handed' : 'none'
+    /** One open request, carrying `servers`. */
+    const sendOpen = async (servers: readonly AcpMcpServerStdio[]): Promise<void> => {
       if (how.kind === 'new') {
-        const created = obj(await request('session/new', { cwd: a.cwd, mcpServers: [] }, openMs))
+        const created = obj(await request('session/new', { cwd: a.cwd, mcpServers: servers }, openMs))
         const id = str(created?.sessionId)
         if (id === undefined || id === '') throw new AcpFailure('protocol', 'session/new answered without a sessionId')
         sessionId = id
@@ -506,7 +531,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         deliverHeld()
         replaying = how.kind === 'load'
         reopening = how.kind
-        await request(`session/${how.kind}`, { sessionId: providerSessionId, cwd: a.cwd, mcpServers: [] }, openMs, (r) => {
+        await request(`session/${how.kind}`, { sessionId: providerSessionId, cwd: a.cwd, mcpServers: servers }, openMs, (r) => {
           // Read with the answer's line, so a line after it, in the same read too, is live, and a live config_option_update
           // after it wins over these options
           replaying = false
@@ -516,6 +541,19 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
             modes = modesOf(obj(r.result)?.modes)
           }
         })
+      }
+    }
+    try {
+      try {
+        await sendOpen(entries)
+      } catch (e) {
+        // An agent that takes no MCP servers answers its own error: the same open once more without them. A sign-in
+        // failure is not that, and neither is a timeout or the end of the process. Nothing of the first answer is logged:
+        // it may echo the env it was handed
+        if (entries.length === 0 || !(e instanceof AcpFailure) || e.kind !== 'agent-error' || e.agentCode === SIGN_IN) throw e
+        log('the agent refused the Astera tools; opened without them')
+        tools = 'refused'
+        await sendOpen([])
       }
     } catch (e) {
       // The agent's own words, whichever request opened the session; the guidance sentence is the session layer's
@@ -529,6 +567,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       handshake,
       providerSessionId,
       modes,
+      tools,
       configOptions: () => structuredClone(options),
       commands: () => structuredClone(commandList),
       commandsRev: () => commandsRevision,
@@ -604,7 +643,8 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       hasExited: () => exitSeen
     }
   } catch (e) {
-    const failure = e instanceof AcpFailure ? e : new AcpFailure('protocol', messageOf(e))
+    const raw = e instanceof AcpFailure ? e : new AcpFailure('protocol', messageOf(e))
+    const failure = entries.length > 0 ? withoutEnv(raw, entries) : raw
     end(failure, null, true)
     // Also after the process ended: what it started may still be running
     tree.kill()

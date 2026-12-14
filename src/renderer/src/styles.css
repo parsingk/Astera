@@ -1642,6 +1642,8 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
    **.field 안으로 한정한다**: 이름만 보고 쓸 수 있는 전역 클래스가 앱 전체에 형제 여백 규칙을 들고
    있으면, 다른 화면에서 같은 이름을 쓰는 순간 이유를 모르는 여백이 생긴다. */
 .field .stack-item + .stack-item { margin-top: 6px; }
+/* The coordinator kind toggle sits right under the coordinator picker in its field: the same 6px as two stacked boxes. */
+.field .coordinator-kind { margin-top: 6px; }
 /* A custom dropdown for account selection — it replaces the native select so an SVG badge can go inside
    an option. The trigger uses the same border and background as .sel-trigger. */
 /* ---------- Select: the app's one dropdown ----------

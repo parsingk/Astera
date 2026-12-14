@@ -12,7 +12,8 @@
 // session id it is given for every later message, and answers the scenario's newSession.configOptions when there are any,
 // else {}; with `loadError` both answer that error instead (an agent that does not hold the session asked for). Neither
 // checks the capabilities the scenario declares: the client is the one that must. With `initializeError`, initialize
-// answers that error.
+// answers that error. With `refuseMcp`, session/new, session/load and session/resume answer that error when their
+// `mcpServers` is not empty.
 import { appendFileSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -113,6 +114,9 @@ function capabilities() {
   }
 }
 
+/** With `refuseMcp`, an open that carries MCP servers is answered that error (an agent that takes no `mcpServers`). */
+const refusesMcp = (msg) => s.refuseMcp !== undefined && msg.params?.mcpServers?.length > 0
+
 function onRequest(msg) {
   const reply = (result) => void send({ id: msg.id, result })
   const fail = (e) => void send({ id: msg.id, error: e })
@@ -126,13 +130,16 @@ function onRequest(msg) {
         authMethods: []
       })
     case 'session/new':
+      if (refusesMcp(msg)) return fail(s.refuseMcp)
       if (s.newSession?.error) return fail(s.newSession.error)
       return reply({ sessionId, ...(configOptions ? { configOptions } : {}) })
     case 'session/load':
+      if (refusesMcp(msg)) return fail(s.refuseMcp)
       if (s.loadError) return fail(s.loadError)
       sessionId = msg.params?.sessionId ?? sessionId
       return void load(msg.id)
     case 'session/resume':
+      if (refusesMcp(msg)) return fail(s.refuseMcp)
       if (s.loadError) return fail(s.loadError)
       sessionId = msg.params?.sessionId ?? sessionId
       return reply(reopened())

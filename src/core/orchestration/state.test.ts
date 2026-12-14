@@ -31,6 +31,7 @@ import {
   setRunWorktree,
   attachCoordinator,
   rekeyCoordinator,
+  markCoordinatorNoTools,
   detachCoordinator,
   recordCoordinatorStop,
   clearCoordinatorStop,
@@ -4848,5 +4849,39 @@ describe('a Job with a coordinator agent', () => {
   it('rootFromAstera is true for a Run of a Job with a coordinator agent', () => {
     const job = { id: 'job_1', objective: 'o', cwd: '/w', createdAt: NOW, coordinatorAgentId: 'ext_1' } as never
     expect(rootFromAstera(job, { id: 'run_1', jobId: 'job_1' } as never)).toBe(true)
+  })
+})
+
+describe('markCoordinatorNoTools', () => {
+  it('stamps the Runs that chat coordinates, once', () => {
+    const planned = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW)
+    if (!planned.ok) throw new Error(planned.error)
+    const started = startJobRun(planned.state, planned.value.id, NOW)
+    if (!started.ok) throw new Error(started.error)
+    const withSlot = attachCoordinator(started.state, { runId: started.value.id, sessionId: 'acp_00000000000a' })
+    if (!withSlot.ok) throw new Error(withSlot.error)
+    const first = markCoordinatorNoTools(withSlot.state, { sessionId: 'acp_00000000000a' }, NOW)
+    expect(first.ok && first.value).toEqual([started.value.id])
+    expect(first.ok && first.state.runs[0].coordinatorNoToolsAt).toBe(NOW)
+    const again = markCoordinatorNoTools(first.ok ? first.state : withSlot.state, { sessionId: 'acp_00000000000a' }, '2030-01-01T00:00:00.000Z')
+    expect(again.ok && again.value).toEqual([])
+    expect(again.ok && again.state.runs[0].coordinatorNoToolsAt).toBe(NOW)
+    const other = markCoordinatorNoTools(withSlot.state, { sessionId: 'acp_00000000000b' }, NOW)
+    expect(other.ok && other.value).toEqual([])
+  })
+
+  it('does not stamp an external coordinator slot, and a new coordinator starts without the stamp', () => {
+    const planned = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW)
+    if (!planned.ok) throw new Error(planned.error)
+    const started = startJobRun(planned.state, planned.value.id, NOW)
+    if (!started.ok) throw new Error(started.error)
+    const external = { ...started.state, runs: started.state.runs.map((r) => ({ ...r, externalCoordinatorSessionId: 'acp_00000000000a' })) }
+    const none = markCoordinatorNoTools(external, { sessionId: 'acp_00000000000a' }, NOW)
+    expect(none.ok && none.value).toEqual([])
+    const stamped = { ...started.state, runs: started.state.runs.map((r) => ({ ...r, coordinatorSessionId: 'acp_1', coordinatorNoToolsAt: NOW })) }
+    const re = attachCoordinator(stamped, { runId: started.value.id, sessionId: 'acp_2' })
+    expect(re.ok && re.state.runs[0]).not.toHaveProperty('coordinatorNoToolsAt')
+    const gone = detachCoordinator(stamped, { runId: started.value.id })
+    expect(gone.ok && gone.state.runs[0]).not.toHaveProperty('coordinatorNoToolsAt')
   })
 })

@@ -17,7 +17,8 @@ function cap<T = boolean>(agentId: string, key: Key, implemented: boolean, value
   return c
 }
 
-const NO_COORDINATOR = 'external agents are kept out of coordinator Jobs; no Astera tools handed to an ACP agent (mcpServers: [])'
+/** Why an ACP agent's coordinator role (a terminal session) is unsupported: it coordinates from a chat session instead (`chatCoordinator`). */
+const NO_TERMINAL_COORDINATOR = 'no terminal session: this agent coordinates from a chat session'
 
 /** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. OpenCode has since earned real-account records, so only Antigravity's coordinator still carries it. */
 const TERMINAL_COORDINATOR = 'terminal sessions only; contract tests only'
@@ -52,6 +53,7 @@ function nativeCaps(id: string, usageReported: boolean): AgentCapabilities {
     // The same shipped native feature as account rolling.
     limitResume: cap(id, 'limitResume', true),
     mcp: cap(id, 'mcp', true),
+    chatCoordinator: cap<boolean>(id, 'chatCoordinator', false, undefined, 'Claude and Codex coordinate from their own sessions'),
     attachments: cap(id, 'attachments', false),
     cancel: cap(id, 'cancel', true),
     remote: cap(id, 'remote', true),
@@ -64,8 +66,8 @@ function acpCaps(id: string): AgentCapabilities {
     roles: {
       interactive: cap(id, 'role:interactive', true),
       // A terminal agent runs `astera run create` and `astera check --run` from its own shell and so coordinates; a chat
-      // agent is handed no Astera tools (mcpServers: []) and stays out.
-      coordinator: cap<boolean>(id, 'role:coordinator', TERMINAL_AGENTS.includes(id), undefined, TERMINAL_AGENTS.includes(id) ? TERMINAL_COORDINATOR : NO_COORDINATOR),
+      // agent does not take this role: it coordinates through the Astera tools handed to its chat (`chatCoordinator`).
+      coordinator: cap<boolean>(id, 'role:coordinator', TERMINAL_AGENTS.includes(id), undefined, TERMINAL_AGENTS.includes(id) ? TERMINAL_COORDINATOR : NO_TERMINAL_COORDINATOR),
       worker: cap(id, 'role:worker', true),
       reviewer: cap(id, 'role:reviewer', true),
     },
@@ -89,7 +91,9 @@ function acpCaps(id: string): AgentCapabilities {
     accountRolling: cap(id, 'accountRolling', false),
     // Only Antigravity's terminal sessions are built to wait out a limit; with no real record it reads unverified, and the other ACP agents report no quota.
     limitResume: cap<boolean>(id, 'limitResume', id === 'google-antigravity', undefined, id === 'google-antigravity' ? LIMIT_RESUME_PREVIEW : 'the agent reports no quota'),
-    mcp: cap(id, 'mcp', false),
+    // The chat's session is handed the Astera MCP server (stdio), which is what a chat coordinator works through.
+    mcp: cap(id, 'mcp', true),
+    chatCoordinator: cap(id, 'chatCoordinator', true),
     // Files go as resource_link and a pasted image as an image block only when the agent's prompt capabilities say image.
     attachments: cap(id, 'attachments', true),
     cancel: cap(id, 'cancel', true),

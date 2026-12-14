@@ -1,4 +1,4 @@
-// The fifty-two MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10, 11, 12, 13 and 14, model profiles design 3.7). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
+// The fifty-six MCP tools (MCP design §4, plugin agent tools design §2, P1 design §4, P2-B design, P2-C, P2-D, E1, remote runtime §2.8, plugin Phase 4 J22, Agent Profiles §6, universal agents Tasks 6, 9, 10, 11, 12, 13 and 14, model profiles design 3.7, ACP chat coordinator Task 3). Each but the two Runtime tools is one Host command (list_agents two, by `cmdFor`); `args` maps the
 // tool's input to the command's arguments exactly as the CLI's parser would produce them: flag names
 // camel-cased (cliArgs.ts `camel`), so `--coordinator-account` arrives as `coordinatorAccount`.
 import { z } from 'zod'
@@ -170,6 +170,8 @@ export function githubTargetRefusal(input: Record<string, unknown>, second: 'bra
  *  it server.ts refuses them. */
 function coordinatorArgs(i: Record<string, unknown>): Record<string, unknown> {
   return {
+    // Sent whenever given, even without an agent, so the Host refuses it rather than a Job being made without it
+    ...(i.coordinatorAgentKind !== undefined ? { coordinatorKind: i.coordinatorAgentKind } : {}),
     ...(i.coordinatorAgentId !== undefined
       ? {
           coordinatorAgent: i.coordinatorAgentId,
@@ -180,13 +182,18 @@ function coordinatorArgs(i: Record<string, unknown>): Record<string, unknown> {
         ? { coordinatorAccount: i.coordinatorAccountId }
         : { coordinatorProvider: i.coordinatorProvider ?? 'claude' }),
     ...(i.workerAccountId !== undefined ? { workerAccount: i.workerAccountId } : {}),
-    ...(i.convergence === true
-      ? {
-          convergence: true,
-          ...Object.fromEntries(Object.keys(CONVERGENCE_KNOBS).filter((k) => i[k] !== undefined).map((k) => [k, i[k]]))
-        }
-      : {})
+    ...convergenceArgs(i)
   }
+}
+
+/** The convergence policy as coordinatorArgs builds it: the knobs go only with convergence: true. start_run sends it alone. */
+function convergenceArgs(i: Record<string, unknown>): Record<string, unknown> {
+  return i.convergence === true
+    ? {
+        convergence: true,
+        ...Object.fromEntries(Object.keys(CONVERGENCE_KNOBS).filter((k) => i[k] !== undefined).map((k) => [k, i[k]]))
+      }
+    : {}
 }
 
 const coordinatorProvider = z
@@ -199,6 +206,13 @@ const coordinatorAgentId = id
   .optional()
   .describe(
     'A registered Antigravity or OpenCode agent (its ext_ id, from list_agents) that coordinates instead of an account. Not with coordinatorAccountId, coordinatorProvider or agentProfileId.'
+  )
+/** How the agent coordinator runs (chat coordinator): sent as the CLI's `--coordinator-kind`. */
+const coordinatorAgentKind = z
+  .enum(['chat', 'terminal'])
+  .optional()
+  .describe(
+    'How the coordinatorAgentId agent runs: terminal (the default) or chat, an ACP chat session that coordinates through the Astera tools and needs MCP access "Read and control" in Astera Settings (CLI tab). Only with coordinatorAgentId.'
   )
 const workerAccountId = id
   .optional()
@@ -334,7 +348,7 @@ const LISTED_TOOLS: ToolDef[] = [
     readOnly: true,
     cmd: 'agents-eligible',
     description:
-      'Who may take which role in a Run, and why not: one entry per agent instance and role (worker, reviewer, coordinator; interactive is no collaboration role). An account of Claude Code or Codex has its account id as ref, a registered ACP agent its ext_ id; ref is the id to name that instance by. Each entry has agentId, instance, role, eligible, status (the catalog\'s, unchanged: supported only where a run with a real account showed it, else unverified), statusReason whenever status is not supported (the catalog\'s words for it, as contract tests only or not run) and the reason when not eligible. With runId, a Run whose Job runs in a sandbox, or a caller that is a sandboxed session, rules the external agents out of the roles a sandbox forbids them. With role, only that role. Eligible entries come first, then in the order of list_agents. An agent with no account or registration is left out. Nothing is started and whether a program is installed is not checked. A worker session may name only a Run it works on. Needs MCP access "Read only" or "Read and control".',
+      'Who may take which role in a Run, and why not: one entry per agent instance and role (worker, reviewer, coordinator; interactive is no collaboration role). An account of Claude Code or Codex has its account id as ref, a registered ACP agent its ext_ id; ref is the id to name that instance by. Each entry has agentId, instance, role, eligible, status (the catalog\'s, unchanged: supported only where a run with a real account showed it, else unverified), statusReason whenever status is not supported (the catalog\'s words for it, as contract tests only or not run) and the reason when not eligible. Each coordinator entry of a registered ACP agent carries kind, \'terminal\' (it coordinates from its own terminal session) or \'chat\' (it coordinates from a chat session through the Astera tools handed to it), and an agent may have one of each, with the same ref; other entries have no kind. With runId, a Run whose Job runs in a sandbox, or a caller that is a sandboxed session, rules the external agents out of the roles a sandbox forbids them. With role, only that role. Eligible entries come first, then in the order of list_agents. An agent with no account or registration is left out. Nothing is started and whether a program is installed is not checked. A worker session may name only a Run it works on. Needs MCP access "Read only" or "Read and control".',
     inputSchema: {
       runId: id.optional().describe('A Run from list_runs: its Job being sandboxed decides whether external agents are eligible.'),
       role: z.enum(['worker', 'reviewer', 'coordinator']).optional().describe('Only this role. Without it: worker, reviewer and coordinator.')
@@ -390,6 +404,7 @@ const LISTED_TOOLS: ToolDef[] = [
       coordinatorAccountId: id.optional(),
       coordinatorProvider,
       coordinatorAgentId,
+      coordinatorAgentKind,
       workerAccountId,
       convergence,
       ...CONVERGENCE_KNOBS,
@@ -690,6 +705,80 @@ const LISTED_TOOLS: ToolDef[] = [
     },
     args: (i) => ({ task: i.taskId, ...(i.reason !== undefined ? { reason: i.reason } : {}) })
   },
+  // ACP chat coordinator Task 3: the four tools an ACP chat uses to coordinate a Run itself. Sent with the session and
+  // token the server serves (hostLink.ts), so the Host knows which chat calls.
+  {
+    name: 'start_run',
+    title: 'Start a Run this chat coordinates',
+    readOnly: false,
+    cmd: 'run-create',
+    description:
+      "Open a Run in a project that this chat coordinates itself: you plan its Tasks, start its workers and answer them. Use this instead of create_job, which starts a separate Claude coordinator. concurrency is how many workers may run at once. With convergence: true, a Task whose checks or review fail gets bounded repair and recheck loops; maxFixAttempts, maxReviewRounds, blockingSeverity and maxTotalMinutes set those bounds. It takes no coordinator, account, profile, schedule or GitHub lifecycle: this chat is the coordinator. Answers the Run. Only the chat that coordinates the Run may call this tool: the server sends the Astera session it serves (ASTERA_SESSION) with its gateway token, and the Host checks that this chat coordinates the Run. A client that passes no session, or one the Host does not recognise, is refused. Needs MCP access \"Read and control\".",
+    inputSchema: {
+      projectId: id,
+      objective: z.string().min(1).max(MCP_LIMITS.objective),
+      concurrency: positive.optional().describe('How many workers may run at once (an integer >= 1).'),
+      convergence,
+      ...CONVERGENCE_KNOBS,
+      requestId
+    },
+    args: (i) => ({
+      objective: i.objective,
+      cwd: i.projectPath,
+      ...(i.concurrency !== undefined ? { concurrency: i.concurrency } : {}),
+      ...convergenceArgs(i)
+    })
+  },
+  {
+    name: 'reply_to_worker',
+    title: "Answer a worker's question",
+    readOnly: false,
+    cmd: 'reply',
+    description:
+      "Answer a question a worker of your Run asked (id is the question's message id, from list_questions); the worker reads the body and goes on. A question the person must answer, a permission request of an external agent, is not yours to answer. Only the chat that coordinates the Run may call this tool: the server sends the Astera session it serves (ASTERA_SESSION) with its gateway token, and the Host checks that this chat coordinates the Run. A client that passes no session, or one the Host does not recognise, is refused. Needs MCP access \"Read and control\".",
+    inputSchema: { id: id.describe("The question's id, from list_questions."), body: z.string().min(1).max(MCP_LIMITS.answer).describe('The answer, in full.'), requestId },
+    args: (i) => ({ id: i.id, body: i.body })
+  },
+  {
+    name: 'ask_person',
+    title: 'Ask the person a question about a Task',
+    readOnly: false,
+    cmd: 'gate-create',
+    description:
+      "Put a question to the person on a Task of your Run: the Task is blocked until they answer, and the question shows in Astera. options are answers to offer. Only the chat that coordinates the Run may call this tool: the server sends the Astera session it serves (ASTERA_SESSION) with its gateway token, and the Host checks that this chat coordinates the Run. A client that passes no session, or one the Host does not recognise, is refused. Needs MCP access \"Read and control\".",
+    inputSchema: {
+      task: id.describe('The Task the question is about, from list_tasks.'),
+      question: z.string().min(1).max(MCP_LIMITS.text).describe('The question, in full.'),
+      options: z.array(z.string().min(1).max(MCP_LIMITS.title)).min(1).optional().describe('Answers to offer the person.'),
+      requestId
+    },
+    args: (i) => ({ task: i.task, question: i.question, ...(Array.isArray(i.options) ? { options: i.options } : {}) })
+  },
+  {
+    name: 'start_worker',
+    title: 'Start a worker for a Task',
+    readOnly: false,
+    cmd: 'worker-start',
+    description:
+      "Start a worker on a Task of your Run: agent is claude or codex and account is the account id it runs on (from list_accounts). retryOf is the Dispatch it retries, name a label, and worktree where it works (default: the Run's own). A Task Astera places itself (delegated, or worked by an external agent) takes no worker-start. Only the chat that coordinates the Run may call this tool: the server sends the Astera session it serves (ASTERA_SESSION) with its gateway token, and the Host checks that this chat coordinates the Run. A client that passes no session, or one the Host does not recognise, is refused. Needs MCP access \"Read and control\".",
+    inputSchema: {
+      task: id.describe('The Task to work, from list_tasks.'),
+      agent: z.enum(['claude', 'codex']).describe('Which agent works it.'),
+      account: id.describe('The account the worker runs on, from list_accounts.'),
+      retryOf: id.optional().describe('The Dispatch this one retries.'),
+      name: z.string().min(1).max(MCP_LIMITS.title).optional().describe('A label for the worker.'),
+      worktree: id.optional().describe("Where it works; default the Run's worktree."),
+      requestId
+    },
+    args: (i) => ({
+      task: i.task,
+      agent: i.agent,
+      account: i.account,
+      ...(i.retryOf !== undefined ? { retryOf: i.retryOf } : {}),
+      ...(i.name !== undefined ? { name: i.name } : {}),
+      ...(i.worktree !== undefined ? { worktree: i.worktree } : {})
+    })
+  },
   {
     name: 'list_run_configs',
     title: 'List run configurations',
@@ -921,6 +1010,7 @@ const LISTED_TOOLS: ToolDef[] = [
       coordinatorAccountId: id.optional(),
       coordinatorProvider,
       coordinatorAgentId,
+      coordinatorAgentKind,
       workerAccountId,
       convergence,
       ...CONVERGENCE_KNOBS,
@@ -982,6 +1072,7 @@ const LISTED_TOOLS: ToolDef[] = [
       coordinatorAccountId: id.optional(),
       coordinatorProvider,
       coordinatorAgentId,
+      coordinatorAgentKind,
       workerAccountId,
       convergence,
       ...CONVERGENCE_KNOBS,

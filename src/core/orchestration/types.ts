@@ -288,6 +288,9 @@ export interface Job {
   coordinatorAgentId?: string
   /** The one Claude/Codex account an agent coordinator may start work on. Only with `coordinatorAgentId`. */
   workerAccountId?: string
+  /** The registered agent coordinates from a chat session (an ACP chat the Host opens with the chat brief), not a terminal
+   *  (absent: a terminal, as before). Only with `coordinatorAgentId`. */
+  coordinatorAgentKind?: 'chat'
   /** The person's limit auto-resume choice for an Antigravity coordinator: its terminal is started with it, on every Run.
    *  Only with `coordinatorAgentId`. */
   coordinatorLimitResume?: AgentLimitChoice
@@ -421,6 +424,9 @@ export interface JobRun {
    *  starts without it and `detachCoordinator` drops it. The roll tap clears it on every resume or leave
    *  path (exec/rollTap.ts), and `runs wait` reads it (command.ts, limitedUntil). */
   coordinatorStop?: { since: string; resetsAt?: string }
+  /** The chat coordinator Astera started ended its first turn without one Astera tool call (ISO time). A warning only: the
+   *  chat goes on and the Run is not failed. Dropped with the slot (`attachCoordinator`, `detachCoordinator`). */
+  coordinatorNoToolsAt?: string
   /** A coordinator start for this Run is in flight since this time (Task 1 fix round 1, I1). **In the
    *  state, not in a process's memory**, because the two starters are two processes: a fire in the
    *  driving Host, and the ▶ on a Run row in the app, which runs the app's own `run-start`. Committed

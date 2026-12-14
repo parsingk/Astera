@@ -489,6 +489,14 @@ describe('snapshotFor', () => {
     expect(r.coordinatorMissing).toBe(true)
   })
 
+  it('a row says its coordinator did not use the tools', () => {
+    const plain = withRuns([run('r1', absPath('p'))])
+    const attached = { ...plain, runs: plain.runs.map((r) => ({ ...r, coordinatorSessionId: 'acp_00000000000a' })) }
+    const stamped = { ...attached, runs: attached.runs.map((r) => ({ ...r, coordinatorNoToolsAt: '2030-01-01T00:00:00.000Z' })) }
+    expect(snapshotFor(stamped, absPath('p'), anySession, noWorktrees, noFires, allExist).runs[0].coordinatorNoTools).toBe(true)
+    expect(snapshotFor(attached, absPath('p'), anySession, noWorktrees, noFires, allExist).runs[0]).not.toHaveProperty('coordinatorNoTools')
+  })
+
   it('세션이 붙어 있으면 그 칸이 없다', () => {
     const s = withRuns([
       { ...run('r1', absPath('p')), coordinatorAccountId: 'acc1', coordinatorSessionId: 'sess1' }

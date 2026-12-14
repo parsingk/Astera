@@ -189,18 +189,39 @@ that an agent you use for the first time asks you to sign in during its first se
 chat** points to the button below. The steps go away once a session opens, and an install that was
 in use before this version does not show them.
 
+### Coordinating from a chat
+
+Every chat with a registered agent gets the Astera tools when it starts, so from the chat you can ask the agent to
+delegate work, read what it came to, and ask for revisions and reviews. An agent that does not accept the tools still
+gives you its chat, without them.
+
+To have an agent manage a whole Run from a chat, set MCP access to "Read and control" in Settings. The **Create a job** window
+(the **New job** button) and the **Make a job from a source** window then list the chat agents as coordinators, and for Antigravity and OpenCode you choose **Terminal** or
+**Chat** under **Coordinator session type** (Terminal unless you change it). A hidden agent is not offered, and a paired
+computer cannot be asked to use a chat coordinator.
+
+The job window's **Run** stays locked while a Job has no Task, so a Job made with a coordinator and no Task starts with
+`astera jobs run --id <jobId>`, or after you add one Task and press **Run** in the job window.
+
+While the coordinator is free, Astera sends it the Run's news as a message in the chat, so it does not need to check
+for it. If its first turn ends without using any Astera tool, the Run shows "The coordinator did not use the Astera
+tools" in its details, since the chat is then not coordinating anything. Closing the chat frees the Run's coordinator;
+a chat that only disconnected keeps it until you resume the chat.
+
+Chat coordinators are Unverified in the **Chat coordinator** column below, as no real-account run has been recorded yet.
+
 ### What each agent supports
 
 <!-- agent-support-table:start -->
-| Agent | Integration | Interactive | Coordinator | Worker | Reviewer | Streaming | Tool approval | Resume | Models | Model profiles | Usage | Account selection | Account rolling | Limit resume | MCP | Attachments | Cancel | Remote | Isolation | Tested |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | native | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
-| Codex | native | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Unsupported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
-| Google Antigravity | acp | Supported | Unverified | Supported | Unverified | Supported | Supported | Supported | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unverified (preview) | Unsupported | Unverified | Unverified | Unsupported | Unverified | 2026-12-12 |
-| DeepSeek Harness (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
-| OpenCode | acp | Supported | Supported | Supported | Supported | Supported | Unverified | Unverified | Supported | Supported | Supported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Supported | Unsupported | Unverified | 2026-12-13 |
-| Gemini CLI (legacy) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
-| GitHub Copilot CLI (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
+| Agent | Integration | Interactive | Coordinator | Chat coordinator | Worker | Reviewer | Streaming | Tool approval | Resume | Models | Model profiles | Usage | Account selection | Account rolling | Limit resume | MCP | Attachments | Cancel | Remote | Isolation | Tested |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | native | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
+| Codex | native | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Unsupported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
+| Google Antigravity | acp | Supported | Unverified | Unverified | Supported | Unverified | Supported | Supported | Supported | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unverified (preview) | Unverified | Unverified | Unverified | Unsupported | Unverified | 2026-12-12 |
+| DeepSeek Harness (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| OpenCode | acp | Supported | Supported | Unverified | Supported | Supported | Supported | Unverified | Unverified | Supported | Supported | Supported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Supported | Unsupported | Unverified | 2026-12-13 |
+| Gemini CLI (legacy) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| GitHub Copilot CLI (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
 
 Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 7 agents listed, 4 with a real-account record.
 
@@ -209,6 +230,8 @@ Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antig
 
 Unverified means Astera has no record of the capability running with a real account. Some have
 contract tests only and some have no test at all, so Astera does not claim any of them works.
+
+For a chat agent, the MCP column covers only the Astera tools it is handed, not your own MCP servers.
 
 In the Agent column, (preview) or (legacy) after a name is the agent's own stage. Integration
 `native` is Astera's own Claude Code and Codex integration, and `acp` is the Agent Client Protocol.

@@ -45,7 +45,7 @@ import path from 'node:path'
 import { t } from '../core/i18n'
 import { HOST_YIELD_DISPATCH, HOST_YIELD_RECOVERY } from '../core/host/protocol'
 import { driverOf, readDispatchGate, type DispatchGate, type Driver } from '../core/host/driver'
-import { createDispatchLoop, ORCH_FIRE_TICK_MS } from '../core/orchestration/exec/dispatchLoop'
+import { createDispatchLoop, ORCH_FIRE_TICK_MS, type DispatchLoopContext } from '../core/orchestration/exec/dispatchLoop'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
 import { lostWithNobody } from '../core/orchestration/lostGate'
 import { createLostGateGuard, type LostGateGuard } from './lostGateGuard'
@@ -56,6 +56,9 @@ import { APP_LEFT_GRACE_MS, createAppLeftGrace } from './appGone'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../core/sessions/pty'
 import type { HostDriverReport } from '../core/types'
 import { agentTerminalBusy } from '../core/agentTerminals/busy'
+import { isAcpSessionId } from '../core/acpSessions/ids'
+import type { ChatTurnState } from '../core/orchestration/command'
+import type { AcpSessionManager } from './acpSessions'
 import type { SessionState } from '../core/hooks/sessionState'
 import type { HostChecks } from './checks'
 import type { HostOrch } from './orch'
@@ -104,10 +107,23 @@ export const TICKS_SKIPPED_BEFORE_SAYING = 4
 export function hostSessionAlive(
   registry: Pick<PtyRegistry, 'sessionPty'>,
   procs: Pick<ProcRegistry, 'list'> | undefined,
-  id: string
+  id: string,
+  acp?: Pick<AcpSessionManager, 'record'> | null
 ): boolean {
+  // A chat coordinator (design call 12): its slot is held until the chat is closed or failed; a disconnected one
+  // may come back, so it counts as alive.
+  if (isAcpSessionId(id)) {
+    const lifecycle = acp?.record(id)?.lifecycle
+    return lifecycle !== undefined && lifecycle !== 'closed' && lifecycle !== 'failed'
+  }
   if (registry.sessionPty(id) !== null) return true
   return procs?.list().some((e) => e.alive && e.meta?.kind === 'chat' && e.meta.id === id) ?? false
+}
+
+/** Whether a chat coordinator cannot take a turn now: free only when alive, idle and with no open prompt (spec: type
+ *  into an agent session only when it is idle and shows no confirmation prompt). */
+export function chatBusy(t: ChatTurnState | undefined): boolean {
+  return !(t !== undefined && t.alive && t.status === 'idle' && !t.prompt)
 }
 
 export function createHostDriving(d: {
@@ -119,6 +135,8 @@ export function createHostDriving(d: {
   spawner: Pick<HostSpawner, 'sessionBusy' | 'typeInto' | 'isRetiring' | 'inFlight'>
   /** The agent terminal manager's turn: what the spawner cannot say of an `agt_` session (it answers null). Optional for the test fakes. */
   agentTurn?: (id: string) => { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null } | null
+  /** The ACP session manager, read at the call: a chat coordinator's liveness and turn. Optional for the test fakes. */
+  acp?: () => Pick<AcpSessionManager, 'record' | 'turnOf'> | null
   worktrees: Pick<HostWorktrees, 'fork' | 'integrate' | 'reap' | 'isRegistered'>
   /** B3: the loop's accounts, login and sync lang come from the checks. */
   checks: Pick<HostChecks, 'resumeSweep' | 'stopForeignValidations' | 'closeOrphanedExternalReviews' | 'checking' | 'accounts' | 'loginStatus' | 'langNow' | 'lang'>
@@ -131,6 +149,8 @@ export function createHostDriving(d: {
   /** The chat sessions' line processes, so `sessionAlive` sees a Run's external coordinator on a chat (spec E5).
    *  Optional for the test fakes. */
   procs?: Pick<ProcRegistry, 'list'>
+  /** A chat coordinator's news door (host/chatNewsPort.ts); without it no chat is sent news. */
+  chat?: DispatchLoopContext['chat']
   specsDir: string
   log(m: string): void
   nowMs(): number
@@ -408,13 +428,14 @@ export function createHostDriving(d: {
     integrate: (runRoot, merges) => d.worktrees.integrate(runRoot, merges),
     reap: reapWhileDriving,
     isRegisteredWorktree: (p) => d.worktrees.isRegistered(p),
-    sessionAlive: (id) => hostSessionAlive(d.registry, d.procs, id),
+    sessionAlive: (id) => hostSessionAlive(d.registry, d.procs, id, d.acp?.() ?? null),
     // L1: an ended pty the registry still holds, never a session it never held (that answers null).
     sessionGone: (id) => {
       const ended = d.registry.sessionExitCode?.(id) ?? null
       return ended !== null && ended.code !== PTY_LOST_SIGHT_EXIT_CODE
     },
-    sessionBusy: (id) => d.spawner.sessionBusy(id) ?? agentTerminalBusy(d.agentTurn?.(id) ?? null),
+    sessionBusy: (id) =>
+      isAcpSessionId(id) ? chatBusy(d.acp?.()?.turnOf(id)) : (d.spawner.sessionBusy(id) ?? agentTerminalBusy(d.agentTurn?.(id) ?? null)),
     typeInto: (id, text) => {
       d.spawner.typeInto(id, text)
     },
@@ -432,6 +453,7 @@ export function createHostDriving(d: {
           }
         }
       : {}),
+    ...(d.chat ? { chat: d.chat } : {}),
     mayStart,
     log,
     nowMs: () => d.nowMs()

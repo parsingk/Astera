@@ -13,7 +13,7 @@ import { promises as fs, existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createLostGateGuard, type LostGateGuard } from './lostGateGuard'
-import { APP_LEFT_GRACE_MS, TICKS_SKIPPED_BEFORE_SAYING, createHostDriving, hostSessionAlive, type HostDriving } from './driving'
+import { APP_LEFT_GRACE_MS, TICKS_SKIPPED_BEFORE_SAYING, createHostDriving, chatBusy, hostSessionAlive, type HostDriving } from './driving'
 import { createHostOrch, type HostOrch } from './orch'
 import type { HostLocal } from './spawner'
 import { emptyState, type OrchState } from '../core/orchestration/state'
@@ -110,6 +110,9 @@ interface RigOpts {
   /** Phase 3R: a Host recovery (remote runtime design §2.6); none means the journal is off. */
   recovery?: { owns(): boolean; sweep(why: string): Promise<void>; catchUp(): Promise<void> }
   guard?: LostGateGuard
+  /** The loop's `acp` and `chat` deps, as host/index.ts gives them: the ACP manager's record and turn, and the chat news door. */
+  acp?: ReturnType<NonNullable<Parameters<typeof createHostDriving>[0]['acp']>>
+  chat?: Parameters<typeof createHostDriving>[0]['chat']
 }
 
 /** Under the test's own folder (review m7): never a literal path, should the fake ever resolve one. */
@@ -303,6 +306,8 @@ async function rig(o: RigOpts = {}) {
       return server.lastPid
     } },
     ...(o.agentTurn ? { agentTurn: o.agentTurn } : {}),
+    ...(o.acp ? { acp: () => o.acp! } : {}),
+    ...(o.chat ? { chat: o.chat } : {}),
     spawner: { sessionBusy: (id) => (id === (o.coordinatorId ?? 'coord-1') && o.coordinatorId === undefined ? coordinator.busy : null), typeInto, isRetiring: () => spawner.retiring, inFlight: () => spawner.inFlightCount },
     worktrees: {
       fork: async () => wt,
@@ -1050,6 +1055,38 @@ describe('createHostDriving — review round 1', () => {
     expect(h.typed().map(([id]) => id)).toEqual([agtId, agtId])
     expect(h.typed()[0][1]).toMatch(/unread message/)
   })
+  // The seam that turns the chat coordinator's news on in the real Host: `acp` gives the loop's sessionAlive and sessionBusy, and
+  // `chat` the door the news goes through
+  const acpId = 'acp_00000000000a'
+  const chatRig = (turn: { alive: boolean; status: 'idle' | 'working' | 'waiting'; prompt: null | 'permission' }) => {
+    const send = vi.fn(async (_id: string, _text: string) => 'sent' as const)
+    const acp = { record: () => ({ lifecycle: 'ready' }) as never, turnOf: () => turn as never }
+    const chat = { isChat: (id: string) => id === acpId, send, carried: async () => false }
+    return { send, acp, chat }
+  }
+  it('sends a chat coordinator Run its news as a turn when the chat is idle, through the acp and chat ports', async () => {
+    const c = chatRig({ alive: true, status: 'idle', prompt: null })
+    const h = await rig({ sleepingCoordinator: true, coordinatorId: acpId, acp: c.acp, chat: c.chat })
+    await h.load()
+    await h.tickNow()
+    expect(c.send).toHaveBeenCalledTimes(1)
+    expect(c.send.mock.calls[0][0]).toBe(acpId)
+    // Nothing is typed into a pty for a chat
+    expect(h.typed()).toEqual([])
+  })
+  it('sends a chat coordinator no news while the chat is working, at a prompt, or gone', async () => {
+    for (const turn of [
+      { alive: true, status: 'working' as const, prompt: null },
+      { alive: true, status: 'idle' as const, prompt: 'permission' as const },
+      { alive: false, status: 'idle' as const, prompt: null }
+    ]) {
+      const c = chatRig(turn)
+      const h = await rig({ sleepingCoordinator: true, coordinatorId: acpId, acp: c.acp, chat: c.chat })
+      await h.load()
+      await h.tickNow()
+      expect(c.send).not.toHaveBeenCalled()
+    }
+  })
   it('never asks the agent fallback for a Claude session', async () => {
     const agentTurn = vi.fn((): never => {
       throw new Error('asked')
@@ -1702,5 +1739,31 @@ describe('hostSessionAlive', () => {
   it('without the proc registry (test rigs) it sees terminals only', () => {
     expect(hostSessionAlive(registry, undefined, 'ses_chat')).toBe(false)
     expect(hostSessionAlive(registry, undefined, 'ses_term')).toBe(true)
+  })
+
+  it('an acp_ chat holds its slot while its record is not closed or failed', () => {
+    const lifecycles: Record<string, string> = {
+      acp_00000000000a: 'disconnected',
+      acp_00000000000b: 'ready',
+      acp_00000000000c: 'running',
+      acp_00000000000d: 'closed',
+      acp_00000000000e: 'failed'
+    }
+    const acp = { record: (id: string) => (lifecycles[id] ? ({ lifecycle: lifecycles[id] } as never) : undefined) }
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000a', acp)).toBe(true)
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000b', acp)).toBe(true)
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000c', acp)).toBe(true)
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000d', acp)).toBe(false)
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000e', acp)).toBe(false)
+    expect(hostSessionAlive(registry, procs, 'acp_0000000000ff', acp)).toBe(false)
+    expect(hostSessionAlive(registry, procs, 'acp_00000000000a')).toBe(false)
+  })
+
+  it('a chat reads free only when idle with no card', () => {
+    expect(chatBusy({ alive: true, status: 'idle', error: null, prompt: null })).toBe(false)
+    expect(chatBusy({ alive: true, status: 'working', error: null, prompt: null })).toBe(true)
+    expect(chatBusy({ alive: true, status: 'idle', error: null, prompt: { kind: 'permission' } as never })).toBe(true)
+    expect(chatBusy({ alive: false, status: 'idle', error: null, prompt: null })).toBe(true)
+    expect(chatBusy(undefined)).toBe(true)
   })
 })

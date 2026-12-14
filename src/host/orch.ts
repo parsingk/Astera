@@ -26,8 +26,10 @@ import type { CompletionCheckInput } from '../core/orchestration/pluginChecks'
 import { OrchestrationStore, isValidState, type OrchLoadResult } from '../core/orchestration/store'
 import { applyPendingReports, readPendingReports, type QueuedReport } from '../core/orchestration/pendingDrain'
 import { dispatchesHeldOnlyByReport, pendingReportsDirIn, reportedDispatchIdsOf } from '../core/orchestration/pendingReports'
-import { writeOffDispatch, type OrchState } from '../core/orchestration/state'
+import { markCoordinatorNoTools, rekeyCoordinator, rekeyExternalCoordinator, writeOffDispatch, type OrchState } from '../core/orchestration/state'
+import { chatCoordinatorBriefOf } from '../core/orchestration/chatBrief'
 import { runningRunCount } from '../core/orchestration/running'
+import { isAcpSessionId } from '../core/acpSessions/ids'
 import { CHECK_TIMEOUT_MS, isExternalReviewSessionId, isPlaceholderSessionId } from '../core/orchestration/types'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
 import { transcriptFileOf } from '../core/orchestration/exec/externalReview'
@@ -429,6 +431,17 @@ export interface HostOrch extends OrchCall {
    *  never loaded has closed nothing and started nothing, while loading would run the restart cleanup
    *  from an app leaving. */
   orphanedSessions(isAlive: (sessionId: string) => boolean): string[]
+  /** A checkpoint restart of a chat coordinator: the Run slots that name the old chat follow the new one. True when a
+   *  slot moved (one commit); false, with no commit, when none named it. */
+  rekeyCoordinatorSession(a: { oldSessionId: string; newSessionId: string }): Promise<boolean>
+  /** False before the load; else whether a Run's coordinator or external coordinator slot names this session. */
+  coordinatesAny(sessionId: string): boolean
+  /** The chat coordinator brief of the Run whose coordinator slot names this session, from the state as it is now; null
+   *  when none does (the Run finished, its Job is gone or not coordinated from a chat). */
+  coordinatorBriefOf(sessionId: string): Promise<string | null>
+  /** A chat coordinator Astera started ended its first turn without an Astera tool call: its Runs get a warning stamp (one
+   *  commit; none when already stamped). Never stops the chat or fails the Run. */
+  coordinatorNoTools(a: { sessionId: string }): Promise<void>
   /** A command the Host issues for itself, after the load, under HOST_CALLER (R9). It answers exactly
    *  as `call` would — the same 409 rewrite from the call's own marks, so a retiring spawner's refusal
    *  arrives as 409 with `retry` (B1). No request id, so no receipt: the Host is not a caller that
@@ -618,6 +631,13 @@ export function createHostOrch(a: {
   /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts), passed through to `hostOrchDeps`. Absent:
    *  `sessions create --agent --kind terminal` answers 409. */
   agentTerminals?: OrchServerDeps['agentTerminals']
+  /** This Host's ACP session manager, a chat coordinator's start and close (chat coordinator, Task 8), passed through to
+   *  `hostOrchDeps` with `chatCoordinators` and `mcpAccess`. Absent: no chat coordinator is started. */
+  acpSessionManager?: Parameters<typeof hostOrchDeps>[0]['acpSessionManager']
+  chatCoordinators?: boolean
+  chatToolsAvailable?: () => boolean
+  onChatCoordinator?: (sessionId: string) => void
+  mcpAccess?: Parameters<typeof hostOrchDeps>[0]['mcpAccess']
   /** This Host's model profile store and its Ollama check (model profiles design 3.3), passed through to `hostOrchDeps` as
    *  its `modelProfiles` (this `modelProfiles` is the `model-profiles-*` commands'). Absent: `sessions create
    *  --model-profile` answers MODEL_PROFILE_UNKNOWN. */
@@ -1002,6 +1022,11 @@ export function createHostOrch(a: {
       ...(a.agents ? { agents: a.agents } : {}),
       ...(a.acpSessions ? { acpSessions: a.acpSessions } : {}),
       ...(a.agentTerminals ? { agentTerminals: a.agentTerminals } : {}),
+      ...(a.acpSessionManager ? { acpSessionManager: a.acpSessionManager } : {}),
+      ...(a.chatCoordinators !== undefined ? { chatCoordinators: a.chatCoordinators } : {}),
+      ...(a.chatToolsAvailable ? { chatToolsAvailable: a.chatToolsAvailable } : {}),
+      ...(a.onChatCoordinator ? { onChatCoordinator: a.onChatCoordinator } : {}),
+      ...(a.mcpAccess ? { mcpAccess: a.mcpAccess } : {}),
       ...(a.modelProfilePort ? { modelProfiles: a.modelProfilePort } : {}),
       ...(a.agentInput ? { agentInput: a.agentInput } : {}),
       // Where an Antigravity or OpenCode coordinator's brief is written (release step 2): this Host's spec folder, given
@@ -1842,8 +1867,32 @@ export function createHostOrch(a: {
         if (!d.endedAt && !isPlaceholderSessionId(d.sessionId) && !isExternalReviewSessionId(d.sessionId) && !isAlive(d.sessionId))
           ids.add(d.sessionId)
       for (const r of st.runs)
-        if (r.coordinatorSessionId && !isAlive(r.coordinatorSessionId)) ids.add(r.coordinatorSessionId)
+        if (r.coordinatorSessionId && !isAcpSessionId(r.coordinatorSessionId) && !isAlive(r.coordinatorSessionId)) ids.add(r.coordinatorSessionId)
       return [...ids]
+    },
+    coordinatesAny: (sessionId) => loaded && store.get().runs.some((r) => r.coordinatorSessionId === sessionId || r.externalCoordinatorSessionId === sessionId),
+    coordinatorNoTools: async (e) => {
+      await ready()
+      const marked = markCoordinatorNoTools(store.get(), e, a.now())
+      if (!marked.ok || marked.value.length === 0) return
+      await depsFor(throwaway(), HOST_ACTOR).setState(marked.state)
+      for (const id of marked.value) a.log(`run=${id} coordinator ${e.sessionId} ended its first turn without an Astera tool call`)
+    },
+    coordinatorBriefOf: async (sessionId) => {
+      await ready()
+      return chatCoordinatorBriefOf(store.get(), sessionId)
+    },
+    rekeyCoordinatorSession: async (r) => {
+      await ready()
+      let next = store.get()
+      const slot = rekeyCoordinator(next, r)
+      if (!slot.ok) return false
+      next = slot.state
+      const ext = rekeyExternalCoordinator(next, r)
+      if (!ext.ok) return false
+      if (slot.value === null && ext.value === 0) return false
+      await depsFor(throwaway(), HOST_ACTOR).setState(ext.state)
+      return true
     },
     handle: hostHandle,
     internalDeps: () => depsFor(throwaway(), HOST_ACTOR),
@@ -2508,7 +2557,7 @@ export function createHostOrch(a: {
         // P5: judged on the state the call found, so a worker's report that closes its own Dispatch is
         // still the agent's.
         const actor = actorOf({ sessionId, role: from?.role, client: from?.client, remote: from?.remote, principal: from?.principal, plugin: from?.plugin, state: store.get() })
-        const r = await handleCommand(depsFor(marks, actor, useOf(from, sessionId), from?.principal?.kind), { sessionId, role: from?.role, principal: from?.principal }, cmd, runArgs)
+        const r = await handleCommand(depsFor(marks, actor, useOf(from, sessionId), from?.principal?.kind), { sessionId, role: from?.role, principal: from?.principal, ...(from?.byToken === true ? { byToken: true as const } : {}) }, cmd, runArgs)
         const answered = answerOf(r, marks)
         // **Who drives, on `status`, from the Host and not from `handleCommand`** (R6): the two fields
         // exist only on a Host that drives, and their absence tells a script this one does not.

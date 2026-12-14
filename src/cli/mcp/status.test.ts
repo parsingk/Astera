@@ -67,7 +67,7 @@ describe('mcpStatus', () => {
       }
     })
     // list_model_profiles (model profiles design 3.7) is among them
-    expect(TOOLS.length).toBe(52)
+    expect(TOOLS.length).toBe(56)
   })
 
   it('no settings file reads as the default, control', async () => {

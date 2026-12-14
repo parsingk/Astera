@@ -4210,6 +4210,39 @@ describe('the Host handles exits (S2)', () => {
     expect(orch.orphanedSessions(() => false)).toEqual(['ses_dead'])
   })
 
+  it('orphanedSessions never names a chat coordinator', async () => {
+    const { state, runId } = withDispatches([])
+    const attached = attachCoordinator(state, { runId, sessionId: 'acp_00000000000a' }); if (!attached.ok) throw new Error(attached.error)
+    await write(attached.state)
+    const orch = orchOver({ aliveSessionIds: () => new Set(['acp_00000000000a']) })
+    await orch.ready()
+    expect(orch.orphanedSessions(() => false)).toEqual([])
+  })
+
+  it('rekeyCoordinatorSession moves either slot and answers whether one moved', async () => {
+    const { state, runId } = withDispatches([])
+    const attached = attachCoordinator(state, { runId, sessionId: 'acp_00000000000a' }); if (!attached.ok) throw new Error(attached.error)
+    const external: OrchState = { ...attached.state, runs: attached.state.runs.map((r) => ({ ...r, coordinatorSessionId: undefined, externalCoordinatorSessionId: 'acp_00000000000a' })) }
+    const pushed: OrchState[] = []
+    const run = async (st: OrchState) => {
+      await write(st)
+      const orch = orchOver({ aliveSessionIds: () => new Set(['acp_00000000000a']), onState: (s) => pushed.push(s) })
+      await orch.ready()
+      return orch
+    }
+    const a = await run(attached.state)
+    expect(a.coordinatesAny('acp_00000000000a')).toBe(true)
+    expect(await a.rekeyCoordinatorSession({ oldSessionId: 'acp_00000000000a', newSessionId: 'acp_00000000000b' })).toBe(true)
+    expect(a.state().runs[0].coordinatorSessionId).toBe('acp_00000000000b')
+    expect(a.coordinatesAny('acp_00000000000a')).toBe(false)
+    const b = await run(external)
+    expect(await b.rekeyCoordinatorSession({ oldSessionId: 'acp_00000000000a', newSessionId: 'acp_00000000000b' })).toBe(true)
+    expect(b.state().runs[0].externalCoordinatorSessionId).toBe('acp_00000000000b')
+    const before = pushed.length
+    expect(await b.rekeyCoordinatorSession({ oldSessionId: 'acp_00000000000a', newSessionId: 'acp_00000000000c' })).toBe(false)
+    expect(pushed.length).toBe(before)
+  })
+
   it('orphanedSessions reads the state an app pushed, with no load of its own', async () => {
     const { state } = withDispatches(['ses_dead'])
     const orch = orchOver()

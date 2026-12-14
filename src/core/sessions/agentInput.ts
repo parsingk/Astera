@@ -5,8 +5,8 @@
 // use both.
 
 /** Who is typing: a schedule's round, a person's Slack reply, a person's send from the app (the browser's), or the Host
- *  continuing a session after its limit lifted (`limit`, release step 9), which is no person's typing, as a round is not. */
-export type AgentInputBy = 'schedule' | 'slack' | 'person' | 'limit'
+ *  continuing a session after its limit lifted (`limit`, release step 9), which is no person's typing, as a round is not, nor is `news`, Astera's report of a Run to its chat coordinator. */
+export type AgentInputBy = 'schedule' | 'slack' | 'person' | 'limit' | 'news'
 
 /** `typed: true` says the text is already in the agent's input and only the Enter was withheld (a prompt opened, or the
  *  agent went unreadable or ended, while the text was being drawn): sending it again would type it twice.

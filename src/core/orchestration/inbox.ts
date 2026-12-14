@@ -1,6 +1,7 @@
 // 앱이 스스로 돌리는 Run 의 받은편지함 판정. 순수하고 부수 효과가 없다 — schedule.ts 의
 // slotsToFill 과 같은 이유로 그렇다(이 슬라이스에서 기계가 검사할 수 있는 유일한 부분이고,
 // 매다는 자리는 main 의 배선이라 테스트가 없다).
+import { isAcpSessionId } from '../acpSessions/ids'
 import { resultStatusOf } from './collabResult'
 import type { OrchState } from './state'
 import { RESULT_OUTCOMES, newId, resultKeyOf, type Dispatch, type JobRun, type Message, type ResultOutcome, type Task } from './types'
@@ -116,6 +117,8 @@ export function unreadUpwardMail(
   for (const run of s.runs) {
     const sessionId = run.coordinatorSessionId
     if (sessionId === undefined) continue
+    // A chat coordinator is sent its news as a turn (chatNews.ts), never an `astera check` line to type
+    if (isAcpSessionId(sessionId)) continue
     // Stopped at its account's limit (audit OR-2): it waits for the roll, and an Enter typed now can accept the limit
     // dialog's highlighted choice, the risk rolling keeps away from it.
     if (run.coordinatorStop) continue
@@ -203,7 +206,7 @@ export function nudgeTextOf(s: OrchState, messageIds: readonly string[]): string
 // never goes into it.
 
 /** The subject of a result message, and how isResultMessage reads one. */
-const resultSubjectOf = (taskId: string, revision: number, outcome: ResultOutcome): string =>
+export const resultSubjectOf = (taskId: string, revision: number, outcome: ResultOutcome): string =>
   `task ${taskId} revision ${revision}: ${outcome}`
 const RESULT_SUBJECT = new RegExp(`^task (\\S+) revision ([1-9]\\d*): (${RESULT_OUTCOMES.join('|')})$`)
 /** The command a result message ends with, which reads the whole result. */
@@ -211,13 +214,19 @@ const resultCommandOf = (taskId: string, revision: number): string => `astera ta
 /** A title as a result message carries it: one line, at most this long. */
 const RESULT_TITLE_MAX = 200
 
-/** A Task's title on one line of at most RESULT_TITLE_MAX characters, never cut inside a surrogate pair. */
-function titleLine(title: string): string {
+/** `text` on one line of at most `max` characters, never cut inside a surrogate pair. */
+export function titleLine(text: string, max: number = RESULT_TITLE_MAX): string {
   // eslint-disable-next-line no-control-regex
-  const flat = title.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()
-  let cut = flat.slice(0, RESULT_TITLE_MAX)
+  const flat = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()
+  let cut = flat.slice(0, max)
   if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1)
   return cut.trim()
+}
+
+/** What a result message's subject says (resultSubjectOf read back), or null for any other subject. */
+export function resultOf(m: Pick<Message, 'subject'>): { taskId: string; revision: number; outcome: string } | null {
+  const hit = RESULT_SUBJECT.exec(m.subject)
+  return hit === null ? null : { taskId: hit[1], revision: Number(hit[2]), outcome: hit[3] }
 }
 
 /** Whether Task `task` is where `tasks result` can read an outcome: otherwise it says running or unknown for it, unless

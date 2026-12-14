@@ -135,6 +135,8 @@ import { taskFindings, taskFoldersOf, taskRowRefs } from '../problems/completion
 import { cleanNote, findingRevision, findingSourceOf, moveFinding } from '../problems/findingStates'
 import { isPathWithin } from '../files/tree'
 import { buildHandoverPrompt } from './handover'
+import { buildChatHandoverPrompt } from './chatHandover'
+import { coordinatorBriefInput } from './chatBrief'
 import { parseReviewFile, type ReviewIssueInput } from './review'
 import { nameForRun } from '../worktrees/naming'
 import type { Provider } from '../providers/meta'
@@ -144,7 +146,7 @@ import { isTerminal as taskFinished, outcomeOf, progressOf } from './view'
 import { runningRunCount, withoutSupersededLifecycle } from './running'
 import { FINISHED_RUN_GRACE_MS } from './exec/dispatchLoop'
 import { appDriven } from './schedule'
-import type { JobEvent, SandboxKind, SessionUsage, WorktreeInfo } from '../types'
+import type { JobEvent, McpAccess, SandboxKind, SessionUsage, WorktreeInfo } from '../types'
 import { ghFailureSentence, type GhFailed, type GhRunner } from '../github/gh'
 import { ciRunHead, failedLogTail, readPrChecks, rerunFailed } from '../github/checks'
 import { ghRepoArg, repoOfBinding, type GitHubRepo } from '../github/remote'
@@ -201,6 +203,7 @@ import { collaborationResultOf, reportedAttemptOf, type ChangedPathsReading } fr
 import { dispatchView } from './dispatchView'
 import type { Role as AgentRole } from '../agents/types'
 import { callerScopeOf, runInScope, scopeBinds, taskInScope } from './scope'
+import { mcpCoordinatorRefusal } from './mcpCoordinator'
 import { appCoordinatorOf, type AppCoordinator } from './appCoordinator'
 import type { AgentInput } from '../sessions/agentInput'
 import type { NotedThread } from '../slack/threadNote'
@@ -344,6 +347,9 @@ export interface AcpSessionsPort {
    *  session/resume with an error with `code: 'CONVERSATION_REFUSED'` and `agent`: such a start, and any other that does
    *  not open, leaves no session at all. */
   create(o: AcpSessionCreate, c: { callerBoxed: boolean }): Promise<HostSession>
+  /** Closes a chat (chat coordinator): the session/close the agent offers, else a kill. The Host's `stopCoordinator` calls it
+   *  for an `acp_` coordinator. Optional: a port without it closes nothing. */
+  stop?(id: string): Promise<{ via: 'session/close' | 'kill' | 'already-closed' }>
   /** Rejects `code: 'BUSY'`, naming the lifecycle, unless the session is ready; nothing is sent then. */
   send(id: string, text: string, by?: { person: true }, attachments?: readonly AcpAttachment[]): Promise<ChatSendResult>
   /** What the agent's prompt accepts besides text; null before its initialize answered, undefined for an unknown id. */
@@ -566,7 +572,7 @@ export interface StartedWorker {
  *  with an agent. */
 export type CoordinatorStart = { runId: string; cwd: string; brief: string } & (
   | { accountId: string; agentId?: never; sandbox?: true }
-  | { agentId: string; accountId?: never; sandbox?: never; limitResume?: AgentLimitChoice }
+  | { agentId: string; accountId?: never; sandbox?: never; limitResume?: AgentLimitChoice; kind?: 'chat' }
 )
 
 export interface OrchServerDeps {
@@ -714,7 +720,13 @@ export interface OrchServerDeps {
    *
    *  주입되지 않으면 코디네이터를 띄우지 않는다 — `probeLimit`·`removeWorktrees` 와 같은 관례이고,
    *  그때 Run 은 앱이 돌린다(옛 동작). */
-  startCoordinator?(a: CoordinatorStart): Promise<{ sessionId: string }>
+  startCoordinator?(a: CoordinatorStart): Promise<{
+    sessionId: string
+    /** A chat coordinator's brief (and the watch on its first turn) is sent only once the Run's slot holds the chat, since the
+     *  chat's own collaboration calls are refused until then. Called once, right after the slot is committed, never when another
+     *  coordinator took the slot. Absent for every other kind, whose brief travels with the launch. */
+    afterAttach?: () => Promise<void>
+  }>
   /** Stops a coordinator session `startCoordinator` opened, when the hand-over finds another one
    *  already in the Run's slot (Task 1 fix round 1, I2). Optional: without it that session is left
    *  running and the command says so in the log. `reason` is why, for the log line of whoever stops it.
@@ -997,6 +1009,12 @@ export interface OrchServerDeps {
   /** Whether this Host can start an Antigravity or OpenCode coordinator (agent terminals and a specs folder). False: run-create
    *  refuses `--coordinator-agent` before anything is written. Absent is as before: only `agentTerminals` decides. */
   canStartAgentCoordinator?: boolean
+  /** Whether this Host can start a chat coordinator (an ACP chat the Host opens with the chat brief, for a Job made with
+   *  `--coordinator-kind chat`). False or absent: run-create refuses it before anything is written. **Only the Host injects it.** */
+  canStartChatCoordinator?: boolean
+  /** The MCP access setting (Settings, CLI tab): a chat coordinator works through the Astera tools, so a chat Job is made and
+   *  started only while it is `control`. Absent reads as not control. **Only the Host injects it.** */
+  mcpAccess?(): Promise<McpAccess>
   /** GitHub through the user's gh (MCP P2-B): the runner, and the worktree registry's entry for a
    *  Run's worktree (its branch, base and repository), or null when the registry does not hold it.
    *  `worktreeOf` is absent on a Host that never loaded its registry (one with no spawner).
@@ -1715,7 +1733,7 @@ const profileRefused = (reason: 'agent-profile-unavailable' | 'agent-profile-no-
 
 /** Who asks, as the agent rules read it: the Host connection's role, and on a remote controller the principal the Host
  *  bound it to (OrchCaller.principal). */
-export type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal }
+export type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal; byToken?: true }
 
 /** A caller that is an agent rather than a person: an agent session's shell (the CLI with a session id), an MCP client
  *  or a plugin. The app and a person's own shell (the CLI with none) are a person's. A remote controller is a person's
@@ -2856,6 +2874,20 @@ async function agentRows(deps: OrchServerDeps): Promise<AgentRow[] | Reply> {
   return listed.status === 200 ? (listed.body as AgentRow[]) : listed
 }
 
+/** What a chat coordinator is refused with when the MCP access setting is not "Read and control" (at Job creation and at Run start). */
+const CHAT_COORDINATOR_NEEDS_MCP =
+  'a chat coordinator uses the Astera tools, which need MCP access "Read and control" in Astera Settings (CLI tab)'
+
+/** Whether the MCP access setting is "Read and control". A setting that cannot be read is not control: the caller answers
+ *  the same refusal, so a Run start drops its start mark instead of throwing past it. */
+async function mcpIsControl(deps: Pick<OrchServerDeps, 'mcpAccess'>): Promise<boolean> {
+  try {
+    return (await deps.mcpAccess?.()) === 'control'
+  } catch {
+    return false
+  }
+}
+
 /** A Job-making command's agent coordinator (release step 2): `coordinatorAgent`, a registered Antigravity or OpenCode
  *  agent that coordinates the Job instead of an account, and `workerAccount`, the one Claude or Codex account the work it
  *  hands to Claude or Codex starts on. Both absent is `{}`. Nothing is started here: the Host starts the agent once the Job
@@ -2865,7 +2897,7 @@ async function coordinatorAgentArgs(
   s: OrchState,
   caller: RuleCaller,
   args: Record<string, unknown>
-): Promise<{ coordinatorAgentId?: string; workerAccountId?: string; coordinatorLimitResume?: AgentLimitChoice } | Reply> {
+): Promise<{ coordinatorAgentId?: string; workerAccountId?: string; coordinatorLimitResume?: AgentLimitChoice; coordinatorAgentKind?: 'chat' } | Reply> {
   // Given with no value is refused, not read as absent: a Job made without the coordinator asked for runs another way
   if (args.coordinatorAgent !== undefined && str(args.coordinatorAgent) === null)
     return bad("--coordinator-agent needs a value: a registered agent's ext_ id (from `agents list`)")
@@ -2873,12 +2905,19 @@ async function coordinatorAgentArgs(
     return bad('--worker-account needs a value: an account id (from `accounts list`)')
   const agentId = str(args.coordinatorAgent)
   const workerAccountId = str(args.workerAccount)
+  // Chat coordinator: how the agent runs. Absent or `terminal` is the terminal, stored as nothing; a value given beside no agent
+  // is refused, not dropped
+  if (args.coordinatorKind !== undefined && args.coordinatorKind !== 'chat' && args.coordinatorKind !== 'terminal')
+    return bad('--coordinator-kind is chat or terminal')
+  if (args.coordinatorKind !== undefined && agentId === null) return bad('--coordinator-kind goes with --coordinator-agent')
+  const chat = args.coordinatorKind === 'chat'
   // Release step 9: the app's limit-resume choice for an Antigravity coordinator, held to the app as sessions-create's is
   let limitResume: AgentLimitChoice | undefined
   if (args.coordinatorLimitResume !== undefined) {
     if (caller.role !== 'app' || caller.sessionId !== '')
       return denied('coordinatorLimitResume is the app’s own argument: a coordinator started elsewhere does not ask to go on when its limit lifts')
     if (agentId === null) return bad('coordinatorLimitResume goes with a coordinator agent')
+    if (chat) return bad('coordinatorLimitResume is for an Antigravity terminal coordinator')
     const choice = limitChoiceOf(args.coordinatorLimitResume)
     if ('error' in choice) return bad(choice.error.replace('limitResume', 'coordinatorLimitResume'))
     limitResume = choice.value
@@ -2893,18 +2932,24 @@ async function coordinatorAgentArgs(
     return bad('--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider')
   // A profile brings its own accounts, which the worker-account rule would refuse (plan ruling)
   if (args.agentProfileId !== undefined) return bad('an Antigravity or OpenCode coordinator takes --worker-account, not --agent-profile')
-  if (!deps.agentTerminals || deps.canStartAgentCoordinator === false) return conflict('an Antigravity or OpenCode coordinator is started by the Astera Host')
+  if (chat) {
+    // A chat coordinator is chosen on the computer that runs it, and works through the Astera tools (chat coordinator)
+    if (caller.role === 'controller') return denied('a chat coordinator is chosen on the computer that runs it, not from a paired computer')
+    if (!deps.acpSessions || deps.canStartChatCoordinator !== true) return conflict('a chat coordinator is started by the Astera Host')
+    if (!(await mcpIsControl(deps))) return conflict(CHAT_COORDINATOR_NEEDS_MCP)
+  } else if (!deps.agentTerminals || deps.canStartAgentCoordinator === false)
+    return conflict('an Antigravity or OpenCode coordinator is started by the Astera Host')
   // eligibleAgents keeps a sandboxed caller out of the worker role only, and the agent runs outside any sandbox (Ruling P1)
   const callerSandboxed = await sandboxedCaller(deps, caller)
   if (callerSandboxed) return conflict('a sandboxed session cannot start an Antigravity or OpenCode coordinator')
   const rows = await agentRows(deps)
   if (!Array.isArray(rows)) return rows
-  const entry = eligibleAgents(s, { role: 'coordinator', rows, callerSandboxed }).find((e) => e.ref === agentId && e.instance.kind === 'external')
+  const entry = eligibleAgents(s, { role: 'coordinator', rows, callerSandboxed }).find((e) => e.ref === agentId && e.instance.kind === 'external' && e.kind === (chat ? 'chat' : 'terminal'))
   // A hidden registration is refused as an unknown one is: its start would be (host/agentTerminals.ts), so no Job is made
   // with an agent that could never start
   if (entry === undefined || (await deps.agents?.registrationHidden?.(agentId)) === true)
     return bad(`${agentId} is not a registered agent that can coordinate`)
-  if (!entry.eligible) return conflict(`${agentId} cannot coordinate: ${entry.reason ?? 'not eligible'}`)
+  if (!entry.eligible) return conflict(`${agentId} cannot coordinate${chat ? ' from a chat' : ''}: ${entry.reason ?? 'not eligible'}`)
   if (workerAccountId !== null) {
     const account = (await deps.listAccounts()).find((a) => a.id === workerAccountId)
     if (account === undefined || (account.provider !== 'claude' && account.provider !== 'codex'))
@@ -2913,7 +2958,8 @@ async function coordinatorAgentArgs(
   return {
     coordinatorAgentId: agentId,
     ...(workerAccountId !== null ? { workerAccountId } : {}),
-    ...(limitResume !== undefined ? { coordinatorLimitResume: limitResume } : {})
+    ...(limitResume !== undefined ? { coordinatorLimitResume: limitResume } : {}),
+    ...(chat ? { coordinatorAgentKind: 'chat' as const } : {})
   }
 }
 
@@ -3147,7 +3193,7 @@ export async function handleCommand(
   /** `role` is the Host connection's (OrchCaller.role); absent where no Host connection exists. Only
    *  `'mcp'` changes an answer: an MCP client calls with an empty session id, as a shell does. `principal` is a remote
    *  controller's (OrchCaller.principal): its kind decides whether the agent rules apply (agentCaller). */
-  caller: { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin'; principal?: ControllerPrincipal },
+  caller: { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin'; principal?: ControllerPrincipal; byToken?: true },
   cmd: string,
   args: Record<string, unknown>
 ): Promise<Reply> {
@@ -3305,6 +3351,9 @@ export async function handleCommand(
   // COORDINATOR_ONLY, so a lifecycle Job from a worker names the command it sent, not run-create.
   if (isWorker && (GITHUB_WRITES.has(cmd) || (cmd === 'jobs-create' && args.githubLifecycle === true))) return denied(githubWriteRefusal(cmd))
   if (isWorker && COORDINATOR_ONLY.has(cmd)) return denied(`worker sessions cannot call ${cmd}`)
+  // An MCP client's coordinator commands (start_run and the rest): only the chat that coordinates the Run, proven by its token
+  const mcpRefused = mcpCoordinatorRefusal(s, caller, cmd, args)
+  if (mcpRefused) return mcpRefused
   // **The driving loop's own calls are not an agent's** (final review M3). `run-coordinator-stop --gone`
   // empties a slot with nothing stopped, and a coordinator sending it with its own id would orphan
   // itself; `run-start-marks-clear` is the loop's sweep. Refused from inside any agent session, as
@@ -3508,6 +3557,9 @@ export async function handleCommand(
     // hand-edited file holds one). Refused before the worktree, so there is nothing to clean up.
     if (coord.kind === 'agent' && job.sandboxed === true)
       return conflict('a sandboxed Job cannot be coordinated by an Antigravity or OpenCode agent')
+    // A chat coordinator works through the Astera tools: refused before the worktree when the MCP access was lowered since the Job
+    const chatCoordinator = coord.kind === 'agent' && job.coordinatorAgentKind === 'chat'
+    if (chatCoordinator && !(await mcpIsControl(deps))) return conflict(CHAT_COORDINATOR_NEEDS_MCP)
     // **워크트리를 먼저 만든다.** 코디네이터를 띄운 뒤에 만들면 그 세션이 첫 명령을 부르는 사이에
     // 워크트리 없는 Run 을 보게 된다. 실패하면 아래 spawn 실패와 같은 처리다 — 아무것도 바꾸지
     // 않고 거절한다(run-start 라면 `pendingStart` 가 남는다).
@@ -3531,30 +3583,12 @@ export async function handleCommand(
       }
     }
     let sessionId: string
+    let afterAttach: (() => Promise<void>) | undefined
     try {
-      const brief = buildHandoverPrompt({
-        runId: target.id,
-        objective: job.objective,
-        concurrency: job.concurrency ?? DEFAULT_CONCURRENCY,
-        // 같은 이유로 `s` 가 아니다 — '실행' 이 방금 베껴 넣은 Task 들이 그 스냅샷에는 없다.
-        taskCount: base.tasks.filter((t) => t.runId === target.id).length,
-        // policyOf 로 판정한다, target.convergence !== undefined 가 아니다 — 손으로 고친
-        // "convergence": null 은 !== undefined 로는 정책이 있다고 잘못 읽혀 코디네이터 브리핑이
-        // "수렴 중인 Task 는 건드리지 말라"는 문단을 얻는데, 다른 모든 관문(reconciler.ts,
-        // core/orchestration/exec/validation.ts 의 startValidation)은 이미 이 실수를 policyOf 로 고쳐 두었다 — 여기만 남아
-        // 있었다(전체 브랜치 리뷰, Finding 2).
-        // **`s` 가 아니라 방금 만든 회차가 들어 있는 상태로 묻는다.** `s` 는 명령 진입 시점의
-        // 스냅샷이라 이 회차가 없고, 그러면 policyOf 가 회차를 찾지 못해 정책이 걸린 Job 도
-        // "정책 없음" 으로 읽힌다 — 코디네이터가 수렴 절 없는 브리핑을 받는다.
-        convergence: policyOf(base, { runId: target.id }) !== null,
-        githubLifecycle: job.github !== undefined,
-        jobId: job.id,
-        // An agent runs on no account: its planning section names the worker account it may use instead (release step 2)
-        ...(coord.kind === 'account'
-          ? { accountId: coord.id }
-          : // An empty worker account is none, as appCoordinatorOf reads an empty id
-            { coordinator: 'agent' as const, ...(job.workerAccountId ? { workerAccountId: job.workerAccountId } : {}) })
-      })
+      const briefOf = chatCoordinator ? buildChatHandoverPrompt : buildHandoverPrompt
+      // 같은 이유로 `s` 가 아니라 `base` 다 — '실행' 이 방금 베껴 넣은 Task 들과 방금 만든 회차가 그 스냅샷에는 없다
+      // (Task 수도, policyOf 가 회차를 찾는 일도 그렇다). 입력은 coordinatorBriefInput 한 곳이 만든다.
+      const brief = briefOf(coordinatorBriefInput(base, job, target.id, coord))
       const spawned = await deps.startCoordinator(
         coord.kind === 'account'
           ? {
@@ -3565,10 +3599,14 @@ export async function handleCommand(
               ...(job.sandboxed === true ? { sandbox: true as const } : {}),
               brief
             }
-          : // The Host opens the agent as an agent terminal session (agt_), with no sandbox: a sandboxed Job was refused above
+          : chatCoordinator
+            ? // The Host opens the agent's ACP chat (acp_) with the chat brief; no limit resume, which is a terminal's
+              { runId: target.id, cwd: job.cwd, agentId: coord.id, brief, kind: 'chat' as const }
+            : // The Host opens the agent as an agent terminal session (agt_), with no sandbox: a sandboxed Job was refused above
             { runId: target.id, cwd: job.cwd, agentId: coord.id, brief, ...(job.coordinatorLimitResume !== undefined ? { limitResume: job.coordinatorLimitResume } : {}) }
       )
       sessionId = spawned.sessionId
+      afterAttach = spawned.afterAttach
     } catch (e) {
       // **`pendingStart` 를 그대로 둔다.** 걷어 버리면 실행 버튼이 사라져 사람이 다시 누를 수
       // 없고, 운전자도 없는 Run 이 남는다 — 아무것도 돌지 않는데 화면은 시작한 것처럼 보인다.
@@ -3649,7 +3687,18 @@ export async function handleCommand(
       const { autoDispatch: _drop, ...rest } = j
       return rest
     })
-    return commit(attachCoordinator({ ...onto, jobs: handed }, { runId: target.id, sessionId }))
+    const attached = attachCoordinator({ ...onto, jobs: handed }, { runId: target.id, sessionId })
+    const reply = await commit(attached)
+    // Only now does the chat own the Run: its brief goes out, so its first turn's calls are admitted. A failure is logged
+    // (never the brief) and never changes the reply, the slot being committed.
+    if (attached.ok && afterAttach) {
+      try {
+        await afterAttach()
+      } catch (e) {
+        deps.log?.(`coordinator ${sessionId}: its hand-over brief could not be sent: ${String(e)}`)
+      }
+    }
+    return reply
   }
 
   // **이 캐스트가 아래 표를 `astera agent-context` 의 명령 목록에 못 박는다**(cliAgentContext.ts).
@@ -3735,7 +3784,7 @@ export async function handleCommand(
       // account. Read before the account below: given, it refuses an account or a provider beside it, so none is read.
       const agentCoordinator = await coordinatorAgentArgs(deps, s, caller, args)
       if ('status' in agentCoordinator) return agentCoordinator
-      const { coordinatorAgentId, workerAccountId, coordinatorLimitResume } = agentCoordinator
+      const { coordinatorAgentId, workerAccountId, coordinatorLimitResume, coordinatorAgentKind } = agentCoordinator
       // 이 Run 을 관리할 코디네이터 세션의 계정. **하나다** — 목록이 아닌 이유는 Run.coordinatorAccountId
       // 의 주석에 있다(갈아타는 대신 같은 세션에서 기다린다). 없으면 코디네이터를 띄우지 않는다:
       // `--auto` 면 앱이 돌리고, 아니면 이 명령을 부른 세션이 몬다(아래 끝의 externalCoordinatorSessionId).
@@ -3884,6 +3933,7 @@ export async function handleCommand(
             ...(coordinatorAgentId ? { coordinatorAgentId } : {}),
             ...(workerAccountId ? { workerAccountId } : {}),
             ...(coordinatorLimitResume !== undefined ? { coordinatorLimitResume } : {}),
+            ...(coordinatorAgentKind !== undefined ? { coordinatorAgentKind } : {}),
             ...(agentProfileId ? { agentProfileId } : {}),
             ...(modelProfileId ? { modelProfileId } : {}),
             // Made by a sandboxed session: its coordinator and workers start in the sandbox (final fix pass, C3)

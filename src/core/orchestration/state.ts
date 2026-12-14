@@ -292,6 +292,8 @@ export function createJob(
     workerAccountId?: string
     /** The limit auto-resume choice of an Antigravity coordinator; only with coordinatorAgentId. */
     coordinatorLimitResume?: AgentLimitChoice
+    /** How the coordinator agent runs: from a chat session. Only with coordinatorAgentId. */
+    coordinatorAgentKind?: 'chat'
     autoDispatch?: boolean
     /** 사용자가 '실행' 을 누르기 전까지 아무것도 시작하지 않게 한다 — Job.pendingStart 의 주석 */
     pendingStart?: boolean
@@ -319,6 +321,7 @@ export function createJob(
   if (!a.objective.trim()) return err('objective is required')
   if (a.coordinatorAccountId && a.coordinatorAgentId) return err('a Job takes a coordinator account or a coordinator agent, not both')
   if (a.workerAccountId && !a.coordinatorAgentId) return err('a worker account goes with a coordinator agent')
+  if (a.coordinatorAgentKind && !a.coordinatorAgentId) return err('coordinatorAgentKind goes with coordinatorAgentId')
   if (a.coordinatorLimitResume && !a.coordinatorAgentId) return err('a limit resume goes with a coordinator agent')
   const job: Job = {
     id: newId('job'),
@@ -335,6 +338,7 @@ export function createJob(
     ...(a.coordinatorAgentId ? { coordinatorAgentId: a.coordinatorAgentId } : {}),
     ...(a.workerAccountId ? { workerAccountId: a.workerAccountId } : {}),
     ...(a.coordinatorLimitResume ? { coordinatorLimitResume: a.coordinatorLimitResume } : {}),
+    ...(a.coordinatorAgentKind ? { coordinatorAgentKind: a.coordinatorAgentKind } : {}),
     ...(a.agentProfileId ? { agentProfileId: a.agentProfileId } : {}),
     ...(a.modelProfileId ? { modelProfileId: a.modelProfileId } : {}),
     ...(a.sandboxed ? { sandboxed: true as const } : {}),
@@ -2644,6 +2648,7 @@ export function attachCoordinator(
     coordinatorStop: _stop,
     coordinatorStartingAt: _starting,
     coordinatorStopPending: _pending,
+    coordinatorNoToolsAt: _noTools,
     autoDispatch: _placed,
     ...rest
   } = run
@@ -2677,7 +2682,19 @@ export function detachCoordinator(s: OrchState, a: { runId: string }): Res<JobRu
   delete next.coordinatorStop
   // The session is gone, so a stop still pending for it is confirmed (limits pass L1).
   delete next.coordinatorStopPending
+  // The warning belonged to the session that is gone
+  delete next.coordinatorNoToolsAt
   return ok({ ...s, runs: replace(s.runs, next) }, next)
+}
+
+/** The chat coordinator Astera started ended its first turn without an Astera tool call: every Run whose coordinator slot
+ *  names it, and carries no stamp yet, gets one. A warning only. An external coordinator's slot is not Astera's start, so it
+ *  is never stamped. Answers the ids of the Runs marked (none: nothing changes). */
+export function markCoordinatorNoTools(s: OrchState, a: { sessionId: string }, now: string): Res<string[]> {
+  const hit = s.runs.filter((r) => r.coordinatorSessionId === a.sessionId && r.coordinatorNoToolsAt === undefined)
+  if (hit.length === 0) return ok(s, [])
+  const ids = new Set(hit.map((r) => r.id))
+  return ok({ ...s, runs: s.runs.map((r) => (ids.has(r.id) ? { ...r, coordinatorNoToolsAt: now } : r)) }, hit.map((r) => r.id))
 }
 
 /** The coordinator of a Run stopped at a usage limit (S6 limits D1). The Run is found by `runId`, or by

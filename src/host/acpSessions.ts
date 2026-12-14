@@ -101,9 +101,10 @@ import {
 } from '../core/acpSessions/lifecycle'
 import { localRuntimeId, newAcpSessionId, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
 import { agentSessionTitle } from '../core/agentTerminals/registry'
+import type { ChatToolsPort } from './chatTools'
 import { createAcpPermissionGate, type AcpPermissionGate } from './acpPermissions'
 import { checkConversationAgent, checkConversationStore, conversationOpen } from './agentConversation'
-import { ACP_LOAD_OPEN_MS, BindingRefused, bindingMismatch, checkpointBriefing, handshakeMismatch, shownHandshake, UNSUPPORTED_RESUME, type BindingMismatch } from './acpResume'
+import { ACP_LOAD_OPEN_MS, BindingRefused, bindingMismatch, checkpointBriefing, coordinatorRestartPrompt, handshakeMismatch, shownHandshake, UNSUPPORTED_RESUME, type BindingMismatch } from './acpResume'
 import type { AcpSessionCreate, AcpSessionsPort, ChatSendResult, ChatTurnState, HostSession, SessionSources } from '../core/orchestration/command'
 import type { ConvTurn } from '../core/history/convTypes'
 import type { ChatTurn } from '../core/sessions/chatRead'
@@ -137,6 +138,8 @@ export interface AcpFacts {
   configOptions: AcpConfigOption[]
   /** How many command lists the session has taken on any connection, never back down; the `/` list is read again when it moves. */
   commandsRev: number
+  /** What became of the Astera tools at the last open: handed, none (no entry could be made), or refused by the agent. */
+  tools?: 'handed' | 'none' | 'refused'
 }
 
 export interface AcpSessionDeps {
@@ -169,6 +172,17 @@ export interface AcpSessionDeps {
   /** The model profiles an OpenCode create names (model profiles design 3.3): read, and the profile's Ollama checked, at
    *  each such create. Absent, a create that names one is refused as MODEL_PROFILE_UNKNOWN. */
   modelProfiles?: ModelProfilesPort
+  /** The Astera MCP server handed to each chat's agent at every open, with the gateway token it carries (chatTools.ts).
+   *  Absent, a chat is handed none, as before. */
+  chatTools?: ChatToolsPort
+  /** The chat coordinator brief of the Run whose coordinator slot names this session, read as the orchestration state is
+   *  now; null when it holds none (a finished Run, a Job that is gone or not coordinated from a chat). A checkpoint
+   *  restart of such a session starts its replacement with this brief. Absent, none does. */
+  coordinatorBrief?(sessionId: string): Promise<string | null>
+  /** Moves a Run's coordinator slot from the old session to its checkpoint restart, before the restart's first prompt:
+   *  the brief's first tool call is accepted by the slot's gate. Answers whether a slot moved. Absent, none moves here
+   *  (the coordinator watch still moves it when it sees the new session). */
+  rekeyCoordinator?(a: { oldSessionId: string; newSessionId: string }): Promise<boolean>
 }
 
 export interface AcpSessionManager {
@@ -311,6 +325,8 @@ interface Live {
   replayed: number
   /** How many command lists this session has taken, on any of its connections: never goes back while the Host runs. */
   commandsRev: number
+  /** What became of the Astera tools at this session's last open; undefined before the first open. */
+  tools: 'handed' | 'none' | 'refused' | undefined
   /** A start on a past conversation is opening it (round 3, R10): what the agent replays is that conversation, journaled
    *  as it comes, since no journal holds it yet. */
   keepsReplay: boolean
@@ -441,6 +457,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       restartStopped: false,
       replayed: 0,
       commandsRev: 0,
+      tools: undefined,
       keepsReplay: false,
       forgotten: false,
       stopAsked: false,
@@ -672,6 +689,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       return false
     }
     s.rec.lifecycle = to
+    // The agent's process is gone: its gateway token goes with it
+    if (NO_PROCESS.has(to)) d.chatTools?.drop(s.id)
     patch?.(s.rec)
     s.rec.updatedAt = now().toISOString()
     put(s, { kind: 'session.state', payload: { from, to, reason } })
@@ -997,6 +1016,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     const current = (): boolean => !disposed && s.gen === gen
     // Nothing is spawned once the Host disposes: dispose would not know of it
     if (disposed) throw new Error('the Host is shutting down')
+    // A new token for this generation: the one before it was dropped with its process
+    const servers = d.chatTools?.hand(s.id, s.rec.cwd) ?? []
     let proc: ProcLike
     try {
       // Its end seen here too: after an open that failed there is no connection to ask
@@ -1008,6 +1029,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     }
     s.proc = proc
     const conn = await openAcpConnection({
+      mcpServers: servers,
       proc,
       cwd: s.rec.cwd,
       clientVersion: d.clientVersion,
@@ -1039,6 +1061,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       throw new AcpFailure('protocol', 'the Host is shutting down')
     }
     s.conn = conn
+    s.tools = conn.tools
+    if (conn.tools === 'refused') d.chatTools?.drop(s.id)
     return conn
   }
 
@@ -1086,6 +1110,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     sessions.delete(s.id)
     gate.closeAll(s.id, 'cancel')
     s.rec.lifecycle = 'failed'
+    d.chatTools?.drop(s.id)
     signal(s)
     s.drafts.length = 0
     const journal = s.journal ?? (s.journalOpening ? await s.journalOpening.catch(() => null) : null)
@@ -1386,7 +1411,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   async function startNew(
     o: AcpSessionCreate,
     p: Prepared,
-    restart?: { from: string; turns: number; customTitle?: string },
+    restart?: { from: string; turns: number; customTitle?: string; beforePrompt?: () => Promise<void> },
     past?: { id: string; conversationId: string },
     madeId?: string
   ): Promise<HostSession> {
@@ -1510,6 +1535,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     }
     // The first prompt goes only to a ready session, and not to one a stop is ending
     const first = o.prompt ?? o.briefing
+    // A coordinator chat's slot names this session before its first prompt, so the tool call the brief asks for is accepted
+    if (first !== undefined && restart?.beforePrompt !== undefined && !s.stopAsked && s.rec.lifecycle === 'ready') await restart.beforePrompt()
     if (first !== undefined && !s.stopAsked && s.rec.lifecycle === 'ready') await manager.send(id, first)
     // Answered once its start is on the disk: the record and the journal's lines up to the open
     await flushed(s)
@@ -1721,7 +1748,19 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       goOn()
       const git = await readGitSummary(old.cwd)
       goOn()
-      const briefing = checkpointBriefing(turns, { cwd: old.cwd, title: old.title, git })
+      // A chat that holds a Run's coordinator slot is briefed to go on coordinating it, from the brief as the Run stands now
+      // (a lookup that fails is logged, and the restart goes on with the ordinary briefing)
+      let coordinatorBrief: string | null = null
+      if (d.coordinatorBrief !== undefined) {
+        try {
+          coordinatorBrief = await d.coordinatorBrief(s.id)
+        } catch (e) {
+          log(`acp session ${s.id}: the coordinator brief could not be read for the checkpoint restart: ${String(e)}`)
+        }
+        goOn()
+      }
+      const briefing =
+        coordinatorBrief !== null ? coordinatorRestartPrompt(coordinatorBrief, turns, { cwd: old.cwd, title: old.title, git }) : checkpointBriefing(turns, { cwd: old.cwd, title: old.title, git })
       if (s.rec.lifecycle !== 'closed') {
         try {
           await stopSession(s, 'checkpoint')
@@ -1746,7 +1785,22 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           ...(typeof old.bypass === 'boolean' ? { bypassPermissions: old.bypass } : {})
         },
         p,
-        { from: s.id, turns: turns.length, customTitle: customTitleOf(s.rec) },
+        {
+          from: s.id,
+          turns: turns.length,
+          customTitle: customTitleOf(s.rec),
+          ...(coordinatorBrief !== null && d.rekeyCoordinator !== undefined
+            ? {
+                beforePrompt: async (): Promise<void> => {
+                  try {
+                    if (await d.rekeyCoordinator!({ oldSessionId: s.id, newSessionId: nextId })) log(`acp session ${s.id}: its Run slot moved to the restart ${nextId} before the brief was sent`)
+                  } catch (e) {
+                    log(`acp session ${s.id}: the Run slot could not move to ${nextId} before the brief: ${String(e)}`)
+                  }
+                }
+              }
+            : {})
+        },
         undefined,
         nextId
       )
@@ -1845,7 +1899,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         ...(r.exitObserved !== undefined ? { exitObserved: r.exitObserved } : {}),
         prompt: r.capabilities === null ? null : { image: r.capabilities.prompt?.image === true, embeddedContext: r.capabilities.prompt?.embeddedContext === true },
         configOptions: structuredClone(r.configOptions),
-        commandsRev: s.commandsRev
+        commandsRev: s.commandsRev,
+        ...(s.tools !== undefined ? { tools: s.tools } : {})
       }
     },
 

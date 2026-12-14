@@ -113,6 +113,7 @@ import { needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordi
 import { needsHostModelProfiles } from '../core/orchestration/hostModelProfiles'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
+import { isAcpSessionId } from '../core/acpSessions/ids'
 import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation } from '../core/orchestration/hostAcpSessions'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
 import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
@@ -3667,7 +3668,7 @@ export function registerIpc(
       // An Antigravity or OpenCode coordinator (release step 2) is an agent terminal session the Host holds: its pty is the
       // terminal manager's here, never core.sessions', so busyState never reads it, the write above and the stop
       // (killWorkerSession, which asks the Host for a `session` pty) never reach it. The loop leaves it to the Host.
-      coordinatorOutOfReach: (id) => isAgentTerminalId(id),
+      coordinatorOutOfReach: (id) => isAgentTerminalId(id) || isAcpSessionId(id),
       lastOutputAt: (id) => core.sessions.lastOutput(id),
       lastPersonInputAt: (id) => personInputAt.get(id) ?? null,
       // 앱에서 "운전해도 되는가" 는 서버가 서 있고, dispatch 를 알리는 Host 가 몰지 않는가다(§4.2, N8).

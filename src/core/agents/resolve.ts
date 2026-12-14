@@ -34,6 +34,8 @@ export interface ResolvedAgent {
   agentId: string
   instance: AgentInstance
   roles: Record<Role, RoleAdmission>
+  /** Whether the agent may coordinate a Run from a chat session: the coordinator role by its `chatCoordinator` capability. */
+  chatCoordinator: RoleAdmission
   capabilities: AgentCapabilities
 }
 
@@ -81,5 +83,9 @@ export function resolveAgent(entry: CatalogEntry, instance: AgentInstance, ctx: 
     const blocked = block ?? (c.status === 'unsupported' ? (c.reason ?? 'not supported') : policyBlock(instance, role, ctx))
     roles[role] = blocked === undefined ? { role, eligible: true, status: c.status } : { role, eligible: false, status: c.status, reason: blocked }
   }
-  return { agentId: entry.id, instance, roles, capabilities }
+  const cc = entry.capabilities.chatCoordinator
+  const ccBlocked = block ?? (cc.status === 'unsupported' ? (cc.reason ?? 'not supported') : policyBlock(instance, 'coordinator', ctx))
+  const chatCoordinator: RoleAdmission =
+    ccBlocked === undefined ? { role: 'coordinator', eligible: true, status: cc.status } : { role: 'coordinator', eligible: false, status: cc.status, reason: ccBlocked }
+  return { agentId: entry.id, instance, roles, chatCoordinator, capabilities }
 }

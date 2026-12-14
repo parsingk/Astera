@@ -48,7 +48,8 @@ export function coordinatorLaunchPrompt(briefPath: string): string {
   return `Read ${briefPath} and follow the instructions in it — it describes the Job you are managing`
 }
 
-export function buildHandoverPrompt(a: {
+/** The input of buildHandoverPrompt, shared with the chat coordinator's brief (chatHandover.ts). */
+export interface HandoverInput {
   runId: string
   objective: string
   /** 이미 풀린 값 — 부르는 쪽이 `run.concurrency ?? DEFAULT_CONCURRENCY` 를 계산해 넘긴다.
@@ -79,7 +80,9 @@ export function buildHandoverPrompt(a: {
    *  `'agent'`. Without one (an empty one is none, as appCoordinatorOf reads an empty id) the agent hands every Task to a
    *  registered agent. */
   workerAccountId?: string
-}): string {
+}
+
+export function buildHandoverPrompt(a: HandoverInput): string {
   const sequential = a.concurrency <= 1
   // A Job from MCP `create_job` or `jobs create` carries only its objective (e2e 2026-10-01, second
   // run): telling that coordinator "do not create Tasks" left it with nothing it may do, since a Gate
