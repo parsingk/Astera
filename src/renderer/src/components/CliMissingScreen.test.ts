@@ -122,36 +122,36 @@ describe('the install screen › Antigravity and OpenCode', () => {
     for (const [name, what] of [['Antigravity', 'setup.agyWhat'], ['OpenCode', 'setup.opencodeWhat']]) {
       const row = rowOf(tree, name)
       expect(textOf(elements(row).find((e) => e.props.className === 'cli-missing-what'))).toBe(what)
-      // The show-command link alone: guidance only
-      expect(buttonsOf(row).map(textOf)).toEqual(['setup.showCommand'])
+      // The how-to-install link alone: guidance only (final fix F11: the design's own name for it, design 4.4)
+      expect(buttonsOf(row).map(textOf)).toEqual(['setup.showGuide'])
       expect(buttonsOf(row)[0].props.className).toBe('cli-missing-link')
       expect(elements(row).some((e) => e.type === 'code')).toBe(false)
     }
-    // The Claude Code and Codex rows keep their install button
-    for (const name of ['Claude Code', 'Codex']) expect(buttonsOf(rowOf(tree, name)).map(textOf)).toContain('setup.install')
+    // The Claude Code and Codex rows keep their install button and their show-command link
+    for (const name of ['Claude Code', 'Codex']) expect(buttonsOf(rowOf(tree, name)).map(textOf)).toEqual(['setup.install', 'setup.showCommand'])
   })
 
   it('the link reveals the install command and the docs link, which opens through the system; the other row stays shut', async () => {
-    let tree = await press(rowOf(draw(), 'Antigravity'), 'setup.showCommand')
+    let tree = await press(rowOf(draw(), 'Antigravity'), 'setup.showGuide')
     const row = rowOf(tree, 'Antigravity')
     expect(textOf(elements(row).find((e) => e.type === 'code'))).toBe('irm https://antigravity.google/cli/install.ps1 | iex')
-    expect(buttonsOf(row).map(textOf)).toEqual(['setup.hideCommand', 'agentList.docs'])
+    expect(buttonsOf(row).map(textOf)).toEqual(['setup.hideGuide', 'agentList.docs'])
     expect(elements(rowOf(tree, 'OpenCode')).some((e) => e.type === 'code')).toBe(false)
     tree = await press(row, 'agentList.docs')
     expect(api.system.openExternal).toHaveBeenCalledWith('https://antigravity.google/docs/getting-started/')
     // Hidden again by the same link
-    tree = await press(rowOf(tree, 'Antigravity'), 'setup.hideCommand')
+    tree = await press(rowOf(tree, 'Antigravity'), 'setup.hideGuide')
     expect(elements(rowOf(tree, 'Antigravity')).some((e) => e.type === 'code')).toBe(false)
     expect(cli.install).not.toHaveBeenCalled()
   })
 
   it('the command is this platform’s; a platform with none shows the docs link alone', async () => {
     api.platform = 'darwin'
-    let tree = await press(rowOf(draw(), 'OpenCode'), 'setup.showCommand')
+    let tree = await press(rowOf(draw(), 'OpenCode'), 'setup.showGuide')
     expect(textOf(elements(rowOf(tree, 'OpenCode')).find((e) => e.type === 'code'))).toBe('curl -fsSL https://opencode.ai/v2/install | bash')
     hooks.reset()
     api.platform = 'freebsd'
-    tree = await press(rowOf(draw(), 'OpenCode'), 'setup.showCommand')
+    tree = await press(rowOf(draw(), 'OpenCode'), 'setup.showGuide')
     const row = rowOf(tree, 'OpenCode')
     expect(elements(row).some((e) => e.type === 'code')).toBe(false)
     await press(row, 'agentList.docs')
@@ -196,13 +196,15 @@ describe('the install screen › texts', () => {
     expect(textOf(rowOf(ko, 'Antigravity'))).toContain('Google의 코딩 에이전트')
     expect(textOf(rowOf(ko, 'OpenCode'))).toContain('여러 모델을 쓰는 코딩 에이전트')
     expect(textOf(ko)).toContain('다시 찾기')
+    expect(textOf(rowOf(ko, 'Antigravity'))).toContain('설치 방법 보기')
+    expect(textOf(rowOf(ko, 'Claude Code'))).toContain('명령어 보기')
     for (const lang of LANGS) {
       hooks.reset()
       mocks.lang = lang
       let tree = draw()
-      for (const name of ['Antigravity', 'OpenCode']) tree = await press(rowOf(tree, name), translate(lang, 'setup.showCommand'))
+      for (const name of ['Antigravity', 'OpenCode']) tree = await press(rowOf(tree, name), translate(lang, 'setup.showGuide'))
       const text = textOf(tree)
-      for (const key of ['setup.agyWhat', 'setup.opencodeWhat', 'agentList.searchAgain', 'agentList.docs'] as const) expect(text, lang).toContain(translate(lang, key))
+      for (const key of ['setup.agyWhat', 'setup.opencodeWhat', 'setup.hideGuide', 'agentList.searchAgain', 'agentList.docs'] as const) expect(text, lang).toContain(translate(lang, key))
       expect(text, lang).not.toMatch(/CLI/)
     }
   })

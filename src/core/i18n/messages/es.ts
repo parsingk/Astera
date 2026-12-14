@@ -2249,6 +2249,8 @@ export const es: Catalog = {
   'setup.installing': 'Instalando…',
   'setup.showCommand': 'Mostrar comando',
   'setup.hideCommand': 'Ocultar comando',
+  'setup.showGuide': 'Ver cómo instalar',
+  'setup.hideGuide': 'Ocultar cómo instalar',
   'setup.showLog': 'Detalles',
   'setup.hideLog': 'Ocultar detalles',
   'setup.notFoundYet': '{name} está instalado, pero todavía no se encuentra. Reinicia la aplicación.',

@@ -2276,6 +2276,8 @@ export const en: Record<keyof typeof ko, string> = {
   'setup.installing': 'Installing…',
   'setup.showCommand': 'Show command',
   'setup.hideCommand': 'Hide command',
+  'setup.showGuide': 'Show how to install',
+  'setup.hideGuide': 'Hide how to install',
   'setup.showLog': 'Details',
   'setup.hideLog': 'Hide details',
   'setup.notFoundYet': '{name} is installed, but it cannot be found yet. Please restart the app.',

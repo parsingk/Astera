@@ -152,12 +152,13 @@ export function CliMissingScreen({
                 {guide && (
                   <>
                     <div className="cli-missing-source">
+                      {/* The design's name for this link (4.4): it opens a guide, a command and the docs, not a command alone */}
                       <button
                         type="button"
                         className="cli-missing-link"
                         onClick={() => setShown((prev) => (prev === id ? null : id))}
                       >
-                        {shown === id ? t('setup.hideCommand') : t('setup.showCommand')}
+                        {shown === id ? t('setup.hideGuide') : t('setup.showGuide')}
                       </button>
                     </div>
                     {shown === id && (

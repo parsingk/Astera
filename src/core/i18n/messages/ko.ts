@@ -2398,6 +2398,8 @@ export const ko = {
   'setup.installing': '설치하는 중…',
   'setup.showCommand': '명령어 보기',
   'setup.hideCommand': '명령어 숨기기',
+  'setup.showGuide': '설치 방법 보기',
+  'setup.hideGuide': '설치 방법 숨기기',
   'setup.showLog': '자세히',
   'setup.hideLog': '접기',
   'setup.notFoundYet': '{name} 설치는 끝났는데 아직 찾지 못했습니다. 앱을 다시 시작해 주세요.',

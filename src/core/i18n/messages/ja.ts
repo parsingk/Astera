@@ -2235,6 +2235,8 @@ export const ja: Catalog = {
   'setup.installing': 'インストール中…',
   'setup.showCommand': 'コマンドを表示',
   'setup.hideCommand': 'コマンドを隠す',
+  'setup.showGuide': 'インストール方法を表示',
+  'setup.hideGuide': 'インストール方法を隠す',
   'setup.showLog': '詳細',
   'setup.hideLog': '詳細を隠す',
   'setup.notFoundYet': '{name} のインストールは終わりましたが、まだ見つかりません。アプリを再起動してください。',
