@@ -60,6 +60,20 @@ describe('buildChatHandoverPrompt', () => {
     expect(parallel).not.toContain('start_worker')
   })
 
+  it('spells out the calls with the argument names of the real schemas', () => {
+    const t = buildChatHandoverPrompt({ ...base, taskCount: 2 })
+    expect(t).toContain('`start_worker task=<tsk> agent=<claude|codex> account=<first accountId>`')
+    expect(t).toMatch(/reply_to_worker id=<msg> body=/)
+    expect(t).toMatch(/ask_person task=<tsk> question=/)
+  })
+
+  it('a delegate-only brief with the GitHub lifecycle names neither create_task nor start_worker', () => {
+    const t = buildChatHandoverPrompt({ ...base, workerAccountId: undefined, githubLifecycle: true })
+    expect(t).toContain('GITHUB LIFECYCLE IS ON')
+    expect(t).not.toContain('create_task')
+    expect(t).not.toContain('start_worker')
+  })
+
   it('points a new Run at start_run, not create_job', () => {
     const t = buildChatHandoverPrompt(base)
     expect(t).toContain('start_run')

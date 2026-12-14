@@ -104,7 +104,7 @@ export function buildChatHandoverPrompt(a: HandoverInput): string {
     ...(delegateOnly
       ? []
       : [
-          'The first account decides which agent runs the Task — pass its provider as `agent=` (claude or codex).',
+          'The first account decides which agent runs the Task. Start it with `start_worker task=<tsk> agent=<claude|codex> account=<first accountId>`.',
           'The rest of the list is where a usage limit moves the worker to,',
           'so never mix providers inside one Task.'
         ]),
@@ -144,7 +144,7 @@ export function buildChatHandoverPrompt(a: HandoverInput): string {
           'Once every Task of this Run is completed, Astera adds one more Task, the GitHub delivery Task, and carries',
           'the Run through GitHub itself: it folds every Task worktree into the Run branch, runs the checks,',
           'pushes, opens a draft pull request, waits for CI, repairs what fails and has the pull request',
-          'reviewed. While that Task is open `create_task` is refused (409) on this Run: the pull request is',
+          `reviewed. While that Task is open, adding a Task (${delegateOnly ? '`delegate_task`' : '`create_task` or `delegate_task`'}) is refused (409) on this Run: the pull request is`,
           'what your Tasks made. The Run completes when the pull request is merge-ready; merging stays a',
           "person's action. You need not do anything for it, and you must not push or open the pull request",
           'yourself.'
