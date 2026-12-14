@@ -111,6 +111,11 @@ const JOB_MAKING_FLAGS: readonly UsageFlag[] = [
     about: 'a registered Antigravity or OpenCode agent that coordinates instead of an account (its ext_ id, from `agents list`)'
   },
   {
+    name: 'coordinator-kind',
+    value: '<chat|terminal>',
+    about: 'how the --coordinator-agent agent runs: terminal (the default) or chat, which needs MCP access "Read and control"'
+  },
+  {
     name: 'worker-account',
     value: '<accountId>',
     about: "the Claude or Codex account the agent coordinator's workers run on (from `accounts list`); needs --coordinator-agent"

@@ -20,6 +20,10 @@ import type { HostWorkUnits } from './hostWorkUnits'
 import { chatPendingOf, type ChatPrompt, type ChatPromptList } from '../core/sessions/chatRead'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import { startAgentCoordinator } from './agentCoordinator'
+import { startChatCoordinator } from './chatCoordinator'
+import type { AcpSessionManager } from './acpSessions'
+import { isAcpSessionId } from '../core/acpSessions/ids'
+import type { McpAccess } from '../core/types'
 
 /** What the Host answers out of itself. `runningSessions` and `appVersion` look like app questions
  *  and are not: the Host knows its own version and its own session registry, and `status` and
@@ -33,7 +37,7 @@ import { startAgentCoordinator } from './agentCoordinator'
  *  so the copy is of the state the command that asked for it just saw. */
 // `resumeStopWaitMs` is a number, not a call: the Host leaves it unset (RESUME_STOP_WAIT_MS) and only
 // tests set it, so it is never forwarded. `cancelWaitMs` (universal agents Task 14) is the same, for CANCEL_SEEN_WAIT_MS.
-const OWNED = ['getState', 'setState', 'now', 'log', 'runningSessions', 'appVersion', 'backup', 'resumeStopWaitMs', 'cancelWaitMs', 'canStartAgentCoordinator', 'attachmentsDir'] as const
+const OWNED = ['getState', 'setState', 'now', 'log', 'runningSessions', 'appVersion', 'backup', 'resumeStopWaitMs', 'cancelWaitMs', 'canStartAgentCoordinator', 'canStartChatCoordinator', 'attachmentsDir'] as const
 
 /**
  * **Forwarded, and a refusal reaches the caller.** `handleCommand` either awaits these and lets the
@@ -470,7 +474,8 @@ const NOT_FORWARDED = [
   'agents',
   'acpSessions',
   'agentTerminals',
-  'agentInput'
+  'agentInput',
+  'mcpAccess'
 ] as const
 
 /** Every name the groups above classify between them. Nothing is unsupplied any more: the four
@@ -523,6 +528,7 @@ const EFFECTFUL: Record<Classified, boolean> = {
   resumeStopWaitMs: false,
   cancelWaitMs: false,
   canStartAgentCoordinator: false,
+  canStartChatCoordinator: false,
   attachmentsDir: false,
   // HOST_LOCAL — the same values these names had in PROPAGATES and SWALLOWED before S2 (the six), and
   // in PROPAGATES before S3 (the three worktree names).
@@ -659,7 +665,10 @@ const EFFECTFUL: Record<Classified, boolean> = {
   agentTerminals: true,
   // NOT_FORWARDED as well (release step 5): this Host's one input path into agent sessions, never the app's. A delivery types
   // into a session, marked once it went (the wrapper in hostOrchDeps).
-  agentInput: true
+  agentInput: true,
+  // NOT_FORWARDED as well (chat coordinator, Task 8): a read of this Host's app-settings.json for the MCP access setting, never
+  // the app's. It leaves nothing outside the call.
+  mcpAccess: false
 }
 
 /** The names an action really travels under, narrowed to the effectful ones — the NESTED groups
@@ -814,6 +823,14 @@ export function hostOrchDeps(a: {
   agentTerminals?: OrchServerDeps['agentTerminals']
   /** This Host's one input path into agent sessions (release step 5, host/agentInput.ts). Absent: `agent-send` answers 409. */
   agentInput?: OrchServerDeps['agentInput']
+  /** This Host's ACP session manager, which opens a chat coordinator and closes it (chat coordinator, Task 8). Absent: no
+   *  chat coordinator is started, and an `acp_` coordinator is not closed here. */
+  acpSessionManager?: Pick<AcpSessionManager, 'create' | 'stop'>
+  /** Whether this Host can start a chat coordinator: it has a spawner (index.ts passes `spawner !== null`). */
+  chatCoordinators?: boolean
+  /** The MCP access setting, read per call from this Host's app-settings.json (chat coordinator, Task 8): a chat coordinator
+   *  works through the Astera tools, which only "control" allows. Absent: a chat coordinator is refused. */
+  mcpAccess?: () => Promise<McpAccess>
   /** The spec folder this Host writes into (`<profile>/orch/specs`), given with its spawner as `createHostOrch`'s is: an
    *  agent coordinator's brief goes there (release step 2). Absent: no agent coordinator is started. */
   specsDir?: string
@@ -1005,6 +1022,8 @@ export function hostOrchDeps(a: {
         throw err
       }
     },
+    // A chat coordinator's close (chat coordinator, Task 8); the Host's own stopCoordinator calls the manager directly
+    ...(a.acpSessions.stop ? { stop: (id: string) => a.acpSessions!.stop!(id) } : {}),
     rename: async (id, title) => {
       const held = await a.acpSessions!.rename(id, title)
       if (held) a.onEffect?.()
@@ -1270,6 +1289,16 @@ export function hostOrchDeps(a: {
   const stopCoordinator = async (sessionId: string, reason?: string): Promise<void> => {
     // An Antigravity or OpenCode coordinator is an agent terminal session: its manager ends it (release step 2). Its end
     // comes through the pty's exit, as any end does; a refusal (BUSY while it is being resumed, NOT_FOUND) is logged
+    // A chat coordinator is an ACP chat: its manager closes it, and its end comes through the session's own close
+    if (isAcpSessionId(sessionId) && a.acpSessionManager) {
+      try {
+        const { via } = await a.acpSessionManager.stop(sessionId)
+        a.log(`coordinator ${sessionId} ${via === 'already-closed' ? 'had already been closed' : 'chat closed'}${reason === undefined ? '' : `: ${reason}`}`)
+      } catch (err) {
+        a.log(`coordinator ${sessionId} could not be stopped: ${err instanceof Error ? err.message : String(err)}`)
+      }
+      return
+    }
     if (isAgentTerminalId(sessionId) && a.agentTerminals) {
       try {
         const { via } = await a.agentTerminals.stop(sessionId)
@@ -1492,6 +1521,17 @@ export function hostOrchDeps(a: {
    */
   const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string }> => {
     if (s.agentId === undefined) return startAccountCoordinator(s)
+    // A registered agent that coordinates from a chat (chat coordinator): the Host's ACP manager opens it, marked once it exists
+    if (s.kind === 'chat') {
+      const manager = a.acpSessionManager
+      if (!manager || a.chatCoordinators !== true) throw new Error('this Astera Host cannot start a chat coordinator')
+      const create: typeof manager.create = async (o, c) => {
+        const row = await manager.create(o, c)
+        a.onEffect?.()
+        return row
+      }
+      return startChatCoordinator({ acp: { create }, log: a.log }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief })
+    }
     // An agent runs outside any sandbox: a start that asks for one is refused, never run without it
     if ((s as { sandbox?: unknown }).sandbox !== undefined) throw new Error('an Antigravity or OpenCode coordinator never starts in a sandbox')
     if (!agentTerminals || a.specsDir === undefined)
@@ -1547,6 +1587,8 @@ export function hostOrchDeps(a: {
       : {}),
     ...(a.attachmentsDir ? { attachmentsDir: a.attachmentsDir } : {}),
     canStartAgentCoordinator: agentTerminals !== undefined && a.specsDir !== undefined,
+    canStartChatCoordinator: a.chatCoordinators === true,
+    ...(a.mcpAccess ? { mcpAccess: a.mcpAccess } : {}),
     ...(a.checkWaits
       ? {
           enterCheckWait: (runId: string, sessionId: string) => a.checkWaits!.enter(runId, sessionId),

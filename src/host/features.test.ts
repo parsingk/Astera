@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { hostFeatures } from './features'
-import { HOST_FEATURE_BLOCKS, HOST_FEATURE_CHAT_TAKEOVER, HOST_FEATURE_COORDINATOR_IDLE, HOST_FEATURE_DISPATCH, HOST_FEATURE_DRIVER, HOST_FEATURE_EVENTS, HOST_FEATURE_JOURNAL, HOST_FEATURE_EXTERNAL_AGENTS, HOST_FEATURE_LSP, HOST_FEATURE_MCP_HTTP, HOST_FEATURE_PLUGINS, HOST_FEATURE_RECOVERY, HOST_FEATURE_REMOTE, HOST_FEATURE_ROLLING, HOST_FEATURE_ROLL_JOURNAL, HOST_FEATURE_SESSION_SIGNALS, HOST_FEATURE_SLACK_OWNER, HOST_FEATURE_SPAWN, HOST_FEATURE_TASK_REVIEWER, HOST_FEATURE_ACP_SESSIONS, HOST_FEATURE_AGENT_COORDINATOR, HOST_FEATURE_UNDERSTANDING, HOST_FEATURE_WORKSPACE, HOST_FEATURE_WORKSPACE_SIZE, HOST_FEATURE_WORK_UNITS, HOST_FEATURE_WORKTREES } from '../core/host/protocol'
+import { HOST_FEATURE_BLOCKS, HOST_FEATURE_CHAT_TAKEOVER, HOST_FEATURE_COORDINATOR_IDLE, HOST_FEATURE_DISPATCH, HOST_FEATURE_DRIVER, HOST_FEATURE_EVENTS, HOST_FEATURE_JOURNAL, HOST_FEATURE_EXTERNAL_AGENTS, HOST_FEATURE_LSP, HOST_FEATURE_MCP_HTTP, HOST_FEATURE_PLUGINS, HOST_FEATURE_RECOVERY, HOST_FEATURE_REMOTE, HOST_FEATURE_ROLLING, HOST_FEATURE_ROLL_JOURNAL, HOST_FEATURE_SESSION_SIGNALS, HOST_FEATURE_SLACK_OWNER, HOST_FEATURE_SPAWN, HOST_FEATURE_TASK_REVIEWER, HOST_FEATURE_ACP_SESSIONS, HOST_FEATURE_AGENT_COORDINATOR, HOST_FEATURE_CHAT_COORDINATOR, HOST_FEATURE_UNDERSTANDING, HOST_FEATURE_WORKSPACE, HOST_FEATURE_WORKSPACE_SIZE, HOST_FEATURE_WORK_UNITS, HOST_FEATURE_WORKTREES } from '../core/host/protocol'
 
 describe('hostFeatures (R17)', () => {
   it('announces spawn, worktrees, dispatch, rolling, blocks and roll-journal together, or none of them', () => {
@@ -42,6 +42,11 @@ describe('hostFeatures (R17)', () => {
     // Only a Host that can start one announces it (final review M2): the others are not asked for a coordinator they cannot start
     expect(hostFeatures({ spawns: true, agentCoordinator: true })).toContain(HOST_FEATURE_AGENT_COORDINATOR)
     for (const a of [{ spawns: true, slack: true, workspace: true }, { spawns: false }, { spawns: true, agentCoordinator: false }]) expect(hostFeatures(a)).not.toContain(HOST_FEATURE_AGENT_COORDINATOR)
+  })
+  it('announces chat-coordinator only with chatCoordinator', () => {
+    expect(HOST_FEATURE_CHAT_COORDINATOR).toBe('chat-coordinator')
+    expect(hostFeatures({ spawns: true, chatCoordinator: true })).toContain(HOST_FEATURE_CHAT_COORDINATOR)
+    for (const a of [{ spawns: true, slack: true, workspace: true }, { spawns: false }, { spawns: true, chatCoordinator: false }]) expect(hostFeatures(a)).not.toContain(HOST_FEATURE_CHAT_COORDINATOR)
   })
   // Remote runtime design §2.6: recovery starts workers, so only a Host that starts them recovers.
   it('announces recovery only with a spawner', () => {

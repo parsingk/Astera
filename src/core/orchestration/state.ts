@@ -292,6 +292,8 @@ export function createJob(
     workerAccountId?: string
     /** The limit auto-resume choice of an Antigravity coordinator; only with coordinatorAgentId. */
     coordinatorLimitResume?: AgentLimitChoice
+    /** How the coordinator agent runs: from a chat session. Only with coordinatorAgentId. */
+    coordinatorAgentKind?: 'chat'
     autoDispatch?: boolean
     /** 사용자가 '실행' 을 누르기 전까지 아무것도 시작하지 않게 한다 — Job.pendingStart 의 주석 */
     pendingStart?: boolean
@@ -319,6 +321,7 @@ export function createJob(
   if (!a.objective.trim()) return err('objective is required')
   if (a.coordinatorAccountId && a.coordinatorAgentId) return err('a Job takes a coordinator account or a coordinator agent, not both')
   if (a.workerAccountId && !a.coordinatorAgentId) return err('a worker account goes with a coordinator agent')
+  if (a.coordinatorAgentKind && !a.coordinatorAgentId) return err('coordinatorAgentKind goes with coordinatorAgentId')
   if (a.coordinatorLimitResume && !a.coordinatorAgentId) return err('a limit resume goes with a coordinator agent')
   const job: Job = {
     id: newId('job'),
@@ -335,6 +338,7 @@ export function createJob(
     ...(a.coordinatorAgentId ? { coordinatorAgentId: a.coordinatorAgentId } : {}),
     ...(a.workerAccountId ? { workerAccountId: a.workerAccountId } : {}),
     ...(a.coordinatorLimitResume ? { coordinatorLimitResume: a.coordinatorLimitResume } : {}),
+    ...(a.coordinatorAgentKind ? { coordinatorAgentKind: a.coordinatorAgentKind } : {}),
     ...(a.agentProfileId ? { agentProfileId: a.agentProfileId } : {}),
     ...(a.modelProfileId ? { modelProfileId: a.modelProfileId } : {}),
     ...(a.sandboxed ? { sandboxed: true as const } : {}),

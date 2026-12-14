@@ -189,6 +189,8 @@ export interface Job {
   readonly coordinatorAccountId?: string
   /** A registered Antigravity or OpenCode agent (its `ext_` id) that coordinates the Job's Runs instead of an account. */
   readonly coordinatorAgentId?: string
+  /** `'chat'` when that agent coordinates from a chat session; absent, from a terminal. */
+  readonly coordinatorAgentKind?: 'chat'
   /** The Claude or Codex account the agent coordinator's workers run on. Only with `coordinatorAgentId`. */
   readonly workerAccountId?: string
   readonly autoDispatch?: boolean

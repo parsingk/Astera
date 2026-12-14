@@ -41,6 +41,8 @@ export const JOB_FIELDS = Object.freeze([
   // A registered agent that coordinates instead of an account, and the account its workers run on (release step 2):
   // public like coordinatorAccountId, since MCP's create_task and tasks.create default to the worker account
   'coordinatorAgentId',
+  // Whether that agent coordinates from a chat session ('chat'; absent is a terminal)
+  'coordinatorAgentKind',
   'workerAccountId'
 ] as const)
 

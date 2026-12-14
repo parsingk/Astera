@@ -20,6 +20,7 @@ import {
   HOST_FEATURE_TASK_REVIEWER,
   HOST_FEATURE_ACP_SESSIONS,
   HOST_FEATURE_AGENT_COORDINATOR,
+  HOST_FEATURE_CHAT_COORDINATOR,
   HOST_FEATURE_UNDERSTANDING,
   HOST_FEATURE_WORKSPACE,
   HOST_FEATURE_WORKSPACE_SIZE,
@@ -36,7 +37,7 @@ import {
  *  (`slack`, absent means false), since a Host that could not load it cannot hold a socket or post.
  *  `driver` (limits L3) rides it too: the driving that computes the report exists exactly then. So does
  *  `recovery` (remote runtime design §2.6): recovering a lost worker is starting one. */
-export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: boolean; agentCoordinator?: boolean }): string[] {
+export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: boolean; agentCoordinator?: boolean; chatCoordinator?: boolean }): string[] {
   const spawning = a.spawns ? [HOST_FEATURE_SPAWN, HOST_FEATURE_WORKTREES, HOST_FEATURE_DISPATCH, HOST_FEATURE_DRIVER, HOST_FEATURE_ROLLING, HOST_FEATURE_BLOCKS, HOST_FEATURE_ROLL_JOURNAL, HOST_FEATURE_CHAT_TAKEOVER, HOST_FEATURE_WORK_UNITS, HOST_FEATURE_RECOVERY, HOST_FEATURE_SESSION_SIGNALS] : []
   if (a.spawns && a.slack === true) spawning.push(HOST_FEATURE_SLACK_OWNER)
   // `coordinator-idle` (final round 3) does not ride that fact: every Host serves the CLI's
@@ -67,6 +68,8 @@ export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: 
     HOST_FEATURE_ACP_SESSIONS,
     // Only a Host that can start an agent coordinator (agent terminals and a specs folder, as orchDeps asks) takes one (release step 2)
     ...(a.agentCoordinator === true ? [HOST_FEATURE_AGENT_COORDINATOR] : []),
+    // Only a Host that can start a chat coordinator (a spawner, which the MCP entrance the chat's tools use rides on) takes one
+    ...(a.chatCoordinator === true ? [HOST_FEATURE_CHAT_COORDINATOR] : []),
     ...(a.workspace === true ? [HOST_FEATURE_WORKSPACE, HOST_FEATURE_WORKSPACE_SIZE] : [])
   ]
 }

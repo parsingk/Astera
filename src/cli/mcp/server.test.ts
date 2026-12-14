@@ -205,6 +205,20 @@ describe('the MCP server', () => {
     expect(calls.at(-1)?.args).toEqual({ source: 'github', item: '12', project: 'p1', coordinatorAgent: 'ext_0a1b2c3d', workerAccount: 'acc_w' })
   })
 
+  it('create_job sends coordinatorKind beside coordinatorAgent, and even without an agent so the Host refuses it', async () => {
+    const { link, calls } = answering({
+      'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
+    })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentId: 'ext_0a1b2c3d', coordinatorAgentKind: 'chat' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorAgent: 'ext_0a1b2c3d', coordinatorKind: 'chat' })
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentKind: 'chat' } })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorProvider: 'claude', coordinatorKind: 'chat' })
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentId: 'ext_0a1b2c3d' } })
+    expect(calls.at(-1)?.args).not.toHaveProperty('coordinatorKind')
+  })
+
   it('create_job with neither still defaults coordinatorProvider to claude', async () => {
     const { link, calls } = answering({
       'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }

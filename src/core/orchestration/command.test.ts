@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { acpStartRefusal, handleCommand, handleExit, PENDING_START_WINDOW_MS, type HostSession, type OrchServerDeps, type SessionScreen } from './command'
+import type { McpAccess } from '../types'
 import { launchRefusalError, type LaunchRefusal, type LaunchRefusalCode } from '../agents/launchGate'
 import { observeStopEnd } from './cancelTask'
 import type { ChangedFile } from '../git/changes'
@@ -12069,11 +12070,15 @@ describe('run-create --coordinator-agent and --worker-account', () => {
   const ACP: ExternalReviewer = { id: 'ext_acp', name: 'My agent', command: '/opt/x', args: ['--acp'] }
   const person: Caller = { sessionId: '', role: 'cli' }
   const base = { objective: 'o', cwd: 'D:/p' }
-  const setup = (o: { agents?: false; terminals?: false; cannotStart?: true; sandboxed?: string } = {}) => {
+  const setup = (o: { agents?: false; terminals?: false; cannotStart?: true; sandboxed?: string; chat?: { mcp?: McpAccess; canStart?: boolean } } = {}) => {
     const create = vi.fn(async () => {
       throw new Error('nothing may be started')
     })
     const deps = Object.assign(makeDeps(), {
+      // Task 8: the Host's chat sessions, a Host that can start a chat coordinator, and the MCP access setting
+      acpSessions: { create, rows: () => [], has: () => false, record: () => undefined, gate: {} },
+      canStartChatCoordinator: o.chat?.canStart ?? true,
+      mcpAccess: async () => o.chat?.mcp ?? ('control' as McpAccess),
       listAccounts: () => [
         { id: 'acc_c', label: 'c', provider: 'claude' as const },
         { id: 'acc_x', label: 'x', provider: 'codex' as const }
@@ -12215,6 +12220,47 @@ describe('run-create --coordinator-agent and --worker-account', () => {
     expect(said(await bare.as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'the agents are answered by the Astera Host'])
   })
 
+  it('makes a Job whose agent coordinates from a chat (chat kind)', async () => {
+    const { deps, as, create } = setup()
+    const r = await as(person, { ...base, coordinatorAgent: 'ext_acp', coordinatorKind: 'chat', workerAccount: 'acc_c' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(deps.getState().jobs[0]).toMatchObject({ coordinatorAgentId: 'ext_acp', coordinatorAgentKind: 'chat', workerAccountId: 'acc_c' })
+    // Antigravity too
+    expect((await as(person, { ...base, coordinatorAgent: 'ext_agy', coordinatorKind: 'chat' })).status).toBe(200)
+    expect(deps.getState().jobs[1]).toMatchObject({ coordinatorAgentId: 'ext_agy', coordinatorAgentKind: 'chat' })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('terminal kind is the default and is stored as nothing', async () => {
+    const { deps, as } = setup()
+    const r = await as(person, { ...base, coordinatorAgent: 'ext_agy', coordinatorKind: 'terminal' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(deps.getState().jobs[0].coordinatorAgentId).toBe('ext_agy')
+    expect(deps.getState().jobs[0]).not.toHaveProperty('coordinatorAgentKind')
+  })
+
+  it('refuses chat kind without MCP control, from a paired computer, on a Host that cannot start it, and for a bad value', async () => {
+    const chat = { ...base, coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' }
+    const mcp = 'a chat coordinator uses the Astera tools, which need MCP access "Read and control" in Astera Settings (CLI tab)'
+    const read = setup({ chat: { mcp: 'read' } })
+    expect(said(await read.as(person, chat))).toEqual([409, mcp])
+    expect(said(await setup({ chat: { mcp: 'off' } }).as(person, chat))).toEqual([409, mcp])
+    expect(read.deps.getState().jobs).toEqual([])
+    const ok = setup()
+    expect(said(await ok.as({ sessionId: '', role: 'controller' }, chat))).toEqual([
+      403,
+      'a chat coordinator is chosen on the computer that runs it, not from a paired computer'
+    ])
+    const cannot = setup({ chat: { canStart: false } })
+    expect(said(await cannot.as(person, chat))).toEqual([409, 'a chat coordinator is started by the Astera Host'])
+    expect(said(await ok.as(person, { ...chat, coordinatorKind: 'x' }))).toEqual([400, '--coordinator-kind is chat or terminal'])
+    expect(said(await ok.as(person, { ...base, coordinatorKind: 'chat' }))).toEqual([400, '--coordinator-kind goes with --coordinator-agent'])
+    expect(
+      said(await ok.as({ sessionId: '', role: 'app' }, { ...chat, coordinatorLimitResume: {} }))
+    ).toEqual([400, 'coordinatorLimitResume is for an Antigravity terminal coordinator'])
+    for (const t of [read, cannot, ok]) expect(t.deps.getState().jobs).toEqual([])
+  })
+
   it('refuses a worker account that is not a Claude or Codex account (6)', async () => {
     const { deps, as } = setup()
     expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_nope' }))).toEqual([400, 'acc_nope is not a Claude or Codex account'])
@@ -12257,6 +12303,7 @@ describe('run-create --coordinator-agent and --worker-account', () => {
 // The Host opens it as an agent terminal session, so the slot holds an agt_ id; the command layer only sends `agentId`.
 describe('an agent coordinator is started where an account coordinator is', () => {
   const AGY: ExternalReviewer = { id: 'ext_agy', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+  const ACP: ExternalReviewer = { id: 'ext_acp', name: 'My agent', command: '/opt/x', args: ['--acp'] }
   const AGT = 'agt_0123456789ab'
   const person = { sessionId: '', role: 'cli' as const }
   const setup = () => {
@@ -12264,11 +12311,15 @@ describe('an agent coordinator is started where an account coordinator is', () =
     const discarded: string[] = []
     const stopped: string[] = []
     const startCoordinator = vi.fn(async (_a: Parameters<NonNullable<OrchServerDeps['startCoordinator']>>[0]) => ({ sessionId: AGT }))
+    const mcp = { access: 'control' as McpAccess }
     const deps = Object.assign(makeDeps(), {
       listAccounts: () => [{ id: 'acc_c', label: 'c', provider: 'claude' as const }],
+      acpSessions: { create: vi.fn(), rows: () => [], has: () => false, record: () => undefined, gate: {} },
+      canStartChatCoordinator: true,
+      mcpAccess: async () => mcp.access,
       agents: createHostAgents({
         checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
-        registrations: async () => [AGY],
+        registrations: async () => [AGY, ACP],
         platform: 'win32',
         env: () => ({}),
         spawn: () => {
@@ -12299,7 +12350,7 @@ describe('an agent coordinator is started where an account coordinator is', () =
         stopped.push(sessionId)
       }
     })
-    return Object.assign(deps, { startCoordinator, made, discarded, stopped })
+    return Object.assign(deps, { startCoordinator, made, discarded, stopped, mcp })
   }
   const as = (deps: OrchServerDeps, cmd: string, args: Record<string, unknown>) => handleCommand(deps, person, cmd, args)
   /** A Job as New Run makes one for an agent: `auto`, waiting for '실행'. */
@@ -12339,6 +12390,33 @@ describe('an agent coordinator is started where an account coordinator is', () =
     // The planning brief names the worker account as the only one
     expect(a.brief).toContain('- Account: `--account acc_c`, the only Claude or Codex account you may use;')
     expect(a.brief).not.toContain('accounts list --json')
+  })
+
+  it('starts a chat Job\'s coordinator with the chat brief and kind chat', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps, { coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' })
+    expect((await as(deps, 'run-start', { run: jobId })).status).toBe(200)
+    expect(deps.startCoordinator).toHaveBeenCalledTimes(1)
+    const a = sent(deps)
+    expect(a).toMatchObject({ runId: deps.getState().runs[0].id, cwd: 'D:/p', agentId: 'ext_acp', kind: 'chat' })
+    expect(a).not.toHaveProperty('limitResume')
+    expect(a.brief).toContain('delegate_task')
+    expect(a.brief).not.toContain('astera check')
+    expect(deps.getState().runs[0].coordinatorSessionId).toBe(AGT)
+  })
+
+  it('a chat Job\'s Run start is refused when MCP control was turned off since', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps, { coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' })
+    deps.mcp.access = 'read'
+    const r = await as(deps, 'run-start', { run: jobId })
+    expect([r.status, (r.body as { error: string }).error]).toEqual([
+      409,
+      'a chat coordinator uses the Astera tools, which need MCP access "Read and control" in Astera Settings (CLI tab)'
+    ])
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    expect(deps.made).toEqual([])
+    expect(deps.getState().jobs[0].pendingStart).toBe(true)
   })
 
   it('run-create from the app passes the choice to the agent coordinator start, and a scheduled Job\'s Run starts with it too', async () => {

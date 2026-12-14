@@ -668,7 +668,9 @@ async function main(): Promise<void> {
       slack: slackSdk !== null,
       workspace: workspaceSupported(process.platform),
       // The specs folder rides the spawner (below), and agentTerminals is built for every Host: orchDeps' own condition
-      agentCoordinator: spawner !== null
+      agentCoordinator: spawner !== null,
+      // A chat coordinator rides the spawner as the agent coordinator does (its tools come through the Host's MCP entrance)
+      chatCoordinator: spawner !== null
     })
 
   // **The Host drives Jobs** (S4+S5 §4, §5.1): its own checks, the dispatch loop and its triggers, and
@@ -1450,6 +1452,11 @@ async function main(): Promise<void> {
     // The ACP agent sessions and their permission cards (S5 Task 9): `sessions create --agent`, and the sessions and chats
     // commands of an `acp_` id
     acpSessions: acp,
+    // The same manager opens a chat coordinator and closes it; only a Host with a spawner starts one, and only while the MCP access
+    // setting (read per call) is "control"
+    acpSessionManager: acp,
+    chatCoordinators: spawner !== null,
+    mcpAccess: () => readMcpAccess(path.join(profileDir, 'app-settings.json')),
     // The agent terminal sessions (S5b Task 7): `sessions create --agent --kind terminal`, and `sessions list --acp`. Their
     // read, send and turn go through `sessions`, which joins their rows
     agentTerminals,

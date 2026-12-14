@@ -170,6 +170,8 @@ export function githubTargetRefusal(input: Record<string, unknown>, second: 'bra
  *  it server.ts refuses them. */
 function coordinatorArgs(i: Record<string, unknown>): Record<string, unknown> {
   return {
+    // Sent whenever given, even without an agent, so the Host refuses it rather than a Job being made without it
+    ...(i.coordinatorAgentKind !== undefined ? { coordinatorKind: i.coordinatorAgentKind } : {}),
     ...(i.coordinatorAgentId !== undefined
       ? {
           coordinatorAgent: i.coordinatorAgentId,
@@ -204,6 +206,13 @@ const coordinatorAgentId = id
   .optional()
   .describe(
     'A registered Antigravity or OpenCode agent (its ext_ id, from list_agents) that coordinates instead of an account. Not with coordinatorAccountId, coordinatorProvider or agentProfileId.'
+  )
+/** How the agent coordinator runs (chat coordinator): sent as the CLI's `--coordinator-kind`. */
+const coordinatorAgentKind = z
+  .enum(['chat', 'terminal'])
+  .optional()
+  .describe(
+    'How the coordinatorAgentId agent runs: terminal (the default) or chat, an ACP chat session that coordinates through the Astera tools and needs MCP access "Read and control" in Astera Settings (CLI tab). Only with coordinatorAgentId.'
   )
 const workerAccountId = id
   .optional()
@@ -395,6 +404,7 @@ const LISTED_TOOLS: ToolDef[] = [
       coordinatorAccountId: id.optional(),
       coordinatorProvider,
       coordinatorAgentId,
+      coordinatorAgentKind,
       workerAccountId,
       convergence,
       ...CONVERGENCE_KNOBS,

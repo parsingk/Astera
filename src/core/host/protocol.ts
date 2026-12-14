@@ -190,6 +190,10 @@ export const HOST_FEATURE_ACP_SESSIONS = 'acp-sessions'
  *  coordinator (`canStartAgentCoordinator`), not by every Host. A
  *  client checks for it first: an older Host ignores both and makes a Job with no coordinator. */
 export const HOST_FEATURE_AGENT_COORDINATOR = 'agent-coordinator'
+/** A chat coordinator: this Host's `run-create` and the Job-making commands beside them take `coordinatorKind: 'chat'`, so
+ *  the registered agent coordinates from an ACP chat session this Host opens, not from a terminal. Announced only by a Host
+ *  that can start one (a spawner, as the agent coordinator is). A client checks for it first: an older Host ignores it. */
+export const HOST_FEATURE_CHAT_COORDINATOR = 'chat-coordinator'
 /** Host-owned recovery (remote runtime design §2.6, DC-3): this Host decides and carries out the recovery of lost
  *  workers itself, while it drives, writes the Job Journal and no attached app keeps HOST_YIELD_RECOVERY. An app in
  *  front of a Host that announces it runs no reconciler of its own. Announced with `spawn`: recovery starts workers. */

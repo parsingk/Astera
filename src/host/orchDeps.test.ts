@@ -1255,6 +1255,36 @@ describe('an agent coordinator', () => {
     }
   })
 
+  it('starts a chat kind coordinator through the ACP sessions, and stops an acp_ coordinator by closing its chat', async () => {
+    const ACP = 'acp_00000000000a'
+    const create = vi.fn(async () => ({ id: ACP, kind: 'chat' as const, title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown' as const }))
+    const stop = vi.fn(async (): Promise<{ via: 'session/close' | 'kill' | 'already-closed' }> => ({ via: 'session/close' }))
+    const t = terminals()
+    const act = vi.fn()
+    const logs: string[] = []
+    const deps = hostOrchDeps(base({ act, local: fakeLocal(), agentTerminals: t, acpSessionManager: { create, stop }, chatCoordinators: true, log: (l) => void logs.push(l) }))
+    const chat = { runId: 'run_0123456789abcdef', cwd: 'D:/p', agentId: 'ext_0000a9a9', brief: 'B', kind: 'chat' as const }
+    expect(await deps.startCoordinator!(chat)).toEqual({ sessionId: ACP })
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'ext_0000a9a9', prompt: 'B', startedBy: 'agent' }), { callerBoxed: false })
+    expect(t.create).not.toHaveBeenCalled()
+    await deps.stopCoordinator!(ACP, 'the run was stopped')
+    expect(stop).toHaveBeenCalledWith(ACP)
+    expect(t.stop).not.toHaveBeenCalled()
+    expect(act).not.toHaveBeenCalled()
+    expect(logs.join('\n')).toContain(`coordinator ${ACP}`)
+    // A stop the manager refuses is logged, never thrown
+    stop.mockRejectedValueOnce(new Error('gone'))
+    await expect(deps.stopCoordinator!(ACP)).resolves.toBeUndefined()
+    expect(logs.join('\n')).toContain(`coordinator ${ACP} could not be stopped`)
+  })
+
+  it('can start a chat coordinator only with a spawner', () => {
+    const acpSessionManager = { create: vi.fn(), stop: vi.fn() } as never
+    expect(hostOrchDeps(base({ acpSessionManager, chatCoordinators: true })).canStartChatCoordinator).toBe(true)
+    expect(hostOrchDeps(base({ acpSessionManager })).canStartChatCoordinator).toBe(false)
+    expect(hostOrchDeps(base({ acpSessionManager, chatCoordinators: false })).canStartChatCoordinator).toBe(false)
+  })
+
   // Review fix round 1: an agent runs outside any sandbox, so a start that asks for one is refused, never run without it
   it('startCoordinator refuses an agent start that asks for a sandbox, before anything is written', async () => {
     const specsDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'astera-orchdeps-coord-'))

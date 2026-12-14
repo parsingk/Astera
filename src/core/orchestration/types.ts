@@ -288,6 +288,9 @@ export interface Job {
   coordinatorAgentId?: string
   /** The one Claude/Codex account an agent coordinator may start work on. Only with `coordinatorAgentId`. */
   workerAccountId?: string
+  /** The registered agent coordinates from a chat session (an ACP chat the Host opens with the chat brief), not a terminal
+   *  (absent: a terminal, as before). Only with `coordinatorAgentId`. */
+  coordinatorAgentKind?: 'chat'
   /** The person's limit auto-resume choice for an Antigravity coordinator: its terminal is started with it, on every Run.
    *  Only with `coordinatorAgentId`. */
   coordinatorLimitResume?: AgentLimitChoice
