@@ -113,6 +113,7 @@ import { loadSlackSdk } from './slackSdk'
 import { composeHostSlack, type HostSlackWiring } from './slackWiring'
 import { createHostSpawner } from './spawner'
 import { createHostAgents } from './agents'
+import { createAgentChecksStore } from '../core/agents/agentChecksFile'
 import { readReviewerSettings } from '../core/settings/externalReviewersFile'
 import { createLaunchGate } from '../core/agents/launchGate'
 import { agentTrust } from '../core/agents/trust'
@@ -1421,6 +1422,7 @@ async function main(): Promise<void> {
       },
       spawn: nodeProcFactory,
       clientVersion: hostVersion,
+      checks: createAgentChecksStore(profilePaths(profileDir).agentChecks),
       launch,
       trusted: (all) => trust.trusted(all)
     }),

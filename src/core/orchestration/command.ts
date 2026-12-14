@@ -6875,7 +6875,11 @@ export async function handleCommand(
      */
     case 'agents-list':
     case 'agents-inspect':
-    case 'agents-doctor': {
+    case 'agents-doctor':
+    case 'agents-check-record': {
+      // The app's Test result, kept by the Host (no verb, no MCP tool): only the app, with no session, may send it
+      if (routed === 'agents-check-record' && !(caller.role === 'app' && caller.sessionId === ''))
+        return denied('agents-check-record is the Astera app’s own step')
       if (routed === 'agents-doctor' && args.probe !== undefined && agentCaller(caller))
         return denied(
           withUnsaidNote(caller, 'agents doctor --probe is for a person: it starts the agent and opens a session with it. Run it from the app or your own shell, not from inside an agent session')

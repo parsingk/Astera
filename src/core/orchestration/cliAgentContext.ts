@@ -218,6 +218,16 @@ const SESSION = {
     detail: 'The dispatch loop starts it itself, once every Task worktree is folded into the run root (GitHub lifecycle); anyone else is refused.',
     flags: [req('task', '<taskId>', 'the lifecycle Task')]
   },
+  'agents-check-record': {
+    summary: "keep or clear an agent registration's last Test result",
+    detail: 'The Astera app sends it itself, after its Test; the Host keeps the result beside the registration. Anyone else is refused.',
+    flags: [
+      { name: 'id', value: '<extId>', about: 'the registration' },
+      { name: 'contentHash', value: '<hash>', about: 'the hash of the registration content that was tested; the app passes it in-process' },
+      { name: 'probe', value: '<object>', about: 'what the Test said; the app passes it in-process' },
+      { name: 'clear', value: '<true>', about: 'drop the registration\'s result instead' }
+    ]
+  },
   'lifecycle-ci-begin': {
     summary: "hand a GitHub lifecycle Task's round to the Host at github:ci",
     detail: 'A validator hands it over itself (GitHub lifecycle): the Host keeps the results until CI settles the round; anyone else is refused.',

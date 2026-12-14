@@ -403,6 +403,7 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
     startExternalWork: (a: { dispatchId: string }) => works.start(a),
     // The Host's agents over this registry: what agents-list, agents-eligible, agents-matrix and tasks-delegate read
     agents: createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} },
       registrations: async () => registrations,
       platform: process.platform,
       env: () => ({}),

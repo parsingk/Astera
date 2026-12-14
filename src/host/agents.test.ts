@@ -1,7 +1,11 @@
 // The Host's agents with their own defaults (universal agents Task 6): the program lookup that runs nothing, and the
 // probe's folder, made empty and removed. The command layer's cases are in command.test.ts with every part replaced.
 import { describe, expect, it, vi } from 'vitest'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createAgentChecksStore } from '../core/agents/agentChecksFile'
+import { contentHashOf } from '../core/agents/agentChecks'
 import { createHostAgents } from './agents'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import type { ProcFactory } from '../core/sessions/proc'
@@ -26,6 +30,7 @@ const version = vi.fn(async () => ({ version: '1.0.0', min: null, refusal: null 
 
 const hostAgents = (registrations: ExternalReviewer[], probe?: typeof probeReviewer, launch: LaunchGate = OPEN_GATE, locate?: () => Promise<boolean>) =>
   createHostAgents({
+    checks: { read: async () => ({}), record: async () => {}, clear: async () => {} },
     registrations: async () => registrations,
     platform: process.platform,
     env: () => ({ ...process.env }),
@@ -143,10 +148,92 @@ describe('createHostAgents, with its own lookup and folder', () => {
   })
 })
 
+describe('agents-check-record and doctor --probe records', () => {
+  const REG: ExternalReviewer = { id: 'ext_0000000a', name: 'Here', command: process.execPath, args: ['--acp'] }
+  const HASH = 'b'.repeat(64)
+  const withStore = (registrations: ExternalReviewer[], probe?: typeof probeReviewer, launch: LaunchGate = OPEN_GATE) => {
+    const store = createAgentChecksStore(path.join(mkdtempSync(path.join(os.tmpdir(), 'astera-host-checks-')), 'agent-checks.json'))
+    const a = createHostAgents({
+      checks: store,
+      registrations: async () => registrations,
+      platform: process.platform,
+      env: () => ({}),
+      spawn,
+      clientVersion: 'test',
+      version,
+      launch,
+      trusted: async (all) => new Set(all.map((r) => r.id)),
+      locate: async () => true,
+      tempDir: async () => ({ path: os.tmpdir(), remove: async () => {} }),
+      ...(probe ? { probe } : {})
+    })
+    const record = (args: Record<string, unknown>) => a.command({ cmd: 'agents-check-record', args, accounts: async () => [] })
+    return { store, a, record }
+  }
+
+  it('records an ok probe and clears it', async () => {
+    const { store, record } = withStore([REG])
+    const r = await record({ id: REG.id, contentHash: HASH, probe: { ok: true, agent: { version: '1.2' } } })
+    expect(r).toEqual({ status: 200, body: { recorded: true } })
+    expect((await store.read())[REG.id]).toMatchObject({ ok: true, kind: 'ok', version: '1.2', contentHash: HASH })
+    expect((await record({ id: REG.id, clear: true })).status).toBe(200)
+    expect(await store.read()).toEqual({})
+  })
+
+  it('records a failure with its kind and code, and answers false for an id nothing registers', async () => {
+    const { store, record } = withStore([REG])
+    await record({ id: REG.id, contentHash: HASH, probe: { ok: false, kind: 'timeout', message: 'slow' } })
+    expect((await store.read())[REG.id]).toMatchObject({ ok: false, kind: 'timeout', message: 'slow', code: 'TIMEOUT' })
+    expect((await record({ id: 'ext_0000000f', contentHash: HASH, probe: { ok: true, agent: {} } })).body).toEqual({ recorded: false })
+    expect(Object.keys(await store.read())).toEqual([REG.id])
+  })
+
+  it('answers 400 for a malformed id, hash or probe', async () => {
+    const { store, record } = withStore([REG])
+    const probe = { ok: true, agent: {} }
+    for (const args of [
+      { id: 'ext_zz', contentHash: HASH, probe },
+      { id: REG.id, contentHash: 'abc', probe },
+      { id: REG.id, contentHash: HASH },
+      { id: REG.id, contentHash: HASH, probe: { ok: 'yes', kind: 'x' } },
+      { id: REG.id, contentHash: HASH, probe: { ok: false } },
+      { id: 'ext_zz', clear: true }
+    ])
+      expect((await record(args)).status, JSON.stringify(args)).toBe(400)
+    expect(await store.read()).toEqual({})
+  })
+
+  it('records nothing for a refusal', async () => {
+    const { store, record } = withStore([REG])
+    const r = await record({ id: REG.id, contentHash: HASH, probe: { ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: 'no' } })
+    expect(r.body).toEqual({ recorded: false })
+    expect(await store.read()).toEqual({})
+  })
+
+  it("doctor --probe records the probed registration's result for its current content", async () => {
+    const probe = vi.fn(async () => ({ ok: true as const, agent: { name: 'x' }, cliVersion: '3.1' }))
+    const { store, a } = withStore([REG], probe as unknown as typeof probeReviewer)
+    const r = await doctor(a, { agent: REG.id, probe: true })
+    expect(r.status).toBe(200)
+    expect((await store.read())[REG.id]).toMatchObject({ ok: true, version: '3.1', contentHash: contentHashOf(REG) })
+  })
+
+  it('doctor without --probe, and a refusal by the launch gate, record nothing', async () => {
+    const probe = vi.fn(async () => ({ ok: true as const, agent: {} }))
+    const open = withStore([REG], probe as unknown as typeof probeReviewer)
+    await doctor(open.a, { agent: REG.id })
+    expect(await open.store.read()).toEqual({})
+    const closed = withStore([REG], probe as unknown as typeof probeReviewer, gateOf(false))
+    await doctor(closed.a, { agent: REG.id, probe: true })
+    expect(await closed.store.read()).toEqual({})
+    expect(probe).not.toHaveBeenCalled()
+  })
+})
+
 describe('agents list, trust', () => {
   const reg: ExternalReviewer = { id: 'ext_0000000a', name: 'Mine', command: 'x', args: [] }
   const make = (trusted: (all: readonly ExternalReviewer[]) => Promise<Set<string>>) =>
-    createHostAgents({ registrations: async () => [reg], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE, trusted })
+    createHostAgents({ checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, registrations: async () => [reg], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE, trusted })
   const instanceOf = async (a: ReturnType<typeof make>) => {
     const r = await a.command({ cmd: 'agents-list', args: {}, accounts: async () => [] })
     return (r.body as { instances: Record<string, unknown>[] }[]).flatMap((x) => x.instances)[0]

@@ -114,10 +114,10 @@ export function agentDetail(row: AgentRow): AgentDetail {
   return { ...row, capabilities: entry.capabilities, evidence }
 }
 
-export type AgentCommandName = 'agents-list' | 'agents-inspect' | 'agents-doctor'
+export type AgentCommandName = 'agents-list' | 'agents-inspect' | 'agents-doctor' | 'agents-check-record'
 
-/** The three commands as the Host answers them (host/agents.ts); the command layer only refuses a probe to an agent
- *  first. `accounts` is the command layer's account list, read only by the commands that need it. */
+/** The commands as the Host answers them (host/agents.ts); the command layer only refuses a probe to an agent, and
+ *  `agents-check-record` to anyone but the app, first. `accounts` is the command layer's account list, read only by the commands that need it. */
 export interface AgentCommands {
   command(a: { cmd: AgentCommandName; args: Record<string, unknown>; accounts(): Promise<AccountRef[]> }): Promise<{ status: number; body: unknown }>
   /** Whether the registration `id` names is hidden (out of the account list), which the rows do not carry: a Job-making
