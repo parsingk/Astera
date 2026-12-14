@@ -50,6 +50,16 @@ const QUESTION_MAX = 400
 /** A message's id, which a turn names for the coordinator to answer: one word, or the turn does not carry it. */
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/
 
+/** The id of the question (the Gate) a `decision_gate` message is the copy of, which `list_questions` lists and
+ *  `answer_question` takes: createGate writes the Gate and the message together, so the Gate is the one of this Run and
+ *  Task whose question is the message's body, made at the same time; failing that, the only one with that text. The
+ *  message's own id is not it. Undefined when none can be named (or its id is not one word): the line then has none. */
+function gateIdOf(s: OrchState, runId: string, taskId: string, m: Message): string | undefined {
+  const same = s.gates.filter((g) => g.runId === runId && g.taskId === taskId && g.question === m.body)
+  const gate = same.find((g) => g.createdAt === m.createdAt) ?? (same.length === 1 ? same[0] : undefined)
+  return gate !== undefined && SAFE_ID.test(gate.id) ? gate.id : undefined
+}
+
 /** One message as a numbered line's text, or null for a heartbeat. **Stored fields are a sender's words** (`send` checks
  *  neither `type` nor `taskId`): `type` is used only when it is a known MessageType, a `taskId` only when it names a Task
  *  of the state, and every free text goes through titleLine, so no message can add a line or a marker to the turn. */
@@ -76,8 +86,10 @@ function lineOf(s: OrchState, runId: string, m: Message): string | null {
       return `Task ${taskId} (${title}): its worker ended (${m.outcome === 'succeeded' || m.outcome === 'failed' ? m.outcome : 'unknown'}). Read it: get_task_result taskId=${taskId}.`
     case 'escalation':
       return `Task ${taskId} (${title}) needs a decision. See get_task taskId=${taskId}.`
-    case 'decision_gate':
-      return `A question to the person on Task ${taskId} (${title}) is open. See list_questions runId=${runId} status=open.`
+    case 'decision_gate': {
+      const gateId = gateIdOf(s, runId, taskId, m)
+      return `A question to the person on Task ${taskId} (${title}) is open${gateId === undefined ? '' : ` (question ${gateId})`}. See list_questions runId=${runId} status=open.`
+    }
     default:
       return `Task ${taskId} (${title}) has a status update. See get_task taskId=${taskId}.`
   }

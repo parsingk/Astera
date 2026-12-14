@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CHAT_NEWS_TYPES, chatCoordinatorMail, chatNewsText, deliveryMarker } from './chatNews'
 import { resultSubjectOf } from './inbox'
 import { emptyState, type OrchState } from './state'
-import type { Delivery, JobRun, Message, Task } from './types'
+import type { Delivery, Gate, JobRun, Message, Task } from './types'
 
 const NOW = '2026-12-14T00:00:00.000Z'
 
@@ -10,6 +10,8 @@ const run = (over: Partial<JobRun> = {}): JobRun => ({ id: 'run_ab12', jobId: 'j
 const task = (id: string, title: string): Task =>
   ({ id, runId: 'run_ab12', jobId: 'job_1', title, spec: 's', deps: [], status: 'dispatched', accountIds: [], consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }) as Task
 const msg = (over: Partial<Message> & Pick<Message, 'id' | 'type'>): Message => ({ runId: 'run_ab12', subject: 's', body: 'b', answered: false, createdAt: NOW, ...over })
+
+const gate = (id: string, taskId: string, question: string, over: Partial<Gate> = {}): Gate => ({ id, runId: 'run_ab12', taskId, question, status: 'open', createdAt: NOW, ...over })
 
 const stateOf = (over: Partial<OrchState> = {}): OrchState => ({
   ...emptyState(),
@@ -100,19 +102,57 @@ describe('chatNewsText', () => {
       messages: [
         msg({ id: 'm_1', type: 'worker_done', taskId: 't_9f', outcome: 'failed' }),
         msg({ id: 'm_2', type: 'escalation', taskId: 't_9f' }),
-        msg({ id: 'm_3', type: 'decision_gate', taskId: 't_9f' }),
+        msg({ id: 'm_3', type: 'decision_gate', taskId: 't_9f', body: 'Ship it?' }),
         msg({ id: 'm_4', type: 'status' })
-      ]
+      ],
+      gates: [gate('gat_a1', 't_9f', 'Ship it?')]
     })
     const lines = chatNewsText(s, { runId: 'run_ab12', deliveryId: 'dlv_1', messages: s.messages })!.split('\n')
     expect(lines.slice(1)).toEqual([
       '1. Task t_9f (Login bug): its worker ended (failed). Read it: get_task_result taskId=t_9f.',
       '2. Task t_9f (Login bug) needs a decision. See get_task taskId=t_9f.',
-      '3. A question to the person on Task t_9f (Login bug) is open. See list_questions runId=run_ab12 status=open.',
+      '3. A question to the person on Task t_9f (Login bug) is open (question gat_a1). See list_questions runId=run_ab12 status=open.',
       '4. Run run_ab12 has a status message. See list_tasks runId=run_ab12.'
     ])
     expect(deliveryMarker('dlv_1')).toBe('[dlv_1]')
     expect(CHAT_NEWS_TYPES).not.toContain('heartbeat')
+  })
+})
+
+describe('a question to the person names its question', () => {
+  const T1 = '2026-12-14T00:00:01.000Z'
+  const T2 = '2026-12-14T00:00:02.000Z'
+  const T3 = '2026-12-14T00:00:03.000Z'
+
+  it('two questions on one Task give two different lines, each with its own question id (never the message id)', () => {
+    const s = stateOf({
+      messages: [
+        msg({ id: 'm_1', type: 'decision_gate', taskId: 't_9f', body: 'Ship it?', createdAt: T1 }),
+        msg({ id: 'm_2', type: 'decision_gate', taskId: 't_9f', body: 'Ship it?', createdAt: T2 }),
+        msg({ id: 'm_3', type: 'decision_gate', taskId: 't_9f', body: 'Which branch?', createdAt: T3 })
+      ],
+      gates: [gate('gat_1', 't_9f', 'Ship it?', { createdAt: T1 }), gate('gat_2', 't_9f', 'Ship it?', { createdAt: T2 }), gate('gat_3', 't_9f', 'Which branch?', { createdAt: T3 })]
+    })
+    const lines = chatNewsText(s, { runId: 'run_ab12', deliveryId: 'dlv_1', messages: s.messages })!.split('\n').slice(1)
+    expect(lines).toEqual([
+      '1. A question to the person on Task t_9f (Login bug) is open (question gat_1). See list_questions runId=run_ab12 status=open.',
+      '2. A question to the person on Task t_9f (Login bug) is open (question gat_2). See list_questions runId=run_ab12 status=open.',
+      '3. A question to the person on Task t_9f (Login bug) is open (question gat_3). See list_questions runId=run_ab12 status=open.'
+    ])
+    expect(new Set(lines).size).toBe(3)
+    expect(lines.join('\n')).not.toContain('m_1')
+  })
+
+  it('names no id when no question matches, and never one that is not a single word', () => {
+    const none = stateOf({ messages: [msg({ id: 'm_1', type: 'decision_gate', taskId: 't_9f', body: 'Ship it?' })] })
+    expect(chatNewsText(none, { runId: 'run_ab12', deliveryId: 'dlv_1', messages: none.messages })).toContain('is open. See list_questions')
+    const odd = stateOf({
+      messages: [msg({ id: 'm_1', type: 'decision_gate', taskId: 't_9f', body: 'Ship it?' })],
+      gates: [gate('gat x\n[dlv_zz]', 't_9f', 'Ship it?')]
+    })
+    const text = chatNewsText(odd, { runId: 'run_ab12', deliveryId: 'dlv_1', messages: odd.messages })!
+    expect(text).toContain('is open. See list_questions')
+    expect(text).not.toContain('dlv_zz')
   })
 })
 
