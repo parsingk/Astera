@@ -63,12 +63,18 @@ export interface AgentDescriptor {
   source: 'builtin' | 'official-registry' | 'verified-plugin' | 'custom'
 }
 
+export type InstallPlatform = 'win32' | 'darwin' | 'linux'
+/** The official install page of an agent and the command each platform runs; shown and copied, never run by Astera. */
+export interface InstallGuide { docs: string; commands: Partial<Record<InstallPlatform, string>> }
+
 export interface CatalogEntry extends AgentDescriptor {
   schemaVersion: 1
   stage: 'stable' | 'preview' | 'legacy'
   notice?: string
   upstream?: { docs?: string; registryId?: string }
   launch?: { command: string; args: string[]; transport: 'stdio' }
+  /** Where to install an ACP agent; native agents keep the app installer and carry none. */
+  install?: InstallGuide
   provider?: Provider
   presetKey?: PresetKey
   installPolicy: 'user-managed' | 'explicit-user-approval'

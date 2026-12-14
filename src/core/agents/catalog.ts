@@ -1,7 +1,7 @@
 // The built-in agents and what each can do, mirroring docs/universal-agents/provider-capability-baseline.json. Every
 // status goes through statusFrom, so nothing is supported without a real-account record.
 import { EVIDENCE, recordsOf, statusFrom } from './evidence'
-import type { AgentCapabilities, Capability, CatalogEntry, Role } from './types'
+import type { AgentCapabilities, Capability, CatalogEntry, InstallGuide, Role } from './types'
 import { ROLES } from './types'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 
@@ -113,6 +113,11 @@ function acp(e: Omit<CatalogEntry, 'schemaVersion' | 'kind' | 'adapterVersion' |
   }
 }
 
+const npmInstall = (docs: string, pkg: string): InstallGuide => {
+  const command = `npm install -g ${pkg}`
+  return { docs, commands: { win32: command, darwin: command, linux: command } }
+}
+
 export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
   {
     schemaVersion: 1, id: 'claude', name: 'Claude Code', kind: 'native', adapterVersion: '1', publisher: 'Anthropic', source: 'builtin',
@@ -125,6 +130,10 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
   acp({
     id: 'google-antigravity', name: 'Google Antigravity', publisher: 'Google', stage: 'stable', presetKey: 'antigravity',
     launch: { command: 'agy', args: ['acp'], transport: 'stdio' },
+    install: { docs: 'https://antigravity.google/docs/cli/install', commands: {
+      win32: 'irm https://antigravity.google/cli/install.ps1 | iex',
+      darwin: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+      linux: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' } },
     upstream: { docs: 'https://antigravity.google/docs/cli/acp/', registryId: 'antigravity-acp' },
     modelProviderHints: ['google'],
   }),
@@ -132,12 +141,17 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
     id: 'deepseek-harness', name: 'DeepSeek Harness', publisher: 'DeepSeek', stage: 'preview', presetKey: 'deepseek-harness',
     notice: 'Developer preview (npm @deepseek-ai/dsh 0.2.2-rc.5).',
     launch: { command: 'dsh', args: ['--profile', 'acp'], transport: 'stdio' },
+    install: npmInstall('https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md', '@deepseek-ai/dsh'),
     upstream: { docs: 'https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md' },
     modelProviderHints: ['deepseek'],
   }),
   acp({
     id: 'opencode', name: 'OpenCode', publisher: 'SST', stage: 'stable', presetKey: 'opencode',
     launch: { command: 'opencode', args: ['acp'], transport: 'stdio' },
+    install: { docs: 'https://opencode.ai/docs', commands: {
+      win32: 'npm install -g opencode-ai',
+      darwin: 'curl -fsSL https://opencode.ai/install | bash',
+      linux: 'curl -fsSL https://opencode.ai/install | bash' } },
     upstream: { docs: 'https://opencode.ai/docs/cli/acp/', registryId: 'opencode' },
     modelProviderHints: ['ollama'],
   }),
@@ -145,6 +159,7 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
     id: 'gemini-cli', name: 'Gemini CLI', publisher: 'Google', stage: 'legacy', presetKey: 'gemini',
     notice: 'Personal Google sign-in for Gemini CLI stopped on 2026-06-18; Antigravity CLI is the successor.',
     launch: { command: 'gemini', args: ['--acp'], transport: 'stdio' },
+    install: npmInstall('https://github.com/google-gemini/gemini-cli', '@google/gemini-cli'),
     upstream: { docs: 'https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/acp-mode.md', registryId: 'gemini' },
     modelProviderHints: ['google'],
   }),
@@ -152,6 +167,7 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
     id: 'github-copilot-cli', name: 'GitHub Copilot CLI', publisher: 'GitHub', stage: 'preview', presetKey: 'copilot',
     notice: 'ACP is in public preview.',
     launch: { command: 'copilot', args: ['--acp'], transport: 'stdio' },
+    install: npmInstall('https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli', '@github/copilot'),
     upstream: { docs: 'https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server', registryId: 'github-copilot-cli' },
   }),
 ]
@@ -167,6 +183,14 @@ export function customEntry(agentId: string, name: string): CatalogEntry {
 
 export function catalogEntry(id: string): CatalogEntry | undefined {
   return BUILTIN_CATALOG.find(e => e.id === id)
+}
+
+/** The install page of an entry and the command for this platform; the page alone where the platform has no command, nothing for an entry without a guide. */
+export function installGuideFor(entry: CatalogEntry, platform: string): { docs: string; command?: string } | undefined {
+  const g = entry.install
+  if (!g) return undefined
+  const command = (g.commands as Partial<Record<string, string>>)[platform]
+  return command ? { docs: g.docs, command } : { docs: g.docs }
 }
 
 const CATALOG_ID_OF_PRESET: Readonly<Record<string, string>> = Object.fromEntries(

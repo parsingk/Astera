@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BUILTIN_CATALOG, catalogEntry, catalogIdOf, customEntry } from './catalog'
+import { BUILTIN_CATALOG, catalogEntry, catalogIdOf, customEntry, installGuideFor } from './catalog'
 import { statusFrom } from './evidence'
 import { ROLES, type Capability } from './types'
 
@@ -324,5 +324,25 @@ describe('customEntry', () => {
     expect(e.capabilities.roles.interactive.status).toBe('unverified')
     expect(e.capabilities.roles.coordinator.reason).toBe(catalogEntry('deepseek-harness')!.capabilities.roles.coordinator.reason)
     expect(customEntry('custom.ext_0123abcd', 'Mine').id).toBe('custom.ext_0123abcd')
+  })
+  it('pins the official install commands of the ACP entries', () => {
+    const g = (id: string) => catalogEntry(id)!.install
+    expect(g('google-antigravity')).toEqual({ docs: 'https://antigravity.google/docs/cli/install', commands: {
+      win32: 'irm https://antigravity.google/cli/install.ps1 | iex',
+      darwin: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+      linux: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' } })
+    expect(g('opencode')).toEqual({ docs: 'https://opencode.ai/docs', commands: {
+      win32: 'npm install -g opencode-ai', darwin: 'curl -fsSL https://opencode.ai/install | bash', linux: 'curl -fsSL https://opencode.ai/install | bash' } })
+    const npm = (pkg: string) => ({ win32: `npm install -g ${pkg}`, darwin: `npm install -g ${pkg}`, linux: `npm install -g ${pkg}` })
+    expect(g('gemini-cli')).toEqual({ docs: 'https://github.com/google-gemini/gemini-cli', commands: npm('@google/gemini-cli') })
+    expect(g('github-copilot-cli')).toEqual({ docs: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli', commands: npm('@github/copilot') })
+    expect(g('deepseek-harness')).toEqual({ docs: 'https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md', commands: npm('@deepseek-ai/dsh') })
+    expect(catalogEntry('claude')!.install).toBeUndefined()
+    expect(catalogEntry('codex')!.install).toBeUndefined()
+  })
+  it('gives the command of this platform only, and the docs alone where there is none', () => {
+    expect(installGuideFor(catalogEntry('opencode')!, 'win32')).toEqual({ docs: 'https://opencode.ai/docs', command: 'npm install -g opencode-ai' })
+    expect(installGuideFor(catalogEntry('opencode')!, 'freebsd')).toEqual({ docs: 'https://opencode.ai/docs' })
+    expect(installGuideFor(catalogEntry('claude')!, 'win32')).toBeUndefined()
   })
 })
