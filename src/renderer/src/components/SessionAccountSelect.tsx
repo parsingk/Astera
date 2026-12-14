@@ -43,7 +43,7 @@ export const accountsOnly = (groups: readonly PickGroup[]): boolean => groups.ev
 /** New Session's account picker: accounts under Claude and Codex and agents under their kind. Given `plainAccounts` (the
  *  accounts in the order the dialog lists them), a list with no agent group in it is the AccountSelect it was before the
  *  agents came, those accounts as they were: no group headings, no wrapper. */
-export function SessionAccountSelect({ groups, value, onChange, disabled, placeholder, ariaLabel, plainAccounts }: {
+export function SessionAccountSelect({ groups, value, onChange, disabled, placeholder, ariaLabel, plainAccounts, footer }: {
   groups: readonly PickGroup[]
   value: SessionPick | null
   onChange: (p: SessionPick) => void
@@ -54,10 +54,12 @@ export function SessionAccountSelect({ groups, value, onChange, disabled, placeh
   ariaLabel?: string
   /** The accounts the plain list shows while no agent is in the list. */
   plainAccounts?: Account[]
+  /** A last row that is a link (New Session's 에이전트 목록…), in both lists, passed to the select unchanged. */
+  footer?: { label: string; onSelect: () => void }
 }): React.JSX.Element {
   const { t } = useI18n()
   if (plainAccounts !== undefined && accountsOnly(groups)) {
-    return <AccountSelect accounts={plainAccounts} value={value?.kind === 'account' ? value.id : ''} onChange={(id) => onChange({ kind: 'account', id })} />
+    return <AccountSelect accounts={plainAccounts} value={value?.kind === 'account' ? value.id : ''} onChange={(id) => onChange({ kind: 'account', id })} footer={footer} />
   }
   return (
     <div className="session-pick">
@@ -70,6 +72,7 @@ export function SessionAccountSelect({ groups, value, onChange, disabled, placeh
         disabled={disabled}
         placeholder={placeholder}
         noCheck
+        footer={footer}
       />
     </div>
   )

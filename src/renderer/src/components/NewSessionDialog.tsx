@@ -73,7 +73,9 @@ export function NewSessionDialog({
   onRemote,
   agentSessions = false,
   onAgentSession,
-  onAgentTerminal
+  onAgentTerminal,
+  onOpenAgentList,
+  settingsOpen = false
 }: {
   accounts: Account[]
   runningCount: number
@@ -121,6 +123,12 @@ export function NewSessionDialog({
   /** S5b Task 9: an agent terminal session (Antigravity, OpenCode) started from an agent picked in the Terminal kind, for its
    *  tab. Offered while `agentSessions` is (the same Host feature holds them). */
   onAgentTerminal?: (tab: AgentTerminalTab) => void
+  /** The picker's last row, 에이전트 목록…: opens Settings › 에이전트 목록 above this dialog, which stays open beneath it.
+   *  Without it the picker ends with its last item as before. */
+  onOpenAgentList?: () => void
+  /** Whether Settings is open above this dialog. When it goes from open to closed the agent data is read again, so an
+   *  agent registered there is in the list at once. */
+  settingsOpen?: boolean
 }): React.JSX.Element {
   const { t } = useI18n()
   const [cwd, setCwd] = useState<string | null>(initialCwd)
@@ -154,7 +162,15 @@ export function NewSessionDialog({
   // it is picked once the list has it, and again after a folder pick drops it: it names no folder's agent, and a folder's
   // remembered agent does not replace it.
   const seededAgent = useRef(initialPick?.id ?? null)
-  // Read once, and only while the Host holds agent sessions: a Host without them gets no agent read at all
+  // How many times Settings was closed over this dialog: each is one more read of the agent data
+  const [settingsClosed, setSettingsClosed] = useState(0)
+  const settingsWasOpen = useRef(settingsOpen)
+  useEffect(() => {
+    if (settingsWasOpen.current && !settingsOpen) setSettingsClosed((n) => n + 1)
+    settingsWasOpen.current = settingsOpen
+  }, [settingsOpen])
+  // Read on open and after each close of Settings, and only while the Host holds agent sessions: a Host without them gets no
+  // agent read at all. The list in view stays until the new read lands, so the picker does not blink.
   useEffect(() => {
     if (!agentSessions) return
     let cancelled = false
@@ -164,7 +180,7 @@ export function NewSessionDialog({
     return () => {
       cancelled = true
     }
-  }, [agentSessions])
+  }, [agentSessions, settingsClosed])
   const [rollMode, setRollMode] = useState(false) // auto-resume toggle for a single account
   const [rollPrompt, setRollPrompt] = useState('') // text to send on a rolling resume (empty means the default)
   const [slackNotify, setSlackNotify] = useState(false) // Slack progress notifications
@@ -495,7 +511,7 @@ export function NewSessionDialog({
   }
   // One element, drawn in slot 0 of the account form and at the head of a picked agent's form (R12). With no agent in the
   // list it is slot 0's AccountSelect as it was before the agents came
-  const picker = <SessionAccountSelect groups={groups} plainAccounts={options(0)} value={agentChosen ? agentChosen.pick : { kind: 'account', id: accountIds[0] }} onChange={onPick} disabled={starting || agentStarting} />
+  const picker = <SessionAccountSelect groups={groups} plainAccounts={options(0)} value={agentChosen ? agentChosen.pick : { kind: 'account', id: accountIds[0] }} onChange={onPick} disabled={starting || agentStarting} footer={onOpenAgentList ? { label: t('session.pick.agentList'), onSelect: onOpenAgentList } : undefined} />
   const canAdd =
     accountIds.length < MAX_ROLL_ACCOUNTS &&
     accounts.some(

@@ -16,7 +16,8 @@ export function AccountSelect({
   onChange,
   allLabel,
   suffixOf,
-  className
+  className,
+  footer
 }: {
   accounts: Account[]
   value: string
@@ -26,6 +27,8 @@ export function AccountSelect({
   /** Secondary text after the label (e.g. resume's ' (original account)') */
   suffixOf?: (a: Account) => string | null
   className?: string
+  /** Passed to Select unchanged: a last row that is a link. Only New Session passes one. */
+  footer?: { label: string; onSelect: () => void }
 }): React.JSX.Element {
   const items: SelectOption[] = [
     // No icon on this row, which is why Select reserves the icon column across the whole list
@@ -36,5 +39,5 @@ export function AccountSelect({
       icon: <ProviderBadge provider={a.provider} />
     }))
   ]
-  return <Select items={items} value={value} onChange={onChange} className={className} noCheck />
+  return <Select items={items} value={value} onChange={onChange} className={className} noCheck footer={footer} />
 }

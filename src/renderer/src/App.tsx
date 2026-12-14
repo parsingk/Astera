@@ -7667,6 +7667,13 @@ export default function App(): React.JSX.Element {
             setNewSessionCwd(null)
             openAgentTerminal(tab, pending)
           }}
+          // The picker's last row: Settings › 에이전트 목록 above this dialog, which stays open under it. Settings is drawn
+          // after this dialog with the same backdrop layer, so it is on top; closing it hands the keys back here
+          onOpenAgentList={() => {
+            setSettingsTab('agentList')
+            setShowSettings(true)
+          }}
+          settingsOpen={showSettings}
           onCancel={() => {
             // Cancels the split Ctrl+\ reserved — closing the dialog leaves no empty pane
             pendingSplitRef.current = null

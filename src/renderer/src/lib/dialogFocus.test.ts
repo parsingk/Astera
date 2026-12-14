@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { escapeCloses, keepStops, otherDialogOpen, restoreTarget, tabTarget } from './dialogFocus'
+import { escapeCloses, holdsOrUnder, keepStops, otherDialogOpen, restoreTarget, tabTarget } from './dialogFocus'
 
 // Test matrix T17, a plugin installed by keys alone (2026-11-28 screen check): Settings opened from the rail by Enter left
 // the focus on the rail, Tab went through the sidebar, the history list and the bottom panel behind it before reaching
@@ -104,5 +104,18 @@ describe('restoreTarget', () => {
     expect(restoreTarget({ isConnected: false, focus: () => {} }, body, body)).toBeNull()
     expect(restoreTarget(body, body, body)).toBeNull()
     expect(restoreTarget(null, body, body)).toBeNull()
+  })
+})
+
+describe('holdsOrUnder', () => {
+  const node = (contains: boolean, position: number) => ({ contains: () => contains, compareDocumentPosition: () => position }) as never
+  it('is true for a backdrop that holds the dialog, or that is drawn before it (it is under it)', () => {
+    expect(holdsOrUnder(node(true, 0), {} as Node)).toBe(true)
+    // DOCUMENT_POSITION_FOLLOWING: the dialog follows the backdrop in the page
+    expect(holdsOrUnder(node(false, 4), {} as Node)).toBe(true)
+  })
+  it('is false for a backdrop drawn after the dialog, which is above it', () => {
+    // DOCUMENT_POSITION_PRECEDING
+    expect(holdsOrUnder(node(false, 2), {} as Node)).toBe(false)
   })
 })
