@@ -1040,14 +1040,25 @@ describe('startHostServer', () => {
       const told: string[] = []
       const h = await start({ orch: recordingOrch([]), sessionOfToken, onTokenCall: (id: string) => void told.push(id) })
       const client = await h.connect('mcp')
-      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token' })
+      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token', tool: true } as never)
       await client.next()
-      client.send({ t: 'orch-call', call: 'c2', cmd: 'status', args: {}, session: 'sess-claimed', token: 'dead-token' })
+      client.send({ t: 'orch-call', call: 'c2', cmd: 'status', args: {}, session: 'sess-claimed', token: 'dead-token', tool: true } as never)
       await client.next()
-      client.send({ t: 'orch-call', call: 'c3', cmd: 'status', args: {}, session: 'sess-claimed' })
+      client.send({ t: 'orch-call', call: 'c3', cmd: 'status', args: {}, session: 'sess-claimed', tool: true } as never)
       await client.next()
       expect(told).toEqual(['sess-real'])
       expect(JSON.stringify(told)).not.toContain('live-token')
+    })
+
+    it('does not tell of a token call that is not a tools/call (a resources listing)', async () => {
+      const told: string[] = []
+      const h = await start({ orch: recordingOrch([]), sessionOfToken, onTokenCall: (id: string) => void told.push(id) })
+      const client = await h.connect('mcp')
+      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token' })
+      await client.next()
+      client.send({ t: 'orch-call', call: 'c2', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token', tool: false } as never)
+      await client.next()
+      expect(told).toEqual([])
     })
 
     it('a call with a live token is marked byToken', async () => {

@@ -141,6 +141,18 @@ describe('openHostLink', () => {
     expect(g.sent[0]).not.toHaveProperty('token')
   })
 
+  // The first-turn warning: only a tools/call counts as using a tool, so the link marks the calls that come from one
+  it('marks a call that comes from a tools/call, and never one that does not', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'acp_00000000000a', token: 't' } })
+    void link.call('tasks-list', {}, undefined, { tool: true })
+    void link.call('jobs-list', {})
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'tasks-list', token: 't', tool: true })
+    expect(f.sent[1]).toMatchObject({ cmd: 'jobs-list', token: 't' })
+    expect(f.sent[1]).not.toHaveProperty('tool')
+  })
+
   it('an identity whose env was dropped sends no session', async () => {
     const f = fakeConn()
     const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: '' } })

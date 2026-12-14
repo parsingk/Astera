@@ -287,6 +287,10 @@ async function sessionKind(link: HostLink, t: ToolDef, id: unknown): Promise<str
   return typeof session?.kind === 'string' ? session.kind : undefined
 }
 
+/** A link whose every call is marked as made for a `tools/call`, so the Host can tell a tool's use from the reads a resources
+ *  listing makes when a client connects (the first-turn warning of a chat coordinator). */
+const asToolCalls = (l: HostLink): HostLink => ({ call: (cmd, args, request) => l.call(cmd, args, request, { tool: true }), close: () => l.close() })
+
 /** The one read path under a tool and a resource (MCP P2-A), so they cannot drift: the Host call, the
  *  refusal mapped to its CLI code, then the public allowlist, the check-output drop and the redaction.
  *  `tool` names the tool whose result this is, for the output redaction that is per tool. */
@@ -535,7 +539,7 @@ export function createMcpServer(a: { link: HostLink; version: string; log(m: str
           chosen === null
             ? await runtimeTool(a.runtimes, t, input)
             : isLink(chosen)
-              ? await runTool(chosen, t, input, memory)
+              ? await runTool(asToolCalls(chosen), t, input, memory)
               : chosen
         if (a.debug) a.log(`${t.name}: ${result.isError ? errorCodeOf(result) : 'ok'}`)
         return result
@@ -611,10 +615,10 @@ export async function serveMcp(a: {
   let idle: () => void = () => {}
   /** A link whose calls count toward the drain: this machine's Host's, and each paired Runtime's (review M8). */
   const counted = (l: HostLink): HostLink => ({
-    async call(cmd, args, request) {
+    async call(cmd, args, request, opts) {
       inFlight++
       try {
-        return await l.call(cmd, args, request)
+        return await l.call(cmd, args, request, opts)
       } finally {
         inFlight--
         if (inFlight === 0) idle()

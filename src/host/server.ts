@@ -110,7 +110,8 @@ export interface HostServerDeps {
   /** The app session id of a live workload token (sandbox design §7), or null. An `orch-call` that carries a token is
    *  that session; one whose token this does not know is refused. */
   sessionOfToken?(token: string): string | null
-  /** Called with the owner of every recognised token on an orch-call, never with the token (the first-turn warning, Task 9). */
+  /** Called with the owner of every recognised token on an orch-call that an MCP `tools/call` made (`tool: true`), never with the
+   *  token (the first-turn warning, Task 9). */
   onTokenCall?(sessionId: string): void
   /** Whether a pid names a live process; defaults to `pidLives` (core/host/pidFile.ts). What
    *  `lastAppPid` probes with, injectable so a test's made-up pid is not judged by this machine. */
@@ -795,7 +796,8 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
             sessionId = owner
             byToken = true
             try {
-              deps.onTokenCall?.(owner)
+              // Only a call an MCP `tools/call` made counts as using a tool (m.tool): the reads a client's resources listing makes do not
+              if ((m as { tool?: unknown }).tool === true) deps.onTokenCall?.(owner)
             } catch {
               // A watcher that threw must not cost the call its answer
             }

@@ -13,7 +13,9 @@ import type { CliErrorCode } from '../../core/orchestration/cliOutput'
 export type LinkFailure = { code: CliErrorCode; message: string }
 
 export interface HostLink {
-  call(cmd: string, args: Record<string, unknown>, request?: string): Promise<HostAnswer | LinkFailure>
+  /** `opts.tool`: the call is made for an MCP `tools/call`, which the Host counts as the session using an Astera tool (the first-turn
+   *  warning). The reads a resources listing or a prompt makes do not say so. */
+  call(cmd: string, args: Record<string, unknown>, request?: string, opts?: { tool?: true }): Promise<HostAnswer | LinkFailure>
   close(): void
 }
 
@@ -103,7 +105,7 @@ export function openHostLink(a: {
   }
 
   return {
-    async call(cmd, args, request) {
+    async call(cmd, args, request, opts) {
       if (closed) return { code: 'HOST_NOT_RUNNING', message: 'the MCP server is shutting down' }
       if (conn === null) conn = open()
       const mine = conn
@@ -133,7 +135,7 @@ export function openHostLink(a: {
           resolve(r)
         })
         const who = a.identity !== undefined && (SESSION_COMMANDS.has(cmd) || isAcpSessionId(a.identity.session)) ? a.identity : { session: '' }
-        l.c.call({ t: 'orch-call', call, cmd, args, session: who.session, ...(who.token !== undefined ? { token: who.token } : {}), ...(request !== undefined ? { request } : {}) })
+        l.c.call({ t: 'orch-call', call, cmd, args, session: who.session, ...(who.token !== undefined ? { token: who.token } : {}), ...(request !== undefined ? { request } : {}), ...(who.token !== undefined && opts?.tool === true ? { tool: true } : {}) })
       })
     },
     close() {

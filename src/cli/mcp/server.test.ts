@@ -235,6 +235,24 @@ describe('the MCP server', () => {
     expect(calls.at(-1)?.args).toMatchObject({ coordinatorAgent: 'ext_0a1b2c3d', coordinatorKind: 'chat' })
   })
 
+  it('marks the Host calls of a tools/call as tool calls, and the ones a resources listing makes as not', async () => {
+    const seen: Array<{ cmd: string; tool: boolean }> = []
+    const link: HostLink = {
+      call: async (cmd, _args, _request, opts) => {
+        seen.push({ cmd, tool: opts?.tool === true })
+        return { status: 200, body: cmd === 'jobs-list' || cmd === 'runs-list' ? [] : { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
+      },
+      close: () => {}
+    }
+    const client = await connected(link)
+    await client.listResources()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every((s) => !s.tool)).toBe(true)
+    seen.length = 0
+    await client.callTool({ name: 'get_project', arguments: { projectId: 'p1' } })
+    expect(seen).toEqual([{ cmd: 'projects-get', tool: true }])
+  })
+
   it('create_job with neither still defaults coordinatorProvider to claude', async () => {
     const { link, calls } = answering({
       'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
