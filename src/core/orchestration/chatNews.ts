@@ -6,7 +6,7 @@
 // **What goes in a turn is the Host's own words.** A worker's text is untrusted, so no message's subject or body is
 // quoted, except a question's text: the coordinator cannot answer what it cannot read, and the design lets a turn carry it.
 import { isAcpSessionId } from '../acpSessions/ids'
-import { resultOf, titleLine } from './inbox'
+import { isResultMessage, resultOf, titleLine as flatLine } from './inbox'
 import type { OrchState } from './state'
 import type { JobRun, Message, MessageType } from './types'
 
@@ -40,27 +40,40 @@ export function chatCoordinatorMail(s: OrchState): { runId: string; sessionId: s
 /** The marker a turn carries, so a batch already carried (a restart between the send and its ack) is not sent twice. */
 export const deliveryMarker = (deliveryId: string): string => `[${deliveryId}]`
 
+/** A sender's text on one line, and without anything shaped like a delivery marker: `carried` reads a marker in a turn as
+ *  proof that batch was sent, so a title or question holding `[dlv_…]` must not read as one. */
+const titleLine = (text: string, max: number): string => flatLine(text.replace(/\[dlv_[^\]]*\]/g, ''), max)
+
 const TITLE_MAX = 80
 const QUESTION_MAX = 400
 
-/** One message as a numbered line's text, or null for a heartbeat. */
+/** A message's id, which a turn names for the coordinator to answer: one word, or the turn does not carry it. */
+const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/
+
+/** One message as a numbered line's text, or null for a heartbeat. **Stored fields are a sender's words** (`send` checks
+ *  neither `type` nor `taskId`): `type` is used only when it is a known MessageType, a `taskId` only when it names a Task
+ *  of the state, and every free text goes through titleLine, so no message can add a line or a marker to the turn. */
 function lineOf(s: OrchState, runId: string, m: Message): string | null {
   if (m.type === 'heartbeat') return null
-  if (m.taskId === undefined) return `Run ${runId} has a ${m.type} message. See list_tasks runId=${runId}.`
-  const taskId = m.taskId
-  const task = s.tasks.find((t) => t.id === taskId)
-  const title = task ? titleLine(task.title, TITLE_MAX) : 'unknown'
-  const result = m.type === 'status' && m.dispatchId === undefined ? resultOf(m) : null
+  const task = m.taskId === undefined ? undefined : s.tasks.find((t) => t.id === m.taskId)
+  if (task === undefined) {
+    const kind = (CHAT_NEWS_TYPES as readonly string[]).includes(m.type) ? `${m.type} message` : 'message'
+    return `Run ${runId} has a ${kind}. See list_tasks runId=${runId}.`
+  }
+  const taskId = task.id
+  const title = titleLine(task.title, TITLE_MAX)
+  // Only a result the Host told (isResultMessage): a status in a result's words from anyone else is a plain status
+  const result = isResultMessage(s, m) ? resultOf(m) : null
   if (result !== null && result.taskId === taskId)
     return `Task ${taskId} (${title}) finished: ${result.outcome}, revision ${result.revision}. Read it: get_task_result taskId=${taskId} revision=${result.revision}.`
   switch (m.type) {
     case 'question': {
       const question = titleLine(m.body !== '' ? m.body : m.subject, QUESTION_MAX)
       const opts = m.options && m.options.length > 0 ? ` Options: ${m.options.map((o) => titleLine(o, QUESTION_MAX)).join(' | ')}.` : ''
-      return `The worker on Task ${taskId} (${title}) asks: "${question}"${opts} Answer: reply_to_worker id=${m.id}.`
+      return `The worker on Task ${taskId} (${title}) asks: "${question}"${opts} Answer: reply_to_worker id=${SAFE_ID.test(m.id) ? m.id : titleLine(m.id, 64)}.`
     }
     case 'worker_done':
-      return `Task ${taskId} (${title}): its worker ended (${m.outcome ?? 'unknown'}). Read it: get_task_result taskId=${taskId}.`
+      return `Task ${taskId} (${title}): its worker ended (${m.outcome === 'succeeded' || m.outcome === 'failed' ? m.outcome : 'unknown'}). Read it: get_task_result taskId=${taskId}.`
     case 'escalation':
       return `Task ${taskId} (${title}) needs a decision. See get_task taskId=${taskId}.`
     case 'decision_gate':
