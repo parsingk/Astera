@@ -34,7 +34,7 @@ describe('ReviewerSettings', () => {
 
   it('a save before the search ended waits for it and keeps what it registered', () => {
     const start = hook.indexOf('const save = ')
-    const body = hook.slice(start, source.indexOf('\n  }\n', start))
+    const body = hook.slice(start, hook.indexOf('\n  }\n', start))
     expect(body).toContain('withSearchJoined(next, before, after)')
     expect(body.indexOf('withSearchJoined')).toBeLessThan(body.indexOf('setReviewerSettings'))
   })
