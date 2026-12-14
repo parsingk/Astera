@@ -2236,7 +2236,7 @@ sessions when Settings allows it, read pull requests, CI and issues on GitHub an
 allows it, act on them, read the job sources and make a Job from an item, list and call the tools plugins offer agents,
 read the How It Works records of a project
 and regenerate one, list the agent profiles, the model profiles and the agents and who may take which role, hand a Task to any eligible agent, read what it came to, ask for a revision, put it before a chosen reviewer and cancel it, open a Run the calling chat coordinates and answer its workers, ask the person and start its workers, and list the Runtimes this machine is paired with. What it may do is set by MCP access in
-Settings (CLI tab). The ten Job tools that change something (`create_job`, `create_task`, `delegate_task`, `request_revision`, `request_review`, `cancel_task`, `run_job`, `stop_run`,
+Settings (CLI tab). An Astera chat session starts it with its own session and token, and the four chat coordinator tools (`start_run`, `reply_to_worker`, `ask_person`, `start_worker`) work only for the chat that coordinates the Run. The ten Job tools that change something (`create_job`, `create_task`, `delegate_task`, `request_revision`, `request_review`, `cancel_task`, `run_job`, `stop_run`,
 `resume_run`, `answer_question`) take an optional `requestId`, and so do `start_run`, `reply_to_worker`, `ask_person`, `start_worker`, `send_message`, `create_session`, the four
 GitHub writes (`create_pr`, `retry_ci`, `create_job_from_issue`, `reconverge_run`), `create_job_from_source` and
 `regenerate_work_record`. See [MCP](mcp.md).

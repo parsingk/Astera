@@ -189,6 +189,24 @@ that an agent you use for the first time asks you to sign in during its first se
 chat** points to the button below. The steps go away once a session opens, and an install that was
 in use before this version does not show them.
 
+### Coordinating from a chat
+
+A chat with Antigravity or OpenCode gets the Astera tools when it starts, so from the chat you can ask the agent to
+delegate work, read what it came to, and ask for revisions and reviews. An agent that does not accept the tools still
+gives you its chat, without them.
+
+To have an agent manage a whole Run from a chat, set MCP access to "Read and control" in Settings. **New Run** and the
+New job window then list the chat agents as coordinators, and for Antigravity and OpenCode you choose **Terminal** or
+**Chat** under **Coordinator session type** (Terminal unless you change it). A hidden agent is not offered, and a paired
+computer cannot be asked to use a chat coordinator.
+
+While the coordinator is free, Astera sends it the Run's news as a message in the chat, so it does not need to check
+for it. If its first turn ends without using any Astera tool, the Run shows "The coordinator did not use the Astera
+tools" in its details, since the chat is then not coordinating anything. Closing the chat frees the Run's coordinator;
+a chat that only disconnected keeps it until you resume the chat.
+
+Chat coordinators are Unverified in the **Chat coordinator** column below, as no real-account run has been recorded yet.
+
 ### What each agent supports
 
 <!-- agent-support-table:start -->
@@ -207,7 +225,7 @@ Statuses come from Astera's evidence records: Supported needs a run with a real 
 Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antigravity 1.5.27–1.5.29 on Windows; OpenCode 1.19.6 and 2.5.1 on Windows.
 <!-- agent-support-table:end -->
 
-Unverified means Astera has no record of the capability running with a real account. Some have
+Unverified means Astera has no record of the capability running with a real account. For a chat agent, the MCP column covers only the Astera tools it is handed, not your own MCP servers. Some have
 contract tests only and some have no test at all, so Astera does not claim any of them works.
 
 In the Agent column, (preview) or (legacy) after a name is the agent's own stage. Integration
