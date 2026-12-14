@@ -138,6 +138,25 @@ Antigravity coordinator's row in the Run and Job forms. It is off unless you tic
 one message to continue, only when the agent is idle and shows no prompt. No resume through a real
 reset has been observed yet, so treat it as a preview.
 
+### Start OpenCode on a model profile
+
+A model profile names a model on Ollama, so that an OpenCode session can start on it. Make one in
+**Settings → Model profiles** with **New profile**: give it a name, the address of the Ollama to use
+and the model. The address is this computer's Ollama unless you add another under **Allowed
+addresses**. **Load models** lists the models that Ollama has, and **Try it** checks the profile
+against it.
+
+Pick the profile under **Model profile** when you start an OpenCode session, add a Task or create a
+Job, and for the reviewer under **Settings → Agents → Reviewer**. **OpenCode settings as they are**,
+the default, starts OpenCode with no profile, as before. A profile that cannot be used, because it
+was archived or deleted or its address does not answer, is refused with the reason: Astera never
+moves the work to another model by itself. When you reopen a conversation whose profile has changed
+since it started, Astera asks you first.
+
+A model on Ollama does not keep all of OpenCode's traffic on this computer. The profile's address
+may be another computer, and OpenCode's own connections go on whatever the profile says. Only
+OpenCode takes a model profile so far; the table below lists it as **Model profiles**.
+
 ### Check your agents in the agent list
 
 **Settings → Agent list** shows every agent Astera knows: Claude Code, Codex, the ACP agents that
