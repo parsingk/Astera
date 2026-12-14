@@ -3524,3 +3524,84 @@ describe('a model profile', () => {
     })
   })
 })
+
+// Task 2 of the ACP chat coordinator plan: each chat session is handed the Astera MCP server (chatTools.ts) at every open.
+describe('the Astera tools of a chat session', () => {
+  const ENTRY = { name: 'astera' as const, command: 'astera', args: ['mcp', 'serve'], env: [{ name: 'ASTERA_GATEWAY_TOKEN', value: 'tok_live' }] }
+  /** A port that records its calls; `hand` answers ENTRY. */
+  function port() {
+    const calls: Array<['hand' | 'drop', string, string?]> = []
+    return {
+      calls,
+      port: {
+        hand: (id: string, folder: string) => {
+          calls.push(['hand', id, folder])
+          return [ENTRY]
+        },
+        drop: (id: string) => void calls.push(['drop', id])
+      }
+    }
+  }
+  const sessionNew = (r: Rec): unknown[] => ins(r).filter((x) => x.method === 'session/new').map((x) => x.params)
+  const rewrite = (f: { args: string[] }, s: FakeScenario): void => fs.writeFileSync(f.args[1], JSON.stringify(s))
+
+  it('hands the Astera MCP server to a new chat and keeps the token out of the record and the journal', async () => {
+    const here = path.join(root, 'tools here')
+    fs.mkdirSync(here)
+    const { reg, rec } = registered({ turns: [[{ update: text('hi') }, { stop: 'end_turn' }]] })
+    const c = port()
+    const { m, logs } = managerOf([reg], { chatTools: c.port })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd: here }, { callerBoxed: false })
+    expect(sessionNew(rec())).toEqual([{ cwd: here, mcpServers: [ENTRY] }])
+    expect(c.calls).toEqual([['hand', id, here]])
+    expect(m.facts(id)!.tools).toBe('handed')
+    await m.send(id, 'hello')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    expect(JSON.stringify(m.record(id))).not.toContain('tok_live')
+    const text0 = fs.readdirSync(journalDir(id)).map((n) => fs.readFileSync(path.join(journalDir(id), n), 'utf8')).join('\n')
+    expect(text0).not.toContain('tok_live')
+    expect(logs.some((l) => l.includes('tok_live'))).toBe(false)
+  })
+
+  it('drops the token when the agent ends and hands a new one on a native resume', async () => {
+    const { reg } = registered({ sessionCapabilities: { resume: true }, turns: [[{ update: text('hi') }, { stop: 'end_turn' }]] })
+    const c = port()
+    const { m, spawns } = managerOf([reg], { chatTools: c.port })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(id, 'first')
+    await until(() => m.record(id)!.lifecycle === 'ready' && ofKind(id, 'turn.finished').length === 1)
+    expect(c.calls.filter((x) => x[0] === 'drop')).toEqual([])
+    process.kill(spawns.at(-1)!.proc.pid)
+    await until(() => m.record(id)!.lifecycle === 'disconnected')
+    expect(c.calls).toContainEqual(['drop', id])
+    await m.resume(id, { checkpoint: false }, { callerBoxed: false })
+    expect(c.calls.filter((x) => x[0] === 'hand')).toHaveLength(2)
+    expect(c.calls.at(-1)).toEqual(['hand', id, cwd])
+  })
+
+  it('a chat whose agent refuses the tools opens without them and drops the token', async () => {
+    const { reg, rec } = registered({ refuseMcp: { code: -32602, message: 'mcpServers not supported' }, turns: [] })
+    const c = port()
+    const { m, logs } = managerOf([reg], { chatTools: c.port })
+    const { id } = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(m.record(id)!.lifecycle).toBe('ready')
+    expect(m.facts(id)!.tools).toBe('refused')
+    expect(c.calls.filter((x) => x[0] === 'drop')).toEqual([['drop', id]])
+    expect(sessionNew(rec())).toEqual([{ cwd, mcpServers: [ENTRY] }, { cwd, mcpServers: [] }])
+    expect(logs.some((l) => l.includes('mcpServers not supported') || l.includes('tok_live'))).toBe(false)
+  })
+
+  it('a checkpoint restart hands the new session its own token', async () => {
+    const { f, reg } = registered({ turns: [[{ update: text('half way') }, { sleepMs: 100 }, { exit: 3 }]] })
+    const c = port()
+    const { m } = managerOf([reg], { chatTools: c.port })
+    const old = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    await m.send(old.id, 'go')
+    await until(() => m.record(old.id)!.lifecycle === 'disconnected')
+    rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
+    const row = await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
+    expect(row.id).not.toBe(old.id)
+    expect(c.calls).toContainEqual(['hand', row.id, cwd])
+    expect(c.calls).toContainEqual(['drop', old.id])
+  })
+})

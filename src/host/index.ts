@@ -78,6 +78,8 @@ import { completeWindowsPath } from '../core/sessions/windowsPath'
 import { PtyRegistry } from './registry'
 import { createConhostReaper, reapWindowsConsoleHosts } from './conhostReaper'
 import { createRemoteSessions, type RemoteSessions } from './remoteSessions'
+import { createChatTools } from './chatTools'
+import { asteraMcpServer } from '../core/acp/mcpServer'
 import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
@@ -942,6 +944,17 @@ async function main(): Promise<void> {
     // A new chat on a conversation is compared against its last session, a terminal's too (model profiles design 3.5)
     conversationBinding: (c) => agentTerminals.conversationBinding(c),
     modelProfiles: modelProfilePort,
+    // Each chat's agent is handed the Astera tools as a stdio MCP server; a Host with no spawner has no shuttle, and its chats keep []
+    ...(spawner
+      ? {
+          chatTools: createChatTools({
+            entry: (id, token) =>
+              asteraMcpServer({ platform: process.platform, shuttlePath: spawner.orchEnvNow()?.cliPath ?? null, comSpec: process.env.ComSpec, sessionId: id, token, profileDir }),
+            register: (t, id, f) => mcpGateway.registerSession(t, id, f),
+            forget: (id) => mcpGateway.forgetSession(id)
+          })
+        }
+      : {}),
     launch,
     log: (m) => log.write(m)
   })

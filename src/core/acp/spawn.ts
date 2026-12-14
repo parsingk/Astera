@@ -31,7 +31,7 @@ export function agentChildEnv(base: NodeJS.ProcessEnv, platform: NodeJS.Platform
 /** What cmd.exe reads as its own syntax inside an argument, however it is quoted: `&|<>` run or redirect, `^` escapes,
  *  `%` and `!` expand, a double quote ends the quoting, and a line break ends the command (measured: `--x=a&echo INJECTED`
  *  ran `echo` through a `.cmd` shim). */
-const CMD_UNSAFE = /[&|<>^%!"\r\n]/
+export const CMD_UNSAFE = /[&|<>^%!"\r\n]/
 
 /** The extensions cmd.exe tries for a name without one, in its order. */
 const SHIM_EXTENSIONS = ['.com', '.exe', '.bat', '.cmd']

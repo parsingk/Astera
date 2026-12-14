@@ -101,6 +101,7 @@ import {
 } from '../core/acpSessions/lifecycle'
 import { localRuntimeId, newAcpSessionId, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
 import { agentSessionTitle } from '../core/agentTerminals/registry'
+import type { ChatToolsPort } from './chatTools'
 import { createAcpPermissionGate, type AcpPermissionGate } from './acpPermissions'
 import { checkConversationAgent, checkConversationStore, conversationOpen } from './agentConversation'
 import { ACP_LOAD_OPEN_MS, BindingRefused, bindingMismatch, checkpointBriefing, handshakeMismatch, shownHandshake, UNSUPPORTED_RESUME, type BindingMismatch } from './acpResume'
@@ -137,6 +138,8 @@ export interface AcpFacts {
   configOptions: AcpConfigOption[]
   /** How many command lists the session has taken on any connection, never back down; the `/` list is read again when it moves. */
   commandsRev: number
+  /** What became of the Astera tools at the last open: handed, none (no entry could be made), or refused by the agent. */
+  tools?: 'handed' | 'none' | 'refused'
 }
 
 export interface AcpSessionDeps {
@@ -169,6 +172,9 @@ export interface AcpSessionDeps {
   /** The model profiles an OpenCode create names (model profiles design 3.3): read, and the profile's Ollama checked, at
    *  each such create. Absent, a create that names one is refused as MODEL_PROFILE_UNKNOWN. */
   modelProfiles?: ModelProfilesPort
+  /** The Astera MCP server handed to each chat's agent at every open, with the gateway token it carries (chatTools.ts).
+   *  Absent, a chat is handed none, as before. */
+  chatTools?: ChatToolsPort
 }
 
 export interface AcpSessionManager {
@@ -311,6 +317,8 @@ interface Live {
   replayed: number
   /** How many command lists this session has taken, on any of its connections: never goes back while the Host runs. */
   commandsRev: number
+  /** What became of the Astera tools at this session's last open; undefined before the first open. */
+  tools: 'handed' | 'none' | 'refused' | undefined
   /** A start on a past conversation is opening it (round 3, R10): what the agent replays is that conversation, journaled
    *  as it comes, since no journal holds it yet. */
   keepsReplay: boolean
@@ -441,6 +449,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       restartStopped: false,
       replayed: 0,
       commandsRev: 0,
+      tools: undefined,
       keepsReplay: false,
       forgotten: false,
       stopAsked: false,
@@ -672,6 +681,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       return false
     }
     s.rec.lifecycle = to
+    // The agent's process is gone: its gateway token goes with it
+    if (NO_PROCESS.has(to)) d.chatTools?.drop(s.id)
     patch?.(s.rec)
     s.rec.updatedAt = now().toISOString()
     put(s, { kind: 'session.state', payload: { from, to, reason } })
@@ -997,6 +1008,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     const current = (): boolean => !disposed && s.gen === gen
     // Nothing is spawned once the Host disposes: dispose would not know of it
     if (disposed) throw new Error('the Host is shutting down')
+    // A new token for this generation: the one before it was dropped with its process
+    const servers = d.chatTools?.hand(s.id, s.rec.cwd) ?? []
     let proc: ProcLike
     try {
       // Its end seen here too: after an open that failed there is no connection to ask
@@ -1008,6 +1021,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     }
     s.proc = proc
     const conn = await openAcpConnection({
+      mcpServers: servers,
       proc,
       cwd: s.rec.cwd,
       clientVersion: d.clientVersion,
@@ -1039,6 +1053,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       throw new AcpFailure('protocol', 'the Host is shutting down')
     }
     s.conn = conn
+    s.tools = conn.tools
+    if (conn.tools === 'refused') d.chatTools?.drop(s.id)
     return conn
   }
 
@@ -1086,6 +1102,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     sessions.delete(s.id)
     gate.closeAll(s.id, 'cancel')
     s.rec.lifecycle = 'failed'
+    d.chatTools?.drop(s.id)
     signal(s)
     s.drafts.length = 0
     const journal = s.journal ?? (s.journalOpening ? await s.journalOpening.catch(() => null) : null)
@@ -1845,7 +1862,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         ...(r.exitObserved !== undefined ? { exitObserved: r.exitObserved } : {}),
         prompt: r.capabilities === null ? null : { image: r.capabilities.prompt?.image === true, embeddedContext: r.capabilities.prompt?.embeddedContext === true },
         configOptions: structuredClone(r.configOptions),
-        commandsRev: s.commandsRev
+        commandsRev: s.commandsRev,
+        ...(s.tools !== undefined ? { tools: s.tools } : {})
       }
     },
 

@@ -120,6 +120,42 @@ describe('openAcpConnection over the scenario fake', () => {
     expect(c.hasExited()).toBe(false)
   })
 
+  describe('the Astera MCP server', () => {
+    const ENTRY = { name: 'astera' as const, command: 'astera', args: ['mcp', 'serve'], env: [{ name: 'ASTERA_GATEWAY_TOKEN', value: 'tok_secret' }] }
+
+    it('sends the given MCP servers on session/new, load and resume', async () => {
+      const made = await start({ turns: [] }, { mcpServers: [ENTRY] })
+      expect(sentOf(made.rec(), 'session/new')).toEqual([{ cwd: dir, mcpServers: [ENTRY] }])
+      expect(made.c.tools).toBe('handed')
+      for (const kind of ['load', 'resume'] as const) {
+        const s = await start({ loadSession: true, sessionCapabilities: { resume: true }, turns: [] }, { open: { kind, providerSessionId: 'p9' }, mcpServers: [ENTRY] })
+        expect(sentOf(s.rec(), `session/${kind}`)).toEqual([{ sessionId: 'p9', cwd: dir, mcpServers: [ENTRY] }])
+        expect(s.c.tools).toBe('handed')
+      }
+      const none = await start({ turns: [] })
+      expect(none.c.tools).toBe('none')
+      const empty = await start({ turns: [] }, { mcpServers: [] })
+      expect(empty.c.tools).toBe('none')
+    })
+
+    it('opens with [] once when the agent refuses the servers, and says so', async () => {
+      const { c, rec, logs } = await start({ refuseMcp: { code: -32602, message: 'mcpServers not supported' }, turns: [] }, { mcpServers: [ENTRY] })
+      expect(methods(rec())).toEqual(['initialize', 'session/new', 'session/new'])
+      expect(sentOf(rec(), 'session/new')[1]).toEqual({ cwd: dir, mcpServers: [] })
+      expect(c.tools).toBe('refused')
+      expect(logs.some((l) => l.includes('the agent refused the Astera tools; opened without them'))).toBe(true)
+      expect(logs.some((l) => l.includes('mcpServers not supported'))).toBe(false)
+    })
+
+    it('a failure from an open that carried the servers never holds their env values', async () => {
+      const { opening } = launch({ newSession: { error: { code: -32000, message: 'bad env ASTERA_GATEWAY_TOKEN=tok_secret' } }, turns: [] }, { mcpServers: [ENTRY] })
+      const f = await failureOf(opening)
+      expect(f.kind).toBe('sign-in')
+      expect(f.message).toContain('[redacted]')
+      expect(f.message).not.toContain('tok_secret')
+    })
+  })
+
   it('refuses protocolVersion 2 as unsupported-version before session/new', async () => {
     const { opening, rec } = launch({ protocolVersion: 2, turns: [] })
     const f = await failureOf(opening)
