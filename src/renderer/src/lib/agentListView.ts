@@ -62,7 +62,7 @@ export function rowActionsOf(row: AgentRow, state: AgentState, preset?: string):
     case 'not-installed': return ['install-guide']
     case 'found': return ['register']
     case 'trust-unavailable': return []
-    case 'untrusted': return ['confirm', 'details', 'test']
+    case 'untrusted': return ['confirm', 'details']
     case 'secret-missing': return ['details']
     case 'too-old': return ['install-guide', 'details']
     case 'sign-in': return [preset !== undefined && TERMINAL_SIGN_IN.has(preset) ? 'open-terminal' : 'test', 'details']

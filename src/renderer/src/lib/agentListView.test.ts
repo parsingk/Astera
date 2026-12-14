@@ -67,7 +67,7 @@ describe('rowActionsOf', () => {
     expect(rowActionsOf(acp, 'found')).toEqual(['register'])
     expect(rowActionsOf(acp, 'not-installed')).toEqual(['install-guide'])
     expect(rowActionsOf(acp, 'unsearched')).toEqual(['search'])
-    expect(rowActionsOf(acp, 'untrusted')).toEqual(['confirm', 'details', 'test'])
+    expect(rowActionsOf(acp, 'untrusted')).toEqual(['confirm', 'details'])
     expect(rowActionsOf(acp, 'secret-missing')).toEqual(['details'])
     expect(rowActionsOf(acp, 'too-old')).toEqual(['install-guide', 'details'])
     expect(rowActionsOf(acp, 'ready')).toEqual(['details', 'test'])
