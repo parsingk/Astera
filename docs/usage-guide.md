@@ -195,7 +195,7 @@ A chat with Antigravity or OpenCode gets the Astera tools when it starts, so fro
 delegate work, read what it came to, and ask for revisions and reviews. An agent that does not accept the tools still
 gives you its chat, without them.
 
-To have an agent manage a whole Run from a chat, set MCP access to "Read and control" in Settings. the **Create a job** window
+To have an agent manage a whole Run from a chat, set MCP access to "Read and control" in Settings. The **Create a job** window
 (the **New job** button) and the **Make a job from a source** window then list the chat agents as coordinators, and for Antigravity and OpenCode you choose **Terminal** or
 **Chat** under **Coordinator session type** (Terminal unless you change it). A hidden agent is not offered, and a paired
 computer cannot be asked to use a chat coordinator.
