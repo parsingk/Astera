@@ -70,4 +70,22 @@ describe('createAgentChecksStore', () => {
     await Promise.all([s.record('ext_00000001', rec(), keep), s.record('ext_00000002', rec(), keep)])
     expect(Object.keys(await s.read()).sort()).toEqual(keep)
   })
+  // Final fix F13: a list read right after a secret save must not show the record that save cleared
+  it('reads after the changes asked for before the read, so a read right after a clear does not see the cleared record', async () => {
+    const s = createAgentChecksStore(fileIn())
+    await s.record('ext_00000001', rec(), ['ext_00000001'])
+    const cleared = s.clear('ext_00000001')
+    expect(await s.read()).toEqual({})
+    await cleared
+    const recorded = s.record('ext_00000002', rec(), ['ext_00000002'])
+    expect(Object.keys(await s.read())).toEqual(['ext_00000002'])
+    await recorded
+  })
+  // Final fix F16: what reaches the details view is a string or nothing
+  it('drops a record whose code, version or message is there but not a string', async () => {
+    const f = fileIn()
+    const good = rec({ code: 'AUTH_REQUIRED', version: '1.2', message: 'sign in' })
+    writeFileSync(f, JSON.stringify({ version: 1, checks: { ext_00000001: good, ext_00000002: { ...rec(), version: 2 }, ext_00000003: { ...rec(), message: { text: 'x' } }, ext_00000004: { ...rec(), code: null } } }))
+    expect(await createAgentChecksStore(f).read()).toEqual({ ext_00000001: good })
+  })
 })

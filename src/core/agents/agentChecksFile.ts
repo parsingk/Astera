@@ -14,13 +14,18 @@ export interface AgentChecksStore {
   clear(id: string): Promise<void>
 }
 
+/** An optional field that is absent or a string: what the details view prints is text or nothing. */
+const optionalString = (v: unknown): boolean => v === undefined || typeof v === 'string'
 const isCheck = (x: unknown): x is AgentCheck => {
   const c = x as Partial<AgentCheck> | null
-  return typeof c === 'object' && c !== null && typeof c.at === 'string' && typeof c.ok === 'boolean' && typeof c.kind === 'string' && typeof c.contentHash === 'string'
+  return (
+    typeof c === 'object' && c !== null && typeof c.at === 'string' && typeof c.ok === 'boolean' && typeof c.kind === 'string' && typeof c.contentHash === 'string' &&
+    optionalString(c.code) && optionalString(c.version) && optionalString(c.message)
+  )
 }
 
 export function createAgentChecksStore(file: string): AgentChecksStore {
-  const read = async (): Promise<Record<string, AgentCheck>> => {
+  const readNow = async (): Promise<Record<string, AgentCheck>> => {
     let parsed: unknown
     try {
       parsed = JSON.parse(await fs.readFile(file, 'utf8'))
@@ -35,10 +40,19 @@ export function createAgentChecksStore(file: string): AgentChecksStore {
   }
   const change = (f: (now: Record<string, AgentCheck>) => Record<string, AgentCheck>): Promise<void> =>
     oneAtATime(file, async () => {
-      const next = f(await read())
+      const next = f(await readNow())
       await fs.mkdir(path.dirname(file), { recursive: true })
       await writeThroughTmp(file, JSON.stringify({ version: 1, checks: next }, null, 2) + '\n')
     })
+  // A read waits its turn behind the changes asked for before it: a list read right after a secret save's clear reads the
+  // file that clear wrote, not the one before it
+  const read = async (): Promise<Record<string, AgentCheck>> => {
+    let out: Record<string, AgentCheck> = {}
+    await oneAtATime(file, async () => {
+      out = await readNow()
+    })
+    return out
+  }
   return {
     read,
     record: (id, c, keep) => change((now) => ({ ...Object.fromEntries(Object.entries(now).filter(([k]) => keep.includes(k))), [id]: c })),

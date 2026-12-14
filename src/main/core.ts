@@ -675,8 +675,11 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     profileDir: userDataDir,
     appSettings,
     recordUse: hostAgentUseRecorder({ call: () => hostUseCall, log: (m) => sessionsLog(m) }),
-    // New secret values make a recorded Test say nothing about them
-    onSecretsSaved: (ids) => ids.forEach((id) => agentCheckRecorder.clear(id)),
+    // New secret values make a recorded Test say nothing about them. The save answers once the Host cleared them, so the
+    // agent list read after it no longer shows the old result
+    onSecretsSaved: async (ids) => {
+      await Promise.all(ids.map((id) => agentCheckRecorder.clear(id)))
+    },
     log: (m) => sessionsLog(m)
   })
   const agentAccounts = createAgentDetection({

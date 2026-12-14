@@ -46,8 +46,9 @@ export function createAgentRegistrations(d: {
   recordUse?: (u: AgentUse) => void
   log(m: string): void
   /** Called after a save that wrote secret values succeeded, with the distinct ids they were for: a Test answer recorded for
-   *  them no longer says anything about the new values. */
-  onSecretsSaved?: (ids: string[]) => void
+   *  them no longer says anything about the new values. The save answers after what it returns settles, so a list read
+   *  after the answer no longer shows that record; a failure there is logged and the save still answers. */
+  onSecretsSaved?: (ids: string[]) => void | Promise<void>
   /** Test injection: the agent store, else the profile's (agentSecretStore). */
   store?: SecretStore
 }): AgentRegistrations {
@@ -135,7 +136,7 @@ export function createAgentRegistrations(d: {
       await tidy(settings.reviewers)
       if (o.secrets.length > 0 && d.onSecretsSaved) {
         try {
-          d.onSecretsSaved([...new Set(o.secrets.map((w) => w.id))])
+          await d.onSecretsSaved([...new Set(o.secrets.map((w) => w.id))])
         } catch (e) {
           d.log(`agent registrations: onSecretsSaved failed (${messageOf(e)})`)
         }
@@ -238,14 +239,14 @@ export function hostAgentUseRecorder(d: { call: () => HostCall | null; log(m: st
 }
 
 /** main's side of the Host's Test records (agents-check-record, app only): every Test answer goes there with the hash of the
- *  registration it tested, and a changed secret clears the record. Never rejects; a failure is logged. `record` settles once
- *  the Host answered or the call failed, so the Test's answer can wait for it and a list read after that answer shows it
- *  (ruling R13); `clear` is not waited for. A failed answer's message is redacted here as well: this process remembered
+ *  registration it tested, and a changed secret clears the record. Never rejects; a failure is logged. `record` and `clear`
+ *  settle once the Host answered or the call failed, so the Test's answer and the secret save can wait for them and a list
+ *  read after that answer shows the change (ruling R13). A failed answer's message is redacted here as well: this process remembered
  *  the secret values the gate handed the probe, the Host cannot know them. A refusal records nothing (the Host refuses it
  *  too). */
 export function hostAgentCheckRecorder(d: { call: () => HostCall | null; log(m: string): void }): {
   record(r: ExternalReviewer, p: ReviewerProbe): Promise<void>
-  clear(id: string): void
+  clear(id: string): Promise<void>
 } {
   const send = (id: string, args: Record<string, unknown>): Promise<void> => {
     const failed = (why: string): void => d.log(`a Test record for ${id} could not be sent (${why})`)
@@ -267,7 +268,7 @@ export function hostAgentCheckRecorder(d: { call: () => HostCall | null; log(m: 
       if (!p.ok && p.kind === 'refused') return Promise.resolve()
       return send(r.id, { contentHash: contentHashOf(r), probe: p.ok ? p : { ...p, message: redactSecrets(p.message) } })
     },
-    clear: (id) => void send(id, { clear: true })
+    clear: (id) => send(id, { clear: true })
   }
 }
 

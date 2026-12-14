@@ -365,6 +365,24 @@ describe('onSecretsSaved', () => {
     await r.save(two, { confirm: [], secrets: [{ id: OLD.id, name: 'OLD_KEY', value: SECRET }, { id: NEW.id, name: 'MY_API_KEY', value: SECRET }, { id: NEW.id, name: 'MY_API_KEY', value: SECRET }] })
     expect(onSecretsSaved).toHaveBeenCalledExactlyOnceWith([OLD.id, NEW.id])
   })
+  // Final fix F13: the save answers once the Host has cleared the old Test record, so the list read after it shows it gone
+  it('the save waits for what onSecretsSaved returns, and a failure there does not fail the save', async () => {
+    let cleared!: () => void
+    const onSecretsSaved = vi.fn(() => new Promise<void>((r) => (cleared = r)))
+    const r = createAgentRegistrations({ profileDir, appSettings, log: (m) => void logs.push(m), onSecretsSaved })
+    let done = false
+    const saving = r.save(withNew, { confirm: [], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] }).then(() => (done = true))
+    await vi.waitFor(() => expect(onSecretsSaved).toHaveBeenCalledTimes(1), { timeout: 10_000 })
+    // Long enough for the rest of the save (the states it answers with) to be done
+    await new Promise((res) => setTimeout(res, 100))
+    expect(done).toBe(false)
+    cleared()
+    await saving
+    expect(done).toBe(true)
+    const failing = createAgentRegistrations({ profileDir, appSettings, log: (m) => void logs.push(m), onSecretsSaved: () => Promise.reject(new Error('clear boom')) })
+    await expect(failing.save(withNew, { confirm: [], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] })).resolves.toMatchObject({ settings: expect.anything() })
+    expect(logs.join('\n')).toContain('clear boom')
+  })
   it('is not called when the save fails or no secrets were written', async () => {
     const onSecretsSaved = vi.fn()
     const r = createAgentRegistrations({ profileDir, appSettings, log: () => {}, onSecretsSaved })
@@ -456,8 +474,23 @@ describe('hostAgentCheckRecorder', () => {
   })
   it('clear sends { id, clear: true }', () => {
     const sent: unknown[] = []
-    hostAgentCheckRecorder({ call: () => (m) => { sent.push(m); return Promise.resolve({ status: 200, body: {} }) }, log: () => {} }).clear(NEW.id)
+    void hostAgentCheckRecorder({ call: () => (m) => { sent.push(m); return Promise.resolve({ status: 200, body: {} }) }, log: () => {} }).clear(NEW.id)
     expect(sent).toEqual([{ cmd: 'agents-check-record', args: { id: NEW.id, clear: true }, sessionId: '' }])
+  })
+  // Final fix F13: as record does (ruling R13), so the secret save can wait for it
+  it('clear settles once the Host answered, and resolves on every failure too', async () => {
+    let answer: (r: { status: number; body: unknown }) => void = () => {}
+    const rec = hostAgentCheckRecorder({ call: () => () => new Promise((r) => (answer = r)), log: (m) => void logs.push(m) })
+    let done = false
+    const p = rec.clear(NEW.id).then(() => (done = true))
+    await new Promise((r) => setTimeout(r, 5))
+    expect(done).toBe(false)
+    answer({ status: 200, body: {} })
+    await p
+    expect(done).toBe(true)
+    const log = (m: string): void => void logs.push(m)
+    await expect(hostAgentCheckRecorder({ call: () => null, log }).clear(NEW.id)).resolves.toBeUndefined()
+    await expect(hostAgentCheckRecorder({ call: () => () => Promise.reject(new Error('gone')), log }).clear(NEW.id)).resolves.toBeUndefined()
   })
   it('logs a missing call, a non-200 answer, a rejection and a throw, and never rejects', async () => {
     const unhandled = vi.fn()
@@ -466,7 +499,7 @@ describe('hostAgentCheckRecorder', () => {
       const log = (m: string): void => void logs.push(m)
       void hostAgentCheckRecorder({ call: () => null, log }).record(NEW, okProbe)
       void hostAgentCheckRecorder({ call: () => async () => ({ status: 403, body: {} }), log }).record(NEW, okProbe)
-      hostAgentCheckRecorder({ call: () => () => Promise.reject(new Error('no Host connection')), log }).clear(NEW.id)
+      void hostAgentCheckRecorder({ call: () => () => Promise.reject(new Error('no Host connection')), log }).clear(NEW.id)
       void hostAgentCheckRecorder({ call: () => () => { throw new Error('sync boom') }, log }).record(NEW, okProbe)
       await new Promise((r) => setTimeout(r, 10))
     } finally {
