@@ -191,7 +191,7 @@ in use before this version does not show them.
 
 ### Coordinating from a chat
 
-A chat with Antigravity or OpenCode gets the Astera tools when it starts, so from the chat you can ask the agent to
+Every chat with a registered agent gets the Astera tools when it starts, so from the chat you can ask the agent to
 delegate work, read what it came to, and ask for revisions and reviews. An agent that does not accept the tools still
 gives you its chat, without them.
 

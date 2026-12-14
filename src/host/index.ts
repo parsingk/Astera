@@ -669,7 +669,7 @@ async function main(): Promise<void> {
       workspace: workspaceSupported(process.platform),
       // The specs folder rides the spawner (below), and agentTerminals is built for every Host: orchDeps' own condition
       agentCoordinator: spawner !== null,
-      // A chat coordinator rides the spawner as the agent coordinator does (its tools come through the Host's MCP entrance)
+      // A chat coordinator rides the spawner as the agent coordinator does (its tools come through the `astera mcp serve` stdio shuttle and the Host connection)
       chatCoordinator: spawner !== null
     })
 

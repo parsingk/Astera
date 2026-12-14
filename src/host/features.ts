@@ -68,7 +68,7 @@ export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: 
     HOST_FEATURE_ACP_SESSIONS,
     // Only a Host that can start an agent coordinator (agent terminals and a specs folder, as orchDeps asks) takes one (release step 2)
     ...(a.agentCoordinator === true ? [HOST_FEATURE_AGENT_COORDINATOR] : []),
-    // Only a Host that can start a chat coordinator (a spawner, which the MCP entrance the chat's tools use rides on) takes one
+    // Only a Host that can start a chat coordinator (a spawner: the chat's tools come through the `astera mcp serve` stdio shuttle, which reaches this Host's connection) takes one
     ...(a.chatCoordinator === true ? [HOST_FEATURE_CHAT_COORDINATOR] : []),
     ...(a.workspace === true ? [HOST_FEATURE_WORKSPACE, HOST_FEATURE_WORKSPACE_SIZE] : [])
   ]
