@@ -152,14 +152,303 @@ describe('agentRows, a registration with variables', () => {
   })
 })
 
+// The output of agentRows before the state fields existed, for this input, stored as it was (generated from the code of the commit before Task 4)
+const TODAYS_ROWS = [
+  {
+    "agentId": "claude",
+    "name": "Claude Code",
+    "kind": "native",
+    "stage": "stable",
+    "source": "builtin",
+    "instances": [],
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": false,
+        "status": "supported",
+        "reason": "AUTH_REQUIRED: no account of this provider is in Astera; add one in Settings › Accounts"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "supported",
+        "reason": "AUTH_REQUIRED: no account of this provider is in Astera; add one in Settings › Accounts"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": false,
+        "status": "supported",
+        "reason": "AUTH_REQUIRED: no account of this provider is in Astera; add one in Settings › Accounts"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": false,
+        "status": "supported",
+        "reason": "AUTH_REQUIRED: no account of this provider is in Astera; add one in Settings › Accounts"
+      }
+    }
+  },
+  {
+    "agentId": "codex",
+    "name": "Codex",
+    "kind": "native",
+    "stage": "stable",
+    "source": "builtin",
+    "instances": [
+      {
+        "kind": "account",
+        "provider": "codex",
+        "accountIds": [
+          "acc1"
+        ]
+      }
+    ],
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": true,
+        "status": "supported"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": true,
+        "status": "supported"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": true,
+        "status": "supported"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": true,
+        "status": "supported"
+      }
+    }
+  },
+  {
+    "agentId": "google-antigravity",
+    "name": "Google Antigravity",
+    "kind": "acp",
+    "stage": "stable",
+    "source": "builtin",
+    "instances": [],
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": false,
+        "status": "supported",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": false,
+        "status": "supported",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      }
+    }
+  },
+  {
+    "agentId": "deepseek-harness",
+    "name": "DeepSeek Harness",
+    "kind": "acp",
+    "stage": "preview",
+    "source": "builtin",
+    "instances": [],
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "unsupported",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      }
+    },
+    "notice": "Developer preview (npm @deepseek-ai/dsh 0.2.2-rc.5)."
+  },
+  {
+    "agentId": "opencode",
+    "name": "OpenCode",
+    "kind": "acp",
+    "stage": "stable",
+    "source": "builtin",
+    "instances": [],
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": false,
+        "status": "supported",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "supported",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": false,
+        "status": "supported",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": false,
+        "status": "supported",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      }
+    }
+  },
+  {
+    "agentId": "gemini-cli",
+    "name": "Gemini CLI",
+    "kind": "acp",
+    "stage": "legacy",
+    "source": "builtin",
+    "instances": [],
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "unsupported",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      }
+    },
+    "notice": "Personal Google sign-in for Gemini CLI stopped on 2026-06-18; Antigravity CLI is the successor."
+  },
+  {
+    "agentId": "github-copilot-cli",
+    "name": "GitHub Copilot CLI",
+    "kind": "acp",
+    "stage": "preview",
+    "source": "builtin",
+    "instances": [],
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "unsupported",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      }
+    },
+    "notice": "ACP is in public preview."
+  },
+  {
+    "agentId": "custom.ext_00c0ffee",
+    "name": "Mine",
+    "kind": "acp",
+    "stage": "preview",
+    "source": "custom",
+    "instances": [
+      {
+        "kind": "external",
+        "id": "ext_00c0ffee",
+        "name": "Mine",
+        "command": "/opt/x",
+        "args": [
+          "--acp"
+        ],
+        "trusted": false,
+        "env": []
+      }
+    ],
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": true,
+        "status": "unverified"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "unsupported",
+        "reason": "external agents are kept out of coordinator Jobs; no Astera tools handed to an ACP agent (mcpServers: [])"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": true,
+        "status": "unverified"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": true,
+        "status": "unverified"
+      }
+    }
+  }
+]
+
 describe('agentRows without state input', () => {
-  it('gives today\'s rows: no state key anywhere, a stored fixture for two rows', () => {
+  it('gives exactly the rows it gave before the state fields: no state, found, foundAt, path or install anywhere', () => {
     const R: ExternalReviewer = { id: 'ext_00c0ffee', name: 'Mine', command: '/opt/x', args: ['--acp'] }
-    const rows = agentRows({ accounts: [], registrations: [R], platform: 'win32', trusted: new Set() })
-    expect(JSON.stringify(rows)).not.toMatch(/"(state|found|foundAt|path|install|lastCheck)"/)
-    const custom = rows.find((r) => r.agentId === 'custom.ext_00c0ffee')!
-    expect(Object.keys(custom)).toEqual(['agentId', 'name', 'kind', 'stage', 'source', 'instances', 'roles'])
-    expect(custom.instances).toEqual([{ kind: 'external', id: 'ext_00c0ffee', name: 'Mine', command: '/opt/x', args: ['--acp'], trusted: false, env: [] }])
-    expect(Object.keys(rows.find((r) => r.agentId === 'claude')!)).toEqual(['agentId', 'name', 'kind', 'stage', 'source', 'instances', 'roles', 'notice'].filter((k) => k !== 'notice' || 'notice' in rows.find((r) => r.agentId === 'claude')!))
+    const out = agentRows({ accounts: [{ id: 'acc1', provider: 'codex' }], registrations: [R], platform: 'win32', trusted: new Set() })
+    expect(out).toEqual(TODAYS_ROWS)
+    expect(JSON.parse(JSON.stringify(out))).toStrictEqual(TODAYS_ROWS)
   })
 })

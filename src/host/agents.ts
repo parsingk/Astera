@@ -242,13 +242,20 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
       const regs = await registrations()
       return !isReply(regs) && regs.some((r) => r.id === id && r.hidden === true)
     },
-    async command({ cmd, args, accounts }) {
+    async command({ cmd, args, accounts, withState }) {
       if (cmd === 'agents-doctor') return doctor(args)
       if (cmd === 'agents-check-record') return checkRecord(args)
       const id = cmd === 'agents-inspect' ? agentArg(args) : null
       if (id !== null && typeof id !== 'string') return id
       const regs = await registrations()
       if (isReply(regs)) return regs
+      if (withState !== true) {
+        const trusted = await d.trusted(regs).catch(() => new Set<string>())
+        const rows = agentRows({ accounts: await accounts(), registrations: regs, platform: d.platform, trusted })
+        if (id === null) return { status: 200, body: rows }
+        const row = findAgent(rows, id)
+        return row === undefined ? notFound(id) : { status: 200, body: agentDetail(row) }
+      }
       // Nothing is run: the program is only looked for, and `launch.check` (which decrypts values) is not asked
       const trusted = await d.trusted(regs).catch(() => null)
       const locate = d.locate ?? ((x) => locateProgram(x, d.platform))

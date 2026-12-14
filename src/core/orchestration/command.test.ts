@@ -11862,8 +11862,10 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
         expect(new Set(rows.map((x) => x.role))).toEqual(new Set(['worker', 'reviewer', 'coordinator']))
         expect(rows.find((x) => x.agentId === 'codex' && x.role === 'worker')).toMatchObject({ ref: 'acc1', eligible: true, status: 'supported' })
         expect(rows.find((x) => x.ref === 'ext_00c0ffee' && x.role === 'reviewer')).toMatchObject({ agentId: 'custom.ext_00c0ffee', eligible: true, status: 'unverified' })
+        // An internal reader of agents-list gets the plain rows: no state, found or lastCheck rides into the entries
+        expect(JSON.stringify(rows)).not.toMatch(/"(state|found|foundAt|lastCheck)"/)
       }
-      noneStarted(s, { locates: true })
+      noneStarted(s)
     })
 
     // Universal agents Task 18 ruling: the answer says why a status is short of supported
@@ -11977,7 +11979,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
           reviewer: { eligible: 3, realAccount: 1, contract: 2, unverified: 0 }
         })
       }
-      noneStarted(s, { locates: true })
+      noneStarted(s)
     })
 
     it('--run reads the Run’s sandbox, an unknown Run is 404, and a worker session reads only a Run it works on', async () => {
@@ -11995,7 +11997,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       const refused = await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-matrix', { run: 'rOther' })
       expect(refused.status).toBe(403)
       expect((await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-matrix', { run: 'rE' })).status).toBe(200)
-      noneStarted(s, { locates: true })
+      noneStarted(s)
     })
   })
 })

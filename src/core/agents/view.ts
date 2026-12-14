@@ -155,7 +155,11 @@ export type AgentCommandName = 'agents-list' | 'agents-inspect' | 'agents-doctor
 /** The commands as the Host answers them (host/agents.ts); the command layer only refuses a probe to an agent, and
  *  `agents-check-record` to anyone but the app, first. `accounts` is the command layer's account list, read only by the commands that need it. */
 export interface AgentCommands {
-  command(a: { cmd: AgentCommandName; args: Record<string, unknown>; accounts(): Promise<AccountRef[]> }): Promise<{ status: number; body: unknown }>
+  command(a: { cmd: AgentCommandName; args: Record<string, unknown>; accounts(): Promise<AccountRef[]>
+    /** Only the public `agents list` and `inspect` set it: the Host then gathers the state of every agent (search, last Tests,
+     *  stored secret names, where each program is). Internal readers of the rows leave it out and get today's rows, at no cost. */
+    withState?: boolean
+  }): Promise<{ status: number; body: unknown }>
   /** Whether the registration `id` names is hidden (out of the account list), which the rows do not carry: a Job-making
    *  command refuses it as a coordinator (release step 2). False for an id nothing has, and when the registrations
    *  cannot be read, which `agents-list` has already answered. */

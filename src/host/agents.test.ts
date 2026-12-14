@@ -237,7 +237,7 @@ describe('agents list, trust', () => {
   const make = (trusted: (all: readonly ExternalReviewer[]) => Promise<Set<string>>) =>
     createHostAgents({ checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}), registrations: async () => [reg], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE, trusted, locate: async () => true })
   const instanceOf = async (a: ReturnType<typeof make>) => {
-    const r = await a.command({ cmd: 'agents-list', args: {}, accounts: async () => [] })
+    const r = await a.command({ cmd: 'agents-list', args: {}, withState: true, accounts: async () => [] })
     return (r.body as { instances: Record<string, unknown>[] }[]).flatMap((x) => x.instances)[0]
   }
 
@@ -270,7 +270,7 @@ describe('agents list and inspect: state', () => {
       locate: async () => true,
       ...over
     })
-  const rowsOf = async (a: ReturnType<typeof list>) => (await a.command({ cmd: 'agents-list', args: {}, accounts: async () => [] })).body as { agentId: string; state: string; install?: { docs: string; command?: string }; instances: Record<string, unknown>[] }[]
+  const rowsOf = async (a: ReturnType<typeof list>) => (await a.command({ cmd: 'agents-list', args: {}, withState: true, accounts: async () => [] })).body as { agentId: string; state: string; install?: { docs: string; command?: string }; instances: Record<string, unknown>[] }[]
 
   it('omits trusted and says trust-unavailable on every registration when the confirmations cannot be read', async () => {
     const regs: ExternalReviewer[] = [{ id: 'ext_0000000a', name: 'Mine', command: 'x', args: [] }]
@@ -301,7 +301,19 @@ describe('agents list and inspect: state', () => {
 
   it('inspect answers with the state too and starts nothing', async () => {
     const regs: ExternalReviewer[] = [{ id: 'ext_0000000a', name: 'Mine', command: 'x', args: [] }]
-    const r = await list({}, regs).command({ cmd: 'agents-inspect', args: { agent: 'ext_0000000a' }, accounts: async () => [] })
+    const r = await list({}, regs).command({ cmd: 'agents-inspect', args: { agent: 'ext_0000000a' }, withState: true, accounts: async () => [] })
     expect(r.body).toMatchObject({ agentId: 'custom.ext_0000000a', state: 'untested' })
+  })
+
+  it('answers plain rows, with no state and no lookup, to an internal reader', async () => {
+    const locate = vi.fn(async () => true)
+    const search = vi.fn(async () => null)
+    const stored = vi.fn(async () => ({}))
+    const regs: ExternalReviewer[] = [{ id: 'ext_0000000a', name: 'Mine', command: 'x', args: [] }]
+    const r = await list({ locate, search, stored }, regs).command({ cmd: 'agents-list', args: {}, accounts: async () => [] })
+    expect(JSON.stringify(r.body)).not.toMatch(/"(state|found|foundAt|path|install|lastCheck)"/)
+    expect(locate).not.toHaveBeenCalled()
+    expect(search).not.toHaveBeenCalled()
+    expect(stored).not.toHaveBeenCalled()
   })
 })
