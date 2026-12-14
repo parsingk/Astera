@@ -101,8 +101,8 @@ import { CliMissingScreen } from './components/CliMissingScreen'
 import { CliInstallRows } from './components/CliInstallRows'
 import { FirstRunDialog } from './components/FirstRunDialog'
 import { FirstSessionGuide } from './components/FirstSessionGuide'
-import { guideAgentsOf, type GuideAgent } from './lib/firstSessionGuide'
-import { hasPickableAgent, loadAgentPickData, pickableAtOnce, pickableIds } from './lib/sessionPick'
+import { hasSessionTab, readGuideAgents, type GuideAgent } from './lib/firstSessionGuide'
+import { hasPickableAgent, loadAgentPickData, pickableAtOnce } from './lib/sessionPick'
 import { entryOf, type EntryFacts } from './lib/appEntry'
 import type {
   OpenSessionTask,
@@ -3414,29 +3414,29 @@ export default function App(): React.JSX.Element {
    *  spawn's placement reads activePaneIdRef, so this one line is enough. */
   // ... or a paired Runtime to start one on: a controller with no CLI of its own still starts remote sessions. Read at
   // the call: the paired list is state declared further down.
-  // The first time the workbench has a tab while the flag says none was ever made: every way a session tab appears
-  // lands here. Never written when the flag is already true.
+  // The first time the workbench has a session tab while the flag says none was ever made: every way a session tab appears
+  // lands here (hasSessionTab), and a file, preview or git tab opened first does not end the guide. Never written when the
+  // flag is already true. A failed write is left: the next start reads the flag still false and shows the guide again.
   useEffect(() => {
-    if (firstSessionMade !== false || !layout) return
+    if (firstSessionMade !== false || !hasSessionTab(layout)) return
     setFirstSessionMade(true)
-    void window.api.settings.markFirstSessionMade()
+    void window.api.settings.markFirstSessionMade().catch(() => {})
   }, [firstSessionMade, layout])
-  // The guide's agents, read while the guide can show and again when Settings closes (an account or agent may have been added)
+  // The guide's agents, read while the guide can show and the Host is connected, again when Settings closes (an account or
+  // agent may have been added) and each time the Host connects. On a new install's first start the Host is still starting,
+  // so a read then would fail with nothing to run it again; a read that fails is retried at the next connect.
+  // readGuideAgents reads main's data before the Host's list (its comment says why).
+  const hostConnected = hostStatus?.connected === true
   useEffect(() => {
-    if (firstSessionMade !== false || layout || showSettings) return
+    if (firstSessionMade !== false || layout || showSettings || !hostConnected) return
     let alive = true
-    void (async () => {
-      const [list, pick] = await Promise.all([
-        window.api.agentList.read().catch(() => null),
-        loadAgentPickData(window.api).catch(() => null)
-      ])
-      if (!alive || list === null || !list.ok || pick === null) return
-      setGuideAgents(guideAgentsOf(list.rows, pickableIds(pick.regs, pick.detection.commandExists)))
-    })()
+    void readGuideAgents(window.api).then((agents) => {
+      if (alive && agents !== null) setGuideAgents(agents)
+    })
     return () => {
       alive = false
     }
-  }, [firstSessionMade, layout, showSettings])
+  }, [firstSessionMade, layout, showSettings, hostConnected])
   const canStart = (): boolean => canStartSession({ cliInstalled: anyCliInstalled, pairedRuntimes: pairedRuntimes.length, agents: agentsPickable })
   const newInGroup = (paneId: string): void => {
     setActivePaneId(paneId)

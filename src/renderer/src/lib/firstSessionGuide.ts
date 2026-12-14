@@ -1,7 +1,11 @@
 // What the empty screen's first-session guide lists as installed: the Host's rows reduced to names, with whether a native
 // agent still has no account. Pure, so the guide and its test read the same rule.
 import { SCREEN_HIDDEN_AGENTS, screenNameOf } from './agentListView'
+import { loadAgentPickData, pickableIds } from './sessionPick'
 import type { AgentRow } from '../../../core/agents/view'
+import { parseTab } from '../../../core/panes/tabId'
+import { leaves, type PaneNode } from '../../../core/panes/tree'
+import type { CoreApi } from '../../../core/types'
 
 export interface GuideAgent {
   name: string
@@ -22,4 +26,22 @@ export function guideAgentsOf(rows: readonly AgentRow[], pickable: ReadonlySet<s
     }
   }
   return out
+}
+
+/** The guide's agents, or null when a read failed (the caller reads again later). Main's pick data comes first:
+ *  loadAgentPickData awaits agentAccounts.state(), which awaits main's start-up search, and on a new install that search
+ *  is what writes agent-search.json (the Host's answer for Claude and Codex) and registers Antigravity and OpenCode. A Host
+ *  read made before it would show those as never searched, or not there at all. */
+export async function readGuideAgents(api: Pick<CoreApi, 'agentAccounts' | 'settings' | 'agentList'>): Promise<GuideAgent[] | null> {
+  const pick = await loadAgentPickData(api).catch(() => null)
+  if (pick === null) return null
+  const list = await api.agentList.read().catch(() => null)
+  if (list === null || !list.ok) return null
+  return guideAgentsOf(list.rows, pickableIds(pick.regs, pick.detection.commandExists))
+}
+
+/** Whether the workbench holds a session tab, local or on a paired Runtime (`sessionTab`'s id, kind `session`): what ends
+ *  the guide (design 4.3, the guide goes away once a session is made). A file, preview or git tab opened first does not. */
+export function hasSessionTab(layout: PaneNode | null): boolean {
+  return layout !== null && leaves(layout).some((g) => g.tabIds.some((id) => parseTab(id)?.kind === 'session'))
 }
