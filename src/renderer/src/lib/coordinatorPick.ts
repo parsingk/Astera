@@ -27,6 +27,8 @@ export function unverifiedCoordinators(reply: CommandReply): ReadonlySet<string>
   for (const e of reply.body as unknown[]) {
     if (typeof e !== 'object' || e === null) continue
     const o = e as Record<string, unknown>
+    // A chat coordinator entry (`kind: 'chat'`) has a status of its own; this set is of the terminal pick
+    if (o.kind === 'chat') continue
     if (o.role === 'coordinator' && o.status === 'unverified' && typeof o.ref === 'string' && o.ref !== '') out.add(o.ref)
   }
   return out

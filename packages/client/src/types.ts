@@ -577,6 +577,8 @@ export interface Agent {
   readonly source: 'builtin' | 'official-registry' | 'verified-plugin' | 'custom'
   readonly instances: readonly AgentInstance[]
   readonly roles: Readonly<Record<AgentRole, AgentRoleAdmission>>
+  /** Whether it may coordinate a Run from a chat session, through the Astera tools handed to it. Only on an agent that can. */
+  readonly chatCoordinator?: AgentRoleAdmission
   /** Something to know before choosing it, as that a successor exists. */
   readonly notice?: string
 }
@@ -595,6 +597,9 @@ export interface EligibleAgent {
   readonly statusReason?: string
   /** Why not, when it is not eligible. */
   readonly reason?: string
+  /** A coordinator entry of a registered ACP agent only: `terminal` (from its own terminal session) or `chat` (from a chat
+   *  session, through the Astera tools handed to it). An agent may have one of each under the same `ref`. */
+  readonly kind?: 'terminal' | 'chat'
   /** The id to name this instance by: an account id, or an `ext_` id. */
   readonly ref: string
 }

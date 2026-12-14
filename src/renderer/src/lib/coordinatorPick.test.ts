@@ -31,6 +31,15 @@ describe('unverifiedCoordinators', () => {
     ]
     expect([...unverifiedCoordinators({ status: 200, body })].sort()).toEqual(['ext_0000000a', 'ext_0000000b'])
   })
+  it('a chat entry marks nothing: a supported terminal entry beside an unverified chat entry of the same ref is not unverified, an unverified terminal entry still is', () => {
+    const body = [
+      { role: 'coordinator', ref: 'ext_0000000a', eligible: true, status: 'supported', kind: 'terminal' },
+      { role: 'coordinator', ref: 'ext_0000000a', eligible: true, status: 'unverified', kind: 'chat' },
+      { role: 'coordinator', ref: 'ext_0000000b', eligible: true, status: 'unverified', kind: 'terminal' },
+      { role: 'coordinator', ref: 'ext_0000000b', eligible: true, status: 'unverified', kind: 'chat' }
+    ]
+    expect([...unverifiedCoordinators({ status: 200, body })]).toEqual(['ext_0000000b'])
+  })
   it('a refusal or a malformed answer marks none', () => {
     expect(unverifiedCoordinators({ status: 409, body: { error: 'x' } }).size).toBe(0)
     expect(unverifiedCoordinators({ status: 200, body: { not: 'a list' } }).size).toBe(0)
