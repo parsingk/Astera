@@ -7077,14 +7077,14 @@ export function registerIpc(
   // confirmations of the registrations it removes, and never confirms (custom agents design).
   ipcMain.handle('settings.getReviewerSettings', () => core.appSettings.getReviewerSettings())
   ipcMain.handle('settings.setReviewerSettings', (_e, next: unknown) => core.agentRegistrations.setSettings(next as ReviewerSettings))
-  // Which registrations a person confirmed and which secret names are held (never a value); saving them with their secret
-  // values and the confirms the person gave; confirming one saved registration, only as the person saw it (ruling R11). The
-  // options are checked here: the ids to confirm, the secret writes and what the confirm showed, as strings within their
-  // limits.
   // The Host's agent list with each agent's state (agents-list on its public routing), for the agents tab
   ipcMain.handle('agentList.read', async (): Promise<{ ok: true; rows: AgentRow[] } | { ok: false; error: string }> => {
     return readAgentList(orchCall)
   })
+  // Which registrations a person confirmed and which secret names are held (never a value); saving them with their secret
+  // values and the confirms the person gave; confirming one saved registration, only as the person saw it (ruling R11). The
+  // options are checked here: the ids to confirm, the secret writes and what the confirm showed, as strings within their
+  // limits.
   ipcMain.handle('settings.agentStates', () => core.agentRegistrations.states())
   ipcMain.handle('settings.saveAgentRegistrations', (_e, next: unknown, o: unknown) => core.agentRegistrations.save(next as ReviewerSettings, saveOptionsOf(o)))
   ipcMain.handle('settings.confirmAgent', (_e, id: unknown, shown: unknown) => core.agentRegistrations.confirm(agentIdOf(id), confirmShownOf(shown)))

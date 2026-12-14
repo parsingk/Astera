@@ -40,8 +40,10 @@ export function untrustedIds(regs: readonly Pick<ExternalReviewer, 'id'>[], stat
   return new Set(regs.filter((r) => !trusted.has(r.id)).map((r) => r.id))
 }
 
-/** The registrations a session can start with: not hidden, and not known to be missing. The one rule behind the picker's
- *  `missing` mark and the empty screen's guide (and the New Session gate that reads whether anything can start). */
+/** The registrations New Session can pick: not hidden, and not known to be missing (a command not answered for yet counts).
+ *  The one function behind the picker (sessionPickGroups draws a registration outside it as missing, and a terminal
+ *  session lists only the terminal presets on top of it), the entry gate (hasPickableAgent, agents screen design 4.4) and
+ *  the empty screen's guide (firstSessionGuide.ts guideAgentsOf). */
 export function pickableIds(
   regs: readonly Pick<ExternalReviewer, 'id' | 'hidden'>[], commandExists: Readonly<Record<string, boolean>>
 ): ReadonlySet<string> {
@@ -81,12 +83,14 @@ export function sessionPickGroups(o: {
   }
   const agents = o.sessionKind === 'terminal' ? o.terminalAgents : o.chatAgents
   if (agents) {
+    // The entry gate's rule (pickableIds): a hidden registration is not listed, and one outside it otherwise is missing
+    const pickable = pickableIds(o.regs, o.commandExists)
     for (const r of o.regs) {
       if (r.hidden === true) continue
       if (o.sessionKind === 'terminal' && !isTerminalPresetRegistration(r)) continue
       const p = presetOf(r)
       const kind: PickKind = p === 'antigravity' || p === 'opencode' ? p : 'custom'
-      const missing = o.commandExists[r.id] === false
+      const missing = !pickable.has(r.id)
       by[kind].push({
         pick: { kind: 'agent', id: r.id }, kind, name: r.name, disabled: missing, missing,
         usage: kind === 'antigravity' ? agentUsageView(o.usage[r.id], o.now) : null,

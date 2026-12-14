@@ -119,3 +119,41 @@ describe('holdsOrUnder', () => {
     expect(holdsOrUnder(node(false, 2), {} as Node)).toBe(false)
   })
 })
+
+// Final fix F18: New Session's picker opens Settings › 에이전트 목록 over it (agents screen design 4.2), so two backdrops are
+// open, and Settings draws dialogs of its own inside it. The keys (Escape and Tab) are the topmost dialog's only, as
+// useDialogFocus asks: otherDialogOpen over every backdrop with holdsOrUnder.
+describe('holdsOrUnder with nested backdrops', () => {
+  // A node of the page as the DOM orders it: its path of child indexes from the root
+  interface PageNode {
+    path: number[]
+    contains(o: PageNode): boolean
+    compareDocumentPosition(o: PageNode): number
+  }
+  const under = (a: number[], b: number[]): boolean => a.length < b.length && a.every((x, i) => b[i] === x)
+  const at = (...path: number[]): PageNode => ({
+    path,
+    contains: (o) => o.path.length === path.length ? o.path.every((x, i) => path[i] === x) : under(path, o.path),
+    compareDocumentPosition: (o) => {
+      if (under(path, o.path)) return 16 | 4 // CONTAINED_BY | FOLLOWING
+      if (under(o.path, path)) return 8 | 2 // CONTAINS | PRECEDING
+      const i = path.findIndex((x, k) => o.path[k] !== x)
+      return (o.path[i] ?? -1) > path[i] ? 4 : 2
+    }
+  })
+  const newSession = at(1)
+  const settings = at(2)
+  const removal = at(2, 0, 3)
+  const keysOf = (open: PageNode[]): PageNode[] =>
+    open.filter((own) => !otherDialogOpen(open, own, (outer, inner) => holdsOrUnder(outer as never, inner as never)))
+
+  it('gives the keys to Settings opened over New Session, and none to New Session under it', () => {
+    expect(keysOf([newSession, settings])).toEqual([settings])
+  })
+  it('gives them to a dialog Settings draws inside it, over both', () => {
+    expect(keysOf([newSession, settings, removal])).toEqual([removal])
+  })
+  it('gives them back to New Session once Settings closes', () => {
+    expect(keysOf([newSession])).toEqual([newSession])
+  })
+})

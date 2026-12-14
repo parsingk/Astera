@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
 import {
   sessionPickGroups, pickValue, pickOfValue, pickAfterKindSwitch, defaultAgentPick, pickUsageSummary, loadAgentPickData, untrustedIds,
-  hasPickableAgent, pickableAtOnce, type PickGroup
+  hasPickableAgent, pickableAtOnce, pickableIds, type PickGroup
 } from './sessionPick'
 
 const CLAUDE = { id: 'a1', label: 'Work', provider: 'claude' as const }
@@ -139,6 +142,20 @@ describe('hasPickableAgent', () => {
   })
   it('no registration: nothing to pick', () => {
     expect(hasPickableAgent([], {})).toBe(false)
+  })
+  // Final fix F15 (design 4.4: the gate and the picker decide by the same function): the picker's `missing` is pickableIds's
+  it('the picker marks missing exactly what pickableIds leaves out, through that one function', () => {
+    const regs = [AGY, AGY2, OC, COPILOT, HIDDEN]
+    const commandExists = { [AGY.id]: false, [OC.id]: true, [HIDDEN.id]: true }
+    const pickable = pickableIds(regs, commandExists)
+    const groups = sessionPickGroups({ sessionKind: 'chat', accounts: [], regs, commandExists, usage: {}, now: 0, terminalAgents: true, chatAccounts: true, chatAgents: true })
+    const items = groups.flatMap((g) => g.items)
+    expect(items.map((i) => i.pick.id)).toEqual([AGY.id, AGY2.id, OC.id, COPILOT.id])
+    for (const i of items) expect(i.missing, i.pick.id).toBe(!pickable.has(i.pick.id))
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'sessionPick.ts'), 'utf8')
+    const body = src.slice(src.indexOf('export function sessionPickGroups('), src.indexOf('export const pickValue'))
+    expect(body).toContain('pickableIds(o.regs, o.commandExists)')
+    expect(body).not.toContain('commandExists[')
   })
 })
 

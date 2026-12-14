@@ -3410,10 +3410,6 @@ export default function App(): React.JSX.Element {
   // The gate's answer opens New Session too: the + button and the empty pane's start, for a person with no Claude or Codex
   const agentsPickable = agentEntry.pickableNow === true || agentEntry.pickableAfter
 
-  /** A group's + button — moves the active group there first so the new session becomes that group's tab.
-   *  spawn's placement reads activePaneIdRef, so this one line is enough. */
-  // ... or a paired Runtime to start one on: a controller with no CLI of its own still starts remote sessions. Read at
-  // the call: the paired list is state declared further down.
   // The first time the workbench has a session tab while the flag says none was ever made: every way a session tab appears
   // lands here (hasSessionTab), and a file, preview or git tab opened first does not end the guide. Never written when the
   // flag is already true. A failed write is left: the next start reads the flag still false and shows the guide again.
@@ -3437,6 +3433,11 @@ export default function App(): React.JSX.Element {
       alive = false
     }
   }, [firstSessionMade, layout, showSettings, hostConnected])
+
+  /** A group's + button — moves the active group there first so the new session becomes that group's tab.
+   *  spawn's placement reads activePaneIdRef, so this one line is enough. */
+  // ... or a paired Runtime to start one on: a controller with no CLI of its own still starts remote sessions. Read at
+  // the call: the paired list is state declared further down.
   const canStart = (): boolean => canStartSession({ cliInstalled: anyCliInstalled, pairedRuntimes: pairedRuntimes.length, agents: agentsPickable })
   const newInGroup = (paneId: string): void => {
     setActivePaneId(paneId)
