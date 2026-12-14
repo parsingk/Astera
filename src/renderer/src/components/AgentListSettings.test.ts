@@ -165,7 +165,8 @@ const api = {
   },
   agentAccounts: { refresh: vi.fn(async () => ({ presets: {}, commandExists: {}, searchedAt: AT })) },
   system: { openExternal: vi.fn(async (_url: string) => {}), relaunch: vi.fn(async () => {}) },
-  platform: 'win32'
+  platform: 'win32',
+  arch: 'x64' as string | undefined
 }
 const writeText = vi.fn(async (_text: string) => {})
 const regs = {
@@ -245,6 +246,7 @@ beforeEach(() => {
   for (const f of [...Object.values(api.agentList), ...Object.values(api.agentAccounts), ...Object.values(api.system), writeText, regs.confirmRow, regs.saveDetails, regs.test, regs.register, regs.reload, cli.install, ...Object.values(props)])
     f.mockClear()
   regs.register.mockImplementation(async () => 'saved')
+  api.arch = 'x64'
   ;(globalThis as { window?: unknown }).window = { api }
   vi.stubGlobal('navigator', { clipboard: { writeText } })
 })
@@ -491,7 +493,7 @@ describe('Settings › 에이전트 목록 details', () => {
     const lines = (name: string): string[] =>
       elements(lineOf(draw(), name).props.children).filter((e) => e.props.className === 'settings-row').map((e) => kids(e).map(textOf).join(' = '))
     expect(lines('Antigravity')).toEqual([
-      'agentList.detail.os = Windows',
+      'agentList.detail.os = Windows x64',
       'agentList.detail.runtime = agentList.detail.runtimeLocal',
       `agentList.detail.path = ${AGY.command}`,
       'agentList.detail.mode = agentList.kind.acp',
@@ -503,7 +505,7 @@ describe('Settings › 에이전트 목록 details', () => {
     // A custom agent: no billing, and its unknown confirmation says nothing
     tree = await openName(tree, 'Mine')
     expect(lines('Mine')).toEqual([
-      'agentList.detail.os = Windows',
+      'agentList.detail.os = Windows x64',
       'agentList.detail.runtime = agentList.detail.runtimeLocal',
       `agentList.detail.path = ${MINE.command}`,
       'agentList.detail.mode = agentList.kind.acp',
@@ -521,6 +523,21 @@ describe('Settings › 에이전트 목록 details', () => {
     // Pressed again, it closes
     await openName(draw(), 'Antigravity')
     expect(lines('Antigravity')).toEqual([])
+  })
+
+  // Ruling R14: 이 PC is the OS and the architecture; what is not known is left out, never said as unknown
+  it('says the OS alone when the architecture is not known, and leaves the line out when neither is', async () => {
+    const os = (): string | undefined =>
+      elements(lineOf(draw(), 'Mine').props.children)
+        .filter((e) => e.props.className === 'settings-row')
+        .map((e) => kids(e).map(textOf).join(' = '))
+        .find((l) => l.startsWith('agentList.detail.os'))
+    api.arch = undefined
+    await openName(await shown(), 'Mine')
+    expect(os()).toBe('agentList.detail.os = Windows')
+    api.platform = ''
+    expect(os()).toBeUndefined()
+    api.platform = 'win32'
   })
 })
 

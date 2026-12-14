@@ -238,34 +238,36 @@ export function hostAgentUseRecorder(d: { call: () => HostCall | null; log(m: st
 }
 
 /** main's side of the Host's Test records (agents-check-record, app only): every Test answer goes there with the hash of the
- *  registration it tested, and a changed secret clears the record. Never waits and never rejects; a failure is logged. A
- *  failed answer's message is redacted here as well: this process remembered the secret values the gate handed the probe,
- *  the Host cannot know them. A refusal records nothing (the Host refuses it too). */
+ *  registration it tested, and a changed secret clears the record. Never rejects; a failure is logged. `record` settles once
+ *  the Host answered or the call failed, so the Test's answer can wait for it and a list read after that answer shows it
+ *  (ruling R13); `clear` is not waited for. A failed answer's message is redacted here as well: this process remembered
+ *  the secret values the gate handed the probe, the Host cannot know them. A refusal records nothing (the Host refuses it
+ *  too). */
 export function hostAgentCheckRecorder(d: { call: () => HostCall | null; log(m: string): void }): {
-  record(r: ExternalReviewer, p: ReviewerProbe): void
+  record(r: ExternalReviewer, p: ReviewerProbe): Promise<void>
   clear(id: string): void
 } {
-  const send = (id: string, args: Record<string, unknown>): void => {
+  const send = (id: string, args: Record<string, unknown>): Promise<void> => {
     const failed = (why: string): void => d.log(`a Test record for ${id} could not be sent (${why})`)
     const call = d.call()
-    if (call === null) return failed('the Host is not connected yet')
+    if (call === null) return Promise.resolve(failed('the Host is not connected yet'))
     try {
-      void call({ cmd: 'agents-check-record', args: { id, ...args }, sessionId: '' }).then(
+      return call({ cmd: 'agents-check-record', args: { id, ...args }, sessionId: '' }).then(
         (r) => {
           if (r.status !== 200) failed(`the Host answered ${r.status}`)
         },
         (e: unknown) => failed(messageOf(e))
       )
     } catch (e) {
-      failed(messageOf(e))
+      return Promise.resolve(failed(messageOf(e)))
     }
   }
   return {
     record: (r, p) => {
-      if (!p.ok && p.kind === 'refused') return
-      send(r.id, { contentHash: contentHashOf(r), probe: p.ok ? p : { ...p, message: redactSecrets(p.message) } })
+      if (!p.ok && p.kind === 'refused') return Promise.resolve()
+      return send(r.id, { contentHash: contentHashOf(r), probe: p.ok ? p : { ...p, message: redactSecrets(p.message) } })
     },
-    clear: (id) => send(id, { clear: true })
+    clear: (id) => void send(id, { clear: true })
   }
 }
 
@@ -292,8 +294,9 @@ export async function testAgentRegistration(a: {
   baseEnv: NodeJS.ProcessEnv
   platform: NodeJS.Platform
   probe: (r: ExternalReviewer, env: NodeJS.ProcessEnv) => Promise<ReviewerProbe>
-  /** Every probe answer (never a refusal), for the Host's Test record. */
-  onAnswer?: (r: ExternalReviewer, p: ReviewerProbe) => void
+  /** Every probe answer (never a refusal), for the Host's Test record. Waited for, so the answer comes once the record is in
+   *  (ruling R13). */
+  onAnswer?: (r: ExternalReviewer, p: ReviewerProbe) => void | Promise<void>
 }): Promise<ReviewerProbe> {
   const id = a.input !== null && typeof a.input === 'object' ? (a.input as Record<string, unknown>).id : undefined
   if (typeof id !== 'string' || !EXTERNAL_AGENT_ID.test(id)) return { ok: false, kind: 'protocol', message: 'invalid reviewer' }
@@ -307,7 +310,7 @@ export async function testAgentRegistration(a: {
   }
   const answer = await a.probe(r, applyRegistrationEnv({ ...a.baseEnv }, check.env, a.platform))
   try {
-    a.onAnswer?.(r, answer)
+    await a.onAnswer?.(r, answer)
   } catch {
     // a record that cannot be kept never changes what the Test answers
   }

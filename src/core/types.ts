@@ -2870,6 +2870,9 @@ export type RendererApi = CoreApi & {
    *  convention. Do not fix it with `/// <reference types="node" />`: that drags the entire node
    *  global into the web compilation unit.) */
   platform: string
+  /** This computer's CPU architecture (process.arch), a string for the reason `platform` is one: Settings › 에이전트 목록's
+   *  이 PC line names it beside the OS. */
+  arch: string
   win: WindowApi
   app: AppControlApi
   keys: KeysApi

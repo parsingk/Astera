@@ -760,6 +760,7 @@ const api = {
     retryWithBypass: invoke('chat.retryWithBypass')
   },
   platform: process.platform,
+  arch: process.arch,
   win: {
     minimize: () => ipcRenderer.send('win.minimize'),
     maximizeToggle: () => ipcRenderer.send('win.maximizeToggle'),

@@ -111,8 +111,11 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
     const publisher = row.source === 'builtin' ? catalogEntry(row.agentId)?.publisher : undefined
     const roles = ROLES.filter((r) => row.roles[r].status === 'supported').map((r) => t(`agentList.role.${r}` as MessageKey))
     const check = inst?.lastCheck
+    // 이 PC: the OS and the architecture, each only when known
+    const os = OS_NAMES[window.api.platform] ?? window.api.platform
+    const thisPc = os ? [os, window.api.arch].filter((x) => x).join(' ') : ''
     const lines: Array<[MessageKey, string | undefined]> = [
-      ['agentList.detail.os', OS_NAMES[window.api.platform] ?? window.api.platform],
+      ['agentList.detail.os', thisPc],
       ['agentList.detail.runtime', t('agentList.detail.runtimeLocal')],
       ['agentList.detail.path', inst?.command ?? (shared ? undefined : row.path)],
       ['agentList.detail.version', check?.version],

@@ -49,6 +49,10 @@ describe('registered agents wiring', () => {
     const attach = ipc.indexOf('core.credentialUseCall.use((m) => orchCall(m))')
     expect(attach).toBeGreaterThan(ipc.indexOf('const orchCall = '))
   })
+  // Ruling R13: the Test's answer waits for the Host's record, so the agents tab's read after it shows the result
+  it('the Test hands every answer to the Host-bound record, which the answer waits for', () => {
+    expect(ipc).toContain('onAnswer: core.agentCheckRecorder.record,')
+  })
   it('preload exposes the new settings calls', () => {
     expect(preload).toMatch(
       /testExternalReviewer: invoke\('settings\.testExternalReviewer'\),\s*agentStates: invoke\('settings\.agentStates'\),\s*saveAgentRegistrations: invoke\('settings\.saveAgentRegistrations'\),\s*confirmAgent: invoke\('settings\.confirmAgent'\)/

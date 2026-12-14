@@ -8,6 +8,8 @@ import path from 'node:path'
 // NewSessionDialog.initialPick.test.ts's.
 const here = path.dirname(fileURLToPath(import.meta.url))
 const app = readFileSync(path.join(here, 'App.tsx'), 'utf8')
+const preload = readFileSync(path.join(here, '../../preload/index.ts'), 'utf8')
+const types = readFileSync(path.join(here, '../../core/types.ts'), 'utf8')
 
 describe('Settings › 에이전트 목록 in App', () => {
   it('is keyed agentList, labelled by its catalog string, right before agent', () => {
@@ -58,5 +60,11 @@ describe('Settings › 에이전트 목록 in App', () => {
     expect(dialog).toContain('initialKind={newSessionSeed?.kind}')
     // The seed is for the one dialog it opened: a later New Session opens as before
     expect(app).toMatch(/useEffect\(\(\) => \{\s*if \(!showNew\) setNewSessionSeed\(null\)\s*\}, \[showNew\]\)/)
+  })
+
+  // Ruling R14: the tab's 이 PC line names the architecture beside the OS, a synchronous value as `platform` is
+  it('preload exposes the architecture beside the platform, typed for window.api', () => {
+    expect(preload).toMatch(/  platform: process\.platform,\n  arch: process\.arch,\n/)
+    expect(types).toMatch(/\n  platform: string\n  \/\*\*[^]*?\*\/\n  arch: string\n/)
   })
 })
