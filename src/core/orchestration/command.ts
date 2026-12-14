@@ -719,7 +719,13 @@ export interface OrchServerDeps {
    *
    *  주입되지 않으면 코디네이터를 띄우지 않는다 — `probeLimit`·`removeWorktrees` 와 같은 관례이고,
    *  그때 Run 은 앱이 돌린다(옛 동작). */
-  startCoordinator?(a: CoordinatorStart): Promise<{ sessionId: string }>
+  startCoordinator?(a: CoordinatorStart): Promise<{
+    sessionId: string
+    /** A chat coordinator's brief (and the watch on its first turn) is sent only once the Run's slot holds the chat, since the
+     *  chat's own collaboration calls are refused until then. Called once, right after the slot is committed, never when another
+     *  coordinator took the slot. Absent for every other kind, whose brief travels with the launch. */
+    afterAttach?: () => Promise<void>
+  }>
   /** Stops a coordinator session `startCoordinator` opened, when the hand-over finds another one
    *  already in the Run's slot (Task 1 fix round 1, I2). Optional: without it that session is left
    *  running and the command says so in the log. `reason` is why, for the log line of whoever stops it.
@@ -3576,6 +3582,7 @@ export async function handleCommand(
       }
     }
     let sessionId: string
+    let afterAttach: (() => Promise<void>) | undefined
     try {
       const briefOf = chatCoordinator ? buildChatHandoverPrompt : buildHandoverPrompt
       const brief = briefOf({
@@ -3618,6 +3625,7 @@ export async function handleCommand(
             { runId: target.id, cwd: job.cwd, agentId: coord.id, brief, ...(job.coordinatorLimitResume !== undefined ? { limitResume: job.coordinatorLimitResume } : {}) }
       )
       sessionId = spawned.sessionId
+      afterAttach = spawned.afterAttach
     } catch (e) {
       // **`pendingStart` 를 그대로 둔다.** 걷어 버리면 실행 버튼이 사라져 사람이 다시 누를 수
       // 없고, 운전자도 없는 Run 이 남는다 — 아무것도 돌지 않는데 화면은 시작한 것처럼 보인다.
@@ -3698,7 +3706,18 @@ export async function handleCommand(
       const { autoDispatch: _drop, ...rest } = j
       return rest
     })
-    return commit(attachCoordinator({ ...onto, jobs: handed }, { runId: target.id, sessionId }))
+    const attached = attachCoordinator({ ...onto, jobs: handed }, { runId: target.id, sessionId })
+    const reply = await commit(attached)
+    // Only now does the chat own the Run: its brief goes out, so its first turn's calls are admitted. A failure is logged
+    // (never the brief) and never changes the reply, the slot being committed.
+    if (attached.ok && afterAttach) {
+      try {
+        await afterAttach()
+      } catch (e) {
+        deps.log?.(`coordinator ${sessionId}: its hand-over brief could not be sent: ${String(e)}`)
+      }
+    }
+    return reply
   }
 
   // **이 캐스트가 아래 표를 `astera agent-context` 의 명령 목록에 못 박는다**(cliAgentContext.ts).

@@ -1259,15 +1259,18 @@ describe('an agent coordinator', () => {
     const ACP = 'acp_00000000000a'
     const create = vi.fn(async () => ({ id: ACP, kind: 'chat' as const, title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown' as const }))
     const stop = vi.fn(async (): Promise<{ via: 'session/close' | 'kill' | 'already-closed' }> => ({ via: 'session/close' }))
+    const send = vi.fn(async () => ({ sent: true as const }))
     const t = terminals()
     const act = vi.fn()
     const logs: string[] = []
     let effects = 0
     const held: { id: string }[] = []
     const rows = () => held as never
-    const deps = hostOrchDeps(base({ act, local: fakeLocal(), agentTerminals: t, onEffect: () => void (effects += 1), acpSessionManager: { create, stop, rows }, chatCoordinators: true, log: (l) => void logs.push(l) }))
+    const deps = hostOrchDeps(base({ act, local: fakeLocal(), agentTerminals: t, onEffect: () => void (effects += 1), acpSessionManager: { create, stop, rows, send, subscribe: vi.fn(() => () => {}), record: () => undefined }, chatCoordinators: true, log: (l) => void logs.push(l) }))
     const chat = { runId: 'run_0123456789abcdef', cwd: 'D:/p', agentId: 'ext_0000a9a9', brief: 'B', kind: 'chat' as const }
-    expect(await deps.startCoordinator!(chat)).toEqual({ sessionId: ACP })
+    expect(await deps.startCoordinator!(chat)).toEqual({ sessionId: ACP, afterAttach: expect.any(Function) })
+    // Opened with no prompt: the brief is sent by afterAttach, once the Run's slot holds the chat
+    expect(send).not.toHaveBeenCalled()
     // One mark for the start
     expect(effects).toBe(1)
     // A create that fails but leaves a session is marked; one that leaves none is not (a keyed retry runs again)
@@ -1280,7 +1283,8 @@ describe('an agent coordinator', () => {
     create.mockRejectedValueOnce(Object.assign(new Error('no agent'), { code: 'NOT_FOUND' }))
     await expect(deps.startCoordinator!(chat)).rejects.toThrow('no agent')
     expect(effects).toBe(2)
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'ext_0000a9a9', prompt: 'B', startedBy: 'agent' }), { callerBoxed: false })
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'ext_0000a9a9', startedBy: 'agent' }), { callerBoxed: false })
+    expect(create.mock.calls[0][0]).not.toHaveProperty('prompt')
     expect(t.create).not.toHaveBeenCalled()
     await deps.stopCoordinator!(ACP, 'the run was stopped')
     expect(stop).toHaveBeenCalledWith(ACP)
@@ -1291,6 +1295,22 @@ describe('an agent coordinator', () => {
     stop.mockRejectedValueOnce(new Error('gone'))
     await expect(deps.stopCoordinator!(ACP)).resolves.toBeUndefined()
     expect(logs.join('\n')).toContain(`coordinator ${ACP} could not be stopped`)
+  })
+
+  it("a chat start's afterAttach arms the first-turn watch and then sends the brief", async () => {
+    const ACP = 'acp_00000000000a'
+    const order: string[] = []
+    const create = vi.fn(async () => ({ id: ACP, kind: 'chat' as const, title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown' as const }))
+    const send = vi.fn(async (id: string, text: string) => {
+      order.push(`send ${id} ${text}`)
+      return { sent: true as const }
+    })
+    const manager = { create, send, stop: vi.fn(), rows: () => [], subscribe: vi.fn(() => () => {}), record: () => ({ lifecycle: 'ready' }) } as never
+    const deps = hostOrchDeps(base({ acpSessionManager: manager, chatCoordinators: true, onChatCoordinator: (id) => void order.push(`arm ${id}`) }))
+    const started = await deps.startCoordinator!({ runId: 'run_0123456789abcdef', cwd: 'D:/p', agentId: 'ext_0000a9a9', brief: 'THE BRIEF', kind: 'chat' })
+    expect(order).toEqual([])
+    await started.afterAttach!()
+    expect(order).toEqual([`arm ${ACP}`, `send ${ACP} THE BRIEF`])
   })
 
   it('refuses a chat start for a registration hidden since, and when no tools can be handed to a chat, before any process starts', async () => {

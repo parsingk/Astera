@@ -8236,6 +8236,59 @@ describe('fix round 1: what counts as running, and one coordinator per Run', () 
     expect(deps.logs.join('\n')).toMatch(/coord-mine/)
   })
 
+  it('a start that hands back afterAttach runs it once the slot holds its session, and only then', async () => {
+    const deps = coordDeps()
+    const jobId = await scheduledJob(deps)
+    const seen: Array<string | undefined> = []
+    const afterAttach = vi.fn(async () => {
+      seen.push(deps.getState().runs.find((r) => r.jobId === jobId)?.coordinatorSessionId)
+    })
+    deps.startCoordinator.mockImplementationOnce(async (a: { runId: string }) => {
+      expect(afterAttach).not.toHaveBeenCalled()
+      return { sessionId: `coord-${a.runId}`, afterAttach }
+    })
+    const run = (await fire(deps, jobId)).body as JobRun
+    expect(afterAttach).toHaveBeenCalledTimes(1)
+    expect(seen).toEqual([`coord-${run.id}`])
+  })
+
+  it('a start with no afterAttach (the terminal and account path) is committed as before', async () => {
+    const deps = coordDeps()
+    const jobId = await scheduledJob(deps)
+    const r = await fire(deps, jobId)
+    expect(r.status).toBe(200)
+    expect(deps.getState().runs.find((x) => x.jobId === jobId)?.coordinatorSessionId).toBeDefined()
+  })
+
+  it('afterAttach is not run when another coordinator already holds the slot', async () => {
+    const deps = coordDeps()
+    const jobId = await scheduledJob(deps)
+    const afterAttach = vi.fn(async () => {})
+    deps.startCoordinator.mockImplementationOnce(async (a: { runId: string }) => {
+      await patchRun(deps, a.runId, (r) => ({ ...r, coordinatorSessionId: 'coord-other' }))
+      return { sessionId: 'coord-mine', afterAttach }
+    })
+    expect((await fire(deps, jobId)).status).toBe(200)
+    expect(deps.stopped).toEqual(['coord-mine'])
+    expect(afterAttach).not.toHaveBeenCalled()
+  })
+
+  it('an afterAttach that fails is logged and leaves the committed slot and the 200', async () => {
+    const deps = coordDeps()
+    const jobId = await scheduledJob(deps)
+    deps.startCoordinator.mockImplementationOnce(async (a: { runId: string }) => ({
+      sessionId: `coord-${a.runId}`,
+      afterAttach: async () => {
+        throw new Error('brief refused')
+      }
+    }))
+    const r = await fire(deps, jobId)
+    expect(r.status).toBe(200)
+    const run = deps.getState().runs.find((x) => x.jobId === jobId)!
+    expect(run.coordinatorSessionId).toBe(`coord-${run.id}`)
+    expect(deps.logs.join('\n')).toContain('brief refused')
+  })
+
   it('I3: ▶ on a finished Run answers 200 and starts nothing', async () => {
     const deps = coordDeps()
     const jobId = await scheduledJob(deps)

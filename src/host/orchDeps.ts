@@ -825,13 +825,14 @@ export function hostOrchDeps(a: {
   agentInput?: OrchServerDeps['agentInput']
   /** This Host's ACP session manager, which opens a chat coordinator and closes it (chat coordinator, Task 8). Absent: no
    *  chat coordinator is started, and an `acp_` coordinator is not closed here. */
-  acpSessionManager?: Pick<AcpSessionManager, 'create' | 'stop' | 'rows'>
+  acpSessionManager?: Pick<AcpSessionManager, 'create' | 'send' | 'subscribe' | 'record' | 'stop' | 'rows'>
   /** Whether this Host can start a chat coordinator: it has a spawner (index.ts passes `spawner !== null`). */
   chatCoordinators?: boolean
   /** Whether a chat can be handed the Astera tools at all (the shuttle path exists, chatTools.ts). Absent: not asked. False: a
    *  chat coordinator is refused before any process starts, as a terminal coordinator with no way to run `astera` is. */
   chatToolsAvailable?: () => boolean
-  /** Called with the chat's id after `startChatCoordinator` answers: the Host starts watching its first turn for a tool call. */
+  /** Called with the chat's id just before its brief is sent (`startChatCoordinator`'s afterAttach): the Host starts watching its
+   *  first turn for a tool call. */
   onChatCoordinator?(sessionId: string): void
   /** The MCP access setting, read per call from this Host's app-settings.json (chat coordinator, Task 8): a chat coordinator
    *  works through the Astera tools, which only "control" allows. Absent: a chat coordinator is refused. */
@@ -1524,7 +1525,7 @@ export function hostOrchDeps(a: {
    * mark per start, as the account's. A Host with no agent terminals, or no specs folder (one started without the astera
    * command, whose coordinator could run nothing), refuses it before anything is written.
    */
-  const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string }> => {
+  const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string; afterAttach?: () => Promise<void> }> => {
     if (s.agentId === undefined) return startAccountCoordinator(s)
     // An agent runs outside any sandbox: a start that asks for one is refused, never run without it
     if ((s as { sandbox?: unknown }).sandbox !== undefined) throw new Error('an Antigravity or OpenCode coordinator never starts in a sandbox')
@@ -1548,9 +1549,11 @@ export function hostOrchDeps(a: {
           throw err
         }
       }
-      const started = await startChatCoordinator({ acp: { create }, log: a.log }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief })
-      a.onChatCoordinator?.(started.sessionId)
-      return started
+      // The chat is opened here and briefed by `afterAttach`, which the command layer calls once the Run's slot holds it
+      return await startChatCoordinator(
+        { acp: { create, send: (id, text) => manager.send(id, text), subscribe: (cb) => manager.subscribe(cb), record: (id) => manager.record(id) }, log: a.log, arm: (id) => a.onChatCoordinator?.(id) },
+        { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief }
+      )
     }
     if (!agentTerminals || a.specsDir === undefined)
       throw new Error('this Astera Host cannot start an Antigravity or OpenCode coordinator: it was started without the astera command')

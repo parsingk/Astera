@@ -98,10 +98,11 @@ const AGY: ExternalReviewer = { id: 'ext_d0000004', name: 'Fake Antigravity', co
 /** The worker account of the agent coordinator's Job: the one account its Claude or Codex work starts on. Only that rig
  *  holds it, beside the two accounts above. */
 const WORKER: Account = { id: 'acc_c', label: 'Claude worker', configDir: 'claude-worker-config', color: '#888', createdAt: '2026-12-10T00:00:00.000Z', provider: 'claude' }
-/** What a chat coordinator's rig is given: how its chat opens (`open`, with the brief the Host hands it) and what the loop
+/** What a chat coordinator's rig is given: how its chat opens (`open`, with the brief the Host hands it; the brief is sent by
+ *  the `afterAttach` it answers, which the command layer calls once the Run's slot holds the chat) and what the loop
  *  reads of it, as the Host's chat news port does (host/chatNewsPort.ts). */
 interface ChatRig {
-  open(brief: string): Promise<{ sessionId: string }>
+  open(brief: string): Promise<{ sessionId: string; afterAttach: () => Promise<void> }>
   send(sessionId: string, text: string): Promise<'sent'>
   busy(): boolean
   alive(): boolean
@@ -389,7 +390,7 @@ function rig(o: { permission?: 'manual' } & ({ coordinatorAccount: string } | { 
   // the brief written to the specs folder, the agent terminal opened with the one launch line that points at it), and an
   // `agt_` id is stopped through the agent terminals. The Run and session a start names are this rig's from then on
   const coordinatorStarts: Array<CoordinatorStart & { sessionId: string }> = []
-  const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string }> => {
+  const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string; afterAttach?: () => Promise<void> }> => {
     if (s.agentId === undefined) throw new Error('this rig starts an agent coordinator only')
     if (s.kind === 'chat') {
       if (chat === undefined) throw new Error('this rig opens no chat')
@@ -1192,14 +1193,15 @@ describe('a coordinator Astera started as a chat session, through the Astera too
         conn = opened
         disposers.push(() => opened.dispose())
         expect(opened.tools).toBe('handed')
-        // The brief is the chat's first turn, sent once the Run's slot holds the chat, as the Host's start is committed
-        track(
-          until(
-            () => g.state().runs.some((r) => r.coordinatorSessionId === SESSION),
-            () => 'the chat to take the Run slot'
-          ).then(() => opened.prompt(brief))
-        )
-        return { sessionId: SESSION }
+        // The chat opens with no prompt. Its brief is the first turn, sent by `afterAttach` once the command layer has committed
+        // the Run's slot to the chat, as the Host's start does (host/chatCoordinator.ts): the turn's own first calls are admitted
+        return {
+          sessionId: SESSION,
+          afterAttach: async () => {
+            expect(g.state().runs.some((r) => r.coordinatorSessionId === SESSION)).toBe(true)
+            track(opened.prompt(brief))
+          }
+        }
       },
       send: (_id, text) => {
         track(conn!.prompt(text))
