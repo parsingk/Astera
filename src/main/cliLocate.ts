@@ -22,6 +22,7 @@ import {
 } from '../core/install/cliInstall'
 import { isVoltaManagedPath, type BypassSignal } from '../core/sessions/retryBypass'
 import type { Provider } from '../core/providers/meta'
+import type { SearchProgram } from '../core/agents/agentSearch'
 
 /**
  * Read-only on purpose — no PATH mutation here. `ipc.ts`'s `adoptInstalledCli` is the same probe plus
@@ -33,7 +34,7 @@ export async function locateCli(cli: 'claude' | 'codex'): Promise<string | null>
 }
 
 /** The same search for a program Astera does not install (an agent it only registers). */
-export async function locateProgram(name: 'agy' | 'opencode'): Promise<string | null> {
+export async function locateProgram(name: Exclude<SearchProgram, 'claude' | 'codex'>): Promise<string | null> {
   const plan = locateLineFor(name, process.platform, process.env.SHELL ?? '/bin/sh')
   return plan === null ? null : runLocate(plan)
 }

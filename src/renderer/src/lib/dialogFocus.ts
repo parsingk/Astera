@@ -70,6 +70,14 @@ export function restoreTarget<T extends { isConnected: boolean; focus: () => voi
 const STOPS =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
 
+/** Whether `outer`'s backdrop is no dialog above `inner`'s: it holds it, or it is drawn before it. Backdrops share one layer, so
+ *  the one later in the page is on top, and a dialog under it (New Session beneath the Settings 에이전트 목록's link opened
+ *  over it) keeps none of the keys. */
+export function holdsOrUnder(outer: Pick<Node, 'contains' | 'compareDocumentPosition'>, inner: Node): boolean {
+  return outer.contains(inner) || (outer.compareDocumentPosition(inner) & DOCUMENT_POSITION_FOLLOWING) !== 0
+}
+const DOCUMENT_POSITION_FOLLOWING = 4
+
 /** The dialog's Tab stops in order: the ones drawn and visible, one per radio group. */
 function stopsIn(dialog: HTMLElement): HTMLElement[] {
   const drawn = [...dialog.querySelectorAll<HTMLElement>(STOPS)].filter(
@@ -104,7 +112,7 @@ export function useDialogFocus(
     const onKey = (e: KeyboardEvent): void => {
       const d = ref.current
       if (!d || e.defaultPrevented || isConfirmOpen()) return
-      if (otherDialogOpen([...document.querySelectorAll('.modal-backdrop')], d.closest('.modal-backdrop'), (outer, inner) => outer.contains(inner))) return
+      if (otherDialogOpen([...document.querySelectorAll('.modal-backdrop')], d.closest('.modal-backdrop'), holdsOrUnder)) return
       const now = document.activeElement instanceof HTMLElement ? document.activeElement : null
       if (e.key === 'Tab') {
         // Ctrl+Tab and Alt+Tab are no step through the dialog

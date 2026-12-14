@@ -262,6 +262,7 @@ OpenCode 에 대해 확인한 것이 둘 있습니다. Astera 는 OpenCode 를 �
 | 하려는 일 | CLI | MCP |
 | --- | --- | --- |
 | 어떤 에이전트가 있는지, 상태 보기 | `astera agents list`, `inspect --agent <id>`, `doctor --agent <id>` | `list_agents` |
+| 에이전트에 실제로 붙어 보기 (결과는 그 등록의 `lastCheck` 로 남습니다) | `astera agents doctor --agent <id> --probe` | (없음) |
 | 역할을 맡을 수 있는 에이전트 | `astera agents eligible --role <worker\|reviewer>` | `list_eligible_agents` |
 | Task 를 맡기기 | `astera tasks delegate` | `delegate_task` |
 | 결과 읽기 | `astera tasks result --task <id> [--revision <n>]` | `get_task_result` |

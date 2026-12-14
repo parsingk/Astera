@@ -303,6 +303,13 @@ describe('canStartSession', () => {
     expect(canStartSession({ cliInstalled: false, pairedRuntimes: 1 })).toBe(true)
     expect(canStartSession({ cliInstalled: false, pairedRuntimes: 0 })).toBe(false)
   })
+  // Agents screen design 4.4: a person whose only agents are Antigravity or OpenCode gets the workbench, and its + button
+  // and the empty pane's start open New Session for them
+  it('an agent New Session can pick is enough too', () => {
+    expect(canStartSession({ cliInstalled: false, pairedRuntimes: 0, agents: true })).toBe(true)
+    expect(canStartSession({ cliInstalled: false, pairedRuntimes: 0, agents: false })).toBe(false)
+    expect(canStartSession({ cliInstalled: true, pairedRuntimes: 0, agents: false })).toBe(true)
+  })
 })
 
 // Performance audit R3: an open remote chat read its conversation every 2 s and always made a new list from the answer,

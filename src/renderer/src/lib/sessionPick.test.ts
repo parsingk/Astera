@@ -1,7 +1,10 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
 import {
   sessionPickGroups, pickValue, pickOfValue, pickAfterKindSwitch, defaultAgentPick, pickUsageSummary, loadAgentPickData, untrustedIds,
-  type PickGroup
+  hasPickableAgent, pickableAtOnce, pickableIds, type PickGroup
 } from './sessionPick'
 
 const CLAUDE = { id: 'a1', label: 'Work', provider: 'claude' as const }
@@ -117,5 +120,71 @@ describe('sessionPick untrusted marking', () => {
     expect(ok.untrusted).toEqual(new Set([OC.id]))
     const bad = await loadAgentPickData(mk(async () => { throw new Error('x') }))
     expect(bad.untrusted).toBeUndefined()
+  })
+})
+
+// The entry gate (agents screen design 4.4): the install screen covers the app only while New Session has no agent to pick,
+// by the rule its list marks `missing` by. A command not known yet counts, so a registration lets a person in before the
+// startup search answers.
+describe('hasPickableAgent', () => {
+  it('a hidden registration only: nothing to pick', () => {
+    expect(hasPickableAgent([HIDDEN], {})).toBe(false)
+    expect(hasPickableAgent([HIDDEN], { [HIDDEN.id]: true })).toBe(false)
+  })
+  it('a registration whose command is known missing: nothing to pick', () => {
+    expect(hasPickableAgent([AGY], { [AGY.id]: false })).toBe(false)
+    expect(hasPickableAgent([AGY, HIDDEN], { [AGY.id]: false, [HIDDEN.id]: true })).toBe(false)
+  })
+  it('a registration whose command is not known yet, or found: pickable', () => {
+    expect(hasPickableAgent([AGY], {})).toBe(true)
+    expect(hasPickableAgent([AGY], { [AGY.id]: true })).toBe(true)
+    expect(hasPickableAgent([HIDDEN, OC], { [OC.id]: true })).toBe(true)
+  })
+  it('no registration: nothing to pick', () => {
+    expect(hasPickableAgent([], {})).toBe(false)
+  })
+  // Final fix F15 (design 4.4: the gate and the picker decide by the same function): the picker's `missing` is pickableIds's
+  it('the picker marks missing exactly what pickableIds leaves out, through that one function', () => {
+    const regs = [AGY, AGY2, OC, COPILOT, HIDDEN]
+    const commandExists = { [AGY.id]: false, [OC.id]: true, [HIDDEN.id]: true }
+    const pickable = pickableIds(regs, commandExists)
+    const groups = sessionPickGroups({ sessionKind: 'chat', accounts: [], regs, commandExists, usage: {}, now: 0, terminalAgents: true, chatAccounts: true, chatAgents: true })
+    const items = groups.flatMap((g) => g.items)
+    expect(items.map((i) => i.pick.id)).toEqual([AGY.id, AGY2.id, OC.id, COPILOT.id])
+    for (const i of items) expect(i.missing, i.pick.id).toBe(!pickable.has(i.pick.id))
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'sessionPick.ts'), 'utf8')
+    const body = src.slice(src.indexOf('export function sessionPickGroups('), src.indexOf('export const pickValue'))
+    expect(body).toContain('pickableIds(o.regs, o.commandExists)')
+    expect(body).not.toContain('commandExists[')
+  })
+})
+
+// Ruling R17: the entry gate's first question, asked without waiting for the startup search. Main answers its memory of
+// each registration's command as it stands (agentAccounts.peek): an absolute command by its file, a bare preset name as not
+// found until the search found it. Anything but a pickable answer leaves the question to the search.
+describe('pickableAtOnce', () => {
+  const mk = (peek: () => Promise<unknown>, regs: unknown[] = [AGY]) => {
+    const state = vi.fn(() => new Promise(() => {}))
+    const api = { agentAccounts: { peek, state, usage: async () => ({}) }, settings: { getReviewerSettings: async () => ({ reviewers: regs, reviewBy: null }) } }
+    return { api: api as never, state }
+  }
+  it('an absolute command whose file is missing: not at once, and the search is not waited on', async () => {
+    const { api, state } = mk(async () => ({ ...DET, commandExists: { [AGY.id]: false } }))
+    expect(await pickableAtOnce(api)).toBe(false)
+    expect(state).not.toHaveBeenCalled()
+  })
+  it('its file there: at once', async () => {
+    const { api, state } = mk(async () => ({ ...DET, commandExists: { [AGY.id]: true } }))
+    expect(await pickableAtOnce(api)).toBe(true)
+    expect(state).not.toHaveBeenCalled()
+  })
+  it('a hidden registration, or none, is nothing at once', async () => {
+    expect(await pickableAtOnce(mk(async () => ({ ...DET, commandExists: { [HIDDEN.id]: true } }), [HIDDEN]).api)).toBe(false)
+    expect(await pickableAtOnce(mk(async () => DET, []).api)).toBe(false)
+  })
+  it('a read that fails counts nothing, which leaves the answer to the search', async () => {
+    expect(await pickableAtOnce(mk(async () => { throw new Error('no handler') }).api)).toBe(false)
+    const noSettings = { agentAccounts: { peek: async () => ({ ...DET, commandExists: { [AGY.id]: true } }) }, settings: { getReviewerSettings: async () => { throw new Error('x') } } }
+    expect(await pickableAtOnce(noSettings as never)).toBe(false)
   })
 })

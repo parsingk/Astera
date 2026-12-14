@@ -1694,15 +1694,22 @@ or `legacy`), `notice` when there is one (Gemini CLI's says that Antigravity CLI
 `roles`. A native agent's instance holds every account of its provider; an ACP agent has one instance per
 registration, with its `ext_` id, name, command and arguments, `trusted` (whether a person confirmed its command,
 arguments and variables as they are now) and `env` (each variable's name and whether it is secret), and never a value,
-a plain one included. When the store that holds the confirmations cannot be read, every registration says `trusted:
-false`. `agents inspect` prints the same. `trusted` is there only in what the Host answers; where Astera does not know it, as in
-offline `agents capabilities` or a run's result, the key is absent. `roles` has
+a plain one included. When the store that holds the confirmations cannot be read, `trusted` is left out of every
+registration and its state is `trust-unavailable`. `agents inspect` prints the same. `trusted` is there only in what the
+Host answers; where Astera does not know it, as in offline `agents capabilities` or a run's result, the key is absent. `roles` has
 `interactive`, `coordinator`, `worker` and `reviewer`, each with `status`, `eligible` and the `reason` when it is not
 eligible. A status is `supported` only where a run with a real account showed it, `unverified` where only contract
 tests did or nothing has, and `unsupported` where Astera does not do it: an unknown is never shown as supported. An
 agent with no account or registration is eligible for nothing, and its reason starts with `AUTH_REQUIRED` (add an
-account) or `NOT_REGISTERED` (register it). The rows are under `data.agents`. Nothing is started, and whether a
-program is installed is not checked; `agents doctor` asks that.
+account) or `NOT_REGISTERED` (register it). The rows are under `data.agents`. In what the Host answers each row also
+carries `state`, the best of its instances' states, with `found` (whether the program is there), `foundAt` (when the
+app's startup search ran), `path`, and `install`: the agent's install page (`docs`) and, where its platform has one, the
+`command` to run yourself. Each registration's instance has its own `state`, `found` and `lastCheck`, the result of the
+last Test (from the app or from `agents doctor --probe`), kept only while the registration is unchanged. A native
+agent's state is `unsearched`, `not-installed`, `no-account` or `accounts`; an ACP agent's is `unsearched`,
+`not-installed`, `found` (installed, not registered), `trust-unavailable`, `untrusted`, `secret-missing`, `too-old`,
+`sign-in`, `ready`, `error` or `untested`. They come from the app's last search, the stored secret names and the last
+Test; nothing is started, and `agents doctor` is what asks a program its version.
 
 **`agents inspect --agent <agentId|ext id>` shows one agent whole**: its row, every capability with its status,
 value and reason, and `evidence`, the records its statuses rest on, each a contract test or a run with a real account,
@@ -1766,8 +1773,9 @@ checked by the catalog's own launch command, such as `opencode acp`. An agent wh
 CLI, GitHub Copilot CLI, a custom one) has `version` null. Claude Code and Codex are checked in Settings › Accounts,
 and naming one is a 2. **`--probe` also starts each registration and opens an ACP session with it**, in an empty
 folder of its own that is removed afterwards, as **Test** does in Settings › Agents, and adds what it said as
-`probe`. Starting an agent is a person's to do, so `--probe` from inside an agent session, from MCP or from a plugin
-is refused with a 5 before anything starts.
+`probe`. It also keeps that result as the registration's `lastCheck`, as the app's **Test** does, so `agents list`
+and Settings › Agent list show it; a refusal is not kept. Starting an agent is a person's to do, so `--probe` from
+inside an agent session, from MCP or from a plugin is refused with a 5 before anything starts.
 
 **`agents capabilities` stays the provider table**, one row per kind of worker, with no Host. Its output is the
 table alone, the same with or without `--human`. **Given `--json` in so many words, `data` also carries `agents`**:

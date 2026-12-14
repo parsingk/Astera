@@ -1,22 +1,32 @@
-// Finds an installed agy and opencode, points a registration of its own whose program moved at where it is now, and
+// Finds the seven agent programs (the answer is left for the Host in agent-search.json); of those only agy and opencode are
+// registered. Points a registration of its own whose program moved at where it is now, and
 // registers each preset that has no registration (S5c). Main's memory of the last
-// search; `state` never starts one (R4). Never runs an agent: `locate` asks the OS where a program is, `exists` checks a file,
+// search; `state` never starts one (R4) but waits for one under way, and `peek` does neither. Never runs an agent:
+// `locate` asks the OS where a program is, `exists` checks a file,
 // and the only thing written is Astera's own app settings.
 import {
   agyDefaultPath, commandExistsOf, detectedCommandOf, withDetectedRegistrations, withRepointedRegistrations, TERMINAL_PRESET_ORDER,
   type AgentDetection, type TerminalPresetKey
 } from '../core/agents/detect'
+import { SEARCH_PROGRAMS, type AgentSearchRecord, type SearchProgram } from '../core/agents/agentSearch'
 import { MAX_EXTERNAL_REVIEWERS, newExternalReviewerId, type ReviewerSettings } from '../core/settings/externalReviewers'
 
 export interface AgentAccountsPort {
   state(): Promise<AgentDetection>
+  /** Main's memory as it stands, without waiting for a search under way (ruling R17: the entry gate asks at once whether a
+   *  registration's command is there). An absolute command answers by its file; a bare preset name reads as not found until
+   *  a search found it. */
+  peek(): AgentDetection
   refresh(): Promise<AgentDetection>
 }
 
 export interface AgentDetectionDeps {
   platform: NodeJS.Platform
   env: NodeJS.ProcessEnv
-  locate(program: 'agy' | 'opencode'): Promise<string | null>
+  locate(program: Exclude<SearchProgram, 'claude' | 'codex'>): Promise<string | null>
+  locateNative(cli: 'claude' | 'codex'): Promise<string | null>
+  /** Leaves the search's answer for the Host (agent-search.json). */
+  writeSearch(rec: AgentSearchRecord): Promise<void>
   exists(file: string): boolean
   settings: { get(): ReviewerSettings; set(next: ReviewerSettings): Promise<ReviewerSettings> }
   newId?: () => string
@@ -46,14 +56,29 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
   const search = async (): Promise<AgentDetection> => {
     const found: Partial<Record<TerminalPresetKey, string>> = {}
     const next: AgentDetection['presets'] = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
-    for (const key of TERMINAL_PRESET_ORDER) {
-      let located: string | null = null
-      try { located = await d.locate(PROGRAM[key]) } catch (e) { d.log(`agent search: ${PROGRAM[key]} failed: ${String(e)}`) }
+    // All seven lookups start together: each one waits on a shell
+    const ask = async (program: SearchProgram): Promise<string | null> => {
+      try {
+        return program === 'claude' || program === 'codex' ? await d.locateNative(program) : await d.locate(program)
+      } catch (e) {
+        d.log(`agent search: ${program} failed: ${String(e)}`)
+        return null
+      }
+    }
+    const answers = await Promise.all(SEARCH_PROGRAMS.map(ask))
+    const programs = {} as Record<SearchProgram, string | null>
+    SEARCH_PROGRAMS.forEach((program, i) => {
+      const located = answers[i]
+      if (program === 'claude' || program === 'codex') { programs[program] = located; return }
       let command = detectedCommandOf(located, d.platform, d.exists)
-      if (command === null && key === 'antigravity') {
+      if (command === null && program === 'agy') {
         const fallback = agyDefaultPath(d.platform, d.env)
         if (fallback !== null && d.exists(fallback)) command = fallback
       }
+      programs[program] = command
+    })
+    for (const key of TERMINAL_PRESET_ORDER) {
+      const command = programs[PROGRAM[key]]
       if (command !== null) { found[key] = command; next[key] = { found: true, path: command } }
     }
     presets = next
@@ -73,6 +98,11 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
     } catch (e) {
       d.log(`agent search: the registrations could not be saved (${(e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? String(e)})`)
     }
+    try {
+      await d.writeSearch({ searchedAt, programs })
+    } catch (e) {
+      d.log(`agent search: agent-search.json could not be written (${(e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? String(e)})`)
+    }
     return snapshot()
   }
 
@@ -88,6 +118,7 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
     async state() {
       if (running !== null) await running.catch(() => undefined)
       return snapshot()
-    }
+    },
+    peek: snapshot
   }
 }

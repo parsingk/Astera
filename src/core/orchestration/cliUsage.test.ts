@@ -388,6 +388,17 @@ describe('cliUsage and docs/cli.md — model usage and each attempt’s model', 
   })
 })
 
+// Agents screen final fix F4: a probe's result is what the agent list and `agents list` show as the last Test
+describe('cliUsage and docs/cli.md — agents doctor --probe keeps its result', () => {
+  it('says --probe keeps the result as the registration’s lastCheck, in the usage and in docs/cli.md alike', () => {
+    const flat = readFileSync(docPath, 'utf8').replace(/\s+/g, ' ')
+    const said = "keeps that result as the registration's `lastCheck`"
+    expect(USAGE['agents-doctor'].detail).toContain(said)
+    expect(flat).toContain(`It also ${said}`)
+    for (const text of [USAGE['agents-doctor'].detail ?? '', flat]) expect(text).toContain('a refusal is not kept')
+  })
+})
+
 describe('cliUsage — docs/cli.md 의 명령 목록과 같다', () => {
   const lines = commandReferenceBlock(readFileSync(docPath, 'utf8'))
     .split('\n')

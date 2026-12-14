@@ -10,12 +10,13 @@ const preload = readFileSync(path.resolve(here, '../preload/index.ts'), 'utf8')
 const core = readFileSync(path.resolve(here, 'core.ts'), 'utf8')
 
 describe('agent accounts wiring', () => {
-  it('ipc answers state and refresh from core', () => {
+  it('ipc answers state, peek and refresh from core', () => {
     expect(ipc).toContain("ipcMain.handle('agentAccounts.state', () => core.agentAccounts.state())")
+    expect(ipc).toContain("ipcMain.handle('agentAccounts.peek', () => core.agentAccounts.peek())")
     expect(ipc).toContain("ipcMain.handle('agentAccounts.refresh', () => core.agentAccounts.refresh())")
   })
-  it('preload exposes state, refresh and usage', () => {
-    expect(preload).toMatch(/agentAccounts: \{\s*state: invoke\('agentAccounts\.state'\),\s*refresh: invoke\('agentAccounts\.refresh'\),\s*usage: invoke\('agentAccounts\.usage'\)/)
+  it('preload exposes state, peek, refresh and usage', () => {
+    expect(preload).toMatch(/agentAccounts: \{\s*state: invoke\('agentAccounts\.state'\),\s*peek: invoke\('agentAccounts\.peek'\),\s*refresh: invoke\('agentAccounts\.refresh'\),\s*usage: invoke\('agentAccounts\.usage'\)/)
   })
   // Final review M10: the S5c handlers had gone in between the S5b comment and the handler it describes
   it('each comment sits above its own handlers', () => {

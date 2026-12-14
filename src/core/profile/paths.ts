@@ -104,6 +104,10 @@ export interface ProfilePaths {
   agentTerminals: string
   /** The owner-only secret store of registered agents: trust key and fingerprints, secret environment values. */
   agentSecrets: string
+  /** What main's startup search found for each agent program: `{ version, searchedAt, programs }`, written by main alone. */
+  agentSearch: string
+  /** What the Host's checks of each registered agent found: `{ version, checks }`, written by the Host alone. */
+  agentChecks: string
 }
 
 export function profilePaths(profileDir: string): ProfilePaths {
@@ -123,6 +127,8 @@ export function profilePaths(profileDir: string): ProfilePaths {
     findingsHistory: path.join(profileDir, 'findings-history.json'),
     acpSessions: path.join(profileDir, 'acp-sessions'),
     agentTerminals: path.join(profileDir, 'agent-terminals'),
-    agentSecrets: path.join(profileDir, 'agent-secrets')
+    agentSecrets: path.join(profileDir, 'agent-secrets'),
+    agentSearch: path.join(profileDir, 'agent-search.json'),
+    agentChecks: path.join(profileDir, 'agent-checks.json')
   }
 }

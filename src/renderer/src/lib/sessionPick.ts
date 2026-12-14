@@ -40,6 +40,25 @@ export function untrustedIds(regs: readonly Pick<ExternalReviewer, 'id'>[], stat
   return new Set(regs.filter((r) => !trusted.has(r.id)).map((r) => r.id))
 }
 
+/** The registrations New Session can pick: not hidden, and not known to be missing (a command not answered for yet counts).
+ *  The one function behind the picker (sessionPickGroups draws a registration outside it as missing, and a terminal
+ *  session lists only the terminal presets on top of it), the entry gate (hasPickableAgent, agents screen design 4.4) and
+ *  the empty screen's guide (firstSessionGuide.ts guideAgentsOf). */
+export function pickableIds(
+  regs: readonly Pick<ExternalReviewer, 'id' | 'hidden'>[], commandExists: Readonly<Record<string, boolean>>
+): ReadonlySet<string> {
+  return new Set(regs.filter((r) => r.hidden !== true && commandExists[r.id] !== false).map((r) => r.id))
+}
+
+/** Whether New Session has an agent to start, by pickableIds's rule: the entry gate's question (agents screen design 4.4),
+ *  whose install screen covers the app only while the answer is no. A command not answered for yet counts, so a person with
+ *  a registration gets in before the startup search answers. */
+export function hasPickableAgent(
+  regs: readonly Pick<ExternalReviewer, 'id' | 'hidden'>[], commandExists: Readonly<Record<string, boolean>>
+): boolean {
+  return pickableIds(regs, commandExists).size > 0
+}
+
 const ORDER: readonly PickKind[] = ['claude', 'codex', 'antigravity', 'opencode', 'custom']
 
 export function sessionPickGroups(o: {
@@ -64,12 +83,14 @@ export function sessionPickGroups(o: {
   }
   const agents = o.sessionKind === 'terminal' ? o.terminalAgents : o.chatAgents
   if (agents) {
+    // The entry gate's rule (pickableIds): a hidden registration is not listed, and one outside it otherwise is missing
+    const pickable = pickableIds(o.regs, o.commandExists)
     for (const r of o.regs) {
       if (r.hidden === true) continue
       if (o.sessionKind === 'terminal' && !isTerminalPresetRegistration(r)) continue
       const p = presetOf(r)
       const kind: PickKind = p === 'antigravity' || p === 'opencode' ? p : 'custom'
-      const missing = o.commandExists[r.id] === false
+      const missing = !pickable.has(r.id)
       by[kind].push({
         pick: { kind: 'agent', id: r.id }, kind, name: r.name, disabled: missing, missing,
         usage: kind === 'antigravity' ? agentUsageView(o.usage[r.id], o.now) : null,
@@ -152,4 +173,16 @@ export async function loadAgentPickData(
   ])
   const untrusted = s === null ? undefined : untrustedIds(s.reviewers, states)
   return { regs: s?.reviewers ?? [], settings: s, detection, usage, ...(untrusted !== undefined ? { untrusted } : {}) }
+}
+
+/** Whether New Session has an agent to pick right now, without waiting for the startup search (the entry gate's first
+ *  question, agents screen design 4.4, ruling R17): the registrations, and main's answer about their commands as it stands
+ *  (`agentAccounts.peek`), in which an absolute command answers by its file and a bare preset name reads as not found until
+ *  the search found it. A read that fails counts nothing, which leaves the answer to the search. */
+export async function pickableAtOnce(api: Pick<CoreApi, 'agentAccounts' | 'settings'>): Promise<boolean> {
+  const [s, detection] = await Promise.all([
+    api.settings.getReviewerSettings().catch((): ReviewerSettings | null => null),
+    api.agentAccounts.peek().catch((): AgentDetection | null => null)
+  ])
+  return s !== null && detection !== null && hasPickableAgent(s.reviewers, detection.commandExists)
 }

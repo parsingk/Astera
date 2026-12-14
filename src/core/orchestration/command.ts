@@ -6875,13 +6875,18 @@ export async function handleCommand(
      */
     case 'agents-list':
     case 'agents-inspect':
-    case 'agents-doctor': {
+    case 'agents-doctor':
+    case 'agents-check-record': {
+      // The app's Test result, kept by the Host (no verb, no MCP tool): only the app, with no session, may send it
+      if (routed === 'agents-check-record' && !(caller.role === 'app' && caller.sessionId === ''))
+        return denied('agents-check-record is the Astera app’s own step')
       if (routed === 'agents-doctor' && args.probe !== undefined && agentCaller(caller))
         return denied(
           withUnsaidNote(caller, 'agents doctor --probe is for a person: it starts the agent and opens a session with it. Run it from the app or your own shell, not from inside an agent session')
         )
       if (!deps.agents) return conflict('the agents are answered by the Astera Host')
-      return deps.agents.command({ cmd: routed, args, accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
+      // Only this public read carries each agent's state; the internal readers of `agents-list` ask for the plain rows
+      return deps.agents.command({ cmd: routed, args, withState: routed === 'agents-list' || routed === 'agents-inspect', accounts: async () => (await deps.listAccounts()).map((a) => ({ id: a.id, provider: a.provider })) })
     }
     case 'tasks-revise':
       // A finished Task back to its agent with an instruction, as a bounded new revision (universal agents Task 12, the

@@ -11677,6 +11677,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
     const locate = vi.fn(async () => o.installed ?? true)
     const probe = vi.fn(async (_a: { reviewer: { command: string } }) => ({ ok: true as const, agent: { name: 'agy' }, cliVersion: '1.5.27' }))
     const agents = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
       registrations: o.settings ?? (async () => o.registrations ?? []),
       platform: 'win32',
       env: () => ({}),
@@ -11694,11 +11695,12 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
     const person: Caller = { sessionId: '', role: 'cli' }
     return { deps, spawn, version, locate, probe, as, person }
   }
-  const noneStarted = (s: ReturnType<typeof setup>): void => {
+  // `locates`: the list and inspect only look for each registration's program (it runs nothing), so the lookup is allowed there
+  const noneStarted = (s: ReturnType<typeof setup>, o: { locates?: boolean } = {}): void => {
     expect(s.spawn).not.toHaveBeenCalled()
     expect(s.version).not.toHaveBeenCalled()
     expect(s.probe).not.toHaveBeenCalled()
-    expect(s.locate).not.toHaveBeenCalled()
+    if (o.locates !== true) expect(s.locate).not.toHaveBeenCalled()
   }
 
   it('agents-list answers every row and starts no process, for an agent session too', async () => {
@@ -11714,7 +11716,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       expect(rows[1].instances).toEqual([{ kind: 'account', provider: 'codex', accountIds: ['acc1'] }])
       expect(rows[0].instances).toEqual([])
     }
-    noneStarted(s)
+    noneStarted(s, { locates: true })
   })
 
   it('agents-inspect answers one row with its capabilities and evidence, starting nothing', async () => {
@@ -11727,7 +11729,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
     expect(body.capabilities.roles.worker.status).toBe('supported')
     expect(body.evidence.length).toBeGreaterThan(0)
     expect((await s.as(s.person, 'agents-inspect', { agent: 'ext_0a1b2c3d' })).body).toMatchObject({ agentId: 'google-antigravity' })
-    noneStarted(s)
+    noneStarted(s, { locates: true })
   })
 
   it('agents-inspect without --agent is 400, and an id nothing has is 404', async () => {
@@ -11809,6 +11811,16 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
     expect(s.probe.mock.calls[0][0]).toMatchObject({ reviewer: { command: 'agy', args: ['acp'], preset: 'antigravity' }, cwd: 'D:/tmp/probe', platform: 'win32' })
   })
 
+  it('agents-check-record is the app’s own step: a shell, an agent session, an MCP client, a plugin and an app session are all 403', async () => {
+    const s = setup({ registrations: [AGY] })
+    const args = { id: 'ext_0a1b2c3d', clear: true }
+    for (const caller of [s.person, { sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'mcp' as const }, { sessionId: '', role: 'plugin' as const }, { sessionId: 'sess_app', role: 'app' as const }]) {
+      expect((await s.as(caller, 'agents-check-record', args)).status, JSON.stringify(caller)).toBe(403)
+    }
+    expect((await s.as({ sessionId: '', role: 'app' }, 'agents-check-record', args)).status).toBe(200)
+    noneStarted(s)
+  })
+
   it('a registration list that cannot be read answers 409 naming the file', async () => {
     const s = setup({
       settings: async () => {
@@ -11850,6 +11862,8 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
         expect(new Set(rows.map((x) => x.role))).toEqual(new Set(['worker', 'reviewer', 'coordinator']))
         expect(rows.find((x) => x.agentId === 'codex' && x.role === 'worker')).toMatchObject({ ref: 'acc1', eligible: true, status: 'supported' })
         expect(rows.find((x) => x.ref === 'ext_00c0ffee' && x.role === 'reviewer')).toMatchObject({ agentId: 'custom.ext_00c0ffee', eligible: true, status: 'unverified' })
+        // An internal reader of agents-list gets the plain rows: no state, found or lastCheck rides into the entries
+        expect(JSON.stringify(rows)).not.toMatch(/"(state|found|foundAt|lastCheck)"/)
       }
       noneStarted(s)
     })
@@ -12068,6 +12082,7 @@ describe('run-create --coordinator-agent and --worker-account', () => {
         ? {}
         : {
             agents: createHostAgents({
+              checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
               registrations: async () => [AGY, ACP],
               platform: 'win32',
               env: () => ({}),
@@ -12252,6 +12267,7 @@ describe('an agent coordinator is started where an account coordinator is', () =
     const deps = Object.assign(makeDeps(), {
       listAccounts: () => [{ id: 'acc_c', label: 'c', provider: 'claude' as const }],
       agents: createHostAgents({
+        checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
         registrations: async () => [AGY],
         platform: 'win32',
         env: () => ({}),
@@ -12495,6 +12511,7 @@ describe('an agent coordinator is started where an account coordinator is', () =
   it('run-create refuses a hidden registration as the coordinator agent, as it refuses an unknown one', async () => {
     const deps = setup()
     deps.agents = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
       registrations: async () => [{ ...AGY, hidden: true }],
       platform: 'win32',
       env: () => ({}),
@@ -12547,6 +12564,7 @@ describe('tasks-delegate (task-delegate)', () => {
   const person: Caller = { sessionId: '', role: 'cli' }
   const agentsFor = () =>
     createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
       registrations: async () => [EXT],
       platform: 'win32',
       env: () => ({}),
@@ -13188,6 +13206,7 @@ describe('task-create --reviewer (universal agents Task 18)', () => {
   })
   const setup = (initial: OrchState) => {
     const agents = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
       registrations: async () => [EXT],
       platform: 'win32',
       env: () => ({}),
@@ -13311,6 +13330,7 @@ describe('tasks-review (task-review)', () => {
   const EXT_B: ExternalReviewer = { id: 'ext_0000000b', name: 'Agent B', command: '/opt/b', args: ['--acp'] }
   const agentsFor = () =>
     createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
       registrations: async () => [EXT_A, EXT_B],
       platform: 'win32',
       env: () => ({}),
@@ -13625,6 +13645,7 @@ describe('--require-different-model on task-create, tasks add and tasks delegate
       runs: [{ id: 'rD', jobId: 'jD', ordinal: 1, createdAt: NOW }]
     }
     const agents = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
       registrations: async () => [EXT],
       platform: 'win32',
       env: () => ({}),

@@ -87,6 +87,7 @@ import { localDoor, remoteDoor, type OrchDoor } from './lib/orchDoor'
 import { deleteRun, pauseRun, restartCoordinator as restartRunCoordinator, resumeRun, type ActionUi } from './lib/jobActions'
 import { ResumeStrategySettings } from './components/ResumeStrategySettings'
 import { ReviewerSettings } from './components/ReviewerSettings'
+import { AgentListSettings } from './components/AgentListSettings'
 import { GithubSettings } from './components/GithubSettings'
 import { KubernetesSettings } from './components/KubernetesSettings'
 import { LanguageServerSettings } from './components/LanguageServerSettings'
@@ -99,6 +100,10 @@ import { ConfirmHost } from './components/ConfirmHost'
 import { CliMissingScreen } from './components/CliMissingScreen'
 import { CliInstallRows } from './components/CliInstallRows'
 import { FirstRunDialog } from './components/FirstRunDialog'
+import { FirstSessionGuide } from './components/FirstSessionGuide'
+import { hasSessionTab, readGuideAgents, type GuideAgent } from './lib/firstSessionGuide'
+import { hasPickableAgent, loadAgentPickData, pickableAtOnce } from './lib/sessionPick'
+import { entryOf, type EntryFacts } from './lib/appEntry'
 import type {
   OpenSessionTask,
   OrchHostGate,
@@ -804,6 +809,13 @@ export default function App(): React.JSX.Element {
     lastSessionIdRef.current = activeSessionId
   const [showNew, setShowNew] = useState(false)
   const [newSessionCwd, setNewSessionCwd] = useState<string | null>(null) // prefill for WorktreePanel's 'start session'
+  // The agent and kind the New Session dialog opens on, from Settings › 에이전트 목록 (openAgentTerminalDialog), with the key
+  // that mounts it afresh. For that one dialog only: a later New Session opens as before.
+  const [newSessionSeed, setNewSessionSeed] = useState<{ key: number; pick: { kind: 'agent'; id: string }; kind: SessionKind } | null>(null)
+  const newSessionKey = useRef(0)
+  useEffect(() => {
+    if (!showNew) setNewSessionSeed(null)
+  }, [showNew])
   // Two different questions, deliberately kept apart (the same split session/startBlocked.ts explains
   // for the new-session dialog). `cli` is runnability — `claude --version` actually ran and printed
   // this — and it is asked with no folder, so it answers for the app's own working directory and
@@ -811,6 +823,10 @@ export default function App(): React.JSX.Element {
   // `cliInstalled` is existence, asked of the machine's PATH and independent of any folder.
   const [cli, setCli] = useState<{ claude: CliStatus; codex: CliStatus } | null>(null)
   const [cliInstalled, setCliInstalled] = useState<{ claude: boolean; codex: boolean } | null>(null)
+  // The entry gate's other half (agents screen design 4.4): whether New Session has an agent to pick, read at once and
+  // again after the startup search (lib/appEntry.ts says what each part means). With Claude or Codex present it decides
+  // nothing, so nothing waits on it.
+  const [agentEntry, setAgentEntry] = useState<Omit<EntryFacts, 'cliInstalled'>>({ pickableNow: null, searchDone: false, pickableAfter: false })
   const [appVersion, setAppVersion] = useState('')
   const [hostStatus, setHostStatus] = useState<HostStatus | null>(null)
   /** What the Host says it is holding, or null while it has not said — which is the state this
@@ -997,6 +1013,7 @@ export default function App(): React.JSX.Element {
     | 'appearance'
     | 'accounts'
     | 'creativeHub'
+    | 'agentList'
     | 'agent'
     | 'cli'
     | 'hiw'
@@ -1045,6 +1062,20 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (!showSettings || settingsTab !== 'security') setFindingsFocus(false)
   }, [showSettings, settingsTab])
+  /** Settings › 에이전트 목록's + 직접 등록: a nonce that takes Settings › 에이전트 › 검토자 to its add form. Dropped once the agent
+   *  tab is left, since the group mounts afresh with each visit and a nonce it still had would ask again. */
+  const [reviewerAddFocus, setReviewerAddFocus] = useState(0)
+  useEffect(() => {
+    if (!showSettings || settingsTab !== 'agent') setReviewerAddFocus(0)
+  }, [showSettings, settingsTab])
+  /** Settings › 에이전트 목록's [터미널 열기] (agents screen design 3.2): New Session on that agent in the Terminal kind, which
+   *  the person still starts there. The new key mounts the dialog afresh even when it was already open under Settings, so
+   *  the seed applies (controller ruling R4); what was typed there goes, for an explicit action. */
+  const openAgentTerminalDialog = (id: string): void => {
+    setShowSettings(false)
+    setNewSessionSeed({ key: ++newSessionKey.current, pick: { kind: 'agent', id }, kind: 'terminal' })
+    setShowNew(true)
+  }
   /** A Job or Run a finding's button asked for, opened once the Jobs view has its project's list (the effect by the
    *  detail's below). */
   const [jobToOpen, setJobToOpen] = useState<string | null>(null)
@@ -1095,6 +1126,11 @@ export default function App(): React.JSX.Element {
    *  False only on a machine with no settings file at all, so an update never sees the modal
    *  (main/appSettingsStore.ts's firstRunAsked carries the whole rule). */
   const [firstRunAsked, setFirstRunAsked] = useState<boolean | null>(null)
+  /** Whether a session has ever been made here (main/appSettingsStore.ts's firstSessionMade): the empty screen's guide shows
+   *  while it is false. null until read, so nothing flashes in front of an existing user. */
+  const [firstSessionMade, setFirstSessionMade] = useState<boolean | null>(null)
+  /** What the guide lists; null until the agent list has arrived (a failed read leaves it null, so no guide). */
+  const [guideAgents, setGuideAgents] = useState<GuideAgent[] | null>(null)
   // Whether the Jobs sidebar view is showing — same convention as explorerOpen (toggleJobs mirrors
   // toggleExplorer below), just for the read-only orchestration view instead of the file tree.
   const [jobsOpen, setJobsOpen] = useState(() => savedAtStart?.panels.sidebar.view === 'jobs')
@@ -1495,6 +1531,10 @@ export default function App(): React.JSX.Element {
       .getFirstRunAsked()
       .then(setFirstRunAsked)
       .catch(() => setFirstRunAsked(true)) // could not tell — the quiet answer is the right one
+    void window.api.settings
+      .getFirstSessionMade()
+      .then(setFirstSessionMade)
+      .catch(() => setFirstSessionMade(true)) // could not tell — no guide is the quiet answer
     // A damaged settings file was reset at load, with permission prompts on. An error toast, because
     // it does not auto-dismiss: the person has to see that their settings changed.
     void announceSettingsRecovery(window.api.settings.takeRecoveryNotice, (key) => toast.error(tRef.current(key)))
@@ -3335,12 +3375,70 @@ export default function App(): React.JSX.Element {
   // is not on the machine: the + button went dead and no folder could be picked to prove otherwise.
   // That is the same mistake the new-session dialog's Start gate was caught making, one screen up.
   const anyCliInstalled = cliInstalled?.claude === true || cliInstalled?.codex === true
+  // Whether a registration New Session can pick is there, asked at once and beside the machine's Claude and Codex answer, so
+  // a person whose only agent is Antigravity or OpenCode is let in without waiting for the startup search (agents screen
+  // design 4.4). pickableAtOnce asks main's memory as it stands (agentAccounts.peek, ruling R17), not loadAgentPickData,
+  // which first awaits agentAccounts.state() and so that search: an absolute command answers by its file, and a bare preset
+  // name, not found until the search found it, leaves the answer to the search.
+  useEffect(() => {
+    let alive = true
+    void pickableAtOnce(window.api).then((now) => {
+      if (alive) setAgentEntry((e) => ({ ...e, pickableNow: now }))
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
+  // Claude and Codex both missing and nothing to pick at once: wait for the startup search, which registers Antigravity and
+  // OpenCode when it finds them, and read again. loadAgentPickData awaits agentAccounts.state(), which awaits that search,
+  // before it reads the registrations. Meanwhile the gate draws one line, not a screen the answer could take away.
+  useEffect(() => {
+    if (!cliInstalled || cliInstalled.claude || cliInstalled.codex || agentEntry.pickableNow !== false || agentEntry.searchDone) return
+    let alive = true
+    void loadAgentPickData(window.api).then(
+      (d) => {
+        if (alive) setAgentEntry((e) => ({ ...e, searchDone: true, pickableAfter: hasPickableAgent(d.regs, d.detection.commandExists) }))
+      },
+      () => {
+        if (alive) setAgentEntry((e) => ({ ...e, searchDone: true }))
+      }
+    )
+    return () => {
+      alive = false
+    }
+  }, [cliInstalled, agentEntry.pickableNow, agentEntry.searchDone])
+  // The gate's answer opens New Session too: the + button and the empty pane's start, for a person with no Claude or Codex
+  const agentsPickable = agentEntry.pickableNow === true || agentEntry.pickableAfter
+
+  // The first time the workbench has a session tab while the flag says none was ever made: every way a session tab appears
+  // lands here (hasSessionTab), and a file, preview or git tab opened first does not end the guide. Never written when the
+  // flag is already true. A failed write is left: the next start reads the flag still false and shows the guide again.
+  useEffect(() => {
+    if (firstSessionMade !== false || !hasSessionTab(layout)) return
+    setFirstSessionMade(true)
+    void window.api.settings.markFirstSessionMade().catch(() => {})
+  }, [firstSessionMade, layout])
+  // The guide's agents, read while the guide can show and the Host is connected, again when Settings closes (an account or
+  // agent may have been added) and each time the Host connects. On a new install's first start the Host is still starting,
+  // so a read then would fail with nothing to run it again; a read that fails is retried at the next connect.
+  // readGuideAgents reads main's data before the Host's list (its comment says why).
+  const hostConnected = hostStatus?.connected === true
+  useEffect(() => {
+    if (firstSessionMade !== false || layout || showSettings || !hostConnected) return
+    let alive = true
+    void readGuideAgents(window.api).then((agents) => {
+      if (alive && agents !== null) setGuideAgents(agents)
+    })
+    return () => {
+      alive = false
+    }
+  }, [firstSessionMade, layout, showSettings, hostConnected])
 
   /** A group's + button — moves the active group there first so the new session becomes that group's tab.
    *  spawn's placement reads activePaneIdRef, so this one line is enough. */
   // ... or a paired Runtime to start one on: a controller with no CLI of its own still starts remote sessions. Read at
   // the call: the paired list is state declared further down.
-  const canStart = (): boolean => canStartSession({ cliInstalled: anyCliInstalled, pairedRuntimes: pairedRuntimes.length })
+  const canStart = (): boolean => canStartSession({ cliInstalled: anyCliInstalled, pairedRuntimes: pairedRuntimes.length, agents: agentsPickable })
   const newInGroup = (paneId: string): void => {
     setActivePaneId(paneId)
     if (canStart()) setShowNew(true)
@@ -6519,8 +6617,9 @@ export default function App(): React.JSX.Element {
     window.api.notify.activeSession({ sessionId: activeRemoteKey ?? activeAgentId ?? activeAcpId ?? usageSessionId ?? null })
   }, [usageSessionId, activeRemoteKey, activeAgentId, activeAcpId])
 
-  // Only when neither CLI is present is there nothing to launch. With one of the two installed the app
-  // opens as usual, and the new-session dialog blocks the accounts whose CLI is missing.
+  // Only when neither CLI is present, and no registered agent can be picked either, is there nothing to
+  // launch. With one of the two installed the app opens as usual, and the new-session dialog blocks the
+  // accounts whose CLI is missing.
   //
   // "Present" means installed, which is why this reads `cliInstalled` and not `cli`. A CLI a toolchain
   // manager refuses to run in the app's own working directory is installed; answering "neither CLI is
@@ -6533,21 +6632,58 @@ export default function App(): React.JSX.Element {
   // — lives in CliMissingScreen.tsx. (That line used to say "why it is English-only", which the
   // screen has not been for some time: it follows the stored language and offers a switch, because
   // the rail that normally holds one is not drawn here.)
-  if (cliInstalled && !cliInstalled.claude && !cliInstalled.codex) {
+  //
+  // The agents (agents screen design 4.4): a person whose only agents are Antigravity or OpenCode has
+  // something to launch too, so with both CLIs missing the screen covers the app only while New
+  // Session has no agent to pick (hasPickableAgent, the rule its list marks `missing` by, so getting
+  // past this screen never leads to a + with nothing to pick). A registration whose command main
+  // already knows is there lets the person in at once. Without one, the startup search may still
+  // register one or find its program, so until it answers the title bar and one line are drawn
+  // instead of either screen: the install screen shown and taken away when the search finds
+  // Antigravity, or the workbench shown and taken away when it finds nothing, is the flash this
+  // avoids. Which of the three is drawn is entryOf's (lib/appEntry.ts).
+  // Before the machine answers about Claude and Codex the workbench is drawn, as it always was, so a
+  // person who has either one waits for nothing.
+  //
+  // [다시 찾기] on the install screen, after main's search ran again: the agents read again, and Claude
+  // and Codex asked of the machine's PATH again and handed back as onFound hands an install back (a
+  // program installed by hand from the shown command is found the same way). Either one found takes
+  // the screen away. Unlike onFound it leaves `cli` as it is: that is a `claude --version` run, and
+  // [다시 찾기] runs no agent program (ruling R16).
+  const searchAgainOnInstallScreen = async (): Promise<boolean> => {
+    const [d, installed] = await Promise.all([
+      loadAgentPickData(window.api).catch(() => null),
+      window.api.system.checkCliInstalled().catch(() => null)
+    ])
+    const agents = d !== null && hasPickableAgent(d.regs, d.detection.commandExists)
+    if (agents) setAgentEntry((e) => ({ ...e, searchDone: true, pickableAfter: true }))
+    const cliFound = installed !== null && (installed.claude || installed.codex)
+    if (cliFound) setCliInstalled(installed)
+    return agents || cliFound
+  }
+  const entry = entryOf({ cliInstalled, ...agentEntry })
+  if (entry !== 'workbench') {
     return (
       <div className="app">
-        {/* 0, not runningCount: this screen renders no ConfirmHost, so a close confirmation would
+        {/* 0, not runningCount: neither view renders a ConfirmHost, so a close confirmation would
             never be answered and the close button would stop working entirely. */}
         <Titlebar isMax={isMax} update={update} runningCount={0} onInstall={() => void installUpdate()} />
         {/* The gate above reads `cliInstalled`, so that is what the screen hands back. `cli` is
             refreshed alongside it: Settings reads the version strings off it, and leaving it on the
             pre-install answer would have it still saying "not detected" for a CLI now installed. */}
-        <CliMissingScreen
-          onFound={(installed) => {
-            setCliInstalled(installed)
-            void window.api.system.checkCli().then(setCli)
-          }}
-        />
+        {entry === 'searching' ? (
+          <div className="cli-missing">
+            <p>{t('agentSearch.searching')}</p>
+          </div>
+        ) : (
+          <CliMissingScreen
+            onFound={(installed) => {
+              setCliInstalled(installed)
+              void window.api.system.checkCli().then(setCli)
+            }}
+            onSearchAgain={searchAgainOnInstallScreen}
+          />
+        )}
       </div>
     )
   }
@@ -7212,15 +7348,30 @@ export default function App(): React.JSX.Element {
                   place. Same guard as a group's '+' (newInGroup): with no CLI, pressing it does not open
                   the dialog */}
               {!layout && (
-                <button
-                  className="placeholder primary"
-                  disabled={!canStart()}
-                  onClick={() => {
-                    if (canStart()) setShowNew(true)
-                  }}
-                >
-                  {t('session.placeholder.start')}
-                </button>
+                <div style={{ margin: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+                  {firstSessionMade === false && guideAgents !== null && (
+                    <FirstSessionGuide
+                      agents={guideAgents}
+                      onOpenAgentList={() => {
+                        setSettingsTab('agentList')
+                        setShowSettings(true)
+                      }}
+                      onOpenAccounts={() => {
+                        setSettingsTab('accounts')
+                        setShowSettings(true)
+                      }}
+                    />
+                  )}
+                  <button
+                    className="placeholder primary"
+                    disabled={!canStart()}
+                    onClick={() => {
+                      if (canStart()) setShowNew(true)
+                    }}
+                  >
+                    {t('session.placeholder.start')}
+                  </button>
+                </div>
               )}
             </div>
             {/* 아래쪽 패널의 자리. 예전에는 탐색기 페인 안에 있었고 이름도 그랬지만, 이 패널은 탐색기의
@@ -7609,8 +7760,11 @@ export default function App(): React.JSX.Element {
       </div>
       {showNew && (
         <NewSessionDialog
+          key={newSessionSeed?.key ?? 0}
           accounts={accounts}
           defaultSessionKind={defaultSessionKind}
+          initialPick={newSessionSeed?.pick}
+          initialKind={newSessionSeed?.kind}
           runningCount={runningCount}
           initialCwd={newSessionCwd}
           // The promise is passed straight through — the dialog awaits it to show a start-pending state
@@ -7641,6 +7795,13 @@ export default function App(): React.JSX.Element {
             setNewSessionCwd(null)
             openAgentTerminal(tab, pending)
           }}
+          // The picker's last row: Settings › 에이전트 목록 above this dialog, which stays open under it. Settings is drawn
+          // after this dialog with the same backdrop layer, so it is on top; closing it hands the keys back here
+          onOpenAgentList={() => {
+            setSettingsTab('agentList')
+            setShowSettings(true)
+          }}
+          settingsOpen={showSettings}
           onCancel={() => {
             // Cancels the split Ctrl+\ reserved — closing the dialog leaves no empty pane
             pendingSplitRef.current = null
@@ -7755,6 +7916,9 @@ export default function App(): React.JSX.Element {
                     ['appearance', t('settings.tab.appearance')],
                     ['accounts', t('settings.tab.accounts')],
                     ['creativeHub', t('settings.tab.creativeHub')],
+                    // Every agent Astera knows, with its state and next step (agents screen design 4.1), right before the
+                    // agent tab whose 검토자 group holds the registrations it acts on.
+                    ['agentList', t('settings.tab.agentList')],
                     // 에이전트와 How It Works — 둘 다 일반에서 갈라져 나왔고, 계정 바로 뒤가
                     // 제자리다: 어느 계정으로 무엇을 띄울지 정한 다음에 오는 이야기다.
                     // How It Works 의 이름은 사이드바·탭과 같은 키를 쓴다(새 문구를 만들지 않는다).
@@ -7869,6 +8033,16 @@ export default function App(): React.JSX.Element {
                     <McpSettings cliStatus={cliInstallStatus} />
                   </div>
                 )}
+                {settingsTab === 'agentList' && (
+                  <AgentListSettings
+                    onOpenAccounts={() => setSettingsTab('accounts')}
+                    onAddCustom={() => {
+                      setSettingsTab('agent')
+                      setReviewerAddFocus((n) => n + 1)
+                    }}
+                    onOpenTerminal={openAgentTerminalDialog}
+                  />
+                )}
                 {settingsTab === 'agent' && (
                   <div className="settings-stack">
                     {/* 권한 모드 — 이 탭의 첫 칸이다. 이 토글이 정하는 것은 Job 워커가 승인을
@@ -7904,7 +8078,7 @@ export default function App(): React.JSX.Element {
                         켜질 때 함께 움직인다(spec §3). 그 둘이 한 컴포넌트인 이유는 그 파일에 있다. */}
                     <ResumeStrategySettings />
                     {/* 검토자 — 검토를 요청한 Task 를 누가 검토하는가. 자동(상대 쪽 모델) 또는 등록한 외부 검토자 */}
-                    <ReviewerSettings />
+                    <ReviewerSettings focusAdd={reviewerAddFocus} />
                     {/* Agent browser — same settings-row/settings-hint/label shape and the same
                         optimistic-update-then-revert as the two above. Off by default: it installs a
                         skill into every account and starts the local server. */}

@@ -314,6 +314,8 @@ const api = {
     setTheme: invoke('settings.setTheme'),
     getFirstRunAsked: invoke('settings.getFirstRunAsked'),
     markFirstRunAsked: invoke('settings.markFirstRunAsked'),
+    getFirstSessionMade: invoke('settings.getFirstSessionMade'),
+    markFirstSessionMade: invoke('settings.markFirstSessionMade'),
     takeRecoveryNotice: invoke('settings.takeRecoveryNotice'),
     getDefaultSessionKind: invoke('settings.getDefaultSessionKind'),
     setDefaultSessionKind: invoke('settings.setDefaultSessionKind')
@@ -464,8 +466,12 @@ const api = {
   agentTerminal: {
     list: invoke('agentTerminal.list')
   },
+  agentList: {
+    read: invoke('agentList.read')
+  },
   agentAccounts: {
     state: invoke('agentAccounts.state'),
+    peek: invoke('agentAccounts.peek'),
     refresh: invoke('agentAccounts.refresh'),
     usage: invoke('agentAccounts.usage')
   },
@@ -757,6 +763,7 @@ const api = {
     retryWithBypass: invoke('chat.retryWithBypass')
   },
   platform: process.platform,
+  arch: process.arch,
   win: {
     minimize: () => ipcRenderer.send('win.minimize'),
     maximizeToggle: () => ipcRenderer.send('win.maximizeToggle'),

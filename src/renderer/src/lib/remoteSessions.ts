@@ -267,8 +267,9 @@ export function createRemoteAnswer(call: Call, runtimeId: string, sessionId: str
   }
 }
 
-/** Whether a new session can be started from here at all: with an agent CLI on this machine, or a paired Runtime to
- *  start it on (a controller needs no CLI of its own). The dialog says the rest. */
-export function canStartSession(o: { cliInstalled: boolean; pairedRuntimes: number }): boolean {
-  return o.cliInstalled || o.pairedRuntimes > 0
+/** Whether a new session can be started from here at all: with an agent CLI on this machine, a paired Runtime to start
+ *  it on (a controller needs no CLI of its own), or a registered agent New Session can pick (`agents`, agents screen design
+ *  4.4: a person whose only agents are Antigravity or OpenCode). The dialog says the rest. */
+export function canStartSession(o: { cliInstalled: boolean; pairedRuntimes: number; agents?: boolean }): boolean {
+  return o.cliInstalled || o.pairedRuntimes > 0 || o.agents === true
 }

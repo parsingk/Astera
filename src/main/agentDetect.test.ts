@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createAgentDetection } from './agentDetect'
+import type { AgentSearchRecord } from '../core/agents/agentSearch'
 import { reviewerSettingsOf, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
 
 const AGY = 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe'
@@ -10,16 +11,23 @@ const seq = (): (() => string) => {
 }
 const detectedAgy: ExternalReviewer = { id: 'ext_00000001', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' }
 
-function harness(o: { reviewers?: ExternalReviewer[]; located?: Partial<Record<'agy' | 'opencode', string | null>>; files?: string[]; failSave?: boolean } = {}) {
+type Acp = 'agy' | 'opencode' | 'gemini' | 'copilot' | 'dsh'
+function harness(o: { reviewers?: ExternalReviewer[]; located?: Partial<Record<Acp, string | null>>; native?: Partial<Record<'claude' | 'codex', string | null>>; files?: string[]; failSave?: boolean; failSearch?: boolean; reverse?: boolean } = {}) {
   let settings: ReviewerSettings = { reviewers: o.reviewers ?? [], reviewBy: null }
-  const located = { agy: AGY, opencode: OC, ...o.located }
+  const located: Partial<Record<Acp, string | null>> = { agy: AGY, opencode: OC, ...o.located }
   const calls: string[] = []
   const log: string[] = []
+  const native = { claude: null, codex: null, ...o.native }
+  const written: AgentSearchRecord[] = []
+  const pending: Array<() => void> = []
+  const later = <T,>(v: T): Promise<T> => o.reverse ? new Promise((r) => pending.push(() => r(v))) : Promise.resolve(v)
   const files = new Set(o.files ?? [AGY, OC])
   const port = createAgentDetection({
     platform: 'win32',
     env: { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' },
-    locate: async (p) => { calls.push(p); return located[p] ?? null },
+    locate: (p) => { calls.push(p); return later(located[p] ?? null) },
+    locateNative: (c) => { calls.push(c); return later(native[c]) },
+    writeSearch: async (r) => { if (o.failSearch) throw new Error('nope'); written.push(r) },
     exists: (f) => files.has(f),
     settings: {
       get: () => settings,
@@ -29,7 +37,7 @@ function harness(o: { reviewers?: ExternalReviewer[]; located?: Partial<Record<'
     now: () => new Date('2026-12-11T00:00:00Z'),
     log: (m) => log.push(m)
   })
-  return { port, calls, log, get settings() { return settings } }
+  return { port, calls, log, written, pending, get settings() { return settings } }
 }
 
 describe('createAgentDetection', () => {
@@ -92,13 +100,35 @@ describe('createAgentDetection', () => {
     const h = harness({ reviewers: [typed], located: { agy: null, opencode: null }, files: ['D:\\tools\\agy.exe'] })
     expect((await h.port.state()).commandExists['ext_0000000a']).toBe(true)
   })
+  // Ruling R17: the entry gate asks at once whether a registration's command is there. peek answers main's memory as it
+  // stands while a search is still under way, and starts none: an absolute command by its file, a bare preset name as not
+  // found until a search found it.
+  it('peek answers at once while a search runs: an absolute command by its file, a bare preset name as not found yet', async () => {
+    const there: ExternalReviewer = { id: 'ext_0000000a', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' }
+    const gone: ExternalReviewer = { id: 'ext_0000000b', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode', source: 'detected' }
+    const bare: ExternalReviewer = { id: 'ext_0000000c', name: 'agy', command: 'agy', args: ['acp'] }
+    const h = harness({ reviewers: [there, gone, bare], files: [AGY], reverse: true })
+    const search = h.port.refresh()
+    let stateAnswered = false
+    void h.port.state().then(() => (stateAnswered = true))
+    await Promise.resolve()
+    const peek = h.port.peek()
+    expect(peek.commandExists).toEqual({ [there.id]: true, [gone.id]: false, [bare.id]: false })
+    expect(peek.searchedAt).toBeNull()
+    // The search's own seven lookups, and nothing asked for peek; state still waits for the search
+    expect(h.calls).toHaveLength(7)
+    expect(stateAnswered).toBe(false)
+    h.pending.splice(0).forEach((r) => r())
+    await search
+    expect(h.calls).toHaveLength(7)
+  })
   it('a second refresh while one runs shares it, and state waits for it without a search of its own', async () => {
     const h = harness()
     const a = h.port.refresh()
     const b = h.port.refresh()
     const s = h.port.state()
     await Promise.all([a, b, s])
-    expect(h.calls).toHaveLength(2)
+    expect(h.calls).toHaveLength(7)
   })
   it('at ten registrations it adds nothing and logs it', async () => {
     const reviewers = Array.from({ length: 10 }, (_, i) => ({ id: `ext_1000000${i}`, name: `C${i}`, command: 'copilot', args: ['--acp'] }))
@@ -114,5 +144,32 @@ describe('createAgentDetection', () => {
     expect(st.searchedAt).not.toBeNull()
     expect(h.log.some((l) => l.includes('could not be saved') && l.includes('EIO'))).toBe(true)
     await expect(h.port.state()).resolves.toBeTruthy()
+  })
+  it('all seven lookups start before any finishes, and the record holds found paths and nulls', async () => {
+    const GEM = 'C:\\Users\\me\\AppData\\Roaming\\npm\\gemini.exe'
+    const h = harness({ reverse: true, located: { gemini: GEM }, files: [AGY, OC, GEM], native: { claude: 'C:\\bin\\claude.exe' } })
+    const p = h.port.refresh()
+    await Promise.resolve()
+    expect(h.calls).toHaveLength(7)
+    expect(new Set(h.calls)).toEqual(new Set(['claude', 'codex', 'agy', 'opencode', 'gemini', 'copilot', 'dsh']))
+    for (const done of [...h.pending].reverse()) done()
+    await p
+    expect(h.written).toEqual([{
+      searchedAt: '2026-12-11T00:00:00.000Z',
+      programs: { claude: 'C:\\bin\\claude.exe', codex: null, agy: AGY, opencode: OC, gemini: GEM, copilot: null, dsh: null }
+    }])
+  })
+  it('a found gemini is written but never registered', async () => {
+    const GEM = 'C:\\tools\\gemini.exe'
+    const h = harness({ located: { gemini: GEM }, files: [AGY, OC, GEM] })
+    await h.port.refresh()
+    expect(h.written[0].programs.gemini).toBe(GEM)
+    expect(h.settings.reviewers.map((r) => r.preset)).toEqual(['antigravity', 'opencode'])
+  })
+  it('a search file that cannot be written is logged and refresh still answers', async () => {
+    const h = harness({ failSearch: true })
+    const st = await h.port.refresh()
+    expect(st.presets.antigravity.found).toBe(true)
+    expect(h.log.some((l) => l.includes('agent-search.json could not be written'))).toBe(true)
   })
 })

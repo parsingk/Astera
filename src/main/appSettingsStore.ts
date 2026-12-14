@@ -176,6 +176,10 @@ export class AppSettingsStore {
    * means a first run.
    */
   private firstRunAsked = true
+  /** Whether a session has ever been made here: the empty screen's first-session guide shows until it has. Same rule as
+   *  firstRunAsked and for the same reason: no settings file means a new install, a file without the key means an
+   *  existing one that must never see the guide, and the file says so only while it is false. */
+  private firstSessionMade = true
   /** Desktop notifications, one flag per event. Written and read as one object, so the four move
    *  together and there is one place that knows what a missing file means. */
   private desktopNotify: DesktopNotifySettings = { ...DESKTOP_NOTIFY_DEFAULTS }
@@ -281,6 +285,7 @@ export class AppSettingsStore {
       // question is still open, which is what a first run that wrote settings before answering leaves
       // behind. See the field's own note for why the absence means the opposite here.
       this.firstRunAsked = (parsed as { firstRunAsked?: unknown }).firstRunAsked !== false
+      this.firstSessionMade = (parsed as { firstSessionMade?: unknown }).firstSessionMade !== false
       return { recovered: false }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -317,6 +322,7 @@ export class AppSettingsStore {
         // No settings file at all: nobody has used this app on this machine yet. The one state the
         // first-run question is for.
         this.firstRunAsked = false
+        this.firstSessionMade = false
         return { recovered: false }
       }
       await fs.copyFile(this.filePath, this.filePath + '.bak').catch(() => {})
@@ -364,6 +370,7 @@ export class AppSettingsStore {
       // A file that could not be read is still a file: this person has used the app before, and a
       // corrupt settings file is not a reason to put a first-run question in front of them.
       this.firstRunAsked = true
+      this.firstSessionMade = true
       this.recoveryNotice = true
       // Written back now rather than at the next setting change: the CLI and the Host refuse a
       // damaged file and tell the person to open Astera to repair it, so opening Astera has to leave a
@@ -712,6 +719,17 @@ export class AppSettingsStore {
     await this.persist()
   }
 
+  /** Whether this installation has ever had a session in the workbench. */
+  getFirstSessionMade(): boolean {
+    return this.firstSessionMade
+  }
+
+  /** The first session tab appeared: the guide is not shown again. */
+  async markFirstSessionMade(): Promise<void> {
+    this.firstSessionMade = true
+    await this.persist()
+  }
+
   async setDefaultSessionKind(kind: SessionKind): Promise<void> {
     this.defaultSessionKind = kind
     await this.persist()
@@ -769,6 +787,7 @@ export class AppSettingsStore {
       theme?: string
       defaultSessionKind?: SessionKind
       firstRunAsked?: false
+      firstSessionMade?: false
     } = {}
     if (this.lang) data.lang = this.lang
     if (this.dismissedCampaignId) data.dismissedCampaignId = this.dismissedCampaignId
@@ -798,6 +817,8 @@ export class AppSettingsStore {
     // below — and here it carries the difference between a new install and an old one, so an absent
     // key has to keep meaning "asked". See the field's own note.
     if (this.firstRunAsked === false) data.firstRunAsked = false
+    // Same one-sided rule: an absent key means an existing installation, so a new one has to say so.
+    if (this.firstSessionMade === false) data.firstSessionMade = false
     // Written only when it is off, for the same reason githubPolling is: the default belongs in one
     // place, and that place is load's narrowing.
     if (this.agentPermissionMode === 'manual') data.agentPermissionMode = 'manual'

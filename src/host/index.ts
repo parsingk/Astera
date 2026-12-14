@@ -113,6 +113,8 @@ import { loadSlackSdk } from './slackSdk'
 import { composeHostSlack, type HostSlackWiring } from './slackWiring'
 import { createHostSpawner } from './spawner'
 import { createHostAgents } from './agents'
+import { createAgentChecksStore } from '../core/agents/agentChecksFile'
+import { readAgentSearch } from '../core/agents/agentSearchFile'
 import { readReviewerSettings } from '../core/settings/externalReviewersFile'
 import { createLaunchGate } from '../core/agents/launchGate'
 import { agentTrust } from '../core/agents/trust'
@@ -1421,8 +1423,11 @@ async function main(): Promise<void> {
       },
       spawn: nodeProcFactory,
       clientVersion: hostVersion,
+      checks: createAgentChecksStore(profilePaths(profileDir).agentChecks),
       launch,
-      trusted: (all) => trust.trusted(all)
+      trusted: (all) => trust.trusted(all),
+      search: () => readAgentSearch(profilePaths(profileDir).agentSearch),
+      stored: (regs) => agentSecrets(agentStore).stored(regs)
     }),
     // The ACP agent sessions and their permission cards (S5 Task 9): `sessions create --agent`, and the sessions and chats
     // commands of an `acp_` id

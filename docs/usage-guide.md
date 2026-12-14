@@ -138,6 +138,57 @@ Antigravity coordinator's row in the Run and Job forms. It is off unless you tic
 one message to continue, only when the agent is idle and shows no prompt. No resume through a real
 reset has been observed yet, so treat it as a preview.
 
+### Check your agents in the agent list
+
+**Settings → Agent list** shows every agent Astera knows: Claude Code, Codex, the ACP agents that
+come with Astera, and the agents you added yourself. Each row shows what kind of agent it is and
+where it stands: for example **2 accounts** or **No account** for Claude Code and Codex, and
+**Not installed**, **Installed** (found on this computer but not registered yet), **Needs
+confirmation**, **Not tested yet**, **Sign in needed**, **Ready** or **Error** with the time of its
+last test for the others. Agents you can use come first, then the ones that need a step from you,
+then installed agents that are not registered, then the ones that are not installed.
+
+Use **All**, **Installed**, **Available** and **Added by you** to narrow the list, and **Search** to
+find an agent by its name or its publisher. Click an agent's name to see what Astera knows about it,
+such as its path, the version its last test read, its confirmation and the result of its last test.
+Anything Astera does not know is left out rather than shown as unknown.
+
+Each row offers its next step:
+
+- **Install guide** shows the official install command for this computer with **Copy**, and
+  **Official docs**. Astera only shows and copies the command; it never runs it. Run it yourself,
+  then click **Search again**.
+- **Search again** looks again for the agent programs installed on this computer. It only asks
+  where they are and starts none of them. An Antigravity or OpenCode it finds is registered.
+- **Register** registers an installed agent. Astera first shows what it will run, and saves the
+  registration only when you click **Allow to run**.
+- **Confirm**, **Details** and **Test** work as they do under **Settings → Agents → Reviewer**.
+  **Test** connects to the agent and keeps the result for its row. Opening the list starts no agent.
+- **Open terminal** opens **New session** on that agent in a terminal, for an Antigravity or
+  OpenCode that asks you to sign in.
+- For Claude Code and Codex, **Install** uses Astera's installer and **Accounts** opens **Settings →
+  Accounts**. **+ Add your own** opens the form to register an agent of your own.
+
+The **Account** list in **New session** ends with **Agent list…**, which opens this list over the
+dialog. When you close Settings, the dialog reads the agents again. `astera agents list` gives the
+same states.
+
+### First start with Antigravity or OpenCode
+
+If neither Claude Code nor Codex is installed, Astera opens on a screen that offers to install them.
+Below them it shows Antigravity and OpenCode, each with **Show how to install**, which shows the
+official install command and docs. Astera does not install these two for you. After you install
+one, click **Search again**. A computer with only Antigravity or OpenCode now gets past this screen:
+once Astera finds one of them registered and ready to pick in **New session**, it opens the
+workbench.
+
+On a new install, until your first session opens, the empty workbench shows three steps above
+**+ Start a new session**: **Installed agents** lists the agents you can start, with **No account**
+next to Claude Code or Codex while it has no account, and a link to the agent list. **Sign in** says
+that an agent you use for the first time asks you to sign in during its first session. **First
+chat** points to the button below. The steps go away once a session opens, and an install that was
+in use before this version does not show them.
+
 ### What each agent supports
 
 <!-- agent-support-table:start -->

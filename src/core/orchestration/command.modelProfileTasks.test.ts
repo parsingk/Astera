@@ -69,6 +69,7 @@ function setup(initial: OrchState = jobState(), o: { port?: false; agents?: fals
         ? { agents: { command: async () => ({ status: 500, body: { error: 'the agents could not be read' } }) } }
         : {
           agents: createHostAgents({
+            checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
             registrations: async () => [OPENCODE, AGY],
             platform: 'win32',
             env: () => ({}),

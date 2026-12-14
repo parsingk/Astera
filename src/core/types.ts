@@ -21,6 +21,7 @@ import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, Kind
 import type { ReviewerSettings } from './settings/externalReviewers'
 import type { AgentConfirmAnswer, AgentSecretWrite, AgentStates } from './agents/trustView'
 import type { AgentDetection } from './agents/detect'
+import type { AgentRow } from './agents/view'
 import type { AgentUsageStore } from './agentTerminals/usage'
 import type { AgentLimitChoice } from './agentTerminals/limitChoice'
 import type { TextSearchAnswer } from './files/textMatch'
@@ -1842,6 +1843,11 @@ export interface CoreApi {
     getFirstRunAsked(): Promise<boolean>
     /** It has been put to them. Answering and dismissing are the same thing here: it asks once. */
     markFirstRunAsked(): Promise<void>
+    /** Whether a session has ever been made here. False only on a new install (no settings file); the empty screen's
+     *  first-session guide shows while it is false. */
+    getFirstSessionMade(): Promise<boolean>
+    /** The first session tab appeared. */
+    markFirstSessionMade(): Promise<void>
     /** True once after main's load recovered app-settings.json from a damaged file (settings reset,
      *  permission prompts on); asking clears it. */
     takeRecoveryNotice(): Promise<boolean>
@@ -2181,9 +2187,18 @@ export interface CoreApi {
      *  `agentTerminal:created` went out (a restart takes them back before the renderer listens). */
     list(): Promise<AgentTerminalHeld[]>
   }
+  /** The Host's agent list with each agent's state (agents-list), for the agents tab; main asks, the renderer never sends
+   *  the Host command. */
+  agentList: {
+    read(): Promise<{ ok: true; rows: AgentRow[] } | { ok: false; error: string }>
+  }
   /** Where Antigravity and OpenCode are, as main last searched (S5c). `state` starts no search; `refresh` runs one. */
   agentAccounts: {
     state(): Promise<AgentDetection>
+    /** Main's memory as it stands, without waiting for a search under way as `state` does (ruling R17: the entry gate's
+     *  question at once). An absolute command answers by its file, a bare preset name as not found until a search found it.
+     *  Starts no search and runs nothing. */
+    peek(): Promise<AgentDetection>
     refresh(): Promise<AgentDetection>
     /** Antigravity's last quota per registration, as the Host kept it in the profile; empty when it kept none. */
     usage(): Promise<AgentUsageStore>
@@ -2864,6 +2879,9 @@ export type RendererApi = CoreApi & {
    *  convention. Do not fix it with `/// <reference types="node" />`: that drags the entire node
    *  global into the web compilation unit.) */
   platform: string
+  /** This computer's CPU architecture (process.arch), a string for the reason `platform` is one: Settings › 에이전트 목록's
+   *  이 PC line names it beside the OS. */
+  arch: string
   win: WindowApi
   app: AppControlApi
   keys: KeysApi

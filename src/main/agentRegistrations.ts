@@ -3,6 +3,8 @@
 // starts passes. main is the only writer of confirmations besides the Host's one-time marking (trust.ts createKey). Secret
 // values go into the agent store and never come back: what this answers carries names only.
 import type { ReviewerProbe } from '../core/acp/probeTypes'
+import type { AgentRow } from '../core/agents/view'
+import { contentHashOf } from '../core/agents/agentChecks'
 import { agentSecrets } from '../core/agents/agentSecrets'
 import { agentSecretStore } from '../core/agents/agentStore'
 import { createLaunchGate, type LaunchGate } from '../core/agents/launchGate'
@@ -10,6 +12,7 @@ import { applyRegistrationEnv, secretNamesOf, secretValueProblem } from '../core
 import { AgentTrustUnavailable, agentTrust } from '../core/agents/trust'
 import { canonicalOf, type AgentConfirmAnswer, type AgentSecretWrite, type AgentStates } from '../core/agents/trustView'
 import type { CredentialUse } from '../core/audit/types'
+import { redactSecrets } from '../core/remote/redact'
 import type { SecretStore } from '../core/secrets/secretStore'
 import {
   EXTERNAL_AGENT_ID, MAX_EXTERNAL_REVIEWERS, narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings
@@ -42,6 +45,10 @@ export function createAgentRegistrations(d: {
   appSettings: { getReviewerSettings(): ReviewerSettings; setReviewerSettings(v: ReviewerSettings): Promise<ReviewerSettings> }
   recordUse?: (u: AgentUse) => void
   log(m: string): void
+  /** Called after a save that wrote secret values succeeded, with the distinct ids they were for: a Test answer recorded for
+   *  them no longer says anything about the new values. The save answers after what it returns settles, so a list read
+   *  after the answer no longer shows that record; a failure there is logged and the save still answers. */
+  onSecretsSaved?: (ids: string[]) => void | Promise<void>
   /** Test injection: the agent store, else the profile's (agentSecretStore). */
   store?: SecretStore
 }): AgentRegistrations {
@@ -127,6 +134,13 @@ export function createAgentRegistrations(d: {
       if (confirmed.length > 0) await trust.confirm(confirmed)
       const settings = await d.appSettings.setReviewerSettings(next)
       await tidy(settings.reviewers)
+      if (o.secrets.length > 0 && d.onSecretsSaved) {
+        try {
+          await d.onSecretsSaved([...new Set(o.secrets.map((w) => w.id))])
+        } catch (e) {
+          d.log(`agent registrations: onSecretsSaved failed (${messageOf(e)})`)
+        }
+      }
       return { settings, states: await states() }
     }),
 
@@ -224,6 +238,53 @@ export function hostAgentUseRecorder(d: { call: () => HostCall | null; log(m: st
   }
 }
 
+/** main's side of the Host's Test records (agents-check-record, app only): every Test answer goes there with the hash of the
+ *  registration it tested, and a changed secret clears the record. Never rejects; a failure is logged. `record` and `clear`
+ *  settle once the Host answered or the call failed, so the Test's answer and the secret save can wait for them and a list
+ *  read after that answer shows the change (ruling R13). A failed answer's message is redacted here as well: this process remembered
+ *  the secret values the gate handed the probe, the Host cannot know them. A refusal records nothing (the Host refuses it
+ *  too). */
+export function hostAgentCheckRecorder(d: { call: () => HostCall | null; log(m: string): void }): {
+  record(r: ExternalReviewer, p: ReviewerProbe): Promise<void>
+  clear(id: string): Promise<void>
+} {
+  const send = (id: string, args: Record<string, unknown>): Promise<void> => {
+    const failed = (why: string): void => d.log(`a Test record for ${id} could not be sent (${why})`)
+    const call = d.call()
+    if (call === null) return Promise.resolve(failed('the Host is not connected yet'))
+    try {
+      return call({ cmd: 'agents-check-record', args: { id, ...args }, sessionId: '' }).then(
+        (r) => {
+          if (r.status !== 200) failed(`the Host answered ${r.status}`)
+        },
+        (e: unknown) => failed(messageOf(e))
+      )
+    } catch (e) {
+      return Promise.resolve(failed(messageOf(e)))
+    }
+  }
+  return {
+    record: (r, p) => {
+      if (!p.ok && p.kind === 'refused') return Promise.resolve()
+      return send(r.id, { contentHash: contentHashOf(r), probe: p.ok ? p : { ...p, message: redactSecrets(p.message) } })
+    },
+    clear: (id) => send(id, { clear: true })
+  }
+}
+
+/** agentList.read: the Host's agents-list answers the rows as a bare array (the `{ agents }` wrapper is the CLI output
+ *  layer's, which a call from main does not go through). Never rejects. */
+export async function readAgentList(call: HostCall): Promise<{ ok: true; rows: AgentRow[] } | { ok: false; error: string }> {
+  try {
+    const r = await call({ cmd: 'agents-list', args: {}, sessionId: '' })
+    if (r.status !== 200) return { ok: false, error: `the Host answered ${r.status}` }
+    if (!Array.isArray(r.body)) return { ok: false, error: 'the Host answered no list of agents' }
+    return { ok: true, rows: r.body as AgentRow[] }
+  } catch (e) {
+    return { ok: false, error: messageOf(e) }
+  }
+}
+
 /** settings.testExternalReviewer: the saved registration `{ id }` names, through the launch gate first. A malformed
  *  argument, an id not saved and a refusal answer without anything started; otherwise `probe` runs with the registration's
  *  values over `baseEnv`, as a review's start has them. */
@@ -234,6 +295,9 @@ export async function testAgentRegistration(a: {
   baseEnv: NodeJS.ProcessEnv
   platform: NodeJS.Platform
   probe: (r: ExternalReviewer, env: NodeJS.ProcessEnv) => Promise<ReviewerProbe>
+  /** Every probe answer (never a refusal), for the Host's Test record. Waited for, so the answer comes once the record is in
+   *  (ruling R13). */
+  onAnswer?: (r: ExternalReviewer, p: ReviewerProbe) => void | Promise<void>
 }): Promise<ReviewerProbe> {
   const id = a.input !== null && typeof a.input === 'object' ? (a.input as Record<string, unknown>).id : undefined
   if (typeof id !== 'string' || !EXTERNAL_AGENT_ID.test(id)) return { ok: false, kind: 'protocol', message: 'invalid reviewer' }
@@ -245,5 +309,11 @@ export async function testAgentRegistration(a: {
     // The names of the secrets missing (never a value), for the screen to name them (ruling R6)
     return { ok: false, kind: 'refused', code, message, ...(details.missing !== undefined ? { missing: [...details.missing] } : {}) }
   }
-  return a.probe(r, applyRegistrationEnv({ ...a.baseEnv }, check.env, a.platform))
+  const answer = await a.probe(r, applyRegistrationEnv({ ...a.baseEnv }, check.env, a.platform))
+  try {
+    await a.onAnswer?.(r, answer)
+  } catch {
+    // a record that cannot be kept never changes what the Test answers
+  }
+  return answer
 }

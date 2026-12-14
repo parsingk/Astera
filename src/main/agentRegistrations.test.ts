@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  agentIdOf, confirmShownOf, createAgentRegistrations, hostAgentUseRecorder, saveOptionsOf, testAgentRegistration, type AgentRegistrations
+  agentIdOf, confirmShownOf, createAgentRegistrations, hostAgentCheckRecorder, hostAgentUseRecorder, readAgentList, saveOptionsOf, testAgentRegistration, type AgentRegistrations
 } from './agentRegistrations'
 import { canonicalOf } from '../core/agents/trustView'
 import { narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
@@ -349,6 +349,49 @@ describe('confirmShownOf', () => {
   })
 })
 
+describe('onSecretsSaved', () => {
+  it('is called once for one registration whose two secrets were written', async () => {
+    const onSecretsSaved = vi.fn()
+    const two: ReviewerSettings = { reviewers: [OLD, { ...NEW, env: [{ name: 'A_KEY', secret: true }, { name: 'B_KEY', secret: true }] }], reviewBy: null }
+    const r = createAgentRegistrations({ profileDir, appSettings, log: () => {}, onSecretsSaved })
+    await r.save(two, { confirm: [], secrets: [{ id: NEW.id, name: 'A_KEY', value: SECRET }, { id: NEW.id, name: 'B_KEY', value: SECRET }] })
+    expect(onSecretsSaved).toHaveBeenCalledExactlyOnceWith([NEW.id])
+  })
+  it('names both ids when two registrations had secrets written', async () => {
+    const onSecretsSaved = vi.fn()
+    const OLD2: ExternalReviewer = { ...OLD, env: [{ name: 'OLD_KEY', secret: true }] }
+    const two: ReviewerSettings = { reviewers: [OLD2, NEW], reviewBy: null }
+    const r = createAgentRegistrations({ profileDir, appSettings, log: () => {}, onSecretsSaved })
+    await r.save(two, { confirm: [], secrets: [{ id: OLD.id, name: 'OLD_KEY', value: SECRET }, { id: NEW.id, name: 'MY_API_KEY', value: SECRET }, { id: NEW.id, name: 'MY_API_KEY', value: SECRET }] })
+    expect(onSecretsSaved).toHaveBeenCalledExactlyOnceWith([OLD.id, NEW.id])
+  })
+  // Final fix F13: the save answers once the Host has cleared the old Test record, so the list read after it shows it gone
+  it('the save waits for what onSecretsSaved returns, and a failure there does not fail the save', async () => {
+    let cleared!: () => void
+    const onSecretsSaved = vi.fn(() => new Promise<void>((r) => (cleared = r)))
+    const r = createAgentRegistrations({ profileDir, appSettings, log: (m) => void logs.push(m), onSecretsSaved })
+    let done = false
+    const saving = r.save(withNew, { confirm: [], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] }).then(() => (done = true))
+    await vi.waitFor(() => expect(onSecretsSaved).toHaveBeenCalledTimes(1), { timeout: 10_000 })
+    // Long enough for the rest of the save (the states it answers with) to be done
+    await new Promise((res) => setTimeout(res, 100))
+    expect(done).toBe(false)
+    cleared()
+    await saving
+    expect(done).toBe(true)
+    const failing = createAgentRegistrations({ profileDir, appSettings, log: (m) => void logs.push(m), onSecretsSaved: () => Promise.reject(new Error('clear boom')) })
+    await expect(failing.save(withNew, { confirm: [], secrets: [{ id: NEW.id, name: 'MY_API_KEY', value: SECRET }] })).resolves.toMatchObject({ settings: expect.anything() })
+    expect(logs.join('\n')).toContain('clear boom')
+  })
+  it('is not called when the save fails or no secrets were written', async () => {
+    const onSecretsSaved = vi.fn()
+    const r = createAgentRegistrations({ profileDir, appSettings, log: () => {}, onSecretsSaved })
+    await expect(r.save(withNew, { confirm: [], secrets: [{ id: NEW.id, name: 'NOT_A_SECRET', value: SECRET }] })).rejects.toThrow()
+    await r.save(withNew, { confirm: [], secrets: [] })
+    expect(onSecretsSaved).not.toHaveBeenCalled()
+  })
+})
+
 describe('hostAgentUseRecorder', () => {
   const use: Use = {
     actor: 'session', sessionId: 's1', taskId: 't1', runId: 'r1', jobId: 'j1', entryId: `agent:${NEW.id}`, provider: 'agent',
@@ -385,6 +428,87 @@ describe('hostAgentUseRecorder', () => {
     expect(text).toContain('sync boom')
     expect(logs).toHaveLength(4)
     expect(text).toContain(`agent:${NEW.id}`)
+  })
+})
+
+describe('hostAgentCheckRecorder', () => {
+  const okProbe: ReviewerProbe = { ok: true, agent: { name: 'n' } }
+  it('sends agents-check-record at once, with a hash and a redacted message', () => {
+    const sent: Array<{ cmd: string; args: Record<string, unknown>; sessionId: string }> = []
+    const rec = hostAgentCheckRecorder({ call: () => (m) => { sent.push(m); return new Promise(() => {}) }, log: (m) => void logs.push(m) })
+    void rec.record(NEW, { ok: false, kind: 'sign-in', message: `bad key ${SECRET}` })
+    expect(sent).toHaveLength(1)
+    expect(sent[0].cmd).toBe('agents-check-record'); expect(sent[0].sessionId).toBe('')
+    expect(sent[0].args.id).toBe(NEW.id)
+    expect(sent[0].args.contentHash).toMatch(/^[0-9a-f]{64}$/)
+    const probe = sent[0].args.probe as { kind: string; message: string }
+    expect(probe.kind).toBe('sign-in')
+    expect(probe.message).not.toContain(SECRET)
+    void rec.record(NEW, okProbe)
+    expect(sent[1].args.probe).toEqual(okProbe)
+  })
+  // Ruling R13: the agents tab reads the list again once the Test answered, so the record is in by then
+  it('record settles once the Host answered, and resolves on every failure too', async () => {
+    let answer: (r: { status: number; body: unknown }) => void = () => {}
+    const rec = hostAgentCheckRecorder({ call: () => () => new Promise((r) => (answer = r)), log: (m) => void logs.push(m) })
+    let done = false
+    const p = rec.record(NEW, okProbe).then(() => (done = true))
+    await new Promise((r) => setTimeout(r, 5))
+    expect(done).toBe(false)
+    answer({ status: 200, body: {} })
+    await p
+    expect(done).toBe(true)
+    const log = (m: string): void => void logs.push(m)
+    await expect(hostAgentCheckRecorder({ call: () => null, log }).record(NEW, okProbe)).resolves.toBeUndefined()
+    await expect(hostAgentCheckRecorder({ call: () => async () => ({ status: 500, body: {} }), log }).record(NEW, okProbe)).resolves.toBeUndefined()
+    await expect(hostAgentCheckRecorder({ call: () => () => Promise.reject(new Error('gone')), log }).record(NEW, okProbe)).resolves.toBeUndefined()
+    await expect(hostAgentCheckRecorder({ call: () => () => { throw new Error('sync boom') }, log }).record(NEW, okProbe)).resolves.toBeUndefined()
+    // A refusal records nothing and has nothing to wait for
+    await expect(rec.record(NEW, { ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: 'x' })).resolves.toBeUndefined()
+  })
+  it('sends nothing for a refusal', () => {
+    const sent: unknown[] = []
+    const rec = hostAgentCheckRecorder({ call: () => (m) => { sent.push(m); return Promise.resolve({ status: 200, body: {} }) }, log: (m) => void logs.push(m) })
+    void rec.record(NEW, { ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: 'x' })
+    expect(sent).toEqual([])
+  })
+  it('clear sends { id, clear: true }', () => {
+    const sent: unknown[] = []
+    void hostAgentCheckRecorder({ call: () => (m) => { sent.push(m); return Promise.resolve({ status: 200, body: {} }) }, log: () => {} }).clear(NEW.id)
+    expect(sent).toEqual([{ cmd: 'agents-check-record', args: { id: NEW.id, clear: true }, sessionId: '' }])
+  })
+  // Final fix F13: as record does (ruling R13), so the secret save can wait for it
+  it('clear settles once the Host answered, and resolves on every failure too', async () => {
+    let answer: (r: { status: number; body: unknown }) => void = () => {}
+    const rec = hostAgentCheckRecorder({ call: () => () => new Promise((r) => (answer = r)), log: (m) => void logs.push(m) })
+    let done = false
+    const p = rec.clear(NEW.id).then(() => (done = true))
+    await new Promise((r) => setTimeout(r, 5))
+    expect(done).toBe(false)
+    answer({ status: 200, body: {} })
+    await p
+    expect(done).toBe(true)
+    const log = (m: string): void => void logs.push(m)
+    await expect(hostAgentCheckRecorder({ call: () => null, log }).clear(NEW.id)).resolves.toBeUndefined()
+    await expect(hostAgentCheckRecorder({ call: () => () => Promise.reject(new Error('gone')), log }).clear(NEW.id)).resolves.toBeUndefined()
+  })
+  it('logs a missing call, a non-200 answer, a rejection and a throw, and never rejects', async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      const log = (m: string): void => void logs.push(m)
+      void hostAgentCheckRecorder({ call: () => null, log }).record(NEW, okProbe)
+      void hostAgentCheckRecorder({ call: () => async () => ({ status: 403, body: {} }), log }).record(NEW, okProbe)
+      void hostAgentCheckRecorder({ call: () => () => Promise.reject(new Error('no Host connection')), log }).clear(NEW.id)
+      void hostAgentCheckRecorder({ call: () => () => { throw new Error('sync boom') }, log }).record(NEW, okProbe)
+      await new Promise((r) => setTimeout(r, 10))
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+    expect(unhandled).not.toHaveBeenCalled()
+    const text = logs.join('\n')
+    expect(logs).toHaveLength(4)
+    for (const w of ['not connected', '403', 'no Host connection', 'sync boom']) expect(text).toContain(w)
   })
 })
 
@@ -425,6 +549,34 @@ describe('testAgentRegistration', () => {
     const { out } = await run({ id: NEW.id }, { ok: false, refusal })
     expect(out).toEqual({ ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: 'not confirmed' })
   })
+  it('calls onAnswer with the registration and the probe answer, and not for a refusal', async () => {
+    const onAnswer = vi.fn()
+    await testAgentRegistration({ input: { id: NEW.id }, registrations: () => [OLD, NEW], gate: { check: async () => ok }, baseEnv: {}, platform: 'win32', probe: async () => probeResult, onAnswer })
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith(NEW, probeResult)
+    const refusal = { code: 'AGENT_UNTRUSTED' as const, message: 'm', nextSteps: [], details: { registrationId: NEW.id, name: 'New' } }
+    const refused = vi.fn()
+    await testAgentRegistration({ input: { id: NEW.id }, registrations: () => [OLD, NEW], gate: { check: async () => ({ ok: false as const, refusal }) }, baseEnv: {}, platform: 'win32', probe: async () => probeResult, onAnswer: refused })
+    await testAgentRegistration({ input: { id: 'ext_0000000f' }, registrations: () => [OLD, NEW], gate: { check: async () => ok }, baseEnv: {}, platform: 'win32', probe: async () => probeResult, onAnswer: refused })
+    expect(refused).not.toHaveBeenCalled()
+  })
+  // Ruling R13: the IPC answers only once the record call settled, so a list read after it shows this Test
+  it('answers only after a slow onAnswer settled', async () => {
+    let settle: () => void = () => {}
+    const onAnswer = vi.fn(() => new Promise<void>((r) => (settle = r)))
+    let out: ReviewerProbe | undefined
+    const p = testAgentRegistration({ input: { id: NEW.id }, registrations: () => [OLD, NEW], gate: { check: async () => ok }, baseEnv: {}, platform: 'win32', probe: async () => probeResult, onAnswer }).then((x) => (out = x))
+    await new Promise((r) => setTimeout(r, 5))
+    expect(onAnswer).toHaveBeenCalledTimes(1)
+    expect(out).toBeUndefined()
+    settle()
+    await p
+    expect(out).toBe(probeResult)
+  })
+  it('a record that rejects or throws still answers the probe', async () => {
+    const args = { input: { id: NEW.id }, registrations: () => [OLD, NEW], gate: { check: async () => ok }, baseEnv: {}, platform: 'win32' as const, probe: async () => probeResult }
+    await expect(testAgentRegistration({ ...args, onAnswer: () => Promise.reject(new Error('record failed')) })).resolves.toBe(probeResult)
+    await expect(testAgentRegistration({ ...args, onAnswer: () => { throw new Error('record threw') } })).resolves.toBe(probeResult)
+  })
   it('probes the saved registration with its values over the base environment', async () => {
     const { out, probe } = await run({ id: NEW.id }, ok)
     expect(out).toBe(probeResult)
@@ -433,5 +585,20 @@ describe('testAgentRegistration', () => {
     expect(r).toBe(NEW)
     // On Windows the base's same name of another case (`mode`) gives way to the registration's
     expect(env).toEqual({ PATH: '/bin', MY_API_KEY: SECRET, MODE: 'fast' })
+  })
+})
+
+describe('readAgentList', () => {
+  const asks: unknown[] = []
+  it('asks agents-list and answers a bare array as the rows', async () => {
+    const rows = [{ agentId: 'x' }]
+    const out = await readAgentList(async (m) => { asks.push(m); return { status: 200, body: rows } })
+    expect(out).toEqual({ ok: true, rows })
+    expect(asks).toEqual([{ cmd: 'agents-list', args: {}, sessionId: '' }])
+  })
+  it('answers not ok for a non-array 200, a non-200 and a throw', async () => {
+    expect(await readAgentList(async () => ({ status: 200, body: { agents: [] } }))).toMatchObject({ ok: false })
+    expect(await readAgentList(async () => ({ status: 500, body: [] }))).toMatchObject({ ok: false, error: expect.stringContaining('500') })
+    expect(await readAgentList(async () => { throw new Error('no Host connection') })).toEqual({ ok: false, error: 'no Host connection' })
   })
 })

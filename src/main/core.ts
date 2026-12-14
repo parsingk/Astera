@@ -47,9 +47,9 @@ import type { Account, DetectCandidate, Provider, SessionUsage } from '../core/t
 import type { PtyFactory } from '../core/sessions/pty'
 import type { ProcFactory } from '../core/sessions/proc'
 import type { BypassSignal } from '../core/sessions/retryBypass'
-import { detectBypassableManager, locateProgram } from './cliLocate'
+import { detectBypassableManager, locateCli, locateProgram } from './cliLocate'
 import { createAgentDetection, type AgentAccountsPort } from './agentDetect'
-import { createAgentRegistrations, hostAgentUseRecorder, type AgentRegistrations, type HostCall } from './agentRegistrations'
+import { createAgentRegistrations, hostAgentCheckRecorder, hostAgentUseRecorder, type AgentRegistrations, type HostCall } from './agentRegistrations'
 import { shellLine } from './shellLine'
 import { createCapabilityCache, type CapabilityCache } from '../core/extensions/capabilityCache'
 import { readPolicyMode } from '../core/audit/policy'
@@ -72,7 +72,8 @@ import { codexNoDaemonProbe } from '../core/sessions/codexNoDaemon'
 import { findInstalledHostExe } from '../core/host/installedRuntime'
 import { settingsImportCopiesCapabilities } from '../core/extensions/registry'
 import { claudePluginsShared } from '../core/extensions/claudePlugins/store'
-import { extensionPaths } from '../core/profile/paths'
+import { extensionPaths, profilePaths } from '../core/profile/paths'
+import { writeAgentSearch } from '../core/agents/agentSearchFile'
 import { withFileLock } from '../core/fileLock'
 import { hidingLog } from '../core/extensions/secrets'
 import { createHidingSource, projectOfWorktrees } from '../core/credentials/hiding'
@@ -193,6 +194,8 @@ export interface Core {
   /** Registered agents (custom agents design): saving them with their secret values, a person's confirmation of each,
    *  signing what the agent search registers, and the launch gate every start in this process passes. */
   agentRegistrations: AgentRegistrations
+  /** Sends each Test answer to the Host's record and clears one (hostAgentCheckRecorder), over the same Host call. */
+  agentCheckRecorder: ReturnType<typeof hostAgentCheckRecorder>
   /** The Host call the gate's credential uses go to (hostAgentUseRecorder): registerIpc attaches its orch-call once, as it
    *  attaches procRouter's factory; until then a use is logged, not recorded. */
   credentialUseCall: { use(call: HostCall | null): void }
@@ -667,16 +670,24 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   // Registered agents' saves, confirmations and launch gate, in the profile's agent store. The credential uses of the secret
   // values its gate hands out go to the Host, the one writer of them, through the call registerIpc attaches
   let hostUseCall: HostCall | null = null
+  const agentCheckRecorder = hostAgentCheckRecorder({ call: () => hostUseCall, log: (m) => sessionsLog(m) })
   const agentRegistrations = createAgentRegistrations({
     profileDir: userDataDir,
     appSettings,
     recordUse: hostAgentUseRecorder({ call: () => hostUseCall, log: (m) => sessionsLog(m) }),
+    // New secret values make a recorded Test say nothing about them. The save answers once the Host cleared them, so the
+    // agent list read after it no longer shows the old result
+    onSecretsSaved: async (ids) => {
+      await Promise.all(ids.map((id) => agentCheckRecorder.clear(id)))
+    },
     log: (m) => sessionsLog(m)
   })
   const agentAccounts = createAgentDetection({
     platform: process.platform,
     env: process.env,
     locate: locateProgram,
+    locateNative: locateCli,
+    writeSearch: (r) => writeAgentSearch(profilePaths(userDataDir).agentSearch, r),
     exists: existsSync,
     // What the search registers or moves is signed before the file holds it (ruling R3: the list before the change first)
     settings: {
@@ -729,6 +740,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     bypassSignalFor: (cli: Provider) => bypassSignalCache[cli] ?? null,
     agentAccounts,
     agentRegistrations,
+    agentCheckRecorder,
     credentialUseCall: { use: (call) => { hostUseCall = call } }
   }
 }

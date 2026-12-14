@@ -8,6 +8,8 @@
 //   gate answers: a refusal is reported with its code, beside whether the program is there (the lookup runs nothing), and
 //   the version check and the probe get the registration's env. It never checks Claude or Codex, which Settings ›
 //   Accounts does.
+// - agents-check-record is the app's: it keeps (or clears) a registration's last Test result (agent-checks.json) through
+//   `checks`; the command layer lets only the app send it. doctor --probe records the probed registration's result too.
 // - doctor --probe also starts each registration that is there in an empty folder of its own and opens an ACP session
 //   with it, the Settings Test (probeReviewer), then removes the folder. The catalog's launch command, which nobody
 //   registered, is never probed.
@@ -17,6 +19,9 @@ import path from 'node:path'
 import { agentDetail, agentRows, findAgent, type AgentCommands } from '../core/agents/view'
 import { catalogEntry, catalogIdOf } from '../core/agents/catalog'
 import { agentErrorOf, codeSuffix } from '../core/agents/errors'
+import { checkOf, contentHashOf } from '../core/agents/agentChecks'
+import type { AgentChecksStore } from '../core/agents/agentChecksFile'
+import type { AgentSearchRecord } from '../core/agents/agentSearch'
 import { checkAgentVersion, findOnPosixPath } from '../core/acp/version'
 import { probeReviewer } from '../core/acp/probe'
 import type { ReviewerProbe } from '../core/acp/probeTypes'
@@ -62,8 +67,14 @@ export interface HostAgentsDeps {
    *  answers is the env the version check and the probe get. */
   launch: LaunchGate
   /** Which of the registrations a person confirmed as they are now (AgentTrust.trusted). It throws when the agent store
-   *  cannot be read; list and inspect then answer every registration as not trusted. */
+   *  cannot be read; list and inspect then leave `trusted` out and say `trust-unavailable`. */
   trusted(all: readonly ExternalReviewer[]): Promise<Set<string>>
+  /** What main's startup search found (agent-search.json); null when there is none yet. */
+  search(): Promise<AgentSearchRecord | null>
+  /** The names of the secrets stored for each registration (never a value, no use recorded); rejects when the store cannot be read. */
+  stored(all: readonly ExternalReviewer[]): Promise<Record<string, string[]>>
+  /** The last Test result of each registration (agent-checks.json); the Host is its one writer. */
+  checks: AgentChecksStore
   /** Tests replace these. */
   locate?(target: { command: string; args: string[] }): Promise<boolean>
   version?: typeof checkAgentVersion
@@ -73,6 +84,7 @@ export interface HostAgentsDeps {
 
 const NATIVE = new Set(['claude', 'codex'])
 const EXT_ID = /^ext_[0-9a-f]{8}$/
+const CONTENT_HASH = /^[0-9a-f]{64}$/
 
 const bad = (error: string): Reply => ({ status: 400, body: { error } })
 const notFound = (id: string): Reply => ({ status: 404, body: { error: `unknown agent: ${id}` } })
@@ -120,7 +132,7 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
   }
   const isReply = (x: unknown): x is Reply => !Array.isArray(x) && typeof x === 'object' && x !== null && 'status' in x
 
-  const check = async (t: Target, probe: boolean): Promise<DoctorCheck> => {
+  const check = async (t: Target, probe: boolean, keep: readonly string[]): Promise<DoctorCheck> => {
     const head = { ...(t.registrationId !== undefined ? { registrationId: t.registrationId } : {}), command: t.command }
     const locate = (): Promise<boolean> => (d.locate ?? ((x) => locateProgram(x, d.platform)))({ command: t.command, args: t.args })
     // A registration's program is asked nothing before the launch gate answers; a gate that throws fails the command
@@ -154,6 +166,9 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
         platform: d.platform,
         clientVersion: d.clientVersion
       })
+      // The registration's result is kept as the app's Test keeps it; a record that cannot be written does not fail doctor
+      const made = t.registration !== undefined ? checkOf(said, contentHashOf(t.registration), new Date().toISOString()) : null
+      if (made !== null && t.registrationId !== undefined) await d.checks.record(t.registrationId, made, keep).catch(() => {})
       return { ...out, probe: said.ok ? said : { ...said, code: agentErrorOf(said).code } }
     } finally {
       await dir.remove()
@@ -191,7 +206,7 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
     const probe = args.probe === true
     const checks: DoctorCheck[] = []
     // One at a time: each may start a program, and a person reads them in order
-    for (const t of targets) checks.push(await check(t, probe && t.registrationId !== undefined))
+    for (const t of targets) checks.push(await check(t, probe && t.registrationId !== undefined, regs.map((r) => r.id)))
     const unprobed = probe && targets.every((t) => t.registrationId === undefined)
     return {
       status: 200,
@@ -199,19 +214,65 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
     }
   }
 
+  /** `{ id, contentHash, probe }` keeps the app's Test result, `{ id, clear: true }` drops it. A refusal, and an id nothing
+   *  registers, record nothing. */
+  const checkRecord = async (args: Record<string, unknown>): Promise<Reply> => {
+    const id = args.id
+    if (typeof id !== 'string' || !EXT_ID.test(id)) return bad('id must be a registered agent id (ext_ and eight hex digits)')
+    if (args.clear === true) {
+      await d.checks.clear(id)
+      return { status: 200, body: { recorded: false } }
+    }
+    const { contentHash, probe } = args
+    if (typeof contentHash !== 'string' || !CONTENT_HASH.test(contentHash)) return bad('contentHash must be 64 hex digits')
+    const p = probe as { ok?: unknown; kind?: unknown; agent?: unknown } | null
+    if (typeof p !== 'object' || p === null || typeof p.ok !== 'boolean' || (!p.ok && typeof p.kind !== 'string') || (p.ok && (typeof p.agent !== 'object' || p.agent === null)))
+      return bad('probe must be a Test result: ok, and its kind when it failed')
+    const regs = await registrations()
+    if (isReply(regs)) return regs
+    if (!regs.some((r) => r.id === id)) return { status: 200, body: { recorded: false } }
+    const made = checkOf(probe as ReviewerProbe, contentHash, new Date().toISOString())
+    if (made === null) return { status: 200, body: { recorded: false } }
+    await d.checks.record(id, made, regs.map((r) => r.id))
+    return { status: 200, body: { recorded: true } }
+  }
+
   return {
     async registrationHidden(id) {
       const regs = await registrations()
       return !isReply(regs) && regs.some((r) => r.id === id && r.hidden === true)
     },
-    async command({ cmd, args, accounts }) {
+    async command({ cmd, args, accounts, withState }) {
       if (cmd === 'agents-doctor') return doctor(args)
+      if (cmd === 'agents-check-record') return checkRecord(args)
       const id = cmd === 'agents-inspect' ? agentArg(args) : null
       if (id !== null && typeof id !== 'string') return id
       const regs = await registrations()
       if (isReply(regs)) return regs
-      const trusted = await d.trusted(regs).catch(() => new Set<string>())
-      const rows = agentRows({ accounts: await accounts(), registrations: regs, platform: d.platform, trusted })
+      if (withState !== true) {
+        const trusted = await d.trusted(regs).catch(() => new Set<string>())
+        const rows = agentRows({ accounts: await accounts(), registrations: regs, platform: d.platform, trusted })
+        if (id === null) return { status: 200, body: rows }
+        const row = findAgent(rows, id)
+        return row === undefined ? notFound(id) : { status: 200, body: agentDetail(row) }
+      }
+      // Nothing is run: the program is only looked for, and `launch.check` (which decrypts values) is not asked
+      const trusted = await d.trusted(regs).catch(() => null)
+      const locate = d.locate ?? ((x) => locateProgram(x, d.platform))
+      const [search, checks, stored, foundList] = await Promise.all([
+        d.search().catch(() => null),
+        d.checks.read().catch(() => ({})),
+        d.stored(regs).catch(() => null),
+        Promise.all(regs.map((r) => locate({ command: r.command, args: [...r.args] }).catch(() => false)))
+      ])
+      const found = Object.fromEntries(regs.map((r, i) => [r.id, foundList[i]]))
+      const rows = agentRows({
+        accounts: await accounts(),
+        registrations: regs,
+        platform: d.platform,
+        trusted,
+        state: { search, checks, stored, trustUnavailable: trusted === null, found, platform: d.platform }
+      })
       if (id === null) return { status: 200, body: rows }
       const row = findAgent(rows, id)
       return row === undefined ? notFound(id) : { status: 200, body: agentDetail(row) }

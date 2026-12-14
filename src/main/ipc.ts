@@ -69,7 +69,8 @@ import { createHostWorkspaceView, type HostWorkspaceView } from './host/hostWork
 import { clampAppSize } from '../core/workspace/size'
 import { createHostMcpHttpView, type HostMcpHttpView } from './host/hostMcpHttp'
 import type { ReviewerSettings } from '../core/settings/externalReviewers'
-import { agentIdOf, confirmShownOf, saveOptionsOf, testAgentRegistration } from './agentRegistrations'
+import type { AgentRow } from '../core/agents/view'
+import { agentIdOf, readAgentList, confirmShownOf, saveOptionsOf, testAgentRegistration } from './agentRegistrations'
 import { mcpHttpHostsProblem, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
 import { appProfileSpawn, profileSpawn } from '../core/agentProfiles/permission'
 import { readAgentProfiles } from '../core/agentProfiles/store'
@@ -6345,6 +6346,8 @@ export function registerIpc(
   ipcMain.handle('terminal.close', (_e, id: string) => core.terminal.close(id))
   // S5c: where agy and opencode are. `state` answers main's memory of the last search and starts none; `refresh` searches again.
   ipcMain.handle('agentAccounts.state', () => core.agentAccounts.state())
+  // The entry gate's question at once (ruling R17): main's memory as it stands, not waiting for the search under way
+  ipcMain.handle('agentAccounts.peek', () => core.agentAccounts.peek())
   ipcMain.handle('agentAccounts.refresh', () => core.agentAccounts.refresh())
   ipcMain.handle('agentAccounts.usage', () => readAgentUsage(app.getPath('userData')))
   // S5b Task 8: the Host's agent terminal sessions held here, with their replay buffers and last state, for a window that
@@ -7074,6 +7077,10 @@ export function registerIpc(
   // confirmations of the registrations it removes, and never confirms (custom agents design).
   ipcMain.handle('settings.getReviewerSettings', () => core.appSettings.getReviewerSettings())
   ipcMain.handle('settings.setReviewerSettings', (_e, next: unknown) => core.agentRegistrations.setSettings(next as ReviewerSettings))
+  // The Host's agent list with each agent's state (agents-list on its public routing), for the agents tab
+  ipcMain.handle('agentList.read', async (): Promise<{ ok: true; rows: AgentRow[] } | { ok: false; error: string }> => {
+    return readAgentList(orchCall)
+  })
   // Which registrations a person confirmed and which secret names are held (never a value); saving them with their secret
   // values and the confirms the person gave; confirming one saved registration, only as the person saw it (ruling R11). The
   // options are checked here: the ids to confirm, the secret writes and what the confirm showed, as strings within their
@@ -7092,6 +7099,7 @@ export function registerIpc(
       gate: core.agentRegistrations.gate,
       baseEnv: process.env,
       platform: process.platform,
+      onAnswer: core.agentCheckRecorder.record,
       probe: async (r, env) => {
         const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-reviewer-test-'))
         try {
@@ -7233,6 +7241,8 @@ export function registerIpc(
    *  file counts. */
   ipcMain.handle('settings.getFirstRunAsked', () => core.appSettings.getFirstRunAsked())
   ipcMain.handle('settings.markFirstRunAsked', () => core.appSettings.markFirstRunAsked())
+  ipcMain.handle('settings.getFirstSessionMade', () => core.appSettings.getFirstSessionMade())
+  ipcMain.handle('settings.markFirstSessionMade', () => core.appSettings.markFirstSessionMade())
   /** Whether this launch recovered app-settings.json from a damaged file — answered true once. */
   ipcMain.handle('settings.takeRecoveryNotice', () => core.appSettings.takeRecoveryNotice())
   ipcMain.handle('settings.getDefaultSessionKind', () => core.appSettings.getDefaultSessionKind())

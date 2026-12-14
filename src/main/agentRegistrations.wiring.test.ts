@@ -22,6 +22,13 @@ describe('registered agents wiring', () => {
     expect(core).toMatch(/\n    agentRegistrations,\n/)
     expect(core).toContain('credentialUseCall: { use: (call) => { hostUseCall = call } }')
   })
+  // Final fix F13: a secret save clears the registrations' Test records and its answer waits for the Host to have done so
+  it('core clears the Test record of every registration whose secret was saved, and hands the save that wait', () => {
+    const built = core.indexOf('const agentRegistrations = createAgentRegistrations({')
+    const block = core.slice(built, core.indexOf('\n  })', built))
+    expect(block).toContain('onSecretsSaved: async (ids) => {\n      await Promise.all(ids.map((id) => agentCheckRecorder.clear(id)))\n    },')
+    expect(core.indexOf('const agentCheckRecorder = hostAgentCheckRecorder({ call: () => hostUseCall')).toBeLessThan(built)
+  })
   // Ruling R3 and the custom agents design: what the search registers is signed before the file holds it
   it('the agent search signs what it registers before it saves', () => {
     expect(core).toContain(
@@ -48,6 +55,10 @@ describe('registered agents wiring', () => {
   it('ipc attaches its Host call for the credential uses once orch-call exists', () => {
     const attach = ipc.indexOf('core.credentialUseCall.use((m) => orchCall(m))')
     expect(attach).toBeGreaterThan(ipc.indexOf('const orchCall = '))
+  })
+  // Ruling R13: the Test's answer waits for the Host's record, so the agents tab's read after it shows the result
+  it('the Test hands every answer to the Host-bound record, which the answer waits for', () => {
+    expect(ipc).toContain('onAnswer: core.agentCheckRecorder.record,')
   })
   it('preload exposes the new settings calls', () => {
     expect(preload).toMatch(
