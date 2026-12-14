@@ -7,7 +7,7 @@ import { CATALOGS, LANGS } from '../../../core/i18n'
 import type { Account } from '../../../core/types'
 import { sessionPickGroups } from '../lib/sessionPick'
 import { AccountSelect } from './AccountSelect'
-import { CoordinatorField, CoordinatorLimit, coordinatorLimitOffered, coordinatorListsAgents, resetLimitUnlessOffered } from './CoordinatorField'
+import { CoordinatorField, CoordinatorKindToggle, CoordinatorLimit, coordinatorGroups, coordinatorLimitOffered, coordinatorListsAgents, resetLimitUnlessOffered } from './CoordinatorField'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string, p?: Record<string, unknown>) => (p ? `${key} ${JSON.stringify(p)}` : key) })
@@ -20,6 +20,9 @@ const field = (over: Partial<React.ComponentProps<typeof CoordinatorField>> = {}
     React.createElement(CoordinatorField, {
       accounts,
       agentsOffered: true,
+      chatHost: false,
+      kind: 'terminal' as const,
+      onKind: () => {},
       value: { kind: 'account', id: 'acc_1' },
       onChange: () => {},
       workerAccountId: null,
@@ -121,6 +124,30 @@ describe('CoordinatorField', () => {
       expect(idle.onOn).not.toHaveBeenCalled()
       expect(idle.onPrompt).not.toHaveBeenCalled()
     })
+  })
+
+  it('draws the session kind toggle as New Session draws it', () => {
+    const html = renderToStaticMarkup(React.createElement(CoordinatorKindToggle, { shown: true, kind: 'chat', onKind: () => {} }))
+    expect(html).toContain('kind-segmented')
+    expect(html.match(/class="segmented/g)).toHaveLength(2)
+    expect(html).toContain('>session.kind.terminal<')
+    expect(html).toContain('segmented active">session.kind.chat<')
+    expect(html).toContain('aria-label="jobs.new.coordinatorKind"')
+    expect(renderToStaticMarkup(React.createElement(CoordinatorKindToggle, { shown: false, kind: 'chat', onKind: () => {} }))).toBe('')
+  })
+
+  it('lists chat only agents only when chat is offered', () => {
+    const data = { regs: [{ id: 'ext_0000000f', name: 'Mine', command: 'mine', args: [] }, { id: 'ext_0000000b', name: 'OpenCode', command: 'opencode', args: [], preset: 'opencode' as const }], commandExists: {}, usage: {} }
+    const unverified = { terminal: new Set<string>(), chat: new Set(['ext_0000000f']) }
+    const ids = (chatOffered: boolean): string[] => coordinatorGroups({ agentsOffered: true, chatOffered, kind: 'terminal', accounts, data, unverified, now: 0 }).flatMap((g) => g.items.map((i) => i.pick.id))
+    expect(ids(true)).toContain('ext_0000000f')
+    expect(ids(true)).toContain('acc_1')
+    expect(ids(false)).not.toContain('ext_0000000f')
+    expect(ids(false)).toContain('ext_0000000b')
+    const mine = coordinatorGroups({ agentsOffered: true, chatOffered: true, kind: 'terminal', accounts, data, unverified, now: 0 }).flatMap((g) => g.items).find((i) => i.pick.id === 'ext_0000000f')
+    expect(mine?.unverified).toBe(true)
+    // Without chat the field draws no toggle
+    expect(field({ value: { kind: 'agent', id: 'ext_0000000b' } })).not.toContain('kind-segmented')
   })
 
   it('reads its label as c102087c did in every language', () => {

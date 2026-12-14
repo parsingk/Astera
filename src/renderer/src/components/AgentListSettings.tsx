@@ -137,6 +137,7 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
       ['agentList.detail.version', check?.version],
       ['agentList.detail.mode', t(row.kind === 'native' ? 'agentList.kind.native' : 'agentList.kind.acp')],
       ['agentList.detail.support', roles.length > 0 ? roles.join(', ') : undefined],
+      ['agentList.detail.chatCoordinator', row.chatCoordinator === undefined ? undefined : row.chatCoordinator.status === 'supported' ? t('agentList.detail.chatCoordinatorSupported') : t('session.pick.unverified')],
       ['agentList.detail.source', t(row.source === 'custom' ? 'agentList.detail.sourceCustom' : 'agentList.detail.sourceBuiltin')],
       ['agentList.detail.trust', inst?.trusted === undefined ? undefined : t(inst.trusted ? 'agentList.detail.trusted' : 'agentList.state.untrusted')],
       // Design 4.1: one line for every catalog agent; a custom registration's billing is not known, so its line is hidden

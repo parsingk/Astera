@@ -5,7 +5,7 @@ import { DEFAULT_BLOCKING_SEVERITY } from '../../../core/orchestration/convergen
 import { FAILURE_LIMIT, MAX_REVIEW_ROUNDS } from '../../../core/orchestration/types'
 import { useI18n } from '../i18n/I18nProvider'
 import { CoordinatorField } from './CoordinatorField'
-import { coordinatorArgsOf } from '../lib/coordinatorPick'
+import { coordinatorArgsOf, type CoordinatorKind } from '../lib/coordinatorPick'
 import { limitResumeFields } from '../lib/agentTerminals'
 import type { SessionPick } from '../lib/sessionPick'
 import { Select } from './Select'
@@ -170,6 +170,9 @@ export interface SourceJobViewProps {
   door?: OrchDoor
   workerAccount?: string | null
   agentsOffered?: boolean
+  chatHost?: boolean
+  coordinatorKind?: CoordinatorKind
+  onCoordinatorKind?(k: CoordinatorKind): void
   onCoordinator?(p: SessionPick | null): void
   onWorkerAccount?(id: string): void
   /** An Antigravity coordinator's limit auto-resume (CoordinatorField's `limit`). */
@@ -341,6 +344,9 @@ export function SourceJobView(p: SourceJobViewProps): React.JSX.Element {
           <CoordinatorField
             accounts={p.accounts}
             agentsOffered={p.agentsOffered === true}
+            chatHost={p.chatHost === true}
+            kind={p.coordinatorKind ?? 'terminal'}
+            onKind={(k) => p.onCoordinatorKind?.(k)}
             value={p.agent !== undefined && p.agent !== '' ? { kind: 'agent', id: p.agent } : p.account !== '' ? { kind: 'account', id: p.account } : null}
             onChange={(c) => (p.onCoordinator !== undefined ? p.onCoordinator(c) : p.onAccount(c?.kind === 'account' ? c.id : ''))}
             workerAccountId={p.workerAccount ?? null}
@@ -386,6 +392,7 @@ export function SourceJobModal({
   projectPath,
   accounts,
   agentCoordinators,
+  chatCoordinators,
   onClose,
   onCreated,
   onOpenJob,
@@ -399,6 +406,8 @@ export function SourceJobModal({
   accounts: Account[] | null
   /** Whether Antigravity and OpenCode are listed as coordinators (`agentCoordinatorsOffered`). */
   agentCoordinators: boolean
+  /** Whether a registered agent may coordinate from a chat session (`chatHostOffered`). */
+  chatCoordinators: boolean
   onClose: () => void
   /** The Job made: the caller opens it (plan P5). */
   onCreated: (jobId: string) => void
@@ -414,6 +423,7 @@ export function SourceJobModal({
   const [pane, setPane] = useState<PaneState>(EMPTY_PANE)
   const [coordinator, setCoordinator] = useState<SessionPick | null>(null)
   const [workerAccount, setWorkerAccount] = useState<string | null>(null)
+  const [coordinatorKind, setCoordinatorKind] = useState<CoordinatorKind>('terminal')
   const [limitOn, setLimitOn] = useState(false)
   const [limitPrompt, setLimitPrompt] = useState('')
   const coordinatorDoor = useMemo(() => localDoor(window.api, projectPath), [projectPath])
@@ -531,7 +541,7 @@ export function SourceJobModal({
           source: sourceRef.current,
           item: item.id,
           projectPath,
-          ...coordinatorArgsOf(coordinator, workerAccount, limitResumeFields(true, limitOn, limitPrompt).limitResume),
+          ...coordinatorArgsOf(coordinator, workerAccount, limitResumeFields(true, limitOn, limitPrompt).limitResume, coordinatorKind),
           ...(convergence || github ? { convergence: true } : {}),
           ...(github ? { githubLifecycle: true } : {})
         })
@@ -571,6 +581,9 @@ export function SourceJobModal({
       workerAccount={workerAccount}
       limit={{ on: limitOn, onOn: setLimitOn, prompt: limitPrompt, onPrompt: setLimitPrompt }}
       agentsOffered={agentCoordinators}
+      chatHost={chatCoordinators}
+      coordinatorKind={coordinatorKind}
+      onCoordinatorKind={setCoordinatorKind}
       door={coordinatorDoor}
       onCoordinator={setCoordinator}
       onWorkerAccount={setWorkerAccount}

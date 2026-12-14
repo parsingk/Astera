@@ -5,7 +5,7 @@ import { FAILURE_LIMIT, MAX_REVIEW_ROUNDS } from '../../../core/orchestration/ty
 import { useI18n } from '../i18n/I18nProvider'
 import { formFailure, type OrchDoor } from '../lib/orchDoor'
 import { CoordinatorField } from './CoordinatorField'
-import { coordinatorArgsOf } from '../lib/coordinatorPick'
+import { coordinatorArgsOf, type CoordinatorKind } from '../lib/coordinatorPick'
 import { limitResumeFields } from '../lib/agentTerminals'
 import type { SessionPick } from '../lib/sessionPick'
 import { AgentProfileField } from './AgentProfileField'
@@ -29,6 +29,7 @@ export function NewRunModal({
   projectFolderBusy,
   accounts,
   agentCoordinators,
+  chatCoordinators,
   onClose,
   onCreated,
   initialObjective
@@ -46,6 +47,8 @@ export function NewRunModal({
   accounts: Account[] | null
   /** Whether Antigravity and OpenCode are listed as coordinators (`agentCoordinatorsOffered`): false for a paired Runtime, or a Host that does not announce them. */
   agentCoordinators: boolean
+  /** Whether a registered agent may coordinate from a chat session (`chatHostOffered`). */
+  chatCoordinators: boolean
   onClose: () => void
   /** 만들어진 Run 의 id — 부르는 쪽이 곧바로 상세 창을 열어 Task 를 짜게 한다 */
   onCreated: (runId: string) => void
@@ -60,6 +63,8 @@ export function NewRunModal({
    *  (옛 Run·CLI) 여기서 만드는 것은 언제나 관리자가 있는 Run 이다. */
   const [coordinator, setCoordinator] = useState<SessionPick | null>(null)
   /** The Claude/Codex account an agent coordinator hands work to (CoordinatorField preselects the first). */
+  /** Terminal or chat, for Antigravity and OpenCode (CoordinatorField keeps it to what the pick allows). */
+  const [coordinatorKind, setCoordinatorKind] = useState<CoordinatorKind>('terminal')
   const [workerAccountId, setWorkerAccountId] = useState<string | null>(null)
   /** An Antigravity coordinator's limit auto-resume: ticked, and its text (CoordinatorField draws it; it starts unticked). */
   const [limitOn, setLimitOn] = useState(false)
@@ -129,7 +134,7 @@ export function NewRunModal({
         // 거절한다(server.ts).
         concurrency,
         // **언제나 보낸다** — 아래 버튼이 계정 없이는 눌리지 않는다
-        ...coordinatorArgsOf(coordinator, workerAccountId, limitResumeFields(true, limitOn, limitPrompt).limitResume),
+        ...coordinatorArgsOf(coordinator, workerAccountId, limitResumeFields(true, limitOn, limitPrompt).limitResume, coordinatorKind),
         // **`auto` 는 예약에도 보낸다.** 뜻은 "앱이 이것을 돌린다" 이고, 예약도 앱이 돌린다 —
         // 발화가 앱의 ticker 다. 이 UI 로 만든 Run 은 언제나 자동이므로 사용자에게 스위치를 주지
         // 않는다(스펙 5절).
@@ -240,6 +245,9 @@ export function NewRunModal({
           <CoordinatorField
             accounts={accounts}
             agentsOffered={agentCoordinators && !remote}
+            chatHost={chatCoordinators && !remote}
+            kind={coordinatorKind}
+            onKind={setCoordinatorKind}
             value={coordinator}
             onChange={setCoordinator}
             workerAccountId={workerAccountId}

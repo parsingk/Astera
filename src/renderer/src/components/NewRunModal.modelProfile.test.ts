@@ -80,7 +80,7 @@ const settle = async (): Promise<void> => {
 }
 
 const form = (d: OrchDoor = door()) => () =>
-  NewRunModal({ door: d, cwd: 'D:/p', projectFolderBusy: false, accounts: ACCOUNTS, agentCoordinators: true, onClose: () => {}, onCreated: () => {} }) as unknown
+  NewRunModal({ door: d, cwd: 'D:/p', projectFolderBusy: false, accounts: ACCOUNTS, agentCoordinators: true, chatCoordinators: false, onClose: () => {}, onCreated: () => {} }) as unknown
 const find = (tree: unknown, pick: (el: El) => boolean): El | undefined => elements(tree).find(pick)
 const field = (tree: unknown): El | undefined => find(tree, (el) => el.type === ModelProfileField)
 
