@@ -1,8 +1,8 @@
 // What Settings › 에이전트 목록 shows of the Host's agent rows: which rows, in what order, under which names, with which
-// buttons. Pure, so the screen and the empty-screen guide read the same rules. The state names and their order come from
-// agentStateNames.ts only (controller ruling R1): agentState.ts reaches node:crypto, which the renderer must not pull.
+// buttons. Pure, so the screen and the empty-screen guide read the same rules. The state names come from agentStateNames.ts
+// only (controller ruling R1): agentState.ts reaches node:crypto, which the renderer must not pull.
 import type { MessageKey } from '../../../core/i18n'
-import { STATE_RANK, type AgentState } from '../../../core/agents/agentStateNames'
+import type { AgentState } from '../../../core/agents/agentStateNames'
 import { catalogEntry } from '../../../core/agents/catalog'
 import type { AgentRow } from '../../../core/agents/view'
 
@@ -38,11 +38,27 @@ export function visibleRows(rows: readonly AgentRow[], filter: AgentFilter, quer
     }
     return true
   })
-  // Array.prototype.sort is stable, so the catalog order (the input order) holds within one rank.
+  // Array.prototype.sort is stable, so the Host's order (view.ts agentRows: the catalog's, then custom registrations in
+  // registration order) holds within one group. A Test that passes moves a row to the first group, after the rows the
+  // catalog puts before it there, not to the top.
   return kept
-    .map((row) => ({ row, rank: STATE_RANK.indexOf(stateOf(row)) }))
-    .sort((a, b) => a.rank - b.rank)
+    .map((row) => ({ row, group: listGroupOf(stateOf(row)) }))
+    .sort((a, b) => a.group - b.group)
     .map((x) => x.row)
+}
+
+/** The list's group of a state (design 4.1 순서): usable first, then the states that need a step from the person, then
+ *  installed but not registered, then not installed and, last, never searched. Coarser than STATE_RANK, which picks a row's
+ *  state from its registrations' (view.ts bestState): inside a group the order is the catalog's, not the state's. */
+function listGroupOf(state: AgentState): number {
+  switch (state) {
+    case 'ready':
+    case 'accounts': return 0
+    case 'found': return 2
+    case 'not-installed': return 3
+    case 'unsearched': return 4
+    default: return 1
+  }
 }
 
 export type RowAction =

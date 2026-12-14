@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MessageKey } from '../../../core/i18n'
-import type { AgentState } from '../../../core/agents/agentStateNames'
+import { testStateOf, type AgentState } from '../../../core/agents/agentStateNames'
 import type { AgentCheck } from '../../../core/agents/agentChecks'
 import type { AgentInstance } from '../../../core/agents/resolve'
 import type { AgentRow } from '../../../core/agents/view'
@@ -67,7 +67,13 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
     )
   useEffect(() => {
     alive.current = true
-    void read()
+    // The first read waits for main's start-up search, which agentAccounts.state() awaits: the Host answers Claude and
+    // Codex from the agent-search.json that search writes, and reads them as never searched before it. A failed answer
+    // still reads, so the list says what is known.
+    void window.api.agentAccounts
+      .state()
+      .catch(() => undefined)
+      .then(read)
     return () => {
       alive.current = false
     }
@@ -102,13 +108,23 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
     state === 'ready' || state === 'error'
       ? t(stateLabelKey(state), { time: check === undefined ? '' : clockOf(check.at) })
       : state === 'accounts'
-        ? t(stateLabelKey(state), { count })
+        ? count === 1
+          ? t('agentList.state.accountsOne')
+          : t(stateLabelKey(state), { count })
         : t(stateLabelKey(state))
+
+  /** The details' last Test: the state it left the registration in, as the row says it (testStateOf), with its day and
+   *  time, then the line the agent said when it failed. */
+  const lastTestText = (check: AgentCheck): string => {
+    const state = testStateOf(check)
+    const when = dateClockOf(check.at)
+    const head = state === 'ready' || state === 'error' ? t(stateLabelKey(state), { time: when }) : [t(stateLabelKey(state)), when].filter((x) => x).join(' · ')
+    return head + (check.message ? ` · ${check.message}` : '')
+  }
 
   /** The read-only details of a line: only what is known, never an "Unknown". `inst` is the registration the line is
    *  for; a row with several registrations says only what they share, each registration's line the rest. */
   const aboutOf = (row: AgentRow, inst: External | undefined, shared: boolean): Array<[MessageKey, string]> => {
-    const publisher = row.source === 'builtin' ? catalogEntry(row.agentId)?.publisher : undefined
     const roles = ROLES.filter((r) => row.roles[r].status === 'supported').map((r) => t(`agentList.role.${r}` as MessageKey))
     const check = inst?.lastCheck
     // 이 PC: the OS and the architecture, each only when known
@@ -123,13 +139,9 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
       ['agentList.detail.support', roles.length > 0 ? roles.join(', ') : undefined],
       ['agentList.detail.source', t(row.source === 'custom' ? 'agentList.detail.sourceCustom' : 'agentList.detail.sourceBuiltin')],
       ['agentList.detail.trust', inst?.trusted === undefined ? undefined : t(inst.trusted ? 'agentList.detail.trusted' : 'agentList.state.untrusted')],
-      ['agentList.detail.billing', publisher === undefined ? undefined : t('agentList.detail.billingBy', { publisher })],
-      [
-        'agentList.detail.lastTest',
-        check === undefined
-          ? undefined
-          : t(check.ok ? 'agentList.state.ready' : 'agentList.state.error', { time: dateClockOf(check.at) }) + (check.message ? ` · ${check.message}` : '')
-      ]
+      // Design 4.1: one line for every catalog agent; a custom registration's billing is not known, so its line is hidden
+      ['agentList.detail.billing', row.source === 'builtin' ? t('agentList.detail.billingProvider') : undefined],
+      ['agentList.detail.lastTest', check === undefined ? undefined : lastTestText(check)]
     ]
     return lines.flatMap(([label, value]) => (value === undefined || value === '' ? [] : [[label, value] as [MessageKey, string]]))
   }
@@ -231,7 +243,8 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
             <code className="settings-reviewer-line" title={command}>
               {command}
             </code>
-            <button onClick={() => void navigator.clipboard.writeText(command)}>{t('agentList.copy')}</button>
+            {/* The app's own clipboard path, as other screens copy: synchronous through main, so nothing is left to reject */}
+            <button onClick={() => window.api.clipboard.writeText(command)}>{t('agentList.copy')}</button>
           </div>
         )}
         <div className="settings-reviewer-row">
@@ -352,7 +365,7 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
   return (
     <div className="settings-group">
       <div className="settings-reviewer-row">
-        <div className="kind-segmented" role="group" aria-label={t('settings.tab.agentList')}>
+        <div className="kind-segmented agent-list-filters" role="group" aria-label={t('settings.tab.agentList')}>
           {FILTERS.map((f) => (
             <button key={f} type="button" className={`segmented${filter === f ? ' active' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>
               {t(`agentList.filter.${f}` as MessageKey)}
@@ -360,7 +373,7 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
           ))}
         </div>
         <input
-          className="settings-gen-input"
+          className="settings-gen-input agent-list-search"
           type="search"
           aria-label={t('agentList.search')}
           placeholder={t('agentList.search')}

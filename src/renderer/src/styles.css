@@ -1305,13 +1305,18 @@ input.settings-reviewer-line { color: var(--text); }
 .settings-reviewer-result { flex-basis: 100%; }
 .settings-reviewer-result .loading-spinner { display: inline-block; vertical-align: middle; }
 /* 에이전트 목록(AgentListSettings): 검토자 행 모양 그대로, 이름과 종류 칸 너비만 정해 상태가 한 줄로 맞는다. 새 색은 없다.
-   한 프리셋을 둘 등록한 행 밑의 등록 줄은 들여 쓰고, 행이 펼치는 설치 방법과 자세히는 행 밑 한 줄을 다 쓴다 */
+   한 프리셋을 둘 등록한 행 밑의 등록 줄은 들여 쓰고(들여쓰기 + 이름 칸 = 행의 이름 + 틈 + 종류 칸, 그래서 상태가 같은 자리에
+   선다. .settings-reviewer-name 의 max-width 를 그 너비로 푼다), 행이 펼치는 설치 방법과 자세히는 행 밑 한 줄을 다 쓴다 */
 .agent-list-name { flex: 0 0 160px; cursor: pointer; }
 .agent-list-name:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
 .agent-list-kind { flex: 0 0 72px; }
 .agent-list-sub { padding-left: 16px; }
-.agent-list-sub .agent-list-name { flex-basis: 224px; }
+.agent-list-sub .agent-list-name { flex-basis: 224px; max-width: 224px; }
 .agent-list-more { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; padding-left: 16px; }
+/* 머리 줄: 필터 단추는 줄지 않고 글자도 꺾이지 않는다. 검색 칸이 남는 너비를 받고, 모자라면 다음 줄로 내려간다 */
+.agent-list-filters { flex: 0 0 auto; }
+.agent-list-filters .segmented { flex: 0 0 auto; white-space: nowrap; }
+.agent-list-search { flex: 1 1 200px; }
 .settings-gen-refresh { align-self: flex-start; padding: 5px 10px; border: 1px solid var(--line);
   border-radius: var(--radius); background: var(--bg); color: var(--text); cursor: pointer; font-size: 12px; }
 .settings-gen-refresh:disabled { opacity: 0.5; cursor: default; }

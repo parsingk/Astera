@@ -3,7 +3,7 @@
 // Nothing here starts a program or reads a file; `agents list` and `inspect` hand the facts in.
 import { currentCheck, type AgentCheck } from './agentChecks'
 import { PROGRAM_OF_AGENT, type AgentSearchRecord } from './agentSearch'
-import { STATE_RANK, type AgentState } from './agentStateNames'
+import { STATE_RANK, testStateOf, type AgentState } from './agentStateNames'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 
 export { STATE_RANK, type AgentState }
@@ -35,9 +35,7 @@ export function externalStateOf(
   const names = Object.hasOwn(s.stored, r.id) ? s.stored[r.id] : []
   if ((r.env ?? []).some((v) => v.secret && !names.includes(v.name))) return withCheck('secret-missing')
   if (lastCheck === undefined) return withCheck('untested')
-  if (lastCheck.kind === 'too-old' || lastCheck.kind === 'unsupported-version') return withCheck('too-old')
-  if (lastCheck.kind === 'sign-in') return withCheck('sign-in')
-  return withCheck(lastCheck.ok ? 'ready' : 'error')
+  return withCheck(testStateOf(lastCheck))
 }
 
 /** The search's path for the program of a catalog agent: undefined when nothing was searched or the agent has no program. */

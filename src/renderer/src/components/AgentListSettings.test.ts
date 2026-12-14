@@ -6,6 +6,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type React from 'react'
 import os from 'node:os'
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { LANGS, t as translate, type Lang } from '../../../core/i18n'
 import type { AgentRow } from '../../../core/agents/view'
 import type { AgentCheck } from '../../../core/agents/agentChecks'
@@ -163,8 +165,12 @@ const api = {
   agentList: {
     read: vi.fn(async () => (readFails ? { ok: false as const, error: 'the Host did not answer' } : { ok: true as const, rows }))
   },
-  agentAccounts: { refresh: vi.fn(async () => ({ presets: {}, commandExists: {}, searchedAt: AT })) },
+  agentAccounts: {
+    refresh: vi.fn(async () => ({ presets: {}, commandExists: {}, searchedAt: AT })),
+    state: vi.fn(async () => ({ presets: {}, commandExists: {}, searchedAt: AT }))
+  },
   system: { openExternal: vi.fn(async (_url: string) => {}), relaunch: vi.fn(async () => {}) },
+  clipboard: { writeText: vi.fn((_text: string) => {}) },
   platform: 'win32',
   arch: 'x64' as string | undefined
 }
@@ -243,7 +249,7 @@ beforeEach(() => {
   cli.phase = { state: 'idle' }
   mocks.toastError.mockReset()
   mocks.toastInfo.mockReset()
-  for (const f of [...Object.values(api.agentList), ...Object.values(api.agentAccounts), ...Object.values(api.system), writeText, regs.confirmRow, regs.saveDetails, regs.test, regs.register, regs.reload, cli.install, ...Object.values(props)])
+  for (const f of [...Object.values(api.agentList), ...Object.values(api.agentAccounts), ...Object.values(api.system), api.clipboard.writeText, writeText, regs.confirmRow, regs.saveDetails, regs.test, regs.register, regs.reload, cli.install, ...Object.values(props)])
     f.mockClear()
   regs.register.mockImplementation(async () => 'saved')
   api.arch = 'x64'
@@ -252,13 +258,14 @@ beforeEach(() => {
 })
 
 describe('Settings › 에이전트 목록 rows', () => {
-  it('draws the Host rows, ready first, without DeepSeek’s catalog row, each with its kind, state and buttons', async () => {
+  it('draws the Host rows, usable first, without DeepSeek’s catalog row, each with its kind, state and buttons', async () => {
     const tree = await shown()
     expect(api.agentList.read).toHaveBeenCalledTimes(1)
     // Opening the tab searches nothing: only the list is read
     expect(api.agentAccounts.refresh).not.toHaveBeenCalled()
+    // Final fix F7: Claude Code (accounts) and OpenCode (ready) share the first group, in the catalog's order
     expect(linesOf(tree).map((l) => textOf(nameOf(l)))).toEqual([
-      'OpenCode', 'OpenCode', 'OpenCode (fast)', 'Claude Code', 'Antigravity', 'Gemini', 'Mine', 'Codex', 'GitHub Copilot'
+      'Claude Code', 'OpenCode', 'OpenCode', 'OpenCode (fast)', 'Antigravity', 'Gemini', 'Mine', 'Codex', 'GitHub Copilot'
     ])
     const claude = lineOf(tree, 'Claude Code')
     expect(textOf(claude)).toContain('agentList.kind.native')
@@ -287,7 +294,7 @@ describe('Settings › 에이전트 목록 rows', () => {
     // One filter at a time, the existing toggle look; all first
     expect(buttonsOf(head)[0].props.className).toBe('segmented active')
     tree = await press(head, 'agentList.filter.installed')
-    expect(names(tree)).toEqual(['OpenCode', 'Claude Code', 'Antigravity', 'Gemini', 'Mine'])
+    expect(names(tree)).toEqual(['Claude Code', 'OpenCode', 'Antigravity', 'Gemini', 'Mine'])
     expect(buttonsOf(headOf(tree))[1].props.className).toBe('segmented active')
     tree = await press(headOf(tree), 'agentList.filter.available')
     expect(names(tree)).toEqual(['Codex', 'GitHub Copilot'])
@@ -298,6 +305,30 @@ describe('Settings › 에이전트 목록 rows', () => {
     expect(search.props['aria-label']).toBe('agentList.search')
     ;(search.props.onChange as (e: unknown) => void)({ target: { value: 'copilot' } })
     expect(names(draw())).toEqual(['GitHub Copilot'])
+  })
+
+  // Final fix F14: the Host answers Claude and Codex from agent-search.json, which main's start-up search writes;
+  // agentAccounts.state() answers once that search is done
+  it('reads the list the first time only after main’s start-up search has answered', async () => {
+    let done!: () => void
+    api.agentAccounts.state.mockImplementationOnce(() => new Promise((r) => (done = () => r({ presets: {}, commandExists: {}, searchedAt: AT }))))
+    rows = ROWS
+    draw()
+    await settle()
+    expect(api.agentAccounts.state).toHaveBeenCalledTimes(1)
+    expect(api.agentList.read).not.toHaveBeenCalled()
+    done()
+    await settle()
+    expect(api.agentList.read).toHaveBeenCalledTimes(1)
+    expect(linesOf(draw())).toHaveLength(9)
+    // A search that fails still lets the list be read: the list says what is known
+    hooks.reset()
+    api.agentList.read.mockClear()
+    api.agentAccounts.state.mockImplementationOnce(async () => {
+      throw new Error('no answer')
+    })
+    await shown()
+    expect(api.agentList.read).toHaveBeenCalledTimes(1)
   })
 
   it('[다시 찾기] asks main to search again, then reads the list and the registrations again', async () => {
@@ -341,7 +372,9 @@ describe('Settings › 에이전트 목록 [설치 방법]', () => {
     const code = elements(copilot.props.children).find((e) => e.type === 'code')!
     expect(textOf(code)).toBe('npm install -g @github/copilot')
     await press(copilot, 'agentList.copy')
-    expect(writeText).toHaveBeenCalledWith('npm install -g @github/copilot')
+    // Final fix F12: the app's own clipboard path, as other screens copy, which leaves no promise to reject
+    expect(api.clipboard.writeText).toHaveBeenCalledWith('npm install -g @github/copilot')
+    expect(writeText).not.toHaveBeenCalled()
     await press(copilot, 'agentList.docs')
     expect(api.system.openExternal).toHaveBeenCalledWith('https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli')
     // Not the older agent: no legacy line
@@ -499,8 +532,10 @@ describe('Settings › 에이전트 목록 details', () => {
       'agentList.detail.mode = agentList.kind.acp',
       'agentList.detail.source = agentList.detail.sourceBuiltin',
       'agentList.detail.trust = agentList.detail.trusted',
-      'agentList.detail.billing = agentList.detail.billingBy {"publisher":"Google"}',
-      `agentList.detail.lastTest = agentList.state.error {"time":"${new Date(AT).getFullYear()}-${pad(new Date(AT).getMonth() + 1)}-${pad(new Date(AT).getDate())} ${hhmm(AT)}"} · Sign in with agy first`
+      // Final fix F9: one line for every catalog agent (design 4.1), not a publisher's name
+      'agentList.detail.billing = agentList.detail.billingProvider',
+      // Final fix F8: the state the Test left (the row says sign in needed), not error
+      `agentList.detail.lastTest = agentList.state.sign-in · ${new Date(AT).getFullYear()}-${pad(new Date(AT).getMonth() + 1)}-${pad(new Date(AT).getDate())} ${hhmm(AT)} · Sign in with agy first`
     ])
     // A custom agent: no billing, and its unknown confirmation says nothing
     tree = await openName(tree, 'Mine')
@@ -517,12 +552,30 @@ describe('Settings › 에이전트 목록 details', () => {
     tree = await openName(tree, 'Claude Code')
     expect(lines('Claude Code')).toContain('agentList.detail.support = agentList.role.interactive, agentList.role.coordinator, agentList.role.worker, agentList.role.reviewer')
     expect(lines('Claude Code')).toContain('agentList.detail.mode = agentList.kind.native')
+    expect(lines('Claude Code')).toContain('agentList.detail.billing = agentList.detail.billingProvider')
     const opencode = linesOf(draw()).find((l) => isSub(l) && textOf(nameOf(l)) === 'OpenCode')!
     ;(nameOf(opencode).props.onClick as () => void)()
     expect(textOf(linesOf(draw()).find((l) => isSub(l) && textOf(nameOf(l)) === 'OpenCode')!)).toContain('1.19.6')
     // Pressed again, it closes
     await openName(draw(), 'Antigravity')
     expect(lines('Antigravity')).toEqual([])
+  })
+
+  it('the last Test line says version too old, or ready, as the row does', async () => {
+    const day = `${new Date(AT).getFullYear()}-${pad(new Date(AT).getMonth() + 1)}-${pad(new Date(AT).getDate())} ${hhmm(AT)}`
+    const old: AgentRow = { ...ROWS[5], state: 'too-old', instances: [ext(GEM, { trusted: true, state: 'too-old', lastCheck: check({ ok: false, kind: 'too-old', version: '0.1.0' }) })] }
+    let tree = await shown([old, ROWS[4]])
+    expect(stateOf(lineOf(tree, 'Gemini'))).toBe('agentList.state.too-old')
+    tree = await openName(tree, 'Gemini')
+    const last = (name: string): string | undefined =>
+      elements(lineOf(draw(), name).props.children)
+        .filter((e) => e.props.className === 'settings-row')
+        .map((e) => kids(e).map(textOf).join(' = '))
+        .find((l) => l.startsWith('agentList.detail.lastTest'))
+    expect(last('Gemini')).toBe(`agentList.detail.lastTest = agentList.state.too-old · ${day}`)
+    const opencode = linesOf(draw()).find((l) => isSub(l) && textOf(nameOf(l)) === 'OpenCode')!
+    ;(nameOf(opencode).props.onClick as () => void)()
+    expect(textOf(linesOf(draw()).find((l) => isSub(l) && textOf(nameOf(l)) === 'OpenCode')!)).toContain(`agentList.state.ready {"time":"${day}"}`)
   })
 
   // Ruling R14: 이 PC is the OS and the architecture; what is not known is left out, never said as unknown
@@ -541,7 +594,59 @@ describe('Settings › 에이전트 목록 details', () => {
   })
 })
 
+// Final fix F5: layout is not checkable without a DOM, so the CSS contract is read from styles.css, as shrinkCss.test.ts does
+describe('Settings › 에이전트 목록 layout', () => {
+  const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8')
+  const rule = (selector: string): string => {
+    const at = css.indexOf(`\n${selector} {`)
+    expect(at, selector).toBeGreaterThan(-1)
+    return css.slice(at, css.indexOf('}', at))
+  }
+  const px = (body: string, prop: string): number => Number(new RegExp(`${prop}:[^;]*?(\\d+)px`).exec(body)?.[1])
+
+  it('keeps each filter label on one line, and lets the search box take the rest of the row or wrap below', async () => {
+    const head = headOf(await shown())
+    const group = kids(head).find((k) => String(k.props.className).includes('kind-segmented'))!
+    expect(group.props.className).toBe('kind-segmented agent-list-filters')
+    const search = kids(head).find((k) => k.type === 'input')!
+    expect(search.props.className).toBe('settings-gen-input agent-list-search')
+    expect(rule('.agent-list-filters')).toMatch(/flex: 0 0 auto/)
+    expect(rule('.agent-list-filters .segmented')).toMatch(/flex: 0 0 auto;[^}]*white-space: nowrap/)
+    expect(rule('.agent-list-search')).toMatch(/flex: 1 1 \d+px/)
+  })
+
+  it('starts a registration line’s state where the row’s state starts', () => {
+    // A row: name, gap, kind, gap. A registration line: its indent, name, gap (the row's gap is .settings-reviewer-row's)
+    const gap = px(rule('.settings-reviewer-row'), 'gap')
+    const name = px(rule('.agent-list-name'), 'flex')
+    const kind = px(rule('.agent-list-kind'), 'flex')
+    const indent = px(rule('.agent-list-sub'), 'padding-left')
+    const sub = rule('.agent-list-sub .agent-list-name')
+    expect(indent + px(sub, 'flex-basis') + gap).toBe(name + gap + kind + gap)
+    // .settings-reviewer-name caps every name at its max-width, so the registration line's name lifts that cap to its width
+    expect(px(sub, 'max-width')).toBe(px(sub, 'flex-basis'))
+  })
+})
+
 describe('Settings › 에이전트 목록 texts', () => {
+  // Final fix F10: English says 1 account, not 1 accounts
+  it('says one account in the singular and more in the plural, in every language', async () => {
+    const claude = (n: number): AgentRow => ({ ...ROWS[0], instances: [{ kind: 'account', provider: 'claude', accountIds: Array.from({ length: n }, (_, k) => `a${k}`) }] })
+    const said: Record<string, [string, string]> = {}
+    for (const lang of LANGS) {
+      hooks.reset()
+      mocks.lang = lang
+      const one = stateOf(lineOf(await shown([claude(1)]), 'Claude Code'))
+      hooks.reset()
+      const two = stateOf(lineOf(await shown([claude(2)]), 'Claude Code'))
+      said[lang] = [one, two]
+    }
+    expect(said.en).toEqual(['1 account', '2 accounts'])
+    expect(said.es).toEqual(['1 cuenta', '2 cuentas'])
+    expect(said.ko).toEqual(['계정 1개', '계정 2개'])
+    expect(said.ja).toEqual(['アカウント 1 件', 'アカウント 2 件'])
+  })
+
   it('nothing on screen says CLI, in any language, with every guide and detail open', async () => {
     // The registered Gemini row stands in for the one not installed, whose guide carries the older agent's line
     const gemini: AgentRow = { ...ROWS[5], state: 'not-installed', found: false, path: undefined, instances: [] }

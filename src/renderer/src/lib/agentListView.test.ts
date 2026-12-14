@@ -39,7 +39,7 @@ describe('visibleRows', () => {
     expect(visibleRows(own, 'all', '')).toHaveLength(1)
   })
   it('filters', () => {
-    expect(ids('installed')).toEqual(['custom.ext_9', 'claude', 'opencode'])
+    expect(ids('installed')).toEqual(['claude', 'custom.ext_9', 'opencode'])
     expect(ids('available')).toEqual(['github-copilot-cli'])
     expect(ids('custom')).toEqual(['custom.ext_9'])
   })
@@ -50,6 +50,40 @@ describe('visibleRows', () => {
   it('sorts ready, then untrusted, then not-installed, keeping input order within a rank', () => {
     const r = [row('a', { state: 'not-installed' }), row('b', { state: 'untrusted' }), row('c', { state: 'ready' }), row('d', { state: 'untrusted' })]
     expect(visibleRows(r, 'all', '').map((x) => x.agentId)).toEqual(['c', 'b', 'd', 'a'])
+  })
+  // Final fix F7, design 4.1 순서: four groups, and inside one the catalog order, then custom registrations in their order
+  it('sorts by group: ready and accounts; the states that need a step; found; not installed, then never searched', () => {
+    const r = [
+      row('claude', { kind: 'native', state: 'no-account' }),
+      row('codex', { kind: 'native', state: 'accounts' }),
+      row('google-antigravity', { state: 'error' }),
+      row('opencode', { state: 'ready' }),
+      row('gemini-cli', { state: 'unsearched' }),
+      row('github-copilot-cli', { state: 'not-installed' }),
+      row('qwen', { state: 'found' }),
+      row('a1', { state: 'trust-unavailable' }),
+      row('a2', { state: 'too-old' }),
+      row('a3', { state: 'sign-in' }),
+      row('a4', { state: 'secret-missing' }),
+      row('custom.ext_1', { source: 'custom', state: 'untrusted' }),
+      row('custom.ext_2', { source: 'custom', state: 'ready' })
+    ]
+    expect(visibleRows(r, 'all', '').map((x) => x.agentId)).toEqual([
+      'codex', 'opencode', 'custom.ext_2',
+      'claude', 'google-antigravity', 'a1', 'a2', 'a3', 'a4', 'custom.ext_1',
+      'qwen',
+      'github-copilot-cli', 'gemini-cli'
+    ])
+  })
+  it('keeps a row in its place when its Test passes or fails: it moves between groups, never past one in its group', () => {
+    const before = [row('claude', { kind: 'native', state: 'accounts' }), row('google-antigravity', { state: 'untested' }), row('opencode', { state: 'untested' })]
+    const order = (rows: AgentRow[]): string[] => visibleRows(rows, 'all', '').map((x) => x.agentId)
+    expect(order(before)).toEqual(['claude', 'google-antigravity', 'opencode'])
+    // OpenCode passes: it joins Claude Code's group after it, as the catalog has it, not above it
+    expect(order([before[0], before[1], { ...before[2], state: 'ready' }])).toEqual(['claude', 'opencode', 'google-antigravity'])
+    // Antigravity fails or asks for a sign-in: it stays where it was in its group
+    expect(order([before[0], { ...before[1], state: 'error' }, before[2]])).toEqual(['claude', 'google-antigravity', 'opencode'])
+    expect(order([before[0], { ...before[1], state: 'sign-in' }, before[2]])).toEqual(['claude', 'google-antigravity', 'opencode'])
   })
 })
 
