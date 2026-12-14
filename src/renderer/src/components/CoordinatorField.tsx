@@ -55,7 +55,7 @@ export function CoordinatorKindToggle({ shown, kind, onKind }: { shown: boolean;
   const { t } = useI18n()
   if (!shown) return null
   return (
-    <div className="kind-segmented" role="group" aria-label={t('jobs.new.coordinatorKind')}>
+    <div className="kind-segmented coordinator-kind" role="group" aria-label={t('jobs.new.coordinatorKind')}>
       <button type="button" className={`segmented${kind === 'terminal' ? ' active' : ''}`} onClick={() => onKind('terminal')}>
         {t('session.kind.terminal')}
       </button>

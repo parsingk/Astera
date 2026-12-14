@@ -129,6 +129,8 @@ describe('CoordinatorField', () => {
   it('draws the session kind toggle as New Session draws it', () => {
     const html = renderToStaticMarkup(React.createElement(CoordinatorKindToggle, { shown: true, kind: 'chat', onKind: () => {} }))
     expect(html).toContain('kind-segmented')
+    // Its own class, so the field can space it under the picker without touching the other kind toggles
+    expect(html).toContain('class="kind-segmented coordinator-kind"')
     expect(html.match(/class="segmented/g)).toHaveLength(2)
     expect(html).toContain('>session.kind.terminal<')
     expect(html).toContain('segmented active">session.kind.chat<')
