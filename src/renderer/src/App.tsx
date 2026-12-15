@@ -3929,11 +3929,21 @@ export default function App(): React.JSX.Element {
   const explorerRoot = explorerRootOf(explorerPin, currentProject)
   const explorerRootRef = useRef(explorerRoot)
   explorerRootRef.current = explorerRoot
-  /** 탐색기 메뉴의 '예전에 연 폴더'(main 의 목록과 지금 있는지). 탐색기가 보일 때와 목록을 바꾼 뒤에만 읽는다 —
-   *  있는지 묻는 일이 잠든 공유 폴더에서는 느릴 수 있어 주기적으로 묻지 않는다. */
+  /** 탐색기 메뉴의 '예전에 연 폴더'(main 의 목록과 지금 있는지). 탐색기가 보일 때, 메뉴를 열 때, 목록을 바꾼 뒤에만
+   *  읽는다 — 있는지 묻는 일이 잠든 공유 폴더에서는 느릴 수 있어 주기적으로 묻지 않는다. */
   const [explorerOpened, setExplorerOpened] = useState<ExplorerFolder[]>([])
+  /** 마지막으로 보낸 목록 요청의 번호. 늦게 온 옛 답(× 바로 뒤에 메뉴를 다시 연 경우처럼)이 새 답을 덮지 않게 한다. */
+  const explorerOpenedSeqRef = useRef(0)
   const loadExplorerOpened = (): void => {
-    void window.api.explorer.folders().then(setExplorerOpened, (err: unknown) => void toast.error(errText(err)))
+    const seq = ++explorerOpenedSeqRef.current
+    void window.api.explorer.folders().then(
+      (list) => {
+        if (seq === explorerOpenedSeqRef.current) setExplorerOpened(list)
+      },
+      (err: unknown) => {
+        if (seq === explorerOpenedSeqRef.current) toast.error(errText(err))
+      }
+    )
   }
   const explorerShown = sidebarOpen && explorerOpen
   useEffect(() => {
@@ -3978,7 +3988,11 @@ export default function App(): React.JSX.Element {
     onForget: (path) => {
       // 고정한 폴더를 목록에서 빼면 고정도 곧바로 푼다 — 빼고 나면 main 이 그 폴더를 더는 허용하지 않는다
       if (samePath(path, explorerPin, window.api.platform)) followExplorerTab()
-      void window.api.explorer.forgetFolder(path).then(loadExplorerOpened, (err: unknown) => void toast.error(errText(err)))
+      // 거절돼도 목록을 다시 읽는다 — 메뉴가 main 이 가진 목록을 그대로 보여주도록
+      void window.api.explorer.forgetFolder(path).then(loadExplorerOpened, (err: unknown) => {
+        toast.error(errText(err))
+        loadExplorerOpened()
+      })
     },
     onOpenOther: () => {
       void window.api.explorer.openFolder().then(
@@ -3989,7 +4003,8 @@ export default function App(): React.JSX.Element {
         },
         (err: unknown) => void toast.error(errText(err))
       )
-    }
+    },
+    onMenuOpen: loadExplorerOpened
   }
 
   /** Kubernetes kind of the open file tabs (tab icons now, the editor toolbar later). One instance here,

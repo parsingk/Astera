@@ -24,6 +24,9 @@ export interface ExplorerPicker {
   onChoose(path: string): void
   onForget(path: string): void
   onOpenOther(): void
+  /** The menu is opening: the App reads the opened folders again, since whether each is there changes while the
+   *  explorer stays open (a share going to sleep). */
+  onMenuOpen(): void
 }
 
 /** A folder's last name, as the header has always shown the root. */
@@ -49,8 +52,10 @@ export function ExplorerFolderMenu({
 }): React.JSX.Element {
   const { t } = useI18n()
   const same = (a: string, b: string | null): boolean => samePath(a, b, window.api.platform)
-  // A tab's project that is also on the opened list shows once, in the list, where it has its × and its presence
-  const others = picker.tabProjects.filter((p) => !picker.opened.some((o) => same(o.path, p)))
+  // A tab's project that is also on the opened list shows once, in the list, where it has its × and its presence. Not
+  // when that entry is dimmed (gone, or not answering now): it cannot be chosen there, and the tab's row still can.
+  const usable = (o: ExplorerFolder): boolean => !o.missing && !o.unreachable
+  const others = picker.tabProjects.filter((p) => !picker.opened.some((o) => usable(o) && same(o.path, p)))
   // The pin stays when it comes to equal the current tab's project, which tabProjects leaves out: its row stays too,
   // so the menu shows following unchecked and the pinned folder checked
   const pin = picker.pin
@@ -84,7 +89,8 @@ export function ExplorerFolderMenu({
           <button
             type="button"
             role="menuitemradio"
-            aria-checked={same(o.path, picker.pin)}
+            // The tab's row above carries the check when it stands in for this dimmed entry
+            aria-checked={same(o.path, picker.pin) && (usable(o) || !others.some((p) => same(p, o.path)))}
             className="git-picker-item"
             disabled={why !== null}
             title={why !== null ? `${o.path}\n${why}` : o.path}
@@ -127,13 +133,20 @@ export function ExplorerFolderPicker({ root, picker }: { root: string; picker: E
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const rowRef = useRef<HTMLSpanElement>(null)
+  const popRef = useRef<HTMLDivElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent): void => {
-      if (rowRef.current && !rowRef.current.contains(e.target as Node)) setOpen(false)
+      const target = e.target as Node
+      if (!rowRef.current?.contains(target) && !popRef.current?.contains(target)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setOpen(false)
+      // Back to the button that opened it, so the keyboard is not left on a row that is gone
+      if (e.key === 'Escape') {
+        setOpen(false)
+        buttonRef.current?.focus()
+      }
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
@@ -146,34 +159,50 @@ export function ExplorerFolderPicker({ root, picker }: { root: string; picker: E
     setOpen(false)
     f(...a)
   }
+  const toggle = (): void => {
+    if (!open) picker.onMenuOpen()
+    setOpen(!open)
+  }
   const name = folderName(root)
   return (
-    // Inside the h2 so the button keeps the header's type; the menu undoes it (styles.css, .fx-head-row .git-picker-pop)
-    <h2>
-      <span className="fx-head-row" ref={rowRef}>
-        <button type="button" className="fx-root-btn" aria-haspopup="menu" aria-expanded={open} aria-label={t('explorer.picker.label')} title={root} onClick={() => setOpen((v) => !v)}>
-          {/* The same folder icon as the tree rows: CSS shrinks it to 12px to match the header type scale (10.5px) */}
-          <FileIcon {...resolveFolderIcon(name, true)} />
-          <span className="fx-root-name">{name}</span>
-          <span className="fx-root-caret" aria-hidden="true">
-            ▾
-          </span>
-        </button>
-        {picker.pin !== null && (
-          <button type="button" className="fx-pin" title={t('explorer.pin')} aria-label={t('explorer.pin')} onClick={close(picker.onFollow)}>
-            <Pin size={12} />
+    <>
+      {/* The button sits in the h2 to keep the header's type. The menu is the h2's sibling in the header, so the
+          heading holds only the root's name (styles.css, .file-explorer .panel-header > .git-picker-pop) */}
+      <h2>
+        <span className="fx-head-row" ref={rowRef}>
+          <button
+            ref={buttonRef}
+            type="button"
+            className="fx-root-btn"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-label={t('explorer.picker.label')}
+            title={root}
+            onClick={toggle}
+          >
+            {/* The same folder icon as the tree rows: CSS shrinks it to 12px to match the header type scale (10.5px) */}
+            <FileIcon {...resolveFolderIcon(name, true)} />
+            <span className="fx-root-name">{name}</span>
+            <span className="fx-root-caret" aria-hidden="true">
+              ▾
+            </span>
           </button>
-        )}
-        {open && (
-          <div className="git-picker-pop">
-            <ExplorerFolderMenu
-              picker={{ ...picker, onFollow: close(picker.onFollow), onChoose: close(picker.onChoose), onOpenOther: close(picker.onOpenOther) }}
-              follow
-              openOther
-            />
-          </div>
-        )}
-      </span>
-    </h2>
+          {picker.pin !== null && (
+            <button type="button" className="fx-pin" title={t('explorer.pin')} aria-label={t('explorer.pin')} onClick={close(picker.onFollow)}>
+              <Pin size={12} />
+            </button>
+          )}
+        </span>
+      </h2>
+      {open && (
+        <div className="git-picker-pop" ref={popRef}>
+          <ExplorerFolderMenu
+            picker={{ ...picker, onFollow: close(picker.onFollow), onChoose: close(picker.onChoose), onOpenOther: close(picker.onOpenOther) }}
+            follow
+            openOther
+          />
+        </div>
+      )}
+    </>
   )
 }

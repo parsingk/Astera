@@ -56,9 +56,28 @@ describe('App and the explorer pin', () => {
   })
 
   it('reads the opened folders when the explorer is shown and after each change, never on a timer', () => {
-    expect(app).toMatch(/const loadExplorerOpened = \(\): void => \{\s*void window\.api\.explorer\.folders\(\)\.then\(setExplorerOpened,/)
+    expect(app).toMatch(/const loadExplorerOpened = \(\): void => \{\s*const seq = \+\+explorerOpenedSeqRef\.current\s*void window\.api\.explorer\.folders\(\)\.then\(/)
     expect(app).toMatch(/useEffect\(\(\) => \{\s*if \(explorerShown\) loadExplorerOpened\(\)\n(?:\s*\/\/[^\n]*\n)*\s*\}, \[explorerShown\]\)/)
     expect(app).toContain('const explorerShown = sidebarOpen && explorerOpen')
+  })
+
+  // The presence of an opened folder (a share gone to sleep) changes while the explorer stays open: the menu asks
+  // again as it opens. Nothing asks on a timer.
+  it('reads the list again each time the menu opens, and never on a timer', () => {
+    expect(pickerObject()).toMatch(/onMenuOpen: loadExplorerOpened\b/)
+    expect(app.match(/window\.api\.explorer\.folders\(/g)).toHaveLength(1)
+    expect(between('const [explorerOpened, setExplorerOpened]', 'const explorerPicker: ExplorerPicker = {')).not.toMatch(/set(?:Interval|Timeout)\(/)
+    expect(pickerObject()).not.toMatch(/set(?:Interval|Timeout)\(/)
+    expect(app).not.toMatch(/set(?:Interval|Timeout)\([^)]*loadExplorerOpened/)
+  })
+
+  // An answer to an older request arriving after a newer one (× then the menu opened again) must not put back the
+  // folder just taken off
+  it('keeps only the answer to the latest list request', () => {
+    expect(app).toContain('const explorerOpenedSeqRef = useRef(0)')
+    const load = between('const loadExplorerOpened = ', '\n  }\n')
+    expect(load).toMatch(/if \(seq === explorerOpenedSeqRef\.current\) setExplorerOpened\(list\)/)
+    expect(load).toMatch(/if \(seq === explorerOpenedSeqRef\.current\) toast\.error\(errText\(err\)\)/)
   })
 
   it('keeps the store and the state together whenever the pin changes', () => {
@@ -81,6 +100,8 @@ describe('App and the explorer pin', () => {
     const forget = picker.slice(picker.indexOf('onForget:'), picker.indexOf('onOpenOther:'))
     expect(forget).toMatch(/if \(samePath\(path, explorerPin, window\.api\.platform\)\) followExplorerTab\(\)/)
     expect(forget).toMatch(/window\.api\.explorer\.forgetFolder\(path\)\.then\(loadExplorerOpened,/)
+    // A refused forget reads the list again too, so the menu shows what main holds
+    expect(forget).toMatch(/\(err: unknown\) => \{\s*toast\.error\(errText\(err\)\)\s*loadExplorerOpened\(\)\s*\}/)
     expect(forget.indexOf('followExplorerTab()')).toBeLessThan(forget.indexOf('forgetFolder('))
   })
 
@@ -92,7 +113,8 @@ describe('App and the explorer pin', () => {
 
   it("shows a failed call with the explorer's toast for IPC errors", () => {
     const picker = pickerObject()
-    expect(picker.match(/\(err: unknown\) => void toast\.error\(errText\(err\)\)/g)).toHaveLength(3)
-    expect(slice('const loadExplorerOpened = ', 300)).toMatch(/\(err: unknown\) => void toast\.error\(errText\(err\)\)/)
+    // choose and open another; forget's handler also reads the list again (above)
+    expect(picker.match(/\(err: unknown\) => void toast\.error\(errText\(err\)\)/g)).toHaveLength(2)
+    expect(picker.match(/toast\.error\(errText\(err\)\)/g)).toHaveLength(3)
   })
 })

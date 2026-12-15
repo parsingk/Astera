@@ -42,6 +42,7 @@ type Picker = {
   onChoose(path: string): void
   onForget(path: string): void
   onOpenOther(): void
+  onMenuOpen(): void
 }
 const noop = (): void => {}
 const make = (over: Partial<Picker> = {}): Picker => ({
@@ -57,6 +58,7 @@ const make = (over: Partial<Picker> = {}): Picker => ({
   onChoose: noop,
   onForget: noop,
   onOpenOther: noop,
+  onMenuOpen: noop,
   ...over
 })
 const load = async (): Promise<typeof import('./ExplorerFolderPicker')> => {
@@ -71,6 +73,17 @@ const menu = async (p: Picker, follow = true, openOther = true): Promise<string>
 const rows = (html: string): string[] =>
   [...html.matchAll(/<li role="separator"[^>]*><\/li>|<li role="none"[\s\S]*?<\/li>/g)].map((m) => (m[0].includes('separator') ? '|' : m[0]))
 const checked = (row: string): boolean => /aria-checked="true"/.test(row)
+type El = { type: unknown; props: { [k: string]: unknown; children?: unknown } }
+/** Every element the menu returns, depth first. The menu has no hook but useI18n (mocked), so it can be called as a
+ *  function and its handlers pressed without a DOM. */
+const elements = (node: unknown, out: El[] = []): El[] => {
+  if (Array.isArray(node)) for (const n of node) elements(n, out)
+  else if (node !== null && typeof node === 'object' && 'props' in node) {
+    out.push(node as El)
+    elements((node as El).props.children, out)
+  }
+  return out
+}
 
 describe("the explorer's header", () => {
   it('shows the folder picker in place of the plain root title, and keeps refresh and close', () => {
@@ -96,8 +109,9 @@ describe('the empty explorer', () => {
     expect(empty).toMatch(/<button type="button" className="primary" onClick=\{picker\.onOpenOther\}>\s*\{t\('explorer\.empty\.open'\)\}/)
   })
 
+  // The heading names the folders opened before: it is not put over a list that also holds open tabs' projects
   it('lists the folders opened before under their heading, without following or opening another', () => {
-    expect(empty).toMatch(/\{picker\.opened\.length > 0 && <span className="fx-empty-sub">\{t\('explorer\.empty\.recent'\)\}<\/span>\}/)
+    expect(empty).toMatch(/\{picker\.opened\.length > 0 && picker\.tabProjects\.length === 0 && <span className="fx-empty-sub">\{t\('explorer\.empty\.recent'\)\}<\/span>\}/)
     expect(empty).toMatch(/<ExplorerFolderMenu picker=\{picker\} follow=\{false\} openOther=\{false\} \/>/)
   })
 
@@ -113,9 +127,26 @@ describe('ExplorerFolderPicker.tsx', () => {
     expect(picker).toMatch(/role="menuitemradio"[\s\S]{0,40}aria-checked=/)
   })
 
-  it('closes the menu on a mousedown outside it and on Escape, as GitPicker does', () => {
+  it('closes the menu on a mousedown outside it and on Escape, as GitPicker does, and Escape returns to the button', () => {
     expect(picker).toMatch(/document\.addEventListener\('mousedown', onDown\)/)
-    expect(picker).toMatch(/e\.key === 'Escape'/)
+    // The menu is no longer inside the row, so a press in either keeps it open
+    expect(picker).toMatch(/!rowRef\.current\?\.contains\(target\) && !popRef\.current\?\.contains\(target\)/)
+    expect(picker).toMatch(/if \(e\.key === 'Escape'\) \{\s*setOpen\(false\)\s*buttonRef\.current\?\.focus\(\)/)
+  })
+
+  // A heading holds the root's name only; the menu is its sibling in the header, so it is not read as the heading
+  it('puts the menu beside the heading, not inside it', () => {
+    const h2 = body(picker, '<h2>', '</h2>')
+    expect(h2).not.toContain('git-picker-pop')
+    expect(picker.indexOf('className="git-picker-pop"')).toBeGreaterThan(picker.indexOf('</h2>'))
+    expect(picker).toMatch(/<div className="git-picker-pop" ref=\{popRef\}>/)
+  })
+
+  // The opened folders' presence is read again each time the menu opens (a share that went to sleep), never on a timer
+  it('opens and closes the menu from the button, and asks for the list as it opens', () => {
+    const toggle = body(picker, 'const toggle = (): void => {', '\n  }\n')
+    expect(toggle).toMatch(/if \(!open\) picker\.onMenuOpen\(\)\s*setOpen\(!open\)/)
+    expect(body(picker, 'ref={buttonRef}', '>')).toMatch(/aria-expanded=\{open\}[\s\S]*onClick=\{toggle\}/)
   })
 
   it('shows the pin only while a folder is pinned, and a click on it follows the tab again', () => {
@@ -189,9 +220,32 @@ describe('the picker menu', () => {
   })
 
   it('in the empty explorer: no follow row and no opening another', async () => {
-    const r = rows(await menu(make({ following: null, tabProjects: [] }), false, false))
+    // A project to follow is given, so it is follow={false} that leaves the row out
+    const r = rows(await menu(make({ tabProjects: [] }), false, false))
     expect(r.every((x) => x !== '|')).toBe(true)
     expect(r).toHaveLength(3)
+    expect(r.some((x) => x.includes('explorer.picker.follow'))).toBe(false)
+  })
+
+  it('takes the folder of the pressed × off the list', async () => {
+    const { ExplorerFolderMenu } = await load()
+    const forgot: string[] = []
+    const els = elements(ExplorerFolderMenu({ picker: make({ onForget: (p) => void forgot.push(p) }), follow: true, openOther: true }))
+    const forgets = els.filter((e) => e.props.className === 'git-picker-forget')
+    expect(forgets).toHaveLength(3)
+    ;(forgets[1].props.onClick as () => void)()
+    expect(forgot).toEqual(['E:\\work\\infra-scripts'])
+  })
+
+  // A dimmed opened entry cannot be chosen, so a tab whose project it is keeps its own row (choosable), and that row
+  // carries the check when it is the pin
+  it("keeps a tab's row when the same folder's opened entry is gone or cannot be reached", async () => {
+    const r = rows(await menu(make({ tabProjects: ['e:/work/infra-scripts'], pin: 'E:\\work\\infra-scripts' })))
+    const both = r.filter((x) => x.includes('infra-scripts'))
+    expect(both).toHaveLength(2)
+    expect(both[0]).not.toMatch(/disabled/)
+    expect(both[1]).toMatch(/disabled=""/)
+    expect(r.filter(checked)).toEqual([both[0]])
   })
 })
 
@@ -219,5 +273,8 @@ describe('the picker styles', () => {
       expect(styles).toContain(rule)
     // The row takes the header's width, which is what keeps the name from being cut (measured in the mockup)
     expect(styles).toMatch(/\.fx-head-row \{[^}]*flex: 1;/)
+    // The menu hangs from the header itself, beside the h2
+    expect(styles).toContain('.file-explorer .panel-header > .git-picker-pop { top: 34px; left: 8px; right: 8px; }')
+    expect(styles).not.toContain('.fx-head-row .git-picker-pop')
   })
 })

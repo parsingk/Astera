@@ -1027,7 +1027,8 @@ export function FileExplorer({
         </header>
         <div className="fx-empty">
           <p className="empty">{t('explorer.empty.note')}</p>
-          {picker.opened.length > 0 && <span className="fx-empty-sub">{t('explorer.empty.recent')}</span>}
+          {/* The heading names the folders opened before, so it is left off a list that also holds open tabs' projects */}
+          {picker.opened.length > 0 && picker.tabProjects.length === 0 && <span className="fx-empty-sub">{t('explorer.empty.recent')}</span>}
           {(picker.opened.length > 0 || picker.tabProjects.length > 0) && <ExplorerFolderMenu picker={picker} follow={false} openOther={false} />}
           <button type="button" className="primary" onClick={picker.onOpenOther}>
             {t('explorer.empty.open')}
