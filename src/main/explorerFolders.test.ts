@@ -81,6 +81,14 @@ describe('explorer opened folders', () => {
     expect(explorerFolderRoot([P('/notes')], P('/notes-old/x'))).toBeUndefined()
   })
 
+  it('explorerFolderRoot finds the folder for the folder path itself', () => {
+    expect(explorerFolderRoot([P('/notes')], P('/notes'))).toBe(P('/notes'))
+  })
+
+  it.runIf(process.platform === 'win32')('explorerFolderRoot finds a listed drive root for a path inside it', () => {
+    expect(explorerFolderRoot(['E:\\'], 'E:\\notes\\a.md')).toBe('E:\\')
+  })
+
   it.runIf(process.platform === 'win32')('explorerFolderRoot finds a path that differs only in case on win32', () => {
     expect(explorerFolderRoot(['C:\\Notes'], 'c:\\notes\\a.md')).toBe('C:\\Notes')
   })

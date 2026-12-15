@@ -6461,15 +6461,18 @@ export function registerIpc(
   // the explorer's above lives and dies with the explorer pane, and the panel may show another work tree than the
   // explorer's.
   const gitPanelWatcher = new GitWatcher(() => send('gitPanel:changed', undefined), undefined, { refs: true })
+  /** main's folder dialog for the panels that list the folders the person opened (the Git panel and the explorer):
+   *  starts where the last pick was, null when cancelled. */
+  const pickDirectory = async (): Promise<string | null> => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: await dialogStart.startIn() })
+    const picked = r.canceled ? undefined : r.filePaths[0]
+    dialogStart.remember(picked)
+    return picked ?? null
+  }
   registerGitPanelIpc(ipcMain, {
     assertAllowedPath,
     opened: core.gitOpenedRepos,
-    pickFolder: async () => {
-      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: await dialogStart.startIn() })
-      const picked = r.canceled ? undefined : r.filePaths[0]
-      dialogStart.remember(picked)
-      return picked ?? null
-    },
+    pickFolder: pickDirectory,
     watcher: gitPanelWatcher,
     reads: gitPanelReads,
     writes: gitPanelWrites,
@@ -6492,12 +6495,7 @@ export function registerIpc(
   // ---- The folders the person opened in the explorer without a session: only main's folder dialog adds one.
   registerExplorerFolderIpc(ipcMain, {
     folders: core.explorerFolders,
-    pickFolder: async () => {
-      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: await dialogStart.startIn() })
-      const picked = r.canceled ? undefined : r.filePaths[0]
-      dialogStart.remember(picked)
-      return picked ?? null
-    },
+    pickFolder: pickDirectory,
     presence: (p) => worktreePresence.refresh(p)
   })
 

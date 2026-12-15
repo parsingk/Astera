@@ -34,7 +34,8 @@ export function comparablePath(p: string, platform: string = process.platform): 
 export function isPathWithin(base: string, target: string, platform: string = process.platform): boolean {
   const b = comparablePath(base, platform)
   const t = comparablePath(target, platform)
-  return t === b || t.startsWith(b + path.sep)
+  // A root (E:\, \\srv\share\, /) keeps its trailing separator through resolve: it is already the boundary
+  return t === b || t.startsWith(b.endsWith(path.sep) ? b : b + path.sep)
 }
 
 /** Whether a and b are the same path — ownership, not containment. isPathWithin's "at or below"

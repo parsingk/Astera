@@ -1363,7 +1363,6 @@ export interface HostHoldings {
   chats: number
 }
 
-/** The contract the renderer sees as window.api. The IPC adapter implements it. */
 /** A folder opened in the explorer without a session, with whether it is there now. */
 export interface ExplorerFolder {
   path: string
@@ -1371,6 +1370,7 @@ export interface ExplorerFolder {
   unreachable: boolean
 }
 
+/** The contract the renderer sees as window.api. The IPC adapter implements it. */
 export interface CoreApi {
   accounts: {
     list(): Promise<Account[]>

@@ -80,6 +80,20 @@ describe('isPathWithin', () => {
     expect(isPathWithin(base, absPath('work', 'proj2', 'a.ts'))).toBe(false)
   })
 
+  // 루트(드라이브·공유·/)는 resolve 뒤에도 끝 구분자를 가진다 — 그 아래 경로도 안에 있어야 한다
+  it.runIf(process.platform === 'win32')('win32 의 드라이브 루트와 UNC 공유 루트는 아래 경로를 담는다', () => {
+    expect(isPathWithin('E:\\', 'E:\\notes\\a.md', 'win32')).toBe(true)
+    expect(isPathWithin('E:\\', 'e:\\NOTES', 'win32')).toBe(true)
+    expect(isPathWithin('\\\\srv\\share', '\\\\srv\\share\\notes\\a.md', 'win32')).toBe(true)
+    expect(isPathWithin('\\\\srv\\share', '\\\\srv\\share2\\a.md', 'win32')).toBe(false)
+    expect(isPathWithin('E:\\', 'F:\\notes', 'win32')).toBe(false)
+  })
+
+  it.runIf(process.platform !== 'win32')('POSIX 의 / 루트는 아래 경로를 담는다', () => {
+    expect(isPathWithin('/', '/home/x', 'linux')).toBe(true)
+    expect(isPathWithin('/', '/', 'linux')).toBe(true)
+  })
+
   it('상위 경로와 .. 탈출을 거부한다', () => {
     expect(isPathWithin(base, 'D:\\work')).toBe(false)
     expect(isPathWithin(base, path.join(base, '..', 'other'))).toBe(false)

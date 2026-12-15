@@ -37,7 +37,9 @@ describe('explorer opened folders wiring', () => {
     for (const c of ['folders', 'openFolder', 'forgetFolder', 'useFolder']) {
       expect(preload).toContain(`${c}: invoke('explorer.${c}')`)
     }
-    expect(types).toContain('explorer: {')
-    for (const m of ['folders(', 'openFolder(', 'forgetFolder(', 'useFolder(']) expect(types).toContain(m)
+    const start = types.indexOf('  explorer: {')
+    expect(start).toBeGreaterThan(-1)
+    const block = types.slice(start, types.indexOf('\n  }', start))
+    for (const m of ['folders(', 'openFolder(', 'forgetFolder(', 'useFolder(']) expect(block).toContain(m)
   })
 })
