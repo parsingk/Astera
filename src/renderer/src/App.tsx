@@ -3975,14 +3975,15 @@ export default function App(): React.JSX.Element {
           // 저장소가 지금의 고정이다(상태와 언제나 함께 바뀐다). 답을 기다리는 사이 사람이 고른 다른 폴더나 풀어 둔 고정은 건드리지 않는다
           if (explorerPinStore.read() !== stored) return
           followExplorerTab()
-          toast.info(t('explorer.pinLost'))
+          toast.info(tRef.current('explorer.pinLost'))
         }
       )
     }
     probePin()
     window.addEventListener('focus', probePin)
     return () => window.removeEventListener('focus', probePin)
-    // pinExplorer·followExplorerTab 은 저장소와 상태 setter 뿐이라 마운트 때의 것으로 충분하다
+    // 마운트에서 한 번 등록하므로 t 는 tRef 로 읽는다(언어를 바꾼 뒤에도 지금 언어로 알린다). pinExplorer·followExplorerTab 은
+    // 저장소와 상태 setter 뿐이라 마운트 때의 것으로 충분하다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const explorerPicker: ExplorerPicker = {

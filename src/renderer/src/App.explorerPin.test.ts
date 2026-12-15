@@ -176,9 +176,11 @@ describe('App and the explorer pin', () => {
     const effect = between('const probePin = (): void => {', '}, [])')
     expect(effect).toMatch(/const stored = explorerPinStore\.read\(\)\s+if \(!stored\) return\s+void window\.api\.files\.list\(stored\)\.then\(/)
     expect(effect).toMatch(/\(\) => \{\s*if \(explorerPinStore\.read\(\) === stored\) pinExplorer\(stored\)\s*\}/)
-    expect(effect).toMatch(/if \(explorerPinStore\.read\(\) !== stored\) return\n(?:\s*\/\/[^\n]*\n)*\s*followExplorerTab\(\)\s+toast\.info\(t\('explorer\.pinLost'\)\)/)
+    expect(effect).toMatch(/if \(explorerPinStore\.read\(\) !== stored\) return\n(?:\s*\/\/[^\n]*\n)*\s*followExplorerTab\(\)\s+toast\.info\(tRef\.current\('explorer\.pinLost'\)\)/)
     expect(effect).toMatch(/probePin\(\)\n(?:\s*\/\/[^\n]*\n)*\s*window\.addEventListener\('focus', probePin\)\s+return \(\) => window\.removeEventListener\('focus', probePin\)/)
-    expect(app.match(/toast\.info\(t\('explorer\.pinLost'\)\)/g)).toHaveLength(1)
+    // Registered once at mount, so the note reads the current language through tRef, never the mount-time t
+    expect(app.match(/toast\.info\(tRef\.current\('explorer\.pinLost'\)\)/g)).toHaveLength(1)
+    expect(app).not.toMatch(/[^.\w]t\('explorer\.pinLost'\)/)
     // The current project's own probe is left as it was
     expect(app).toContain("() => setStickyRoot((prev) => prev ?? stored),")
   })

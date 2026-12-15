@@ -30,12 +30,12 @@ describe('the folder link is wired', () => {
     expect(app).toMatch(/setExplorerReveal\(\{ root, segments: action\.segments/)
   })
 
-  // The explorer's folder is the pinned one when there is a pin that holds the folder, else the current project
+  // Which root the reveal is made for (the pin or the current project) is App.explorerPin.test.ts's to pin
   it("the App reveals a folder of the explorer's folder in the explorer, and opens any other in the file manager", () => {
     expect(app.match(/onOpenFolder=\{openLinkedFolder\}/g)).toHaveLength(2)
     expect(app).toMatch(/revealFolder=\{explorerReveal\}/)
-    const handler = app.slice(app.indexOf('const openLinkedFolder = '), app.indexOf('const openLinkedFolder = ') + 1000)
-    expect(handler).toMatch(/const root = keepPin \? explorerPin : currentProjectRef\.current\s+const action = folderLinkAction\(folder, root\)/)
+    const handler = app.slice(app.indexOf('const openLinkedFolder = '), app.indexOf('const openLinkedFolder = ') + 600)
+    expect(handler).toMatch(/folderLinkAction\(folder, /)
     expect(handler).toMatch(/showExplorer\(\)/)
     expect(handler).toMatch(/window\.api\.files\.openFolder\(folder\)/)
   })
