@@ -56,6 +56,7 @@ describe('the panel’s text', () => {
     for (const lang of text.LANGS) expect('savePassword' in text.STRINGS[lang], lang).toBe(false)
     expect(text.STRINGS.ko.menuRows).toBe('앞 100행 보기')
     expect(text.STRINGS.ko.menuSelect).toBe('SELECT 문 넣기')
+    expect(text.STRINGS.ko.readOutsideTx).toBe('커밋하기 전 변경은 이 결과에 보이지 않습니다.')
   })
 
   it('has the words of export and import', () => {

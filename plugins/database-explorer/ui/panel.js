@@ -488,6 +488,9 @@
     }
     $('saved-note').hidden = true
     if (current.kind === 'redis') return
+    // Connecting opens the schema it is about to fill, in the narrow view too
+    $('schema-body').hidden = false
+    $('schema-fold').setAttribute('aria-expanded', 'true')
     const names = await loadSchema()
     if (seq !== picks || current === null) return
     const open = names === null ? null : profiles.databaseToOpen(current.kind, current.database, names)
@@ -706,6 +709,8 @@
       return
     }
     if (mode === 'write' && explain === undefined && !asRead) return planWrite(sql, timeoutS)
+    // A read beside the person's open transaction runs on another connection: it holds committed rows only
+    const outsideTx = asRead && tx !== null
     const a = await call({ type: 'query', view: viewId, profile: current, sql, timeoutS, ...(explain ? { explain } : {}) })
     if (!a.ok) {
       showAlert(problem(a))
@@ -725,20 +730,21 @@
           showAlert(problem(m))
           return
         }
-        void showResult(m, explain !== undefined)
+        void showResult(m, explain !== undefined, outsideTx)
       }
     })
   }
 
-  async function showResult(m, isPlan) {
+  async function showResult(m, isPlan, outsideTx = false) {
     result = { id: m.resultId, columns: m.columns, rows: [], rowCount: m.rowCount, ms: m.ms, offset: 0, starts: [0], next: null, cut: m.cut, truncatedBytes: m.truncatedBytes }
     const notes = []
+    if (outsideTx) notes.push(t('readOutsideTx'))
     if (m.cut) notes.push(t('resultCut'))
     if (m.truncatedBytes) notes.push(t('resultBytes'))
     if (typeof m.affectedRows === 'number') notes.push(t('affected', { n: m.affectedRows }))
     if (m.rowCount === 0 && m.columns.length > 0) notes.push(t('noRows'))
     $('result-note').textContent = notes.join(' ')
-    $('result-note').className = m.cut || m.truncatedBytes ? 'warn' : ''
+    $('result-note').className = outsideTx || m.cut || m.truncatedBytes ? 'warn' : ''
     $('result').hidden = false
     $('copy-pick').hidden = current === null || current.kind === 'redis'
     await loadPage(0)

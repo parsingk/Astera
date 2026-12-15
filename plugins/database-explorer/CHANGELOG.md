@@ -7,7 +7,9 @@ and a connected profile saved after an edit reconnects at once. Connect closes t
 loads the schema and opens the profile's database (for PostgreSQL the `public` schema) when the server lists it. A table's or
 view's first 100 rows open by double-click or from "Show the first 100 rows" in its menu, and always run as a read,
 whatever the mode. "Insert the SELECT" only puts the statement in the statement box. The "Save password" button is gone, and
-"Forget password" shows only when a password is saved.
+"Forget password" shows only when a password is saved. Connecting opens the schema list, also in the narrow sidebar view
+where it starts folded. A read of a table's rows while your own transaction is open says that changes not yet committed
+are not in the result.
 
 ## 0.1.1
 
