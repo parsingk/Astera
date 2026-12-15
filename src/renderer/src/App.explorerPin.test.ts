@@ -111,6 +111,71 @@ describe('App and the explorer pin', () => {
     expect(other).toMatch(/window\.api\.explorer\.openFolder\(\)\.then\(\s*\(path\) => \{\s*if \(path === null\) return[^\n]*\n\s*pinExplorer\(path\)\s+loadExplorerOpened\(\)/)
   })
 
+  it('changes the pin only through the helpers that keep the store and the state together', () => {
+    expect(app.match(/setExplorerPin\(/g)).toHaveLength(2)
+    expect(app).toMatch(/import \{ isKubeCandidate, useKubeKinds \} from '\.\/hooks\/useKubeKinds'/)
+  })
+
+  // A run's list, toasts and errors are filtered by the current project, so a run on a pinned folder that is not the
+  // current project first opens its file as a tab of the pin, which makes the pin the current project, and runs once
+  // that tab is active
+  it("runs an explorer file at once when nothing else is pinned or its tab is active, else opens it as the pin's tab first", () => {
+    expect(between('<FileExplorer\n', '/>')).toContain('onRunFile={runExplorerFile}')
+    const handler = between('const runExplorerFile = ', '\n  }\n')
+    expect(handler).toMatch(
+      /if \(explorerPin === null \|\| samePath\(explorerPin, currentProject, window\.api\.platform\) \|\| activeTabId === fileTab\(filePath\)\) \{\s*runFile\(filePath\)\s*return\s*\}/
+    )
+    expect(handler).toMatch(/pendingRunRef\.current = \{ tabId: fileTab\(filePath\), filePath \}\s+openFile\(filePath, undefined, explorerPin\)/)
+  })
+
+  // Review Focus 3: keyed on the tab, so a file already open under an enclosing project still runs, and any other tab
+  // becoming active drops the run rather than keeping it for a later switch
+  it('runs a pending run when its tab becomes active and drops it on any other tab', () => {
+    expect(app).toContain('const pendingRunRef = useRef<{ tabId: string; filePath: string } | null>(null)')
+    const effect = between('const pending = pendingRunRef.current', '}, [activeTabId])')
+    expect(effect).toMatch(/const action = pendingRunAction\(pending, activeTabId\)\s+if \(action === 'wait'\) return\s+pendingRunRef\.current = null\s+if \(action === 'run' && pending\) runFile\(pending\.filePath\)/)
+    // Set by the explorer's run and cleared by the effect, nowhere else
+    expect(app.match(/pendingRunRef\.current = /g)).toHaveLength(2)
+  })
+
+  it("opens a pinned folder's Kubernetes file first, and acts and resolves on the explorer's root", () => {
+    const explorer = between('<FileExplorer\n', '/>')
+    const kube = explorer.slice(explorer.indexOf('onKube='), explorer.indexOf('resolveKube='))
+    expect(kube).toMatch(
+      /if \(explorerPin !== null && !samePath\(explorerPin, currentProject, window\.api\.platform\)\) \{\s*const file = selection\.find\(isKubeCandidate\)\s*if \(file\) openFile\(file, undefined, explorerPin\)\s*\}/
+    )
+    expect(kube).toMatch(/void kubeEditor\.explorerAction\(verb, selection, explorerRoot, \(p\) => openFile\(p, undefined, explorerRoot\)\)/)
+    expect(kube.indexOf('selection.find(isKubeCandidate)')).toBeLessThan(kube.indexOf('explorerAction('))
+    const resolve = explorer.slice(explorer.indexOf('resolveKube='), explorer.indexOf('kubeFailed='))
+    expect(resolve).toMatch(/explorerRoot\s*\?\s*kubeEditor\.resolveMenu\(selection, folders, explorerRoot\)/)
+    expect(resolve).not.toContain('currentProject')
+  })
+
+  // A terminal folder link inside the pinned folder is revealed there with the pin kept; one outside it unpins first,
+  // so the explorer follows the tab again, and goes as it did before the pin
+  it('reveals a folder inside the pin under the pin, and unpins first for one outside it', () => {
+    const handler = between('const openLinkedFolder = ', '\n  }\n')
+    expect(handler).toMatch(/const keepPin = explorerPin !== null && revealKeepsPin\(explorerPin, folder\)/)
+    expect(handler).toMatch(/if \(explorerPin !== null && !keepPin\) followExplorerTab\(\)/)
+    expect(handler).toMatch(/const root = keepPin \? explorerPin : currentProjectRef\.current/)
+    expect(handler).toMatch(/const action = folderLinkAction\(folder, root\)/)
+    expect(handler).toMatch(/setExplorerReveal\(\{ root, segments: action\.segments, seq: revealSeqRef\.current \}\)/)
+    expect(handler.indexOf('followExplorerTab()')).toBeLessThan(handler.indexOf('folderLinkAction('))
+  })
+
+  // Review Focus 1: the pin survives a restart; a folder gone, renamed or out of reach drops it once with one toast,
+  // and a later answer never undoes a pin the person changed meanwhile
+  it('restores the pin after a probe at start and on focus, and drops it once with a toast when refused', () => {
+    const effect = between('const probePin = (): void => {', '}, [])')
+    expect(effect).toMatch(/const stored = explorerPinStore\.read\(\)\s+if \(!stored\) return\s+void window\.api\.files\.list\(stored\)\.then\(/)
+    expect(effect).toMatch(/\(\) => \{\s*if \(explorerPinStore\.read\(\) === stored\) pinExplorer\(stored\)\s*\}/)
+    expect(effect).toMatch(/if \(explorerPinStore\.read\(\) !== stored\) return\n(?:\s*\/\/[^\n]*\n)*\s*followExplorerTab\(\)\s+toast\.info\(t\('explorer\.pinLost'\)\)/)
+    expect(effect).toMatch(/probePin\(\)\n(?:\s*\/\/[^\n]*\n)*\s*window\.addEventListener\('focus', probePin\)\s+return \(\) => window\.removeEventListener\('focus', probePin\)/)
+    expect(app.match(/toast\.info\(t\('explorer\.pinLost'\)\)/g)).toHaveLength(1)
+    // The current project's own probe is left as it was
+    expect(app).toContain("() => setStickyRoot((prev) => prev ?? stored),")
+  })
+
   it("shows a failed call with the explorer's toast for IPC errors", () => {
     const picker = pickerObject()
     // choose and open another; forget's handler also reads the list again (above)

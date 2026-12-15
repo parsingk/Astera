@@ -69,6 +69,25 @@ describe('samePath', () => {
   })
 })
 
+// Review Focus 3: a run waits for its file's own tab, and any other tab becoming active drops it, never fires it later
+describe('pendingRunAction', () => {
+  const pending = { tabId: 'file:D:\\n\\a.ps1', filePath: 'D:\\n\\a.ps1' }
+
+  it('runs when the pending tab is the active one', () => {
+    expect(mod.pendingRunAction(pending, 'file:D:\\n\\a.ps1')).toBe('run')
+  })
+
+  it('drops the run when another tab, or none, is active', () => {
+    expect(mod.pendingRunAction(pending, 'session:s1')).toBe('drop')
+    expect(mod.pendingRunAction(pending, null)).toBe('drop')
+  })
+
+  it('waits when nothing is pending', () => {
+    expect(mod.pendingRunAction(null, 'file:D:\\n\\a.ps1')).toBe('wait')
+    expect(mod.pendingRunAction(null, null)).toBe('wait')
+  })
+})
+
 describe('revealKeepsPin', () => {
   it('keeps the pin for a folder inside it and not for a sibling that shares a prefix', () => {
     expect(mod.revealKeepsPin('D:\\notes', 'D:\\notes\\2026\\12')).toBe(true)

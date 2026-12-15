@@ -58,6 +58,18 @@ export function tabProjects(roots: Array<string | null | undefined>, current: st
   return out
 }
 
+/** What a run asked on a pinned folder's file does once the active tab changes: it waits for its file's own tab
+ *  (App's openFile activates that tab at once), runs when that tab is active and is dropped when any other is, so it
+ *  never fires later on an unrelated switch. Keyed on the tab, not the project: a file already open as a tab of an
+ *  enclosing project activates that tab, whose project still holds the file, and the run must not vanish. */
+export function pendingRunAction(
+  pending: { tabId: string; filePath: string } | null,
+  activeTabId: string | null
+): 'run' | 'drop' | 'wait' {
+  if (pending === null) return 'wait'
+  return activeTabId === pending.tabId ? 'run' : 'drop'
+}
+
 /** Whether revealing `folder` (a terminal link) can happen inside the pinned folder, so the pin stays. Uses
  *  folderLink's rule (Windows case, a root's trailing separator) because the renderer cannot import core/files/tree.
  *  It is the terminal folder links' rule (folderLink.ts), so a reveal and a folder link agree on what lies under the pin;

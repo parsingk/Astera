@@ -145,7 +145,7 @@ import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
 import * as sticky from './lib/stickyProject'
 import * as explorerPinStore from './lib/explorerPin'
-import { explorerRootOf, samePath, tabProjects } from './lib/explorerPin'
+import { explorerRootOf, pendingRunAction, revealKeepsPin, samePath, tabProjects } from './lib/explorerPin'
 import { useDialogFocus } from './lib/dialogFocus'
 import { dismiss, toast } from './lib/toast'
 import { ATTENTION_STALE_MS } from '../../core/plugins/agentCallEntry'
@@ -262,7 +262,7 @@ import { mediaKindOf } from '../../core/files/media'
 import { openPath } from './lib/openPath'
 import { folderLinkAction, type FolderReveal } from './lib/folderLink'
 import { errText } from './hooks/useFileOps'
-import { useKubeKinds } from './hooks/useKubeKinds'
+import { isKubeCandidate, useKubeKinds } from './hooks/useKubeKinds'
 import { kubeRequestOf, relativeToRoot, settlePendingReloads, touchesSelection, useKubeOps } from './hooks/useKubeOps'
 import { namespaceLabelOf } from './components/kube/fileNamespacePill'
 import { useKubeEditor, type KubeTab } from './hooks/useKubeEditor'
@@ -3960,6 +3960,31 @@ export default function App(): React.JSX.Element {
     explorerPinStore.clear()
     setExplorerPin(null)
   }
+  // 고정은 다시 켜도 남는다. stickyRoot 와 같은 확인(files.list 한 번)을 마운트와 창 포커스에서 하고, 답이 온 뒤에야
+  // 되살린다 — 앱 밖에서 지워지거나 이름이 바뀐 폴더, 잠든 공유 폴더는 거부되고, 그때 고정을 풀고 한 번 알린다.
+  // 저장소를 그 자리에서 비우므로 다음 포커스에는 확인할 것이 없어 같은 알림이 되풀이되지 않는다.
+  useEffect(() => {
+    const probePin = (): void => {
+      const stored = explorerPinStore.read()
+      if (!stored) return
+      void window.api.files.list(stored).then(
+        () => {
+          if (explorerPinStore.read() === stored) pinExplorer(stored)
+        },
+        () => {
+          // 저장소가 지금의 고정이다(상태와 언제나 함께 바뀐다). 답을 기다리는 사이 사람이 고른 다른 폴더나 풀어 둔 고정은 건드리지 않는다
+          if (explorerPinStore.read() !== stored) return
+          followExplorerTab()
+          toast.info(t('explorer.pinLost'))
+        }
+      )
+    }
+    probePin()
+    window.addEventListener('focus', probePin)
+    return () => window.removeEventListener('focus', probePin)
+    // pinExplorer·followExplorerTab 은 저장소와 상태 setter 뿐이라 마운트 때의 것으로 충분하다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const explorerPicker: ExplorerPicker = {
     following: currentProject,
     pin: explorerPin,
@@ -4552,16 +4577,21 @@ export default function App(): React.JSX.Element {
   const currentProjectRef = useRef(currentProject)
   currentProjectRef.current = currentProject
 
-  /** A folder a terminal link named (D2, 2026-10-14). The explorer shows the current project, so a folder under it is
-   *  revealed there; any other opens in the system file manager (files.openFolder, which opens folders only). */
+  /** A folder a terminal link named (D2, 2026-10-14). The explorer shows its folder (the pinned one, else the current
+   *  project), so a folder under it is revealed there; any other opens in the system file manager (files.openFolder,
+   *  which opens folders only). A folder inside the pinned folder keeps the pin; one outside it unpins first, so the
+   *  explorer follows the tab again and the folder goes as it did before the pin (explorer open folder design). */
   const [explorerReveal, setExplorerReveal] = useState<FolderReveal | null>(null)
   const revealSeqRef = useRef(0)
   const openLinkedFolder = (folder: string): void => {
-    const action = folderLinkAction(folder, currentProjectRef.current)
-    if (action.kind === 'explorer' && currentProjectRef.current) {
+    const keepPin = explorerPin !== null && revealKeepsPin(explorerPin, folder)
+    if (explorerPin !== null && !keepPin) followExplorerTab()
+    const root = keepPin ? explorerPin : currentProjectRef.current
+    const action = folderLinkAction(folder, root)
+    if (action.kind === 'explorer' && root) {
       showExplorer()
       revealSeqRef.current += 1
-      setExplorerReveal({ root: currentProjectRef.current, segments: action.segments, seq: revealSeqRef.current })
+      setExplorerReveal({ root, segments: action.segments, seq: revealSeqRef.current })
       return
     }
     void window.api.files.openFolder(folder).catch((err: unknown) => toast.error(errText(err)))
@@ -5873,6 +5903,30 @@ export default function App(): React.JSX.Element {
       (err) => toast.error(t('run.start.failed', { detail: err instanceof Error ? err.message : String(err) }))
     )
   }
+  /** A run the explorer asked for on a file of a pinned folder that is not the current project, waiting for that
+   *  file's tab to become active. The run list, its toasts and errors are filtered by the current project, so the file
+   *  is first opened as a tab of the pin (which makes the pin the current project) and runs once that tab is active. */
+  const pendingRunRef = useRef<{ tabId: string; filePath: string } | null>(null)
+  /** The explorer's "Run 'x'". With no pin, a pin that is the current project, or the file's tab already active, it
+   *  runs at once as before; otherwise it opens the file as a tab of the pin, which openFile places and activates
+   *  at once, and the effect below runs it. */
+  const runExplorerFile = (filePath: string): void => {
+    if (explorerPin === null || samePath(explorerPin, currentProject, window.api.platform) || activeTabId === fileTab(filePath)) {
+      runFile(filePath)
+      return
+    }
+    pendingRunRef.current = { tabId: fileTab(filePath), filePath }
+    openFile(filePath, undefined, explorerPin)
+  }
+  useEffect(() => {
+    const pending = pendingRunRef.current
+    const action = pendingRunAction(pending, activeTabId)
+    if (action === 'wait') return
+    pendingRunRef.current = null
+    if (action === 'run' && pending) runFile(pending.filePath)
+    // runFile reads this render's currentProject, which is the now active file tab's project: the tab is what decides
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTabId])
   const runStop = (runId: string): void => {
     void window.api.run.stop(runId)
   }
@@ -7132,14 +7186,22 @@ export default function App(): React.JSX.Element {
                 undoRef={explorerUndoRef}
                 onPathRenamed={handlePathRenamed}
                 onPathDeleted={handlePathDeleted}
-                onRunFile={runFile}
+                onRunFile={runExplorerFile}
                 openWith={openWithItems}
                 onKube={(verb, selection) => {
-                  if (currentProject) void kubeEditor.explorerAction(verb, selection, currentProject, openFile)
+                  if (!explorerRoot) return
+                  // A pinned folder that is not the current project: its file is opened first, so the person sees
+                  // what was acted on and the tab carries the folder. Unlike a run it does not wait for that tab:
+                  // explorerAction takes its project explicitly and its results are not filtered by the current project.
+                  if (explorerPin !== null && !samePath(explorerPin, currentProject, window.api.platform)) {
+                    const file = selection.find(isKubeCandidate)
+                    if (file) openFile(file, undefined, explorerPin)
+                  }
+                  void kubeEditor.explorerAction(verb, selection, explorerRoot, (p) => openFile(p, undefined, explorerRoot))
                 }}
                 resolveKube={(selection, folders) =>
-                  currentProject
-                    ? kubeEditor.resolveMenu(selection, folders, currentProject)
+                  explorerRoot
+                    ? kubeEditor.resolveMenu(selection, folders, explorerRoot)
                     : Promise.resolve({ target: null, chartFolders: [] })
                 }
                 kubeFailed={failedKubePaths}
