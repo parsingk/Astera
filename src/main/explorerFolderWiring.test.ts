@@ -45,7 +45,7 @@ describe('explorer opened folders wiring', () => {
     expect(ipc.match(/new FileWatcher\(/g)).toHaveLength(2)
 
     // Behind the path guard, the Kustomize graph forgotten as a watch starts (the order is watchSlot.test.ts's)
-    expect(ipc).toContain('const projectWatch = createWatchSlot(projectWatcher, assertAllowedPath, (root) => kubeService.forgetGraph(root))')
+    expect(ipc).toContain('const projectWatch = createWatchSlot(projectWatcher, allowedToWatch, (root) => kubeService.forgetGraph(root))')
     expect(ipc).toContain("ipcMain.handle('files.watchProject', (_e, root: string) => projectWatch.watch(root))")
     expect(ipc).toContain("ipcMain.handle('files.unwatchProject', () => projectWatch.unwatch())")
   })
@@ -55,10 +55,14 @@ describe('explorer opened folders wiring', () => {
   // watch does nothing once a later watch or unwatch came (main/watchSlot.ts, tested there).
   it('starts and stops the explorer, project and explorer git watchers only through their slots', () => {
     expect(ipc).toContain("import { createWatchSlot } from './watchSlot'")
-    expect(ipc).toContain('const explorerWatch = createWatchSlot(fileWatcher, assertAllowedPath, (root) => kubeService.forgetGraph(root))')
+    expect(ipc).toContain('const explorerWatch = createWatchSlot(fileWatcher, allowedToWatch, (root) => kubeService.forgetGraph(root))')
     expect(ipc).toContain("ipcMain.handle('files.watch', (_e, root: string) => explorerWatch.watch(root))")
     expect(ipc).toContain("ipcMain.handle('files.unwatch', () => explorerWatch.unwatch())")
-    expect(ipc).toContain('const explorerGitWatch = createWatchSlot(gitWatcher, assertAllowedPath)')
+    expect(ipc).toContain('const explorerGitWatch = createWatchSlot(gitWatcher, allowedToWatch)')
+    // A slot watches a string its check answers, and assertAllowedPath answers the allowed root that holds the path:
+    // the slots get the guard alone, so they watch the path asked
+    expect(ipc).toContain('const allowedToWatch = async (root: string): Promise<void> => {\n    await assertAllowedPath(root)\n  }')
+    expect(ipc).not.toMatch(/createWatchSlot\([^,]+, assertAllowedPath\b/)
     expect(ipc).toContain("ipcMain.handle('git.watch', (_e, root: string) => explorerGitWatch.watch(root))")
     expect(ipc).toContain("ipcMain.handle('git.unwatch', () => explorerGitWatch.unwatch())")
     for (const w of ['fileWatcher', 'projectWatcher', 'gitWatcher']) {

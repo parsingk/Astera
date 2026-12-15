@@ -58,6 +58,19 @@ describe('createWatchSlot', () => {
     expect(order).toEqual(['check /p', 'onWatch /p', 'watch /p'])
   })
 
+  // The Git panel's check resolves the root it was asked (and answers it); the path guard answers nothing
+  it('watches the root its check answers, and the root as asked when it answers none', async () => {
+    const watcher = fakeWatcher()
+    const onWatch = vi.fn()
+    const resolving = createWatchSlot(watcher, async (r) => r.replace(/[\\/]\.$/, ''), onWatch)
+    await resolving.watch('/repo/.')
+    expect(watcher.watch.mock.calls).toEqual([['/repo']])
+    expect(onWatch).toHaveBeenCalledWith('/repo')
+    const plain = createWatchSlot(watcher, async () => {})
+    await plain.watch('/p')
+    expect(watcher.watch.mock.calls).toEqual([['/repo'], ['/p']])
+  })
+
   it('passes a refused check on and watches nothing', async () => {
     const watcher = fakeWatcher()
     const slot = createWatchSlot(watcher, async () => {

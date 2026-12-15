@@ -12,12 +12,14 @@ const CHANNELS = ['probe', 'repoOf', 'workTrees', 'opened', 'openRepo', 'forget'
 
 describe('Git panel wiring', () => {
   it('registers the handlers with their own watcher, which dies with the document', () => {
-    expect(ipc).toContain('registerGitPanelIpc(ipcMain, {')
+    expect(ipc).toContain('const gitPanelIpc = registerGitPanelIpc(ipcMain, {')
     expect(ipc).toContain("const gitPanelWatcher = new GitWatcher(() => send('gitPanel:changed', undefined), undefined, { refs: true })")
     expect(ipc).toContain('opened: core.gitOpenedRepos,')
     // An opened repository's folder is asked through the presence cache, never a raw stat (a dead share holds main)
     expect(ipc).toContain('presence: (p) => worktreePresence.refresh(p)')
-    expect(ipc).toContain('onNewDocument.push(() => void gitPanelWatcher.unwatch())')
+    // Through the panel's watch slot (git/ipc.ts), so a watch still being checked does not land after it
+    expect(ipc).toContain('onNewDocument.push(() => void gitPanelIpc.unwatch())')
+    expect(ipc).not.toContain('gitPanelWatcher.unwatch(')
   })
 
   it('gives the writes, the system trash and the running-write event', () => {

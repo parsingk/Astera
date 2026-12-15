@@ -6405,8 +6405,13 @@ export function registerIpc(
   // Each is started and stopped through a slot (main/watchSlot.ts): behind the path guard, and a watch whose guard
   // answers after a later unwatch or watch does nothing. What changed in the project while nothing watched it (a pull,
   // a checkout) reaches the Kustomize graph too, as a watch starts.
-  const explorerWatch = createWatchSlot(fileWatcher, assertAllowedPath, (root) => kubeService.forgetGraph(root))
-  const projectWatch = createWatchSlot(projectWatcher, assertAllowedPath, (root) => kubeService.forgetGraph(root))
+  /** The path guard alone, for a slot: a slot watches a root its check answers, and assertAllowedPath answers the
+   *  allowed root that holds the path, not the path to watch. */
+  const allowedToWatch = async (root: string): Promise<void> => {
+    await assertAllowedPath(root)
+  }
+  const explorerWatch = createWatchSlot(fileWatcher, allowedToWatch, (root) => kubeService.forgetGraph(root))
+  const projectWatch = createWatchSlot(projectWatcher, allowedToWatch, (root) => kubeService.forgetGraph(root))
   ipcMain.handle('files.watch', (_e, root: string) => explorerWatch.watch(root))
   ipcMain.handle('files.unwatch', () => explorerWatch.unwatch())
   ipcMain.handle('files.watchProject', (_e, root: string) => projectWatch.watch(root))
@@ -6468,7 +6473,7 @@ export function registerIpc(
     workUnitCollector.onGitChanged()
   })
   // Through a slot, as the file watchers above: a watch whose path guard answers late does not undo a later unwatch
-  const explorerGitWatch = createWatchSlot(gitWatcher, assertAllowedPath)
+  const explorerGitWatch = createWatchSlot(gitWatcher, allowedToWatch)
   ipcMain.handle('git.watch', (_e, root: string) => explorerGitWatch.watch(root))
   ipcMain.handle('git.unwatch', () => explorerGitWatch.unwatch())
   onNewDocument.push(() => void explorerGitWatch.unwatch())
@@ -6485,7 +6490,7 @@ export function registerIpc(
     dialogStart.remember(picked)
     return picked ?? null
   }
-  registerGitPanelIpc(ipcMain, {
+  const gitPanelIpc = registerGitPanelIpc(ipcMain, {
     assertAllowedPath,
     opened: core.gitOpenedRepos,
     pickFolder: pickDirectory,
@@ -6506,7 +6511,8 @@ export function registerIpc(
     gitInstalled: async () => (await git(['--version'], { timeoutMs: 10_000 })).errorCode !== 'ENOENT',
     presence: (p) => worktreePresence.refresh(p)
   })
-  onNewDocument.push(() => void gitPanelWatcher.unwatch())
+  // Through the panel's watch slot, so a panel watch still waiting on its root check does not land after it
+  onNewDocument.push(() => void gitPanelIpc.unwatch())
 
   // ---- The folders the person opened in the explorer without a session: only main's folder dialog adds one.
   registerExplorerFolderIpc(ipcMain, {
