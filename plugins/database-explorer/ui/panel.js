@@ -522,12 +522,14 @@
     return { rows: a.rows, cut: a.cut === true }
   }
   /** A row of the list: a database (a button that says whether its tables are open under it) or a table. Right-click,
-   *  the context-menu key or Shift+F10 opens its menu (Export, of `ctx`). */
+   *  the context-menu key or Shift+F10 opens its menu (the rows, the SELECT of `ctx.rows`, Export), and a double-click on a
+   *  table or view reads its first rows. */
   function treeRow(kind, name, onclick, title, ctx) {
     const b = el('button', { type: 'button', title: title ?? name, onclick })
     if (kind === 'db') b.append(icon('down', 'chev'))
     b.append(icon(kind, 'ico'), el('span', { className: 'label', text: name }))
     if (kind === 'db') b.setAttribute('aria-expanded', 'false')
+    if (ctx?.rows) b.addEventListener('dblclick', () => showRows(ctx.rows, true))
     if (ctx) {
       b.addEventListener('contextmenu', (e) => {
         e.preventDefault()
@@ -548,7 +550,7 @@
     const at = button.getBoundingClientRect()
     menu.style.top = `${at.bottom - box.top + 2}px`
     menu.style.left = `${Math.max(4, Math.min(at.left - box.left + 16, box.width - 224))}px`
-    menu.replaceChildren(
+    const item = (iconName, text, act) =>
       el('li', { role: 'none' }, [
         el(
           'button',
@@ -557,12 +559,15 @@
             role: 'menuitem',
             onclick: () => {
               closeTreeMenu()
-              void openExport(ctx)
+              act()
             }
           },
-          [icon('export'), el('span', { className: 'name', text: t('menuExport') })]
+          [icon(iconName), el('span', { className: 'name', text })]
         )
       ])
+    menu.replaceChildren(
+      ...(ctx.rows ? [item('play', t('menuRows'), () => showRows(ctx.rows, true)), item('edit', t('menuSelect'), () => showRows(ctx.rows, false))] : []),
+      item('export', t('menuExport'), () => void openExport(ctx))
     )
     menu.hidden = false
     treeMenuFor = button
@@ -621,10 +626,17 @@
     if (!row) return
     row.querySelector('button').setAttribute('aria-expanded', 'true')
     // A table's menu exports it alone; a view's, its database (a view goes with the tables it reads)
-    const tables = el('ul', {}, r.rows.map(([name, type]) => treeRow('table', name, () => void loadTable(database, name), type, /BASE TABLE/i.test(String(type)) ? { database, table: name } : { database })))
+    const tables = el('ul', {}, r.rows.map(([name, type]) => treeRow('table', name, () => void loadTable(database, name), type, /BASE TABLE/i.test(String(type)) ? { database, table: name, rows: { database, table: name } } : { database, rows: { database, table: name } })))
     if (r.cut) tables.append(el('li', { className: 'note small', text: t('schemaCut') }))
     row.append(tables)
     $('schema-table').hidden = true
+  }
+  /** Puts the first rows of a table in the statement box; `runNow` runs it, as a read whatever the mode. */
+  function showRows(at, runNow) {
+    if (runNow && statementJob !== null) return
+    $('sql-text').value = copy.rowsStatement(current.kind, at.database, at.table)
+    if (runNow) void run(undefined, true)
+    else $('sql-text').focus()
   }
   async function loadTable(database, table) {
     const cols = await schemaLevel('columns', database, table)
@@ -669,17 +681,17 @@
     history = profiles.historyAfterAdd(history, sql)
     await bridge.storage.set(K.history(current.id), history).catch(() => {})
   }
-  async function run(explain) {
+  async function run(explain, asRead = false) {
     if (current === null || statementJob !== null) return
     clearAlert()
     const sql = $('sql-text').value
     const timeoutS = Number($('timeout').value) || 30
     // One transaction at a time: a second write would take over the open one's Commit and Roll back
-    if (mode === 'write' && explain === undefined && tx !== null) {
+    if (mode === 'write' && explain === undefined && !asRead && tx !== null) {
       showAlert(t('txFirst'))
       return
     }
-    if (mode === 'write' && explain === undefined) return planWrite(sql, timeoutS)
+    if (mode === 'write' && explain === undefined && !asRead) return planWrite(sql, timeoutS)
     const a = await call({ type: 'query', view: viewId, profile: current, sql, timeoutS, ...(explain ? { explain } : {}) })
     if (!a.ok) {
       showAlert(problem(a))

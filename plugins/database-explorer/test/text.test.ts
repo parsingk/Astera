@@ -54,6 +54,8 @@ describe('the panel’s text', () => {
   it('has the words of saving a connection and reading a table', () => {
     expect(text.STRINGS.ko.profileSaved).toBe('{name} 연결을 저장했습니다. 접속을 누르면 연결됩니다.')
     for (const lang of text.LANGS) expect('savePassword' in text.STRINGS[lang], lang).toBe(false)
+    expect(text.STRINGS.ko.menuRows).toBe('앞 100행 보기')
+    expect(text.STRINGS.ko.menuSelect).toBe('SELECT 문 넣기')
   })
 
   it('has the words of export and import', () => {

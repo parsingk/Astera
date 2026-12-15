@@ -13,8 +13,10 @@ of a table, a plan and some rows for an agent.
   password is kept by Astera's secret store for the plugin (see Profiles and passwords).
 - **Schema**: one list in the left sidebar: for MySQL the databases, for PostgreSQL the connected database's schemas;
   connecting loads that list and opens the profile's database (for PostgreSQL the `public` schema) when it is listed;
-  under the one you open, its tables and views; under the list, the picked table's columns (type, null) and indexes. In
-  the narrow sidebar view the list starts folded.
+  under the one you open, its tables and views; under the list, the picked table's columns (type, null) and indexes. A click
+  on a table or view shows its columns and indexes; a double-click runs `SELECT * … LIMIT 100` on it as a read in either
+  mode; its menu has "Show the first 100 rows", "Insert the SELECT" and Export. In the narrow sidebar view the list
+  starts folded.
 - **Statements**: one statement a run, in read mode by default (see Read mode). Run, Explain, Explain analyze, a time
   limit of 1 to 300 seconds (30 by default), Cancel while it runs, and the last 50 statements of each connection.
 - **Results**: up to 5,000 rows, in pages; a cell longer than 1,000 characters is cut in the grid, and its … button shows

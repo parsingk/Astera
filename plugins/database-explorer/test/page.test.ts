@@ -85,7 +85,7 @@ describe('Database Explorer’s page', () => {
   // Final review I3: a second write while a transaction was open took over its Commit and Roll back, and a failing one
   // hid them
   it('runs no second write while a transaction is open, and lets each write end only its own transaction', () => {
-    expect(read('panel.js')).toMatch(/if \(mode === 'write' && explain === undefined && tx !== null\) \{\s*showAlert\(t\('txFirst'\)\)/)
+    expect(read('panel.js')).toMatch(/if \(mode === 'write' && explain === undefined && !asRead && tx !== null\) \{\s*showAlert\(t\('txFirst'\)\)/)
     expect(read('panel.js')).toMatch(/if \(tx !== null && tx\.id === a\.jobId\) closeTx\(\)/)
   })
 
@@ -403,5 +403,29 @@ describe('Database Explorer’s page for agents', () => {
   })
   it('shows Forget password only when a password is saved', () => {
     expect(read('panel.js')).toContain("$('forget-password').hidden = !(a.ok && a.has)")
+  })
+
+  it('reads a table’s or view’s first rows on double-click and from its menu, as a read in any mode', () => {
+    const js = read('panel.js')
+    expect(js).toContain('copy.rowsStatement(current.kind, at.database, at.table)')
+    // Every table and view row carries what to read; the row's button reads it on double-click
+    expect(js).toContain('rows: { database, table: name }')
+    expect(js).toContain("if (ctx?.rows) b.addEventListener('dblclick', () => showRows(ctx.rows, true))")
+    // The menu: the rows, the SELECT, then Export as before
+    const menu = js.slice(js.indexOf('function openTreeMenu('), js.indexOf('function closeTreeMenu('))
+    expect(menu.indexOf("t('menuRows')")).toBeGreaterThan(-1)
+    expect(menu.indexOf("t('menuRows')")).toBeLessThan(menu.indexOf("t('menuSelect')"))
+    expect(menu.indexOf("t('menuSelect')")).toBeLessThan(menu.indexOf("t('menuExport')"))
+    expect(menu).toContain('showRows(ctx.rows, true)')
+    expect(menu).toContain('showRows(ctx.rows, false)')
+    // As a read: write mode's approval and its open-transaction refusal are both skipped, the mode unchanged
+    const run = js.slice(js.indexOf('async function run('), js.indexOf('async function showResult('))
+    expect(run).toContain('async function run(explain, asRead = false)')
+    expect(run).toContain("if (mode === 'write' && explain === undefined && !asRead && tx !== null)")
+    expect(run).toContain("if (mode === 'write' && explain === undefined && !asRead) return planWrite(sql, timeoutS)")
+    const show = js.slice(js.indexOf('function showRows('), js.indexOf('async function loadTable('))
+    expect(show).toContain('if (runNow && statementJob !== null) return')
+    expect(show).toContain('if (runNow) void run(undefined, true)')
+    expect(show).not.toContain('setMode(')
   })
 })
