@@ -158,6 +158,9 @@ export function NewSessionDialog({
   // The folder's remembered agent is the first pick for that folder only (design §8.6, when the window opens): true once it
   // was applied or the person changed the kind, until the folder changes
   const folderAgentSettled = useRef(false)
+  // Whether `agentPick` is the person's own pick in this dialog, not one the app made (a folder's remembered agent, the seed,
+  // a kind switch's move): a folder picked after keeps it, as it keeps an account the person picked
+  const agentPickedByPerson = useRef(false)
   // The agent `initialPick` names, until the person picks something else. The agents are read after the window opens, so
   // it is picked once the list has it, and again after a folder pick drops it: it names no folder's agent, and a folder's
   // remembered agent does not replace it.
@@ -382,12 +385,13 @@ export function NewSessionDialog({
       touched.current = false // a new folder means a new preselect context
       setUseWorktree(false) // a new folder may be a different repo, so the previous folder's worktree option and name no longer apply
       setWtName('')
-      // The old folder's agent pick and remembered agent are not the new folder's; its own is read with its repo probe. The
-      // same folder picked again is not read again, so it keeps what it has.
+      // The old folder's remembered agent, and an agent picked for it, are not the new folder's; its own is read with its
+      // repo probe (final review I2). An agent the person picked here is theirs, not the folder's: it stays, and the new
+      // folder's remembered agent does not replace it. The same folder picked again is not read again, so it keeps what it has.
       if (dir !== cwd) {
-        setAgentPick(null)
+        if (!agentPickedByPerson.current) setAgentPick(null)
         setFolderAgent(null)
-        folderAgentSettled.current = false
+        folderAgentSettled.current = agentPickedByPerson.current
       }
       setCwd(dir)
     }
@@ -458,6 +462,7 @@ export function NewSessionDialog({
     const current: SessionPick = agentPick !== null ? { kind: 'agent', id: agentPick } : { kind: 'account', id: accountIds[0] ?? '' }
     const next = pickAfterKindSwitch(current, groups)
     if (next === null || pickValue(next) === pickValue(current)) return
+    agentPickedByPerson.current = false
     if (next.kind === 'agent') setAgentPick(next.id)
     else { setAgentPick(null); setAccountIds([next.id]) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -469,6 +474,7 @@ export function NewSessionDialog({
     const p = defaultAgentPick(folderAgent, kind, groups)
     if (p === null) return
     folderAgentSettled.current = true
+    agentPickedByPerson.current = false
     setAgentPick(p.id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderAgent, groupsKey, kind])
@@ -478,6 +484,7 @@ export function NewSessionDialog({
     const it = pickItemOf(groups, { kind: 'agent', id })
     if (it === undefined || it.disabled) return
     folderAgentSettled.current = true
+    agentPickedByPerson.current = false
     setAgentPick(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupsKey, agentPick])
@@ -492,11 +499,13 @@ export function NewSessionDialog({
     // The person's own pick ends the seeded one
     seededAgent.current = null
     if (p.kind === 'agent') {
-      // The person's choice now: a folder's default must not replace it
+      // The person's choice now: a folder's default must not replace it, nor a folder picked after drop it
       touched.current = true
+      agentPickedByPerson.current = true
       setAgentPick(p.id)
       return
     }
+    agentPickedByPerson.current = false
     setAgentPick(null)
     // Slot 0's own change, as its AccountSelect made it before S5c
     const v = p.id
