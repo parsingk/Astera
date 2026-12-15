@@ -336,20 +336,30 @@
     }
     editing = JSON.parse(JSON.stringify(draft))
     renderPicker()
-    if (current !== null && current.id === draft.id) await pick(draft)
+    if (!(await savePassword())) return
+    $('form').hidden = true
+    const reconnect = profiles.reconnectsAfterSave(current, connected, draft.id)
+    await pick(draft, reconnect)
+    if (!reconnect) {
+      $('saved-note-text').textContent = t('profileSaved', { name: draft.name })
+      $('saved-note').hidden = false
+      $('connect').focus()
+    }
   }
   async function refreshPasswordState() {
     if (editing === null) return
     const a = await call({ type: 'secret.has', profileId: editing.id })
     $('password-state').textContent = a.ok && a.has ? t('passwordSet') : t('passwordNone')
+    $('forget-password').hidden = !(a.ok && a.has)
   }
   async function savePassword() {
-    if (editing === null || $('password').value === '') return
+    if (editing === null || $('password').value === '') return true
     const a = await call({ type: 'secret.set', profileId: editing.id, password: $('password').value })
     // The password never stays in the page
     $('password').value = ''
     if (!a.ok) showAlert(problem(a))
     await refreshPasswordState()
+    return a.ok
   }
   async function forgetPassword() {
     if (editing === null) return
@@ -400,15 +410,16 @@
 
   // ---- The connection picked
 
-  async function pick(p) {
+  async function pick(p, connectNow = true) {
     current = p
     connected = false
     clearAlert()
+    $('saved-note').hidden = true
     renderPicker()
     renderCurrent()
     history = (await bridge.storage.get(K.history(p.id))) ?? []
     if (!Array.isArray(history)) history = []
-    await connect()
+    if (connectNow) await connect()
   }
   function renderCurrent() {
     const p = current
@@ -444,9 +455,12 @@
   }
   async function connect() {
     if (current === null) return
+    const p = current
     showStatus(t('loading'))
     const a = await call({ type: 'connect', profile: current })
     showStatus('')
+    // The person picked another connection while this one's answer was on its way
+    if (current !== p) return
     if (!a.ok) {
       showAlert(problem(a))
       return
@@ -458,6 +472,13 @@
     renderPicker()
     // An import of this connection running or ended while no view was open
     void refreshImportStatus()
+    if (editing !== null && editing.id === current.id) $('form').hidden = true
+    $('saved-note').hidden = true
+    if (current.kind === 'redis') return
+    const names = await loadSchema()
+    if (current !== p) return
+    const open = names === null ? null : profiles.databaseToOpen(current.kind, current.database, names)
+    if (open !== null) await loadTables(open)
   }
   async function disconnect() {
     if (current === null) return
@@ -558,12 +579,13 @@
   async function loadSchema() {
     clearAlert()
     const r = await schemaLevel('databases')
-    if (r === null) return
+    if (r === null) return null
     // PostgreSQL's first level is the connected database's schemas (Task 5's ruling)
     $('schema-tree').setAttribute('aria-label', t(current.kind === 'postgres' ? 'schemas' : 'databases'))
     $('schema-tree').replaceChildren(...r.rows.map(([name]) => treeRow('db', name, () => void loadTables(name), undefined, { database: name })))
     $('schema-cut').hidden = !r.cut
     $('schema-table').hidden = true
+    return r.rows.map(([name]) => String(name))
   }
   /** Marks the row of `list` named `name` as the one picked (and only it). */
   function markPicked(list, name) {
@@ -1774,7 +1796,6 @@
       delete editing.ca
       renderFormNotes()
     })
-    $('save-password').addEventListener('click', () => void savePassword())
     $('forget-password').addEventListener('click', () => void forgetPassword())
     $('confirm-yes').addEventListener('click', () => {
       const act = confirmAction

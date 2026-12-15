@@ -51,6 +51,11 @@ describe('the panel’s text', () => {
   })
 
   // Schema export and import design: the dialog, the approval card, each way an import ends, and the new problems
+  it('has the words of saving a connection and reading a table', () => {
+    expect(text.STRINGS.ko.profileSaved).toBe('{name} 연결을 저장했습니다. 접속을 누르면 연결됩니다.')
+    for (const lang of text.LANGS) expect('savePassword' in text.STRINGS[lang], lang).toBe(false)
+  })
+
   it('has the words of export and import', () => {
     const keys = ['schemaExport', 'schemaImport', 'menuExport', 'exportScopeTables', 'exportCounts', 'exportSave', 'importRunOn', 'importDrops', 'dropRows', 'importSkipped', 'importDefiners', 'importRefused', 'importNoteMysql', 'importNotePostgres', 'importRunDrop', 'importProgress', 'importDone', 'importFailedMysql', 'importFailedPostgres', 'importStoppedMysql', 'importStoppedRunning', 'copyRest', 'saveRest', 'problem.import-busy', 'problem.no-upload', 'problem.no-rest', 'problem.too-large']
     for (const k of keys) expect(Object.keys(text.STRINGS.en), k).toContain(k)

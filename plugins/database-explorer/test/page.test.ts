@@ -348,4 +348,48 @@ describe('Database Explorer’s page for agents', () => {
     expect(read('index.html')).toContain('id="activity-list"')
     expect(read('panel.js')).toContain('bridge.agentCalls()')
   })
+
+  const saveFormOf = (js: string): string => js.slice(js.indexOf('async function saveForm()'), js.indexOf('async function refreshPasswordState()'))
+  const connectOf = (js: string): string => js.slice(js.indexOf('async function connect()'), js.indexOf('async function disconnect()'))
+
+  it('asks for the password above Save and saves it with the profile, with no button of its own', () => {
+    const page = read('index.html')
+    const form = page.slice(page.indexOf('<div id="form"'), page.indexOf('<div id="activity"'))
+    expect(form.indexOf('id="password"')).toBeGreaterThan(-1)
+    expect(form.indexOf('id="password"')).toBeLessThan(form.indexOf('id="f-save"'))
+    expect(page).not.toContain('save-password')
+    expect(read('panel.js')).not.toContain("$('save-password')")
+    expect(saveFormOf(read('panel.js'))).toContain('if (!(await savePassword())) return')
+  })
+  it('closes the form after a save, picks the connection and says so, connecting only an edit of the one connected', () => {
+    const save = saveFormOf(read('panel.js'))
+    // The password's answer comes first: a refusal returns with the form still open
+    expect(save.indexOf('await savePassword()')).toBeLessThan(save.indexOf("$('form').hidden = true"))
+    expect(save).toContain('const reconnect = profiles.reconnectsAfterSave(current, connected, draft.id)')
+    expect(save).toContain('await pick(draft, reconnect)')
+    expect(save).toContain("t('profileSaved', { name: draft.name })")
+    expect(save).toContain("$('connect').focus()")
+    const page = read('index.html')
+    expect(page).toMatch(/<p id="saved-note" class="note small" role="status" hidden>/)
+    expect(page.indexOf('id="saved-note"')).toBeGreaterThan(page.indexOf('id="conn-state"'))
+    expect(page.indexOf('id="saved-note"')).toBeLessThan(page.indexOf('id="confirm"'))
+  })
+  it('closes the form on Connect only when it shows that connection, then opens the schema at its database', () => {
+    const conn = connectOf(read('panel.js'))
+    expect(conn).toContain("if (editing !== null && editing.id === current.id) $('form').hidden = true")
+    expect(conn).toContain("$('saved-note').hidden = true")
+    expect(conn).toContain("if (current.kind === 'redis') return")
+    expect(conn).toContain('const names = await loadSchema()')
+    expect(conn).toContain('profiles.databaseToOpen(current.kind, current.database, names)')
+    expect(conn).toMatch(/await loadTables\(open\)/)
+  })
+  it('draws no schema of a connection no longer picked', () => {
+    const conn = connectOf(read('panel.js'))
+    expect(conn).toContain('const p = current')
+    // After the connect answer and after the first level: one check each
+    expect(conn.match(/if \(current !== p\) return/g)?.length).toBeGreaterThanOrEqual(2)
+  })
+  it('shows Forget password only when a password is saved', () => {
+    expect(read('panel.js')).toContain("$('forget-password').hidden = !(a.ok && a.has)")
+  })
 })

@@ -8,9 +8,11 @@ of a table, a plan and some rows for an agent.
 
 - **Connections**: profiles of your own (name, kind, host, port, database, user, TLS, and "production"), kept per
   project, so one project's connections never show in another's. You pick one from the list atop the left sidebar;
-  new, edit and delete sit on that section's title row. The password is typed once and kept by Astera's secret
-  store for the plugin (see Profiles and passwords).
+  new, edit and delete sit on that section's title row. Save keeps the profile and the password typed with it, closes
+  the form and picks the connection; Connect connects (a connected profile you edit and save reconnects at once). The
+  password is kept by Astera's secret store for the plugin (see Profiles and passwords).
 - **Schema**: one list in the left sidebar: for MySQL the databases, for PostgreSQL the connected database's schemas;
+  connecting loads that list and opens the profile's database (for PostgreSQL the `public` schema) when it is listed;
   under the one you open, its tables and views; under the list, the picked table's columns (type, null) and indexes. In
   the narrow sidebar view the list starts folded.
 - **Statements**: one statement a run, in read mode by default (see Read mode). Run, Explain, Explain analyze, a time
@@ -76,6 +78,8 @@ Astera lists its tools to agents (see Agent tools). It needs Astera 1.5.7 or new
 - A profile is kept in the panel's storage for the open project. It never holds the password. A project's profiles share
   one entry of at most 64 KiB, so a CA file is at most 16 KiB; the panel says when the store refuses a change. The
   sidebar and a tab read the profiles again when you click into them, and a change is written into the list kept then.
+- The password is typed in the form and saved by Save; an empty field on an edit keeps the saved one, and Forget
+  password shows when one is saved.
 - The password goes from the panel to the host program once, which keeps it in the plugin's secret store (Astera's,
   files only you can read) under the profile's id. It is never sent back to the panel, logged, or written to a file, and
   the field is emptied after it is saved. A driver's error that repeats it has it replaced with `••••` before you see it.
