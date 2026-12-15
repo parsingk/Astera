@@ -53,7 +53,7 @@ function render(n: number): string {
       onPathDeleted: () => {},
       onRunFile: () => {},
       // 머리줄의 폴더 고르기 — 탭을 따라가는 중이고 메뉴는 닫혀 있다
-      picker: { following: ROOT, pin: null, tabProjects: [], opened: [], onFollow: () => {}, onChoose: () => {}, onForget: () => {}, onOpenOther: () => {}, onMenuOpen: () => {} }
+      picker: { following: ROOT, pin: null, checking: false, tabProjects: [], opened: [], onFollow: () => {}, onChoose: () => {}, onForget: () => {}, onOpenOther: () => {}, onMenuOpen: () => {} }
     })
   )
 }

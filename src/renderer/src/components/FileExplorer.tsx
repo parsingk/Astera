@@ -300,6 +300,15 @@ export function FileExplorer({
     const timer = setTimeout(() => setRootSlow(true), ROOT_SLOW_MS)
     return () => clearTimeout(timer)
   }, [rootPending, root])
+  // A tab's project chosen in the picker is checked before it is pinned (App's onChoose), which on a share can take as
+  // long as the OS timeout. Past ROOT_SLOW_MS the explorer shows the same reading line, until the check answers.
+  const [checkingSlow, setCheckingSlow] = useState(false)
+  useEffect(() => {
+    setCheckingSlow(false)
+    if (!picker.checking) return
+    const timer = setTimeout(() => setCheckingSlow(true), ROOT_SLOW_MS)
+    return () => clearTimeout(timer)
+  }, [picker.checking])
 
   // git status for the tree rows — the hook re-queries on its own when root changes
   const gitStatus = useGitStatus(root)
@@ -1044,6 +1053,7 @@ export function FileExplorer({
           </div>
         </header>
         <div className="fx-empty">
+          {checkingSlow && <RootReading slow />}
           <p className="empty">{t('explorer.empty.note')}</p>
           {/* The heading names the folders opened before, so it is left off a list that also holds open tabs' projects */}
           {picker.opened.length > 0 && picker.tabProjects.length === 0 && <span className="fx-empty-sub">{t('explorer.empty.recent')}</span>}
@@ -1141,8 +1151,12 @@ export function FileExplorer({
       )}
       {/* A delete or paste past OP_STATUS_DELAY_MS: what it is doing and how many entries so far */}
       <FileOpStatusLine status={ops.opStatus} />
+      {/* A chosen folder still being checked: the reading line in place of the tree. The tree stays mounted, hidden, so
+          its size observer and keys are there when the check ends */}
+      {checkingSlow && <RootReading slow />}
       <div
         className={`fx-tree${gitStatus.stale ? ' git-stale' : ''}`}
+        hidden={checkingSlow}
         ref={treeRef}
         tabIndex={0}
         onScroll={syncViewport}

@@ -4013,6 +4013,7 @@ export default function App(): React.JSX.Element {
   const explorerPicker: ExplorerPicker = {
     following: currentProject,
     pin: explorerPin,
+    checking: explorerChecking !== null,
     // activeTabRoot 가 읽는 곳과 같은 출처 — 모두 이 컴퓨터의 폴더다(원격 Runtime 폴더는 없다). main 이 허용한다고 여기지는
     // 않는다: 목록에서 뺀 폴더도 그 폴더의 파일 탭이 남아 있으면 여기 보인다. 고를 때 onChoose 가 확인한다
     tabProjects: tabProjects(
@@ -4036,15 +4037,25 @@ export default function App(): React.JSX.Element {
     },
     onChoose: (path) => {
       const seq = ++explorerChooseSeqRef.current
-      // 고정하기 전에 다시 켤 때의 확인과 같은 files.list 로 묻는다 — 목록에서 뺀 폴더는 main 이 더는 허용하지 않는데도
-      // 열린 탭의 프로젝트로 메뉴에 남을 수 있고, 고정하면 탐색기가 읽기 실패를 띄운 채 고정된다
+      // 메뉴가 열릴 때 있다고 확인한 예전에 연 폴더(그런 줄만 고를 수 있다)는 main 이 목록에 두어 허용하는 폴더다: 확인하지
+      // 않고 곧바로 고정하고 목록 맨 위로 올린다. 그 사이 사라졌다면 탐색기가 자기 읽기 실패를 보인다
+      if (explorerOpened.some((o) => !o.missing && !o.unreachable && samePath(o.path, path, window.api.platform))) {
+        setExplorerChecking(null)
+        pinExplorer(path)
+        void window.api.explorer.useFolder(path).then(loadExplorerOpened, (err: unknown) => void toast.error(errText(err)))
+        return
+      }
+      // 열린 탭의 프로젝트는 고정하기 전에 다시 켤 때의 확인과 같은 files.list 로 묻는다 — 목록에서 뺀 폴더는 main 이 더는
+      // 허용하지 않는데도 그 폴더의 파일 탭이 남아 있으면 메뉴에 남을 수 있고, 고정하면 탐색기가 읽기 실패를 띄운 채 고정된다.
+      // 확인이 ROOT_SLOW_MS 를 넘기면 탐색기가 '폴더를 읽는 중…' 을 보인다(checking)
       setExplorerChecking(path)
       void window.api.files.list(path).then(
         () => {
           if (seq !== explorerChooseSeqRef.current) return
           setExplorerChecking(null)
           pinExplorer(path)
-          // 예전에 연 폴더는 목록 맨 위로 올린다. 열린 탭의 프로젝트는 목록에 넣지 않는다 — 넣는 길은 대화상자 하나다
+          // 메뉴가 흐리게 보인 예전에 연 폴더(탭의 줄이 대신 섰다)였다면 목록 맨 위로 올린다. 열린 탭의 프로젝트는 목록에
+          // 넣지 않는다 — 넣는 길은 대화상자 하나다
           if (explorerOpened.some((o) => samePath(o.path, path, window.api.platform)))
             void window.api.explorer.useFolder(path).then(loadExplorerOpened, (err: unknown) => void toast.error(errText(err)))
         },

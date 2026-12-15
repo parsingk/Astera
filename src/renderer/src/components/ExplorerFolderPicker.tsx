@@ -16,6 +16,9 @@ export interface ExplorerPicker {
   following: string | null
   /** The folder the explorer stays on when tabs change, or null while it follows the tab. */
   pin: string | null
+  /** A chosen folder is being checked before it is pinned (a tab's project, which main may no longer allow): the
+   *  explorer shows its reading line once that takes longer than ROOT_SLOW_MS. */
+  checking: boolean
   /** The other open tabs' projects, each once, never the current one. */
   tabProjects: string[]
   /** The folders opened before, most recent first, with whether each is there now. */

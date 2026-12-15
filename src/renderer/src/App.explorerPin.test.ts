@@ -106,11 +106,27 @@ describe('App and the explorer pin', () => {
     expect(app).toContain('const explorerChooseSeqRef = useRef(0)')
     const picker = pickerObject()
     const choose = picker.slice(picker.indexOf('onChoose:'), picker.indexOf('onForget:'))
-    expect(choose).toMatch(/const seq = \+\+explorerChooseSeqRef\.current\n(?:\s*\/\/[^\n]*\n)*\s*setExplorerChecking\(path\)\s+void window\.api\.files\.list\(path\)\.then\(/)
+    expect(choose).toMatch(/^onChoose: \(path\) => \{\s*const seq = \+\+explorerChooseSeqRef\.current\n/)
+    expect(choose).toMatch(/\n(?:\s*\/\/[^\n]*\n)+\s*setExplorerChecking\(path\)\s+void window\.api\.files\.list\(path\)\.then\(/)
     expect(choose).toMatch(/\(\) => \{\s*if \(seq !== explorerChooseSeqRef\.current\) return\s+setExplorerChecking\(null\)\s+pinExplorer\(path\)/)
     expect(choose).toMatch(/\(\) => \{\s*(?:\/\/[^\n]*\n\s*)*if \(seq !== explorerChooseSeqRef\.current\) return\s+setExplorerChecking\(null\)\s+followExplorerTab\(\)\s+toast\.info\(t\('explorer\.pinLost'\)\)\s+loadExplorerOpened\(\)\s*\}/)
-    expect(choose.indexOf('files.list(path)')).toBeLessThan(choose.indexOf('pinExplorer(path)'))
-    expect(choose.match(/pinExplorer\(/g)).toHaveLength(1)
+    const check = choose.slice(choose.indexOf('setExplorerChecking(path)'))
+    expect(check.indexOf('files.list(path)')).toBeLessThan(check.indexOf('pinExplorer(path)'))
+    expect(check.match(/pinExplorer\(/g)).toHaveLength(1)
+  })
+
+  // Final review M2: the menu closed and nothing showed while a choice was checked, for as long as a share takes to
+  // answer. An opened folder the menu found present pins at once (main lists it, so it allows it); a tab's project keeps
+  // its check, and the explorer shows its reading line while that check runs past ROOT_SLOW_MS.
+  it("pins a present opened folder at once, and tells the explorer while a tab's project is checked", () => {
+    const picker = pickerObject()
+    const choose = picker.slice(picker.indexOf('onChoose:'), picker.indexOf('onForget:'))
+    expect(choose).toMatch(
+      /if \(explorerOpened\.some\(\(o\) => !o\.missing && !o\.unreachable && samePath\(o\.path, path, window\.api\.platform\)\)\) \{\s*setExplorerChecking\(null\)\s+pinExplorer\(path\)\s+void window\.api\.explorer\.useFolder\(path\)\.then\(loadExplorerOpened, \(err: unknown\) => void toast\.error\(errText\(err\)\)\)\s+return\s*\}/
+    )
+    expect(choose.indexOf('return\n')).toBeLessThan(choose.indexOf('files.list(path)'))
+    expect(choose.match(/pinExplorer\(/g)).toHaveLength(2)
+    expect(picker).toMatch(/\n    checking: explorerChecking !== null,\n/)
   })
 
   // The person's latest choice in the menu wins over a check still in flight (a share waking up can take seconds):
@@ -254,8 +270,8 @@ describe('App and the explorer pin', () => {
 
   it("shows a failed call with the explorer's toast for IPC errors", () => {
     const picker = pickerObject()
-    // choose and open another; forget's handler also reads the list again (above)
-    expect(picker.match(/\(err: unknown\) => void toast\.error\(errText\(err\)\)/g)).toHaveLength(2)
-    expect(picker.match(/toast\.error\(errText\(err\)\)/g)).toHaveLength(3)
+    // choose's two marks of an opened folder used, and open another; forget's handler also reads the list again (above)
+    expect(picker.match(/\(err: unknown\) => void toast\.error\(errText\(err\)\)/g)).toHaveLength(3)
+    expect(picker.match(/toast\.error\(errText\(err\)\)/g)).toHaveLength(4)
   })
 })

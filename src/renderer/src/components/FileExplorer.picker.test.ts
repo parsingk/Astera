@@ -37,6 +37,7 @@ const body = (src: string, start: string, end: string): string => {
 type Picker = {
   following: string | null
   pin: string | null
+  checking: boolean
   tabProjects: string[]
   opened: ExplorerFolder[]
   onFollow(): void
@@ -49,6 +50,7 @@ const noop = (): void => {}
 const make = (over: Partial<Picker> = {}): Picker => ({
   following: 'D:\\parsingk\\astera',
   pin: null,
+  checking: false,
   tabProjects: ['D:\\parsingk\\astera-web'],
   opened: [
     { path: 'D:\\notes\\my-notes', missing: false, unreachable: false },
@@ -126,6 +128,30 @@ describe("the current project's watch", () => {
     const watch = body(fileTree, 'const off = onFileChanges((batch) => {', '\n    return () => {')
     expect(watch).toMatch(/if \(batch\.changes\.some\(\(c\) => c\.kind === 'unlinkDir' && isSubPath\(c\.path, root\)\)\) loadDir\(root\)/)
     expect(watch.indexOf('loadDir(root)')).toBeGreaterThan(watch.indexOf("if (c.kind !== 'unlinkDir') continue"))
+  })
+})
+
+// Final review M2: a tab's project chosen in the menu is checked before it is pinned, which on a share can take as long
+// as the OS timeout. Past ROOT_SLOW_MS the explorer shows the reading line its root's slow first read shows, in place of
+// the tree, until the check answers either way (the App clears picker.checking then).
+describe('a chosen folder being checked', () => {
+  it('takes the check from the picker', () => {
+    expect(picker).toMatch(/\n  checking: boolean\n/)
+  })
+
+  it('turns slow past ROOT_SLOW_MS and back when the check ends, before the empty explorer returns', () => {
+    expect(explorer).toContain('const [checkingSlow, setCheckingSlow] = useState(false)')
+    const effect = body(explorer, 'useEffect(() => {\n    setCheckingSlow(false)', '}, [picker.checking])')
+    expect(effect).toMatch(/if \(!picker\.checking\) return\s+const timer = setTimeout\(\(\) => setCheckingSlow\(true\), ROOT_SLOW_MS\)\s+return \(\) => clearTimeout\(timer\)/)
+    expect(explorer.indexOf('setCheckingSlow(false)')).toBeLessThan(explorer.indexOf('\n  if (!root) {\n'))
+  })
+
+  it('shows the reading line in place of the tree, keeping the tree mounted, and in the empty explorer', () => {
+    const tree = body(explorer, '<FileOpStatusLine status={ops.opStatus} />', 'ref={treeRef}')
+    expect(tree).toMatch(/\{checkingSlow && <RootReading slow \/>\}\s*<div\s+className=\{`fx-tree/)
+    expect(tree).toMatch(/hidden=\{checkingSlow\}/)
+    const empty = body(explorer, '\n  if (!root) {\n', '\n  }\n')
+    expect(empty).toMatch(/<div className="fx-empty">\s*\{checkingSlow && <RootReading slow \/>\}/)
   })
 })
 
