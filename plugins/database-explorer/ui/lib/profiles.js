@@ -90,5 +90,14 @@
   /** `list` without the profile `id`. */
   const without = (list, id) => list.filter((x) => x.id !== id)
 
-  ;(globalThis.databaseExplorer ??= {}).profiles = { projectKey, keys, newId, isLoopback, defaultTls, defaultPort, newProfile, validate, withAgents, readProfiles, historyAfterAdd, upsert, without }
+  /** The database the panel opens for a profile: its own for MySQL, `public` for PostgreSQL, when the server lists it; none for Redis. */
+  function databaseToOpen(kind, profileDatabase, names) {
+    const wanted = kind === 'postgres' ? 'public' : kind === 'mysql' ? profileDatabase : null
+    return wanted !== null && names.includes(wanted) ? wanted : null
+  }
+
+  /** Whether a save reconnects: only the connection picked for editing, and only while it is connected. */
+  const reconnectsAfterSave = (current, connected, savedId) => current !== null && connected === true && current.id === savedId
+
+  ;(globalThis.databaseExplorer ??= {}).profiles = { projectKey, keys, newId, isLoopback, defaultTls, defaultPort, newProfile, validate, withAgents, readProfiles, historyAfterAdd, upsert, without, databaseToOpen, reconnectsAfterSave }
 })()

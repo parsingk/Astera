@@ -85,7 +85,7 @@ describe('Database Explorer’s page', () => {
   // Final review I3: a second write while a transaction was open took over its Commit and Roll back, and a failing one
   // hid them
   it('runs no second write while a transaction is open, and lets each write end only its own transaction', () => {
-    expect(read('panel.js')).toMatch(/if \(mode === 'write' && explain === undefined && tx !== null\) \{\s*showAlert\(t\('txFirst'\)\)/)
+    expect(read('panel.js')).toMatch(/if \(mode === 'write' && explain === undefined && !asRead && tx !== null\) \{\s*showAlert\(t\('txFirst'\)\)/)
     expect(read('panel.js')).toMatch(/if \(tx !== null && tx\.id === a\.jobId\) closeTx\(\)/)
   })
 
@@ -347,5 +347,137 @@ describe('Database Explorer’s page for agents', () => {
   it('lists what agents asked in this project from window.astera.agentCalls()', () => {
     expect(read('index.html')).toContain('id="activity-list"')
     expect(read('panel.js')).toContain('bridge.agentCalls()')
+  })
+
+  const saveFormOf = (js: string): string => js.slice(js.indexOf('async function saveForm()'), js.indexOf('async function refreshPasswordState()'))
+  const connectOf = (js: string): string => js.slice(js.indexOf('async function connect()'), js.indexOf('async function disconnect()'))
+
+  it('asks for the password above Save and saves it with the profile, with no button of its own', () => {
+    const page = read('index.html')
+    const form = page.slice(page.indexOf('<div id="form"'), page.indexOf('<div id="activity"'))
+    expect(form.indexOf('id="password"')).toBeGreaterThan(-1)
+    expect(form.indexOf('id="password"')).toBeLessThan(form.indexOf('id="f-save"'))
+    expect(page).not.toContain('save-password')
+    expect(read('panel.js')).not.toContain("$('save-password')")
+    expect(saveFormOf(read('panel.js'))).toContain('if (!(await savePassword())) return')
+  })
+  it('closes the form after a save, picks the connection and says so, connecting only an edit of the one connected', () => {
+    const save = saveFormOf(read('panel.js'))
+    // The password's answer comes first: a refusal returns with the form still open
+    expect(save.indexOf('await savePassword()')).toBeLessThan(save.indexOf("$('form').hidden = true"))
+    expect(save).toContain('const reconnect = profiles.reconnectsAfterSave(current, connected, draft.id)')
+    expect(save).toContain('await pick(draft, reconnect)')
+    expect(save).toContain("t('profileSaved', { name: draft.name })")
+    expect(save).toContain("$('connect').focus()")
+    const page = read('index.html')
+    expect(page).toMatch(/<p id="saved-note" class="note small" role="status" hidden>/)
+    expect(page.indexOf('id="saved-note"')).toBeGreaterThan(page.indexOf('id="conn-state"'))
+    expect(page.indexOf('id="saved-note"')).toBeLessThan(page.indexOf('id="confirm"'))
+  })
+  it('closes the form on Connect only when it shows that connection, then opens the schema at its database', () => {
+    const conn = connectOf(read('panel.js'))
+    expect(conn).toMatch(/if \(editing !== null && editing\.id === current\.id\) \{\s*\$\('form'\)\.hidden = true\s*\$\('password'\)\.value = ''\s*\}/)
+    expect(conn).toContain("$('saved-note').hidden = true")
+    expect(conn).toContain("if (current.kind === 'redis') return")
+    expect(conn).toContain('const names = await loadSchema()')
+    expect(conn).toContain('profiles.databaseToOpen(current.kind, current.database, names)')
+    expect(conn).toMatch(/await loadTables\(open\)/)
+  })
+  it('draws no schema of a connection no longer picked, counting picks rather than comparing objects', () => {
+    const js = read('panel.js')
+    // loadProfiles swaps `current` for a fresh object on every focus, so only a counter says "still the same pick"
+    expect(js).toContain('let picks = 0')
+    const pickBody = js.slice(js.indexOf('async function pick('), js.indexOf('function renderCurrent('))
+    expect(pickBody.indexOf('picks++')).toBeGreaterThan(-1)
+    expect(pickBody.indexOf('picks++')).toBeLessThan(pickBody.indexOf('current = p'))
+    const del = js.slice(js.indexOf('function askDelete('), js.indexOf('// ---- The connection picked'))
+    expect(del.indexOf('picks++')).toBeGreaterThan(-1)
+    expect(del.indexOf('picks++')).toBeLessThan(del.indexOf('current = null'))
+    expect(js).not.toContain('current !== p')
+    const conn = connectOf(js)
+    expect(conn).toContain('const seq = picks')
+    expect(conn.indexOf('const seq = picks')).toBeLessThan(conn.indexOf('await call('))
+    // After the connect answer and after the first level: one check each
+    expect(conn.match(/if \(seq !== picks \|\| current === null\) return/g)?.length).toBeGreaterThanOrEqual(2)
+    expect(conn.indexOf('if (seq !== picks || current === null) return')).toBeLessThan(conn.indexOf('connected = true'))
+    // The levels themselves draw nothing once the connection is no longer the picked one
+    const bodyOf = (name: string, next: string): string => js.slice(js.indexOf(`async function ${name}(`), js.indexOf(next))
+    for (const body of [bodyOf('loadSchema', '/** Marks the row'), bodyOf('loadTables', 'async function loadTable(')]) {
+      const awaited = body.indexOf('await schemaLevel(')
+      const draws = [body.indexOf('replaceChildren('), body.indexOf('.append(')].filter((i) => i > awaited)
+      expect(body.indexOf('const seq = picks')).toBeGreaterThan(-1)
+      expect(body.indexOf('const seq = picks')).toBeLessThan(awaited)
+      const guard = body.indexOf('if (seq !== picks || current === null) return', awaited)
+      expect(guard).toBeGreaterThan(awaited)
+      expect(guard).toBeLessThan(Math.min(...draws))
+    }
+  })
+  it('hides the saved note whenever the picture it described changes', () => {
+    const js = read('panel.js')
+    const render = js.slice(js.indexOf('function renderCurrent('), js.indexOf('async function connect('))
+    const form = js.slice(js.indexOf('function openForm('), js.indexOf('function renderFormChoices('))
+    expect(render).toContain("$('saved-note').hidden = true")
+    expect(form).toContain("$('saved-note').hidden = true")
+  })
+  it('keeps the form and focus tidy: no stale Forget button, focus after a reconnecting save, password emptied on Connect', () => {
+    const js = read('panel.js')
+    const form = js.slice(js.indexOf('function openForm('), js.indexOf('function renderFormChoices('))
+    expect(form.indexOf("$('forget-password').hidden = true")).toBeGreaterThan(-1)
+    expect(form.indexOf("$('forget-password').hidden = true")).toBeLessThan(form.indexOf('void refreshPasswordState()'))
+    const save = saveFormOf(js)
+    // A password-only edit must try the new password: the pooled connection is closed first
+    expect(save.indexOf("await call({ type: 'disconnect', profileId: draft.id })")).toBeGreaterThan(-1)
+    expect(save.indexOf("await call({ type: 'disconnect', profileId: draft.id })")).toBeLessThan(save.indexOf('await pick(draft, reconnect)'))
+    expect(save).toContain("$(connected ? 'disconnect' : 'connect').focus()")
+    expect(connectOf(js)).toContain("$('password').value = ''")
+    const show = js.slice(js.indexOf('function showRows('), js.indexOf('async function loadTable('))
+    expect(show.indexOf('if (current === null) return')).toBeGreaterThan(-1)
+    expect(show.indexOf('if (current === null) return')).toBeLessThan(show.indexOf('current.kind'))
+  })
+  it('shows Forget password only when a password is saved', () => {
+    expect(read('panel.js')).toContain("$('forget-password').hidden = !(a.ok && a.has)")
+  })
+
+  it('reads a table’s or view’s first rows on double-click and from its menu, as a read in any mode', () => {
+    const js = read('panel.js')
+    expect(js).toContain('copy.rowsStatement(current.kind, at.database, at.table)')
+    // Every table and view row carries what to read; the row's button reads it on double-click
+    expect(js).toContain('rows: { database, table: name }')
+    expect(js).toContain("if (ctx?.rows) b.addEventListener('dblclick', () => showRows(ctx.rows, true))")
+    // The menu: the rows, the SELECT, then Export as before
+    const menu = js.slice(js.indexOf('function openTreeMenu('), js.indexOf('function closeTreeMenu('))
+    expect(menu.indexOf("t('menuRows')")).toBeGreaterThan(-1)
+    expect(menu.indexOf("t('menuRows')")).toBeLessThan(menu.indexOf("t('menuSelect')"))
+    expect(menu.indexOf("t('menuSelect')")).toBeLessThan(menu.indexOf("t('menuExport')"))
+    expect(menu).toContain('showRows(ctx.rows, true)')
+    expect(menu).toContain('showRows(ctx.rows, false)')
+    // As a read: write mode's approval and its open-transaction refusal are both skipped, the mode unchanged
+    const run = js.slice(js.indexOf('async function run('), js.indexOf('async function showResult('))
+    expect(run).toContain('async function run(explain, asRead = false)')
+    expect(run).toContain("if (mode === 'write' && explain === undefined && !asRead && tx !== null)")
+    expect(run).toContain("if (mode === 'write' && explain === undefined && !asRead) return planWrite(sql, timeoutS)")
+    const show = js.slice(js.indexOf('function showRows('), js.indexOf('async function loadTable('))
+    expect(show).toContain('if (runNow && statementJob !== null) return')
+    expect(show).toContain('if (runNow) void run(undefined, true)')
+    expect(show).not.toContain('setMode(')
+  })
+  it('unfolds the schema on Connect, and says a read beside an open transaction holds committed rows only', () => {
+    const js = read('panel.js')
+    const connect = connectOf(js)
+    const after = connect.indexOf("if (current.kind === 'redis') return")
+    const unfold = connect.indexOf("$('schema-body').hidden = false")
+    const aria = connect.indexOf("$('schema-fold').setAttribute('aria-expanded', 'true')")
+    const load = connect.indexOf('await loadSchema()')
+    expect(after).toBeGreaterThan(-1)
+    expect(unfold).toBeGreaterThan(after)
+    expect(aria).toBeGreaterThan(after)
+    expect(unfold).toBeLessThan(load)
+    expect(aria).toBeLessThan(load)
+    const run = js.slice(js.indexOf('async function run('), js.indexOf('async function showResult('))
+    expect(run).toContain('const outsideTx = asRead && tx !== null')
+    expect(run).toContain('void showResult(m, explain !== undefined, outsideTx)')
+    const show = js.slice(js.indexOf('async function showResult('), js.indexOf('async function loadPage('))
+    expect(show).toContain('async function showResult(m, isPlan, outsideTx = false)')
+    expect(show).toMatch(/if \(outsideTx\) notes\.push\(t\('readOutsideTx'\)\)/)
   })
 })

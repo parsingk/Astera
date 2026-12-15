@@ -95,6 +95,13 @@ describe('the copy formats', () => {
     expect(copy.quoteIdent('postgres', 'we"ird')).toBe('"we""ird"')
   })
 
+  it('builds the first-100-rows statement with each dialect’s quoting', () => {
+    expect(copy.rowsStatement('mysql', 'shop', 'orders')).toBe('SELECT * FROM `shop`.`orders` LIMIT 100;')
+    expect(copy.rowsStatement('postgres', 'public', 'orders')).toBe('SELECT * FROM "public"."orders" LIMIT 100;')
+    expect(copy.rowsStatement('mysql', 'we`ird', 'a`b')).toBe('SELECT * FROM `we``ird`.`a``b` LIMIT 100;')
+    expect(copy.rowsStatement('postgres', 'S', 'we"ird')).toBe('SELECT * FROM "S"."we""ird" LIMIT 100;')
+  })
+
   it('names the four formats', () => {
     expect([...copy.FORMATS]).toEqual(['tsv', 'csv', 'json', 'insert'])
   })

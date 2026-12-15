@@ -62,6 +62,7 @@
           <button id="connect" type="button" class="primary small" data-text="connect" hidden>Connect</button>
           <button id="disconnect" type="button" class="ghost small" data-text="disconnect" hidden>Disconnect</button>
         </div>
+        <p id="saved-note" class="note small" role="status" hidden><svg class="i"><use href="#i-check" /></svg><span id="saved-note-text"></span></p>
 
         <div id="confirm" class="card warn" role="group" aria-labelledby="confirm-text" hidden>
           <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="confirm-text"></span></div>
@@ -94,18 +95,17 @@
           </div>
           <label class="check"><input id="f-production" type="checkbox" /> <span data-text="productionLabel">Production</span></label>
           <label class="check agents-check"><input id="f-agents" type="checkbox" /> <span class="stack"><span data-text="agentsLabel">Allow AI agents to use this connection</span><span id="f-agents-note" class="faint small"></span></span></label>
+          <div id="password-row" class="field">
+            <label class="field"><span class="label" data-text="password">Password</span><input id="password" type="password" autocomplete="off" maxlength="1024" /></label>
+            <div class="actions">
+              <button id="forget-password" type="button" class="ghost small" data-text="forgetPassword">Forget password</button>
+            </div>
+            <p id="password-state" class="faint small"></p>
+          </div>
           <p id="f-error" class="note error small" hidden></p>
           <div class="actions">
             <button id="f-save" type="button" class="primary" data-text="saveProfile">Save</button>
             <button id="f-cancel" type="button" data-text="cancel">Cancel</button>
-          </div>
-          <div id="password-row" class="field">
-            <label class="field"><span class="label" data-text="password">Password</span><input id="password" type="password" autocomplete="off" maxlength="1024" /></label>
-            <div class="actions">
-              <button id="save-password" type="button" class="small" data-text="savePassword">Save password</button>
-              <button id="forget-password" type="button" class="ghost small" data-text="forgetPassword">Forget password</button>
-            </div>
-            <p id="password-state" class="faint small"></p>
           </div>
         </div>
 
