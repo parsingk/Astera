@@ -97,13 +97,18 @@ export function GitPicker(p: {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent): void => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setOpen(false)
+      // Back to the button that opened it, so the keyboard is not left on a row that is gone
+      if (e.key === 'Escape') {
+        setOpen(false)
+        buttonRef.current?.focus()
+      }
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
@@ -118,7 +123,7 @@ export function GitPicker(p: {
   }
   return (
     <div className="git-picker" ref={rootRef}>
-      <button type="button" className="git-picker-btn" aria-haspopup="menu" aria-expanded={open} aria-label={t('git.picker.label')} title={p.current ?? t('git.picker.label')} onClick={() => setOpen((v) => !v)}>
+      <button ref={buttonRef} type="button" className="git-picker-btn" aria-haspopup="menu" aria-expanded={open} aria-label={t('git.picker.label')} title={p.current ?? t('git.picker.label')} onClick={() => setOpen((v) => !v)}>
         <Folder />
         <span className="git-picker-name">{p.current !== null ? repoName(p.current) : t('git.picker.label')}</span>
         <span className="git-picker-caret" aria-hidden="true">

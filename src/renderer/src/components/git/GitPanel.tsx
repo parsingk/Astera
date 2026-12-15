@@ -177,8 +177,19 @@ export function GitPanel({
   const [fetchPending, setFetchPending] = useState(false)
   useEffect(() => window.api.on('gitPanel:write', (e) => setWritesNow((w) => nextRunning(w, e))), [])
 
+  /** The latest opened-list request: an older answer arriving after a newer one (× then the picker opened again) would
+   *  put back the repository just taken off. */
+  const openedSeq = useRef(0)
   const loadOpened = useCallback((): void => {
-    void window.api.gitPanel.opened().then(setOpened, () => setOpened([]))
+    const seq = ++openedSeq.current
+    void window.api.gitPanel.opened().then(
+      (o) => {
+        if (seq === openedSeq.current) setOpened(o)
+      },
+      () => {
+        if (seq === openedSeq.current) setOpened([])
+      }
+    )
   }, [])
   useEffect(loadOpened, [loadOpened])
 
@@ -221,7 +232,8 @@ export function GitPanel({
     setChosen({ root: r, source })
   }
   const forget = (r: string): void => {
-    void window.api.gitPanel.forget(r).then(loadOpened, () => undefined)
+    // A refused forget reads the list again too, so the menu shows what main holds
+    void window.api.gitPanel.forget(r).then(loadOpened, loadOpened)
     if (sameRoot(chosen?.root ?? null, r)) setChosen(null)
   }
   // A blame tab asks about its repository: the panel switches to it, as a project one when it is the project's top or
