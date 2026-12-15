@@ -1,6 +1,6 @@
-<!-- Google Antigravity: its mark, as the app draws it (src/renderer/src/components/ProviderBadge.tsx), on a dark tile so the README chip shows the
-     same picture on a light page and on a dark one. -->
+<!-- Google Antigravity: its mark, as the app draws it (src/renderer/src/components/ProviderBadge.tsx), on a dark tile so the README shows the same
+     picture on a light page and on a dark one. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
   <rect x="0.5" y="0.5" width="47" height="47" rx="11.5" fill="#161b22" stroke="#3d444d"/>
-  <svg x="8" y="8" width="32" height="32" viewBox="14 14 152 152"><path fill="#f0f6fc" d="M144.248 149.062c7.5 5.626 18.75 1.876 8.437-8.437-30.937-30-24.375-112.5-62.812-112.5-38.438 0-31.875 82.5-62.813 112.5-11.25 11.25.938 14.063 8.438 8.437 29.062-19.687 27.187-54.375 54.375-54.375 27.187 0 25.312 34.688 54.375 54.375Z"/></svg>
+  <svg x="11" y="11" width="26" height="26" viewBox="14 14 152 152"><path fill="#f0f6fc" d="M144.248 149.062c7.5 5.626 18.75 1.876 8.437-8.437-30.937-30-24.375-112.5-62.812-112.5-38.438 0-31.875 82.5-62.813 112.5-11.25 11.25.938 14.063 8.438 8.437 29.062-19.687 27.187-54.375 54.375-54.375 27.187 0 25.312 34.688 54.375 54.375Z"/></svg>
 </svg>

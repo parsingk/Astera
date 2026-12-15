@@ -1,6 +1,6 @@
-<!-- Claude Code: the eight-spoked asterisk the app shows for Claude, in its Claude tone (src/renderer/src/components/ProviderBadge.tsx), on a dark tile so the README chip shows the
-     same picture on a light page and on a dark one. -->
+<!-- Claude Code: the eight-spoked asterisk the app shows for Claude, in its Claude tone (src/renderer/src/components/ProviderBadge.tsx), on a dark tile so the README shows the same
+     picture on a light page and on a dark one. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
   <rect x="0.5" y="0.5" width="47" height="47" rx="11.5" fill="#161b22" stroke="#3d444d"/>
-  <svg x="8" y="8" width="32" height="32" viewBox="0 0 24 24"><g fill="none" stroke="#d97757" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="2.4" x2="12" y2="21.6" transform="rotate(0 12 12)"/><line x1="12" y1="2.4" x2="12" y2="21.6" transform="rotate(45 12 12)"/><line x1="12" y1="2.4" x2="12" y2="21.6" transform="rotate(90 12 12)"/><line x1="12" y1="2.4" x2="12" y2="21.6" transform="rotate(135 12 12)"/></g></svg>
+  <svg x="11" y="11" width="26" height="26" viewBox="0 0 24 24"><g fill="none" stroke="#d97757" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="2.4" x2="12" y2="21.6" transform="rotate(0 12 12)"/><line x1="12" y1="2.4" x2="12" y2="21.6" transform="rotate(45 12 12)"/><line x1="12" y1="2.4" x2="12" y2="21.6" transform="rotate(90 12 12)"/><line x1="12" y1="2.4" x2="12" y2="21.6" transform="rotate(135 12 12)"/></g></svg>
 </svg>

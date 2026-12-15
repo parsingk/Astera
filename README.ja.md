@@ -21,14 +21,19 @@
 
 ## 対応エージェント
 
-<p>
-  <a href="https://claude.com/product/claude-code"><kbd><img src="assets/agents/claude-code.svg" width="16" height="16" valign="middle" alt="" /> Claude Code</kbd></a> &nbsp;
-  <a href="https://github.com/openai/codex"><kbd><img src="assets/agents/codex.svg" width="16" height="16" valign="middle" alt="" /> Codex</kbd></a> &nbsp;
-  <a href="https://antigravity.google"><kbd><img src="assets/agents/antigravity.svg" width="16" height="16" valign="middle" alt="" /> Google Antigravity</kbd></a> &nbsp;
-  <a href="https://opencode.ai"><kbd><img src="assets/agents/opencode.svg" width="16" height="16" valign="middle" alt="" /> OpenCode</kbd></a>
-</p>
+<div align="center">
+<table>
+<tr>
+<td align="center" width="160"><img src="assets/agents/claude-code.svg" width="48" height="48" alt="" /><br /><b>Claude Code</b></td>
+<td align="center" width="160"><img src="assets/agents/codex.svg" width="48" height="48" alt="" /><br /><b>Codex</b></td>
+<td align="center" width="160"><img src="assets/agents/antigravity.svg" width="48" height="48" alt="" /><br /><b>Google Antigravity</b></td>
+<td align="center" width="160"><img src="assets/agents/opencode.svg" width="48" height="48" alt="" /><br /><b>OpenCode</b></td>
+</tr>
+</table>
 
 <sub><a href="docs/usage-guide.md#what-each-agent-supports">各エージェントが対応していること</a></sub>
+
+</div>
 
 Astera はコーディングエージェントのためのデスクトップアプリです。Claude Code、Codex、Google Antigravity、OpenCode を
 動かします。複数のセッションを一つのウィンドウに並べ、Claude Code や Codex のセッションが利用量の上限に達すると次の

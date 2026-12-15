@@ -21,14 +21,19 @@
 
 ## Supported agents
 
-<p>
-  <a href="https://claude.com/product/claude-code"><kbd><img src="assets/agents/claude-code.svg" width="16" height="16" valign="middle" alt="" /> Claude Code</kbd></a> &nbsp;
-  <a href="https://github.com/openai/codex"><kbd><img src="assets/agents/codex.svg" width="16" height="16" valign="middle" alt="" /> Codex</kbd></a> &nbsp;
-  <a href="https://antigravity.google"><kbd><img src="assets/agents/antigravity.svg" width="16" height="16" valign="middle" alt="" /> Google Antigravity</kbd></a> &nbsp;
-  <a href="https://opencode.ai"><kbd><img src="assets/agents/opencode.svg" width="16" height="16" valign="middle" alt="" /> OpenCode</kbd></a>
-</p>
+<div align="center">
+<table>
+<tr>
+<td align="center" width="160"><img src="assets/agents/claude-code.svg" width="48" height="48" alt="" /><br /><b>Claude Code</b></td>
+<td align="center" width="160"><img src="assets/agents/codex.svg" width="48" height="48" alt="" /><br /><b>Codex</b></td>
+<td align="center" width="160"><img src="assets/agents/antigravity.svg" width="48" height="48" alt="" /><br /><b>Google Antigravity</b></td>
+<td align="center" width="160"><img src="assets/agents/opencode.svg" width="48" height="48" alt="" /><br /><b>OpenCode</b></td>
+</tr>
+</table>
 
 <sub><a href="docs/usage-guide.md#what-each-agent-supports">What each agent supports</a></sub>
+
+</div>
 
 Astera is a desktop app for your coding agents: Claude Code, Codex, Google Antigravity and OpenCode. It puts many
 sessions side by side, moves a Claude Code or Codex session to your next account when it hits a usage limit, runs
