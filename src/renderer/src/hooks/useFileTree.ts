@@ -160,6 +160,11 @@ export function useFileTree(
           return changed ? next : prev
         })
       }
+      // The root itself went: a pinned folder inside the current project, which main's project watcher reports while
+      // the root's own watcher, watching from inside it, cannot. The loop above dropped its listing and no parent of it
+      // is on screen to re-read, so it is read here: the read failure says why, a folder made again lists again, and
+      // the root does not stay 'reading' for good.
+      if (batch.changes.some((c) => c.kind === 'unlinkDir' && isSubPath(c.path, root))) loadDir(root)
       // Each changed folder at most once per batch, and only what is on screen: the root and expanded
       // folders are re-read; a cached but collapsed one is dropped from the cache so expanding it reads
       // it fresh. Uncached folders are left alone. Side effects stay outside the updaters.

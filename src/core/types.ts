@@ -1903,6 +1903,10 @@ export interface CoreApi {
     write(path: string, content: string): Promise<void> // save a file
     watch(root: string): Promise<void> // start or replace the live-update watcher
     unwatch(): Promise<void>
+    /** The current project, watched beside the explorer's root while that root does not hold it (a pinned folder
+     *  elsewhere): its changes arrive on the same 'files:changedBatch'. Start or replace, as watch. */
+    watchProject(root: string): Promise<void>
+    unwatchProject(): Promise<void>
     create(parentDir: string, name: string, isDir: boolean): Promise<string> // returns the created path
     rename(from: string, newName: string): Promise<string> // returns the new path
     // opId (optional, here and on remove/copy/importExternal): the running entry count arrives on

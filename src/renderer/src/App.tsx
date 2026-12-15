@@ -7208,6 +7208,7 @@ export default function App(): React.JSX.Element {
             {sidebarPane === 'explorer' ? (
               <FileExplorer
                 root={explorerRoot}
+                project={currentProject}
                 onOpenFile={(path) => openProjectFile(path, explorerRootRef.current ?? undefined)}
                 onClose={() => void closeExplorer()}
                 stateRef={explorerTreesRef}

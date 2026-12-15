@@ -43,6 +43,7 @@ import { runnableKindForFile } from '../../../core/run/runFile'
 import { CloudUpload, GitCompare, RefreshCw, Trash2, X } from 'lucide-react'
 import { deleteKey, isMac, modKey } from '../lib/platformKeys'
 import { isWindowsPath, revealFor, treeKeysTo, type FolderReveal } from '../lib/folderLink'
+import { projectToWatch } from '../lib/explorerPin'
 
 /** Tree snapshot the App holds on to, so that even when the explorer toggle unmounts FileExplorer the tree can be handed back on remount */
 export interface ExplorerTreeState {
@@ -168,6 +169,7 @@ export function kubeMenuItems(args: {
  *  files.list is called only when a folder is expanded. */
 export function FileExplorer({
   root,
+  project,
   onOpenFile,
   onClose,
   stateRef,
@@ -185,6 +187,9 @@ export function FileExplorer({
   picker
 }: {
   root: string | null
+  /** The current tab's project. It differs from `root` while a folder is pinned; the explorer then watches it too, for
+   *  as long as it watches its own root, unless the root already holds it. */
+  project: string | null
   onOpenFile: (path: string) => void
   onClose: () => void
   /** Per-root tree snapshots, keyed by root so each project's expansion survives both an explorer
@@ -267,6 +272,19 @@ export function FileExplorer({
   const tree = useFileTree(root, savedTree && savedTree.root === root ? savedTree : null)
   // Destructured to keep the existing identifiers, so extracting useFileTree touched the rest of the code as little as possible
   const { dirs, expanded, dirsRef, toggleDir, findEntry, entriesOf } = tree
+
+  // main's explorer watcher follows the root, and its change stream also keeps the project's open tabs, run seeds and
+  // Git panel up to date. While the root is a pinned folder that does not hold the current project, the project is
+  // watched as well, by main's second watcher; it lives as useFileTree's watch of the root does (final review I1).
+  const watchedProject = projectToWatch(root, project)
+  useEffect(() => {
+    if (!watchedProject) return
+    // A refused or failed watch leaves the project without live updates, as the root's own watch does: logged
+    window.api.files.watchProject(watchedProject).catch((err: unknown) => console.warn('Project file watch failed', err))
+    return () => {
+      void window.api.files.unwatchProject()
+    }
+  }, [watchedProject])
 
   // The root's first read on a big folder or a shared drive can take seconds. Past ROOT_SLOW_MS the tree
   // says it is still reading, instead of sitting blank; below that nothing shows, so a fast folder does

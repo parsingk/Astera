@@ -70,6 +70,15 @@ export function pendingRunAction(
   return activeTabId === pending.tabId ? 'run' : 'drop'
 }
 
+/** The current project to watch beside the explorer's root, or null when that root already covers it (equal counts as
+ *  covered). main's explorer watcher follows the explorer's root, and its change stream also keeps the project's open
+ *  tabs, run seeds and Git panel up to date, so a pin elsewhere must not leave the project unwatched. Containment by
+ *  folderLink's rule, for the reason revealKeepsPin gives. */
+export function projectToWatch(root: string | null, project: string | null): string | null {
+  if (root === null || project === null) return null
+  return folderLinkAction(project, root).kind === 'explorer' ? null : project
+}
+
 /** Whether revealing `folder` (a terminal link) can happen inside the pinned folder, so the pin stays. Uses
  *  folderLink's rule (Windows case, a root's trailing separator) because the renderer cannot import core/files/tree.
  *  It is the terminal folder links' rule (folderLink.ts), so a reveal and a folder link agree on what lies under the pin;

@@ -344,6 +344,8 @@ const api = {
     write: invoke('files.write'),
     watch: invoke('files.watch'),
     unwatch: invoke('files.unwatch'),
+    watchProject: invoke('files.watchProject'),
+    unwatchProject: invoke('files.unwatchProject'),
     create: invoke('files.create'),
     rename: invoke('files.rename'),
     move: invoke('files.move'),

@@ -37,11 +37,16 @@ describe('App and the explorer pin', () => {
     expect(between('<FileExplorer\n', '/>')).toContain('picker={explorerPicker}')
   })
 
+  // Final review I1: the explorer watches the current project beside a pin that does not cover it
+  it("gives the explorer the current project to watch beside its root", () => {
+    expect(between('<FileExplorer\n', '/>')).toContain('project={currentProject}')
+  })
+
   it('opens a file from the explorer as a tab of the explorer root, and from elsewhere as one of the current project', () => {
     expect(app).toMatch(/const openFile = \(path: string, at\?: \{ line: number; col\?: number \}, projectRoot\?: string\): void => \{/)
     expect(slice('const openFile = ', 1600)).toMatch(/const root = projectRoot \?\? currentProjectRef\.current/)
     expect(slice('const openProjectFile = ', 400)).toMatch(/openFile: \(p\) => openFile\(p, undefined, projectRoot\)/)
-    expect(app).toMatch(/<FileExplorer\s+root=\{explorerRoot\}\s+onOpenFile=\{\(path\) => openProjectFile\(path, explorerRootRef\.current \?\? undefined\)\}/)
+    expect(app).toMatch(/<FileExplorer\s+root=\{explorerRoot\}\s+project=\{currentProject\}\s+onOpenFile=\{\(path\) => openProjectFile\(path, explorerRootRef\.current \?\? undefined\)\}/)
     // A Markdown preview and the palette open files of the current project, not of the pinned folder
     expect(app).toContain('onOpenFile={openProjectFile}\n            onSave=')
     expect(app).toMatch(/setPaletteOpen\(null\)\s*(?:\/\/[^\n]*\n\s*)?openProjectFile\(path\)\n/)

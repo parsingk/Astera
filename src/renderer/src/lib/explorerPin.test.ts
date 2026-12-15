@@ -88,6 +88,29 @@ describe('pendingRunAction', () => {
   })
 })
 
+// Final review I1: the explorer's watcher covers its own root only, so the current project is watched beside it while
+// it lies outside that root (open tabs, run seeds and the Git panel hear its changes from the same stream)
+describe('projectToWatch', () => {
+  it('names the current project when it lies outside the explorer root', () => {
+    expect(mod.projectToWatch('D:\\notes', 'D:\\parsingk\\astera')).toBe('D:\\parsingk\\astera')
+    expect(mod.projectToWatch('D:\\notes', 'D:\\notes-old')).toBe('D:\\notes-old')
+    // A pin inside the project leaves the rest of the project to this watch
+    expect(mod.projectToWatch('D:\\proj\\scripts', 'D:\\proj')).toBe('D:\\proj')
+  })
+
+  it('names nothing when the explorer root already covers the project, equal counting as covered', () => {
+    expect(mod.projectToWatch('D:\\proj', 'D:\\proj')).toBeNull()
+    expect(mod.projectToWatch('d:\\Proj\\', 'D:\\proj')).toBeNull()
+    expect(mod.projectToWatch('D:\\', 'D:\\proj')).toBeNull()
+    expect(mod.projectToWatch('/home/me', '/home/me/proj')).toBeNull()
+  })
+
+  it('names nothing without a root or a project', () => {
+    expect(mod.projectToWatch(null, 'D:\\proj')).toBeNull()
+    expect(mod.projectToWatch('D:\\notes', null)).toBeNull()
+  })
+})
+
 describe('revealKeepsPin', () => {
   it('keeps the pin for a folder inside it and not for a sibling that shares a prefix', () => {
     expect(mod.revealKeepsPin('D:\\notes', 'D:\\notes\\2026\\12')).toBe(true)

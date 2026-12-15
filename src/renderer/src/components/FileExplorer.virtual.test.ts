@@ -43,6 +43,7 @@ function render(n: number): string {
   return renderToStaticMarkup(
     React.createElement(FileExplorer, {
       root: ROOT,
+      project: ROOT,
       onOpenFile: () => {},
       onClose: () => {},
       stateRef: { current: new Map([[ROOT, state]]) },

@@ -308,6 +308,7 @@ import { imageMime } from '../core/files/imageMime'
 import { parsePorcelainZ, type GitState } from '../core/git/status'
 import { readHostMerges, hostMergesPathIn } from '../core/git/hostMerges'
 import { FileWatcher } from './fileWatcher'
+import type { FileChangeBatch } from '../core/files/changeBatch'
 import { GitWatcher } from './gitWatcher'
 import { createWorktree } from '../core/worktrees/create'
 import { createWorktreeOps } from '../core/worktrees/createOps'
@@ -6380,10 +6381,9 @@ export function registerIpc(
     return core.terminal.agentList().map((a) => ({ ...a, state: agentTerminalStates.stateOf(a.id) }))
   })
 
-  // The live-update watcher: watches the explorer root and refreshes the tree and viewer through
-  // files:changedBatch — one message per batching window, not one per event. The path guard is reused —
-  // watching an arbitrary path is refused.
-  const fileWatcher = new FileWatcher((batch) => {
+  // The live-update watchers: they refresh the tree and viewer through files:changedBatch — one message per batching
+  // window, not one per event. The path guard is reused — watching an arbitrary path is refused.
+  const onFileBatch = (batch: FileChangeBatch): void => {
     kubeService.invalidate(batch.changes)
     // Quick Open and the composer's `@` answer from the file index: a deleted file leaves it now, a new one is found on
     // the next ask (main/fileIndex.ts noteChanges).
@@ -6391,7 +6391,14 @@ export function registerIpc(
     // A file changed under the explorer: a problem found in it may be stale now
     problemsPing.touch()
     send('files:changedBatch', batch)
-  })
+  }
+  // The explorer's root.
+  const fileWatcher = new FileWatcher(onFileBatch)
+  // The current project, while the explorer shows a folder that does not hold it (a pinned folder elsewhere): the same
+  // stream keeps the project's open tabs, run seeds and Git panel up to date, so they must not go quiet when the
+  // explorer's root moves away (explorer open folder, final review I1). The renderer starts and stops it with the
+  // explorer's own watch.
+  const projectWatcher = new FileWatcher(onFileBatch)
   ipcMain.handle('files.watch', async (_e, root: string) => {
     await assertAllowedPath(root)
     // What changed in the project while nothing watched it (a pull, a checkout) reaches the Kustomize graph too.
@@ -6399,6 +6406,12 @@ export function registerIpc(
     await fileWatcher.watch(root)
   })
   ipcMain.handle('files.unwatch', () => fileWatcher.unwatch())
+  ipcMain.handle('files.watchProject', async (_e, root: string) => {
+    await assertAllowedPath(root)
+    kubeService.forgetGraph(root)
+    await projectWatcher.watch(root)
+  })
+  ipcMain.handle('files.unwatchProject', () => projectWatcher.unwatch())
   // Quick Open (spec W2): files under the explorer's project matching what was typed, from the same index as `@`, behind
   // the same path guard as every files IPC (main/quickOpen.ts).
   const quickOpen = createQuickOpen({ index: fileIndex, allowedRoot: assertAllowedPath })
@@ -6511,9 +6524,9 @@ export function registerIpc(
     typeof opId === 'string' && opId !== ''
       ? countFileOp((progress) => send('files:opProgress', { opId, progress }))
       : null
-  /** `touched` are the paths the operation creates or removes: the explorer's watcher is closed while
-   *  it runs and reports them afterwards (fileWatcher.ts quietWhile — on Windows a watched bulk delete
-   *  ran at a dozen files a second). */
+  /** `touched` are the paths the operation creates or removes: the explorer's watcher and the current
+   *  project's are closed while it runs and report them afterwards, each those under its own root
+   *  (fileWatcher.ts quietWhile — on Windows a watched bulk delete ran at a dozen files a second). */
   const withFileOp = async <T>(
     opId: unknown,
     touched: string[],
@@ -6523,7 +6536,9 @@ export function registerIpc(
     try {
       // fsTree's and the Local History store's ROOT_UNREACHABLE (a folder that did not answer, refused
       // before any call) in the person's language (fileOpGate.ts).
-      return await fileWatcher.quietWhile(touched, () => withUnreachableInLang(core.lang, () => run(counter)))
+      return await fileWatcher.quietWhile(touched, () =>
+        projectWatcher.quietWhile(touched, () => withUnreachableInLang(core.lang, () => run(counter)))
+      )
     } finally {
       counter?.end()
     }

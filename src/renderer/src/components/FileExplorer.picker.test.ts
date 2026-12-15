@@ -24,6 +24,7 @@ const read = (f: string): string => (existsSync(f) ? readFileSync(f, 'utf8') : '
 const explorer = read(path.join(here, 'FileExplorer.tsx'))
 const picker = read(path.join(here, 'ExplorerFolderPicker.tsx'))
 const styles = read(path.join(here, '..', 'styles.css'))
+const fileTree = read(path.join(here, '..', 'hooks', 'useFileTree.ts'))
 const body = (src: string, start: string, end: string): string => {
   const i = src.indexOf(start)
   expect(i).toBeGreaterThan(-1)
@@ -97,6 +98,34 @@ describe("the explorer's header", () => {
   it('takes the picker as a required prop', () => {
     expect(explorer).toMatch(/\n  picker: ExplorerPicker\n/)
     expect(explorer).toMatch(/import \{ ExplorerFolderMenu, ExplorerFolderPicker, type ExplorerPicker \} from '\.\/ExplorerFolderPicker'/)
+  })
+})
+
+// Final review I1: main's explorer watcher follows the explorer's root, so a pin elsewhere left the current project
+// unwatched (open tabs stopped reloading on an agent's edit). The explorer watches the project beside its own root, for
+// as long as it watches that root, and only while the root does not already cover it.
+describe("the current project's watch", () => {
+  it('takes the current project as a prop and watches it only when the root does not cover it', () => {
+    expect(explorer).toMatch(/\n  project: string \| null\n/)
+    expect(explorer).toMatch(/import \{ projectToWatch \} from '\.\.\/lib\/explorerPin'/)
+    expect(explorer).toContain('const watchedProject = projectToWatch(root, project)')
+  })
+
+  it('starts the watch with the explorer and stops it on unmount or when the project changes', () => {
+    const effect = body(explorer, 'useEffect(() => {\n    if (!watchedProject) return', '}, [watchedProject])')
+    expect(effect).toMatch(/window\.api\.files\.watchProject\(watchedProject\)\.catch\(/)
+    expect(effect).toMatch(/return \(\) => \{\s*void window\.api\.files\.unwatchProject\(\)\s*\}/)
+    // Before the empty explorer's early return, so the hook runs on every render
+    expect(explorer.indexOf('const watchedProject = projectToWatch(root, project)')).toBeLessThan(explorer.indexOf('\n  if (!root) {\n'))
+  })
+
+  // A pin inside the project is watched twice, and only the project's watcher reports the pinned folder itself going:
+  // its listing is dropped, and with no parent on screen to re-read, the root would read forever. It is read again,
+  // so the explorer says why (or lists a folder made again).
+  it("reads the root again when a batch says it went, rather than leaving it reading", () => {
+    const watch = body(fileTree, 'const off = onFileChanges((batch) => {', '\n    return () => {')
+    expect(watch).toMatch(/if \(batch\.changes\.some\(\(c\) => c\.kind === 'unlinkDir' && isSubPath\(c\.path, root\)\)\) loadDir\(root\)/)
+    expect(watch.indexOf('loadDir(root)')).toBeGreaterThan(watch.indexOf("if (c.kind !== 'unlinkDir') continue"))
   })
 })
 
