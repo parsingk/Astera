@@ -39,12 +39,13 @@ describe('a new document in the window', () => {
 
   // Explorer open folder, final fix round: a reload runs no React cleanup, so the explorer's watchers stayed on the old
   // document's folders until the new document's explorer mounted and replaced them, or for good when it never did.
-  // They stop with the old document; the new one's explorer asks again as it mounts.
+  // They stop with the old document, through their slots so a watch still waiting on its path check does not land
+  // after it; the new one's explorer asks again as it mounts.
   it("stops the explorer's file watcher, the current project's and the explorer's git watcher", () => {
     for (const [watcher, declared] of [
-      ['fileWatcher', 'const fileWatcher = new FileWatcher('],
-      ['projectWatcher', 'const projectWatcher = new FileWatcher('],
-      ['gitWatcher', 'const gitWatcher = new GitWatcher(']
+      ['explorerWatch', 'const explorerWatch = createWatchSlot(fileWatcher,'],
+      ['projectWatch', 'const projectWatch = createWatchSlot(projectWatcher,'],
+      ['explorerGitWatch', 'const explorerGitWatch = createWatchSlot(gitWatcher,']
     ]) {
       const line = `onNewDocument.push(() => void ${watcher}.unwatch())`
       expect(ipc).toContain(line)

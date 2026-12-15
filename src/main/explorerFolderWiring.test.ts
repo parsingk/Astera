@@ -44,14 +44,27 @@ describe('explorer opened folders wiring', () => {
     expect(ipc).toContain('const projectWatcher = new FileWatcher(onFileBatch)')
     expect(ipc.match(/new FileWatcher\(/g)).toHaveLength(2)
 
-    const start = ipc.indexOf("ipcMain.handle('files.watchProject', async (_e, root: string) => {")
-    expect(start).toBeGreaterThan(-1)
-    const handler = ipc.slice(start, ipc.indexOf('\n  })', start))
-    const guard = handler.indexOf('await assertAllowedPath(root)')
-    expect(guard).toBeGreaterThan(-1)
-    expect(handler.indexOf('kubeService.forgetGraph(root)')).toBeGreaterThan(guard)
-    expect(handler.indexOf('await projectWatcher.watch(root)')).toBeGreaterThan(handler.indexOf('kubeService.forgetGraph(root)'))
-    expect(ipc).toContain("ipcMain.handle('files.unwatchProject', () => projectWatcher.unwatch())")
+    // Behind the path guard, the Kustomize graph forgotten as a watch starts (the order is watchSlot.test.ts's)
+    expect(ipc).toContain('const projectWatch = createWatchSlot(projectWatcher, assertAllowedPath, (root) => kubeService.forgetGraph(root))')
+    expect(ipc).toContain("ipcMain.handle('files.watchProject', (_e, root: string) => projectWatch.watch(root))")
+    expect(ipc).toContain("ipcMain.handle('files.unwatchProject', () => projectWatch.unwatch())")
+  })
+
+  // Re-review follow-up: the handlers awaited the path guard before asking the watcher, so a slow guard let a stale
+  // watch land after a later unwatch or watch. Each watcher the renderer starts and stops goes through a slot whose
+  // watch does nothing once a later watch or unwatch came (main/watchSlot.ts, tested there).
+  it('starts and stops the explorer, project and explorer git watchers only through their slots', () => {
+    expect(ipc).toContain("import { createWatchSlot } from './watchSlot'")
+    expect(ipc).toContain('const explorerWatch = createWatchSlot(fileWatcher, assertAllowedPath, (root) => kubeService.forgetGraph(root))')
+    expect(ipc).toContain("ipcMain.handle('files.watch', (_e, root: string) => explorerWatch.watch(root))")
+    expect(ipc).toContain("ipcMain.handle('files.unwatch', () => explorerWatch.unwatch())")
+    expect(ipc).toContain('const explorerGitWatch = createWatchSlot(gitWatcher, assertAllowedPath)')
+    expect(ipc).toContain("ipcMain.handle('git.watch', (_e, root: string) => explorerGitWatch.watch(root))")
+    expect(ipc).toContain("ipcMain.handle('git.unwatch', () => explorerGitWatch.unwatch())")
+    for (const w of ['fileWatcher', 'projectWatcher', 'gitWatcher']) {
+      expect(ipc).not.toContain(`${w}.watch(`)
+      expect(ipc).not.toContain(`${w}.unwatch(`)
+    }
   })
 
   it("quiets both watchers during the app's own delete or copy", () => {

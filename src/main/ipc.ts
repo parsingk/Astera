@@ -310,6 +310,7 @@ import { readHostMerges, hostMergesPathIn } from '../core/git/hostMerges'
 import { FileWatcher } from './fileWatcher'
 import type { FileChangeBatch } from '../core/files/changeBatch'
 import { GitWatcher } from './gitWatcher'
+import { createWatchSlot } from './watchSlot'
 import { createWorktree } from '../core/worktrees/create'
 import { createWorktreeOps } from '../core/worktrees/createOps'
 import { listBranches, detectBaseRef } from '../core/worktrees/git'
@@ -6401,23 +6402,19 @@ export function registerIpc(
   // explorer's root moves away (explorer open folder, final review I1). The renderer starts and stops it with the
   // explorer's own watch.
   const projectWatcher = new FileWatcher(onFileBatch)
-  ipcMain.handle('files.watch', async (_e, root: string) => {
-    await assertAllowedPath(root)
-    // What changed in the project while nothing watched it (a pull, a checkout) reaches the Kustomize graph too.
-    kubeService.forgetGraph(root)
-    await fileWatcher.watch(root)
-  })
-  ipcMain.handle('files.unwatch', () => fileWatcher.unwatch())
-  ipcMain.handle('files.watchProject', async (_e, root: string) => {
-    await assertAllowedPath(root)
-    kubeService.forgetGraph(root)
-    await projectWatcher.watch(root)
-  })
-  ipcMain.handle('files.unwatchProject', () => projectWatcher.unwatch())
+  // Each is started and stopped through a slot (main/watchSlot.ts): behind the path guard, and a watch whose guard
+  // answers after a later unwatch or watch does nothing. What changed in the project while nothing watched it (a pull,
+  // a checkout) reaches the Kustomize graph too, as a watch starts.
+  const explorerWatch = createWatchSlot(fileWatcher, assertAllowedPath, (root) => kubeService.forgetGraph(root))
+  const projectWatch = createWatchSlot(projectWatcher, assertAllowedPath, (root) => kubeService.forgetGraph(root))
+  ipcMain.handle('files.watch', (_e, root: string) => explorerWatch.watch(root))
+  ipcMain.handle('files.unwatch', () => explorerWatch.unwatch())
+  ipcMain.handle('files.watchProject', (_e, root: string) => projectWatch.watch(root))
+  ipcMain.handle('files.unwatchProject', () => projectWatch.unwatch())
   // A reload runs no cleanup in the old document: its explorer never unwatched. Nothing is watched until the new
   // document's explorer mounts and asks again (the explorer's git watcher below too).
-  onNewDocument.push(() => void fileWatcher.unwatch())
-  onNewDocument.push(() => void projectWatcher.unwatch())
+  onNewDocument.push(() => void explorerWatch.unwatch())
+  onNewDocument.push(() => void projectWatch.unwatch())
   // Quick Open (spec W2): files under the explorer's project matching what was typed, from the same index as `@`, behind
   // the same path guard as every files IPC (main/quickOpen.ts).
   const quickOpen = createQuickOpen({ index: fileIndex, allowedRoot: assertAllowedPath })
@@ -6470,12 +6467,11 @@ export function registerIpc(
     send('git:changed', undefined)
     workUnitCollector.onGitChanged()
   })
-  ipcMain.handle('git.watch', async (_e, root: string) => {
-    await assertAllowedPath(root)
-    await gitWatcher.watch(root)
-  })
-  ipcMain.handle('git.unwatch', () => gitWatcher.unwatch())
-  onNewDocument.push(() => void gitWatcher.unwatch())
+  // Through a slot, as the file watchers above: a watch whose path guard answers late does not undo a later unwatch
+  const explorerGitWatch = createWatchSlot(gitWatcher, assertAllowedPath)
+  ipcMain.handle('git.watch', (_e, root: string) => explorerGitWatch.watch(root))
+  ipcMain.handle('git.unwatch', () => explorerGitWatch.unwatch())
+  onNewDocument.push(() => void explorerGitWatch.unwatch())
 
   // ---- The Git panel (git panel design §2). Its own watcher, which also sees refs move (the history shows every ref):
   // the explorer's above lives and dies with the explorer pane, and the panel may show another work tree than the
