@@ -3960,6 +3960,9 @@ export default function App(): React.JSX.Element {
     explorerPinStore.clear()
     setExplorerPin(null)
   }
+  /** 메뉴에서 고른 마지막 선택의 번호. 고른 폴더를 확인하는 사이(잠든 공유 폴더는 몇 초 걸린다) 다른 것을 고르면 늦게 온
+   *  옛 확인의 답은 버린다 — 사람의 마지막 선택이 이긴다. */
+  const explorerChooseSeqRef = useRef(0)
   // 고정은 다시 켜도 남는다. stickyRoot 와 같은 확인(files.list 한 번)을 마운트와 창 포커스에서 하고, 답이 온 뒤에야
   // 되살린다 — 앱 밖에서 지워지거나 이름이 바뀐 폴더, 잠든 공유 폴더는 거부되고, 그때 고정을 풀고 한 번 알린다.
   // 저장소를 그 자리에서 비우므로 다음 포커스에는 확인할 것이 없어 같은 알림이 되풀이되지 않는다.
@@ -3989,7 +3992,8 @@ export default function App(): React.JSX.Element {
   const explorerPicker: ExplorerPicker = {
     following: currentProject,
     pin: explorerPin,
-    // activeTabRoot 가 읽는 곳과 같은 출처 — 모두 이 컴퓨터의 폴더이고 main 이 이미 허용한다(원격 Runtime 폴더는 없다)
+    // activeTabRoot 가 읽는 곳과 같은 출처 — 모두 이 컴퓨터의 폴더다(원격 Runtime 폴더는 없다). main 이 허용한다고 여기지는
+    // 않는다: 목록에서 뺀 폴더도 그 폴더의 파일 탭이 남아 있으면 여기 보인다. 고를 때 onChoose 가 확인한다
     tabProjects: tabProjects(
       [
         ...sessions.map((s) => s.cwd),
@@ -4004,12 +4008,29 @@ export default function App(): React.JSX.Element {
       window.api.platform
     ),
     opened: explorerOpened,
-    onFollow: followExplorerTab,
+    onFollow: () => {
+      // 확인을 기다리던 선택보다 이 선택이 이긴다
+      explorerChooseSeqRef.current += 1
+      followExplorerTab()
+    },
     onChoose: (path) => {
-      pinExplorer(path)
-      // 예전에 연 폴더는 목록 맨 위로 올린다. 열린 탭의 프로젝트는 목록에 넣지 않는다 — 넣는 길은 대화상자 하나다
-      if (explorerOpened.some((o) => samePath(o.path, path, window.api.platform)))
-        void window.api.explorer.useFolder(path).then(loadExplorerOpened, (err: unknown) => void toast.error(errText(err)))
+      const seq = ++explorerChooseSeqRef.current
+      // 고정하기 전에 다시 켤 때의 확인과 같은 files.list 로 묻는다 — 목록에서 뺀 폴더는 main 이 더는 허용하지 않는데도
+      // 열린 탭의 프로젝트로 메뉴에 남을 수 있고, 고정하면 탐색기가 읽기 실패를 띄운 채 고정된다
+      void window.api.files.list(path).then(
+        () => {
+          if (seq !== explorerChooseSeqRef.current) return
+          pinExplorer(path)
+          // 예전에 연 폴더는 목록 맨 위로 올린다. 열린 탭의 프로젝트는 목록에 넣지 않는다 — 넣는 길은 대화상자 하나다
+          if (explorerOpened.some((o) => samePath(o.path, path, window.api.platform)))
+            void window.api.explorer.useFolder(path).then(loadExplorerOpened, (err: unknown) => void toast.error(errText(err)))
+        },
+        () => {
+          if (seq !== explorerChooseSeqRef.current) return
+          toast.info(t('explorer.pinLost'))
+          loadExplorerOpened()
+        }
+      )
     },
     onForget: (path) => {
       // 고정한 폴더를 목록에서 빼면 고정도 곧바로 푼다 — 빼고 나면 main 이 그 폴더를 더는 허용하지 않는다
@@ -4024,6 +4045,8 @@ export default function App(): React.JSX.Element {
       void window.api.explorer.openFolder().then(
         (path) => {
           if (path === null) return // 취소: 아무것도 바꾸지 않는다
+          // 대화상자가 방금 허용한 폴더라 확인하지 않는다. 확인을 기다리던 선택보다 이 선택이 이긴다
+          explorerChooseSeqRef.current += 1
           pinExplorer(path)
           loadExplorerOpened()
         },

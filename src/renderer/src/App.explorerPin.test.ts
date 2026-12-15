@@ -87,10 +87,33 @@ describe('App and the explorer pin', () => {
 
   it('follows the tab, pins a chosen folder and marks an opened one used', () => {
     const picker = pickerObject()
-    expect(picker).toMatch(/onFollow: followExplorerTab,/)
+    expect(picker).toMatch(/onFollow: \(\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*explorerChooseSeqRef\.current \+= 1\s+followExplorerTab\(\)\s*\},/)
     const choose = picker.slice(picker.indexOf('onChoose:'), picker.indexOf('onForget:'))
     expect(choose).toMatch(/pinExplorer\(path\)/)
     expect(choose).toMatch(/if \(explorerOpened\.some\(\(o\) => samePath\(o\.path, path, window\.api\.platform\)\)\)\s*void window\.api\.explorer\.useFolder\(path\)\.then\(loadExplorerOpened,/)
+  })
+
+  // Screen check (2026-12-15): a folder taken off the list still shows among the open tabs' projects while a file tab
+  // from it is open, but main no longer allows it, and pinning it left the explorer on a read error. A menu row is
+  // checked as the restore probe checks the pin; a refusal pins nothing, says so and reads the list again.
+  it('checks a chosen folder with files.list before pinning it, and on refusal pins nothing, says so and reads the list again', () => {
+    expect(app).toContain('const explorerChooseSeqRef = useRef(0)')
+    const picker = pickerObject()
+    const choose = picker.slice(picker.indexOf('onChoose:'), picker.indexOf('onForget:'))
+    expect(choose).toMatch(/const seq = \+\+explorerChooseSeqRef\.current\n(?:\s*\/\/[^\n]*\n)*\s*void window\.api\.files\.list\(path\)\.then\(/)
+    expect(choose).toMatch(/\(\) => \{\s*if \(seq !== explorerChooseSeqRef\.current\) return\s+pinExplorer\(path\)/)
+    expect(choose).toMatch(/\(\) => \{\s*if \(seq !== explorerChooseSeqRef\.current\) return\s+toast\.info\(t\('explorer\.pinLost'\)\)\s+loadExplorerOpened\(\)\s*\}/)
+    expect(choose.indexOf('files.list(path)')).toBeLessThan(choose.indexOf('pinExplorer(path)'))
+    expect(choose.match(/pinExplorer\(/g)).toHaveLength(1)
+  })
+
+  // The person's latest choice in the menu wins over a check still in flight (a share waking up can take seconds):
+  // following the tab and a folder picked in the dialog drop it too, while a cancelled dialog changes nothing
+  it('lets the latest menu choice win over a check still in flight', () => {
+    const picker = pickerObject()
+    const other = picker.slice(picker.indexOf('onOpenOther:'))
+    expect(other).toMatch(/if \(path === null\) return[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*explorerChooseSeqRef\.current \+= 1\s+pinExplorer\(path\)/)
+    expect(app.match(/explorerChooseSeqRef\.current \+= 1/g)).toHaveLength(2)
   })
 
   // Review Focus 2: taking the pinned folder off the list unpins at once, so the explorer never sits on a folder main
@@ -108,7 +131,7 @@ describe('App and the explorer pin', () => {
   it("opens another folder with main's dialog, pins the answer and reads the list again; a cancel changes nothing", () => {
     const picker = pickerObject()
     const other = picker.slice(picker.indexOf('onOpenOther:'))
-    expect(other).toMatch(/window\.api\.explorer\.openFolder\(\)\.then\(\s*\(path\) => \{\s*if \(path === null\) return[^\n]*\n\s*pinExplorer\(path\)\s+loadExplorerOpened\(\)/)
+    expect(other).toMatch(/window\.api\.explorer\.openFolder\(\)\.then\(\s*\(path\) => \{\s*if \(path === null\) return[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*explorerChooseSeqRef\.current \+= 1\s+pinExplorer\(path\)\s+loadExplorerOpened\(\)/)
   })
 
   it('changes the pin only through the helpers that keep the store and the state together', () => {
@@ -180,7 +203,7 @@ describe('App and the explorer pin', () => {
     expect(effect).toMatch(/probePin\(\)\n(?:\s*\/\/[^\n]*\n)*\s*window\.addEventListener\('focus', probePin\)\s+return \(\) => window\.removeEventListener\('focus', probePin\)/)
     // Registered once at mount, so the note reads the current language through tRef, never the mount-time t
     expect(app.match(/toast\.info\(tRef\.current\('explorer\.pinLost'\)\)/g)).toHaveLength(1)
-    expect(app).not.toMatch(/[^.\w]t\('explorer\.pinLost'\)/)
+    expect(effect).not.toMatch(/[^.\w]t\('explorer\.pinLost'\)/)
     // The current project's own probe is left as it was
     expect(app).toContain("() => setStickyRoot((prev) => prev ?? stored),")
   })
