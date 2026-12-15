@@ -388,6 +388,18 @@ describe('Database Explorer’s page for agents', () => {
     expect(conn).toContain('const p = current')
     // After the connect answer and after the first level: one check each
     expect(conn.match(/if \(current !== p\) return/g)?.length).toBeGreaterThanOrEqual(2)
+    // The levels themselves draw nothing once the connection is no longer the picked one
+    const js = read('panel.js')
+    const bodyOf = (name: string, next: string): string => js.slice(js.indexOf(`async function ${name}(`), js.indexOf(next))
+    for (const body of [bodyOf('loadSchema', '/** Marks the row'), bodyOf('loadTables', 'async function loadTable(')]) {
+      const awaited = body.indexOf('await schemaLevel(')
+      const draws = [body.indexOf('replaceChildren('), body.indexOf('.append(')].filter((i) => i > awaited)
+      expect(body.indexOf('const p = current')).toBeGreaterThan(-1)
+      expect(body.indexOf('const p = current')).toBeLessThan(awaited)
+      const guard = body.indexOf('if (current !== p) return', awaited)
+      expect(guard).toBeGreaterThan(awaited)
+      expect(guard).toBeLessThan(Math.min(...draws))
+    }
   })
   it('shows Forget password only when a password is saved', () => {
     expect(read('panel.js')).toContain("$('forget-password').hidden = !(a.ok && a.has)")

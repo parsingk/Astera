@@ -578,7 +578,10 @@
   }
   async function loadSchema() {
     clearAlert()
+    const p = current
     const r = await schemaLevel('databases')
+    // The person picked another connection while the list was on its way
+    if (current !== p) return null
     if (r === null) return null
     // PostgreSQL's first level is the connected database's schemas (Task 5's ruling)
     $('schema-tree').setAttribute('aria-label', t(current.kind === 'postgres' ? 'schemas' : 'databases'))
@@ -606,7 +609,9 @@
       return
     }
     schemaState = { database, table: null, columns: null, indexes: null }
+    const p = current
     const r = await schemaLevel('tables', database)
+    if (current !== p) return
     if (r === null) return
     for (const li of tree.children) {
       li.querySelector('ul')?.remove()
