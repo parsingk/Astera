@@ -6414,6 +6414,10 @@ export function registerIpc(
     await projectWatcher.watch(root)
   })
   ipcMain.handle('files.unwatchProject', () => projectWatcher.unwatch())
+  // A reload runs no cleanup in the old document: its explorer never unwatched. Nothing is watched until the new
+  // document's explorer mounts and asks again (the explorer's git watcher below too).
+  onNewDocument.push(() => void fileWatcher.unwatch())
+  onNewDocument.push(() => void projectWatcher.unwatch())
   // Quick Open (spec W2): files under the explorer's project matching what was typed, from the same index as `@`, behind
   // the same path guard as every files IPC (main/quickOpen.ts).
   const quickOpen = createQuickOpen({ index: fileIndex, allowedRoot: assertAllowedPath })
@@ -6471,6 +6475,7 @@ export function registerIpc(
     await gitWatcher.watch(root)
   })
   ipcMain.handle('git.unwatch', () => gitWatcher.unwatch())
+  onNewDocument.push(() => void gitWatcher.unwatch())
 
   // ---- The Git panel (git panel design §2). Its own watcher, which also sees refs move (the history shows every ref):
   // the explorer's above lives and dies with the explorer pane, and the panel may show another work tree than the
