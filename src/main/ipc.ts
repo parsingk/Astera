@@ -299,6 +299,8 @@ import { ensureInstallDirOnPath } from '../core/sessions/installDirPath'
 import { claudeCliRunner, claudeResumeTarget } from '../core/sessions/claudeBackground'
 import { cliEnvFor } from '../core/sessions/cliEnv'
 import { writeFilesToClipboard } from './clipboardFiles'
+import { answerSyncWhenSettled } from './syncAnswer'
+import { createDialogStartFolder } from './dialogStartFolder'
 import { validateName, uniqueName, canMove, canCopy } from '../core/files/ops'
 import { copyTree, removeTree, removeWithSnapshot } from '../core/files/fsTree'
 import { countFileOp, type FileOpCounter } from '../core/files/fileOpProgress'
@@ -1005,6 +1007,8 @@ export function registerIpc(
     if (!win.isDestroyed()) win.webContents.send(channel, payload)
   })
   const send = (channel: string, payload: unknown): void => gate.send(channel, payload)
+  // Where a folder or file dialog opens when its caller names no folder (dialogStartFolder.ts).
+  const dialogStart = createDialogStartFolder(path.join(app.getPath('userData'), 'dialog-start.json'))
   // 렌더러가 `sessionBus.init()` 으로 채널에 리스너를 건 직후 보내 온다. 페이지 로드 이벤트가
   // 아니라 렌더러 자신의 신고인 것은, 붙잡은 것을 푸는 조건이 "문서가 다 떴다" 가 아니라
   // "이 출력을 받을 리스너가 실제로 걸렸다" 이기 때문이다. 리로드하면 다시 온다.
@@ -6457,8 +6461,10 @@ export function registerIpc(
     assertAllowedPath,
     opened: core.gitOpenedRepos,
     pickFolder: async () => {
-      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
-      return r.canceled ? null : (r.filePaths[0] ?? null)
+      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: await dialogStart.startIn() })
+      const picked = r.canceled ? undefined : r.filePaths[0]
+      dialogStart.remember(picked)
+      return picked ?? null
     },
     watcher: gitPanelWatcher,
     reads: gitPanelReads,
@@ -6670,18 +6676,23 @@ export function registerIpc(
 
   // The clipboard for the sandboxed preload, answered synchronously: the terminal's key handler asks while a key is
   // down and needs the answer at once (preload/index.ts ClipboardApi).
-  ipcMain.on('clipboard.readTextSync', (e) => {
-    e.returnValue = clipboard.readText()
-  })
-  ipcMain.on('clipboard.writeTextSync', (e, text: unknown) => {
-    if (typeof text === 'string') clipboard.writeText(text)
-    e.returnValue = true
-  })
-  ipcMain.on('clipboard.hasFilesSync', (e) => {
+  // Since Electron 44 these clipboard calls return promises, so each reply is sent once its call settles.
+  ipcMain.on('clipboard.readTextSync', (e) => answerSyncWhenSettled(e, () => clipboard.readText(), ''))
+  ipcMain.on('clipboard.writeTextSync', (e, text: unknown) =>
+    answerSyncWhenSettled(
+      e,
+      async () => {
+        if (typeof text === 'string') await clipboard.writeText(text)
+        return true
+      },
+      false
+    )
+  )
+  ipcMain.on('clipboard.hasFilesSync', (e) =>
     // Chromium maps a Windows CF_HDROP (and the mac/linux equivalent) onto this format name. It is
     // the presence that is usable, not the content: reading the format back gives an empty buffer.
-    e.returnValue = clipboard.availableFormats().includes('text/uri-list')
-  })
+    answerSyncWhenSettled(e, () => clipboard.has('text/uri-list'), false)
+  )
 
   /** Sends the calling window a paste. The explorer's Paste **menu item** is the only caller: what the
    *  OS clipboard holds reaches the renderer through a paste event and no other way (see ClipboardApi.
@@ -9002,19 +9013,22 @@ export function registerIpc(
 
   // system (Electron extras)
   // defaultPath is only where the dialog opens, so it changes nothing about security — the result is
-  // already validated by run.start and run.saveConfigs. Omitting it (undefined) behaves exactly as the
-  // existing caller (NewSessionDialog) does — dialog.showOpenDialog uses the OS default location when
-  // there is no defaultPath.
+  // already validated by run.start and run.saveConfigs. Omitting it (undefined), as NewSessionDialog does,
+  // opens the dialog where the last pick was (dialogStartFolder.ts).
   ipcMain.handle('system.pickFolder', async (_e, defaultPath?: string) => {
-    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath })
-    return r.canceled ? null : r.filePaths[0]
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: await dialogStart.startIn(defaultPath) })
+    const picked = r.canceled ? undefined : r.filePaths[0]
+    dialogStart.remember(picked)
+    return picked ?? null
   })
   // Same spot and contract as pickFolder above, just 'openFile' instead of 'openDirectory'. Shared by
   // the run configuration file-path fields (node's file, python's file and interpreter, compose's
   // file, dockerfile's path, dotnet's project file).
   ipcMain.handle('system.pickFile', async (_e, defaultPath?: string) => {
-    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], defaultPath })
-    return r.canceled ? null : r.filePaths[0]
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], defaultPath: await dialogStart.startIn(defaultPath) })
+    const picked = r.canceled ? undefined : r.filePaths[0]
+    dialogStart.remember(picked)
+    return picked ?? null
   })
   ipcMain.handle('system.pathExists', async (_e, p: string) => {
     try {

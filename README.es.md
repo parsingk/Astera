@@ -47,7 +47,7 @@ Descarga la última versión desde **[Releases](https://github.com/parsingk/Aste
 | Sistema | Archivo |
 |---|---|
 | Windows 10 u 11 | `astera-<version>-setup.exe` |
-| macOS 12 (Monterey) o posterior | `astera-<version>-universal.dmg` |
+| macOS 13 (Ventura) o posterior | `astera-<version>-universal.dmg` |
 | Ubuntu 22.04 / Debian 12 o posterior | `astera-<version>-x86_64.AppImage` o `astera-<version>-amd64.deb` |
 
 Astera ejecuta tus agentes de programación, no los sustituye, así que pon al menos uno en tu `PATH`:

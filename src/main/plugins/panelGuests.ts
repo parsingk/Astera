@@ -164,7 +164,7 @@ export function createPanelGuests(d: {
   /** The app's own typefaces (out/renderer/fonts), served to every panel at FONT_PATH (plugin panel theme design). */
   fontsDir: string
   /** Electron's clipboard, written for a panel's `clipboard.writeText` and never read (plugin panel theme design). */
-  clipboard: { writeText(text: string): void }
+  clipboard: { writeText(text: string): Promise<void> | void }
   trustGuest: (contents: { id: number; once: (event: 'destroyed', fn: () => void) => unknown }, guest: GuestIdentity) => void
   untrustGuest: (id: number) => void
   now: () => number
@@ -546,7 +546,7 @@ export function createPanelGuests(d: {
       }
       case 'clipboard.writeText': {
         if (typeof p.text !== 'string') throw new Error('BAD_VALUE: clipboard.writeText takes a string')
-        d.clipboard.writeText(p.text)
+        await d.clipboard.writeText(p.text)
         d.audit?.record({ plugin, event: 'clipboard-written', detail: `${p.text.length} characters` })
         return null
       }
