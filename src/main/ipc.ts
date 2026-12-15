@@ -355,6 +355,7 @@ import { createGithubPrs } from './githubPrs'
 import { registerHiggsfieldIpc } from './higgsfield'
 import { registerKubeIpc } from './kube/ipc'
 import { registerGitPanelIpc } from './git/ipc'
+import { registerExplorerFolderIpc, explorerFolderRoot } from './explorerFolders'
 import * as gitPanelReads from './git/reads'
 import * as gitPanelWrites from './git/writes'
 import * as gitPanelRemotes from './git/remotes'
@@ -4934,6 +4935,9 @@ export function registerIpc(
     if (sessionRoot) return sessionRoot
     const worktree = core.worktrees.list().find((w) => isPathWithin(w.path, p)) // a registered worktree
     if (worktree) return worktree.path
+    // A folder the person opened in the explorer: allowed by the list itself, so taking it off the list takes this back
+    const explorerRoot = explorerFolderRoot(core.explorerFolders.list(), p)
+    if (explorerRoot) return explorerRoot
     const projects = await core.history.knownProjectPaths()
     const projectRoot = projects.find((r) => isPathWithin(r, p))
     if (projectRoot) return projectRoot
@@ -6484,6 +6488,18 @@ export function registerIpc(
     presence: (p) => worktreePresence.refresh(p)
   })
   onNewDocument.push(() => void gitPanelWatcher.unwatch())
+
+  // ---- The folders the person opened in the explorer without a session: only main's folder dialog adds one.
+  registerExplorerFolderIpc(ipcMain, {
+    folders: core.explorerFolders,
+    pickFolder: async () => {
+      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: await dialogStart.startIn() })
+      const picked = r.canceled ? undefined : r.filePaths[0]
+      dialogStart.remember(picked)
+      return picked ?? null
+    },
+    presence: (p) => worktreePresence.refresh(p)
+  })
 
   // ---- File operations. Validation runs a second time through the same pure module the renderer uses
   // (ops.ts) — this is a trust boundary.

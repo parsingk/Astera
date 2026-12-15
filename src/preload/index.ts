@@ -370,6 +370,12 @@ const api = {
     watch: invoke('git.watch'),
     unwatch: invoke('git.unwatch')
   },
+  explorer: {
+    folders: invoke('explorer.folders'),
+    openFolder: invoke('explorer.openFolder'),
+    forgetFolder: invoke('explorer.forgetFolder'),
+    useFolder: invoke('explorer.useFolder')
+  },
   gitPanel: {
     probe: invoke('gitPanel.probe'),
     repoOf: invoke('gitPanel.repoOf'),

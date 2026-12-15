@@ -149,6 +149,7 @@ export interface Core {
   runConfig: RunConfigStore // User run config persistence
   kubeTargets: KubeTargetStore // Remembered kube target per folder, overlay per kustomize file
   gitOpenedRepos: OpenedReposStore // Repositories opened in the Git panel without a session (main's folder dialog only)
+  explorerFolders: OpenedReposStore // Folders opened in the explorer without a session (main's folder dialog only)
   run: RunManager // Project run management
   terminal: TerminalManager // Project terminal management
   worktrees: WorktreeRegistry // git worktree registry for sessions
@@ -517,6 +518,8 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   await kubeTargets.load()
   const gitOpenedRepos = new OpenedReposStore(path.join(userDataDir, 'git-opened-repos.json'))
   await gitOpenedRepos.load()
+  const explorerFolders = new OpenedReposStore(path.join(userDataDir, 'explorer-opened-folders.json'))
+  await explorerFolders.load()
   const worktrees = new WorktreeRegistry(
     path.join(userDataDir, 'worktrees.json'),
     // The default root carries the app name. It only steers new worktrees — a root saved in
@@ -725,6 +728,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     runConfig,
     kubeTargets,
     gitOpenedRepos,
+    explorerFolders,
     run,
     terminal,
     worktrees,

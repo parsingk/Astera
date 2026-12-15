@@ -1364,6 +1364,13 @@ export interface HostHoldings {
 }
 
 /** The contract the renderer sees as window.api. The IPC adapter implements it. */
+/** A folder opened in the explorer without a session, with whether it is there now. */
+export interface ExplorerFolder {
+  path: string
+  missing: boolean
+  unreachable: boolean
+}
+
 export interface CoreApi {
   accounts: {
     list(): Promise<Account[]>
@@ -1884,7 +1891,7 @@ export interface CoreApi {
   }
   files: {
     // The file explorer. Every files.* IPC call goes through assertAllowedPath, which permits only
-    // paths under a session cwd or a history project.
+    // paths under a session cwd, a history project or a folder opened in the explorer (explorer.openFolder).
     list(dirPath: string): Promise<{ name: string; path: string; isDir: boolean }[]>
     read(path: string): Promise<{ content: string; truncated: boolean; binary: boolean }>
     /** 마크다운 프리뷰의 이미지. 바이트를 data URL 로 돌려준다 — read 는 바이너리에 빈 문자열을
@@ -1974,6 +1981,17 @@ export interface CoreApi {
     status(root: string): Promise<Record<string, GitState> | null>
     watch(root: string): Promise<void> // start or replace watching the git dir's index and HEAD — emits 'git:changed'
     unwatch(): Promise<void>
+  }
+  /** The folders the person opened in the explorer without a session. Only main's folder dialog adds one; the
+   *  path guard allows the paths under a listed folder. */
+  explorer: {
+    /** The opened folders, most recently used first. */
+    folders(): Promise<ExplorerFolder[]>
+    /** main's folder dialog; the chosen folder, or null when cancelled. The only way to add an opened folder. */
+    openFolder(): Promise<string | null>
+    /** Refuses a path not on the list. */
+    forgetFolder(path: string): Promise<void>
+    useFolder(path: string): Promise<void>
   }
   /** The Git panel (git panel design §2). A root is a work tree top main answered (repoOf, workTrees, opened, openRepo);
    *  any other root is refused unless the path guard allows it. Reads answer null when git cannot. */
