@@ -601,4 +601,12 @@ describe('GitPanel', () => {
     expect(load).toMatch(/if \(seq === openedSeq\.current\) setOpened\(\[\]\)/)
     expect(src).toMatch(/window\.api\.gitPanel\.forget\(r\)\.then\(loadOpened, loadOpened\)/)
   })
+
+  // Final review M4: choosing an opened repository marks it used; a refused mark was swallowed, so the list was not read
+  // again. It is now, as after a refused forget
+  it('reads the opened list again after a refused mark of a chosen repository as used', () => {
+    const choose = src.slice(src.indexOf('const choose = (r: string, source:'), src.indexOf('const forget = (r: string)'))
+    expect(choose).toMatch(/if \(source === 'opened'\) void window\.api\.gitPanel\.use\(r\)\.then\(loadOpened, loadOpened\)/)
+    expect(choose).not.toContain('() => undefined')
+  })
 })

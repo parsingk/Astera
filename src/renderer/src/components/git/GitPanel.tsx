@@ -228,7 +228,8 @@ export function GitPanel({
   const running = root !== null ? runningIn(writesNow, root) : null
 
   const choose = (r: string, source: 'project' | 'opened'): void => {
-    if (source === 'opened') void window.api.gitPanel.use(r).then(loadOpened, () => undefined)
+    // A refused mark as used reads the list again too, as a refused forget does
+    if (source === 'opened') void window.api.gitPanel.use(r).then(loadOpened, loadOpened)
     setChosen({ root: r, source })
   }
   const forget = (r: string): void => {
