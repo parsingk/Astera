@@ -42,6 +42,11 @@
     return q + name.split(q).join(q + q) + q
   }
 
+  /** The statement that shows the first 100 rows of `database`.`table`, each name quoted for the dialect. */
+  function rowsStatement(dialect, database, table) {
+    return `SELECT * FROM ${quoteIdent(dialect, database)}.${quoteIdent(dialect, table)} LIMIT 100;`
+  }
+
   /** A cell for a delimited format: wrapped in quotes, its quotes doubled, when it holds the delimiter, a quote, CR or LF. */
   function delimited(text, delimiter) {
     return text.includes(delimiter) || text.includes('"') || text.includes(NL) || text.includes(CR) ? '"' + text.split('"').join('""') + '"' : text
@@ -138,5 +143,5 @@
     return JSON.stringify({ text }).length
   }
 
-  ;(globalThis.databaseExplorer ??= {}).copy = { FORMATS, CLIPBOARD_MAX, pick, quoteIdent, rowsText, loadValues, pressAgain, callSize }
+  ;(globalThis.databaseExplorer ??= {}).copy = { FORMATS, CLIPBOARD_MAX, pick, quoteIdent, rowsStatement, rowsText, loadValues, pressAgain, callSize }
 })()
