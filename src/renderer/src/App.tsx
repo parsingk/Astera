@@ -4041,6 +4041,10 @@ export default function App(): React.JSX.Element {
       followExplorerTab()
     },
     onChoose: (path) => {
+      // 확인을 기다리는 폴더를 다시 고르면 아무것도 새로 하지 않는다: 나가 있는 확인이 답하면 고정하고, 읽는 중 표시도 이미
+      // 떠 있다. 번호를 올리기 전에 돌아가야 그 확인의 답이 버려지지 않는다. 두 번째 files.list 는 잠든 공유 폴더에서 main 의
+      // 파일 입출력 스레드를 하나 더 잡을 뿐이다
+      if (samePath(path, explorerChecking, window.api.platform)) return
       const seq = ++explorerChooseSeqRef.current
       // 메뉴가 열릴 때 있다고 확인한 예전에 연 폴더(그런 줄만 고를 수 있다)는 main 이 목록에 두어 허용하는 폴더다: 확인하지
       // 않고 곧바로 고정하고 목록 맨 위로 올린다. 그 사이 사라졌다면 탐색기가 자기 읽기 실패를 보인다

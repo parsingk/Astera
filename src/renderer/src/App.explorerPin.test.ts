@@ -111,7 +111,7 @@ describe('App and the explorer pin', () => {
     expect(app).toContain('const explorerChooseSeqRef = useRef(0)')
     const picker = pickerObject()
     const choose = picker.slice(picker.indexOf('onChoose:'), picker.indexOf('onForget:'))
-    expect(choose).toMatch(/^onChoose: \(path\) => \{\s*const seq = \+\+explorerChooseSeqRef\.current\n/)
+    expect(choose).toMatch(/^onChoose: \(path\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(samePath\(path, explorerChecking, window\.api\.platform\)\) return\n(?:\s*\/\/[^\n]*\n)*\s*const seq = \+\+explorerChooseSeqRef\.current\n/)
     expect(choose).toMatch(/\n(?:\s*\/\/[^\n]*\n)+\s*setExplorerChecking\(path\)\s+void window\.api\.files\.list\(path\)\.then\(/)
     expect(choose).toMatch(/\(\) => \{\s*if \(seq !== explorerChooseSeqRef\.current\) return\s+setExplorerChecking\(null\)\s+pinExplorer\(path\)/)
     expect(choose).toMatch(/\(\) => \{\s*(?:\/\/[^\n]*\n\s*)*if \(seq !== explorerChooseSeqRef\.current\) return\s+setExplorerChecking\(null\)\s+followExplorerTab\(\)\s+toast\.info\(t\('explorer\.pinLost'\)\)\s+loadExplorerOpened\(\)\s*\}/)
@@ -140,6 +140,18 @@ describe('App and the explorer pin', () => {
     const picker = pickerObject()
     const other = picker.slice(picker.indexOf('onOpenOther:'))
     expect(other).toMatch(/if \(path === null\) return[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*dropExplorerCheck\(\)\s+pinExplorer\(path\)/)
+  })
+
+  // Re-review follow-up: choosing again a folder whose check is still out (the reading line already shows) started a
+  // second files.list, and on a share gone to sleep each one holds one of main's few file I/O threads. It now does
+  // nothing, before the sequence moves, so the check already out still answers and pins.
+  it('starts no second check of a folder whose check is still out', () => {
+    const picker = pickerObject()
+    const choose = picker.slice(picker.indexOf('onChoose:'), picker.indexOf('onForget:'))
+    const guard = choose.indexOf('if (samePath(path, explorerChecking, window.api.platform)) return')
+    expect(guard).toBeGreaterThan(-1)
+    expect(guard).toBeLessThan(choose.indexOf('++explorerChooseSeqRef.current'))
+    expect(choose.match(/window\.api\.files\.list\(/g)).toHaveLength(1)
   })
 
   // Final review M1: a × on one folder dropped a pending check of another, and that choice then did nothing, with no
