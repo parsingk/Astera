@@ -1,0 +1,65 @@
+/** The folder the person pinned for the explorer ("탭을 바꿔도 이 폴더를 보여줌"), remembered across restarts, and the
+ *  pure rules around it. Same shape as stickyProject.ts: the path is kept as it was given, and whether it is still
+ *  usable is for the caller to find out (main's list decides what the explorer may read). */
+import { foldPathCase } from '../../../core/files/paths'
+import { folderLinkAction } from './folderLink'
+
+const KEY = 'cm.explorerPin'
+
+export function read(): string | null {
+  try {
+    const raw = localStorage.getItem(KEY)
+    return raw && raw.trim() !== '' ? raw : null
+  } catch {
+    return null
+  }
+}
+
+export function write(path: string): void {
+  try {
+    localStorage.setItem(KEY, path)
+  } catch {
+    // The state in memory still holds the pin for this run; only a restart forgets it.
+  }
+}
+
+export function clear(): void {
+  try {
+    localStorage.removeItem(KEY)
+  } catch {
+    // Swallowed for the same reason as read.
+  }
+}
+
+/** The folder the explorer shows: the pin when there is one, else the current tab's project. */
+export function explorerRootOf(pin: string | null, current: string | null): string | null {
+  return pin ?? current
+}
+
+/** One spelling for comparing, as GitPicker's `norm`: forward slashes, no trailing slash, case folded per platform. */
+const norm = (p: string, platform: string): string => foldPathCase(p.replace(/\\/g, '/').replace(/\/+$/, ''), platform)
+
+export function samePath(a: string | null, b: string | null, platform: string): boolean {
+  return a !== null && b !== null && norm(a, platform) === norm(b, platform)
+}
+
+/** The open tabs' project folders for the picker's menu: each once in first-seen order, never the current one. */
+export function tabProjects(roots: Array<string | null | undefined>, current: string | null, platform: string): string[] {
+  const seen = new Set<string>()
+  if (current !== null) seen.add(norm(current, platform))
+  const out: string[] = []
+  for (const root of roots) {
+    if (!root) continue
+    const key = norm(root, platform)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(root)
+  }
+  return out
+}
+
+/** Whether revealing `folder` (a terminal link) can happen inside the pinned folder, so the pin stays. Uses
+ *  folderLink's rule (Windows case, a root's trailing separator) because the renderer cannot import core/files/tree. */
+export function revealKeepsPin(pin: string, folder: string): boolean {
+  return folderLinkAction(folder, pin).kind === 'explorer'
+}

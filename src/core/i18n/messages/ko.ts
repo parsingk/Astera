@@ -2182,7 +2182,17 @@ export const ko = {
     '{count}개 항목 삭제 되돌림. {renamedCount}개는 같은 이름이 있어 다른 이름으로 복구됨: {shown} 외 {moreCount}건',
   // FileExplorer.tsx — panel header, context menu
   'explorer.title': '탐색기',
-  'explorer.noActiveSession': '활성 세션이 없습니다',
+  'explorer.picker.label': '폴더 고르기',
+  'explorer.picker.follow': '지금 탭 따라가기',
+  'explorer.picker.openOther': '다른 폴더 열기…',
+  'explorer.picker.forget': '목록에서 빼기',
+  'explorer.picker.missing': '폴더가 없습니다',
+  'explorer.picker.unreachable': '지금 연결할 수 없습니다',
+  'explorer.pin': '탭을 바꿔도 이 폴더를 보여줍니다. 누르면 지금 탭을 따라갑니다.',
+  'explorer.empty.note': '열린 프로젝트가 없습니다. 세션 없이도 폴더를 열어 둘러볼 수 있습니다.',
+  'explorer.empty.recent': '예전에 연 폴더',
+  'explorer.empty.open': '폴더 열기…',
+  'explorer.pinLost': '고른 폴더를 찾을 수 없어 지금 탭의 프로젝트를 보여줍니다.',
   // Folder state shown inside the tree (the .fx-note row)
   'explorer.dir.loading': '불러오는 중…',
   'explorer.dir.reading': '폴더를 읽는 중…',

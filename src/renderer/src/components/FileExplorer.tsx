@@ -1019,7 +1019,7 @@ export function FileExplorer({
             </button>
           </div>
         </header>
-        <p className="empty">{t('explorer.noActiveSession')}</p>
+        <p className="empty">{t('explorer.empty.note')}</p>
       </section>
     )
   }

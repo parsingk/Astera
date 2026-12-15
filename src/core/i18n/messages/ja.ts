@@ -2036,7 +2036,17 @@ export const ja: Catalog = {
     '{count} 件の項目の削除を元に戻しました。{renamedCount} 件は同名の項目があるため別の名前で復元しました: {shown} ほか {moreCount} 件',
   // FileExplorer.tsx — panel header, context menu
   'explorer.title': 'エクスプローラー',
-  'explorer.noActiveSession': 'アクティブなセッションがありません',
+  'explorer.picker.label': 'フォルダーを選択',
+  'explorer.picker.follow': '現在のタブに合わせる',
+  'explorer.picker.openOther': '別のフォルダーを開く…',
+  'explorer.picker.forget': '一覧から外す',
+  'explorer.picker.missing': 'フォルダーがありません',
+  'explorer.picker.unreachable': '今は接続できません',
+  'explorer.pin': 'タブを切り替えてもこのフォルダーを表示します。クリックすると現在のタブに合わせます。',
+  'explorer.empty.note': '開いているプロジェクトがありません。セッションなしでもフォルダーを開いて見られます。',
+  'explorer.empty.recent': '以前に開いたフォルダー',
+  'explorer.empty.open': 'フォルダーを開く…',
+  'explorer.pinLost': '選んだフォルダーが見つからないため、現在のタブのプロジェクトを表示します。',
   // Folder state shown inside the tree (the .fx-note row)
   'explorer.dir.loading': '読み込み中…',
   'explorer.dir.reading': 'フォルダーを読み込み中…',

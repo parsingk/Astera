@@ -2048,7 +2048,17 @@ export const es: Catalog = {
     'Se restauraron {count} elementos; {renamedCount} con otro nombre porque ya existía uno igual: {shown}, y {moreCount} más',
   // FileExplorer.tsx — panel header, context menu
   'explorer.title': 'Explorador',
-  'explorer.noActiveSession': 'No hay ninguna sesión activa',
+  'explorer.picker.label': 'Elegir una carpeta',
+  'explorer.picker.follow': 'Seguir la pestaña actual',
+  'explorer.picker.openOther': 'Abrir otra carpeta…',
+  'explorer.picker.forget': 'Quitar de la lista',
+  'explorer.picker.missing': 'No se encuentra la carpeta',
+  'explorer.picker.unreachable': 'No se puede acceder ahora',
+  'explorer.pin': 'Se mantiene en esta carpeta al cambiar de pestaña. Haz clic para seguir la pestaña actual.',
+  'explorer.empty.note': 'No hay ningún proyecto abierto. Puedes abrir una carpeta para explorarla sin una sesión.',
+  'explorer.empty.recent': 'Carpetas abiertas antes',
+  'explorer.empty.open': 'Abrir carpeta…',
+  'explorer.pinLost': 'No se encontró la carpeta elegida, así que se muestra el proyecto de la pestaña actual.',
   // Folder state shown inside the tree (the .fx-note row)
   'explorer.dir.loading': 'Cargando…',
   'explorer.dir.reading': 'Leyendo la carpeta…',
