@@ -4,9 +4,6 @@
 
 **자리에 없는 동안에도 코딩 에이전트를 계속 일하게 하세요.**
 
-Claude Code · Codex · Google Antigravity · OpenCode<br />
-<sub><a href="docs/usage-guide.md#what-each-agent-supports">에이전트마다 지원하는 것</a></sub>
-
 **가이드: [astera.run](https://astera.run)**
 
 [![CI](https://github.com/parsingk/Astera/actions/workflows/ci.yml/badge.svg)](https://github.com/parsingk/Astera/actions/workflows/ci.yml)
@@ -19,6 +16,22 @@ Claude Code · Codex · Google Antigravity · OpenCode<br />
 [English](README.md) · **한국어** · [日本語](README.ja.md) · [Español](README.es.md)
 
 <img src="assets/hero.jpg" width="960" alt="한 창에서 네 세션을 2×2로 돌리는 Astera. Claude Code 셋과 Codex 하나가 Claude 계정 둘과 Codex 계정 하나로 돌고, 사이드바에는 계정과 프로젝트 히스토리가 있다" />
+
+</div>
+
+## 지원하는 에이전트
+
+<div align="center">
+<table>
+<tr>
+<td align="center" width="160"><img src="assets/agents/claude-code.svg" width="48" height="48" alt="" /><br /><b>Claude Code</b></td>
+<td align="center" width="160"><img src="assets/agents/codex.svg" width="48" height="48" alt="" /><br /><b>Codex</b></td>
+<td align="center" width="160"><img src="assets/agents/antigravity.svg" width="48" height="48" alt="" /><br /><b>Google Antigravity</b></td>
+<td align="center" width="160"><img src="assets/agents/opencode.svg" width="48" height="48" alt="" /><br /><b>OpenCode</b></td>
+</tr>
+</table>
+
+<sub><a href="docs/usage-guide.md#what-each-agent-supports">에이전트마다 지원하는 것</a></sub>
 
 </div>
 

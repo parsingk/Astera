@@ -4,9 +4,6 @@
 
 **Mantén a tus agentes de programación trabajando mientras no estás.**
 
-Claude Code · Codex · Google Antigravity · OpenCode<br />
-<sub><a href="docs/usage-guide.md#what-each-agent-supports">Qué admite cada agente</a></sub>
-
 **Guía: [astera.run](https://astera.run)**
 
 [![CI](https://github.com/parsingk/Astera/actions/workflows/ci.yml/badge.svg)](https://github.com/parsingk/Astera/actions/workflows/ci.yml)
@@ -19,6 +16,22 @@ Claude Code · Codex · Google Antigravity · OpenCode<br />
 [English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · **Español**
 
 <img src="assets/hero.jpg" width="960" alt="Astera ejecutando cuatro sesiones en una ventana en una cuadrícula 2x2 (tres de Claude Code y una de Codex, sobre dos cuentas de Claude y una de Codex), con las cuentas y el historial del proyecto en la barra lateral" />
+
+</div>
+
+## Agentes compatibles
+
+<div align="center">
+<table>
+<tr>
+<td align="center" width="160"><img src="assets/agents/claude-code.svg" width="48" height="48" alt="" /><br /><b>Claude Code</b></td>
+<td align="center" width="160"><img src="assets/agents/codex.svg" width="48" height="48" alt="" /><br /><b>Codex</b></td>
+<td align="center" width="160"><img src="assets/agents/antigravity.svg" width="48" height="48" alt="" /><br /><b>Google Antigravity</b></td>
+<td align="center" width="160"><img src="assets/agents/opencode.svg" width="48" height="48" alt="" /><br /><b>OpenCode</b></td>
+</tr>
+</table>
+
+<sub><a href="docs/usage-guide.md#what-each-agent-supports">Qué admite cada agente</a></sub>
 
 </div>
 

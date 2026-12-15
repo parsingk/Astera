@@ -4,9 +4,6 @@
 
 **席を離れている間も、コーディングエージェントを動かし続ける。**
 
-Claude Code · Codex · Google Antigravity · OpenCode<br />
-<sub><a href="docs/usage-guide.md#what-each-agent-supports">各エージェントが対応していること</a></sub>
-
 **ガイド: [astera.run](https://astera.run)**
 
 [![CI](https://github.com/parsingk/Astera/actions/workflows/ci.yml/badge.svg)](https://github.com/parsingk/Astera/actions/workflows/ci.yml)
@@ -19,6 +16,22 @@ Claude Code · Codex · Google Antigravity · OpenCode<br />
 [English](README.md) · [한국어](README.ko.md) · **日本語** · [Español](README.es.md)
 
 <img src="assets/hero.jpg" width="960" alt="1 つのウィンドウで 4 セッションを 2×2 で動かす Astera。Claude Code 3 つと Codex 1 つが Claude アカウント 2 つと Codex アカウント 1 つで動き、サイドバーにはアカウントとプロジェクト履歴が並ぶ" />
+
+</div>
+
+## 対応エージェント
+
+<div align="center">
+<table>
+<tr>
+<td align="center" width="160"><img src="assets/agents/claude-code.svg" width="48" height="48" alt="" /><br /><b>Claude Code</b></td>
+<td align="center" width="160"><img src="assets/agents/codex.svg" width="48" height="48" alt="" /><br /><b>Codex</b></td>
+<td align="center" width="160"><img src="assets/agents/antigravity.svg" width="48" height="48" alt="" /><br /><b>Google Antigravity</b></td>
+<td align="center" width="160"><img src="assets/agents/opencode.svg" width="48" height="48" alt="" /><br /><b>OpenCode</b></td>
+</tr>
+</table>
+
+<sub><a href="docs/usage-guide.md#what-each-agent-supports">各エージェントが対応していること</a></sub>
 
 </div>
 
