@@ -36,8 +36,10 @@ describe('the sandboxed main window and its clipboard', () => {
     expect(preload).toMatch(/readText: \(\): string => \{\s*const text: unknown = ipcRenderer\.sendSync\('clipboard\.readTextSync'\)\s*return typeof text === 'string' \? text : ''\s*\}/)
     expect(preload).toMatch(/writeText: \(text: string\): void => void ipcRenderer\.sendSync\('clipboard\.writeTextSync', text\)/)
     expect(preload).toMatch(/hasFiles: \(\): boolean => ipcRenderer\.sendSync\('clipboard\.hasFilesSync'\) === true/)
-    expect(ipc).toMatch(/ipcMain\.on\('clipboard\.readTextSync', \(e\) => \{\s*e\.returnValue = clipboard\.readText\(\)/)
-    expect(ipc).toMatch(/ipcMain\.on\('clipboard\.writeTextSync', \(e, text: unknown\) => \{\s*if \(typeof text === 'string'\) clipboard\.writeText\(text\)\s*e\.returnValue = true/)
-    expect(ipc).toMatch(/ipcMain\.on\('clipboard\.hasFilesSync', \(e\) => \{\s*(?:\/\/[^\n]*\n\s*)*e\.returnValue = clipboard\.availableFormats\(\)\.includes\('text\/uri-list'\)/)
+    // Electron 44 made main's clipboard calls promises: main answers each sendSync once its call settles, with a
+    // fallback when it fails, so the sender is never left frozen (main/syncAnswer.ts)
+    expect(ipc).toMatch(/ipcMain\.on\('clipboard\.readTextSync', \(e\) => answerSyncWhenSettled\(e, \(\) => clipboard\.readText\(\), ''\)\)/)
+    expect(ipc).toMatch(/ipcMain\.on\('clipboard\.writeTextSync', \(e, text: unknown\) =>\s*answerSyncWhenSettled\(\s*e,\s*async \(\) => \{\s*if \(typeof text === 'string'\) await clipboard\.writeText\(text\)\s*return true\s*\},\s*false\s*\)/)
+    expect(ipc).toMatch(/ipcMain\.on\('clipboard\.hasFilesSync', \(e\) =>\s*(?:\/\/[^\n]*\n\s*)*answerSyncWhenSettled\(e, \(\) => clipboard\.has\('text\/uri-list'\), false\)/)
   })
 })

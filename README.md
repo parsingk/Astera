@@ -46,7 +46,7 @@ Download the latest release from **[Releases](https://github.com/parsingk/Astera
 | System | File |
 |---|---|
 | Windows 10 or 11 | `astera-<version>-setup.exe` |
-| macOS 12 (Monterey) or later | `astera-<version>-universal.dmg` |
+| macOS 13 (Ventura) or later | `astera-<version>-universal.dmg` |
 | Ubuntu 22.04 / Debian 12 or later | `astera-<version>-x86_64.AppImage` or `astera-<version>-amd64.deb` |
 
 Astera runs your coding agents rather than replacing them, so put at least one of them on your `PATH`:

@@ -47,7 +47,7 @@ Astera はコーディングエージェントのためのデスクトップア�
 | システム | ファイル |
 |---|---|
 | Windows 10 または 11 | `astera-<version>-setup.exe` |
-| macOS 12 (Monterey) 以降 | `astera-<version>-universal.dmg` |
+| macOS 13 (Ventura) 以降 | `astera-<version>-universal.dmg` |
 | Ubuntu 22.04 / Debian 12 以降 | `astera-<version>-x86_64.AppImage` または `astera-<version>-amd64.deb` |
 
 Astera はコーディングエージェントを置き換えず、それらを実行します。[Claude Code](https://claude.com/claude-code)、

@@ -46,7 +46,7 @@ Astera는 코딩 에이전트를 위한 데스크톱 앱입니다. Claude Code, 
 | 시스템 | 파일 |
 |---|---|
 | Windows 10 또는 11 | `astera-<version>-setup.exe` |
-| macOS 12 (Monterey) 이상 | `astera-<version>-universal.dmg` |
+| macOS 13 (Ventura) 이상 | `astera-<version>-universal.dmg` |
 | Ubuntu 22.04 / Debian 12 이상 | `astera-<version>-x86_64.AppImage` 또는 `astera-<version>-amd64.deb` |
 
 Astera는 코딩 에이전트를 대체하지 않고 실행만 합니다. [Claude Code](https://claude.com/claude-code), Codex CLI,

@@ -728,9 +728,9 @@ its own.
 
 ## The Node a plugin runs on
 
-A plugin runs on the Node its Host runs on, so the computer needs no Node install. On Windows that is a Node Astera
-ships for its Host, `astera-host.exe`; on macOS and Linux it is Astera's own executable run as Node, from Electron 41.
-Both are Node 24.15, with Node's own modules and globals (`fetch`, `WebSocket`, `AbortSignal.any` and the rest). The
+A plugin runs on the Node its Host runs on, so the computer needs no Node install. On Windows that is Node 24.15, which
+Astera ships for its Host as `astera-host.exe`; on macOS and Linux it is Astera's own executable run as Node: Electron 45,
+with Node 24.23. Both have Node's own modules and globals (`fetch`, `WebSocket`, `AbortSignal.any` and the rest). The
 plugin starts in its installed copy, with the Host's environment less Astera's own variables.
 
 **`process.execPath` is not a `node` to count on.** On macOS and Linux it is Astera itself: a child started from it

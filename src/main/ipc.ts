@@ -299,6 +299,7 @@ import { ensureInstallDirOnPath } from '../core/sessions/installDirPath'
 import { claudeCliRunner, claudeResumeTarget } from '../core/sessions/claudeBackground'
 import { cliEnvFor } from '../core/sessions/cliEnv'
 import { writeFilesToClipboard } from './clipboardFiles'
+import { answerSyncWhenSettled } from './syncAnswer'
 import { validateName, uniqueName, canMove, canCopy } from '../core/files/ops'
 import { copyTree, removeTree, removeWithSnapshot } from '../core/files/fsTree'
 import { countFileOp, type FileOpCounter } from '../core/files/fileOpProgress'
@@ -6670,18 +6671,23 @@ export function registerIpc(
 
   // The clipboard for the sandboxed preload, answered synchronously: the terminal's key handler asks while a key is
   // down and needs the answer at once (preload/index.ts ClipboardApi).
-  ipcMain.on('clipboard.readTextSync', (e) => {
-    e.returnValue = clipboard.readText()
-  })
-  ipcMain.on('clipboard.writeTextSync', (e, text: unknown) => {
-    if (typeof text === 'string') clipboard.writeText(text)
-    e.returnValue = true
-  })
-  ipcMain.on('clipboard.hasFilesSync', (e) => {
+  // Since Electron 44 these clipboard calls return promises, so each reply is sent once its call settles.
+  ipcMain.on('clipboard.readTextSync', (e) => answerSyncWhenSettled(e, () => clipboard.readText(), ''))
+  ipcMain.on('clipboard.writeTextSync', (e, text: unknown) =>
+    answerSyncWhenSettled(
+      e,
+      async () => {
+        if (typeof text === 'string') await clipboard.writeText(text)
+        return true
+      },
+      false
+    )
+  )
+  ipcMain.on('clipboard.hasFilesSync', (e) =>
     // Chromium maps a Windows CF_HDROP (and the mac/linux equivalent) onto this format name. It is
     // the presence that is usable, not the content: reading the format back gives an empty buffer.
-    e.returnValue = clipboard.availableFormats().includes('text/uri-list')
-  })
+    answerSyncWhenSettled(e, () => clipboard.has('text/uri-list'), false)
+  )
 
   /** Sends the calling window a paste. The explorer's Paste **menu item** is the only caller: what the
    *  OS clipboard holds reaches the renderer through a paste event and no other way (see ClipboardApi.
