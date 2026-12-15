@@ -3961,7 +3961,7 @@ export default function App(): React.JSX.Element {
     setExplorerPin(null)
   }
   /** 메뉴에서 고른 마지막 선택의 번호. 고른 폴더를 확인하는 사이(잠든 공유 폴더는 몇 초 걸린다) 다른 것을 고르면 늦게 온
-   *  옛 확인의 답은 버린다 — 사람의 마지막 선택이 이긴다. */
+   *  옛 확인의 답은 버린다 — 사람의 마지막 선택이 이긴다. 목록에서 빼는 것(×)도 기다리던 확인을 버린다. */
   const explorerChooseSeqRef = useRef(0)
   // 고정은 다시 켜도 남는다. stickyRoot 와 같은 확인(files.list 한 번)을 마운트와 창 포커스에서 하고, 답이 온 뒤에야
   // 되살린다 — 앱 밖에서 지워지거나 이름이 바뀐 폴더, 잠든 공유 폴더는 거부되고, 그때 고정을 풀고 한 번 알린다.
@@ -4026,13 +4026,17 @@ export default function App(): React.JSX.Element {
             void window.api.explorer.useFolder(path).then(loadExplorerOpened, (err: unknown) => void toast.error(errText(err)))
         },
         () => {
+          // 거부되면 탭을 따라가게 한 뒤 알린다 — 다른 폴더에 고정돼 있었어도 '지금 탭의 프로젝트를 보여줍니다' 가 맞도록
           if (seq !== explorerChooseSeqRef.current) return
+          followExplorerTab()
           toast.info(t('explorer.pinLost'))
           loadExplorerOpened()
         }
       )
     },
     onForget: (path) => {
+      // 기다리던 확인은 버린다 — 빼고 나면 main 이 허용하지 않는 폴더를, 그 전에 나간 확인의 늦은 답이 고정하지 않도록
+      explorerChooseSeqRef.current += 1
       // 고정한 폴더를 목록에서 빼면 고정도 곧바로 푼다 — 빼고 나면 main 이 그 폴더를 더는 허용하지 않는다
       if (samePath(path, explorerPin, window.api.platform)) followExplorerTab()
       // 거절돼도 목록을 다시 읽는다 — 메뉴가 main 이 가진 목록을 그대로 보여주도록

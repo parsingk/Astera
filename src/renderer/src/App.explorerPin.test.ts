@@ -95,25 +95,30 @@ describe('App and the explorer pin', () => {
 
   // Screen check (2026-12-15): a folder taken off the list still shows among the open tabs' projects while a file tab
   // from it is open, but main no longer allows it, and pinning it left the explorer on a read error. A menu row is
-  // checked as the restore probe checks the pin; a refusal pins nothing, says so and reads the list again.
-  it('checks a chosen folder with files.list before pinning it, and on refusal pins nothing, says so and reads the list again', () => {
+  // checked as the restore probe checks the pin; a refusal follows the tab (so explorer.pinLost's "the current tab's
+  // project is shown" is true even when another folder was pinned), says so and reads the list again.
+  it('checks a chosen folder with files.list before pinning it, and on refusal follows the tab, says so and reads the list again', () => {
     expect(app).toContain('const explorerChooseSeqRef = useRef(0)')
     const picker = pickerObject()
     const choose = picker.slice(picker.indexOf('onChoose:'), picker.indexOf('onForget:'))
     expect(choose).toMatch(/const seq = \+\+explorerChooseSeqRef\.current\n(?:\s*\/\/[^\n]*\n)*\s*void window\.api\.files\.list\(path\)\.then\(/)
     expect(choose).toMatch(/\(\) => \{\s*if \(seq !== explorerChooseSeqRef\.current\) return\s+pinExplorer\(path\)/)
-    expect(choose).toMatch(/\(\) => \{\s*if \(seq !== explorerChooseSeqRef\.current\) return\s+toast\.info\(t\('explorer\.pinLost'\)\)\s+loadExplorerOpened\(\)\s*\}/)
+    expect(choose).toMatch(/\(\) => \{\s*(?:\/\/[^\n]*\n\s*)*if \(seq !== explorerChooseSeqRef\.current\) return\s+followExplorerTab\(\)\s+toast\.info\(t\('explorer\.pinLost'\)\)\s+loadExplorerOpened\(\)\s*\}/)
     expect(choose.indexOf('files.list(path)')).toBeLessThan(choose.indexOf('pinExplorer(path)'))
     expect(choose.match(/pinExplorer\(/g)).toHaveLength(1)
   })
 
   // The person's latest choice in the menu wins over a check still in flight (a share waking up can take seconds):
-  // following the tab and a folder picked in the dialog drop it too, while a cancelled dialog changes nothing
-  it('lets the latest menu choice win over a check still in flight', () => {
+  // following the tab and a folder picked in the dialog drop it too, while a cancelled dialog changes nothing. Taking a
+  // folder off the list (×) drops it as well, so a check answering after main stopped allowing the folder never pins it.
+  it('lets the latest menu choice win over a check still in flight, and a × cancels it', () => {
     const picker = pickerObject()
     const other = picker.slice(picker.indexOf('onOpenOther:'))
     expect(other).toMatch(/if \(path === null\) return[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*explorerChooseSeqRef\.current \+= 1\s+pinExplorer\(path\)/)
-    expect(app.match(/explorerChooseSeqRef\.current \+= 1/g)).toHaveLength(2)
+    const forget = picker.slice(picker.indexOf('onForget:'), picker.indexOf('onOpenOther:'))
+    expect(forget).toMatch(/explorerChooseSeqRef\.current \+= 1/)
+    expect(forget.indexOf('explorerChooseSeqRef.current += 1')).toBeLessThan(forget.indexOf('forgetFolder('))
+    expect(app.match(/explorerChooseSeqRef\.current \+= 1/g)).toHaveLength(3)
   })
 
   // Review Focus 2: taking the pinned folder off the list unpins at once, so the explorer never sits on a folder main
