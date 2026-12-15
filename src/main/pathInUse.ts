@@ -52,6 +52,16 @@ export async function acpSessionsForInUse(
   }
 }
 
+/** The folder of the Host's agent session, chat or terminal, live or ended, that `p` is in; null for none, and when the
+ *  Host is not there or did not answer. main's folder check allows it as it does a session's of its own (ipc.ts
+ *  assertAllowedPath): an agent session lives in the Host, so a session started in a folder nothing in main knows would
+ *  otherwise have every call after its start refused, and its tab come back dead after a restart. */
+export async function acpSessionRoot(p: string, list: () => Promise<{ status: number; body: unknown }>): Promise<string | null> {
+  const rows = await acpSessionsForInUse(list)
+  if (rows === 'unknown') return null
+  return rows.find((r) => isPathWithin(r.cwd, p))?.cwd ?? null
+}
+
 /** The main-side reap's `beforeRemove`: asks the Host for its agent sessions (the reap kills only what main holds) and
  *  answers the verdict, null when the folder is free. A Host that did not answer keeps the folder (UNKNOWN). */
 export function reapBeforeRemove(

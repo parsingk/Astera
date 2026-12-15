@@ -114,7 +114,7 @@ import { needsHostModelProfiles } from '../core/orchestration/hostModelProfiles'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import { isAcpSessionId } from '../core/acpSessions/ids'
-import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation } from '../core/orchestration/hostAcpSessions'
+import { ACP_FOLDERS_ROUTE_MS, ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation, startsAgentSessionIn } from '../core/orchestration/hostAcpSessions'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
 import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
 import { createAppCompletionChecks } from './host/pluginChecksRoute'
@@ -289,7 +289,7 @@ import { createHostLspView, createInterpreterLookup, venvInterpreterFor } from '
 import { interpreterPathProblem, languageServerPathProblem, type LanguageServerSettings } from '../core/settings/languageServers'
 import type { LspOpenFile } from '../core/lsp/model'
 import { filterFilePaths } from '../core/files/fileMatch'
-import { pathInUseVerdict, acpSessionsForInUse, reapBeforeRemove } from './pathInUse'
+import { pathInUseVerdict, acpSessionsForInUse, acpSessionRoot, reapBeforeRemove } from './pathInUse'
 import { sortEntries, isPathWithin, isSamePath, renamePlan, resolveProjectRootFrom } from '../core/files/tree'
 import { OUTSIDE_ROOT, writeWithinRoot } from '../core/files/atomicWrite'
 import { warmWindowsExecutable, windowsSpawn } from '../core/sessions/windowsExecutable'
@@ -4932,6 +4932,11 @@ export function registerIpc(
     const projects = await core.history.knownProjectPaths()
     const projectRoot = projects.find((r) => isPathWithin(r, p))
     if (projectRoot) return projectRoot
+    // An agent session the Host holds, chat or terminal, live or ended: its folder is allowed as a session's is, so a
+    // session started in a folder nothing above knows keeps its calls after the start and after a restart. Asked last,
+    // since it is a call to the Host (hostAcpFolders, declared further down, on a short deadline)
+    const acpRoot = await acpSessionRoot(p, () => hostAcpFolders('sessions-list', { acp: true }))
+    if (acpRoot) return acpRoot
     throw new Error(t(core.lang, 'files.error.pathNotAllowed'))
   }
 
@@ -5319,9 +5324,17 @@ export function registerIpc(
     notRunning: ACP_NOT_RUNNING
   })
   const hostAcpSessions = createHostRoute({ call: (m) => orchCall(m), notRunning: ACP_NOT_RUNNING })
+  // The agent sessions' rows main's folder check reads when nothing of its own matched (assertAllowedPath)
+  const hostAcpFolders = createHostRoute({
+    call: (m) => orchCall(m),
+    timeoutMs: ACP_FOLDERS_ROUTE_MS,
+    notRunning: ACP_NOT_RUNNING
+  })
   orchWiring?.onAgentSendReady?.((cmd, args) => hostAcpSessions(cmd, args))
   const orchLocalCommand = async (projectPath: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
-      await assertAllowedPath(projectPath)
+      // A person's agent session start in the folder they picked goes through as a Claude start does (sessions.spawn):
+      // the folder may be one nothing here knows yet. Once the Host holds the session, assertAllowedPath allows its folder
+      if (!startsAgentSessionIn(cmd, args ?? {}, projectPath)) await assertAllowedPath(projectPath)
       // The server is not up — a boot that failed, or one still in flight. Not 'orchestration is
       // off': there is no such state any more, and a person told that would go looking for a switch.
       if (!orch) return { status: 409, body: { error: 'orchestration is not running yet' } }

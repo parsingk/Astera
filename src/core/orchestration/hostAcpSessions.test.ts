@@ -2,7 +2,7 @@
 // holds none of them, so the app sends each command that names one, or starts one, to the Host. `chats-*` name their
 // session by `session`, never by `id` (a prompt's id there, preflight finding 10).
 import { describe, it, expect } from 'vitest'
-import { ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation } from './hostAcpSessions'
+import { ACP_FOLDERS_ROUTE_MS, ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation, startsAgentSessionIn } from './hostAcpSessions'
 
 const ACP = 'acp_0123456789ab'
 const AGT = 'agt_0123456789ab'
@@ -91,5 +91,36 @@ describe('opensPastConversation', () => {
     expect(opensPastConversation('sessions-create', { agent: 'ext_0000a9a9', kind: 'terminal', conversation: 'c', conversationStore: 'agy' })).toBe(true)
     expect(opensPastConversation('sessions-create', { agent: 'ext_0000a9a9' })).toBe(false)
     expect(opensPastConversation('sessions-resume', { id: 'acp_0123456789ab', conversation: 'c' })).toBe(false)
+  })
+})
+
+// A person's start of an agent session in a folder the New Session dialog picked is let through main's folder check, as a
+// Claude or Codex start in any folder is (`sessions.spawn`): a folder nothing here knows yet is the case it exists for.
+// Only a start in the very folder the call names; anything else still meets the check (main/ipc.ts orchLocalCommand).
+describe('startsAgentSessionIn', () => {
+  it('is an agent session start whose folder is the call\'s, chat or terminal', () => {
+    expect(startsAgentSessionIn('sessions-create', { agent: 'ext_0000a9a9', cwd: '/w/new' }, '/w/new')).toBe(true)
+    expect(startsAgentSessionIn('sessions-create', { agent: 'ext_0000a9a9', kind: 'terminal', cwd: '/w/new' }, '/w/new')).toBe(true)
+  })
+  it('is not a start in another folder than the call names, or with no folder', () => {
+    expect(startsAgentSessionIn('sessions-create', { agent: 'ext_0000a9a9', cwd: '/w/other' }, '/w/new')).toBe(false)
+    expect(startsAgentSessionIn('sessions-create', { agent: 'ext_0000a9a9' }, '/w/new')).toBe(false)
+    expect(startsAgentSessionIn('sessions-create', { agent: 'ext_0000a9a9', cwd: '' }, '')).toBe(false)
+  })
+  it('is not an account session, a start on a past conversation, or any other command', () => {
+    expect(startsAgentSessionIn('sessions-create', { account: 'acc_c', cwd: '/w/new' }, '/w/new')).toBe(false)
+    expect(startsAgentSessionIn('sessions-create', { agent: '', cwd: '/w/new' }, '/w/new')).toBe(false)
+    expect(startsAgentSessionIn('sessions-create', { agent: 'ext_0000a9a9', cwd: '/w/new', conversation: 'c', conversationStore: 'agy' }, '/w/new')).toBe(false)
+    expect(startsAgentSessionIn('sessions-list', { acp: true, cwd: '/w/new' }, '/w/new')).toBe(false)
+    expect(startsAgentSessionIn('sessions-resume', { id: 'acp_0123456789ab', cwd: '/w/new' }, '/w/new')).toBe(false)
+  })
+})
+
+// main's folder check asks the Host for its agent sessions' folders only when nothing of its own matched; a Host that does
+// not answer soon makes that a refusal, not a wait as long as a command's (core/host/unresponsive.ts, 15 s)
+describe('ACP_FOLDERS_ROUTE_MS', () => {
+  it('is a few seconds, well under a command\'s deadline', () => {
+    expect(ACP_FOLDERS_ROUTE_MS).toBeGreaterThanOrEqual(1_000)
+    expect(ACP_FOLDERS_ROUTE_MS).toBeLessThan(15_000)
   })
 })
