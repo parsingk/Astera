@@ -151,16 +151,23 @@ describe('App and the explorer pin', () => {
     expect(resolve).not.toContain('currentProject')
   })
 
-  // A terminal folder link inside the pinned folder is revealed there with the pin kept; one outside it unpins first,
-  // so the explorer follows the tab again, and goes as it did before the pin
-  it('reveals a folder inside the pin under the pin, and unpins first for one outside it', () => {
+  // A terminal folder link has three ways with a pin: inside the pin it is revealed there with the pin kept; under the
+  // current project only, the pin is cleared so the explorer follows the tab and reveals it as before the pin; under
+  // neither, the explorer would show nothing either way, so the pin stays and the system file manager opens it
+  it('reveals a folder inside the pin under the pin, unpins for one the current project shows, and keeps the pin otherwise', () => {
     const handler = between('const openLinkedFolder = ', '\n  }\n')
+    // Inside the pin: the pin is the root
     expect(handler).toMatch(/const keepPin = explorerPin !== null && revealKeepsPin\(explorerPin, folder\)/)
-    expect(handler).toMatch(/if \(explorerPin !== null && !keepPin\) followExplorerTab\(\)/)
-    expect(handler).toMatch(/const root = keepPin \? explorerPin : currentProjectRef\.current/)
-    expect(handler).toMatch(/const action = folderLinkAction\(folder, root\)/)
+    expect(handler).toMatch(/const root = keepPin \? explorerPin : currentProjectRef\.current\s+const action = folderLinkAction\(folder, root\)/)
     expect(handler).toMatch(/setExplorerReveal\(\{ root, segments: action\.segments, seq: revealSeqRef\.current \}\)/)
-    expect(handler.indexOf('followExplorerTab()')).toBeLessThan(handler.indexOf('folderLinkAction('))
+    // Under the current project only: unpinned inside the reveal branch, before the explorer is shown
+    const reveal = between("if (action.kind === 'explorer' && root) {", 'return\n')
+    expect(reveal).toMatch(/if \(explorerPin !== null && !keepPin\) followExplorerTab\(\)\s+showExplorer\(\)/)
+    // Under neither: nothing unpins outside the reveal branch, and the folder goes to the file manager
+    expect(handler.match(/followExplorerTab\(\)/g)).toHaveLength(1)
+    const system = handler.slice(handler.indexOf('return\n'))
+    expect(system).toMatch(/window\.api\.files\.openFolder\(folder\)/)
+    expect(system).not.toContain('followExplorerTab')
   })
 
   // Review Focus 1: the pin survives a restart; a folder gone, renamed or out of reach drops it once with one toast,

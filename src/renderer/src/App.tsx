@@ -4579,16 +4579,17 @@ export default function App(): React.JSX.Element {
 
   /** A folder a terminal link named (D2, 2026-10-14). The explorer shows its folder (the pinned one, else the current
    *  project), so a folder under it is revealed there; any other opens in the system file manager (files.openFolder,
-   *  which opens folders only). A folder inside the pinned folder keeps the pin; one outside it unpins first, so the
-   *  explorer follows the tab again and the folder goes as it did before the pin (explorer open folder design). */
+   *  which opens folders only). A folder inside the pinned folder keeps the pin. One outside it but under the current
+   *  project clears the pin, so the explorer follows the tab again and reveals it as before the pin. One under neither
+   *  keeps the pin: the explorer would show nothing either way (explorer open folder design). */
   const [explorerReveal, setExplorerReveal] = useState<FolderReveal | null>(null)
   const revealSeqRef = useRef(0)
   const openLinkedFolder = (folder: string): void => {
     const keepPin = explorerPin !== null && revealKeepsPin(explorerPin, folder)
-    if (explorerPin !== null && !keepPin) followExplorerTab()
     const root = keepPin ? explorerPin : currentProjectRef.current
     const action = folderLinkAction(folder, root)
     if (action.kind === 'explorer' && root) {
+      if (explorerPin !== null && !keepPin) followExplorerTab()
       showExplorer()
       revealSeqRef.current += 1
       setExplorerReveal({ root, segments: action.segments, seq: revealSeqRef.current })
