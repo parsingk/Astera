@@ -70,6 +70,15 @@ export function pendingRunAction(
   return activeTabId === pending.tabId ? 'run' : 'drop'
 }
 
+/** The project a file the explorer opens, runs or acts on belongs to: the current project when every path lies within
+ *  it, as before the pin, whether the pin lies inside the project or the project inside the pin; else the explorer's
+ *  root (a pinned folder's file outside the project). Containment by folderLink's rule, for the reason revealKeepsPin
+ *  gives. */
+export function explorerProjectOf(paths: readonly string[], root: string | null, current: string | null): string | null {
+  if (current !== null && paths.length > 0 && paths.every((p) => folderLinkAction(p, current).kind === 'explorer')) return current
+  return root
+}
+
 /** The current project to watch beside the explorer's root, or null when that root already covers it (equal counts as
  *  covered). main's explorer watcher follows the explorer's root, and its change stream also keeps the project's open
  *  tabs, run seeds and Git panel up to date, so a pin elsewhere must not leave the project unwatched. Containment by

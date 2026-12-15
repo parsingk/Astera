@@ -111,6 +111,37 @@ describe('projectToWatch', () => {
   })
 })
 
+// The final review's nested-pin recommendation (ruled): a file within the current project opens and runs under it, as
+// before the pin, whether the pin lies inside the project or the project inside the pin. Only a file outside it goes
+// under the explorer's root.
+describe('explorerProjectOf', () => {
+  it('keeps the current project for files within it', () => {
+    // Nothing pinned: the root is the project
+    expect(mod.explorerProjectOf(['D:\\proj\\a.ts'], 'D:\\proj', 'D:\\proj')).toBe('D:\\proj')
+    // A pin inside the project
+    expect(mod.explorerProjectOf(['D:\\proj\\scripts\\run.ps1'], 'D:\\proj\\scripts', 'D:\\proj')).toBe('D:\\proj')
+    // The project inside the pin
+    expect(mod.explorerProjectOf(['D:\\proj\\src\\x.ts'], 'D:\\', 'D:\\proj')).toBe('D:\\proj')
+    // Windows case, and a selection all within
+    expect(mod.explorerProjectOf(['d:\\PROJ\\a.ts', 'D:\\proj\\k8s'], 'D:\\', 'D:\\proj')).toBe('D:\\proj')
+  })
+
+  it("gives the explorer's root for a file outside the current project", () => {
+    expect(mod.explorerProjectOf(['D:\\other\\y.ts'], 'D:\\', 'D:\\proj')).toBe('D:\\')
+    expect(mod.explorerProjectOf(['D:\\notes\\a.md'], 'D:\\notes', 'D:\\proj')).toBe('D:\\notes')
+    // A sibling that shares the project's name as a prefix is outside it
+    expect(mod.explorerProjectOf(['D:\\proj-old\\a.ts'], 'D:\\', 'D:\\proj')).toBe('D:\\')
+    // One item outside is enough: the selection goes under the root
+    expect(mod.explorerProjectOf(['D:\\proj\\a.yaml', 'D:\\other\\b.yaml'], 'D:\\', 'D:\\proj')).toBe('D:\\')
+  })
+
+  it("gives the explorer's root with no current project, and nothing with neither", () => {
+    expect(mod.explorerProjectOf(['/notes/a.md'], '/notes', null)).toBe('/notes')
+    expect(mod.explorerProjectOf(['/a'], null, null)).toBeNull()
+    expect(mod.explorerProjectOf([], '/notes', '/proj')).toBe('/notes')
+  })
+})
+
 describe('revealKeepsPin', () => {
   it('keeps the pin for a folder inside it and not for a sibling that shares a prefix', () => {
     expect(mod.revealKeepsPin('D:\\notes', 'D:\\notes\\2026\\12')).toBe(true)

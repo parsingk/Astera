@@ -145,7 +145,7 @@ import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
 import * as sticky from './lib/stickyProject'
 import * as explorerPinStore from './lib/explorerPin'
-import { explorerRootOf, pendingRunAction, revealKeepsPin, samePath, tabProjects } from './lib/explorerPin'
+import { explorerProjectOf, explorerRootOf, pendingRunAction, revealKeepsPin, samePath, tabProjects } from './lib/explorerPin'
 import { useDialogFocus } from './lib/dialogFocus'
 import { dismiss, toast } from './lib/toast'
 import { ATTENTION_STALE_MS } from '../../core/plugins/agentCallEntry'
@@ -5973,15 +5973,17 @@ export default function App(): React.JSX.Element {
       (err) => toast.error(t('run.start.failed', { detail: err instanceof Error ? err.message : String(err) }))
     )
   }
-  /** A run the explorer asked for on a file of a pinned folder that is not the current project, waiting for that
-   *  file's tab to become active. The run list, its toasts and errors are filtered by the current project, so the file
-   *  is first opened as a tab of the pin (which makes the pin the current project) and runs once that tab is active. */
+  /** A run the explorer asked for on a file of a pinned folder outside the current project, waiting for that file's tab
+   *  to become active. The run list, its toasts and errors are filtered by the current project, so the file is first
+   *  opened as a tab of the pin (which makes the pin the current project) and runs once that tab is active. */
   const pendingRunRef = useRef<{ tabId: string; filePath: string } | null>(null)
-  /** The explorer's "Run 'x'". With no pin, a pin that is the current project, or the file's tab already active, it
-   *  runs at once as before; otherwise it opens the file as a tab of the pin, which openFile places and activates
-   *  at once, and the effect below runs it. */
+  /** The explorer's "Run 'x'". With no pin, a file within the current project (the pin inside the project, the
+   *  project inside the pin, or the two the same), or the file's tab already active, it runs at once as before;
+   *  otherwise it opens the file as a tab of the pin, which openFile places and activates at once, and the effect
+   *  below runs it. */
   const runExplorerFile = (filePath: string): void => {
-    if (explorerPin === null || samePath(explorerPin, currentProject, window.api.platform) || activeTabId === fileTab(filePath)) {
+    const project = explorerProjectOf([filePath], explorerRoot, currentProject)
+    if (explorerPin === null || samePath(project, currentProject, window.api.platform) || activeTabId === fileTab(filePath)) {
       runFile(filePath)
       return
     }
@@ -7250,7 +7252,7 @@ export default function App(): React.JSX.Element {
               <FileExplorer
                 root={explorerRoot}
                 project={currentProject}
-                onOpenFile={(path) => openProjectFile(path, explorerRootRef.current ?? undefined)}
+                onOpenFile={(path) => openProjectFile(path, explorerProjectOf([path], explorerRootRef.current, currentProjectRef.current) ?? undefined)}
                 onClose={() => void closeExplorer()}
                 stateRef={explorerTreesRef}
                 clipboardRef={explorerClipboardRef}
@@ -7260,21 +7262,26 @@ export default function App(): React.JSX.Element {
                 onRunFile={runExplorerFile}
                 openWith={openWithItems}
                 onKube={(verb, selection) => {
-                  if (!explorerRoot) return
-                  // A pinned folder that is not the current project: its file is opened first, so the person sees
-                  // what was acted on and the tab carries the folder. Unlike a run it does not wait for that tab:
-                  // explorerAction takes its project explicitly and its results are not filtered by the current project.
-                  if (explorerPin !== null && !samePath(explorerPin, currentProject, window.api.platform)) {
+                  // A selection within the current project acts under it, as before the pin; one outside it under the
+                  // explorer's root (a pinned folder's files)
+                  const project = explorerProjectOf(selection, explorerRoot, currentProject)
+                  if (!project) return
+                  // Outside the current project: its file is opened first, so the person sees what was acted on and
+                  // the tab carries the folder. Unlike a run it does not wait for that tab: explorerAction takes its
+                  // project explicitly and its results are not filtered by the current project.
+                  if (!samePath(project, currentProject, window.api.platform)) {
                     const file = selection.find(isKubeCandidate)
-                    if (file) openFile(file, undefined, explorerPin)
+                    if (file) openFile(file, undefined, project)
                   }
-                  void kubeEditor.explorerAction(verb, selection, explorerRoot, (p) => openFile(p, undefined, explorerRoot))
+                  void kubeEditor.explorerAction(verb, selection, project, (p) => openFile(p, undefined, project))
                 }}
-                resolveKube={(selection, folders) =>
-                  explorerRoot
-                    ? kubeEditor.resolveMenu(selection, folders, explorerRoot)
+                resolveKube={(selection, folders) => {
+                  // The project the action will take (onKube above), so the menu's heading names its target
+                  const project = explorerProjectOf(selection, explorerRoot, currentProject)
+                  return project
+                    ? kubeEditor.resolveMenu(selection, folders, project)
                     : Promise.resolve({ target: null, chartFolders: [] })
-                }
+                }}
                 kubeFailed={failedKubePaths}
                 revealFolder={explorerReveal}
                 onRevealDone={(seq) => setExplorerReveal((r) => (r !== null && r.seq === seq ? null : r))}

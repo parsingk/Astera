@@ -27,6 +27,7 @@ describe('App and the explorer pin', () => {
   it('reads the pin store as a module, and the pure rules by name, from lib/explorerPin', () => {
     expect(app).toContain("import * as explorerPinStore from './lib/explorerPin'")
     expect(app).toMatch(/import \{ [^}]*\bexplorerRootOf\b[^}]*\bsamePath\b[^}]*\btabProjects\b[^}]*\} from '\.\/lib\/explorerPin'/)
+    expect(app).toMatch(/import \{ [^}]*\bexplorerProjectOf\b[^}]*\} from '\.\/lib\/explorerPin'/)
   })
 
   it('starts with nothing pinned and gives the explorer the pin, else the current project', () => {
@@ -42,11 +43,15 @@ describe('App and the explorer pin', () => {
     expect(between('<FileExplorer\n', '/>')).toContain('project={currentProject}')
   })
 
-  it('opens a file from the explorer as a tab of the explorer root, and from elsewhere as one of the current project', () => {
+  // The nested-pin ruling: a file within the current project is a tab of the current project, as before the pin, even
+  // with the pin inside the project or the project inside the pin; only a file outside it is a tab of the explorer's root
+  it("opens a file from the explorer as a tab of its project (the current one when it holds the file, else the explorer's root), and from elsewhere as one of the current project", () => {
     expect(app).toMatch(/const openFile = \(path: string, at\?: \{ line: number; col\?: number \}, projectRoot\?: string\): void => \{/)
     expect(slice('const openFile = ', 1600)).toMatch(/const root = projectRoot \?\? currentProjectRef\.current/)
     expect(slice('const openProjectFile = ', 400)).toMatch(/openFile: \(p\) => openFile\(p, undefined, projectRoot\)/)
-    expect(app).toMatch(/<FileExplorer\s+root=\{explorerRoot\}\s+project=\{currentProject\}\s+onOpenFile=\{\(path\) => openProjectFile\(path, explorerRootRef\.current \?\? undefined\)\}/)
+    expect(app).toMatch(
+      /<FileExplorer\s+root=\{explorerRoot\}\s+project=\{currentProject\}\s+onOpenFile=\{\(path\) => openProjectFile\(path, explorerProjectOf\(\[path\], explorerRootRef\.current, currentProjectRef\.current\) \?\? undefined\)\}/
+    )
     // A Markdown preview and the palette open files of the current project, not of the pinned folder
     expect(app).toContain('onOpenFile={openProjectFile}\n            onSave=')
     expect(app).toMatch(/setPaletteOpen\(null\)\s*(?:\/\/[^\n]*\n\s*)?openProjectFile\(path\)\n/)
@@ -188,14 +193,15 @@ describe('App and the explorer pin', () => {
     expect(app).toMatch(/import \{ isKubeCandidate, useKubeKinds \} from '\.\/hooks\/useKubeKinds'/)
   })
 
-  // A run's list, toasts and errors are filtered by the current project, so a run on a pinned folder that is not the
-  // current project first opens its file as a tab of the pin, which makes the pin the current project, and runs once
-  // that tab is active
-  it("runs an explorer file at once when nothing else is pinned or its tab is active, else opens it as the pin's tab first", () => {
+  // A run's list, toasts and errors are filtered by the current project, so a run on a file outside the current project
+  // (in a pinned folder) first opens it as a tab of the pin, which makes the pin the current project, and runs once that
+  // tab is active. A file within the current project runs at once under it, as before the pin (the nested-pin ruling)
+  it("runs an explorer file at once when nothing is pinned, the current project holds it or its tab is active, else opens it as the pin's tab first", () => {
     expect(between('<FileExplorer\n', '/>')).toContain('onRunFile={runExplorerFile}')
     const handler = between('const runExplorerFile = ', '\n  }\n')
+    expect(handler).toMatch(/const project = explorerProjectOf\(\[filePath\], explorerRoot, currentProject\)/)
     expect(handler).toMatch(
-      /if \(explorerPin === null \|\| samePath\(explorerPin, currentProject, window\.api\.platform\) \|\| activeTabId === fileTab\(filePath\)\) \{\s*runFile\(filePath\)\s*return\s*\}/
+      /if \(explorerPin === null \|\| samePath\(project, currentProject, window\.api\.platform\) \|\| activeTabId === fileTab\(filePath\)\) \{\s*runFile\(filePath\)\s*return\s*\}/
     )
     expect(handler).toMatch(/pendingRunRef\.current = \{ tabId: fileTab\(filePath\), filePath \}\s+openFile\(filePath, undefined, explorerPin\)/)
   })
@@ -210,17 +216,20 @@ describe('App and the explorer pin', () => {
     expect(app.match(/pendingRunRef\.current = /g)).toHaveLength(2)
   })
 
-  it("opens a pinned folder's Kubernetes file first, and acts and resolves on the explorer's root", () => {
+  // The same project rule as a file's: a selection within the current project acts and resolves under it, as before the
+  // pin; one outside it under the explorer's root, its file opened first as a tab of that root
+  it("opens a Kubernetes file outside the current project first, and acts and resolves on the selection's project", () => {
     const explorer = between('<FileExplorer\n', '/>')
     const kube = explorer.slice(explorer.indexOf('onKube='), explorer.indexOf('resolveKube='))
+    expect(kube).toMatch(/const project = explorerProjectOf\(selection, explorerRoot, currentProject\)\s+if \(!project\) return/)
     expect(kube).toMatch(
-      /if \(explorerPin !== null && !samePath\(explorerPin, currentProject, window\.api\.platform\)\) \{\s*const file = selection\.find\(isKubeCandidate\)\s*if \(file\) openFile\(file, undefined, explorerPin\)\s*\}/
+      /if \(!samePath\(project, currentProject, window\.api\.platform\)\) \{\s*const file = selection\.find\(isKubeCandidate\)\s*if \(file\) openFile\(file, undefined, project\)\s*\}/
     )
-    expect(kube).toMatch(/void kubeEditor\.explorerAction\(verb, selection, explorerRoot, \(p\) => openFile\(p, undefined, explorerRoot\)\)/)
+    expect(kube).toMatch(/void kubeEditor\.explorerAction\(verb, selection, project, \(p\) => openFile\(p, undefined, project\)\)/)
     expect(kube.indexOf('selection.find(isKubeCandidate)')).toBeLessThan(kube.indexOf('explorerAction('))
     const resolve = explorer.slice(explorer.indexOf('resolveKube='), explorer.indexOf('kubeFailed='))
-    expect(resolve).toMatch(/explorerRoot\s*\?\s*kubeEditor\.resolveMenu\(selection, folders, explorerRoot\)/)
-    expect(resolve).not.toContain('currentProject')
+    expect(resolve).toMatch(/const project = explorerProjectOf\(selection, explorerRoot, currentProject\)/)
+    expect(resolve).toMatch(/project\s*\?\s*kubeEditor\.resolveMenu\(selection, folders, project\)/)
   })
 
   // A terminal folder link has three ways with a pin: inside the pin it is revealed there with the pin kept; under the
