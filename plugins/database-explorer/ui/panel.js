@@ -33,6 +33,9 @@
   let list = []
   /** The profile picked, whether it is connected, and the one in the form (a copy, saved on Save). */
   let current = null
+  /** Counts the picks (and the deletion of the picked one): an answer that was on its way is dropped when it changed.
+   *  `current` itself is swapped for a fresh object whenever the profiles are read again, so objects cannot be compared. */
+  let picks = 0
   let connected = false
   let editing = null
   let formKind = 'mysql'
@@ -267,6 +270,8 @@
     renderAgentsBox()
     $('f-error').hidden = true
     $('password').value = ''
+    $('saved-note').hidden = true
+    $('forget-password').hidden = true
     renderFormChoices()
     renderFormNotes()
     $('form').hidden = false
@@ -339,8 +344,11 @@
     if (!(await savePassword())) return
     $('form').hidden = true
     const reconnect = profiles.reconnectsAfterSave(current, connected, draft.id)
+    // The Host's pool ignores the password: close the connection first, so the reconnect tries what was just saved
+    if (reconnect) await call({ type: 'disconnect', profileId: draft.id })
     await pick(draft, reconnect)
-    if (!reconnect) {
+    if (reconnect) $(connected ? 'disconnect' : 'connect').focus()
+    else {
       $('saved-note-text').textContent = t('profileSaved', { name: draft.name })
       $('saved-note').hidden = false
       $('connect').focus()
@@ -396,6 +404,7 @@
       await call({ type: 'disconnect', profileId: p.id })
       await bridge.storage.delete(K.history(p.id))
       if (current !== null && current.id === p.id) {
+        picks++
         current = null
         connected = false
         renderCurrent()
@@ -411,10 +420,10 @@
   // ---- The connection picked
 
   async function pick(p, connectNow = true) {
+    picks++
     current = p
     connected = false
     clearAlert()
-    $('saved-note').hidden = true
     renderPicker()
     renderCurrent()
     history = (await bridge.storage.get(K.history(p.id))) ?? []
@@ -423,6 +432,7 @@
   }
   function renderCurrent() {
     const p = current
+    $('saved-note').hidden = true
     $('conn-state').hidden = p === null
     $('conn-server').textContent = p === null ? '' : t('notConnected')
     $('connect').hidden = p === null
@@ -455,12 +465,12 @@
   }
   async function connect() {
     if (current === null) return
-    const p = current
+    const seq = picks
     showStatus(t('loading'))
     const a = await call({ type: 'connect', profile: current })
     showStatus('')
     // The person picked another connection while this one's answer was on its way
-    if (current !== p) return
+    if (seq !== picks || current === null) return
     if (!a.ok) {
       showAlert(problem(a))
       return
@@ -472,11 +482,14 @@
     renderPicker()
     // An import of this connection running or ended while no view was open
     void refreshImportStatus()
-    if (editing !== null && editing.id === current.id) $('form').hidden = true
+    if (editing !== null && editing.id === current.id) {
+      $('form').hidden = true
+      $('password').value = ''
+    }
     $('saved-note').hidden = true
     if (current.kind === 'redis') return
     const names = await loadSchema()
-    if (current !== p) return
+    if (seq !== picks || current === null) return
     const open = names === null ? null : profiles.databaseToOpen(current.kind, current.database, names)
     if (open !== null) await loadTables(open)
   }
@@ -583,10 +596,10 @@
   }
   async function loadSchema() {
     clearAlert()
-    const p = current
+    const seq = picks
     const r = await schemaLevel('databases')
     // The person picked another connection while the list was on its way
-    if (current !== p) return null
+    if (seq !== picks || current === null) return null
     if (r === null) return null
     // PostgreSQL's first level is the connected database's schemas (Task 5's ruling)
     $('schema-tree').setAttribute('aria-label', t(current.kind === 'postgres' ? 'schemas' : 'databases'))
@@ -614,9 +627,9 @@
       return
     }
     schemaState = { database, table: null, columns: null, indexes: null }
-    const p = current
+    const seq = picks
     const r = await schemaLevel('tables', database)
-    if (current !== p) return
+    if (seq !== picks || current === null) return
     if (r === null) return
     for (const li of tree.children) {
       li.querySelector('ul')?.remove()
@@ -633,6 +646,7 @@
   }
   /** Puts the first rows of a table in the statement box; `runNow` runs it, as a read whatever the mode. */
   function showRows(at, runNow) {
+    if (current === null) return
     if (runNow && statementJob !== null) return
     $('sql-text').value = copy.rowsStatement(current.kind, at.database, at.table)
     if (runNow) void run(undefined, true)

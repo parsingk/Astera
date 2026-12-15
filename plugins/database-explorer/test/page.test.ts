@@ -376,30 +376,63 @@ describe('Database Explorer’s page for agents', () => {
   })
   it('closes the form on Connect only when it shows that connection, then opens the schema at its database', () => {
     const conn = connectOf(read('panel.js'))
-    expect(conn).toContain("if (editing !== null && editing.id === current.id) $('form').hidden = true")
+    expect(conn).toMatch(/if \(editing !== null && editing\.id === current\.id\) \{\s*\$\('form'\)\.hidden = true\s*\$\('password'\)\.value = ''\s*\}/)
     expect(conn).toContain("$('saved-note').hidden = true")
     expect(conn).toContain("if (current.kind === 'redis') return")
     expect(conn).toContain('const names = await loadSchema()')
     expect(conn).toContain('profiles.databaseToOpen(current.kind, current.database, names)')
     expect(conn).toMatch(/await loadTables\(open\)/)
   })
-  it('draws no schema of a connection no longer picked', () => {
-    const conn = connectOf(read('panel.js'))
-    expect(conn).toContain('const p = current')
-    // After the connect answer and after the first level: one check each
-    expect(conn.match(/if \(current !== p\) return/g)?.length).toBeGreaterThanOrEqual(2)
-    // The levels themselves draw nothing once the connection is no longer the picked one
+  it('draws no schema of a connection no longer picked, counting picks rather than comparing objects', () => {
     const js = read('panel.js')
+    // loadProfiles swaps `current` for a fresh object on every focus, so only a counter says "still the same pick"
+    expect(js).toContain('let picks = 0')
+    const pickBody = js.slice(js.indexOf('async function pick('), js.indexOf('function renderCurrent('))
+    expect(pickBody.indexOf('picks++')).toBeGreaterThan(-1)
+    expect(pickBody.indexOf('picks++')).toBeLessThan(pickBody.indexOf('current = p'))
+    const del = js.slice(js.indexOf('function askDelete('), js.indexOf('// ---- The connection picked'))
+    expect(del.indexOf('picks++')).toBeGreaterThan(-1)
+    expect(del.indexOf('picks++')).toBeLessThan(del.indexOf('current = null'))
+    expect(js).not.toContain('current !== p')
+    const conn = connectOf(js)
+    expect(conn).toContain('const seq = picks')
+    expect(conn.indexOf('const seq = picks')).toBeLessThan(conn.indexOf('await call('))
+    // After the connect answer and after the first level: one check each
+    expect(conn.match(/if \(seq !== picks \|\| current === null\) return/g)?.length).toBeGreaterThanOrEqual(2)
+    expect(conn.indexOf('if (seq !== picks || current === null) return')).toBeLessThan(conn.indexOf('connected = true'))
+    // The levels themselves draw nothing once the connection is no longer the picked one
     const bodyOf = (name: string, next: string): string => js.slice(js.indexOf(`async function ${name}(`), js.indexOf(next))
     for (const body of [bodyOf('loadSchema', '/** Marks the row'), bodyOf('loadTables', 'async function loadTable(')]) {
       const awaited = body.indexOf('await schemaLevel(')
       const draws = [body.indexOf('replaceChildren('), body.indexOf('.append(')].filter((i) => i > awaited)
-      expect(body.indexOf('const p = current')).toBeGreaterThan(-1)
-      expect(body.indexOf('const p = current')).toBeLessThan(awaited)
-      const guard = body.indexOf('if (current !== p) return', awaited)
+      expect(body.indexOf('const seq = picks')).toBeGreaterThan(-1)
+      expect(body.indexOf('const seq = picks')).toBeLessThan(awaited)
+      const guard = body.indexOf('if (seq !== picks || current === null) return', awaited)
       expect(guard).toBeGreaterThan(awaited)
       expect(guard).toBeLessThan(Math.min(...draws))
     }
+  })
+  it('hides the saved note whenever the picture it described changes', () => {
+    const js = read('panel.js')
+    const render = js.slice(js.indexOf('function renderCurrent('), js.indexOf('async function connect('))
+    const form = js.slice(js.indexOf('function openForm('), js.indexOf('function renderFormChoices('))
+    expect(render).toContain("$('saved-note').hidden = true")
+    expect(form).toContain("$('saved-note').hidden = true")
+  })
+  it('keeps the form and focus tidy: no stale Forget button, focus after a reconnecting save, password emptied on Connect', () => {
+    const js = read('panel.js')
+    const form = js.slice(js.indexOf('function openForm('), js.indexOf('function renderFormChoices('))
+    expect(form.indexOf("$('forget-password').hidden = true")).toBeGreaterThan(-1)
+    expect(form.indexOf("$('forget-password').hidden = true")).toBeLessThan(form.indexOf('void refreshPasswordState()'))
+    const save = saveFormOf(js)
+    // A password-only edit must try the new password: the pooled connection is closed first
+    expect(save.indexOf("await call({ type: 'disconnect', profileId: draft.id })")).toBeGreaterThan(-1)
+    expect(save.indexOf("await call({ type: 'disconnect', profileId: draft.id })")).toBeLessThan(save.indexOf('await pick(draft, reconnect)'))
+    expect(save).toContain("$(connected ? 'disconnect' : 'connect').focus()")
+    expect(connectOf(js)).toContain("$('password').value = ''")
+    const show = js.slice(js.indexOf('function showRows('), js.indexOf('async function loadTable('))
+    expect(show.indexOf('if (current === null) return')).toBeGreaterThan(-1)
+    expect(show.indexOf('if (current === null) return')).toBeLessThan(show.indexOf('current.kind'))
   })
   it('shows Forget password only when a password is saved', () => {
     expect(read('panel.js')).toContain("$('forget-password').hidden = !(a.ok && a.has)")

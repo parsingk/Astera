@@ -3,10 +3,10 @@
 ## 0.1.2
 
 Save keeps the typed password with the profile, closes the form and picks the connection; Connect is a separate press,
-and a connected profile saved after an edit reconnects at once. Connect closes the form when it shows that connection,
-loads the schema and opens the profile's database (the `public` schema for PostgreSQL) when it is listed. A table's or
+and a connected profile saved after an edit reconnects at once. Connect closes the form if it is open on that connection,
+loads the schema and opens the profile's database (for PostgreSQL the `public` schema) when the server lists it. A table's or
 view's first 100 rows open by double-click or from "Show the first 100 rows" in its menu, and always run as a read,
-whatever the mode. "Insert the SELECT" only puts the statement in the editor. The "Save password" button is gone, and
+whatever the mode. "Insert the SELECT" only puts the statement in the statement box. The "Save password" button is gone, and
 "Forget password" shows only when a password is saved.
 
 ## 0.1.1
