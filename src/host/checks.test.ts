@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHostChecks, createHostChecksForTest, type HostChecks } from './checks'
 import { PtyRegistry, type RegistryPty } from './registry'
-import { removeFixture, waitPidsGone } from '../core/testFixtures'
+import { killIfAlive, removeFixture, waitPidsGone } from '../core/testFixtures'
 import type { HostMessage, PtyEntry } from '../core/host/protocol'
 import type { OrchServerDeps } from '../core/orchestration/command'
 import { applyWorkerDone, createJob, createTask, emptyState, openDispatch, startJobRun, type OrchState } from '../core/orchestration/state'
@@ -646,7 +646,7 @@ describe('createHostChecks, external reviews', () => {
     } finally {
       h.checks.dispose()
       await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 20_000, interval: 50 }).catch(() => {
-        if (alive(pid)) process.kill(pid)
+        killIfAlive(pid)
       })
     }
   }, 40_000)
@@ -674,7 +674,7 @@ describe('createHostChecks, external reviews', () => {
     } finally {
       h.checks.dispose()
       await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 20_000, interval: 50 }).catch(() => {
-        if (alive(pid)) process.kill(pid)
+        killIfAlive(pid)
       })
     }
   }, 40_000)
@@ -695,7 +695,7 @@ describe('createHostChecks, external reviews', () => {
       expect(h.task().status).toBe(status)
       expect(h.handled).toHaveLength(0)
     } finally {
-      if (alive(pid)) process.kill(pid)
+      killIfAlive(pid)
     }
   }, 40_000)
 })

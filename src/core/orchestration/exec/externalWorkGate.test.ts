@@ -15,7 +15,7 @@ import { APP_CALLER, HOST_CALLER } from '../../host/driver'
 import { createJob, emptyState, recordExternalCoordinator, startJobRun, type OrchState } from '../state'
 import { snapshotFor } from '../view'
 import { nodeProcFactory } from '../../sessions/nodeProcFactory'
-import { removeFixture, waitPidsGone } from '../../testFixtures'
+import { killIfAlive, removeFixture, waitPidsGone } from '../../testFixtures'
 import type { AgentPermissionMode } from '../../types'
 import { createHostAgents } from '../../../host/agents'
 import type { LaunchGate } from '../../agents/launchGate'
@@ -48,7 +48,7 @@ const pids = new Set<number>()
 const drivers: ExternalWorks[] = []
 afterEach(async () => {
   for (const w of drivers.splice(0)) w.dispose()
-  for (const pid of pids) if (pid > 0 && alive(pid)) process.kill(pid)
+  for (const pid of pids) killIfAlive(pid)
   await waitPidsGone(pids)
   pids.clear()
   for (const d of dirs.splice(0)) await removeFixture(d)

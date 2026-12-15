@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { killIfAlive } from '../../core/testFixtures'
 import { nodeProcFactory } from './nodeProcFactory'
 
 const ECHO = 'process.stdin.setEncoding("utf8"); let buf=""; process.stdin.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\\n")) !== -1) { process.stdout.write("echo:" + buf.slice(0, i) + "\\n"); buf = buf.slice(i + 1) } })'
@@ -67,7 +68,7 @@ describe('nodeProcFactory with a process group', () => {
     return { p, child: until(() => (lines[0] ? Number(lines[0]) : undefined)) }
   }
   const cleanup = (pid: number): void => {
-    if (pid > 0 && alive(pid)) process.kill(pid, 'SIGKILL')
+    killIfAlive(pid, 'SIGKILL')
   }
 
   it.skipIf(onWindows)('a kill ends the processes the agent started too', async () => {

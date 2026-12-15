@@ -46,7 +46,7 @@ import { repairCountOf } from './convergence'
 import { unavailable } from './pluginChecks'
 import { outcomeOf, snapshotFor } from './view'
 import { nodeProcFactory } from '../sessions/nodeProcFactory'
-import { removeFixture, waitPidsGone } from '../testFixtures'
+import { killIfAlive, removeFixture, waitPidsGone } from '../testFixtures'
 import { readAgentPermissionMode } from '../settings/agentPermissionMode'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { agentTerminalBusy } from '../agentTerminals/busy'
@@ -123,21 +123,13 @@ const until = async (f: () => boolean, what: () => string, ms = 20_000): Promise
     await sleep(20)
   }
 }
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 
 const dirs: string[] = []
 const pids = new Set<number>()
 const disposers: Array<() => void> = []
 afterEach(async () => {
   for (const d of disposers.splice(0)) d()
-  for (const pid of pids) if (pid > 0 && alive(pid)) process.kill(pid)
+  for (const pid of pids) killIfAlive(pid)
   await waitPidsGone(pids)
   pids.clear()
   for (const d of dirs.splice(0)) await removeFixture(d)

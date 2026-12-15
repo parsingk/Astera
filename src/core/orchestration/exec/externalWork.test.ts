@@ -16,7 +16,7 @@ import { buildSpecFile } from './coordinator'
 import { performRepair, repairTargetFor } from './repair'
 import type { CheckResult, Dispatch, ReviewIssue } from '../types'
 import { nodeProcFactory } from '../../sessions/nodeProcFactory'
-import { removeFixture, waitPidsGone } from '../../testFixtures'
+import { killIfAlive, removeFixture, waitPidsGone } from '../../testFixtures'
 import type { ExternalReviewer } from '../../settings/externalReviewers'
 import type { ProcLike } from '../../sessions/proc'
 import type { AgentPermissionMode } from '../../types'
@@ -55,7 +55,7 @@ const pids = new Set<number>()
 const drivers: ExternalWorks[] = []
 afterEach(async () => {
   for (const w of drivers.splice(0)) w.dispose()
-  for (const pid of pids) if (pid > 0 && alive(pid)) process.kill(pid)
+  for (const pid of pids) killIfAlive(pid)
   await waitPidsGone(pids)
   pids.clear()
   for (const d of dirs.splice(0)) await removeFixture(d)
