@@ -114,6 +114,7 @@ import { needsHostModelProfiles } from '../core/orchestration/hostModelProfiles'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import { isAcpSessionId } from '../core/acpSessions/ids'
+import { PROBE_FOLDER_PREFIX } from '../core/acp/probeFolders'
 import { ACP_FOLDERS_ROUTE_MS, ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation, startsAgentSessionIn } from '../core/orchestration/hostAcpSessions'
 import { ownerMismatchOf } from '../core/orchestration/ownerCheck'
 import { exactGithubLifecycleDefaults } from '../core/github/lifecycleDefaults'
@@ -7115,7 +7116,7 @@ export function registerIpc(
       platform: process.platform,
       onAnswer: core.agentCheckRecorder.record,
       probe: async (r, env) => {
-        const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-reviewer-test-'))
+        const cwd = await fs.mkdtemp(path.join(os.tmpdir(), PROBE_FOLDER_PREFIX.test))
         try {
           // The preset it was added from, when it names one: its version gate applies (acp/version.ts)
           return await probeReviewer({
