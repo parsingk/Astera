@@ -1876,6 +1876,8 @@ describe('resume and checkpoint restart', () => {
       rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
       const row = await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
       expect(seen).toEqual([old.id])
+      // resume answers once the briefing is sent; the agent records it when it reads it, so that is waited for
+      await until(() => promptsOf(rec()).length === 2)
       const prompts = promptsOf(rec())
       expect(prompts).toHaveLength(2)
       expect(prompts[1].startsWith(BRIEF)).toBe(true)
@@ -1899,7 +1901,8 @@ describe('resume and checkpoint restart', () => {
         await until(() => m.record(old.id)!.lifecycle === 'disconnected')
         rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
         await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
-        return promptsOf(rec())[1]
+        // Sent once resume answers, and recorded once the agent reads it
+        return await until(() => promptsOf(rec())[1])
       }
       const named = await run({ coordinatorBrief: async () => null, rekeyCoordinator: async (a) => (rekeys.push(a), true) })
       const plain = await run({})
@@ -1920,7 +1923,7 @@ describe('resume and checkpoint restart', () => {
       await until(() => m.record(old.id)!.lifecycle === 'disconnected')
       rewrite(f, { turns: [[{ update: text('picking up') }, { stop: 'end_turn' }]] })
       await m.resume(old.id, { checkpoint: true }, { callerBoxed: false })
-      expect(promptsOf(rec())[1]).toContain('BEFORE EDITING')
+      expect(await until(() => promptsOf(rec())[1])).toContain('BEFORE EDITING')
       expect(logs.filter((l) => l.includes('the coordinator brief could not be read'))).toHaveLength(1)
     })
   })
@@ -1942,6 +1945,8 @@ describe('resume and checkpoint restart', () => {
     expect(m.record(row.id)).toMatchObject({ restartOf: old.id, createdBy: 'controller:c1', unattended: 'deny-after-60s', generation: 1 })
 
     // The briefing is the only prompt the new session is sent; the interrupted prompt is not sent again on its own
+    // resume answers once the briefing is sent; the agent records it when it reads it, so that is waited for
+    await until(() => promptsOf(rec()).length === 2)
     const prompts = promptsOf(rec())
     expect(prompts).toHaveLength(2)
     expect(prompts[0]).toBe('fix the parser')
