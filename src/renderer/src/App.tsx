@@ -27,6 +27,7 @@ import { flushPendingEdits } from './lib/editCoalescer'
 import { writeThrough } from './lib/writeThrough'
 import { mirrorFrames, takeWorkspaceEvent } from './lib/mirrorFrames'
 import { FileExplorer, type ExplorerTreeState } from './components/FileExplorer'
+import type { ExplorerPicker } from './components/ExplorerFolderPicker'
 import { JobsView } from './components/JobsView'
 import { jobsStall, jobsStallRecheckInMs } from '../../core/orchestration/jobsView'
 import { UnderstandingView } from './components/UnderstandingView'
@@ -105,6 +106,7 @@ import { hasSessionTab, readGuideAgents, type GuideAgent } from './lib/firstSess
 import { hasPickableAgent, loadAgentPickData, pickableAtOnce } from './lib/sessionPick'
 import { entryOf, type EntryFacts } from './lib/appEntry'
 import type {
+  ExplorerFolder,
   OpenSessionTask,
   OrchHostGate,
   OrchSnapshot,
@@ -142,6 +144,8 @@ import { cycleViewMode, isMdViewMode, type MdViewMode } from '../../core/files/m
 import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
 import * as sticky from './lib/stickyProject'
+import * as explorerPinStore from './lib/explorerPin'
+import { explorerRootOf, samePath, tabProjects } from './lib/explorerPin'
 import { useDialogFocus } from './lib/dialogFocus'
 import { dismiss, toast } from './lib/toast'
 import { ATTENTION_STALE_MS } from '../../core/plugins/agentCallEntry'
@@ -2441,8 +2445,9 @@ export default function App(): React.JSX.Element {
 
   // Opening a file tab: clicking the same path again focuses the existing tab (VS Code's behaviour).
   // The buffer starts as loading and gets filled by files.read. `at` is a console link's line — the
-  // editor moves there once the content is in (FileEditor's reveal effect).
-  const openFile = (path: string, at?: { line: number; col?: number }): void => {
+  // editor moves there once the content is in (FileEditor's reveal effect). `projectRoot` is the project
+  // the new tab belongs to when it is not the current one: the explorer's root, when a folder is pinned there.
+  const openFile = (path: string, at?: { line: number; col?: number }, projectRoot?: string): void => {
     const id = fileTab(path)
     if (fileTabsRef.current.some((t) => t.id === id)) {
       selectWorkbenchTabRef.current(id)
@@ -2460,7 +2465,7 @@ export default function App(): React.JSX.Element {
       }
       return
     }
-    const root = currentProjectRef.current
+    const root = projectRoot ?? currentProjectRef.current
     if (!root) return // 트리가 없는 상태에서는 파일을 열 수 없다 — 열 수단 자체가 트리다
     loadFileTab(id, path, root, at)
     // 파일 탭도 세션 탭과 같은 트리에 들어간다 — 활성 페인의 새 탭으로 열린다. 세션을 놓을 때와 같은
@@ -2606,12 +2611,13 @@ export default function App(): React.JSX.Element {
 
   /** A file the explorer or a Markdown preview opens: an image or a video in the media viewer, as a link would open it,
    *  any other file in a file tab (lib/openPath.ts). Media is admitted through the project guard first
-   *  (files.admitMedia), which is what lets the viewer load it. */
-  const openProjectFile = (path: string): void => {
+   *  (files.admitMedia), which is what lets the viewer load it. The explorer passes its own root as `projectRoot`, so a
+   *  file of a pinned folder becomes a tab of that folder; a preview and the palette leave it out (the current project). */
+  const openProjectFile = (path: string, projectRoot?: string): void => {
     void openPath(path, {
       resolve: (p) => window.api.files.admitMedia(p).then((r) => r?.path ?? null),
       openMedia,
-      openFile: (p) => openFile(p)
+      openFile: (p) => openFile(p, undefined, projectRoot)
     })
   }
 
@@ -3915,6 +3921,76 @@ export default function App(): React.JSX.Element {
 
   /** 사이드바와 실행 구성이 '어느 프로젝트인가'로 읽는 값 — 활성 탭이 이기고, 없으면 마지막 기억. */
   const currentProject = activeTabRoot ?? stickyRoot
+
+  /** 탐색기에 고정한 폴더(탭을 바꿔도 이 폴더를 보여준다). null 이면 탐색기는 지금 탭의 프로젝트를 따라간다.
+   *  탐색기와 거기서 시작한 동작만 explorerRoot 를 읽는다 — 실행 구성·Jobs·터미널·Git 패널은 currentProject 그대로다.
+   *  고정은 사람만 푼다: 지금 탭의 프로젝트와 같아져도 그대로 둔다. */
+  const [explorerPin, setExplorerPin] = useState<string | null>(null)
+  const explorerRoot = explorerRootOf(explorerPin, currentProject)
+  const explorerRootRef = useRef(explorerRoot)
+  explorerRootRef.current = explorerRoot
+  /** 탐색기 메뉴의 '예전에 연 폴더'(main 의 목록과 지금 있는지). 탐색기가 보일 때와 목록을 바꾼 뒤에만 읽는다 —
+   *  있는지 묻는 일이 잠든 공유 폴더에서는 느릴 수 있어 주기적으로 묻지 않는다. */
+  const [explorerOpened, setExplorerOpened] = useState<ExplorerFolder[]>([])
+  const loadExplorerOpened = (): void => {
+    void window.api.explorer.folders().then(setExplorerOpened, (err: unknown) => void toast.error(errText(err)))
+  }
+  const explorerShown = sidebarOpen && explorerOpen
+  useEffect(() => {
+    if (explorerShown) loadExplorerOpened()
+    // loadExplorerOpened 는 렌더의 값을 읽지 않는다: IPC 와 상태 setter 뿐이다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [explorerShown])
+  /** 고정과 풀기는 상태와 저장소를 언제나 함께 바꾼다 — 한쪽만 바뀌면 다시 켰을 때 다른 폴더가 나온다. */
+  const pinExplorer = (path: string): void => {
+    explorerPinStore.write(path)
+    setExplorerPin(path)
+  }
+  const followExplorerTab = (): void => {
+    explorerPinStore.clear()
+    setExplorerPin(null)
+  }
+  const explorerPicker: ExplorerPicker = {
+    following: currentProject,
+    pin: explorerPin,
+    // activeTabRoot 가 읽는 곳과 같은 출처 — 모두 이 컴퓨터의 폴더이고 main 이 이미 허용한다(원격 Runtime 폴더는 없다)
+    tabProjects: tabProjects(
+      [
+        ...sessions.map((s) => s.cwd),
+        ...fileTabs.map((t) => t.projectRoot),
+        ...recordTabs.map((t) => t.projectRoot),
+        ...browserTabs.map((t) => t.projectRoot),
+        ...pluginTabs.map((t) => t.projectRoot),
+        ...acpTabs.map((a) => a.route),
+        ...agentTabs.map((a) => a.route)
+      ],
+      currentProject,
+      window.api.platform
+    ),
+    opened: explorerOpened,
+    onFollow: followExplorerTab,
+    onChoose: (path) => {
+      pinExplorer(path)
+      // 예전에 연 폴더는 목록 맨 위로 올린다. 열린 탭의 프로젝트는 목록에 넣지 않는다 — 넣는 길은 대화상자 하나다
+      if (explorerOpened.some((o) => samePath(o.path, path, window.api.platform)))
+        void window.api.explorer.useFolder(path).then(loadExplorerOpened, (err: unknown) => void toast.error(errText(err)))
+    },
+    onForget: (path) => {
+      // 고정한 폴더를 목록에서 빼면 고정도 곧바로 푼다 — 빼고 나면 main 이 그 폴더를 더는 허용하지 않는다
+      if (samePath(path, explorerPin, window.api.platform)) followExplorerTab()
+      void window.api.explorer.forgetFolder(path).then(loadExplorerOpened, (err: unknown) => void toast.error(errText(err)))
+    },
+    onOpenOther: () => {
+      void window.api.explorer.openFolder().then(
+        (path) => {
+          if (path === null) return // 취소: 아무것도 바꾸지 않는다
+          pinExplorer(path)
+          loadExplorerOpened()
+        },
+        (err: unknown) => void toast.error(errText(err))
+      )
+    }
+  }
 
   /** Kubernetes kind of the open file tabs (tab icons now, the editor toolbar later). One instance here,
    *  fed a memoised path list so the hook does not ask again on every render. */
@@ -7033,8 +7109,8 @@ export default function App(): React.JSX.Element {
           <aside className="sidebar" ref={sidebarRef} style={{ width: sidebarWidth }}>
             {sidebarPane === 'explorer' ? (
               <FileExplorer
-                root={currentProject}
-                onOpenFile={openProjectFile}
+                root={explorerRoot}
+                onOpenFile={(path) => openProjectFile(path, explorerRootRef.current ?? undefined)}
                 onClose={() => void closeExplorer()}
                 stateRef={explorerTreesRef}
                 clipboardRef={explorerClipboardRef}
@@ -7054,6 +7130,7 @@ export default function App(): React.JSX.Element {
                 kubeFailed={failedKubePaths}
                 revealFolder={explorerReveal}
                 onRevealDone={(seq) => setExplorerReveal((r) => (r !== null && r.seq === seq ? null : r))}
+                picker={explorerPicker}
               />
             ) : sidebarPane === 'jobs' ? (
               <>

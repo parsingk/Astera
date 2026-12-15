@@ -2789,6 +2789,25 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 .file-explorer .panel-header h2 { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .file-explorer .panel-header h2 .fi { width: 12px; height: 12px; }
 .fx-root-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The folder picker in the header (ExplorerFolderPicker.tsx): the root's name as a button with the h2's look, a pin while
+   the explorer stays on a picked folder, and the Git picker's menu hung under the whole header. The row takes the
+   header's width (flex: 1), which is what keeps the name from being cut. The menu sits inside the h2, so it undoes the
+   h2's type. */
+.file-explorer .panel-header { position: relative; }
+.fx-head-row { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.fx-head-row .git-picker-pop { top: 34px; left: 8px; right: 8px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.fx-head-row .git-picker-menu { min-width: 0; width: 100%; }
+.fx-root-btn { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 2px 4px; margin: -2px -4px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.fx-root-btn:hover, .fx-root-btn[aria-expanded='true'] { background: var(--elevated); color: var(--text); }
+.fx-root-btn .fi { width: 12px; height: 12px; }
+.fx-root-caret { color: var(--text-faint); font-size: 9px; }
+.fx-pin { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent); cursor: pointer; flex: none; }
+.fx-pin:hover { background: var(--elevated); }
+/* No root: the note, the folders opened before as the picker's list laid flat, and 폴더 열기… */
+.fx-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 6px 12px 12px; }
+.fx-empty .empty { padding: 0; }
+.fx-empty .git-picker-menu { position: static; box-shadow: none; min-width: 0; width: 100%; }
+.fx-empty-sub { font-size: 11px; color: var(--text-faint); }
 
 /* tree selection and inline editing */
 /* Tree selection — a background alone overlaps :hover in luminance and multi-selection does not read.

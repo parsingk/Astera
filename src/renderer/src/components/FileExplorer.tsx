@@ -3,6 +3,7 @@ import { parentDir } from '../../../core/files/paths'
 import { validateName, isSubPath, canMove, canCopy } from '../../../core/files/ops'
 import { resolveFileIcon, resolveFolderIcon } from '../../../core/files/icons'
 import { FileIcon } from './FileIcon'
+import { ExplorerFolderMenu, ExplorerFolderPicker, type ExplorerPicker } from './ExplorerFolderPicker'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { LocalHistoryDialog } from './LocalHistoryDialog'
 import { RootReading, FileOpStatusLine, ROOT_SLOW_MS } from './ExplorerLoading'
@@ -163,7 +164,8 @@ export function kubeMenuItems(args: {
   }
 }
 
-/** File explorer. Root = the active session's cwd, lazy loading — files.list is called only when a folder is expanded. */
+/** File explorer. Root = the folder the App gives (the pinned folder, else the current tab's project), lazy loading —
+ *  files.list is called only when a folder is expanded. */
 export function FileExplorer({
   root,
   onOpenFile,
@@ -179,7 +181,8 @@ export function FileExplorer({
   resolveKube,
   kubeFailed,
   revealFolder,
-  onRevealDone
+  onRevealDone,
+  picker
 }: {
   root: string | null
   onOpenFile: (path: string) => void
@@ -217,6 +220,9 @@ export function FileExplorer({
   /** The request with this seq is handled (or was for another root): the App clears it, so a remount does not run it
    *  again (final review I2). */
   onRevealDone?: (seq: number) => void
+  /** The header's folder picker: what the explorer could show besides `root`, and what choosing does. The App holds
+   *  the pin; the explorer only shows the choice. */
+  picker: ExplorerPicker
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry | null } | null>(null)
@@ -1019,12 +1025,18 @@ export function FileExplorer({
             </button>
           </div>
         </header>
-        <p className="empty">{t('explorer.empty.note')}</p>
+        <div className="fx-empty">
+          <p className="empty">{t('explorer.empty.note')}</p>
+          {picker.opened.length > 0 && <span className="fx-empty-sub">{t('explorer.empty.recent')}</span>}
+          {(picker.opened.length > 0 || picker.tabProjects.length > 0) && <ExplorerFolderMenu picker={picker} follow={false} openOther={false} />}
+          <button type="button" className="primary" onClick={picker.onOpenOther}>
+            {t('explorer.empty.open')}
+          </button>
+        </div>
       </section>
     )
   }
 
-  const rootName = root.split(/[\\/]/).filter(Boolean).pop() ?? root
   return (
     <section
       className="file-explorer"
@@ -1082,11 +1094,7 @@ export function FileExplorer({
       }}
     >
       <header className="panel-header">
-        {/* The root gets the same folder icon as the tree rows — CSS shrinks it to 12px to match the header type scale (10.5px) */}
-        <h2 title={root}>
-          <FileIcon {...resolveFolderIcon(rootName, true)} />
-          <span className="fx-root-name">{rootName}</span>
-        </h2>
+        <ExplorerFolderPicker root={root} picker={picker} />
         <div className="panel-actions">
           <button
             className="icon-btn"

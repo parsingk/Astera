@@ -49,7 +49,8 @@ describe('openPath wiring', () => {
 
   it('is how the explorer and a Markdown preview open a file, admitting media through the project guard', async () => {
     const app = await read('src/renderer/src/App.tsx')
-    expect(app).toMatch(/<FileExplorer\s+root=\{currentProject\}\s+onOpenFile=\{openProjectFile\}/)
+    // The explorer's file becomes a tab of the explorer's root (a pinned folder); see App.explorerPin.test.ts
+    expect(app).toMatch(/<FileExplorer\s+root=\{explorerRoot\}\s+onOpenFile=\{\(path\) => openProjectFile\(path, explorerRootRef\.current \?\? undefined\)\}/)
     expect(app).toContain('onOpenFile={openProjectFile}\n            onSave=')
     expect(app).toMatch(/const openProjectFile = [\s\S]{0,400}window\.api\.files\.admitMedia\(/)
     expect(await read('src/main/ipc.ts')).toMatch(/ipcMain\.handle\('files\.admitMedia', [\s\S]{0,200}admitProjectMedia\(/)
