@@ -3192,7 +3192,8 @@ export default function App(): React.JSX.Element {
     return off
   }, [])
 
-  // Fully closing the explorer — the header ✕. Returns to session mode, clearing file tabs and the pin
+  // Fully closing the explorer: the header ✕. Returns to session mode, clearing the file tabs, and
+  // unpins the explorer's folder so it follows the tab again when it opens (the rail's toggle keeps the pin)
   const closeExplorer = async (): Promise<void> => {
     // The header ✕ means a full close. With dirty tabs, confirm once and then clear the file tabs and buffers too
     flushPendingEdits()
@@ -3210,6 +3211,10 @@ export default function App(): React.JSX.Element {
     )
       return
     setExplorerOpen(false)
+    // 탐색기의 상태를 다 버리는 곳이라 고정도 푼다(저장소와 함께). 확인을 기다리던 메뉴 선택도 버린다 — 닫은 뒤에 늦게 온
+    // 답이 다시 고정하지 않도록
+    dropExplorerCheck()
+    followExplorerTab()
     // 트리에 들어 있는 파일 탭도 함께 뺀다 — 남겨 두면 파일이 없는데 탭만 남는다. 하나씩 빼는 것은
     // removeTab이 빈 그룹 정리와 다음 활성 탭 선택까지 맡고 있기 때문이다
     let nextLayout = layoutRef.current

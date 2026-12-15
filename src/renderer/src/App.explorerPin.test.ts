@@ -173,6 +173,16 @@ describe('App and the explorer pin', () => {
     expect(other).toMatch(/window\.api\.explorer\.openFolder\(\)\.then\(\s*\(path\) => \{\s*if \(path === null\) return[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*dropExplorerCheck\(\)\s+pinExplorer\(path\)\s+loadExplorerOpened\(\)/)
   })
 
+  // Final review M3: the header ✕ abandons the explorer's state (file tabs, trees, undo), the pin with it; a choice still
+  // being checked is dropped too, so it does not pin after the close. The rail's toggle keeps the pin.
+  it('unpins on the full close, after the close is confirmed, and not on the toggle', () => {
+    const close = between('const closeExplorer = async (): Promise<void> => {', '\n  }\n')
+    expect(close).toMatch(/setExplorerOpen\(false\)\n(?:\s*\/\/[^\n]*\n)*\s*dropExplorerCheck\(\)\s+followExplorerTab\(\)/)
+    expect(close.indexOf('followExplorerTab()')).toBeGreaterThan(close.indexOf('confirmModal('))
+    expect(app).toMatch(/\/\/ Fully closing the explorer: the header ✕\.[^\n]*\n\s*\/\/[^\n]*unpins/)
+    expect(between('const toggleSidebar = (view: SidebarView): void => {', '\n  }\n')).not.toContain('followExplorerTab')
+  })
+
   it('changes the pin only through the helpers that keep the store and the state together', () => {
     expect(app.match(/setExplorerPin\(/g)).toHaveLength(2)
     expect(app).toMatch(/import \{ isKubeCandidate, useKubeKinds \} from '\.\/hooks\/useKubeKinds'/)

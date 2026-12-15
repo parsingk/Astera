@@ -4915,8 +4915,10 @@ export function registerIpc(
     return core.usageSession(sessionId)
   })
 
-  // File explorer: only paths under a registered session cwd are accessible, which keeps arbitrary
-  // paths from being exposed.
+  // File explorer: only paths under a known root are accessible, which keeps arbitrary paths from being
+  // exposed. The roots: a registered session's cwd, an agent terminal's, a registered worktree, a folder
+  // the person opened in the explorer (main's list, which only main's folder dialog adds to), a project
+  // visible in history, and an agent session the Host holds.
   // An exited session's cwd is allowed too (file tabs stay browsable after the session ends).
   // A project visible in history is allowed even with no session, for entering from history. The check
   // order is session cwd first (synchronous and cheap), and only on failure the history lookup (cheap,
