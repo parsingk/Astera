@@ -134,13 +134,14 @@ describe('New Session › the kind switch and the folder default', () => {
     expect(dialog).toMatch(/if \(folderAgent === null \|\| touched\.current \|\| folderAgentSettled\.current\) return/)
     expect(dialog).toContain('remember={saveDefault} onRemember={setSaveDefault} rememberAt={cwd ? (repoRoot ?? cwd) : null}')
   })
-  // Final review I2: folder B with no agent default kept folder A's agent picked
-  it("a new folder drops the old folder's agent pick and its remembered agent before the new one is read", () => {
+  // Final review I2: folder B with no agent default kept folder A's agent picked. The mac check of 1.5.9+: the person's own
+  // agent pick is not the folder's, and stays (its behaviour: NewSessionDialog.initialPick.test.ts)
+  it("a new folder drops the old folder's agent pick and its remembered agent before the new one is read, not the person's pick", () => {
     const from = dialog.indexOf('const pick = async (): Promise<void> => {')
     const body = dialog.slice(from, dialog.indexOf('\n  }\n', from))
-    expect(body).toContain('setAgentPick(null)')
+    expect(body).toContain('if (!agentPickedByPerson.current) setAgentPick(null)')
     expect(body).toContain('setFolderAgent(null)')
-    expect(body).toContain('folderAgentSettled.current = false')
+    expect(body).toContain('folderAgentSettled.current = agentPickedByPerson.current')
   })
   // Final review M2: the remembered agent is the first pick for its folder (design §8.6, when the window opens), not a pick
   // made again on every list change

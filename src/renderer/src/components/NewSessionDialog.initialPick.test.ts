@@ -192,3 +192,48 @@ describe('New Session seeded by [터미널 열기]', () => {
     expect(formOf(tree)).toBeUndefined()
   })
 })
+
+// The person's own agent pick, then a folder (the mac check of 1.5.9+, reported: Antigravity picked, a folder picked, the
+// dialog back on the Claude account). An agent the person picked stays over a folder picked after, as an account they
+// picked does, and the new folder's remembered agent does not replace it; only an agent the old folder remembered goes
+// (final review I2).
+describe('New Session, an agent picked and then a folder', () => {
+  const FOLDER_B = path.join(os.tmpdir(), 'astera-new-session-work-b')
+  const pickAgent = async (draw: () => unknown, tree: unknown, id: string): Promise<unknown> => {
+    const picker = elements(tree).find((e) => (e.props.value as { kind?: string } | undefined)?.kind !== undefined && typeof e.props.onChange === 'function' && 'groups' in e.props)!
+    ;(picker.props.onChange as (p: unknown) => void)({ kind: 'agent', id })
+    return settled(draw)
+  }
+
+  it('keeps the agent the person picked when a folder is picked after', async () => {
+    const draw = drawer({ initialKind: 'terminal' })
+    let tree = await settled(draw)
+    expect(formOf(tree)).toBeUndefined()
+    tree = await pickAgent(draw, tree, AGY.id)
+    expect(formOf(tree)?.props.agent).toEqual({ id: AGY.id, name: AGY.name })
+    tree = await pickFolder(draw, tree)
+    expect(formOf(tree)?.props.agent).toEqual({ id: AGY.id, name: AGY.name })
+    for (const f of Object.values(calls)) expect(f).not.toHaveBeenCalled()
+  })
+
+  it('keeps it over the new folder’s remembered agent too', async () => {
+    folderAgent = { id: OPC.id, kind: 'terminal' }
+    const draw = drawer({ initialKind: 'terminal' })
+    let tree = await pickAgent(draw, await settled(draw), AGY.id)
+    tree = await pickFolder(draw, tree)
+    expect(api.projects.getDefaultAgent).toHaveBeenCalled()
+    expect(formOf(tree)?.props.agent).toEqual({ id: AGY.id, name: AGY.name })
+  })
+
+  it('drops an agent only the old folder remembered when another folder is picked', async () => {
+    folderAgent = { id: OPC.id, kind: 'terminal' }
+    const draw = drawer({ initialKind: 'terminal' })
+    let tree = await pickFolder(draw, await settled(draw))
+    expect(formOf(tree)?.props.agent).toEqual({ id: OPC.id, name: OPC.name })
+    folderAgent = null
+    api.system.pickFolder.mockResolvedValueOnce(FOLDER_B)
+    tree = await pickFolder(draw, tree)
+    expect(formOf(tree)).toBeUndefined()
+  })
+})
+

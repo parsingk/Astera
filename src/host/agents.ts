@@ -24,6 +24,7 @@ import type { AgentChecksStore } from '../core/agents/agentChecksFile'
 import type { AgentSearchRecord } from '../core/agents/agentSearch'
 import { checkAgentVersion, findOnPosixPath } from '../core/acp/version'
 import { probeReviewer } from '../core/acp/probe'
+import { PROBE_FOLDER_PREFIX } from '../core/acp/probeFolders'
 import type { ReviewerProbe } from '../core/acp/probeTypes'
 import { resolveAgentCommand } from '../core/acp/spawn'
 import type { LaunchGate } from '../core/agents/launchGate'
@@ -113,7 +114,7 @@ async function locateProgram(target: { command: string; args: string[] }, platfo
 }
 
 const madeTempDir = async (): Promise<{ path: string; remove(): Promise<void> }> => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-agent-doctor-'))
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), PROBE_FOLDER_PREFIX.doctor))
   return { path: dir, remove: () => fs.rm(dir, { recursive: true, force: true }).catch(() => {}) }
 }
 

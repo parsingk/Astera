@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { pathInUseVerdict, acpSessionsForInUse, reapBeforeRemove, type PathUsers } from './pathInUse'
+import { pathInUseVerdict, acpSessionsForInUse, acpSessionRoot, reapBeforeRemove, type PathUsers } from './pathInUse'
 
 const none: PathUsers = { sessions: [], runs: [], agentTerminals: [], acpSessions: [] }
 const P = process.platform === 'win32' ? 'D:\\w\\a' : '/w/a'
@@ -74,5 +74,24 @@ describe('reapBeforeRemove', () => {
   it('keeps the folder when the Host did not answer, frees it when none runs', async () => {
     expect(await reapBeforeRemove(async () => ({ status: 504, body: {} }), main)(P)).toBe('UNKNOWN')
     expect(await reapBeforeRemove(async () => ({ status: 409, body: { code: 'HOST_NOT_RUNNING' } }), main)(P)).toBeNull()
+  })
+})
+
+// main's folder check allows the folder of each agent session the Host holds, chat or terminal, live or ended, as it does
+// a session's of its own (ipc.ts assertAllowedPath): a session started in a folder nothing else knows keeps its calls
+describe('acpSessionRoot', () => {
+  it('answers the folder of the Host\'s agent session the path is in, an ended one too', async () => {
+    const list = async () => ({ status: 200, body: [{ id: 'acp_1', title: 'g', cwd: P, alive: false }] })
+    expect(await acpSessionRoot(IN, list)).toBe(P)
+    expect(await acpSessionRoot(P, list)).toBe(P)
+  })
+  it('is null for a path in no agent session\'s folder', async () => {
+    const OUT = process.platform === 'win32' ? 'D:\\w\\b' : '/w/b'
+    expect(await acpSessionRoot(OUT, async () => ({ status: 200, body: [{ id: 'acp_1', title: 'g', cwd: P, alive: true }] }))).toBeNull()
+  })
+  it('is null with no Host, a Host that did not answer, or a throw', async () => {
+    expect(await acpSessionRoot(IN, async () => ({ status: 409, body: { code: 'HOST_NOT_RUNNING' } }))).toBeNull()
+    expect(await acpSessionRoot(IN, async () => ({ status: 504, body: { code: 'TIMEOUT' } }))).toBeNull()
+    expect(await acpSessionRoot(IN, async () => { throw new Error('x') })).toBeNull()
   })
 })

@@ -45,6 +45,23 @@ export function needsHostAcpSessions(cmd: string, args: Record<string, unknown>)
   }
 }
 
+/** A person's start of an agent session, chat or terminal, in the very folder the call names (`sessions-create --agent`,
+ *  its `cwd` the call's folder). main lets it through without its folder check (main/ipc.ts orchLocalCommand), as it starts
+ *  a Claude or Codex session in any folder the New Session dialog picked (`sessions.spawn`): picking the folder is the
+ *  person's say-so, and a folder no session, worktree or history entry knows yet is the case this exists for. Once the
+ *  Host holds the session, its folder is allowed as a session's is. A start on a past conversation is not one: it is
+ *  started from the History, through a folder already known. */
+export function startsAgentSessionIn(cmd: string, args: Record<string, unknown>, folder: string): boolean {
+  return (
+    cmd === 'sessions-create' &&
+    typeof args.agent === 'string' &&
+    args.agent !== '' &&
+    args.conversation === undefined &&
+    folder !== '' &&
+    args.cwd === folder
+  )
+}
+
 /** How long the app waits for the Host to answer `sessions-create --agent`: an agent's initialize (120 s) and its
  *  session/new (60 s, core/acp/connection.ts), with a minute for the Host. Every other ACP command keeps the app's
  *  default deadline. */
@@ -55,6 +72,11 @@ export const ACP_START_ROUTE_MS = 4 * 60_000
 export function opensPastConversation(cmd: string, args: Record<string, unknown>): boolean {
   return cmd === 'sessions-create' && args.conversation !== undefined
 }
+
+/** How long main's folder check waits for the Host's list of agent sessions (main/ipc.ts assertAllowedPath, `hostAcpFolders`).
+ *  Asked only when nothing main knows matched, so a Host that does not answer soon makes it a refusal rather than a wait as
+ *  long as a command's (15 s, core/host/unresponsive.ts). */
+export const ACP_FOLDERS_ROUTE_MS = 5_000
 
 /** How long the app waits for the Host to answer `sessions-resume` (S5 Task 11, carried from Task 10): natively, an
  *  agent's initialize (120 s) and its session/load (180 s, host/acpResume.ts ACP_LOAD_OPEN_MS); with `--checkpoint`, the

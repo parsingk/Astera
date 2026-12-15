@@ -5,6 +5,7 @@ import * as path from 'node:path'
 import { AGENT_SOURCE_IDS, agentEntryOf, agentHistorySources, agentProjectsOf } from './sources'
 import { agyHome } from './agyStore'
 import { opencodeDbPath } from './opencodeStore'
+import { DatabaseSync } from 'node:sqlite'
 
 const make = (env: Record<string, string | undefined> = {}) =>
   agentHistorySources({ env, homedir: path.join('/h', 'me'), platform: 'linux' })
@@ -87,3 +88,31 @@ describe('agent rows', () => {
     ])
   })
 })
+
+// A probe of an agent (Settings' Test, `agents doctor --probe`) opens a session in a temporary folder of its own, which the
+// agent records in its store and the probe then removes: not a project, so no list shows it (mac check of 1.5.9+)
+describe("a probe's session", () => {
+  it('is left out of the list, so no History row or project names its gone folder', async () => {
+    const home = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'astera-src-'))
+    try {
+      const tmp = path.join(home, 'T')
+      const db = path.join(home, 'oc.db')
+      const d = new DatabaseSync(db)
+      d.exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+        CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+        CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, session_id TEXT, type TEXT, data TEXT, PRIMARY KEY (message_id, ordinal))`)
+      const s = d.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?)')
+      s.run('ses_work', null, path.join(home, 'work'), 'Work', 1796871072832, null)
+      s.run('ses_test', null, path.join(tmp, 'astera-reviewer-test-b41WIs'), '', 1796871072000, null)
+      s.run('ses_doctor', null, path.join(tmp, 'astera-agent-doctor-OXOneE'), '', 1796871071000, null)
+      d.close()
+      const oc = agentHistorySources({ env: { OPENCODE_DB: db }, homedir: home, platform: process.platform, tmpdirs: [tmp] })[1]
+      const list = await oc.list()
+      expect(list.map((c) => c.id)).toEqual(['ses_work'])
+      expect(agentProjectsOf(oc, list).map((p) => p.name)).toEqual(['work'])
+    } finally {
+      await fs.promises.rm(home, { recursive: true, force: true })
+    }
+  })
+})
+

@@ -27,10 +27,12 @@ export function renamedRow(row: EnvRow, name: string, stored: readonly string[])
   return { ...row, name, stored: row.secret && stored.includes(name.trim()) }
 }
 
-/** `row` made secret or plain. The value empties either way, so a secret typed never turns into a plain value that the
- *  settings file would keep, and a plain value is not sent as a secret unseen. */
+/** `row` made secret or plain. Made secret, it keeps the value: a person types the value and then ticks the box, and what
+ *  they typed, in plain sight a moment ago, is the secret (the field hides it, and the save writes it to the store, never
+ *  to the settings file). Made plain, it empties, so a secret typed never turns into a plain value the settings file would
+ *  keep. */
 export function secretToggled(row: EnvRow, secret: boolean, stored: readonly string[]): EnvRow {
-  return { name: row.name, secret, value: '', stored: secret && stored.includes(row.name.trim()) }
+  return { name: row.name, secret, value: secret ? row.value : '', stored: secret && stored.includes(row.name.trim()) }
 }
 
 const SECRET_PROBLEM = { empty: 'secret-empty', 'too-long': 'secret-too-long', invalid: 'secret-invalid' } as const

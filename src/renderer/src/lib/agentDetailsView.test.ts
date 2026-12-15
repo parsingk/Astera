@@ -102,15 +102,29 @@ describe('the dialog’s row edits', () => {
     expect(renamedRow(plain('A'), 'MY_API_KEY', ['MY_API_KEY']).stored).toBe(false)
   })
 
-  it('turning secret on or off empties the value, so a typed secret never becomes a plain value', () => {
+  it('turning secret off empties the value, so a typed secret never becomes a plain value', () => {
     expect(secretToggled({ name: 'MY_API_KEY', secret: true, value: 'typed-secret', stored: true }, false, ['MY_API_KEY'])).toEqual({
       name: 'MY_API_KEY',
       secret: false,
       value: '',
       stored: false
     })
-    expect(secretToggled(plain('MY_API_KEY', 'shown'), true, ['MY_API_KEY'])).toEqual({ name: 'MY_API_KEY', secret: true, value: '', stored: true })
-    expect(secretToggled(plain('NEW', 'shown'), true, ['MY_API_KEY']).stored).toBe(false)
+  })
+
+  // A person types the value, then ticks 비밀: what they typed is the secret, not a field to type again (mac check, 1.5.9+)
+  it('turning secret on keeps the value typed, now hidden', () => {
+    expect(secretToggled(plain('MY_API_KEY', 'shown'), true, ['MY_API_KEY'])).toEqual({ name: 'MY_API_KEY', secret: true, value: 'shown', stored: true })
+    expect(secretToggled(plain('NEW', 'shown'), true, ['MY_API_KEY'])).toEqual({ name: 'NEW', secret: true, value: 'shown', stored: false })
+    expect(secretToggled(plain('NEW', ''), true, [])).toEqual({ name: 'NEW', secret: true, value: '', stored: false })
+  })
+
+  it('a value typed and then made secret is saved as a secret write, never as a plain value', () => {
+    const rows: EnvRow[] = [secretToggled(plain('NEW_KEY', 'typed-first'), true, [])]
+    const change = detailsChange({ ...R, env: [] }, rows)
+    expect(change.ok).toBe(true)
+    if (!change.ok) return
+    expect(change.next.env).toEqual([{ name: 'NEW_KEY', secret: true }])
+    expect(change.secrets).toEqual([{ id: R.id, name: 'NEW_KEY', value: 'typed-first' }])
   })
 })
 
