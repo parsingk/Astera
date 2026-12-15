@@ -3889,13 +3889,21 @@ export default function App(): React.JSX.Element {
     // provider 의 JSONL 이 없어 history 에 없고, 따라서 knownProjectPaths() 에도 없다. files.list 는
     // 탐색기가 이 루트로 어차피 부르는 호출이라, 존재와 허용을 한 번에 답한다. 거부되면 키를 버린다
     // — 그러지 않으면 사이드바의 네 가지가 켤 때마다 '허용되지 않은 경로입니다'를 받는다.
+    // 같은 값의 확인이 아직 나가 있으면 포커스가 또 묻지 않는다. 잠든 공유 폴더의 readdir 는 OS 가 포기할 때까지(수십 초)
+    // 답하지 않고, 포커스마다 하나씩 쌓이면 main 의 파일 입출력 스레드를 다 잡아 앱의 모든 파일 호출이 멈춘다
+    const probing = new Set<string>()
     const probe = (): void => {
       const stored = sticky.read()
-      if (!stored) return
+      if (!stored || probing.has(stored)) return
+      probing.add(stored)
       void window.api.files.list(stored).then(
         // 복원이 도착하기 전에 활성 탭이 정한 값이 있으면 그쪽이 이긴다 (탭이 있는 채로 시작한 경우)
-        () => setStickyRoot((prev) => prev ?? stored),
         () => {
+          probing.delete(stored)
+          setStickyRoot((prev) => prev ?? stored)
+        },
+        () => {
+          probing.delete(stored)
           // **메모리의 값도 함께 버린다.** 마운트에서만 확인하던 동안, 앱이 켜져 있는 사이에 폴더가
           // 사라지면 stickyRoot 는 낡은 채로 남았고 currentProject 가 그것을 가리켰다 — 그 상태에서
           // 만든 Run 은 cwd 가 없는 폴더라 워커를 띄울 때마다 실패했다(실제로 그렇게 보고됐다).
@@ -3967,14 +3975,19 @@ export default function App(): React.JSX.Element {
   // 되살린다 — 앱 밖에서 지워지거나 이름이 바뀐 폴더, 잠든 공유 폴더는 거부되고, 그때 고정을 풀고 한 번 알린다.
   // 저장소를 그 자리에서 비우므로 다음 포커스에는 확인할 것이 없어 같은 알림이 되풀이되지 않는다.
   useEffect(() => {
+    // 같은 값의 확인이 아직 나가 있으면 포커스가 또 묻지 않는다(위 stickyRoot 의 확인과 같은 이유: 잠든 공유 폴더)
+    const probing = new Set<string>()
     const probePin = (): void => {
       const stored = explorerPinStore.read()
-      if (!stored) return
+      if (!stored || probing.has(stored)) return
+      probing.add(stored)
       void window.api.files.list(stored).then(
         () => {
+          probing.delete(stored)
           if (explorerPinStore.read() === stored) pinExplorer(stored)
         },
         () => {
+          probing.delete(stored)
           // 저장소가 지금의 고정이다(상태와 언제나 함께 바뀐다). 답을 기다리는 사이 사람이 고른 다른 폴더나 풀어 둔 고정은 건드리지 않는다
           if (explorerPinStore.read() !== stored) return
           followExplorerTab()

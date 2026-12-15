@@ -207,15 +207,36 @@ describe('App and the explorer pin', () => {
   // and a later answer never undoes a pin the person changed meanwhile
   it('restores the pin after a probe at start and on focus, and drops it once with a toast when refused', () => {
     const effect = between('const probePin = (): void => {', '}, [])')
-    expect(effect).toMatch(/const stored = explorerPinStore\.read\(\)\s+if \(!stored\) return\s+void window\.api\.files\.list\(stored\)\.then\(/)
-    expect(effect).toMatch(/\(\) => \{\s*if \(explorerPinStore\.read\(\) === stored\) pinExplorer\(stored\)\s*\}/)
+    // The in-flight guard around the call is pinned below (final review I2)
+    expect(effect).toMatch(/const stored = explorerPinStore\.read\(\)\s+if \(!stored \|\| probing\.has\(stored\)\) return\s+probing\.add\(stored\)\s+void window\.api\.files\.list\(stored\)\.then\(/)
+    expect(effect).toMatch(/\(\) => \{\s*probing\.delete\(stored\)\s+if \(explorerPinStore\.read\(\) === stored\) pinExplorer\(stored\)\s*\}/)
     expect(effect).toMatch(/if \(explorerPinStore\.read\(\) !== stored\) return\n(?:\s*\/\/[^\n]*\n)*\s*followExplorerTab\(\)\s+toast\.info\(tRef\.current\('explorer\.pinLost'\)\)/)
     expect(effect).toMatch(/probePin\(\)\n(?:\s*\/\/[^\n]*\n)*\s*window\.addEventListener\('focus', probePin\)\s+return \(\) => window\.removeEventListener\('focus', probePin\)/)
     // Registered once at mount, so the note reads the current language through tRef, never the mount-time t
     expect(app.match(/toast\.info\(tRef\.current\('explorer\.pinLost'\)\)/g)).toHaveLength(1)
     expect(effect).not.toMatch(/[^.\w]t\('explorer\.pinLost'\)/)
-    // The current project's own probe is left as it was
-    expect(app).toContain("() => setStickyRoot((prev) => prev ?? stored),")
+    // The current project's own probe keeps its rule: a value a tab set meanwhile wins
+    expect(app).toMatch(/\(\) => \{\s*probing\.delete\(stored\)\s+setStickyRoot\(\(prev\) => prev \?\? stored\)\s*\}/)
+  })
+
+  // Final review I2: on a pinned share gone to sleep each focus started another readdir that waits out the OS timeout,
+  // and a few of them fill main's file I/O threads. A focus while a probe of the same stored value is out does nothing;
+  // the remembered project's probe has the same shape and the same guard.
+  it('keeps one probe in flight per stored value, for the pin and for the remembered project', () => {
+    expect(app).toMatch(/const probing = new Set<string>\(\)\s+const probePin = \(\): void => \{/)
+    const pin = between('const probePin = (): void => {', '}, [])')
+    expect(pin).toMatch(/const stored = explorerPinStore\.read\(\)\s+if \(!stored \|\| probing\.has\(stored\)\) return\s+probing\.add\(stored\)\s+void window\.api\.files\.list\(stored\)\.then\(/)
+    expect(pin).toMatch(/\(\) => \{\s*probing\.delete\(stored\)\s+if \(explorerPinStore\.read\(\) === stored\) pinExplorer\(stored\)/)
+    expect(pin).toMatch(/\(\) => \{\s*probing\.delete\(stored\)\n(?:\s*\/\/[^\n]*\n)*\s*if \(explorerPinStore\.read\(\) !== stored\) return/)
+
+    expect(app).toMatch(/const probing = new Set<string>\(\)\s+const probe = \(\): void => \{/)
+    const remembered = between('const probe = (): void => {', '}, [])')
+    expect(remembered).toMatch(/const stored = sticky\.read\(\)\s+if \(!stored \|\| probing\.has\(stored\)\) return\s+probing\.add\(stored\)\s+void window\.api\.files\.list\(stored\)\.then\(/)
+    expect(remembered).toMatch(/\(\) => \{\s*probing\.delete\(stored\)\s+setStickyRoot\(\(prev\) => prev \?\? stored\)\s*\}/)
+    expect(remembered).toMatch(/\(\) => \{\s*probing\.delete\(stored\)\n(?:\s*\/\/[^\n]*\n)*\s*sticky\.clear\(\)/)
+    // Each probe adds and deletes in its own effect only
+    expect(app.match(/probing\.add\(stored\)/g)).toHaveLength(2)
+    expect(app.match(/probing\.delete\(stored\)/g)).toHaveLength(4)
   })
 
   it("shows a failed call with the explorer's toast for IPC errors", () => {
