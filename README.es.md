@@ -24,10 +24,10 @@
 <div align="center">
 <table>
 <tr>
-<td align="center" width="160"><img src="assets/agents/claude-code.svg" width="48" height="48" alt="" /><br /><b>Claude Code</b></td>
-<td align="center" width="160"><img src="assets/agents/codex.svg" width="48" height="48" alt="" /><br /><b>Codex</b></td>
-<td align="center" width="160"><img src="assets/agents/antigravity.svg" width="48" height="48" alt="" /><br /><b>Google Antigravity</b></td>
-<td align="center" width="160"><img src="assets/agents/opencode.svg" width="48" height="48" alt="" /><br /><b>OpenCode</b></td>
+<td align="center" valign="middle" width="160"><img src="assets/agents/claude-code.svg" width="48" height="48" alt="" /><br /><b>Claude Code</b></td>
+<td align="center" valign="middle" width="160"><img src="assets/agents/codex.svg" width="48" height="48" alt="" /><br /><b>Codex</b></td>
+<td align="center" valign="middle" width="160"><img src="assets/agents/antigravity.svg" width="48" height="48" alt="" /><br /><b>Antigravity</b></td>
+<td align="center" valign="middle" width="160"><img src="assets/agents/opencode.svg" width="48" height="48" alt="" /><br /><b>OpenCode</b></td>
 </tr>
 </table>
 
