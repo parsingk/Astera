@@ -92,7 +92,7 @@ describe('App and the explorer pin', () => {
 
   it('follows the tab, pins a chosen folder and marks an opened one used', () => {
     const picker = pickerObject()
-    expect(picker).toMatch(/onFollow: \(\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*explorerChooseSeqRef\.current \+= 1\s+followExplorerTab\(\)\s*\},/)
+    expect(picker).toMatch(/onFollow: \(\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*dropExplorerCheck\(\)\s+followExplorerTab\(\)\s*\},/)
     const choose = picker.slice(picker.indexOf('onChoose:'), picker.indexOf('onForget:'))
     expect(choose).toMatch(/pinExplorer\(path\)/)
     expect(choose).toMatch(/if \(explorerOpened\.some\(\(o\) => samePath\(o\.path, path, window\.api\.platform\)\)\)\s*void window\.api\.explorer\.useFolder\(path\)\.then\(loadExplorerOpened,/)
@@ -106,24 +106,37 @@ describe('App and the explorer pin', () => {
     expect(app).toContain('const explorerChooseSeqRef = useRef(0)')
     const picker = pickerObject()
     const choose = picker.slice(picker.indexOf('onChoose:'), picker.indexOf('onForget:'))
-    expect(choose).toMatch(/const seq = \+\+explorerChooseSeqRef\.current\n(?:\s*\/\/[^\n]*\n)*\s*void window\.api\.files\.list\(path\)\.then\(/)
-    expect(choose).toMatch(/\(\) => \{\s*if \(seq !== explorerChooseSeqRef\.current\) return\s+pinExplorer\(path\)/)
-    expect(choose).toMatch(/\(\) => \{\s*(?:\/\/[^\n]*\n\s*)*if \(seq !== explorerChooseSeqRef\.current\) return\s+followExplorerTab\(\)\s+toast\.info\(t\('explorer\.pinLost'\)\)\s+loadExplorerOpened\(\)\s*\}/)
+    expect(choose).toMatch(/const seq = \+\+explorerChooseSeqRef\.current\n(?:\s*\/\/[^\n]*\n)*\s*setExplorerChecking\(path\)\s+void window\.api\.files\.list\(path\)\.then\(/)
+    expect(choose).toMatch(/\(\) => \{\s*if \(seq !== explorerChooseSeqRef\.current\) return\s+setExplorerChecking\(null\)\s+pinExplorer\(path\)/)
+    expect(choose).toMatch(/\(\) => \{\s*(?:\/\/[^\n]*\n\s*)*if \(seq !== explorerChooseSeqRef\.current\) return\s+setExplorerChecking\(null\)\s+followExplorerTab\(\)\s+toast\.info\(t\('explorer\.pinLost'\)\)\s+loadExplorerOpened\(\)\s*\}/)
     expect(choose.indexOf('files.list(path)')).toBeLessThan(choose.indexOf('pinExplorer(path)'))
     expect(choose.match(/pinExplorer\(/g)).toHaveLength(1)
   })
 
   // The person's latest choice in the menu wins over a check still in flight (a share waking up can take seconds):
-  // following the tab and a folder picked in the dialog drop it too, while a cancelled dialog changes nothing. Taking a
-  // folder off the list (×) drops it as well, so a check answering after main stopped allowing the folder never pins it.
-  it('lets the latest menu choice win over a check still in flight, and a × cancels it', () => {
+  // following the tab and a folder picked in the dialog drop it too, while a cancelled dialog changes nothing.
+  it('lets the latest menu choice win over a check still in flight', () => {
     const picker = pickerObject()
     const other = picker.slice(picker.indexOf('onOpenOther:'))
-    expect(other).toMatch(/if \(path === null\) return[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*explorerChooseSeqRef\.current \+= 1\s+pinExplorer\(path\)/)
+    expect(other).toMatch(/if \(path === null\) return[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*dropExplorerCheck\(\)\s+pinExplorer\(path\)/)
+  })
+
+  // Final review M1: a × on one folder dropped a pending check of another, and that choice then did nothing, with no
+  // word. Only a × on the folder being checked drops its check, so a check answering after main stopped allowing that
+  // folder never pins it.
+  it('drops a pending check on a × only when it is for the same folder', () => {
+    expect(app).toContain('const [explorerChecking, setExplorerChecking] = useState<string | null>(null)')
+    expect(between('const dropExplorerCheck = (): void => {', '\n  }\n')).toMatch(/explorerChooseSeqRef\.current \+= 1\s+setExplorerChecking\(null\)/)
+    const picker = pickerObject()
     const forget = picker.slice(picker.indexOf('onForget:'), picker.indexOf('onOpenOther:'))
-    expect(forget).toMatch(/explorerChooseSeqRef\.current \+= 1/)
-    expect(forget.indexOf('explorerChooseSeqRef.current += 1')).toBeLessThan(forget.indexOf('forgetFolder('))
-    expect(app.match(/explorerChooseSeqRef\.current \+= 1/g)).toHaveLength(3)
+    expect(forget).toMatch(/if \(samePath\(path, explorerChecking, window\.api\.platform\)\) dropExplorerCheck\(\)/)
+    expect(forget.indexOf('dropExplorerCheck()')).toBeLessThan(forget.indexOf('forgetFolder('))
+    expect(forget).not.toContain('explorerChooseSeqRef')
+    // An answer that is still the latest leaves nothing pending
+    const choose = picker.slice(picker.indexOf('onChoose:'), picker.indexOf('onForget:'))
+    expect(choose.match(/if \(seq !== explorerChooseSeqRef\.current\) return\s+setExplorerChecking\(null\)/g)).toHaveLength(2)
+    // A check is dropped in one place, which also says nothing is pending
+    expect(app.match(/explorerChooseSeqRef\.current \+= 1/g)).toHaveLength(1)
   })
 
   // Review Focus 2: taking the pinned folder off the list unpins at once, so the explorer never sits on a folder main
@@ -141,7 +154,7 @@ describe('App and the explorer pin', () => {
   it("opens another folder with main's dialog, pins the answer and reads the list again; a cancel changes nothing", () => {
     const picker = pickerObject()
     const other = picker.slice(picker.indexOf('onOpenOther:'))
-    expect(other).toMatch(/window\.api\.explorer\.openFolder\(\)\.then\(\s*\(path\) => \{\s*if \(path === null\) return[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*explorerChooseSeqRef\.current \+= 1\s+pinExplorer\(path\)\s+loadExplorerOpened\(\)/)
+    expect(other).toMatch(/window\.api\.explorer\.openFolder\(\)\.then\(\s*\(path\) => \{\s*if \(path === null\) return[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*dropExplorerCheck\(\)\s+pinExplorer\(path\)\s+loadExplorerOpened\(\)/)
   })
 
   it('changes the pin only through the helpers that keep the store and the state together', () => {
