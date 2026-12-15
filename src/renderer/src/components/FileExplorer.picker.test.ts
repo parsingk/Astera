@@ -277,4 +277,13 @@ describe('the picker styles', () => {
     expect(styles).toContain('.file-explorer .panel-header > .git-picker-pop { top: 34px; left: 8px; right: 8px; }')
     expect(styles).not.toContain('.fx-head-row .git-picker-pop')
   })
+
+  // Screen check: in a 360px-high window ten folders pushed 다른 폴더 열기… under the status bar (the pop's top ~68px plus
+  // a 320px menu). The explorer's menu stays inside the window and scrolls; the Git panel's picker and the empty
+  // explorer's flat list keep their own height
+  it("keeps the explorer's menu inside a short window, and leaves the other picker menus as they are", () => {
+    expect(styles).toMatch(/\.file-explorer \.panel-header > \.git-picker-pop \.git-picker-menu \{[^}]*max-height: min\(320px, calc\(100vh - 112px\)\);/)
+    expect(styles).toMatch(/\n\.git-picker-menu \{[^}]*max-height: 320px;/)
+    expect(/\.fx-empty \.git-picker-menu \{([^}]*)\}/.exec(styles)?.[1]).not.toContain('max-height')
+  })
 })

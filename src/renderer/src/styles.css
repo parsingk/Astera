@@ -2792,11 +2792,12 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 /* The folder picker in the header (ExplorerFolderPicker.tsx): the root's name as a button with the h2's look, a pin while
    the explorer stays on a picked folder, and the Git picker's menu hung under the whole header, beside the h2 (not in
    it, so the heading holds only the name). The row takes the header's width (flex: 1), which is what keeps the name
-   from being cut. */
+   from being cut. The menu's height keeps inside a short window (the pop's top ~68px, the status bar ~32px and a
+   margin), so a long list scrolls and 다른 폴더 열기… stays in view; the main window has no minimum height. */
 .file-explorer .panel-header { position: relative; }
 .fx-head-row { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
 .file-explorer .panel-header > .git-picker-pop { top: 34px; left: 8px; right: 8px; }
-.file-explorer .panel-header > .git-picker-pop .git-picker-menu { min-width: 0; width: 100%; }
+.file-explorer .panel-header > .git-picker-pop .git-picker-menu { min-width: 0; width: 100%; max-height: min(320px, calc(100vh - 112px)); }
 .fx-root-btn { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 2px 4px; margin: -2px -4px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
 .fx-root-btn:hover, .fx-root-btn[aria-expanded='true'] { background: var(--elevated); color: var(--text); }
 .fx-root-btn .fi { width: 12px; height: 12px; }
