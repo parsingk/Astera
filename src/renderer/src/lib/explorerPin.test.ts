@@ -54,6 +54,10 @@ describe('tabProjects', () => {
   it('lists each folder once, in first-seen order, without the current one, empties or case and slash twins', () => {
     expect(mod.tabProjects(['D:\\a', 'd:\\a\\', null, '', 'D:\\b', 'D:\\c'], 'D:\\c', 'win32')).toEqual(['D:\\a', 'D:\\b'])
   })
+
+  it('keeps case-different folders apart on linux', () => {
+    expect(mod.tabProjects(['/a', '/A', '/b'], null, 'linux')).toEqual(['/a', '/A', '/b'])
+  })
 })
 
 describe('samePath', () => {

@@ -59,7 +59,9 @@ export function tabProjects(roots: Array<string | null | undefined>, current: st
 }
 
 /** Whether revealing `folder` (a terminal link) can happen inside the pinned folder, so the pin stays. Uses
- *  folderLink's rule (Windows case, a root's trailing separator) because the renderer cannot import core/files/tree. */
+ *  folderLink's rule (Windows case, a root's trailing separator) because the renderer cannot import core/files/tree.
+ *  It is the terminal folder links' rule (folderLink.ts), so a reveal and a folder link agree on what lies under the pin;
+ *  it decides Windows case from the path's own spelling, not from a platform argument. */
 export function revealKeepsPin(pin: string, folder: string): boolean {
   return folderLinkAction(folder, pin).kind === 'explorer'
 }
