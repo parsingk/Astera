@@ -1005,9 +1005,12 @@ describe('auto-update', () => {
     await fs.writeFile(path.join(registry, 'index.json'), text)
     await fs.writeFile(path.join(registry, 'index.json.sig'), signIndex(Buffer.from(text), 'main', key.privateKeyPem))
   }
+  /** What the manager `watching` made last logged: a check that did nothing says why there (checked). */
+  let watchLogs: string[] = []
   const watching = (o: { copy?: (src: string, dest: string) => Promise<void>; audit?: Parameters<typeof createPluginManager>[0]['audit'] } = {}) => {
     const ticks: (() => void)[] = []
     const logs: string[] = []
+    watchLogs = logs
     const audits: Audited[] = []
     const m = createPluginManager({
       profileDir: profile,
@@ -1028,9 +1031,14 @@ describe('auto-update', () => {
     expect((await manager.catalogInstall({ id: ID, version, grant, expect: await expectOf(version) })).status).toBe(200)
     expect(body(await manager.autoUpdate({ id: ID, on: true }))).toMatchObject({ autoUpdate: true, changed: true })
   }
-  /** Waits until the manager's catalog has read index `sequence`, and a moment for what the check does after. */
+  /** Waits until the manager's catalog has read index `sequence`, and a moment for what the check does after. One that
+   *  never gets there fails with what the manager logged, so a check that did nothing names why. */
   const checked = async (m: PluginManager, sequence: number): Promise<void> => {
-    await eventually(async () => expect(body(await m.catalog({})).sequence).toBe(sequence))
+    try {
+      await eventually(async () => expect(body(await m.catalog({})).sequence).toBe(sequence))
+    } catch (e) {
+      throw new Error(`${e instanceof Error ? e.message : String(e)}; the manager logged: ${watchLogs.join(' | ') || 'nothing'}`)
+    }
     await new Promise((r) => setTimeout(r, 150))
   }
 

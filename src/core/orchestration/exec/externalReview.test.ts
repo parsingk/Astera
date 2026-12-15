@@ -15,7 +15,7 @@ import { applyWorkerDone, createJob, createTask, emptyState, openDispatch, start
 import { planCancel } from '../cancelTask'
 import { repairCountOf, reviewRoundOf } from '../convergence'
 import { nodeProcFactory } from '../../sessions/nodeProcFactory'
-import { removeFixture, waitPidsGone } from '../../testFixtures'
+import { killIfAlive, removeFixture, waitPidsGone } from '../../testFixtures'
 import { resolveAgentCommand } from '../../acp/spawn'
 import { VERDICT_RETRY_PROMPT } from './externalVerdict'
 import type { ExternalReviewer, ReviewerSettings } from '../../settings/externalReviewers'
@@ -64,7 +64,7 @@ const rigs: { start: { disposeExternal(): void } }[] = []
 afterEach(async () => {
   for (const r of rigs.splice(0)) r.start.disposeExternal()
   // Only processes this test file spawned: killed if still alive, then waited for, before their folder goes
-  for (const pid of pids) if (pid > 0 && alive(pid)) process.kill(pid)
+  for (const pid of pids) killIfAlive(pid)
   await waitPidsGone(pids)
   pids.clear()
   for (const d of dirs.splice(0)) await removeFixture(d)
