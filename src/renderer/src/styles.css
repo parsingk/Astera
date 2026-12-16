@@ -2787,7 +2787,8 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 .fx-refreshing { transform-origin: 50% 50%; animation: cm-spin .8s linear infinite; }
 .fx-reading { display: flex; align-items: center; gap: 6px; padding-left: 12px; }
 /* In the tree this is the rootReading row: padding, dots, gap and the 16px line add up to explorerRows.ts's
-   ROOT_READING_H (160), so change them together */
+   ROOT_READING_H (160), so change them together. A sidebar dragged to its narrowest can wrap a longer translation
+   to two lines; the block then runs 16px past its row, which overlaps nothing, since that row is always the tree's last */
 .fx-reading-block { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 96px 12px 12px; font-size: 12px; line-height: 16px; color: var(--text-faint); text-align: center; }
 /* git status could not be checked — the kept badges are the last answer, so they are dimmed */
 .fx-git-stale { flex: none; overflow: hidden; text-overflow: ellipsis; }
@@ -2813,8 +2814,9 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 .fx-root-caret { color: var(--text-faint); font-size: 9px; }
 .fx-pin { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent); cursor: pointer; flex: none; }
 .fx-pin:hover { background: var(--elevated); }
-/* No root: the note, the folders opened before as the picker's list laid flat, and 폴더 열기… */
-.fx-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 6px 12px 12px; }
+/* No root: the note, the folders opened before as the picker's list laid flat, and 폴더 열기…. .file-explorer clips, so in
+   a short window this scrolls (and the list, which scrolls itself, gives up height first): 폴더 열기… stays reachable */
+.fx-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 6px 12px 12px; flex: 1; min-height: 0; overflow-y: auto; }
 .fx-empty .empty { padding: 0; }
 .fx-empty .git-picker-menu { position: static; box-shadow: none; min-width: 0; width: 100%; }
 .fx-empty-sub { font-size: 11px; color: var(--text-faint); }

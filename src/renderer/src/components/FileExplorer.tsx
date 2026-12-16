@@ -293,15 +293,8 @@ export function FileExplorer({
   // A refresh keeps the tree on screen, so this is the one sign it is working: the icon turns while the root is
   // read again. tree.loading lags a read by ROW_SPINNER_DELAY_MS, so a quick refresh does not flicker it.
   const refreshing = root !== null && tree.loading.has(root)
-  const [rootSlow, setRootSlow] = useState(false)
-  useEffect(() => {
-    setRootSlow(false)
-    if (!rootPending) return
-    const timer = setTimeout(() => setRootSlow(true), ROOT_SLOW_MS)
-    return () => clearTimeout(timer)
-  }, [rootPending, root])
   // A tab's project chosen in the picker is checked before it is pinned (App's onChoose), which on a share can take as
-  // long as the OS timeout. Past ROOT_SLOW_MS the explorer shows the same reading line, until the check answers.
+  // long as the OS timeout. Past ROOT_SLOW_MS the explorer shows the same reading indicator, until the check answers.
   const [checkingSlow, setCheckingSlow] = useState(false)
   useEffect(() => {
     setCheckingSlow(false)
@@ -309,6 +302,17 @@ export function FileExplorer({
     const timer = setTimeout(() => setCheckingSlow(true), ROOT_SLOW_MS)
     return () => clearTimeout(timer)
   }, [picker.checking])
+  const [rootSlow, setRootSlow] = useState(false)
+  useEffect(() => {
+    // A slow check that has just pinned this root (or, refused, sent the explorer back to a root not read yet) hands its
+    // indicator straight over: this read continues the same wait, so the dots do not go blank for ROOT_SLOW_MS between
+    setRootSlow(rootPending && checkingSlow)
+    if (!rootPending) return
+    const timer = setTimeout(() => setRootSlow(true), ROOT_SLOW_MS)
+    return () => clearTimeout(timer)
+    // checkingSlow is this render's value, read when the root changes: following it would restart the wait as it clears
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rootPending, root])
 
   // git status for the tree rows — the hook re-queries on its own when root changes
   const gitStatus = useGitStatus(root)
@@ -1151,7 +1155,7 @@ export function FileExplorer({
       )}
       {/* A delete or paste past OP_STATUS_DELAY_MS: what it is doing and how many entries so far */}
       <FileOpStatusLine status={ops.opStatus} />
-      {/* A chosen folder still being checked: the reading line in place of the tree. The tree stays mounted, hidden, so
+      {/* A chosen folder still being checked: the reading indicator in place of the tree. The tree stays mounted, hidden, so
           its size observer and keys are there when the check ends */}
       {checkingSlow && <RootReading slow />}
       <div

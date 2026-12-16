@@ -132,7 +132,7 @@ describe("the current project's watch", () => {
 })
 
 // Final review M2: a tab's project chosen in the menu is checked before it is pinned, which on a share can take as long
-// as the OS timeout. Past ROOT_SLOW_MS the explorer shows the reading line its root's slow first read shows, in place of
+// as the OS timeout. Past ROOT_SLOW_MS the explorer shows the reading indicator its root's slow first read shows, in place of
 // the tree, until the check answers either way (the App clears picker.checking then).
 describe('a chosen folder being checked', () => {
   it('takes the check from the picker', () => {
@@ -146,7 +146,16 @@ describe('a chosen folder being checked', () => {
     expect(explorer.indexOf('setCheckingSlow(false)')).toBeLessThan(explorer.indexOf('\n  if (!root) {\n'))
   })
 
-  it('shows the reading line in place of the tree, keeping the tree mounted, and in the empty explorer', () => {
+  // Whole-branch review: a slow check that pins its folder used to leave ROOT_SLOW_MS of blank explorer before the root's
+  // own first read (the same wait, continued) brought the dots back. The root's read takes the indicator over at once.
+  it("hands a slow check's indicator straight to the pinned root's first read", () => {
+    const effect = body(explorer, 'const [rootSlow, setRootSlow] = useState(false)\n  useEffect(() => {', '}, [rootPending, root])')
+    // The first thing the effect does when the root changes: no reset to false while a slow check's dots are showing
+    expect(effect).toMatch(/useEffect\(\(\) => \{\n(?: {4}\/\/[^\n]*\n)* {4}setRootSlow\(rootPending && checkingSlow\)\n {4}if \(!rootPending\) return\n/)
+    expect(explorer.indexOf('const [checkingSlow, setCheckingSlow] = useState(false)')).toBeLessThan(explorer.indexOf('const [rootSlow, setRootSlow] = useState(false)'))
+  })
+
+  it('shows the reading indicator in place of the tree, keeping the tree mounted, and in the empty explorer', () => {
     const tree = body(explorer, '<FileOpStatusLine status={ops.opStatus} />', 'ref={treeRef}')
     expect(tree).toMatch(/\{checkingSlow && <RootReading slow \/>\}\s*<div\s+className=\{`fx-tree/)
     expect(tree).toMatch(/hidden=\{checkingSlow\}/)
@@ -340,5 +349,11 @@ describe('the picker styles', () => {
     expect(styles).toMatch(/\.file-explorer \.panel-header > \.git-picker-pop \.git-picker-menu \{[^}]*max-height: min\(320px, calc\(100vh - 112px\)\);/)
     expect(styles).toMatch(/\n\.git-picker-menu \{[^}]*max-height: 320px;/)
     expect(/\.fx-empty \.git-picker-menu \{([^}]*)\}/.exec(styles)?.[1]).not.toContain('max-height')
+  })
+
+  // Whole-branch review: .file-explorer clips (overflow: hidden), so in a short window a long list of folders opened
+  // before, or the reading indicator over it, pushed 폴더 열기… out of reach. The empty explorer scrolls instead.
+  it('lets the empty explorer scroll in a short window, so 폴더 열기… stays reachable', () => {
+    expect(styles).toMatch(/\n\.fx-empty \{[^}]*flex: 1;[^}]*min-height: 0;[^}]*overflow-y: auto;/)
   })
 })

@@ -122,7 +122,7 @@ describe('App and the explorer pin', () => {
 
   // Final review M2: the menu closed and nothing showed while a choice was checked, for as long as a share takes to
   // answer. An opened folder the menu found present pins at once (main lists it, so it allows it); a tab's project keeps
-  // its check, and the explorer shows its reading line while that check runs past ROOT_SLOW_MS.
+  // its check, and the explorer shows its reading indicator while that check runs past ROOT_SLOW_MS.
   it("pins a present opened folder at once, and tells the explorer while a tab's project is checked", () => {
     const picker = pickerObject()
     const choose = picker.slice(picker.indexOf('onChoose:'), picker.indexOf('onForget:'))
@@ -142,7 +142,7 @@ describe('App and the explorer pin', () => {
     expect(other).toMatch(/if \(path === null\) return[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*dropExplorerCheck\(\)\s+pinExplorer\(path\)/)
   })
 
-  // Re-review follow-up: choosing again a folder whose check is still out (the reading line already shows) started a
+  // Re-review follow-up: choosing again a folder whose check is still out (the reading indicator already shows) started a
   // second files.list, and on a share gone to sleep each one holds one of main's few file I/O threads. It now does
   // nothing, before the sequence moves, so the check already out still answers and pins.
   it('starts no second check of a folder whose check is still out', () => {

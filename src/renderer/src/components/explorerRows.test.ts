@@ -85,6 +85,13 @@ describe('buildTreeRows — 펼친 트리를 행 목록으로 편다', () => {
     expect(rowOffsets(withCreate, false)).toEqual([0, EDIT_H, EDIT_H + ROOT_READING_H])
   })
 
+  // 느린 읽기가 실패로 끝난 직후의 한 번(rootSlow 가 아직 참)도 실패 안내 한 줄만 둔다 — 점 셋의 높이가 빈 채로 남지 않는다
+  it('느린 루트 읽기가 실패하면 읽는 중 행 대신 실패 안내 한 줄이다', () => {
+    const rows = buildTreeRows(ROOT, { [ROOT]: { error: 'EACCES' } }, new Set(), null, { rootSlow: true })
+    expect(rows.map((r) => r.kind)).toEqual(['note'])
+    expect(rowOffsets(rows, false)).toEqual([0, ROW_H])
+  })
+
   // 느리다고 판정되기 전에는 RootReading 이 아무것도 그리지 않으므로, 빈 행도 두지 않는다
   it('루트 읽기가 아직 느리지 않으면 행이 없다', () => {
     expect(buildTreeRows(ROOT, {}, new Set(), null)).toEqual([])
