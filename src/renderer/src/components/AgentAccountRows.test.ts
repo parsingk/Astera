@@ -33,8 +33,8 @@ const settingsSrc = readFileSync(path.join(here, 'AccountSettings.tsx'), 'utf8')
 
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
 const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'C:\\npm\\opencode.cmd', args: ['acp'], preset: 'opencode' as const, source: 'detected' as const }
-const FOUND = { presets: { antigravity: { found: true, path: AGY.command }, opencode: { found: true, path: OC.command } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
-const NONE = { presets: { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
+const FOUND = { presets: { antigravity: { found: true, path: AGY.command }, copilot: { found: false, path: null }, opencode: { found: true, path: OC.command } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
+const NONE = { presets: { antigravity: { found: false, path: null }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
 const NOW = Date.parse('2026-12-12T00:00:00.000Z')
 const AGY_USAGE = { [AGY.id]: { checkedAt: '2026-12-11T03:00:00.000Z', buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T01:34:40Z' } } } }
 const C1: Account = { id: 'c1', label: 'Work', configDir: 'D:/c1', color: '#4488ff', createdAt: '', provider: 'claude' }
@@ -91,7 +91,7 @@ describe('a found Antigravity or OpenCode', () => {
   // needs no account, so its login dot keeps its place with nothing drawn, as does one nobody could ask (an older agy)
   it('an Antigravity account shows who is signed in as a Claude account does, and the PC’s own is the default', () => {
     const work = { ...AGY, id: 'ext_0000000b', name: '회사', args: ['acp', '--gemini_dir=C:\\Users\\me\\.antigravity-accounts\\work'] }
-    const signIn = { [AGY.id]: { loggedIn: true, email: 'me@example.com' }, [work.id]: { loggedIn: false, email: null } }
+    const signIn = { [AGY.id]: { loggedIn: true, who: 'me@example.com' }, [work.id]: { loggedIn: false, who: null } }
     const html = list({ settings: { reviewers: [AGY, work], reviewBy: null }, det: FOUND, usage: { ...AGY_USAGE, [work.id]: AGY_USAGE[AGY.id] }, signIn })
     const [pc, own] = html.split('</li>')
     expect(pc).toContain('title="Antigravity · me@example.com"')
@@ -102,6 +102,22 @@ describe('a found Antigravity or OpenCode', () => {
     expect(own).not.toContain('default')
     // A signed-out account has no usage to show, as a Claude one has none
     expect(own).not.toContain('acct-meter')
+  })
+  it('a Copilot account is one too: its GitHub user, its folder, and no default badge while who is signed in to the PC’s is not known', () => {
+    const pcLogin = { id: 'ext_0000000d', name: 'Copilot', command: '/copilot', args: ['--acp'], preset: 'copilot' as const }
+    const work = { ...pcLogin, id: 'ext_0000000e', name: '회사', env: [{ name: 'COPILOT_HOME', secret: false as const, value: '/h/.copilot-accounts/work' }] }
+    const show = (signIn: React.ComponentProps<typeof AgentAccountRowList>['signIn']): string[] =>
+      list({ settings: { reviewers: [pcLogin, work], reviewBy: null }, det: FOUND, signIn, onSync: () => {} }).split('</li>')
+    const [pc, own] = show({ [work.id]: { loggedIn: true, who: 'octo' } })
+    expect(own).toContain('title="회사 · octo"')
+    expect(own).toContain('<span class="provider-badge copilot" title="Copilot">')
+    expect(own).toContain('<span class="login-dot on" title="로그인됨"></span>')
+    expect(own).toContain('aria-label="기본 계정 설정 가져오기"')
+    expect(own).toContain(X_BUTTON('등록 해제'))
+    expect(pc).not.toContain('default')
+    expect(pc).not.toContain('aria-label="기본 계정 설정 가져오기"')
+    expect(pc).toContain('<span class="login-dot" style="visibility:hidden"></span>')
+    expect(show({ [pcLogin.id]: { loggedIn: true, who: 'octo' } })[0]).toContain('<span class="badge">default</span>')
   })
   it('offers the settings import on an account of its own, not on the PC’s, which is where they come from, nor on OpenCode', () => {
     const work = { ...AGY, id: 'ext_0000000b', name: '회사', args: ['acp', '--gemini_dir=/h/work'] }
@@ -208,15 +224,26 @@ describe('the × of a found Antigravity or OpenCode', () => {
     const html = confirm({ label: '회사', logout: { checked: true, onChange: () => {}, warning: 'w' } })
     expect(html).toContain('<p class="warn-text">w</p>')
     expect(html).not.toContain('~/.claude')
-    expect(settingsSrc).toContain("warning: t(agyAccountDirOf(agentRemove) === null ? 'account.agy.logoutWarningPc' : 'account.agy.logoutWarning')")
+    expect(settingsSrc).toContain("warning: t(accountDirOf(agentRemove) === null ? 'account.agy.logoutWarningPc' : 'account.agy.logoutWarning')")
+  })
+  // Copilot's token is under its GitHub user in the operating system's store, where other accounts of that user share it
+  it('a Copilot account’s has no log-out box, and says how to sign out', () => {
+    const html = confirm({ label: '회사', note: 'n' })
+    expect(html).toContain('<p class="modal-hint">n</p>')
+    expect(html).not.toContain('checkbox')
+    expect(settingsSrc).toContain("note={presetOf(agentRemove) === 'copilot' ? t('account.copilot.logoutNote') : undefined}")
+  })
+  it('the settings import names the PC’s account of the same agent, and what that agent’s is made of', () => {
+    expect(settingsSrc).toContain('isPcLogin(r) && presetOf(r) === syncPreset && r.hidden !== true')
+    expect(settingsSrc).toContain("syncPreset === 'copilot' ? 'account.copilot.mergeNote' : 'account.agy.mergeNote'")
   })
 
-  it('opens from the row’s ×: an Antigravity account is removed by main, which says who holds it; OpenCode is hidden', () => {
+  it('opens from the row’s ×: an agent’s account is removed by main, which says who holds it; OpenCode is hidden', () => {
     const from = settingsSrc.indexOf('const confirmAgentRemove = async (')
     const body = settingsSrc.slice(from, settingsSrc.indexOf('\n  }\n', from))
     expect(body).toContain('agents.hide(agentRemove.id)')
     expect(body).toContain('window.api.agentAccounts.remove(agentRemove.id, logoutToo)')
-    expect(body).toContain('toast.error(agyInUseText(r.titles, t))')
+    expect(body).toContain('toast.error(agentInUseText(r.titles, t))')
     expect(body).toContain('await agents.reload()')
     expect(settingsSrc.indexOf('{agentRemove && (')).toBeGreaterThan(settingsSrc.indexOf('</ul>'))
   })

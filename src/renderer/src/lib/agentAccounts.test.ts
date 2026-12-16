@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
-import { agentAccountRows, agentAccountUsage, agentColorOf, agentStoreColorOf, agyInUseText, foundAgentRows, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
+import { agentAccountRows, agentAccountUsage, agentColorOf, agentInUseText, agentStoreColorOf, foundAgentRows, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
 import { loadAgentPickData, sessionPickGroups } from './sessionPick'
 import { agentChoices } from './agentHistory'
 import { withReviewerAdded } from './reviewerSettingsView'
@@ -12,9 +12,10 @@ const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.ex
 const AGY2 = { id: 'ext_0000000b', name: 'Antigravity (work)', command: 'agy', args: ['acp'] }
 const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
 const COPILOT = { id: 'ext_0000000d', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' as const }
+const GEMINI = { id: 'ext_00000010', name: 'Gemini', command: 'gemini', args: ['--acp'], preset: 'gemini' as const }
 const HIDDEN = { ...OC, id: 'ext_0000000e', hidden: true }
 const DET = {
-  presets: { antigravity: { found: true, path: 'C:\\agy\\agy.exe' }, opencode: { found: false, path: null } },
+  presets: { antigravity: { found: true, path: 'C:\\agy\\agy.exe' }, copilot: { found: false, path: null }, opencode: { found: false, path: null } },
   commandExists: { ext_0000000c: false },
   searchedAt: '2026-12-11T03:00:00.000Z'
 }
@@ -24,14 +25,14 @@ const same = (r: ReviewerSettings | { error: string }): void => {
 }
 
 describe('agentAccounts', () => {
-  it('says which sessions keep an Antigravity account, or that it could not be checked', () => {
+  it('says which sessions keep an agent’s account, or that it could not be checked', () => {
     const t = (key: string, params?: object): string => `${key} ${JSON.stringify(params ?? {})}`
-    expect(agyInUseText(['a', 'b'], t)).toBe('account.agy.inUse {"titles":"a, b"}')
-    expect(agyInUseText([], t)).toBe('account.agy.inUseUnknown {}')
+    expect(agentInUseText(['a', 'b'], t)).toBe('account.agent.inUse {"titles":"a, b"}')
+    expect(agentInUseText([], t)).toBe('account.agent.inUseUnknown {}')
   })
-  it('both presets always have a row, a registered one per registration', () => {
-    expect(agentAccountRows([AGY, AGY2, COPILOT], DET).map((r) => [r.key, r.status, r.source])).toEqual([
-      ['ext_0000000a', 'found', 'detected'], ['ext_0000000b', 'found', 'manual'], ['preset:opencode', 'missing', null]
+  it('every preset always has a row, a registered one per registration', () => {
+    expect(agentAccountRows([AGY, AGY2, GEMINI], DET).map((r) => [r.key, r.status, r.source])).toEqual([
+      ['ext_0000000a', 'found', 'detected'], ['ext_0000000b', 'found', 'manual'], ['preset:copilot', 'missing', null], ['preset:opencode', 'missing', null]
     ])
   })
   it('a registered command that is gone reads missing, and a hidden one is listed as hidden', () => {
@@ -52,10 +53,19 @@ describe('agentAccounts', () => {
   it('the account list has a row per registration found on this PC and not taken out of the list, and none else', () => {
     expect(foundAgentRows([], DET)).toEqual([])
     expect(foundAgentRows([], null)).toEqual([])
-    expect(foundAgentRows([OC, HIDDEN, COPILOT], DET)).toEqual([])
+    expect(foundAgentRows([OC, HIDDEN, GEMINI], DET)).toEqual([])
+    expect(foundAgentRows([COPILOT, AGY], DET).map((r) => [r.key, r.preset])).toEqual([['ext_0000000a', 'antigravity'], ['ext_0000000d', 'copilot']])
     expect(foundAgentRows([AGY, OC, AGY2], DET).map((r) => r.key)).toEqual(['ext_0000000a', 'ext_0000000b'])
     const ocFound = { ...DET, commandExists: {} }
     expect(foundAgentRows([OC, AGY], ocFound).map((r) => [r.key, r.preset])).toEqual([['ext_0000000a', 'antigravity'], ['ext_0000000c', 'opencode']])
+  })
+  it('an account of its own stays in the list with its program gone, as a Claude account does', () => {
+    const gone = { ...DET, commandExists: { ext_0000000a: false, ext_0000000d: false } }
+    const own = { ...COPILOT, env: [{ name: 'COPILOT_HOME', secret: false as const, value: '/h/cp' }] }
+    expect(foundAgentRows([COPILOT], gone)).toEqual([])
+    expect(foundAgentRows([own], gone).map((r) => r.key)).toEqual(['ext_0000000d'])
+    expect(agentStoreColorOf([{ ...own, color: '#a855f7' }], 'copilot', '/h/cp')).toBe('#a855f7')
+    expect(agentStoreColorOf([{ ...own, color: '#a855f7' }], 'copilot')).toBeNull()
   })
   // Its usage goes in the Claude/Codex row's usage slot: the weekly window, as an Antigravity terminal's status reads it
   // (core/agentTerminals/status.ts), a remembered reading with the time it was taken
@@ -151,7 +161,7 @@ describe('adding an agent again after it was taken out of the list', () => {
     expect(fresh.id).toBe(AGY.id)
     expect(fresh.hidden).toBeUndefined()
     // main's snapshot computes each registration's presence at each read: the bare `agy` by the search that found it
-    const presets = { antigravity: { found: true, path: AGY.command }, opencode: { found: false, path: null } }
+    const presets = { antigravity: { found: true, path: AGY.command }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }
     const det = { presets, commandExists: Object.fromEntries(added.reviewers.map((r) => [r.id, commandExistsOf(r, presets, (f) => f === AGY.command, 'win32')])), searchedAt: '2026-12-12T00:00:00.000Z' }
     // Settings > 계정
     expect(foundAgentRows(added.reviewers, det).map((r) => r.reg.id)).toEqual([fresh.id])

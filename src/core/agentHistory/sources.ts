@@ -5,12 +5,14 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { isProbeFolder } from '../acp/probeFolders'
+import type { AccountPreset } from '../agents/agentAccount'
 import type { HistoryEntry, ProjectSummary } from '../types'
 import { agyHome, listAgyConversations, readAgyTranscript } from './agyStore'
+import { copilotHome, listCopilotConversations, readCopilotTranscript } from './copilotStore'
 import { listOpencodeSessions, opencodeDbPath, readOpencodeSession } from './opencodeStore'
 import type { AgentConversation, AgentHistoryKind, AgentTranscript } from './types'
 
-export const AGENT_SOURCE_IDS = { antigravity: 'agent:antigravity', opencode: 'agent:opencode' } as const
+export const AGENT_SOURCE_IDS = { antigravity: 'agent:antigravity', copilot: 'agent:copilot', opencode: 'agent:opencode' } as const
 
 /** The preview asks for this many messages and the index keeps the last PREVIEW_TURNS turns of them. */
 const PREVIEW_MESSAGES = 200
@@ -18,7 +20,7 @@ const PREVIEW_MESSAGES = 200
 export interface AgentHistorySource {
   id: string
   kind: AgentHistoryKind
-  /** The folder of the Antigravity account whose conversations these are; absent for the PC's own and for OpenCode. */
+  /** The folder of the account whose conversations these are; absent for the PC's own and for OpenCode. */
   home?: string
   /** Rejects when the store is there but cannot be read: never answered as no conversations. */
   list(): Promise<AgentConversation[]>
@@ -46,8 +48,8 @@ export function agentHistorySources(o: {
   homedir: string
   platform: NodeJS.Platform
   log?: (m: string) => void
-  /** The folders of the Antigravity accounts of their own, each a source beside the PC's. */
-  agyDirs?: readonly string[]
+  /** The folders of the accounts of their own, each a source beside the PC's. */
+  accountDirs?: Partial<Record<AccountPreset, readonly string[]>>
   /** The temporary folder's spellings, for telling a probe's session (acp/probeFolders.ts); os.tmpdir()'s by default. */
   tmpdirs?: readonly string[]
 }): AgentHistorySource[] {
@@ -66,9 +68,23 @@ export function agentHistorySources(o: {
       watch: () => [{ dir: home, names: /^conversation_summaries\.db(-wal)?$/ }]
     }
   }
+  const copilotSource = (accountDir: string | null): AgentHistorySource => {
+    const home = copilotHome(o.env, o.homedir, accountDir)
+    return {
+      id: accountDir === null ? AGENT_SOURCE_IDS.copilot : `${AGENT_SOURCE_IDS.copilot}@${accountDir}`,
+      kind: 'copilot',
+      ...(accountDir !== null ? { home: accountDir } : {}),
+      list: async () => withoutProbes(await listCopilotConversations(home, { log: o.log })),
+      preview: (id) => readCopilotTranscript(home, id, PREVIEW_MESSAGES, { log: o.log }),
+      // Its own index of the conversations, written to at every turn (measured): their folders are not watched one by one
+      watch: () => [{ dir: home, names: /^session-store\.db(-wal)?$/ }]
+    }
+  }
   return [
     agySource(null),
-    ...(o.agyDirs ?? []).map(agySource),
+    ...(o.accountDirs?.antigravity ?? []).map(agySource),
+    copilotSource(null),
+    ...(o.accountDirs?.copilot ?? []).map(copilotSource),
     {
       id: AGENT_SOURCE_IDS.opencode,
       kind: 'opencode',

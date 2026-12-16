@@ -70,9 +70,10 @@ afterEach(() => {
 })
 
 describe('terminalAgentChoices', () => {
-  it('terminalAgentChoices keeps antigravity and opencode registrations only', () => {
+  it('terminalAgentChoices keeps the registrations of an agent with a terminal session only', () => {
     expect(terminalAgentChoices(REGS)).toEqual([
       { id: 'ext_0000000a', name: 'Antigravity (work)', preset: 'antigravity' },
+      { id: 'ext_0000000b', name: 'Copilot', preset: 'copilot' },
       // Read from its command and args, as presetOf does for a registration saved before the key was kept
       { id: 'ext_0000000c', name: 'OpenCode', preset: 'opencode' }
     ])
@@ -83,6 +84,7 @@ describe('terminalAgentChoices', () => {
 describe('the rows of an agent terminal session', () => {
   const body = [
     row(),
+    row({ id: 'agt_00000000000a', agent: { id: 'github-copilot-cli', instanceId: 'ext_0000000b', name: 'Copilot', adapter: 'pty' } }),
     row({ id: 'agt_00000000000b', alive: false, state: 'unknown', title: null, agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' } }),
     // An ACP chat row, a Claude terminal and junk: none is an agent terminal
     { id: 'acp_0123456789ab', kind: 'chat', title: null, cwd: 'D:/w', alive: true, state: 'waiting', agent: { id: 'x', instanceId: 'ext_0000000b', name: 'Copilot', adapter: 'acp' } },
@@ -95,7 +97,7 @@ describe('the rows of an agent terminal session', () => {
   ]
 
   it('keeps the agt_ terminal rows of a known preset, and the ACP list keeps ignoring them', () => {
-    expect(agentTerminalRowsOf(body).map((r) => r.id)).toEqual([AGT, 'agt_00000000000b'])
+    expect(agentTerminalRowsOf(body).map((r) => r.id)).toEqual([AGT, 'agt_00000000000a', 'agt_00000000000b'])
     expect(agentTerminalRowsOf({ rows: body })).toEqual([])
     // Carried from Task 7's review: acpRowsOf reads acp_ ids only, so an agent terminal never becomes an ACP tab
     expect(acpRowsOf(body).map((r) => r.id)).toEqual(['acp_0123456789ab'])
@@ -197,7 +199,7 @@ describe('agentTerminalTabOf', () => {
       registration: 'ext_0000000c'
     })
     // A registration that is gone, or no longer a terminal agent, names nothing to open it as
-    expect(agentTerminalTabOfHeld({ ...info, agentId: 'ext_0000000b' }, REGS, 'D:/p')).toBeNull()
+    expect(agentTerminalTabOfHeld({ ...info, agentId: 'ext_0000000d' }, REGS, 'D:/p')).toBeNull()
     expect(agentTerminalTabOfHeld({ ...info, agentId: 'ext_99999999' }, REGS, 'D:/p')).toBeNull()
   })
 })
@@ -234,6 +236,7 @@ describe('agentTabDraw', () => {
   it('names the tab as a Claude tab is named, with its agent’s logo, a spinner while working and a mark while a prompt waits', () => {
     expect(agentTabDraw(tabOf({ title: null }))).toEqual({ title: 'app', logo: 'antigravity', busy: true, exited: false, needsYou: null })
     expect(agentTabDraw(tabOf({ title: null, preset: 'opencode' }))).toMatchObject({ logo: 'opencode' })
+    expect(agentTabDraw(agentTerminalTabOf(row({ agent: { id: 'github-copilot-cli', instanceId: 'ext_0000000b', name: 'Copilot', adapter: 'pty' } }), AGT))).toMatchObject({ logo: 'copilot' })
     expect(agentTabDraw(tabOf())).toMatchObject({ title: 'Fix the login' })
     expect(agentTabDraw(tabOf({ state: 'waiting', prompt: 'permission' }))).toMatchObject({ busy: false, needsYou: 'permission' })
     expect(agentTabDraw(tabOf({ state: 'waiting', prompt: 'question', title: null }))).toMatchObject({ needsYou: 'question' })
@@ -288,9 +291,9 @@ describe('the Host’s commands of an agent terminal', () => {
   })
 
   it('words a refused start from its code, never the Host’s sentence', async () => {
-    stubHost(() => ({ status: 400, body: { error: 'Copilot does not open in a terminal: only …', code: 'UNSUPPORTED_AGENT' } }))
-    expect(await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000b', cwd: 'D:/w', title: '', agentName: 'Copilot' })).toEqual({
-      refusal: { key: 'agentTerminal.unsupportedAgent', params: { agent: 'Copilot' } }
+    stubHost(() => ({ status: 400, body: { error: 'Gemini CLI does not open in a terminal: only …', code: 'UNSUPPORTED_AGENT' } }))
+    expect(await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000b', cwd: 'D:/w', title: '', agentName: 'Gemini CLI' })).toEqual({
+      refusal: { key: 'agentTerminal.unsupportedAgent', params: { agent: 'Gemini CLI' } }
     })
     stubHost(() => ({ status: 409, body: { error: 'ENFORCE_UNAVAILABLE: agent-terminal', code: 'ENFORCE_UNAVAILABLE' } }))
     expect(await startAgentTerminal(localAcpCall('D:/w'), { agentId: 'ext_0000000a', cwd: 'D:/w', title: '', agentName: 'A' })).toEqual({

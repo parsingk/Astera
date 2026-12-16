@@ -7,9 +7,11 @@ import { fitsWindowsCommandLine, resolveWindowsExecutable, windowsSpawn } from '
 import { ensureOnWindowsPath } from '../sessions/windowsPath'
 import { ensureInstallDirOnPath } from '../sessions/installDirPath'
 import type { InstallableCli } from '../install/cliInstall'
-import { isRelativeCommandPath } from '../settings/externalReviewers'
+import { COPILOT_APPROVES } from '../agents/copilotAccount'
+import { copilotAcpArgs } from '../agents/copilotSignIn'
+import { isRelativeCommandPath, type ExternalReviewer } from '../settings/externalReviewers'
 
-const WITHHELD: ReadonlySet<string> = new Set<string>([...MANAGED_ENV_KEYS, ...INHERITED_AGENT_ENV_KEYS])
+const WITHHELD: ReadonlySet<string> = new Set<string>([...MANAGED_ENV_KEYS, ...INHERITED_AGENT_ENV_KEYS, ...COPILOT_APPROVES])
 
 /** The environment an external agent gets: `base` without what Astera plants for its own sessions, the parent session's
  *  identity and the Host's own switches, so the agent is never taken for one of them or handed their tokens. NO_BROWSER:
@@ -48,25 +50,27 @@ const ensureFound = async (name: string): Promise<void> => {
  *  `gemini.ps1` side by side, and `C:\...\npm\gemini` alone would be the shell script no Windows loader runs: an
  *  absolute command with none of cmd.exe's extensions takes the first of them that exists beside it.
  *  Refused (final fix wave A2): a relative path, which the settings refuse too but a hand-edited file can hold between a
- *  save and a review; and, for a command that runs through cmd.exe, an argument holding what cmd.exe reads as syntax. */
+ *  save and a review; and, for a command that runs through cmd.exe, an argument holding what cmd.exe reads as syntax.
+ *  A registration is given whole: its ACP start may need an argument more (copilotAcpArgs). */
 export async function resolveAgentCommand(
-  r: { command: string; args: string[] },
+  r: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'env'>,
   platform: NodeJS.Platform,
   o: { ensure?: (name: string) => Promise<void>; resolve?: (name: string) => string | null; exists?: (p: string) => boolean } = {}
 ): Promise<{ ok: true; file: string; args: string[] } | { ok: false; error: string }> {
   if (isRelativeCommandPath(r.command))
     return { ok: false, error: `the command ${r.command} is a relative path, which would run from the reviewed folder. Use a name found on PATH or an absolute path.` }
   if (!/[\\/]/.test(r.command)) await (o.ensure ?? ensureFound)(r.command)
-  if (platform !== 'win32') return { ok: true, file: r.command, args: r.args }
+  const args = await copilotAcpArgs(r)
+  if (platform !== 'win32') return { ok: true, file: r.command, args }
   let command = r.command
   if (path.win32.isAbsolute(command) && !SHIM_EXTENSIONS.includes(path.win32.extname(command).toLowerCase())) {
     const exists = o.exists ?? existsSync
     const sibling = SHIM_EXTENSIONS.map((ext) => command + ext).find((p) => exists(p))
     if (sibling !== undefined) command = sibling
   }
-  const spawnable = windowsSpawn(command, r.args, o.resolve ?? resolveWindowsExecutable)
+  const spawnable = windowsSpawn(command, args, o.resolve ?? resolveWindowsExecutable)
   if (spawnable.file === 'cmd.exe') {
-    for (const a of r.args) {
+    for (const a of args) {
       const unsafe = CMD_UNSAFE.exec(a)?.[0]
       if (unsafe !== undefined)
         return { ok: false, error: `this command runs through cmd.exe, which cannot carry ${unsafe === '\r' || unsafe === '\n' ? 'a line break' : unsafe} in an argument` }

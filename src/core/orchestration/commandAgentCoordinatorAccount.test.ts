@@ -324,7 +324,7 @@ describe('an agent coordinator is held to its worker account whatever it names',
     expect(deps.getState().jobs).toHaveLength(1)
     // The worker account check comes first; then this Host cannot start a coordinator, which is the refusal pinned below
     const r = await as(agent, 'run-create', { ...base, workerAccount: 'acc_c' })
-    expect(said(r)).toEqual([409, "an Antigravity or OpenCode coordinator is started by the Astera Host"])
+    expect(said(r)).toEqual([409, "an Antigravity, Copilot or OpenCode coordinator is started by the Astera Host"])
   })
 
   it('a person and a Claude coordinator are unaffected on the same paths', async () => {

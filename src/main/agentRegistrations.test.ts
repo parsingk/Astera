@@ -81,7 +81,7 @@ describe('createAgentRegistrations', () => {
     expect((await reg.states()).trusted).toEqual([OLD.id, NEW.id])
   })
 
-  // Antigravity accounts (agyAccounts.ts): the list is read and written in the queue, so a save beside it loses nothing
+  // Antigravity and Copilot accounts (agentAccounts.ts): the list is read and written in the queue, so a save beside it loses nothing
   it('change reads the list as it stands at its turn, and confirms what it says it added', async () => {
     const third: ExternalReviewer = { id: 'ext_0000000c', name: 'Third', command: 'third', args: ['acp'] }
     const [, changed] = await Promise.all([

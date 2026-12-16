@@ -5,6 +5,7 @@
 //
 // Only to the apps whose hello yields `agent-terminals`: an older app holds none of these sessions (the Host never shows
 // it their ptys, ptyHost.ts) and has no reader for the message.
+import { isAgentHistoryKind } from '../core/agentHistory/types'
 import { HOST_YIELD_AGENT_TERMINALS, type HostMessage } from '../core/host/protocol'
 import type { AgentTerminalSignal, AgentTerminalsPort, HostSession } from '../core/orchestration/command'
 
@@ -37,7 +38,7 @@ const stateMessage = (id: string, s: AgentTerminalSignal, row?: HostSession, rec
       }
     : {}),
   ...(rec?.conversationId ? { conversationId: rec.conversationId } : {}),
-  ...(rec?.preset === 'antigravity' || rec?.preset === 'opencode' ? { agentKind: rec.preset } : {}),
+  ...(isAgentHistoryKind(rec?.preset) ? { agentKind: rec.preset } : {}),
   ...(rec !== undefined ? { customTitle: typeof rec.customTitle === 'string' && rec.customTitle !== '' ? rec.customTitle : null } : {}),
   notify: s.notify
 })

@@ -112,7 +112,7 @@ describe('spawnErrorMessage', () => {
     const signIn = { error: 'Gemini CLI needs you to sign in. Run its command in a terminal, sign in, then try again.', code: 'AUTH_REQUIRED', agent: 'Gemini CLI' }
     expect(acpStartRefusalMessage({ status: 424, body: signIn })).toEqual({ key: 'session.spawn.signIn', params: { agent: 'Gemini CLI' } })
     // `agy` in a terminal signs in the PC's, so an Antigravity account is sent to a session of its own
-    expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '회사', agentId: 'google-antigravity' } })).toEqual({ key: 'session.spawn.signInSession', params: { agent: '회사' } })
+    for (const agentId of ['google-antigravity', 'github-copilot-cli']) expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '회사', agentId } })).toEqual({ key: 'session.spawn.signInSession', params: { agent: '회사' } })
     // Another start failure keeps its code and the agent's name; the agent's own words are not shown
     expect(acpStartRefusalMessage({ status: 424, body: { error: 'spawn agy ENOENT', code: 'NOT_INSTALLED', agent: 'Google Antigravity' } })).toEqual({
       key: 'session.spawn.agentFailed',
@@ -144,9 +144,9 @@ describe('spawnErrorMessage', () => {
   })
 
   it('words UNSUPPORTED_AGENT, NO_CONVERSATION and BUSY with the agent’s name, and nothing else', () => {
-    expect(agentTerminalCodeMessage({ status: 400, body: { error: 'Copilot does not open in a terminal', code: 'UNSUPPORTED_AGENT' } }, 'Copilot')).toEqual({
+    expect(agentTerminalCodeMessage({ status: 400, body: { error: 'Gemini CLI does not open in a terminal', code: 'UNSUPPORTED_AGENT' } }, 'Gemini CLI')).toEqual({
       key: 'agentTerminal.unsupportedAgent',
-      params: { agent: 'Copilot' }
+      params: { agent: 'Gemini CLI' }
     })
     expect(agentTerminalCodeMessage({ status: 409, body: { code: 'NO_CONVERSATION' } }, 'OpenCode')).toEqual({ key: 'agentTerminal.noConversation', params: { agent: 'OpenCode' } })
     expect(agentTerminalCodeMessage({ status: 409, body: { code: 'BUSY' } }, 'OpenCode')).toEqual({ key: 'agentTerminal.busy' })

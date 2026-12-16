@@ -51,12 +51,16 @@ export const EMPTY_REVIEWER_SETTINGS: ReviewerSettings = { reviewers: [], review
  *  mid turn), the only one tried, measured 2026-12-07. */
 export const OPENCODE_MIN_VERSION = '1.19.6'
 
+/** The oldest Copilot CLI Astera starts: the first whose terminal reports its state (OSC 7501) and whose chat offers what
+ *  holds its approvals back. A chat and a terminal turn were run on it, and on 1.0.128 (measured 2026-12-16). */
+export const COPILOT_MIN_VERSION = '1.0.106'
+
 /** `version`: how to ask the agent's version, and the oldest Astera starts where one is known (acp/version.ts). */
 export interface ReviewerPreset { key: PresetKey; name: string; command: string; args: string[]; version?: { args: string[]; min?: string } }
 
 export const REVIEWER_PRESETS: readonly ReviewerPreset[] = [
   { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
-  { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'] },
+  { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], version: { args: ['--version'], min: COPILOT_MIN_VERSION } },
   { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
   // No minimum version for either: not measured yet (agy --version prints the bare version, 1.5.27 measured).
   { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },

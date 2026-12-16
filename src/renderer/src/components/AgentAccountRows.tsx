@@ -1,8 +1,8 @@
 import type { AgentUsageStore } from '../../../core/agentTerminals/usage'
 import type { AgentDetection } from '../../../core/agents/detect'
 import type { ExternalReviewer, ReviewerSettings } from '../../../core/settings/externalReviewers'
-import type { AccountUsage, AgySignIn } from '../../../core/types'
-import { agyAccountDirOf } from '../../../core/agents/agyAccount'
+import type { AccountUsage, AgentSignIn } from '../../../core/types'
+import { accountDirOf, isAccountPreset } from '../../../core/agents/agentAccount'
 import { useI18n } from '../i18n/I18nProvider'
 import { agentAccountUsage, foundAgentRows, type AgentAccountRowView } from '../lib/agentAccounts'
 import { AccountUsageDetail, AccountUsageMeter, hasUsage } from './AccountUsageMeter'
@@ -13,31 +13,31 @@ interface RowProps {
   usage: AccountUsage | undefined
   expanded: boolean
   onToggle: () => void
-  /** Who is signed in to this Antigravity account. Absent for OpenCode, which needs no account, and for one that could not
-   *  be asked: nothing is said then. */
-  signIn?: AgySignIn
+  /** Who is signed in to this account. Absent for OpenCode, which needs none, and for one that could not be asked: nothing
+   *  is said then. */
+  signIn?: AgentSignIn
   /** Both absent in the sidebar, where no row has a button: an account is changed in Settings */
   onSync?: () => void
   onRemove?: () => void
 }
 
-/** An Antigravity account or a found OpenCode in an account list (Settings > Accounts, the sidebar), drawn as AccountRow
- *  draws a Claude/Codex account. An Antigravity account's sign-in, email, `default` badge (the PC's own, which settings are
+/** An Antigravity or Copilot account or a found OpenCode in an account list (Settings > Accounts, the sidebar), drawn as
+ *  AccountRow draws a Claude/Codex account. An account's sign-in, who it is, `default` badge (the PC's own, which settings are
  *  imported from) and settings import are as a Claude account's. OpenCode needs no sign-in, so its login dot keeps its
  *  place with nothing drawn, and its remove button takes it out of the list. */
 export function AgentAccountRow({ row, usage: reading, expanded, onToggle, signIn, onSync, onRemove }: RowProps): React.JSX.Element {
   const { t } = useI18n()
   const name = row.reg?.name ?? ''
-  const agy = row.preset === 'antigravity'
-  const own = row.reg && agyAccountDirOf(row.reg)
+  const account = isAccountPreset(row.preset)
+  const own = row.reg && accountDirOf(row.reg)
   const usage = signIn?.loggedIn === false ? undefined : reading
-  const removeLabel = t(agy ? 'account.remove.button' : 'settings.agentAccounts.hide')
+  const removeLabel = t(account ? 'account.remove.button' : 'settings.agentAccounts.hide')
   const openable = hasUsage(usage)
   const toggle = openable ? onToggle : undefined
   return (
     <li
       className={expanded && openable ? 'account-row expanded' : 'account-row'}
-      title={signIn?.email ? `${name} · ${signIn.email}` : (own ?? row.path ?? undefined)}
+      title={signIn?.who ? `${name} · ${signIn.who}` : (own ?? row.path ?? undefined)}
       onClick={toggle}
       tabIndex={toggle ? 0 : undefined}
       aria-expanded={toggle ? expanded : undefined}
@@ -54,7 +54,7 @@ export function AgentAccountRow({ row, usage: reading, expanded, onToggle, signI
       <span className="color-dot" style={{ background: row.reg?.color ?? '#888' }} />
       <AgentBadge kind={row.preset} />
       <span className="account-label">{name}</span>
-      {agy && own === null && signIn?.loggedIn && <span className="badge">default</span>}
+      {account && own === null && signIn?.loggedIn && <span className="badge">default</span>}
       <AccountUsageMeter usage={usage} />
       {signIn ? (
         <span className={signIn.loggedIn ? 'login-dot on' : 'login-dot'} title={t(signIn.loggedIn ? 'account.status.loggedIn' : 'account.status.notLoggedIn')} />
@@ -99,7 +99,7 @@ interface ListProps {
   /** The row of the account list whose usage detail is open: one at a time, across the Claude/Codex rows and these */
   expandedId: string | null
   onToggle: (id: string) => void
-  signIn?: Record<string, AgySignIn>
+  signIn?: Record<string, AgentSignIn>
   onSync?: (reg: ExternalReviewer) => void
   onRemove?: (reg: ExternalReviewer) => void
 }
@@ -115,7 +115,7 @@ export function AgentAccountRowList({ settings, det, usage, now, expandedId, onT
           usage={row.preset === 'antigravity' ? agentAccountUsage(usage[row.reg.id], now) : undefined}
           expanded={expandedId === row.reg.id}
           onToggle={() => onToggle(row.reg.id)}
-          signIn={row.preset === 'antigravity' ? signIn?.[row.reg.id] : undefined}
+          signIn={signIn?.[row.reg.id]}
           onSync={onSync && (() => onSync(row.reg))}
           onRemove={onRemove && (() => onRemove(row.reg))}
         />

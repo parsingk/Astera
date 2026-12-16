@@ -6,7 +6,7 @@ describe('registration env rules', () => {
     expect(envNameProblem('MY_API_KEY')).toBeNull()
     expect(envNameProblem('1KEY')).toBe('name')
     expect(envNameProblem('A'.repeat(65))).toBe('name')
-    for (const n of ['ASTERA_X', 'astera_x', 'NO_BROWSER', 'nodefaultcurrentdirectoryinexepath', 'OPENCODE_CONFIG_CONTENT', 'ELECTRON_RUN_AS_NODE', 'ASTERA_HOST_PIPE', 'CLAUDECODE', 'ASTERA_HOOK_OUT'])
+    for (const n of ['ASTERA_X', 'astera_x', 'NO_BROWSER', 'nodefaultcurrentdirectoryinexepath', 'OPENCODE_CONFIG_CONTENT', 'ELECTRON_RUN_AS_NODE', 'ASTERA_HOST_PIPE', 'CLAUDECODE', 'ASTERA_HOOK_OUT', 'COPILOT_ALLOW_ALL', 'copilot_assisted_approval'])
       expect(envNameProblem(n)).toBe('reserved')
   })
   it('finds the first problem in a list', () => {
@@ -42,5 +42,12 @@ describe('registration env rules', () => {
     expect(Object.keys(env).filter((k) => k.toLowerCase() === 'path')).toEqual(['PATH'])
     expect(env.PATH).toBe('D:\\mine')
     expect(applyRegistrationEnv({ Path: 'a' }, { PATH: 'b' }, 'linux')).toEqual({ Path: 'a', PATH: 'b' })
+  })
+  // Copilot reads these before the sign-in a folder keeps (measured, 1.0.128), so the account would run as their user
+  it('a Copilot account of its own starts without the PC\'s GitHub tokens, its own aside', () => {
+    const pc = { COPILOT_GITHUB_TOKEN: 'a', Gh_Token: 'b', GITHUB_TOKEN: 'c', OTHER: '1' }
+    expect(applyRegistrationEnv({ ...pc }, { COPILOT_HOME: 'C:\\x' }, 'win32')).toEqual({ OTHER: '1', COPILOT_HOME: 'C:\\x' })
+    expect(applyRegistrationEnv({ GH_TOKEN: 'b' }, { COPILOT_HOME: '/x', GH_TOKEN: 'mine' }, 'linux')).toEqual({ COPILOT_HOME: '/x', GH_TOKEN: 'mine' })
+    expect(applyRegistrationEnv({ ...pc }, { X: '1' }, 'win32')).toEqual({ ...pc, X: '1' })
   })
 })

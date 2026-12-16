@@ -5,7 +5,7 @@ import path from 'node:path'
 import {
   EMPTY_REVIEWER_SETTINGS,
   MAX_EXTERNAL_REVIEWERS,
-  OPENCODE_MIN_VERSION,
+  COPILOT_MIN_VERSION, OPENCODE_MIN_VERSION,
   REVIEWER_PRESETS,
   chosenReviewer,
   narrowedReviewerSettings,
@@ -210,7 +210,7 @@ describe('helpers', () => {
   it('presets are exact', () => {
     expect(REVIEWER_PRESETS).toEqual([
       { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
-      { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'] },
+      { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], version: { args: ['--version'], min: COPILOT_MIN_VERSION } },
       { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
       { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
       { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } }
@@ -218,6 +218,9 @@ describe('helpers', () => {
   })
   it('starts OpenCode from 1.19.6, the version the real start check passed (batch C Task 15)', () => {
     expect(OPENCODE_MIN_VERSION).toBe('1.19.6')
+  })
+  it('starts Copilot from 1.0.106, the first to say its state by itself and to leave a folder nobody signed in to alone', () => {
+    expect(COPILOT_MIN_VERSION).toBe('1.0.106')
   })
   it('keeps the preset an agent was added from, and drops a key no preset has', () => {
     expect(of([entry({ name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })]).reviewers[0].preset).toBe('opencode')

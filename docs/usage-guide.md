@@ -100,10 +100,10 @@ plugins and each Codex account's state.
 resume strategy** to give a new session a compact checkpoint when rolling moves work to another
 account. If checkpoint creation fails, Astera falls back to ordinary resume.
 
-## Use Antigravity and OpenCode
+## Use Antigravity, Copilot and OpenCode
 
-Besides Claude Code and Codex, Astera can run Google Antigravity and OpenCode, each from its own
-installed program.
+Besides Claude Code and Codex, Astera can run Google Antigravity, GitHub Copilot and OpenCode, each from
+its own installed program.
 
 Antigravity runs on accounts, as Claude Code and Codex do. In the account list of the sidebar, click
 **Add**, choose **Antigravity** and give the account a name. Then start a session on it in a terminal
@@ -118,6 +118,19 @@ Astera shows who is signed in with Antigravity CLI 1.5.28 or later. Keeping acco
 of that CLI that Google does not document, so an update of it can change this. The sign-in of an account
 you add is kept in a file in its folder, not in the credential store of your operating system.
 
+Copilot runs on accounts too. Click **Add**, choose **Copilot** and give the account a name, then start a
+session on it in a terminal and type `/login` to sign in with GitHub. Each account has its own settings
+and conversations in a folder under `.copilot-accounts` in your home folder, and **Auto-detect** finds the
+Copilot this computer already uses. An account nobody has signed in to stays signed out: Astera does not
+let it fall back to this computer's GitHub CLI sign-in. Copilot keeps its sign-ins in the credential store
+of your operating system, so Astera does not remove one: to sign out, type `/logout` in a session of that
+account before you remove it. That signs the same GitHub user out of your other Copilot accounts too.
+
+The first time you open a folder, Copilot asks whether you trust it. Astera shows that session as waiting
+for your answer, and it starts working once you have answered. Copilot needs version 1.0.106 or later. It
+has been run here with a local model only, not with a GitHub account, so the table below lists it as
+Unverified.
+
 OpenCode needs no account. Astera finds it by itself and lists it in **New session** and in the account
 list of the sidebar.
 
@@ -128,20 +141,22 @@ a conversation window; Terminal opens the agent's own interface in a tab. Both c
 A Run or Job can be managed by one of these agents. In **Coordinator account**, pick the agent,
 then choose the **Claude/Codex worker account** its work runs on. The agent works through its
 terminal tab, where you can follow it. A coordinator can hand work only to that account and to
-your registered agents. Antigravity as a coordinator is not yet verified with a real run; the
-table below says so.
+your registered agents. Antigravity and Copilot as coordinators are not yet verified with a real run;
+the table below says so. A Copilot coordinator also waits for your answer about a folder it has not
+opened before. If agents are to ask before they act, a Copilot coordinator starts only when its account's
+`settings.json` has `"defaultPermissionMode": "manual"`.
 
 History also lists their past conversations. Open the project, click the conversation to preview
 it, then use **Resume session** to continue it. Resume is Supported for Antigravity in the table
-below and Unverified for OpenCode, so expect OpenCode to be the less certain of the two. You can
+below and Unverified for Copilot and OpenCode, so expect those two to be less certain. You can
 also pick another agent there: it starts fresh with a summary of the task, the changed files, the
 unfinished work and the recent conversation, not with the whole transcript. That hand-over has not
-been checked with a real run for Antigravity or OpenCode yet.
+been checked with a real run for Antigravity, Copilot or OpenCode yet.
 
 The chat window searches project files when you type `@`, lists the agent's commands when you type
-`/`, and shows the thought level and mode the agent offers, and the model for OpenCode. A row the
+`/`, and shows the thought level and mode the agent offers, and the model for Copilot and OpenCode. A row the
 agent does not offer is not shown. Choosing a model for Antigravity is Unverified in the table. You can also attach files or paste an image; the table below still lists
-attachments as Unverified for both agents, and an agent that does not take images says so instead
+attachments as Unverified for all three agents, and an agent that does not take images says so instead
 of sending them.
 
 For an Antigravity terminal, **Wait for the limit to reset, then resume automatically** appears
@@ -195,26 +210,26 @@ Each row offers its next step:
   registration only when you click **Allow to run**.
 - **Confirm**, **Details** and **Test** work as they do under **Settings → Agents → Reviewer**.
   **Test** connects to the agent and keeps the result for its row. Opening the list starts no agent.
-- **Open terminal** opens **New session** on that agent in a terminal, for an Antigravity or
+- **Open terminal** opens **New session** on that agent in a terminal, for an Antigravity, Copilot or
   OpenCode that asks you to sign in.
 - For Claude Code and Codex, **Install** uses Astera's installer. **Accounts** opens **Settings →
-  Accounts**, for an installed Antigravity with no account too. **+ Add your own** opens the form to register an agent of your own.
+  Accounts**, for an installed Antigravity or Copilot with no account too. **+ Add your own** opens the form to register an agent of your own.
 
 The **Account** list in **New session** ends with **Agent list…**, which opens this list over the
 dialog. When you close Settings, the dialog reads the agents again. `astera agents list` gives the
 same states.
 
-### First start with Antigravity or OpenCode
+### First start with Antigravity, Copilot or OpenCode
 
 If neither Claude Code nor Codex is installed, Astera opens on a screen that offers to install them.
-Below them it shows Antigravity and OpenCode, each with **Show how to install**, which shows the
-official install command and docs. Astera does not install these two for you. After you install
-one, click **Search again**. A computer with only Antigravity or OpenCode gets past this screen
+Below them it shows Antigravity, Copilot and OpenCode, each with **Show how to install**, which shows the
+official install command and docs. Astera does not install these three for you. After you install
+one, click **Search again**. A computer with only Antigravity, Copilot or OpenCode gets past this screen
 too: once Astera finds one of them, it opens the workbench.
 
 On a new install, until your first session opens, the empty workbench shows three steps above
 **+ Start a new session**: **Installed agents** lists the agents you can start, with **No account**
-next to Claude Code, Codex or Antigravity while it has no account, and a link to the agent list. **Sign in** says
+next to Claude Code, Codex, Antigravity or Copilot while it has no account, and a link to the agent list. **Sign in** says
 that an agent you use for the first time asks you to sign in during its first session. **First
 chat** points to the button below. The steps go away once a session opens, and an install that was
 in use before this version does not show them.
@@ -226,7 +241,7 @@ delegate work, read what it came to, and ask for revisions and reviews. An agent
 gives you its chat, without them.
 
 To have an agent manage a whole Run from a chat, set MCP access to "Read and control" in Settings. The **Create a job** window
-(the **New job** button) and the **Make a job from a source** window then list the chat agents as coordinators, and for Antigravity and OpenCode you choose **Terminal** or
+(the **New job** button) and the **Make a job from a source** window then list the chat agents as coordinators, and for Antigravity, Copilot and OpenCode you choose **Terminal** or
 **Chat** under **Coordinator session type** (Terminal unless you change it). A hidden agent is not offered, and a paired
 computer cannot be asked to use a chat coordinator.
 
@@ -251,7 +266,7 @@ Chat coordinators are Unverified in the **Chat coordinator** column below, as no
 | DeepSeek Harness (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
 | OpenCode | acp | Supported | Supported | Unverified | Supported | Supported | Supported | Unverified | Unverified | Supported | Supported | Supported | Unsupported | Unsupported | Unsupported | Supported | Unverified | Supported | Unsupported | Unverified | 2026-12-15 |
 | Gemini CLI (legacy) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
-| GitHub Copilot CLI (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| GitHub Copilot CLI (preview) | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
 
 Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 7 agents listed, 4 with a real-account record.
 

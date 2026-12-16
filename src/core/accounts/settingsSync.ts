@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { comparablePath } from '../files/tree'
+import { parseJsonc } from '../jsonc'
 import { patchTomlFile, readTomlObject } from '../providers/configWrite'
 
 type JsonObject = Record<string, unknown>
@@ -41,9 +42,9 @@ function isPlainObject(v: unknown): v is JsonObject {
 }
 
 /** Reads a JSON object file — absent, corrupt or not an object gives null (skip that part when it is the source, treat it as {} when it is the target) */
-async function readObjectOrNull(file: string): Promise<JsonObject | null> {
+async function readObjectOrNull(file: string, parse: (text: string) => unknown = JSON.parse): Promise<JsonObject | null> {
   try {
-    const parsed = JSON.parse(await fs.readFile(file, 'utf8'))
+    const parsed = parse(await fs.readFile(file, 'utf8'))
     return isPlainObject(parsed) ? parsed : null
   } catch {
     return null
@@ -191,26 +192,42 @@ export async function syncCodexSettings(srcConfigDir: string, targetConfigDir: s
   return result
 }
 
-/** Antigravity's settings files, below its data folder (~/.gemini). `keep`: the top-level keys the target account keeps. */
-const AGY_JSON: ReadonlyArray<{ file: string; keep: readonly string[] }> = [
-  { file: 'antigravity-cli/settings.json', keep: ['trustedWorkspaces'] }, // the folders an account trusts are its own
-  { file: 'config/config.json', keep: [] },
-  { file: 'config/mcp_config.json', keep: [] },
-  { file: 'config/hooks.json', keep: [] }
-]
-const AGY_TEXT = ['GEMINI.md', 'AGENTS.md'] as const
-const AGY_DIRS = ['skills', 'config/skills', 'config/rules', 'config/plugins'] as const
+/** An agent's settings below its folder. `json`: merged by top-level key and MCP servers by name; `keep`: the top-level keys
+ *  the target account keeps. `text` and `dirs`: whole, over the same path. */
+interface AgentSettingsFiles {
+  json: ReadonlyArray<{ file: string; keep?: readonly string[] }>
+  text: readonly string[]
+  dirs: readonly string[]
+}
 
-/** Copies the PC's Antigravity settings into an account's own folder (main/agyAccounts.ts), as the two imports above do:
- *  JSON by top-level key and MCP servers by name, the source winning; whole files and folders over the same path. Its
- *  sign-in, conversations and project list are never touched. False when the source had nothing to copy. */
-export async function syncAgySettings(srcDir: string, targetDir: string): Promise<boolean> {
+const AGY_SETTINGS: AgentSettingsFiles = {
+  json: [
+    { file: 'antigravity-cli/settings.json', keep: ['trustedWorkspaces'] }, // the folders an account trusts are its own
+    { file: 'config/config.json' },
+    { file: 'config/mcp_config.json' },
+    { file: 'config/hooks.json' }
+  ],
+  text: ['GEMINI.md', 'AGENTS.md'],
+  dirs: ['skills', 'config/skills', 'config/rules', 'config/plugins']
+}
+
+/** Not config.json, which holds the sign-in and the trusted folders, nor permissions-config.json, the approvals given. */
+const COPILOT_SETTINGS: AgentSettingsFiles = {
+  json: [{ file: 'settings.json' }, { file: 'mcp-config.json' }, { file: 'lsp-config.json' }],
+  text: ['copilot-instructions.md'],
+  dirs: ['skills', 'agents', 'instructions', 'hooks']
+}
+
+/** Copies the PC's settings of an agent into an account's own folder (main/agentAccounts.ts), as the two imports above do:
+ *  the source wins. Its sign-in, conversations and project list are never touched. False when the source had nothing to
+ *  copy. */
+async function syncAgentSettings(files: AgentSettingsFiles, srcDir: string, targetDir: string): Promise<boolean> {
   let copied = false
-  for (const { file, keep } of AGY_JSON) {
-    const source = await readObjectOrNull(path.join(srcDir, file))
+  for (const { file, keep = [] } of files.json) {
+    const source = await readObjectOrNull(path.join(srcDir, file), parseJsonc)
     if (source === null) continue
     const targetFile = path.join(targetDir, file)
-    const target = (await readObjectOrNull(targetFile)) ?? {}
+    const target = (await readObjectOrNull(targetFile, parseJsonc)) ?? {}
     const incoming = { ...source }
     for (const key of keep) delete incoming[key]
     if (Object.keys(incoming).length === 0) continue
@@ -219,7 +236,7 @@ export async function syncAgySettings(srcDir: string, targetDir: string): Promis
     await writeJsonBackedUp(targetFile, { ...target, ...incoming })
     copied = true
   }
-  for (const file of AGY_TEXT) {
+  for (const file of files.text) {
     let text: string
     try {
       text = await fs.readFile(path.join(srcDir, file), 'utf8')
@@ -231,6 +248,9 @@ export async function syncAgySettings(srcDir: string, targetDir: string): Promis
     await fs.writeFile(targetFile, text, 'utf8')
     copied = true
   }
-  for (const dir of AGY_DIRS) if (await mergeDirTree(path.join(srcDir, dir), path.join(targetDir, dir))) copied = true
+  for (const dir of files.dirs) if (await mergeDirTree(path.join(srcDir, dir), path.join(targetDir, dir))) copied = true
   return copied
 }
+
+export const syncAgySettings = (srcDir: string, targetDir: string): Promise<boolean> => syncAgentSettings(AGY_SETTINGS, srcDir, targetDir)
+export const syncCopilotSettings = (srcDir: string, targetDir: string): Promise<boolean> => syncAgentSettings(COPILOT_SETTINGS, srcDir, targetDir)

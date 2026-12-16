@@ -4,7 +4,7 @@ import type { AgentHistoryKind } from '../../../core/agentHistory/types'
 import type { AgentDetection } from '../../../core/agents/detect'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import { resumeAccountOptions, resumeChatAllowed, resumeRollAccountIds } from '../../../core/resume'
-import { agyAccountDirOf } from '../../../core/agents/agyAccount'
+import { accountDirOf } from '../../../core/agents/agentAccount'
 import { presetOf, type ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { isSlackReady } from '../../../core/slack/ready'
 import { useI18n } from '../i18n/I18nProvider'
@@ -48,15 +48,15 @@ export function agentRegistrationItems(
   }))
 }
 
-/** The registrations as the window lists them: the shown ones, each with its preset, the folder of an Antigravity account of
+/** The registrations as the window lists them: the shown ones, each with its preset, the folder of an account of
  *  its own and whether its program is there (a failed detection read, null, marks none). */
 function registrationsOf(det: AgentDetection | null, reviewers: readonly ExternalReviewer[]): (AgentRegistration & { missing: boolean })[] {
   return reviewers
     .filter((r) => r.hidden !== true)
-    .map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined, home: agyAccountDirOf(r) ?? undefined, missing: det?.commandExists[r.id] === false }))
+    .map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined, home: accountDirOf(r) ?? undefined, missing: det?.commandExists[r.id] === false }))
 }
 
-/** The account row's list for an Antigravity or OpenCode conversation: the registrations of its agent (agentRegistrationItems).
+/** The account row's list for an agent's conversation: the registrations of its agent (agentRegistrationItems).
  *  In place of the list, what the row lacks, in the window's warn style (none registered, or a read that failed); nothing
  *  while the registrations are read. Exported for the tests. */
 export function AgentRegistrationSelect({
@@ -399,7 +399,7 @@ export function ResumeDialog({
   // else the account row as before
   const targets = continueTargets(entry, loggedInAccounts ?? [], allRegs ?? [], owner)
   const grouped = (entry.agent ? agentRegs !== null : options !== null) && targets.other.length > 0
-  // Other Antigravity accounts beside the one the conversation is in: that one is then marked as the original
+  // Other accounts of the agent beside the one the conversation is in: that one is then marked as the original
   const sameKindOthers = targets.other.some((x) => x.kind === entry.agent?.kind)
   const samePick: SessionPick | null = entry.agent ? (agentId !== '' ? { kind: 'agent', id: agentId } : null) : selectedId !== '' ? { kind: 'account', id: selectedId } : null
   // Whether the window starts an agent: another kind's agent picked, else the entry's own

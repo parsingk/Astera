@@ -418,7 +418,7 @@ const TODAYS_ROWS = [
       "coordinator": {
         "role": "coordinator",
         "eligible": false,
-        "status": "unsupported",
+        "status": "unverified",
         "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
       },
       "worker": {

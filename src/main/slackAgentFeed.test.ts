@@ -8,7 +8,7 @@ const AGT = 'agt_0123456789ab'
 const ACP = 'acp_0123456789ab'
 const ACP2 = 'acp_ba9876543210'
 
-const setup = (o: { owns?: boolean; answer?: string | null | Error; terminalAnswer?: (id: string, c: { conversationId: string; agentKind: 'antigravity' | 'opencode' }) => Promise<string | null> } = {}) => {
+const setup = (o: { owns?: boolean; answer?: string | null | Error; terminalAnswer?: (id: string, c: { conversationId: string; agentKind: 'antigravity' | 'copilot' | 'opencode' }) => Promise<string | null> } = {}) => {
   const held = new Set<string>()
   const calls: string[] = []
   const logs: string[] = []
@@ -275,6 +275,14 @@ describe("the app-held Slack quotes an agent terminal's last answer (release ste
     await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS)
     expect(terminalAnswer).toHaveBeenCalledWith(AGT, { conversationId: 'conv-1', agentKind: 'antigravity' })
     expect(calls).toEqual([`register ${AGT} Antigravity /w`, `done ${AGT} late answer`])
+  })
+
+  it('reads a Copilot’s as the others’', async () => {
+    vi.useFakeTimers()
+    const { feed, terminalAnswer } = setup({ terminalAnswer: async () => 'the answer' })
+    feed.agentTerminal(turnEnd({ conversationId: 'c-1', agentKind: 'copilot' }))
+    await vi.advanceTimersByTimeAsync(TURN_ANSWER_DELAY_MS)
+    expect(terminalAnswer).toHaveBeenCalledWith(AGT, { conversationId: 'c-1', agentKind: 'copilot' })
   })
 
   it('posts once, with no quote and no read, when no push named a conversation by the time the wait fires', async () => {

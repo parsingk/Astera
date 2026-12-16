@@ -8,6 +8,7 @@ import {
   type ExternalReviewer,
   type ReviewerSettings as Settings
 } from '../../../core/settings/externalReviewers'
+import { isAccountPreset } from '../../../core/agents/agentAccount'
 import { canonicalOf } from '../../../core/agents/trustView'
 import { capabilityGaps, EXTERNAL_AGENT_CAPABILITIES } from '../../../core/providers/capabilities'
 import type { MessageKey } from '../../../core/i18n'
@@ -22,7 +23,7 @@ import {
   withReviewerEdited,
   withReviewerRemoved
 } from '../lib/reviewerSettingsView'
-import { agyInUseText } from '../lib/agentAccounts'
+import { agentInUseText } from '../lib/agentAccounts'
 import { toast } from '../lib/toast'
 import { useAgentRegistrations } from '../hooks/useAgentRegistrations'
 import { Select } from './Select'
@@ -115,16 +116,16 @@ export function ReviewerSettings({ focusAdd }: { focusAdd?: number } = {}): Reac
     void save(next, asks ? { confirm: [id], secrets: [] } : undefined, ended)
   }
 
-  // An Antigravity registration is an account Settings > 계정 lists too: main takes it out, and refuses while a session runs
+  // An Antigravity or Copilot registration is an account Settings > 계정 lists too: main takes it out, and refuses while a session runs
   // on it
   const remove = async (r: ExternalReviewer): Promise<void> => {
-    if (presetOf(r) !== 'antigravity') {
+    if (!isAccountPreset(presetOf(r))) {
       if (settings) void save(withReviewerRemoved(settings, r.id))
       return
     }
     try {
       const out = await window.api.agentAccounts.remove(r.id, false)
-      if (!out.ok) toast.error(agyInUseText(out.titles, t))
+      if (!out.ok) toast.error(agentInUseText(out.titles, t))
       reload()
     } catch {
       toast.error(t('settings.reviewer.saveFailed'))

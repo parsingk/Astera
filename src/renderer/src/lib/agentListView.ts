@@ -2,8 +2,10 @@
 // buttons. Pure, so the screen and the empty-screen guide read the same rules. The state names come from agentStateNames.ts
 // only (controller ruling R1): agentState.ts reaches node:crypto, which the renderer must not pull.
 import type { MessageKey } from '../../../core/i18n'
+import { signsInInSession } from '../../../core/agents/agentAccount'
 import type { AgentState } from '../../../core/agents/agentStateNames'
 import { catalogEntry } from '../../../core/agents/catalog'
+import { isTerminalPreset } from '../../../core/agents/detect'
 import type { AgentRow } from '../../../core/agents/view'
 
 /** Catalog rows the screen leaves out. A person's own registration of the same program still shows (see visibleRows). */
@@ -64,9 +66,6 @@ function listGroupOf(state: AgentState): number {
 export type RowAction =
   | 'install-guide' | 'install-native' | 'register' | 'confirm' | 'details' | 'test' | 'open-terminal' | 'accounts' | 'search'
 
-// Only these two have a terminal session where the person can sign in.
-const TERMINAL_SIGN_IN = new Set(['antigravity', 'opencode'])
-
 /** `state` is a registration's own state, or the row's for a row nobody registered; `preset` is that registration's. */
 export function rowActionsOf(row: AgentRow, state: AgentState, preset?: string): RowAction[] {
   if (state === 'unsearched') return ['search']
@@ -76,13 +75,14 @@ export function rowActionsOf(row: AgentRow, state: AgentState, preset?: string):
   }
   switch (state) {
     case 'not-installed': return ['install-guide']
-    // An Antigravity is an account, added in Accounts as a Claude one is (main/agyAccounts.ts)
-    case 'found': return [row.agentId === 'google-antigravity' ? 'accounts' : 'register']
+    // An Antigravity or a Copilot is an account, added in Accounts as a Claude one is (main/agentAccounts.ts)
+    case 'found': return [signsInInSession(row.agentId) ? 'accounts' : 'register']
     case 'trust-unavailable': return []
     case 'untrusted': return ['confirm', 'details']
     case 'secret-missing': return ['details']
     case 'too-old': return ['install-guide', 'details']
-    case 'sign-in': return [preset !== undefined && TERMINAL_SIGN_IN.has(preset) ? 'open-terminal' : 'test', 'details']
+    // An agent with a terminal session signs in there
+    case 'sign-in': return [isTerminalPreset(preset) ? 'open-terminal' : 'test', 'details']
     case 'ready':
     case 'error':
     case 'untested': return ['details', 'test']

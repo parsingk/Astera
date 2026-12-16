@@ -22,12 +22,14 @@ const base: HistoryEntry = {
   agent: { kind: 'antigravity', store: 'agy', steps: 14 }
 }
 const opencode: HistoryEntry = { ...base, accountId: 'agent:opencode', agent: { kind: 'opencode', store: 'opencode-v2' } }
+const copilot: HistoryEntry = { ...base, accountId: 'agent:copilot', agent: { kind: 'copilot', store: 'copilot' } }
 const claudeRow: HistoryEntry = { ...base, accountId: 'a1', agent: undefined }
 
 describe('assistantLabel', () => {
   it('names the agent of an agent row, Codex for a Codex account and Claude otherwise', () => {
     expect(assistantLabel(base, undefined)).toBe('Antigravity')
     expect(assistantLabel(opencode, undefined)).toBe('OpenCode')
+    expect(assistantLabel(copilot, undefined)).toBe('Copilot')
     expect(assistantLabel(claudeRow, 'codex')).toBe('Codex')
     expect(assistantLabel(claudeRow, 'claude')).toBe('Claude')
     expect(assistantLabel(claudeRow, undefined)).toBe('Claude')
@@ -56,6 +58,11 @@ describe('agentChoices', () => {
     expect(agentChoices(own, accounts).map((r) => r.id)).toEqual(['w'])
     expect(agentChoices({ ...base, agent: { ...base.agent!, home: '/h/gone' } }, accounts)).toEqual([])
   })
+  it('keeps only the account that holds a Copilot conversation', () => {
+    const accounts = [{ id: 'p', name: '개인', preset: 'copilot' }, { id: 'q', name: '회사', preset: 'copilot', home: '/h/cp' }]
+    expect(agentChoices(copilot, accounts).map((r) => r.id)).toEqual(['p'])
+    expect(agentChoices({ ...copilot, agent: { ...copilot.agent!, home: '/h/cp' } }, accounts).map((r) => r.id)).toEqual(['q'])
+  })
   // Round 3, R10: 터미널 and 대화 list the registrations New Session's 터미널 and 대화 kinds list for the agent, one list
   it('is what New Session lists for the agent under 터미널 and under 대화 alike', () => {
     const full: ExternalReviewer[] = [
@@ -63,10 +70,11 @@ describe('agentChoices', () => {
       { id: 'b', name: 'OC', command: 'opencode', args: ['acp'], preset: 'opencode' },
       { id: 'c', name: 'Mine', command: 'mine', args: [] },
       { id: 'd', name: 'Agy 2', command: 'agy', args: ['acp'], preset: 'antigravity' },
-      { id: 'e', name: 'Agy hidden', command: 'agy', args: ['acp'], preset: 'antigravity', hidden: true }
+      { id: 'e', name: 'Agy hidden', command: 'agy', args: ['acp'], preset: 'antigravity', hidden: true },
+      { id: 'f', name: 'CP', command: 'copilot', args: ['--acp'], preset: 'copilot' }
     ]
     const shown = full.filter((r) => r.hidden !== true).map((r) => ({ id: r.id, name: r.name, preset: r.preset }))
-    for (const entry of [base, opencode]) {
+    for (const entry of [base, opencode, copilot]) {
       for (const sessionKind of ['terminal', 'chat'] as const) {
         const groups = sessionPickGroups({ sessionKind, accounts: [], regs: full, commandExists: {}, usage: {}, now: 0, terminalAgents: true, chatAccounts: true, chatAgents: true })
         const listed = groups.find((g) => g.kind === entry.agent!.kind)!.items.map((i) => ({ id: i.pick.id, name: i.name }))
@@ -328,6 +336,13 @@ describe('continueTargets', () => {
     expect(continueTargets(claudeEntry, [b1], [], a2).other[0]).toEqual({ pick: { kind: 'account', id: 'b1' }, kind: 'codex', name: 'B1', missing: false })
   })
 
+  it('puts Copilot after Antigravity, and the other Copilot accounts of a Copilot row first', () => {
+    const more = [...regs, { id: 'p', name: 'CP', preset: 'copilot', missing: false }, { id: 'q', name: 'CP 2', preset: 'copilot', home: '/h/cp', missing: false }]
+    expect(ids(continueTargets(claudeEntry, [], more, a2).other)).toEqual(['antigravity:agent:r1', 'copilot:agent:p', 'copilot:agent:q', 'opencode:agent:o1'])
+    const t = continueTargets(copilot, [a1], more)
+    expect([ids(t.same), ids(t.other)]).toEqual([['copilot:agent:p'], ['copilot:agent:q', 'claude:account:a1', 'antigravity:agent:r1', 'opencode:agent:o1']])
+  })
+
   it('offers the other Antigravity accounts of an Antigravity row before the other kinds, as a new session with the memo', () => {
     const more = [...regs, { id: 'w', name: '회사', preset: 'antigravity', home: '/h/work', missing: false }]
     expect(ids(continueTargets(base, [a1], more).same)).toEqual(['antigravity:agent:r1', 'antigravity:agent:r2'])
@@ -377,7 +392,7 @@ describe('continuePickGroups', () => {
 
 describe('continueTargetLabel and continueTargetChat', () => {
   it('names each kind as the hint says it', () => {
-    expect((['claude', 'codex', 'antigravity', 'opencode'] as const).map(continueTargetLabel)).toEqual(['Claude', 'Codex', 'Antigravity', 'OpenCode'])
+    expect((['claude', 'codex', 'antigravity', 'copilot', 'opencode'] as const).map(continueTargetLabel)).toEqual(['Claude', 'Codex', 'Antigravity', 'Copilot', 'OpenCode'])
   })
   // 대화 only where the target can start one: an account while the Host runs chat, an agent while it holds agent sessions
   it('offers 대화 for an account while the Host runs chat, for an agent while the Host holds agent sessions', () => {

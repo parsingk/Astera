@@ -467,22 +467,28 @@ describe('Settings › 에이전트 목록 registrations', () => {
 })
 
 describe('Settings › 에이전트 목록 [등록]', () => {
-  const found: AgentRow = { ...ROWS[6], state: 'found', found: true, path: path.join(BIN, 'copilot.cmd') }
+  const found: AgentRow = { ...ROWS[5], state: 'found', found: true, path: path.join(BIN, 'gemini.cmd'), instances: [] }
 
   it('registers the found program with its preset’s arguments under the screen name, then reads the list again', async () => {
     const tree = await shown([found])
-    const line = lineOf(tree, 'GitHub Copilot')
+    const line = lineOf(tree, 'Gemini')
     expect(stateOf(line)).toBe('agentList.state.found')
     expect(actionsOf(line)).toEqual(['agentList.action.register'])
     await press(line, 'agentList.action.register')
-    expect(regs.register).toHaveBeenCalledWith({ name: 'GitHub Copilot', command: path.join(BIN, 'copilot.cmd'), args: ['--acp'], preset: 'copilot' })
+    expect(regs.register).toHaveBeenCalledWith({ name: 'Gemini', command: path.join(BIN, 'gemini.cmd'), args: ['--acp'], preset: 'gemini' })
     expect(api.agentList.read).toHaveBeenCalledTimes(2)
+  })
+
+  // Each is an account, added under a nickname in Settings › 계정 as a Claude one is
+  it('sends a found Copilot to Settings › 계정, with no [등록]', async () => {
+    const tree = await shown([{ ...ROWS[6], state: 'found', found: true, path: path.join(BIN, 'copilot.cmd') }])
+    expect(actionsOf(lineOf(tree, 'GitHub Copilot'))).toEqual(['agentList.action.accounts'])
   })
 
   it('says the limit when ten are registered already', async () => {
     regs.register.mockImplementation(async () => 'limit')
     const tree = await shown([found])
-    await press(lineOf(tree, 'GitHub Copilot'), 'agentList.action.register')
+    await press(lineOf(tree, 'Gemini'), 'agentList.action.register')
     expect(mocks.toastError).toHaveBeenCalledWith('settings.reviewer.limit {"max":10}')
   })
 

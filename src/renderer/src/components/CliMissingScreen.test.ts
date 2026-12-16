@@ -1,4 +1,4 @@
-// The install screen (agents screen design 4.4): below Claude Code and Codex, Antigravity and OpenCode in the same row
+// The install screen (agents screen design 4.4): below Claude Code and Codex, Antigravity, GitHub Copilot and OpenCode in the same row
 // markup, with guidance only: the show-command link reveals the catalog's install command and docs, and there is no install
 // button for them. Last on the screen, [다시 찾기] runs main's search again and asks App whether an agent can be picked now.
 // This suite has no DOM, so the screen is called as a function with a stand-in for React's hooks, as
@@ -115,11 +115,11 @@ beforeEach(() => {
   ;(globalThis as { window?: unknown }).window = { api }
 })
 
-describe('the install screen › Antigravity and OpenCode', () => {
-  it('draws the two rows below Claude Code and Codex, each with its name and what, and no install button', () => {
+describe('the install screen › Antigravity, GitHub Copilot and OpenCode', () => {
+  it('draws the three rows below Claude Code and Codex, each with its name and what, and no install button', () => {
     const tree = draw()
-    expect(rowsOf(tree).map(nameOf)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'OpenCode'])
-    for (const [name, what] of [['Antigravity', 'setup.agyWhat'], ['OpenCode', 'setup.opencodeWhat']]) {
+    expect(rowsOf(tree).map(nameOf)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'GitHub Copilot', 'OpenCode'])
+    for (const [name, what] of [['Antigravity', 'setup.agyWhat'], ['GitHub Copilot', 'setup.copilotWhat'], ['OpenCode', 'setup.opencodeWhat']]) {
       const row = rowOf(tree, name)
       expect(textOf(elements(row).find((e) => e.props.className === 'cli-missing-what'))).toBe(what)
       // The how-to-install link alone: guidance only (final fix F11: the design's own name for it, design 4.4)
@@ -190,6 +190,29 @@ describe('the install screen › [다시 찾기]', () => {
 })
 
 describe('the install screen › texts', () => {
+  // The screen covers the app only while there is no agent at all to use (lib/appEntry.ts), so its title is about all five,
+  // and the sentence under it names the two buttons a person presses, by the words on them
+  it('the title names no one program, and the sentence under it names [Install] and [Search again] as the buttons do', () => {
+    for (const lang of LANGS) {
+      hooks.reset()
+      mocks.lang = lang
+      const tree = draw()
+      const title = textOf(kids(tree).find((e) => e.type === 'h1'))
+      expect(title, lang).not.toMatch(/Claude|Codex|클로드|코덱스/)
+      const body = textOf(kids(tree).find((e) => e.type === 'p'))
+      expect(body, lang).toContain(translate(lang, 'setup.install'))
+      expect(body, lang).toContain(translate(lang, 'agentList.searchAgain'))
+    }
+  })
+
+  it('an install the app cannot see yet: the restart line alone, with no word of a list that is not drawn', () => {
+    cli.phase = { state: 'unseen', cli: 'claude' }
+    const tree = draw()
+    expect(rowsOf(tree)).toEqual([])
+    expect(textOf(tree)).toContain('setup.notFoundYet')
+    expect(textOf(tree)).not.toContain('setup.body')
+  })
+
   it('the new texts follow the screen’s language, in Korean as written, and nothing on screen says CLI in any language', async () => {
     mocks.lang = 'ko'
     const ko = draw()
@@ -202,9 +225,9 @@ describe('the install screen › texts', () => {
       hooks.reset()
       mocks.lang = lang
       let tree = draw()
-      for (const name of ['Antigravity', 'OpenCode']) tree = await press(rowOf(tree, name), translate(lang, 'setup.showGuide'))
+      for (const name of ['Antigravity', 'GitHub Copilot', 'OpenCode']) tree = await press(rowOf(tree, name), translate(lang, 'setup.showGuide'))
       const text = textOf(tree)
-      for (const key of ['setup.agyWhat', 'setup.opencodeWhat', 'setup.hideGuide', 'agentList.searchAgain', 'agentList.docs'] as const) expect(text, lang).toContain(translate(lang, key))
+      for (const key of ['setup.agyWhat', 'setup.copilotWhat', 'setup.opencodeWhat', 'setup.hideGuide', 'agentList.searchAgain', 'agentList.docs'] as const) expect(text, lang).toContain(translate(lang, key))
       expect(text, lang).not.toMatch(/CLI/)
     }
   })

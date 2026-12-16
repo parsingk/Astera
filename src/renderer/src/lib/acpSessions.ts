@@ -296,6 +296,8 @@ export function acpRefusalMessage(r: { status: number; body: unknown }, o: { age
     // An image sent to an agent that takes none
     case 'ATTACHMENT_UNSUPPORTED':
       return { key: 'acp.session.attachmentUnsupported', params: { agent } }
+    case 'COMMAND_WITHHELD':
+      return { key: 'acp.session.commandWithheld', params: { agent } }
     case 'UNSUPPORTED_CAPABILITY':
       return { key: 'acp.session.cannotResume', params: { agent } }
     // A Resume of a conversation another session holds (round 3 fix round, H1), said as an agent terminal's start is

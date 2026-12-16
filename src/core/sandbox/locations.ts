@@ -1,10 +1,11 @@
 // The places a sandboxed session may not read (sandbox design §6): the sensitive locations of the credentials design's E6
 // list, the OS credential stores a CLI's own sandbox does not close by itself, and the agents' own login files (Claude
-// Code's `.credentials.json`, Codex's `auth.json`, Antigravity's sign-in file) of every account and of the default folders. All paths come out
-// absolute with forward slashes, the one form both CLIs' settings and the Codex profile take on every OS.
+// Code's `.credentials.json`, Codex's `auth.json`, Antigravity's sign-in file, Copilot's) of every account and of the default folders. All paths
+// come out absolute with forward slashes, the one form both CLIs' settings and the Codex profile take on every OS.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { lstat, readdir } from 'node:fs/promises'
 import { AGY_ACCOUNTS_ROOT, AGY_SIGN_IN_DIR, isAgySignInFile } from '../agents/agyAccount'
+import { COPILOT_ACCOUNTS_ROOT, COPILOT_PC_DIR, COPILOT_SIGN_IN_FILE } from '../agents/copilotAccount'
 
 const slashed = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
 
@@ -126,6 +127,22 @@ export function agyLoginEntries(homeDir: string): DenyEntry[] {
       .map((e) => ({ path: `${dir}/${AGY_SIGN_IN_DIR}/${e.name}`, kind: 'file' as const }))
   )
 }
+
+/** What Copilot keeps of its sign-ins in its folders, as agyLoginEntries names agy's: `config.json`, which holds its token
+ *  where the operating system has no store for it, `providers.json`, the keys of the person's own models, and the folders of
+ *  its MCP servers' sign-ins and secrets. */
+export function copilotLoginEntries(homeDir: string): DenyEntry[] {
+  const home = slashed(homeDir)
+  const root = `${home}/${COPILOT_ACCOUNTS_ROOT}`
+  const folders = [`${home}/${COPILOT_PC_DIR}`, ...entriesOf(root, onDisk).filter((e) => e.isDirectory()).map((e) => `${root}/${e.name}`)]
+  return folders.flatMap((dir) =>
+    entriesOf(dir, onDisk).flatMap((e): DenyEntry[] =>
+      e.isDirectory() ? (COPILOT_SECRET_DIRS.includes(e.name) ? [{ path: `${dir}/${e.name}`, kind: 'folder' }] : []) : COPILOT_SECRET_FILES.includes(e.name) ? [{ path: `${dir}/${e.name}`, kind: 'file' }] : []
+    )
+  )
+}
+const COPILOT_SECRET_FILES = [COPILOT_SIGN_IN_FILE, 'providers.json']
+const COPILOT_SECRET_DIRS = ['mcp-oauth-config', 'mcp-secrets']
 
 /** The app's key (`<profile>/host/app.key`, core/host/hostKey.ts appKeyPath): what lets a process be the app to the
  *  Host, which spawns any program for it and counts it as the person (sandbox follow-ups, item 1). The one file of the

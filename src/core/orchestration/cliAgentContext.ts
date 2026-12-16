@@ -82,7 +82,7 @@ const SESSION = {
       {
         name: 'coordinator-agent',
         value: '<agentId>',
-        about: 'a registered Antigravity or OpenCode agent that coordinates instead of an account (its ext_ id, one, not a list)'
+        about: 'a registered Antigravity, Copilot or OpenCode agent that coordinates instead of an account (its ext_ id, one, not a list)'
       },
       {
         name: 'coordinator-kind',

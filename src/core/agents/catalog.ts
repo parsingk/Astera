@@ -1,5 +1,6 @@
 // The built-in agents and what each can do, mirroring docs/universal-agents/provider-capability-baseline.json. Every
 // status goes through statusFrom, so nothing is supported without a real-account record.
+import { signsInInSession } from './agentAccount'
 import { EVIDENCE, recordsOf, statusFrom } from './evidence'
 import type { AgentCapabilities, Capability, CatalogEntry, InstallGuide, Role } from './types'
 import { ROLES } from './types'
@@ -20,10 +21,10 @@ function cap<T = boolean>(agentId: string, key: Key, implemented: boolean, value
 /** Why an ACP agent's coordinator role (a terminal session) is unsupported: it coordinates from a chat session instead (`chatCoordinator`). */
 const NO_TERMINAL_COORDINATOR = 'no terminal session: this agent coordinates from a chat session'
 
-/** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. OpenCode has since earned real-account records, so only Antigravity's coordinator still carries it. */
+/** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. OpenCode has since earned real-account records, so only Antigravity's and Copilot's coordinators still carry it. */
 const TERMINAL_COORDINATOR = 'terminal sessions only; contract tests only'
 
-const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'opencode']
+const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'github-copilot-cli', 'opencode']
 
 /** The ACP agents measured to offer no `thought_level` config option. The chat draws a thought level row from the handshake for any agent that offers one, so every other ACP agent (and a custom one) is implemented and, with no real-account record, unverified. */
 const NO_REASONING_AGENTS: readonly string[] = ['opencode']
@@ -72,7 +73,7 @@ function acpCaps(id: string): AgentCapabilities {
       reviewer: cap(id, 'role:reviewer', true),
     },
     structuredChat: cap(id, 'structuredChat', true),
-    // Only Antigravity and OpenCode report their status over an official terminal channel; the other ACP agents stay chat only.
+    // Only these report their status over an official terminal channel; the other ACP agents stay chat only.
     terminalSession: cap(id, 'terminalSession', TERMINAL_AGENTS.includes(id)),
     streaming: cap(id, 'streaming', true),
     toolCalls: cap(id, 'toolCalls', true),
@@ -87,8 +88,8 @@ function acpCaps(id: string): AgentCapabilities {
     configOptions: cap(id, 'configOptions', true),
     // OpenCode's own reports (ACP prompt results, and its store for terminals) give usage; the other ACP agents report none.
     usage: id === 'opencode' ? cap(id, 'usage', true, 'reported' as const) : cap(id, 'usage', false, 'unavailable' as const),
-    // Only Antigravity has accounts of its own in Astera (agyAccount.ts); OpenCode needs none, and the others run on their own sign-in.
-    accountSelection: cap(id, 'accountSelection', id === 'google-antigravity'),
+    // Antigravity and Copilot have accounts of their own in Astera (agentAccount.ts); OpenCode needs none, and the others run on their own sign-in.
+    accountSelection: cap(id, 'accountSelection', signsInInSession(id)),
     accountRolling: cap(id, 'accountRolling', false),
     // Only Antigravity's terminal sessions are built to wait out a limit; with no real record it reads unverified, and the other ACP agents report no quota.
     limitResume: cap<boolean>(id, 'limitResume', id === 'google-antigravity', undefined, id === 'google-antigravity' ? LIMIT_RESUME_PREVIEW : 'the agent reports no quota'),

@@ -19,6 +19,7 @@ export interface FakeScenario {
   initializeError?: { code: number; message: string } // initialize answers this error instead (round 3 fix round, H2)
   refuseMcp?: { code: number; message: string } // session/new, load and resume answer this error when params.mcpServers is non-empty
   closeError?: { code: number; message: string }
+  setConfig?: 'ignored' | { code: number; message: string } // session/set_config_option answers its options unchanged, or this error
   turns: FakeStep[][] // prompt i runs turns[min(i, turns.length - 1)]
 }
 

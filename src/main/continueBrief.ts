@@ -20,6 +20,7 @@ import { parseCodexForResume } from '../core/history/codexParser'
 import { providerOf } from '../core/providers/meta'
 import type { Account, HistoryEntry, Provider } from '../core/types'
 import type { AgentTranscript } from '../core/agentHistory/types'
+import { DETECTED_NAME } from '../core/agents/detect'
 import type { HandoffLookup } from '../core/handoff/types'
 
 /** What a continue memo is: the file it was written to, the one line that points at it, and its text. */
@@ -65,7 +66,6 @@ const TITLE_CHARS_MAX = 500
 /** The tail an agent conversation gives: the formatter keeps no more (tabResume.ts's TAIL_MESSAGES_MAX). */
 const TAIL_MESSAGES = 6
 
-const AGENT_NAMES = { antigravity: 'Antigravity', opencode: 'OpenCode' } as const
 const PROVIDER_NAMES = { claude: 'Claude', codex: 'Codex' } as const
 
 /** What a path into an account folder is replaced with. */
@@ -182,7 +182,7 @@ export async function buildContinueBrief(entry: HistoryEntry, d: ContinueBriefDe
         },
         scrub
       ),
-      source: `${AGENT_NAMES[entry.agent.kind]} conversation ${entry.sessionId} (${entry.agent.store})`
+      source: `${DETECTED_NAME[entry.agent.kind]} conversation ${entry.sessionId} (${entry.agent.store})`
     })
   } else {
     const provider = d.provider
@@ -226,7 +226,7 @@ export async function continueBriefOf(
     entry(entryId: string): Promise<HistoryEntry | null>
     /** The history index's accounts: the registered ones and the deleted ones' ghosts. */
     accounts: readonly Account[]
-    /** The Antigravity accounts' folders, which are no Account's (agyAccounts.ts historyDirs), and the PC login's. */
+    /** The agents' accounts' folders, which are no Account's (agentAccounts.ts accountDirs), and their PC logins'. */
     agentDirs?: readonly string[]
   }
 ): Promise<ContinueBrief | { error: ContinueBriefError }> {

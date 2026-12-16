@@ -217,6 +217,19 @@ describe('PtyRegistry', () => {
     expect(r.personSubmittedBetween('nope', 0, 2000)).toBe(false)
   })
 
+  it('tells what a person last typed after a moment, not what the Host did', () => {
+    let clock = 1000
+    const r = new PtyRegistry({ spawn: () => fakePty(), log: () => {}, now: () => clock })
+    r.open({ id: 'p1', file: 'copilot', args: [], opts, meta: meta({ kind: 'session', id: 's1' }) })
+    expect(r.personTypedAfter('p1', 0)).toBeNull()
+    r.write('p1', '2', { person: true })
+    clock = 1500
+    r.write('p1', 'x')
+    expect(r.personTypedAfter('p1', 999)).toBe('2')
+    expect(r.personTypedAfter('p1', 1000)).toBeNull()
+    expect(r.personTypedAfter('nope', 0)).toBeNull()
+  })
+
   // Fix round 2, Important a: an app's own delivery (a schedule, a roll's prompt) still holds a finished Run's sessions
   // open as before, but its Enter is not a person's prompt
   it('counts an app’s own delivery toward lastPersonWrite, but not as a person’s submission', () => {

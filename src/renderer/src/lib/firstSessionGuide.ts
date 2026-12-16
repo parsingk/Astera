@@ -1,5 +1,6 @@
 // What the empty screen's first-session guide lists as installed: the Host's rows reduced to names, with whether a native
 // agent still has no account. Pure, so the guide and its test read the same rule.
+import { signsInInSession } from '../../../core/agents/agentAccount'
 import { SCREEN_HIDDEN_AGENTS, screenNameOf } from './agentListView'
 import { loadAgentPickData, pickableIds } from './sessionPick'
 import type { AgentRow } from '../../../core/agents/view'
@@ -13,7 +14,7 @@ export interface GuideAgent {
 }
 
 /** Natives in state `accounts` or `no-account` (`noAccount` for the latter); ACP agents with a registration in
- *  `pickable` (see sessionPick's pickableIds), and Antigravity installed with none, an account to add as Claude's is. A hidden
+ *  `pickable` (see sessionPick's pickableIds), and Antigravity or Copilot installed with none, an account to add as Claude's is. A hidden
  *  catalog row without a registration is dropped. */
 export function guideAgentsOf(rows: readonly AgentRow[], pickable: ReadonlySet<string>): GuideAgent[] {
   const out: GuideAgent[] = []
@@ -24,7 +25,7 @@ export function guideAgentsOf(rows: readonly AgentRow[], pickable: ReadonlySet<s
       if (row.state === 'accounts' || row.state === 'no-account') out.push({ name: screenNameOf(row), noAccount: row.state === 'no-account' })
     } else if (row.instances.some((i) => i.kind === 'external' && pickable.has(i.id))) {
       out.push({ name: screenNameOf(row), noAccount: false })
-    } else if (row.agentId === 'google-antigravity' && row.instances.length === 0 && row.state === 'found') {
+    } else if (signsInInSession(row.agentId) && row.instances.length === 0 && row.state === 'found') {
       out.push({ name: screenNameOf(row), noAccount: true })
     }
   }

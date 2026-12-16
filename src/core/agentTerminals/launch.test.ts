@@ -117,6 +117,36 @@ describe('terminalLaunchOf', () => {
     expect(ok(terminalLaunchOf(own, { ...base, resume: 'c-1' })).args).toEqual(['--gemini_dir=/h/me/.antigravity-accounts/work', '--settings', settings, '--conversation', 'c-1'])
   })
 
+  // Measured on Copilot CLI 1.0.128 and 1.0.106: `--session-id` opens a conversation and starts a new one under that id
+  describe('Copilot', () => {
+    const ID = '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10'
+    const facts = { sessionId: ID, signedIn: true, asksByDefault: true }
+    const of = (o: Partial<Parameters<typeof terminalLaunchOf>[1]> = {}): TerminalLaunch => ok(terminalLaunchOf(reviewer('copilot'), { ...base, copilot: facts, ...o }))
+
+    it('starts a conversation under an id of Astera\'s, says its state itself and has no file written', () => {
+      expect(of()).toEqual({ args: ['--session-id', ID], env: {}, files: [], status: 'osc7501', conversationId: ID })
+      expect(of({ ask: true, guideDir: 'G', initialPrompt: 'go' }).args).toEqual(['--session-id', ID, '--add-dir', 'G', '-i', 'go'])
+      expect(of({ skipPermissions: true }).args).toEqual(['--session-id', ID, '--allow-all'])
+    })
+
+    it('a conversation that ran without asking asks again when the session is to ask', () => {
+      expect(of({ ask: true, resume: 'c-1' })).toMatchObject({ args: ['--session-id', 'c-1', '-i', '/permissions default'], conversationId: 'c-1' })
+      expect(of({ resume: 'c-1', skipPermissions: true }).args).toEqual(['--session-id', 'c-1', '--allow-all'])
+      expect(of({ resume: 'c-1' }).args).toEqual(['--session-id', 'c-1'])
+    })
+
+    it('so does every new one; with a first prompt it cannot, and is refused unless its settings ask', () => {
+      const copilot = { ...facts, asksByDefault: false }
+      for (const c of [facts, copilot]) expect(of({ ask: true, copilot: c }).args).toEqual(['--session-id', ID, '-i', '/permissions default'])
+      expect(of({ copilot, initialPrompt: 'go' }).args).toEqual(['--session-id', ID, '-i', 'go'])
+      expect(terminalLaunchOf(reviewer('copilot'), { ...base, ask: true, copilot, initialPrompt: 'go' })).toMatchObject({ error: expect.stringContaining('defaultPermissionMode') })
+    })
+
+    it('an account nobody signed in to is kept off the PC\'s GitHub sign-in', () => {
+      expect(of({ copilot: { ...facts, signedIn: false } }).args).toEqual(['--no-auto-login', '--session-id', ID])
+    })
+  })
+
   it('adds the guide folder to an agy session as a workspace folder', () => {
     const l = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, guideDir: 'G' }))
     expect(l.args).toEqual(['--settings', path.join(dir, 'agy-settings.json'), '--add-dir', 'G'])

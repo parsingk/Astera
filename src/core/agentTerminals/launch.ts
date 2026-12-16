@@ -11,7 +11,7 @@ export interface TerminalLaunch {
   files: { path: string; content: string }[]
   status: 'osc7501' | 'plugin' | 'none'
   statusReason?: string
-  /** The conversation the agent is started on, when the launch names it (OpenCode 2.x, `--session`). */
+  /** The conversation the agent is started on, when the launch names it (OpenCode 2.x, `--session`; Copilot, `--session-id`). */
   conversationId?: string
 }
 
@@ -151,7 +151,7 @@ type Options = {
   ask: boolean
   /** The session's own "run without permission checks" (release step 5, Task 7a: the start form's box, ticked): the
    *  agent's own flag that approves without asking, agy `--dangerously-skip-permissions` (with no `agentMode` in its
-   *  settings), OpenCode `--auto`. Each is one argument of this run, written nowhere, so a resume passes it again. `ask`
+   *  settings), OpenCode `--auto`, Copilot `--allow-all`. Each is one argument of this run, written nowhere, so a resume passes it again. `ask`
    *  wins over it. Set when the session asks for it, or under the app-wide bypass when the session names no choice of its own
    *  (`ticked` in host/agentTerminals.ts: `o.bypass === true || (o.bypass === undefined && !ask)`) (ADR-UA-16, ADR-UA-17). */
   skipPermissions?: boolean
@@ -160,17 +160,50 @@ type Options = {
   opencodeVersion: string | null
   /** The conversation id a new OpenCode 2.x session is started under (`--session`); a resume names its own. */
   opencodeSessionId: string
-  /** The folder holding agy's copy of the orchestration guide (`.agents/skills/...`), added to the session as a workspace
-   *  folder. Absent when the Host has no guide to give. OpenCode finds its copy in `opencodeConfigDir` and takes no argument. */
+  /** What a Copilot session's launch depends on (copilotSignIn.ts); `sessionId` is the id a new conversation gets. */
+  copilot?: { sessionId: string; signedIn: boolean; asksByDefault: boolean }
+  /** The folder holding agy's and Copilot's copy of the orchestration guide (`.agents/skills/...`), added to the session as a
+   *  workspace folder. Absent when the Host has no guide to give. OpenCode finds its copy in `opencodeConfigDir` and takes no argument. */
   guideDir?: string
   resume?: string
   /** The session's first prompt, on its command line (release step 2: an agent coordinator's one-line launch prompt): agy
-   *  `-i`, OpenCode `--prompt`. Ignored on a resume, which goes back into the conversation it left. */
+   *  and Copilot `-i`, OpenCode `--prompt`. Ignored on a resume, which goes back into the conversation it left. */
   initialPrompt?: string
   hostEnv: Record<string, string | undefined>
   /** The inline config of the model profile an OpenCode session starts on (opencodeProfileConfig), which both majors read
    *  (measured), so it is written whatever the version; absent, OpenCode's own settings, and the launch is as before. */
   modelConfig?: Record<string, unknown>
+}
+
+/** Copilot's command that has it ask before it acts, whatever it was set to. */
+const COPILOT_ASK = '/permissions default'
+
+/** Copilot's launch. It reports its state in OSC 7501 itself and needs no file. A conversation opens as it was left,
+ *  approving everything included, and the settings of the person or their organization can start a new one so; no argument
+ *  of the run turns that off, so a session that is to ask says so first (measured, 1.0.128). */
+function copilotLaunchOf(o: Options, skip: boolean): TerminalLaunch | { error: string } {
+  if (o.copilot === undefined) return { error: 'What this Copilot is signed in to could not be read.' }
+  const { sessionId, signedIn, asksByDefault } = o.copilot
+  const conversationId = o.resume ?? sessionId
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  if (o.ask && prompt !== undefined && !asksByDefault)
+    return { error: 'Copilot can start without asking unless its settings say otherwise, and a session that is to ask cannot both be told so and be given a first prompt. Set defaultPermissionMode to manual in its settings.json, or run without permission checks.' }
+  const first = prompt ?? (o.ask ? COPILOT_ASK : undefined)
+  return {
+    args: [
+      // As in a chat (copilotAcpArgs): without it, a folder nobody signed in to runs as the GitHub CLI's user
+      ...(signedIn ? [] : ['--no-auto-login']),
+      '--session-id',
+      conversationId,
+      ...(skip ? ['--allow-all'] : []),
+      ...(o.guideDir !== undefined ? ['--add-dir', o.guideDir] : []),
+      ...(first !== undefined ? ['-i', first] : [])
+    ],
+    env: {},
+    files: [],
+    status: 'osc7501',
+    conversationId
+  }
 }
 
 /** The pty launch of a registered agent's terminal session: its arguments, extra environment and the files to write first.
@@ -204,6 +237,7 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
       status: 'osc7501'
     }
   }
+  if (preset === 'copilot') return copilotLaunchOf(o, skip)
   const major = opencodeMajor(o.opencodeVersion)
   const v2 = major !== null && major >= 2
   const conversationId = o.resume ?? o.opencodeSessionId

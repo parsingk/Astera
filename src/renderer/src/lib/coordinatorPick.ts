@@ -1,5 +1,6 @@
 // The coordinator pick of New Run and the source-Job screen (universal agents, app agent coordinator Task 6): what the
 // pick sends to the Host, which agents it marks unverified, and when agents are offered at all. Node-free.
+import { isTerminalPreset } from '../../../core/agents/detect'
 import { HOST_FEATURE_AGENT_COORDINATOR, HOST_FEATURE_CHAT_COORDINATOR } from '../../../core/host/protocol'
 import type { McpAccess } from '../../../core/types'
 import type { AgentLimitChoice } from '../../../core/agentTerminals/limitChoice'
@@ -61,16 +62,16 @@ export function chatCoordinatorsOffered(a: { chatHost: boolean; mcpAccess: McpAc
   return a.chatHost && a.mcpAccess === 'control'
 }
 
-/** The session kind a pick coordinates from: a chat only agent (a custom registration) is chat; Antigravity and OpenCode
- *  follow the choice while chat is offered; an account, Claude and Codex are terminal. */
+/** The session kind a pick coordinates from: a chat only agent (a custom registration) is chat; one with a terminal
+ *  session too follows the choice while chat is offered; an account, Claude and Codex are terminal. */
 export function coordinatorKindOf(item: PickItem | undefined, chosen: CoordinatorKind, chatOffered: boolean): CoordinatorKind {
   if (item === undefined || item.pick.kind !== 'agent') return 'terminal'
   if (item.kind === 'custom') return 'chat'
-  if (item.kind === 'antigravity' || item.kind === 'opencode') return chatOffered ? chosen : 'terminal'
+  if (isTerminalPreset(item.kind)) return chatOffered ? chosen : 'terminal'
   return 'terminal'
 }
 
 /** Whether the terminal or chat choice is drawn: for an agent that has both kinds, while chat is offered. */
 export function kindToggleShown(item: PickItem | undefined, chatOffered: boolean): boolean {
-  return chatOffered && item !== undefined && item.pick.kind === 'agent' && (item.kind === 'antigravity' || item.kind === 'opencode')
+  return chatOffered && item !== undefined && item.pick.kind === 'agent' && isTerminalPreset(item.kind)
 }

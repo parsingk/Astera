@@ -4,13 +4,14 @@
 // (Task 12, for the one-turn client in client.ts, which rides this connection) and session/close.
 // The connection is the only one that answers the agent: a permission request through `onPermission`, everything else
 // refused, since no client capability is advertised (S5 Ruling). It holds no policy of its own: what an update or a
-// permission means is the session layer's. It imports only shared.ts, handshake.ts and jsonRpc.ts, so client.ts may build
-// on it without a cycle.
+// permission means is the session layer's. It imports only shared.ts, handshake.ts, dialect.ts and jsonRpc.ts, so client.ts
+// may build on it without a cycle.
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ProcLike } from '../sessions/proc'
 import type { AcpMcpServerStdio } from './mcpServer'
+import { heldBack, shownCommands, shownOptions, type AcpDialect } from './dialect'
 import { parseInitialize, type HandshakeFacts } from './handshake'
 import { createJsonRpcPeer, JsonRpcError, JsonRpcTimeout, JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS, JSONRPC_PENDING_MAX, type JsonRpcAnswer } from './jsonRpc'
 import { AcpFailure, CANCEL_WAIT_MS, killOnce, redactAgentText } from './shared'
@@ -62,7 +63,8 @@ export interface AcpUpdate {
 /** A permission request of the agent. `requestKey` is its JSON-RPC id as text, so a repeated id can be told apart. */
 export interface AcpPermissionAsk {
   requestKey: string
-  toolCall: { toolCallId?: string; title?: string; kind?: string }
+  /** `paths`: the files it is about, as its `locations` name them. */
+  toolCall: { toolCallId?: string; title?: string; kind?: string; paths?: string[] }
   options: { optionId: string; kind: string; name?: string }[]
 }
 export type AcpPermissionOutcome = { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' }
@@ -99,6 +101,9 @@ export interface AcpConnectionOptions {
   checkHandshake?(h: HandshakeFacts): void
   /** The MCP servers every open (session/new, load, resume) hands the agent; absent, none, as the one-turn client sends. */
   mcpServers?: readonly AcpMcpServerStdio[]
+  /** The agent's own ways (dialect.ts). With one, the agent is never left approving by itself: an open that cannot put that
+   *  back fails, and one that cannot be put back later ends the connection. */
+  dialect?: AcpDialect
   timeouts?: { initializeMs?: number; openMs?: number; configMs?: number; closeMs?: number; cancelMs?: number }
 }
 /** The session modes an open answer offered: its current mode and the ids of every mode it offered (none when it offered
@@ -254,8 +259,11 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   const tree = killOnce(a.proc)
   const said = (s: string | undefined): string => redactAgentText(s ?? '', LOG_TEXT_MAX)
 
+  const { dialect } = a
   let sessionId: string | null = null
+  /** Every option the agent offers; what the caller sees of them is `shown()`. */
   let options: AcpConfigOption[] = []
+  const shown = (): AcpConfigOption[] => (dialect === undefined ? options : shownOptions(dialect, options))
   /** Set once the connection is over, for whatever reason; every pending and later call rejects with it. */
   let terminal: AcpFailure | null = null
   /** Whether openAcpConnection has answered: only an end after it is reported to onEnd. */
@@ -354,7 +362,32 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     }
   }
 
-  function deliver(p: Record<string, unknown>, u: Record<string, unknown>, replay: boolean): void {
+  /** Sets back what lets the agent approve by itself, when it stands on any of it; rejects when it still does after. */
+  async function askAgain(): Promise<void> {
+    if (dialect === undefined) return
+    for (const { id, value } of heldBack(dialect, options)) {
+      const r = obj(await request('session/set_config_option', { sessionId, configId: id, value }, a.timeouts?.configMs ?? CONFIG_TIMEOUT_MS))
+      if (Array.isArray(r?.configOptions)) options = configOptionsOf(r.configOptions)
+    }
+    if (heldBack(dialect, options).length > 0) throw new AcpFailure('unsupported-capability', 'the agent approves by itself and could not be set to ask')
+  }
+  let askingAgain = false
+  /** The same for what turned itself on while the session is open: one at a time, and an agent it fails on is ended. */
+  function keepAsking(): void {
+    if (dialect === undefined || askingAgain || terminal || heldBack(dialect, options).length === 0) return
+    askingAgain = true
+    log('the agent was set to approve by itself; set to ask again')
+    askAgain()
+      .catch((e: unknown) => {
+        const detail = messageOf(e)
+        log(detail)
+        end(new AcpFailure('unsupported-capability', detail), { kind: 'violation', detail }, true)
+      })
+      .finally(() => (askingAgain = false))
+  }
+
+  function deliver(p: Record<string, unknown>, update: Record<string, unknown>, replay: boolean): void {
+    let u = update
     if (terminal) {
       late('a session/update')
       return
@@ -363,10 +396,15 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       log(`dropped a session/update for another session: ${String(u.sessionUpdate).slice(0, 60)}`)
       return
     }
-    if (u.sessionUpdate === 'config_option_update' && Array.isArray(u.configOptions)) options = configOptionsOf(u.configOptions)
+    if (dialect?.update) u = dialect.update(u as AcpUpdate['update'])
+    if (u.sessionUpdate === 'config_option_update' && Array.isArray(u.configOptions)) {
+      options = configOptionsOf(u.configOptions)
+      if (dialect !== undefined) u = { ...u, configOptions: shown() }
+    }
     // Before the replay is told apart: a list sent while session/load replays is the agent's list all the same
     if (u.sessionUpdate === 'available_commands_update' && Array.isArray(u.availableCommands)) {
       commandList = commandsOf(u.availableCommands)
+      if (dialect !== undefined) commandList = shownCommands(dialect, commandList)
       commandsRevision += 1
     }
     // The mode the agent moved to is the current value of its mode option, which a later answer replaces whole
@@ -375,6 +413,8 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       options = options.map((o) => (o.type === 'select' && (o.category === 'mode' || o.id === 'mode') ? { ...o, currentValue: id } : o))
     }
     a.onUpdate({ update: u as AcpUpdate['update'], replaying: replay })
+    // Not before the session is open: the open's own answer is settled before it is handed over
+    if (opened) keepAsking()
   }
 
   /** Hands on the updates held while the session was not known yet; none of them is a replay. */
@@ -424,7 +464,8 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     const toolCallId = str(tc?.toolCallId)
     const title = str(tc?.title)
     const kind = str(tc?.kind)
-    const toolCall = { ...(toolCallId !== undefined ? { toolCallId } : {}), ...(title !== undefined ? { title } : {}), ...(kind !== undefined ? { kind } : {}) }
+    const paths = (Array.isArray(tc?.locations) ? tc.locations : []).flatMap((l) => str(obj(l)?.path) ?? [])
+    const toolCall = { ...(toolCallId !== undefined ? { toolCallId } : {}), ...(title !== undefined ? { title } : {}), ...(kind !== undefined ? { kind } : {}), ...(paths.length > 0 ? { paths } : {}) }
     const offered = (Array.isArray(p.options) ? p.options : [])
       .map((o) => obj(o))
       .filter((o): o is Record<string, unknown> => o !== undefined && typeof o.optionId === 'string' && typeof o.kind === 'string')
@@ -561,6 +602,8 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       throw e
     }
     if (terminal) throw terminal
+    await askAgain()
+    if (terminal) throw terminal
     opened = true
 
     return {
@@ -568,7 +611,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       providerSessionId,
       modes,
       tools,
-      configOptions: () => structuredClone(options),
+      configOptions: () => structuredClone(shown()),
       commands: () => structuredClone(commandList),
       commandsRev: () => commandsRevision,
       async prompt(text, extra) {
@@ -615,14 +658,14 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       },
       async setConfigOption(configId, value) {
         if (options.length === 0) throw new AcpFailure('unsupported-capability', 'the agent offered no session config options')
-        const o = options.find((x) => x.id === configId)
+        const o = shown().find((x) => x.id === configId)
         if (!o) throw new RangeError(`no config option ${configId}`)
         const fits = o.type === 'boolean' ? typeof value === 'boolean' : typeof value === 'string' && (o.options ?? []).some((x) => x.value === value)
         if (!fits) throw new RangeError(`${String(value)} is not a value of config option ${configId}`)
         const r = obj(await request('session/set_config_option', { sessionId: providerSessionId, configId, value }, a.timeouts?.configMs ?? CONFIG_TIMEOUT_MS))
         if (Array.isArray(r?.configOptions)) options = configOptionsOf(r.configOptions)
         else log('session/set_config_option answered without configOptions')
-        return structuredClone(options)
+        return structuredClone(shown())
       },
       async closeSession() {
         if (!handshake.sessionCapabilities.close) return 'not-offered'

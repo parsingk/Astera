@@ -18,7 +18,8 @@ const regs = [
   { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const },
   { id: 'ext_0000000b', name: 'Antigravity (work)', command: 'agy', args: ['acp'] },
   { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const },
-  { id: 'ext_0000000d', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' as const }
+  { id: 'ext_0000000d', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' as const },
+  { id: 'ext_0000000e', name: 'Gemini', command: 'gemini', args: ['--acp'], preset: 'gemini' as const }
 ]
 const usage = { ext_0000000a: { buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T12:00:00Z' } }, checkedAt: '2026-12-11T03:00:00.000Z' } }
 const groups = sessionPickGroups({
@@ -35,8 +36,9 @@ describe('SessionAccountSelect', () => {
       { value: 'account:a2', label: 'Codex main', group: 'Codex', meta: undefined, disabled: undefined },
       { value: 'agent:ext_0000000a', label: 'Antigravity', group: 'Antigravity(Gemini)', meta: 'gemini-weekly 86% 남음 · 12/17 리셋', disabled: false },
       { value: 'agent:ext_0000000b', label: 'Antigravity (work)', group: 'Antigravity(Gemini)', meta: undefined, disabled: false },
+      { value: 'agent:ext_0000000d', label: 'Copilot', group: 'Copilot', meta: undefined, disabled: false },
       { value: 'agent:ext_0000000c', label: 'OpenCode', group: 'OpenCode', meta: '못 찾음', disabled: true },
-      { value: 'agent:ext_0000000d', label: 'Copilot', group: '직접 등록한 에이전트', meta: undefined, disabled: false }])
+      { value: 'agent:ext_0000000e', label: 'Gemini', group: '직접 등록한 에이전트', meta: undefined, disabled: false }])
   })
   it('shows the picked agent by its name, and no CLI anywhere', () => {
     const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups, value: { kind: 'agent', id: 'ext_0000000a' }, onChange: () => {} }))
@@ -45,11 +47,12 @@ describe('SessionAccountSelect', () => {
     expect(html).not.toContain('session-pick-kind')
     expect(html).not.toMatch(/\bCLI\b/)
   })
-  it('says inside the box that an agent is one a person registered, and nothing for an account, Antigravity’s and OpenCode’s included', () => {
+  it('says inside the box that an agent is one a person registered, and nothing for an account, an agent’s of its own kind included', () => {
     const by = Object.fromEntries(sessionPickOptions(groups, tko as never).map((o) => [o.value, o.triggerMeta]))
     expect(by['agent:ext_0000000a']).toBeUndefined()
     expect(by['agent:ext_0000000c']).toBeUndefined()
-    expect(by['agent:ext_0000000d']).toBe('직접 등록한 에이전트')
+    expect(by['agent:ext_0000000d']).toBeUndefined()
+    expect(by['agent:ext_0000000e']).toBe('직접 등록한 에이전트')
     expect(by['account:a1']).toBeUndefined()
     expect(by['account:a2']).toBeUndefined()
   })

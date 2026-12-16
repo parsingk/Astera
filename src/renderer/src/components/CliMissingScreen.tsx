@@ -13,12 +13,13 @@ const CLIS: readonly { id: InstallableCli; name: string; what: 'setup.claudeWhat
     { id: 'codex', name: 'Codex', what: 'setup.codexWhat' }
   ]
 
-/** The two ACP agents a person can install themselves, below those two (agents screen design 4.4), by their catalog ids and
+/** The ACP agents a person can install themselves, below those two (agents screen design 4.4), by their catalog ids and
  *  screen names. Guidance only: the catalog's install command and docs, one click behind the same link, and no install
  *  button, because Astera never downloads or runs an installer for an ACP agent. [다시 찾기] then finds what was installed. */
-const AGENTS: readonly { id: 'google-antigravity' | 'opencode'; name: string; what: 'setup.agyWhat' | 'setup.opencodeWhat' }[] =
+const AGENTS: readonly { id: 'google-antigravity' | 'github-copilot-cli' | 'opencode'; name: string; what: 'setup.agyWhat' | 'setup.copilotWhat' | 'setup.opencodeWhat' }[] =
   [
     { id: 'google-antigravity', name: 'Antigravity', what: 'setup.agyWhat' },
+    { id: 'github-copilot-cli', name: 'GitHub Copilot', what: 'setup.copilotWhat' },
     { id: 'opencode', name: 'OpenCode', what: 'setup.opencodeWhat' }
   ]
 
@@ -28,8 +29,8 @@ const AGENTS: readonly { id: 'google-antigravity' | 'opencode'; name: string; wh
 
 /**
  * The screen shown when neither program is installed and no registered agent can be picked either,
- * which is the one state this app has nothing to do in: with both missing and no Antigravity or
- * OpenCode to start, there is nothing to run (the gate is App.tsx's, with lib/appEntry.ts).
+ * which is the one state this app has nothing to do in: with both missing and no Antigravity,
+ * Copilot or OpenCode to start, there is nothing to run (the gate is App.tsx's, with lib/appEntry.ts).
  *
  * It installs them rather than only naming them, with each vendor's own native installer for this
  * platform (core/install/cliInstall.ts holds the commands and why they are the native ones).
@@ -87,7 +88,8 @@ export function CliMissingScreen({
   return (
     <div className="cli-missing">
       <h1>{t('setup.title')}</h1>
-      <p>{t('setup.body')}</p>
+      {/* About the list below, which is not drawn while the app waits to be restarted */}
+      {!unseen && <p>{t('setup.body')}</p>}
 
       {unseen ? (
         <>

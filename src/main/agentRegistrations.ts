@@ -32,7 +32,7 @@ export interface AgentRegistrations {
   setSettings(next: ReviewerSettings): Promise<ReviewerSettings>
   save(next: ReviewerSettings, o: { confirm: string[]; secrets: AgentSecretWrite[] }): Promise<{ settings: ReviewerSettings; states: AgentStates }>
   /** One change of the saved list as it stands at its turn in the queue, saved as setSettings saves, or as save does when
-   *  `confirm` names registrations a person added (Antigravity accounts, agyAccounts.ts). */
+   *  `confirm` names registrations a person added (Antigravity and Copilot accounts, agentAccounts.ts). */
   change(fn: (s: ReviewerSettings) => { next: ReviewerSettings; confirm?: string[] }): Promise<ReviewerSettings>
   /** Signs the saved registration `id` only when it is the content the person's confirm showed (`shown`, its canonicalOf):
    *  otherwise nothing is signed and the answer says it changed (ruling R11). */

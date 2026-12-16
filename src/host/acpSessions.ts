@@ -68,6 +68,7 @@ import {
 import type { HandshakeFacts } from '../core/acp/handshake'
 import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
 import { AcpFailure, redactAgentText, watchExit } from '../core/acp/shared'
+import { dialectOf, withheldCommandIn, type AcpDialect } from '../core/acp/dialect'
 import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion } from '../core/acp/version'
 import { launchRefusalError, type LaunchCheck, type LaunchContext, type LaunchGate } from '../core/agents/launchGate'
@@ -302,6 +303,8 @@ interface Live {
   /** `proc`'s end as it is seen (watchExit): a resume waits for the last agent's, an open's or a generation's. */
   procExit: { exited: Promise<void>; hasExited(): boolean } | null
   conn: AcpConnection | null
+  /** The running agent's own ways (core/acp/dialect.ts), for the few agents that have some. */
+  dialect?: AcpDialect
   journal: SessionJournal | null
   journalOpening: Promise<SessionJournal> | null
   /** The last generation's journal closing (Task 10): the next one opens once it has written everything. */
@@ -1030,7 +1033,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       throw new AcpFailure('exited', `the agent could not be started: ${messageOf(e)}`)
     }
     s.proc = proc
+    const dialect = dialectOf(presetOf(p.registration))
+    s.dialect = dialect
     const conn = await openAcpConnection({
+      ...(dialect !== undefined ? { dialect } : {}),
       mcpServers: servers,
       proc,
       cwd: s.rec.cwd,
@@ -1919,6 +1925,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const s = need(id)
       // A session that cannot take a prompt is refused before any file is read; the checks below run again after the
       // read, synchronously up to the prompt (Review Focus 2)
+      const withheld = withheldCommandIn(s.dialect, text)
+      if (withheld !== null) throw coded(`${withheld} would let ${s.rec.agent.name} act without asking, so a chat does not send it`, 'COMMAND_WITHHELD', s.rec.agent.name)
       if (attachments !== undefined && attachments.length > 0 && s.rec.lifecycle !== 'ready')
         throw coded(`session ${id} is ${s.rec.lifecycle}: a prompt is sent only when it is ready`, 'BUSY')
       // Read before the checks below, which run synchronously up to the prompt (Review Focus 2)

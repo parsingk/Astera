@@ -1535,8 +1535,8 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.history.deleteBusy': 'Skipped {count}: {name} is running.',
   'history.delete.inUseUnknown': 'Couldn\'t confirm nothing is using this project folder, so nothing was removed. Try again in a moment.',
   'settings.history.deleteFailed': 'Could not delete {count}.',
-  'settings.history.deleteAgentKept': 'Antigravity and OpenCode conversations are not deleted, so {count} project(s) stay hidden.',
-  'settings.history.deleteAgentUnchecked': 'Couldn\'t check for Antigravity and OpenCode conversations, so {count} project(s) stay hidden.',
+  'settings.history.deleteAgentKept': 'Antigravity, Copilot and OpenCode conversations are not deleted, so {count} project(s) stay hidden.',
+  'settings.history.deleteAgentUnchecked': 'Couldn\'t check for Antigravity, Copilot and OpenCode conversations, so {count} project(s) stay hidden.',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': 'Theme',
   'settings.theme.hint':
@@ -2165,6 +2165,8 @@ export const en: Record<keyof typeof ko, string> = {
     'Log in from the session terminal by following the codex sign-in prompts.',
   'account.add.loginHintAntigravity':
     'Sign in from the terminal of a session opened with this account, following the Google sign-in steps.',
+  'account.add.loginHintCopilot':
+    'Sign in from the terminal of a session opened with this account, by typing /login.',
   'account.add.syncFailed': 'The account was added, but importing settings failed: {detail}',
   'account.import.title': 'Import account',
   'account.import.button': 'Import',
@@ -2190,23 +2192,24 @@ export const en: Record<keyof typeof ko, string> = {
   'account.remove.confirmWithLogout': 'Unregister + log out',
   'account.logout.failed': 'Logout failed: {detail}\n\nUnregistering will continue anyway.',
   'account.remove.inUse': 'This account is in use by a running session and cannot be unregistered: {titles}\n\nClose the session first, or remove the account from its rolling order.',
-  'account.agy.pcLogin':
-    'Antigravity on this PC',
+  'account.agent.pcLogin': '{agent} on this PC',
   'account.agy.mergeNote':
     'Merges GEMINI.md, AGENTS.md, skills and rules, MCP servers and the settings files. The same item takes the source value; what only this account has and the folders it trusts stay. The sign-in and the conversations are not copied.',
-  'account.agy.inUse':
+  'account.agent.inUse':
     'This account cannot be removed while it is in use: {titles}',
-  'account.agy.inUseUnknown':
+  'account.agent.inUseUnknown':
     'Could not check whether a session is running on this account. Try again in a moment.',
   'account.agy.logoutWarning':
     'Logging out removes the Google sign-in of this account, and you have to sign in again.',
   'account.agy.logoutWarningPc':
     'Logging out removes the Antigravity sign-in of this PC. Antigravity used outside Astera has to sign in again too.',
-  'account.agy.notInstalled':
-    'Antigravity was not found. Install it, then press Search again in Settings › Agents.',
-  'account.agy.hostOld':
-    'The Host of the previous version is still running, and it would open this account on the sign-in of this PC. Press Host update in the status bar to restart it, then add the account.',
-  'account.agy.nameTooLong': 'A name can be at most {max} characters.',
+  'account.copilot.mergeNote':
+    'Merges the instructions (copilot-instructions.md), skills and agents, MCP servers and the settings files. The same item takes the source value; what only this account has and the folders it trusts stay. The sign-in and the conversations are not copied.',
+  'account.copilot.logoutNote':
+    'The Copilot sign-in stays. To sign out, first type /logout in a session opened with this account.',
+  'account.agent.notInstalled': '{agent} was not found. Install it, then press Search again in Settings › Agents.',
+  'account.agent.hostOld': 'The Host of the previous version is still running, and it cannot open a {agent} account properly. Press Host update in the status bar to restart it, then add the account.',
+  'account.agent.nameTooLong': 'A name can be at most {max} characters.',
   'account.error.raw': '{detail}',
   'account.error.logoutFailed': 'Logout failed',
   'account.sync.title': 'Import default account settings',
@@ -2292,11 +2295,12 @@ export const en: Record<keyof typeof ko, string> = {
   'firstRun.terminalWhat': 'The CLI in a terminal',
   'firstRun.chat': 'Conversation',
   'firstRun.chatWhat': 'No terminal, just the exchange',
-  'setup.title': 'Claude Code and Codex were not found',
-  'setup.body': 'Press Install below on whichever one you want to use.',
+  'setup.title': 'No agent you can use was found',
+  'setup.body': 'Install any one of these to get started. For one without an Install button, follow its install steps, then press Search again.',
   'setup.claudeWhat': "Anthropic's coding agent",
   'setup.codexWhat': "OpenAI's coding agent",
   'setup.agyWhat': "Google's coding agent",
+  'setup.copilotWhat': "GitHub's coding agent",
   'setup.opencodeWhat': 'A coding agent that works with many models',
   'setup.source': 'Downloads and installs from {host}',
   'setup.install': 'Install',
@@ -3134,11 +3138,11 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.new.coordinatorPick': 'Pick an account',
   'jobs.new.coordinatorPickAny': 'Pick a coordinator',
   'jobs.new.coordinatorHint': 'The account for the agent session that manages this job.',
-  'jobs.new.coordinatorAgentsHint': 'The agent session that manages this job. An Antigravity or OpenCode coordinator opens as a terminal session, and you can follow its progress in its tab.',
+  'jobs.new.coordinatorAgentsHint': 'The agent session that manages this job. An Antigravity, Copilot or OpenCode coordinator opens as a terminal session, and you can follow its progress in its tab.',
   'jobs.new.coordinatorKind': 'Coordinator session type',
   'jobs.new.coordinatorChatHint': 'The agent session that manages this job. An agent coordinator opens as a terminal or chat session, and you can follow its progress in its tab.',
   'jobs.new.workerAccount': 'Claude/Codex worker account',
-  'jobs.new.workerAccountHint': 'An {agent} coordinator hands work only to this account and to the registered agents (Antigravity, OpenCode). A command that tries to use another account is refused. If this account hits its limit, work does not move to another account.',
+  'jobs.new.workerAccountHint': 'An {agent} coordinator hands work only to this account and to the registered agents (Antigravity, Copilot, OpenCode). A command that tries to use another account is refused. If this account hits its limit, work does not move to another account.',
   'jobs.new.concurrency': 'Run at once',
   'jobs.new.concurrencyHint': 'How many workers this job keeps open at once',
   'jobs.new.schedule': 'Scheduled run',
@@ -3335,13 +3339,13 @@ export const en: Record<keyof typeof ko, string> = {
   'conversation.outcome.failed': 'failed',
   'conversation.group.read': 'read',
   'conversation.group.find': 'search',
+  'conversation.ask.title': 'Claude has a question',
   'conversation.group.edit': 'edit',
+  'conversation.ask.otherPlaceholder': 'Type here.',
   'conversation.group.create': 'create',
   'conversation.group.run': 'run',
   'conversation.pending.terminal': 'Go to the terminal',
-  'conversation.ask.title': 'Claude has a question',
   'conversation.ask.other': 'Type your own',
-  'conversation.ask.otherPlaceholder': 'Type here.',
   'conversation.ask.submit': 'Send answers',
   'conversation.ask.answering': 'Sending.',
   'conversation.running.thinking': 'Thinking',
@@ -3479,6 +3483,7 @@ export const en: Record<keyof typeof ko, string> = {
   'acp.session.bindingMismatch': '{agent} changed since this session started ({field}), so it cannot continue this conversation. Restart from record instead.',
   'acp.session.cannotResume': '{agent} cannot continue this conversation. Restart from record instead.',
   'acp.session.attachmentUnsupported': '{agent} does not take images, so this was not sent.',
+  'acp.session.commandWithheld': 'That command would have {agent} act without asking, so a chat does not send it. To run without permission checks, choose it when you start a session.',
   'acp.session.answerClosed': 'This request is no longer open, so the answer was not sent.',
   'acp.session.notFound': 'The Host no longer has this agent session or its agent.',
   'acp.session.busy': 'The session cannot do that in its current state ({state}).',
@@ -3495,7 +3500,7 @@ export const en: Record<keyof typeof ko, string> = {
   'agentTerminal.noConversation': '{agent} reported no conversation for this session, so there is none to resume. Start a new session.',
   'agentTerminal.busy': 'The session is starting or running right now, so that was not done. Try again in a moment.',
   'agentTerminal.conversationOpen': 'This conversation is already continuing in an open session.',
-  'agentTerminal.unsupportedAgent': '{agent} does not open as a terminal session. Only Google Antigravity and OpenCode do.',
+  'agentTerminal.unsupportedAgent': '{agent} does not open as a terminal session. Only Google Antigravity, GitHub Copilot and OpenCode do. If it is one of them, the Host of the previous version may still be running: press Host update in the status bar.',
   'jobs.changes.show': 'Show changed files',
   'jobs.changes.hide': 'Hide changed files',
   'jobs.changes.failed': 'Could not read the changed files: {message}',

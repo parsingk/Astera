@@ -13,10 +13,10 @@ describe('useAgentAccounts', () => {
     expect(src).toContain('}, [load, readSignIn, held])')
   })
   // As useAccountStatus does for Claude: a sign-in ends in the browser, and coming back to the window reads it
-  it('asks who is signed in once the list is read and when the window gets the focus, only with an Antigravity account listed', () => {
+  it('asks who is signed in once the list is read and when the window gets the focus, only with an account listed', () => {
     expect(src).toContain("window.addEventListener('focus', onFocus)")
     expect(src).toContain("window.removeEventListener('focus', onFocus)")
-    expect(src).toContain("presetOf(r) === 'antigravity' && r.hidden !== true")
+    expect(src).toContain('isAccountPreset(presetOf(r)) && r.hidden !== true')
     expect(src).toContain('if (r.renamed) await load()')
   })
   // Each read runs agy once per account: moving between windows must not run them every time, and the last return must

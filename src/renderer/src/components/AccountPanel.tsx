@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Account, Provider } from '../../../core/types'
 import type { Message, MessageKey } from '../../../core/i18n'
+import { ACCOUNT_PRESETS, isAccountPreset, type AccountPreset } from '../../../core/agents/agentAccount'
+import { DETECTED_NAME } from '../../../core/agents/detect'
 import { MAX_REVIEWER_NAME } from '../../../core/settings/externalReviewers'
 import { PROVIDERS, PROVIDER_META, providerOf } from '../../../core/providers/meta'
 import { toast } from '../lib/toast'
@@ -14,30 +16,31 @@ import { AccountRow } from './AccountRow'
 import { AgentAccountRowList } from './AgentAccountRows'
 import { backdropProps } from '../lib/backdrop'
 
-/** Antigravity beside the two providers: its account is a registration, not an `Account` (agyAccount.ts). */
-type AccountKind = Provider | 'antigravity'
-const ACCOUNT_KINDS: readonly AccountKind[] = [...PROVIDERS, 'antigravity']
-const kindName = (k: AccountKind): string => (k === 'antigravity' ? 'Antigravity' : PROVIDER_META[k].displayName)
+/** Antigravity and Copilot beside the two providers: theirs is a registration, not an `Account` (agentAccount.ts). */
+type AccountKind = Provider | AccountPreset
+const ACCOUNT_KINDS: readonly AccountKind[] = [...PROVIDERS, ...ACCOUNT_PRESETS]
+const kindName = (k: AccountKind): string => (isAccountPreset(k) ? DETECTED_NAME[k] : PROVIDER_META[k].displayName)
 const KindBadge = ({ kind }: { kind: AccountKind }): React.JSX.Element =>
-  kind === 'antigravity' ? <AgentBadge kind="antigravity" /> : <ProviderBadge provider={kind} />
+  isAccountPreset(kind) ? <AgentBadge kind={kind} /> : <ProviderBadge provider={kind} />
 
 /** How a new account signs in. Per-kind prose, so adding one means writing its sentence. */
 const LOGIN_HINT: Record<AccountKind, MessageKey> = {
   claude: 'account.add.loginHintClaude',
   codex: 'account.add.loginHintCodex',
-  antigravity: 'account.add.loginHintAntigravity'
+  antigravity: 'account.add.loginHintAntigravity',
+  copilot: 'account.add.loginHintCopilot'
 }
 
 interface DetectItem {
-  /** The folder shown: an account's, or the PC's own agy folder. */
+  /** The folder shown: an account's, or the one an agent's PC login is in. */
   path: string
-  /** Null: an agy that could not be asked. */
+  /** Null: it could not be told. */
   loggedIn: boolean | null
   label: string
   selected: boolean
   kind: AccountKind
-  /** What agentAccounts.add takes for an Antigravity one: its folder, null for the PC's own sign-in. */
-  agyDir?: string | null
+  /** What agentAccounts.add takes for an agent's: its folder, null for the PC's own sign-in. */
+  dir?: string | null
 }
 
 /** The kind of the account to add or import: a card for each, with its logo, a real radio inside. Exported for the tests. */
@@ -69,7 +72,7 @@ export function AccountKindPicker<K extends AccountKind>({
   )
 }
 
-/** `agents`: the Antigravity and OpenCode found on this PC, listed after the accounts as Settings > 계정 lists them. */
+/** `agents`: the Antigravity, Copilot and OpenCode found on this PC, listed after the accounts as Settings > 계정 lists them. */
 export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents: AgentAccounts }): React.JSX.Element {
   const { t, tm } = useI18n()
   const { loginMap, emailMap, defaultIdByProvider } = useAccountStatus(accounts)
@@ -111,12 +114,12 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
   const runDetect = async (isAuto: boolean): Promise<void> => {
     if (!isAuto) setDetecting(true)
     try {
-      // By itself it never offers an Antigravity account the person took out; asked, it shows one, not picked
-      const [candidates, agy] = await Promise.all([window.api.accounts.detect(), window.api.agentAccounts.candidates(!isAuto).catch(() => [])])
-      if (isAuto && candidates.length + agy.length === 0) return // the automatic trigger only opens when there are candidates
+      // By itself it never offers an agent's account the person took out; asked, it shows one, not picked
+      const [candidates, own] = await Promise.all([window.api.accounts.detect(), window.api.agentAccounts.candidates(!isAuto).catch(() => [])])
+      if (isAuto && candidates.length + own.length === 0) return // the automatic trigger only opens when there are candidates
       setDetectItems([
         ...candidates.map((c) => ({ path: c.configDir, loggedIn: c.loggedIn, label: c.suggestedLabel, selected: true, kind: c.provider })),
-        ...agy.map((c) => ({ path: c.path, loggedIn: c.loggedIn, label: c.label, selected: !c.removed, kind: 'antigravity' as const, agyDir: c.dir }))
+        ...own.map((c) => ({ path: c.path, loggedIn: c.loggedIn, label: c.label, selected: !c.removed, kind: c.preset, dir: c.dir }))
       ])
     } catch (err) {
       console.warn('Account auto-detection failed', err)
@@ -145,8 +148,8 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
     let refused: Message | null = null
     for (const item of detectItems.filter((it) => it.selected)) {
       try {
-        if (item.kind === 'antigravity') {
-          const r = await window.api.agentAccounts.add({ label: item.label.trim(), dir: item.agyDir })
+        if (isAccountPreset(item.kind)) {
+          const r = await window.api.agentAccounts.add({ preset: item.kind, label: item.label.trim(), dir: item.dir })
           if (!r.ok) {
             failCount++
             refused = r.message
@@ -158,7 +161,7 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
         failCount++
       }
     }
-    if (detectItems.some((it) => it.selected && it.kind === 'antigravity')) await agents.reload()
+    if (detectItems.some((it) => it.selected && isAccountPreset(it.kind))) await agents.reload()
     importing.current = false
     setImportBusy(false)
     setDetectItems(null)
@@ -178,8 +181,8 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
     if (adding) return
     setAdding(true)
     try {
-      if (addProvider === 'antigravity') {
-        const r = await window.api.agentAccounts.add({ label, copySettings: addCopySettings })
+      if (isAccountPreset(addProvider)) {
+        const r = await window.api.agentAccounts.add({ preset: addProvider, label, copySettings: addCopySettings })
         if (!r.ok) {
           toast.error(tm(r.message) ?? '')
           return
@@ -233,8 +236,8 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
   }
   /** The import form's submit in flight (audit UI-10). */
   const [importFormBusy, setImportFormBusy] = useState(false)
-  /** Antigravity picked, and the search found no agy: said in the dialog, and nothing can be added. */
-  const agyMissing = addProvider === 'antigravity' && agents.det !== null && !agents.det.presets.antigravity.found
+  /** An agent picked whose program the search did not find: said in the dialog, and nothing can be added. */
+  const agentMissing = isAccountPreset(addProvider) && agents.det !== null && !agents.det.presets[addProvider].found
 
   return (
     <section className="account-panel">
@@ -320,7 +323,7 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
                   autoFocus
                   type="text"
                   value={addLabel}
-                  maxLength={addProvider === 'antigravity' ? MAX_REVIEWER_NAME : undefined}
+                  maxLength={isAccountPreset(addProvider) ? MAX_REVIEWER_NAME : undefined}
                   placeholder={t('account.add.labelPlaceholder')}
                   onChange={(e) => setAddLabel(e.target.value)}
                 />
@@ -334,12 +337,12 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
                 />
                 <span>{t('account.add.copySettingsLabel')}</span>
               </label>
-              {agyMissing ? <p className="warn-text">{t('account.agy.notInstalled')}</p> : <p className="modal-hint">{t(LOGIN_HINT[addProvider])}</p>}
+              {agentMissing ? <p className="warn-text">{t('account.agent.notInstalled', { agent: kindName(addProvider) })}</p> : <p className="modal-hint">{t(LOGIN_HINT[addProvider])}</p>}
               <div className="row right">
                 <button type="button" onClick={() => setAddOpen(false)}>
                   {t('common.cancel')}
                 </button>
-                <button className="primary" type="submit" disabled={adding || agyMissing || !addLabel.trim()}>
+                <button className="primary" type="submit" disabled={adding || agentMissing || !addLabel.trim()}>
                   {adding ? t('account.add.adding') : t('account.add.button')}
                 </button>
               </div>
@@ -399,7 +402,7 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
                       <input
                         type="text"
                         value={item.label}
-                        maxLength={item.kind === 'antigravity' ? MAX_REVIEWER_NAME : undefined}
+                        maxLength={isAccountPreset(item.kind) ? MAX_REVIEWER_NAME : undefined}
                         onChange={(e) => setDetectLabel(idx, e.target.value)}
                       />
                       <span className="detect-path">{item.path}</span>

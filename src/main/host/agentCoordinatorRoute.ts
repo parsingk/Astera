@@ -11,7 +11,7 @@ type Reply = { status: number; body: unknown }
 type Handle = (cmd: string, args: Record<string, unknown>) => Promise<Reply>
 
 export const AGENT_COORDINATOR_NOT_RUNNING =
-  'The Astera Host is not running, and it starts Antigravity and OpenCode coordinators. Start it and try again.'
+  'The Astera Host is not running, and it starts Antigravity, Copilot and OpenCode coordinators. Start it and try again.'
 
 /** The Host's answer, as it answered, or why nothing came back (hostRoute.ts). A start waits as long as the agent's
  *  version read and launch may take (`AGENT_COORDINATOR_ROUTE_MS`). Nothing is retried here. */

@@ -1,8 +1,8 @@
-// What Settings › Accounts decides about the registered Antigravity and OpenCode (S5c Task 8, R9): the registrations
+// What Settings › Accounts decides about the registered Antigravity, Copilot and OpenCode (S5c Task 8, R9): the registrations
 // found on this PC, each a row of the Claude/Codex form, Antigravity's usage for that row's usage slot, and the edit a row
 // makes. Node-free. Every result survives reviewerSettingsOf.
 import type { AgentHistoryKind } from '../../../core/agentHistory/types'
-import { agyAccountDirOf } from '../../../core/agents/agyAccount'
+import { accountDirOf } from '../../../core/agents/agentAccount'
 import { registrationsForPreset } from '../../../core/agentTerminals/ids'
 import type { AgentUsageRecord } from '../../../core/agentTerminals/usage'
 import { TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
@@ -21,7 +21,7 @@ export interface AgentAccountRowView {
 }
 
 /** The program each row's preset is read by (see presetOf) */
-const AGENT_PROGRAM: Record<TerminalPresetKey, string> = { antigravity: 'agy', opencode: 'opencode' }
+const AGENT_PROGRAM: Record<TerminalPresetKey, string> = { antigravity: 'agy', copilot: 'copilot', opencode: 'opencode' }
 
 export function agentAccountRows(regs: readonly ExternalReviewer[], det: AgentDetection | null): AgentAccountRowView[] {
   const rows: AgentAccountRowView[] = []
@@ -47,15 +47,15 @@ export function agentAccountRows(regs: readonly ExternalReviewer[], det: AgentDe
 }
 
 /** The rows Settings › Accounts shows (R9): a registration found on this PC and not taken out of the list, and an
- *  Antigravity account a person added whether agy is there or not, as a Claude account is. None is the list as it was
+ *  account of its own a person added whether its program is there or not, as a Claude account is. None is the list as it was
  *  before the agents came, with nothing added. */
 export function foundAgentRows(regs: readonly ExternalReviewer[], det: AgentDetection | null): (AgentAccountRowView & { reg: ExternalReviewer })[] {
-  return agentAccountRows(regs, det).filter((r): r is AgentAccountRowView & { reg: ExternalReviewer } => r.reg !== null && (r.status === 'found' || agyAccountDirOf(r.reg) !== null) && !r.hidden)
+  return agentAccountRows(regs, det).filter((r): r is AgentAccountRowView & { reg: ExternalReviewer } => r.reg !== null && (r.status === 'found' || accountDirOf(r.reg) !== null) && !r.hidden)
 }
 
-/** Why an Antigravity account was not taken out: the sessions still on it, or that the Host could not say (`titles` empty). */
-export const agyInUseText = (titles: readonly string[], t: (key: MessageKey, params?: MessageParams) => string): string =>
-  titles.length > 0 ? t('account.agy.inUse', { titles: titles.join(', ') }) : t('account.agy.inUseUnknown')
+/** Why an agent's account was not taken out: the sessions still on it, or that the Host could not say (`titles` empty). */
+export const agentInUseText = (titles: readonly string[], t: (key: MessageKey, params?: MessageParams) => string): string =>
+  titles.length > 0 ? t('account.agent.inUse', { titles: titles.join(', ') }) : t('account.agent.inUseUnknown')
 
 /** The colour of the registration `id`, as an account's is found by its id. Null when it is gone or not known. */
 export function agentColorOf(regs: readonly ExternalReviewer[], id: string | undefined): string | null {
@@ -63,9 +63,9 @@ export function agentColorOf(regs: readonly ExternalReviewer[], id: string | und
 }
 
 /** The colour of a conversation in History, which says only whose store it is in: that agent's first registration's, of the
- *  Antigravity account with the folder `home` (absent: the PC's own sign-in). */
+ *  account with the folder `home` (absent: the PC's own sign-in). */
 export function agentStoreColorOf(regs: readonly ExternalReviewer[], kind: AgentHistoryKind, home?: string): string | null {
-  return registrationsForPreset(regs, kind).find((r) => (agyAccountDirOf(r) ?? undefined) === home)?.color ?? null
+  return registrationsForPreset(regs, kind).find((r) => (accountDirOf(r) ?? undefined) === home)?.color ?? null
 }
 
 /** Antigravity's last reading as a Claude/Codex row's usage (R9): the weekly window, read as an Antigravity terminal's

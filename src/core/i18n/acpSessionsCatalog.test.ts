@@ -34,6 +34,7 @@ const KEYS = [
   'acp.session.bindingMismatch',
   'acp.session.cannotResume',
   'acp.session.attachmentUnsupported',
+  'acp.session.commandWithheld',
   'acp.session.answerClosed',
   'acp.session.notFound',
   'acp.session.busy',
@@ -52,6 +53,7 @@ const PLACEHOLDERS: Record<string, string[]> = {
   'acp.session.bindingMismatch': ['{agent}', '{field}'],
   'acp.session.cannotResume': ['{agent}'],
   'acp.session.attachmentUnsupported': ['{agent}'],
+  'acp.session.commandWithheld': ['{agent}'],
   'acp.session.busy': ['{state}'],
   'acp.session.failed': ['{status}'],
   'chat.answer.failed': ['{message}']

@@ -187,7 +187,7 @@ export interface Job {
   readonly createdAt: string
   readonly concurrency?: number
   readonly coordinatorAccountId?: string
-  /** A registered Antigravity or OpenCode agent (its `ext_` id) that coordinates the Job's Runs instead of an account. */
+  /** A registered Antigravity, Copilot or OpenCode agent (its `ext_` id) that coordinates the Job's Runs instead of an account. */
   readonly coordinatorAgentId?: string
   /** `'chat'` when that agent coordinates from a chat session; absent, from a terminal. */
   readonly coordinatorAgentKind?: 'chat'
@@ -869,7 +869,7 @@ export type AcpLifecycle =
 
 /** A registered agent's session's agent: its catalog id, the `ext_` registration it was started from, and its name then.
  *  `acp` for an ACP conversation (a `chat` row), `pty` for the agent's own terminal screen (a `terminal` row on no account:
- *  Antigravity, OpenCode). */
+ *  Antigravity, Copilot, OpenCode). */
 export interface SessionAgent {
   readonly id: string
   readonly instanceId: string
@@ -878,7 +878,7 @@ export interface SessionAgent {
 }
 
 /** Where the Host reads each fact of a session from; `none` means it cannot say. An agent terminal session reads its status
- *  and prompt from Antigravity's OSC 7501 records (`osc7501`) or OpenCode's status plugin (`plugin`), and Antigravity's
+ *  and prompt from Antigravity's or Copilot's OSC 7501 records (`osc7501`) or OpenCode's status plugin (`plugin`), and Antigravity's
  *  usage from its statusLine (`agent-statusline`). */
 export interface SessionSources {
   readonly status: 'hooks' | 'rollout' | 'chat' | 'osc7501' | 'plugin' | 'none'
@@ -903,7 +903,7 @@ export interface SessionModel {
 
 /** One session as `astera sessions list` and `sessions create` answer it. An ACP agent session (`--agent`) is a `chat`
  *  row with no account, naming its `agent` and `lifecycle`, and `restartOf` when it was restarted from another; an agent
- *  terminal session (Antigravity, OpenCode) is a `terminal` row with no account naming its `agent`; the other sessions
+ *  terminal session (Antigravity, Copilot, OpenCode) is a `terminal` row with no account naming its `agent`; the other sessions
  *  have none of the three. */
 export interface HostSession {
   readonly id: string

@@ -313,6 +313,7 @@ describe('acpRefusalMessage', () => {
       ],
       [{ status: 409, body: { code: 'UNSUPPORTED_CAPABILITY', error: 'cannot resume' } }, { key: 'acp.session.cannotResume', params: { agent: 'Gemini CLI' } }],
       [{ status: 409, body: { code: 'ATTACHMENT_UNSUPPORTED', error: 'session acp_x\'s agent does not take images' } }, { key: 'acp.session.attachmentUnsupported', params: { agent: 'Gemini CLI' } }],
+      [{ status: 409, body: { code: 'COMMAND_WITHHELD', error: '/yolo would let work act without asking' } }, { key: 'acp.session.commandWithheld', params: { agent: 'Gemini CLI' } }],
       [{ status: 409, body: { code: 'ENFORCE_UNAVAILABLE', error: 'ENFORCE_UNAVAILABLE: acp-agent' } }, { key: 'session.spawn.enforce.acpAgent' }],
       [{ status: 409, body: { code: 'SANDBOX_UNAVAILABLE', error: 'SANDBOX_UNAVAILABLE: acp-agent' } }, { key: 'session.spawn.sandbox.acpAgent' }],
       [

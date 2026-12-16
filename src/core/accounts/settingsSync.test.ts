@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { isHomeClaudeDir, syncClaudeSettings, syncCodexSettings } from './settingsSync'
+import { isHomeClaudeDir, syncClaudeSettings, syncCodexSettings, syncCopilotSettings } from './settingsSync'
 import { readTomlObject } from '../providers/configWrite'
 import { foldsCaseHere } from '../testPaths'
 
@@ -507,5 +507,17 @@ describe('syncCodexSettings', () => {
     const r = await syncCodexSettings(src, dst, { capabilities: true, lock })
     expect(r.settingsApplied).toBe(false)
     expect(entered).toBe(false)
+  })
+})
+
+// Copilot's settings are JSON with comments (its documentation)
+describe('syncCopilotSettings', () => {
+  it('reads both sides with their comments, and keeps what only the account has', async () => {
+    const src = path.join(home, '.copilot')
+    await fs.mkdir(src, { recursive: true })
+    await fs.writeFile(path.join(src, 'settings.json'), '{\n  "theme": "dark", // at night\n}\n', 'utf8')
+    await fs.writeFile(path.join(target, 'settings.json'), '{\n  // ask me\n  "defaultPermissionMode": "manual",\n  "theme": "light"\n}\n', 'utf8')
+    expect(await syncCopilotSettings(src, target)).toBe(true)
+    expect(await readTarget('settings.json')).toEqual({ defaultPermissionMode: 'manual', theme: 'dark' })
   })
 })

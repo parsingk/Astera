@@ -1,11 +1,11 @@
 // Finds the seven agent programs (the answer is left for the Host in agent-search.json); of those only opencode is
-// registered, when nothing registers it yet (S5c): agy is added as an account (agyAccounts.ts). Points a registration of its
+// registered, when nothing registers it yet (S5c): agy and copilot are added as accounts (agentAccounts.ts). Points a registration of its
 // own whose program moved at where it is now. Main's memory of the last
 // search; `state` never starts one (R4) but waits for one under way, and `peek` does neither. Never runs an agent:
 // `locate` asks the OS where a program is, `exists` checks a file,
 // and the only thing written is Astera's own app settings.
 import {
-  agyDefaultPath, commandExistsOf, detectedCommandOf, withDetectedRegistrations, withRepointedRegistrations, TERMINAL_PRESET_ORDER,
+  agyDefaultPath, commandExistsOf, detectedCommandOf, NONE_FOUND, withDetectedRegistrations, withRepointedRegistrations, TERMINAL_PRESET_ORDER,
   type AgentDetection, type TerminalPresetKey
 } from '../core/agents/detect'
 import { SEARCH_PROGRAMS, type AgentSearchRecord, type SearchProgram } from '../core/agents/agentSearch'
@@ -35,12 +35,12 @@ export interface AgentDetectionDeps {
   log(m: string): void
 }
 
-const PROGRAM: Record<TerminalPresetKey, 'agy' | 'opencode'> = { antigravity: 'agy', opencode: 'opencode' }
+const PROGRAM: Record<TerminalPresetKey, 'agy' | 'copilot' | 'opencode'> = { antigravity: 'agy', copilot: 'copilot', opencode: 'opencode' }
 
 export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
   const newId = d.newId ?? newExternalReviewerId
   const now = d.now ?? (() => new Date())
-  let presets: AgentDetection['presets'] = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+  let presets = NONE_FOUND
   let searchedAt: string | null = null
   let running: Promise<AgentDetection> | null = null
 
@@ -51,12 +51,12 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
     } catch (e) {
       d.log(`agent search: the registrations could not be read (${(e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? String(e)})`)
     }
-    return { presets: { antigravity: { ...presets.antigravity }, opencode: { ...presets.opencode } }, commandExists, searchedAt }
+    return { presets: { antigravity: { ...presets.antigravity }, copilot: { ...presets.copilot }, opencode: { ...presets.opencode } }, commandExists, searchedAt }
   }
 
   const search = async (): Promise<AgentDetection> => {
     const found: Partial<Record<TerminalPresetKey, string>> = {}
-    const next: AgentDetection['presets'] = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+    const next = { ...NONE_FOUND }
     // All seven lookups start together: each one waits on a shell
     const ask = async (program: SearchProgram): Promise<string | null> => {
       try {

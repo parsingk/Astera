@@ -79,13 +79,16 @@ describe('chat coordinators', () => {
     expect(coordinatorKindOf(item('custom'), 'terminal', true)).toBe('chat')
     expect(coordinatorKindOf(item('antigravity'), 'chat', true)).toBe('chat')
     expect(coordinatorKindOf(item('opencode'), 'terminal', true)).toBe('terminal')
+    expect(coordinatorKindOf(item('copilot'), 'chat', true)).toBe('chat')
+    expect(coordinatorKindOf(item('copilot'), 'terminal', true)).toBe('terminal')
     expect(coordinatorKindOf(item('opencode'), 'chat', false)).toBe('terminal')
     expect(coordinatorKindOf(item('claude', 'account'), 'chat', true)).toBe('terminal')
     expect(coordinatorKindOf(undefined, 'chat', true)).toBe('terminal')
   })
-  it('shows the toggle for Antigravity and OpenCode only, and only when chat is offered', () => {
+  it('shows the toggle for an agent with both kinds only, and only when chat is offered', () => {
     expect(kindToggleShown(item('antigravity'), true)).toBe(true)
     expect(kindToggleShown(item('opencode'), true)).toBe(true)
+    expect(kindToggleShown(item('copilot'), true)).toBe(true)
     expect(kindToggleShown(item('opencode'), false)).toBe(false)
     expect(kindToggleShown(item('custom'), true)).toBe(false)
     expect(kindToggleShown(item('claude', 'account'), true)).toBe(false)

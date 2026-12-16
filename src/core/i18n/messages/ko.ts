@@ -1595,8 +1595,8 @@ export const ko = {
   'settings.history.deleteBusy': '{name} 이(가) 실행 중이라 {count}개를 건너뛰었습니다.',
   'history.delete.inUseUnknown': '이 프로젝트 폴더를 쓰는 세션이 없는지 확인하지 못해 지우지 않았습니다. 잠시 뒤 다시 해 보세요.',
   'settings.history.deleteFailed': '{count}개는 지우지 못했습니다.',
-  'settings.history.deleteAgentKept': 'Antigravity·OpenCode 대화는 지우지 않아 {count}개는 숨긴 채로 둡니다.',
-  'settings.history.deleteAgentUnchecked': 'Antigravity·OpenCode 대화가 있는지 확인하지 못해 {count}개는 숨긴 채로 둡니다.',
+  'settings.history.deleteAgentKept': 'Antigravity·Copilot·OpenCode 대화는 지우지 않아 {count}개는 숨긴 채로 둡니다.',
+  'settings.history.deleteAgentUnchecked': 'Antigravity·Copilot·OpenCode 대화가 있는지 확인하지 못해 {count}개는 숨긴 채로 둡니다.',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': '테마',
   'settings.theme.hint': '색과 모서리, 서체가 함께 바뀝니다. 터미널 폰트는 아래에서 따로 고릅니다.',
@@ -2269,6 +2269,8 @@ export const ko = {
   'account.add.loginHintCodex': '로그인은 세션 터미널에서 codex 로그인 안내에 따라 진행합니다.',
   'account.add.loginHintAntigravity':
     '로그인은 이 계정으로 연 세션 터미널에서 구글 로그인 안내에 따라 진행합니다.',
+  'account.add.loginHintCopilot':
+    '로그인은 이 계정으로 연 세션 터미널에서 /login을 입력해 진행합니다.',
   'account.add.syncFailed': '계정은 추가됐지만 설정 가져오기에 실패했습니다: {detail}',
   'account.import.title': '계정 가져오기',
   'account.import.button': '가져오기',
@@ -2300,23 +2302,24 @@ export const ko = {
   // The Message key accountLogout in core.ts returns. account.logout.failed (above) is the outer template that
   // slots this value into {detail}, so the two cannot share a name — it was split into the
   // account.error.* namespace, alongside account.error.raw.
-  'account.agy.pcLogin':
-    '이 PC의 Antigravity',
+  'account.agent.pcLogin': '이 PC의 {agent}',
   'account.agy.mergeNote':
     'GEMINI.md, AGENTS.md, 스킬과 규칙, MCP 서버, 설정 파일을 합칩니다. 같은 항목은 원본 값으로 덮어쓰고, 이 계정에만 있는 항목과 신뢰한 폴더는 남습니다. 로그인과 대화 기록은 복사하지 않습니다.',
-  'account.agy.inUse':
+  'account.agent.inUse':
     '이 계정으로 돌아가는 작업이 있어 등록을 해제할 수 없습니다: {titles}',
-  'account.agy.inUseUnknown':
+  'account.agent.inUseUnknown':
     '이 계정으로 돌아가는 세션이 있는지 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
   'account.agy.logoutWarning':
     '로그아웃하면 이 계정의 Google 로그인이 지워져 다시 로그인해야 합니다.',
   'account.agy.logoutWarningPc':
     '로그아웃하면 이 PC의 Antigravity 로그인이 지워집니다. Astera 밖에서 쓰던 Antigravity도 다시 로그인해야 합니다.',
-  'account.agy.notInstalled':
-    'Antigravity를 찾지 못했습니다. 설치한 뒤 설정 › 에이전트에서 ‘다시 찾기’를 눌러 주세요.',
-  'account.agy.hostOld':
-    '아직 이전 버전의 호스트가 실행 중이라, 이 계정으로 시작해도 이 PC의 로그인으로 열립니다. 아래 상태 표시줄의 ‘호스트 업데이트’를 눌러 다시 시작한 뒤 추가해 주세요.',
-  'account.agy.nameTooLong': '이름은 {max}자까지 쓸 수 있습니다.',
+  'account.copilot.mergeNote':
+    '지시문(copilot-instructions.md), 스킬과 에이전트, MCP 서버, 설정 파일을 합칩니다. 같은 항목은 원본 값으로 덮어쓰고, 이 계정에만 있는 항목과 신뢰한 폴더는 남습니다. 로그인과 대화 기록은 복사하지 않습니다.',
+  'account.copilot.logoutNote':
+    'Copilot 로그인은 그대로 남습니다. 로그아웃하려면 먼저 이 계정으로 연 세션에서 /logout을 입력해 주세요.',
+  'account.agent.notInstalled': '{agent} 프로그램을 찾지 못했습니다. 설치한 뒤 설정 › 에이전트에서 ‘다시 찾기’를 눌러 주세요.',
+  'account.agent.hostOld': '아직 이전 버전의 호스트가 실행 중이라 {agent} 계정을 제대로 열 수 없습니다. 아래 상태 표시줄의 ‘호스트 업데이트’를 눌러 다시 시작한 뒤 추가해 주세요.',
+  'account.agent.nameTooLong': '이름은 {max}자까지 쓸 수 있습니다.',
   'account.error.raw': '{detail}',
   'account.error.logoutFailed': '로그아웃 실패',
   // AccountPanel.tsx — default-account settings sync. A destructive action that overwrites the target account's settings.
@@ -2414,11 +2417,12 @@ export const ko = {
   'firstRun.terminalWhat': 'CLI 를 터미널 그대로',
   'firstRun.chat': '대화',
   'firstRun.chatWhat': '터미널 없이 주고받기',
-  'setup.title': '클로드와 코덱스 프로그램을 찾을 수 없습니다',
-  'setup.body': '사용하시려는 프로그램을 아래 설치 버튼을 눌러 설치해 주세요',
+  'setup.title': '사용할 수 있는 에이전트를 찾지 못했습니다',
+  'setup.body': '아래에서 하나만 설치하면 시작할 수 있습니다. 설치 버튼이 없는 프로그램은 설치 방법을 보고 설치한 뒤 다시 찾기를 눌러 주세요.',
   'setup.claudeWhat': 'Anthropic 의 코딩 에이전트',
   'setup.codexWhat': 'OpenAI 의 코딩 에이전트',
   'setup.agyWhat': 'Google의 코딩 에이전트',
+  'setup.copilotWhat': 'GitHub의 코딩 에이전트',
   'setup.opencodeWhat': '여러 모델을 쓰는 코딩 에이전트',
   'setup.source': '{host} 에서 받아 설치합니다',
   'setup.install': '설치',
@@ -3368,11 +3372,11 @@ export const ko = {
   'jobs.new.coordinatorPick': '계정을 고르세요',
   'jobs.new.coordinatorPickAny': '코디네이터를 고르세요',
   'jobs.new.coordinatorHint': '이 작업을 관리할 에이전트 세션의 계정입니다.',
-  'jobs.new.coordinatorAgentsHint': '이 작업을 관리할 에이전트 세션입니다. Antigravity·OpenCode 코디네이터는 터미널 세션으로 열리고, 탭에서 진행을 볼 수 있습니다.',
+  'jobs.new.coordinatorAgentsHint': '이 작업을 관리할 에이전트 세션입니다. Antigravity·Copilot·OpenCode 코디네이터는 터미널 세션으로 열리고, 탭에서 진행을 볼 수 있습니다.',
   'jobs.new.coordinatorKind': '코디네이터 세션 종류',
   'jobs.new.coordinatorChatHint': '이 작업을 관리할 에이전트 세션입니다. 에이전트 코디네이터는 터미널이나 대화 세션으로 열리고, 탭에서 진행을 볼 수 있습니다.',
   'jobs.new.workerAccount': 'Claude·Codex 작업자 계정',
-  'jobs.new.workerAccountHint': '{agent} 코디네이터는 이 계정과 등록된 에이전트(Antigravity·OpenCode)에게만 일을 맡깁니다. 다른 계정을 쓰려는 명령은 거절합니다. 한도에 걸려도 다른 계정으로 넘어가지 않습니다.',
+  'jobs.new.workerAccountHint': '{agent} 코디네이터는 이 계정과 등록된 에이전트(Antigravity·Copilot·OpenCode)에게만 일을 맡깁니다. 다른 계정을 쓰려는 명령은 거절합니다. 한도에 걸려도 다른 계정으로 넘어가지 않습니다.',
   'jobs.new.concurrency': '동시 실행',
   'jobs.new.concurrencyHint': '이 작업이 한 번에 열어 둘 워커 수',
   'jobs.new.schedule': '예약 실행',
@@ -3589,13 +3593,13 @@ export const ko = {
   'conversation.outcome.failed': '실패',
   'conversation.group.read': '읽기',
   'conversation.group.find': '찾기',
+  'conversation.ask.title': 'Claude 가 묻습니다',
   'conversation.group.edit': '수정',
+  'conversation.ask.otherPlaceholder': '여기에 입력합니다.',
   'conversation.group.create': '작성',
   'conversation.group.run': '실행',
   'conversation.pending.terminal': '터미널로 이동',
-  'conversation.ask.title': 'Claude 가 묻습니다',
   'conversation.ask.other': '직접 입력',
-  'conversation.ask.otherPlaceholder': '여기에 입력합니다.',
   'conversation.ask.submit': '답변 보내기',
   'conversation.ask.answering': '보내는 중입니다.',
   'conversation.running.thinking': '생각 중',
@@ -3737,6 +3741,7 @@ export const ko = {
   'acp.session.bindingMismatch': '이 세션을 시작한 뒤 {agent}이(가) 바뀌어서({field}) 이 대화를 이어 갈 수 없습니다. 대신 기록에서 다시 시작하세요.',
   'acp.session.cannotResume': '{agent}은(는) 이 대화를 이어 갈 수 없습니다. 대신 기록에서 다시 시작하세요.',
   'acp.session.attachmentUnsupported': '{agent}은(는) 그림을 받지 않아 보내지 못했습니다.',
+  'acp.session.commandWithheld': '이 명령은 {agent}이(가) 묻지 않고 실행하게 만들어서 채팅에서는 보내지 않습니다. 권한 확인 없이 쓰려면 새 세션을 만들 때 고르세요.',
   'acp.session.answerClosed': '이 요청은 이미 닫혀서 답을 보내지 않았습니다.',
   'acp.session.notFound': 'Host에 이 에이전트 세션이나 그 에이전트가 더 이상 없습니다.',
   'acp.session.busy': '세션이 지금 상태({state})에서는 그 일을 할 수 없습니다.',
@@ -3753,7 +3758,7 @@ export const ko = {
   'agentTerminal.noConversation': '{agent}이(가) 이 세션의 대화를 알려 주지 않아서 이어서 할 대화가 없습니다. 새 세션을 시작하세요.',
   'agentTerminal.busy': '세션이 지금 시작하는 중이거나 실행 중이라서 그 일을 하지 않았습니다. 잠시 뒤 다시 시도하세요.',
   'agentTerminal.conversationOpen': '이 대화는 이미 열린 세션에서 이어지고 있습니다.',
-  'agentTerminal.unsupportedAgent': '{agent}은(는) 터미널 세션으로 열리지 않습니다. 터미널 세션으로 열리는 것은 Google Antigravity와 OpenCode뿐입니다.',
+  'agentTerminal.unsupportedAgent': '{agent}은(는) 터미널 세션으로 열리지 않습니다. 터미널 세션으로 열리는 것은 Google Antigravity, GitHub Copilot, OpenCode뿐입니다. 이 중 하나인데도 열리지 않으면 이전 버전의 호스트가 아직 실행 중일 수 있습니다. 아래 상태 표시줄의 ‘호스트 업데이트’를 눌러 주세요.',
   'jobs.changes.show': '바뀐 파일 보기',
   'jobs.changes.hide': '바뀐 파일 접기',
   'jobs.changes.failed': '바뀐 파일을 읽지 못했습니다: {message}',

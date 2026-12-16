@@ -3,7 +3,8 @@
 // pick. Node-free: the dialog and its tests import it.
 import { isTerminalPresetRegistration } from '../../../core/agentTerminals/ids'
 import { agentUsageView, type AgentUsageStore, type AgentUsageView } from '../../../core/agentTerminals/usage'
-import type { AgentDetection } from '../../../core/agents/detect'
+import { ACCOUNT_PRESETS } from '../../../core/agents/agentAccount'
+import { isTerminalPreset, NONE_FOUND, TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
 import type { Message } from '../../../core/i18n'
 import { providerOf } from '../../../core/providers/meta'
 import { presetOf, type ExternalReviewer, type ReviewerSettings } from '../../../core/settings/externalReviewers'
@@ -11,9 +12,9 @@ import type { AgentStates } from '../../../core/agents/trustView'
 import type { Account, CoreApi, DefaultAgent } from '../../../core/types'
 
 export type SessionPick = { kind: 'account'; id: string } | { kind: 'agent'; id: string }
-export type PickKind = 'claude' | 'codex' | 'antigravity' | 'opencode' | 'custom'
+export type PickKind = 'claude' | 'codex' | TerminalPresetKey | 'custom'
 export const PICK_KIND_LABEL: Record<Exclude<PickKind, 'custom'>, string> = {
-  claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity(Gemini)', opencode: 'OpenCode'
+  claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity(Gemini)', copilot: 'Copilot', opencode: 'OpenCode'
 }
 export interface PickItem {
   pick: SessionPick
@@ -59,13 +60,13 @@ export function hasPickableAgent(
   return pickableIds(regs, commandExists).size > 0
 }
 
-/** Whether the person has an agent to work with: one New Session can start, or Antigravity on this PC, which they add as an
- *  account (the entry gate lets them in to do it, as with Claude installed and no account yet). */
+/** Whether the person has an agent to work with: one New Session can start, or Antigravity or Copilot on this PC, which they
+ *  add as an account (the entry gate lets them in to do it, as with Claude installed and no account yet). */
 export function hasAgentToUse(regs: readonly Pick<ExternalReviewer, 'id' | 'hidden'>[], detection: Pick<AgentDetection, 'commandExists' | 'presets'>): boolean {
-  return detection.presets.antigravity.found || hasPickableAgent(regs, detection.commandExists)
+  return ACCOUNT_PRESETS.some((p) => detection.presets[p].found) || hasPickableAgent(regs, detection.commandExists)
 }
 
-const ORDER: readonly PickKind[] = ['claude', 'codex', 'antigravity', 'opencode', 'custom']
+const ORDER: readonly PickKind[] = ['claude', 'codex', ...TERMINAL_PRESET_ORDER, 'custom']
 
 export function sessionPickGroups(o: {
   sessionKind: 'terminal' | 'chat'
@@ -80,7 +81,7 @@ export function sessionPickGroups(o: {
   /** The registrations known not to be confirmed; absent when that is not known, so nothing is marked. */
   untrusted?: ReadonlySet<string>
 }): PickGroup[] {
-  const by: Record<PickKind, PickItem[]> = { claude: [], codex: [], antigravity: [], opencode: [], custom: [] }
+  const by: Record<PickKind, PickItem[]> = { claude: [], codex: [], antigravity: [], copilot: [], opencode: [], custom: [] }
   if (o.sessionKind === 'terminal' || o.chatAccounts) {
     for (const a of o.accounts) {
       const kind: PickKind = providerOf(a)
@@ -95,7 +96,7 @@ export function sessionPickGroups(o: {
       if (r.hidden === true) continue
       if (o.sessionKind === 'terminal' && !isTerminalPresetRegistration(r)) continue
       const p = presetOf(r)
-      const kind: PickKind = p === 'antigravity' || p === 'opencode' ? p : 'custom'
+      const kind: PickKind = isTerminalPreset(p) ? p : 'custom'
       const missing = !pickable.has(r.id)
       by[kind].push({
         pick: { kind: 'agent', id: r.id }, kind, name: r.name, disabled: missing, missing,
@@ -160,7 +161,7 @@ export function pickUsageSummary(view: AgentUsageView | null): Message | null {
 }
 
 const NO_DETECTION: AgentDetection = {
-  presets: { antigravity: { found: false, path: null }, opencode: { found: false, path: null } },
+  presets: NONE_FOUND,
   commandExists: {},
   searchedAt: null
 }

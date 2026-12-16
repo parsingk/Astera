@@ -16,7 +16,8 @@ import fsSync, { promises as fs, existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
-import { agyAccountDirOf } from '../core/agents/agyAccount'
+import { accountDirOf } from '../core/agents/agentAccount'
+import { copilotHome, copilotLastAnswer } from '../core/agentHistory/copilotStore'
 import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
 import { createThisMachineControl } from './remote/thisMachineControl'
 import { readRemoteSettings, writeRemoteSettings } from '../core/remote/settings'
@@ -62,7 +63,7 @@ import { folderHead } from '../host/folderCommit'
 import { createHostPtyFactory } from './host/ptyFactory'
 import { createHostProcFactory } from './host/procFactory'
 import { APP_CALLER } from '../core/host/driver'
-import { hostSpeaksProcs, hostSpeaksPing, hostSpeaksSpawn, hostSpeaksDispatch, hostSpeaksRolling, hostSpeaksChatTakeover, hostSpeaksUnderstanding, hostSpeaksWorkUnits, hostIgnoresAgyAccounts } from './host/outdated'
+import { hostSpeaksProcs, hostSpeaksPing, hostSpeaksSpawn, hostSpeaksDispatch, hostSpeaksRolling, hostSpeaksChatTakeover, hostSpeaksUnderstanding, hostSpeaksWorkUnits, hostCannotRunAccount } from './host/outdated'
 import { askHostCoordinatorIdle } from './host/coordinatorIdle'
 import { createBlockSync } from './host/blockSync'
 import { createHostDriverView, type HostDriverView } from './host/hostDriver'
@@ -71,7 +72,7 @@ import { clampAppSize } from '../core/workspace/size'
 import { createHostMcpHttpView, type HostMcpHttpView } from './host/hostMcpHttp'
 import type { ReviewerSettings } from '../core/settings/externalReviewers'
 import type { AgentRow } from '../core/agents/view'
-import { agyAccountInputOf } from './agyAccounts'
+import { agentAccountInputOf } from './agentAccounts'
 import { agentIdOf, readAgentList, confirmShownOf, saveOptionsOf, testAgentRegistration } from './agentRegistrations'
 import { mcpHttpHostsProblem, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
 import { appProfileSpawn, profileSpawn } from '../core/agentProfiles/permission'
@@ -2331,7 +2332,7 @@ export function registerIpc(
       dir: tabResumeDir,
       entry: (id) => core.history.entry(id),
       accounts: [...core.accounts.list(), ...core.ghostAccounts()],
-      agentDirs: [path.join(os.homedir(), '.gemini'), ...core.agyAccounts.historyDirs()],
+      agentDirs: [path.join(os.homedir(), '.gemini'), copilotHome(process.env, os.homedir()), ...Object.values(core.agentAccountStore.accountDirs()).flat()],
       preview: (id) => core.history.preview(id),
       homedir: os.homedir(),
       log: orchLog,
@@ -5347,7 +5348,7 @@ export function registerIpc(
     notRunning: ACP_NOT_RUNNING
   })
   orchWiring?.onAgentSendReady?.((cmd, args) => hostAcpSessions(cmd, args))
-  // Who keeps an Antigravity account in the list: its sessions, which the Host holds, and the workers and reviews on it
+  // Who keeps an agent's account in the list: its sessions, which the Host holds, and the workers and reviews on it
   core.agentAccountUsers.use(async () => {
     const sessions = await agentUsers(() => hostAcpSessions('sessions-list', { acp: true }))
     if (sessions === 'unknown') return sessions
@@ -5357,7 +5358,7 @@ export function registerIpc(
       return agent === undefined || x.endedAt !== undefined ? [] : [{ agentId: agent.id, title: s?.tasks.find((t) => t.id === x.taskId)?.title ?? agent.name }]
     })
     return [...sessions, ...working]
-  }, () => hostIgnoresAgyAccounts(hostClient?.status() ?? { connected: false, features: [] }))
+  }, (preset, ownFolder) => hostCannotRunAccount(preset, ownFolder, hostClient?.status() ?? { connected: false, features: [] }))
   const orchLocalCommand = async (projectPath: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
       // A person's agent session start in the folder they picked goes through as a Claude start does (sessions.spawn):
       // the folder may be one nothing here knows yet. Once the Host holds the session, assertAllowedPath allows its folder
@@ -6390,11 +6391,11 @@ export function registerIpc(
   // The entry gate's question at once (ruling R17): main's memory as it stands, not waiting for the search under way
   ipcMain.handle('agentAccounts.peek', () => core.agentAccounts.peek())
   ipcMain.handle('agentAccounts.refresh', () => core.agentAccounts.refresh())
-  ipcMain.handle('agentAccounts.add', (_e, input: unknown) => core.agyAccounts.add(agyAccountInputOf(input)))
-  ipcMain.handle('agentAccounts.candidates', (_e, withRemoved: unknown) => core.agyAccounts.candidates(withRemoved === true))
-  ipcMain.handle('agentAccounts.signIn', () => core.agyAccounts.signIn())
-  ipcMain.handle('agentAccounts.remove', (_e, id: unknown, logout: unknown) => core.agyAccounts.remove(agentIdOf(id), logout === true))
-  ipcMain.handle('agentAccounts.syncSettings', (_e, id: unknown) => core.agyAccounts.syncSettings(agentIdOf(id)))
+  ipcMain.handle('agentAccounts.add', (_e, input: unknown) => core.agentAccountStore.add(agentAccountInputOf(input)))
+  ipcMain.handle('agentAccounts.candidates', (_e, withRemoved: unknown) => core.agentAccountStore.candidates(withRemoved === true))
+  ipcMain.handle('agentAccounts.signIn', () => core.agentAccountStore.signIn())
+  ipcMain.handle('agentAccounts.remove', (_e, id: unknown, logout: unknown) => core.agentAccountStore.remove(agentIdOf(id), logout === true))
+  ipcMain.handle('agentAccounts.syncSettings', (_e, id: unknown) => core.agentAccountStore.syncSettings(agentIdOf(id)))
   ipcMain.handle('agentAccounts.usage', () => readAgentUsage(app.getPath('userData')))
   // S5b Task 8: the Host's agent terminal sessions held here, with their replay buffers and last state, for a window that
   // mounts after their `agentTerminal:created` went out. Takes no path; nothing in it opens anything.
@@ -7188,7 +7189,7 @@ export function registerIpc(
         try {
           // The preset it was added from, when it names one: its version gate applies (acp/version.ts)
           return await probeReviewer({
-            reviewer: { command: r.command, args: r.args, ...(r.preset ? { preset: r.preset } : {}) },
+            reviewer: r,
             cwd,
             spawn: nodeProcFactory,
             baseEnv: env,
@@ -8068,8 +8069,10 @@ export function registerIpc(
           const o = { log: (m: string) => hostWiring?.log(`host: ${m}`) }
           const agentId = core.terminal.agentOf(id)?.agentId
           const registration = core.appSettings.getReviewerSettings().reviewers.find((r) => r.id === agentId)
+          const own = registration && accountDirOf(registration)
+          if (c.agentKind === 'copilot') return copilotLastAnswer(copilotHome(process.env, os.homedir(), own), c.conversationId, o)
           return c.agentKind === 'antigravity'
-            ? agyLastAnswer(agyHome(os.homedir(), registration && agyAccountDirOf(registration)), c.conversationId, o)
+            ? agyLastAnswer(agyHome(os.homedir(), own), c.conversationId, o)
             : opencodeLastAnswer(opencodeDbPath(process.env, os.homedir()), c.conversationId, o)
         },
         log: (m) => hostWiring?.log(`host: ${m}`)

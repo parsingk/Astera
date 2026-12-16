@@ -1,6 +1,7 @@
 // What a failed session start says. The session folder codes come from core/sessions (the app's own
 // spawn) and from the Host (host/spawner.ts, host/sessionCreate.ts); everything else a start can fail
 // with is a worktree's, and worktreeErrors.ts already reads those.
+import { signsInInSession } from '../../../core/agents/agentAccount'
 import type { Message } from '../../../core/i18n'
 import type { PluginsCallAnswer } from '../../../core/types'
 import { sandboxRefusalMessage, sandboxSetupAccountOf } from '../../../core/sandbox/unavailable'
@@ -133,7 +134,7 @@ export function acpStartRefusalMessage(r: { status: number; body: unknown }): Me
   if (r.status === 424) {
     const agent = typeof b.agent === 'string' ? b.agent : ''
     if (code !== 'AUTH_REQUIRED') return { key: 'session.spawn.agentFailed', params: { agent, code } }
-    return { key: b.agentId === 'google-antigravity' ? 'session.spawn.signInSession' : 'session.spawn.signIn', params: { agent } }
+    return { key: signsInInSession(b.agentId) ? 'session.spawn.signInSession' : 'session.spawn.signIn', params: { agent } }
   }
   // These three carry the code's own text (`ENFORCE_UNAVAILABLE: acp-agent`, `CWD_MISSING: <path> …`), not a sentence
   if ((code === 'ENFORCE_UNAVAILABLE' || code === 'SANDBOX_UNAVAILABLE' || code === 'CWD_MISSING') && typeof b.error === 'string')

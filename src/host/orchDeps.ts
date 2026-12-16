@@ -1528,7 +1528,7 @@ export function hostOrchDeps(a: {
   const startCoordinator = async (s: CoordinatorStart): Promise<{ sessionId: string; afterAttach?: () => Promise<void> }> => {
     if (s.agentId === undefined) return startAccountCoordinator(s)
     // An agent runs outside any sandbox: a start that asks for one is refused, never run without it
-    if ((s as { sandbox?: unknown }).sandbox !== undefined) throw new Error('an Antigravity or OpenCode coordinator never starts in a sandbox')
+    if ((s as { sandbox?: unknown }).sandbox !== undefined) throw new Error('an Antigravity, Copilot or OpenCode coordinator never starts in a sandbox')
     // A registered agent that coordinates from a chat (chat coordinator): the Host's ACP manager opens it, marked once it exists
     if (s.kind === 'chat') {
       const manager = a.acpSessionManager
@@ -1556,7 +1556,7 @@ export function hostOrchDeps(a: {
       )
     }
     if (!agentTerminals || a.specsDir === undefined)
-      throw new Error('this Astera Host cannot start an Antigravity or OpenCode coordinator: it was started without the astera command')
+      throw new Error('this Astera Host cannot start an Antigravity, Copilot or OpenCode coordinator: it was started without the astera command')
     return startAgentCoordinator({ specsDir: a.specsDir, terminals: agentTerminals, log: a.log }, { runId: s.runId, cwd: s.cwd, agentId: s.agentId, brief: s.brief, ...(s.limitResume !== undefined ? { limitResume: s.limitResume } : {}) })
   }
 

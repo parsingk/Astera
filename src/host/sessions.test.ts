@@ -355,7 +355,7 @@ describe('registrySessions — agent terminals', () => {
     expect(alone.screen).toEqual(['a [redacted]', 'b'])
   })
 
-  it('sourcesOf gives osc7501 for antigravity and plugin for opencode', () => {
+  it('sourcesOf gives osc7501 for antigravity and copilot, and plugin for opencode', () => {
     expect(sourcesOf('terminal', undefined, { preset: 'antigravity', status: 'osc7501' })).toEqual({
       status: 'osc7501',
       prompt: 'osc7501',
@@ -365,8 +365,9 @@ describe('registrySessions — agent terminals', () => {
     expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'plugin' })).toEqual({ status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'none' })
     // An OpenCode session started without the plugin (a user's own OPENCODE_CONFIG_DIR) has no status source
     expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'none' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
+    expect(sourcesOf('terminal', undefined, { preset: 'copilot', status: 'osc7501' })).toEqual({ status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' })
     // A preset that opens no terminal has no source at all
-    expect(sourcesOf('terminal', undefined, { preset: 'copilot', status: 'osc7501' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
+    expect(sourcesOf('terminal', undefined, { preset: 'gemini', status: 'osc7501' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
   })
 })
 

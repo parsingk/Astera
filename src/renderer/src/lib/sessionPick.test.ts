@@ -13,22 +13,23 @@ const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.ex
 const AGY2 = { id: 'ext_0000000b', name: 'Antigravity (work)', command: 'agy', args: ['acp'] }
 const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
 const COPILOT = { id: 'ext_0000000d', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' as const }
+const GEMINI = { id: 'ext_00000010', name: 'Gemini', command: 'gemini', args: ['--acp'], preset: 'gemini' as const }
 const HIDDEN = { ...OC, id: 'ext_0000000e', hidden: true }
-const DET = { presets: { antigravity: { found: true, path: 'x' }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: null }
+const DET = { presets: { antigravity: { found: true, path: 'x' }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: null }
 
 const base = {
-  accounts: [CLAUDE, CODEX], regs: [AGY, AGY2, OC, COPILOT, HIDDEN], commandExists: {}, usage: {},
+  accounts: [CLAUDE, CODEX], regs: [AGY, AGY2, OC, COPILOT, GEMINI, HIDDEN], commandExists: {}, usage: {},
   now: Date.parse('2026-12-11T03:05:00Z'), terminalAgents: true, chatAccounts: true, chatAgents: true
 }
 const ids = (gs: PickGroup[]) => gs.map((g) => [g.kind, g.items.map((i) => i.pick.id)])
 
 describe('sessionPick', () => {
-  it('terminal lists Claude, Codex, Antigravity(Gemini) and OpenCode in that order', () => {
-    expect(ids(sessionPickGroups({ ...base, sessionKind: 'terminal' }))).toEqual([['claude', ['a1']], ['codex', ['a2']], ['antigravity', ['ext_0000000a', 'ext_0000000b']], ['opencode', ['ext_0000000c']]])
+  it('terminal lists Claude, Codex, Antigravity(Gemini), Copilot and OpenCode in that order', () => {
+    expect(ids(sessionPickGroups({ ...base, sessionKind: 'terminal' }))).toEqual([['claude', ['a1']], ['codex', ['a2']], ['antigravity', ['ext_0000000a', 'ext_0000000b']], ['copilot', ['ext_0000000d']], ['opencode', ['ext_0000000c']]])
     expect(sessionPickGroups({ ...base, sessionKind: 'terminal' })[2].items.map((i) => i.name)).toEqual(['Antigravity', 'Antigravity (work)'])
   })
   it('chat lists every registration, the others under custom; a custom agent is chat only; hidden is never listed', () => {
-    expect(ids(sessionPickGroups({ ...base, sessionKind: 'chat' }))).toEqual([['claude', ['a1']], ['codex', ['a2']], ['antigravity', ['ext_0000000a', 'ext_0000000b']], ['opencode', ['ext_0000000c']], ['custom', ['ext_0000000d']]])
+    expect(ids(sessionPickGroups({ ...base, sessionKind: 'chat' }))).toEqual([['claude', ['a1']], ['codex', ['a2']], ['antigravity', ['ext_0000000a', 'ext_0000000b']], ['copilot', ['ext_0000000d']], ['opencode', ['ext_0000000c']], ['custom', ['ext_00000010']]])
   })
   it('a registration whose command is missing is listed disabled with the missing marker', () => {
     const item = sessionPickGroups({ ...base, sessionKind: 'terminal', commandExists: { ext_0000000a: false } })[2].items[0]
@@ -40,7 +41,7 @@ describe('sessionPick', () => {
     expect(ids(sessionPickGroups({ ...off, sessionKind: 'chat' }))).toEqual([['claude', ['a1']], ['codex', ['a2']]])
   })
   it('chat without the proc family lists agents only', () => {
-    expect(ids(sessionPickGroups({ ...base, sessionKind: 'chat', chatAccounts: false })).map(([k]) => k)).toEqual(['antigravity', 'opencode', 'custom'])
+    expect(ids(sessionPickGroups({ ...base, sessionKind: 'chat', chatAccounts: false })).map(([k]) => k)).toEqual(['antigravity', 'copilot', 'opencode', 'custom'])
   })
   it('an Antigravity item carries its usage view; another agent none', () => {
     const usage = { ext_0000000a: { buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T01:34:40Z' } }, checkedAt: '2026-12-11T03:00:00.000Z' } }
@@ -55,7 +56,7 @@ describe('sessionPick', () => {
   })
   it('switching to terminal with a custom agent picked falls back to the first account', () => {
     const term = sessionPickGroups({ ...base, sessionKind: 'terminal' })
-    expect(pickAfterKindSwitch({ kind: 'agent', id: 'ext_0000000d' }, term)).toEqual({ kind: 'account', id: 'a1' })
+    expect(pickAfterKindSwitch({ kind: 'agent', id: 'ext_00000010' }, term)).toEqual({ kind: 'account', id: 'a1' })
     expect(pickAfterKindSwitch({ kind: 'agent', id: 'ext_0000000a' }, term)).toEqual({ kind: 'agent', id: 'ext_0000000a' })
     const noAccounts = sessionPickGroups({ ...base, sessionKind: 'chat', chatAccounts: false })
     expect(pickAfterKindSwitch({ kind: 'account', id: 'a1' }, noAccounts)).toEqual({ kind: 'agent', id: 'ext_0000000a' })
@@ -145,12 +146,12 @@ describe('hasPickableAgent', () => {
   })
   // Final fix F15 (design 4.4: the gate and the picker decide by the same function): the picker's `missing` is pickableIds's
   it('the picker marks missing exactly what pickableIds leaves out, through that one function', () => {
-    const regs = [AGY, AGY2, OC, COPILOT, HIDDEN]
+    const regs = [AGY, AGY2, COPILOT, OC, GEMINI, HIDDEN]
     const commandExists = { [AGY.id]: false, [OC.id]: true, [HIDDEN.id]: true }
     const pickable = pickableIds(regs, commandExists)
     const groups = sessionPickGroups({ sessionKind: 'chat', accounts: [], regs, commandExists, usage: {}, now: 0, terminalAgents: true, chatAccounts: true, chatAgents: true })
     const items = groups.flatMap((g) => g.items)
-    expect(items.map((i) => i.pick.id)).toEqual([AGY.id, AGY2.id, OC.id, COPILOT.id])
+    expect(items.map((i) => i.pick.id)).toEqual([AGY.id, AGY2.id, COPILOT.id, OC.id, GEMINI.id])
     for (const i of items) expect(i.missing, i.pick.id).toBe(!pickable.has(i.pick.id))
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'sessionPick.ts'), 'utf8')
     const body = src.slice(src.indexOf('export function sessionPickGroups('), src.indexOf('export const pickValue'))
@@ -159,13 +160,14 @@ describe('hasPickableAgent', () => {
   })
 })
 
-// Antigravity is an account a person adds (agyAccounts.ts), so a search that found it registers nothing: the gate lets a
-// person whose only agent it is in, to add it, as it does a person with Claude installed and no account yet.
-const NO_PRESETS = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+// Antigravity and Copilot are accounts a person adds (agentAccounts.ts), so a search that found one registers nothing: the
+// gate lets a person whose only agent it is in, to add it, as it does a person with Claude installed and no account yet.
+const NO_PRESETS = { antigravity: { found: false, path: null }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }
 describe('hasAgentToUse', () => {
-  it('is a registration to pick, or Antigravity found on this PC', () => {
+  it('is a registration to pick, or an agent with accounts found on this PC', () => {
     expect(hasAgentToUse([AGY], { ...DET, commandExists: {}, presets: NO_PRESETS })).toBe(true)
     expect(hasAgentToUse([], { ...DET, presets: { ...NO_PRESETS, antigravity: { found: true, path: '/agy' } } })).toBe(true)
+    expect(hasAgentToUse([], { ...DET, presets: { ...NO_PRESETS, copilot: { found: true, path: '/copilot' } } })).toBe(true)
     expect(hasAgentToUse([HIDDEN], { ...DET, commandExists: {}, presets: NO_PRESETS })).toBe(false)
   })
 })

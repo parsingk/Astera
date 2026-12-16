@@ -188,6 +188,10 @@ export const HOST_FEATURE_ACP_SESSIONS = 'acp-sessions'
  *  every Host, like `acp-sessions`. The app checks for it before it adds such an account: an older Host ignores the folder
  *  and runs the session on the PC's own sign-in. */
 export const HOST_FEATURE_AGY_ACCOUNTS = 'agy-accounts'
+/** Copilot (2026-12-17): this Host opens a Copilot as a terminal session, keeps a chat's approvals off, and starts an
+ *  account's on that account's own sign-in. Announced by every Host. The app checks for it before it adds a Copilot
+ *  account: an older Host opens no terminal for one, and its chat runs a folder nobody signed in to as the GitHub CLI's user. */
+export const HOST_FEATURE_COPILOT = 'copilot'
 /** An agent coordinator (release step 2): this Host's `run-create`, `jobs create` and the Job-making commands beside them
  *  take `coordinatorAgent` (a registered Antigravity or OpenCode agent coordinates the Job instead of an account) and
  *  `workerAccount` (the one Claude or Codex account its work starts on). Announced only by a Host that can start an agent
@@ -555,7 +559,7 @@ export type HostMessage =
       /** The agent's own conversation, once it has one, and whose history it is in (release step 6): the app's own Slack
        *  reads a terminal's last answer from it. */
       conversationId?: string
-      agentKind?: 'antigravity' | 'opencode'
+      agentKind?: 'antigravity' | 'copilot' | 'opencode'
       /** The name a person gave the session (release step 7, `agent-rename`), from its record; null for none, so a clear is
        *  told too. A rename is told as the state the session is in again, `notify` false. An older Host says nothing of it,
        *  and has none to say. */

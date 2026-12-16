@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { hostIsOutdated, hostSpeaksProcs, hostSpeaksPing, hostSpeaksSpawn, hostSpeaksWorktrees, hostSpeaksDispatch, hostSpeaksRolling, hostSpeaksBlocks, hostSpeaksRollJournal, hostSpeaksChatTakeover, hostSpeaksSlackOwner, hostSpeaksJournal, hostSpeaksUnderstanding, hostSpeaksWorkUnits, hostSpeaksMcpHttp, hostSpeaksRecovery, hostIgnoresAgyAccounts } from './outdated'
+import { hostIsOutdated, hostSpeaksProcs, hostSpeaksPing, hostSpeaksSpawn, hostSpeaksWorktrees, hostSpeaksDispatch, hostSpeaksRolling, hostSpeaksBlocks, hostSpeaksRollJournal, hostSpeaksChatTakeover, hostSpeaksSlackOwner, hostSpeaksJournal, hostSpeaksUnderstanding, hostSpeaksWorkUnits, hostSpeaksMcpHttp, hostSpeaksRecovery, hostCannotRunAccount } from './outdated'
 import { HOST_FEATURE_CHAT_TAKEOVER, HOST_FEATURE_SLACK_OWNER } from '../../core/host/protocol'
 
 describe('hostIsOutdated', () => {
@@ -184,14 +184,21 @@ describe('hostSpeaksMcpHttp (MCP HTTP design §4)', () => {
   })
 })
 
-// A Host from before Antigravity accounts starts an account's terminal without its folder, so on the PC's own sign-in
-describe('hostIgnoresAgyAccounts', () => {
-  it('holds for a Host that is there and did not announce agy-accounts', () => {
-    expect(hostIgnoresAgyAccounts({ connected: true, features: ['acp-sessions'] })).toBe(true)
-    expect(hostIgnoresAgyAccounts({ connected: false, unresponsive: true, features: ['acp-sessions'] })).toBe(true)
-    expect(hostIgnoresAgyAccounts({ connected: true, features: ['acp-sessions', 'agy-accounts'] })).toBe(false)
+// A Host from before Antigravity accounts starts an account's terminal without its folder, so on the PC's own sign-in. One
+// from before Copilot opens no terminal for it, on the PC's login or not, and its chat keeps no approvals off
+describe('hostCannotRunAccount', () => {
+  const old = { connected: true, features: ['acp-sessions'] }
+  it('holds for a Host that is there and did not announce what the account needs', () => {
+    expect(hostCannotRunAccount('antigravity', true, old)).toBe(true)
+    expect(hostCannotRunAccount('antigravity', true, { ...old, connected: false, unresponsive: true })).toBe(true)
+    expect(hostCannotRunAccount('antigravity', false, old)).toBe(false)
+    expect(hostCannotRunAccount('antigravity', true, { connected: true, features: ['agy-accounts'] })).toBe(false)
+    expect(hostCannotRunAccount('copilot', true, { connected: true, features: ['agy-accounts'] })).toBe(true)
+    expect(hostCannotRunAccount('copilot', false, { connected: true, features: ['agy-accounts'] })).toBe(true)
+    expect(hostCannotRunAccount('copilot', true, { connected: true, features: ['copilot'] })).toBe(false)
   })
   it('does not hold with no Host: the next one this app starts is its own version', () => {
-    expect(hostIgnoresAgyAccounts({ connected: false, features: [] })).toBe(false)
+    expect(hostCannotRunAccount('antigravity', true, { connected: false, features: [] })).toBe(false)
+    expect(hostCannotRunAccount('copilot', true, { connected: false, features: [] })).toBe(false)
   })
 })

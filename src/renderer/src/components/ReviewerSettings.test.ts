@@ -69,15 +69,15 @@ describe('ReviewerSettings', () => {
     expect(source).toContain('save(withReviewerRemoved(settings, r.id))')
   })
 
-  // An Antigravity account is the same registration Settings › 계정 lists: main takes it out, and refuses while a session
+  // An Antigravity or Copilot account is the same registration Settings › 계정 lists: main takes it out, and refuses while a session
   // runs on it
-  it('takes an Antigravity account out through main, saying what still runs on it', () => {
+  it('takes an agent’s account out through main, saying what still runs on it', () => {
     const start = source.indexOf('const remove = async (')
     const body = source.slice(start, source.indexOf('\n  }\n', start))
-    expect(body.indexOf("presetOf(r) !== 'antigravity'")).toBeGreaterThan(-1)
-    expect(body.indexOf("presetOf(r) !== 'antigravity'")).toBeLessThan(body.indexOf('withReviewerRemoved'))
+    expect(body.indexOf('!isAccountPreset(presetOf(r))')).toBeGreaterThan(-1)
+    expect(body.indexOf('!isAccountPreset(presetOf(r))')).toBeLessThan(body.indexOf('withReviewerRemoved'))
     expect(body).toContain('await window.api.agentAccounts.remove(r.id, false)')
-    expect(body).toContain('toast.error(agyInUseText(out.titles, t))')
+    expect(body).toContain('toast.error(agentInUseText(out.titles, t))')
     expect(body).toContain('reload()')
   })
 })

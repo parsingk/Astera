@@ -145,7 +145,8 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
     const installed = await locate()
     // A program that is not there is neither asked nor probed: the refusal says why
     if (!installed) return { ...head, installed, version: null, min: null, refusal: `${t.command} was not found${codeSuffix({ kind: 'not-found' })}` }
-    const agent = { command: t.command, args: t.args, ...(t.preset !== undefined ? { preset: t.preset } : {}) }
+    const env = t.registration?.env
+    const agent = { command: t.command, args: t.args, ...(t.preset !== undefined ? { preset: t.preset } : {}), ...(env !== undefined ? { env } : {}) }
     // The registration's env, as a start gives it: the version check runs the program, and so does the probe
     const withEnv = (base: NodeJS.ProcessEnv): NodeJS.ProcessEnv => applyRegistrationEnv({ ...base }, allowed.env, d.platform)
     const gate = await (d.version ?? checkAgentVersion)(agent, { platform: d.platform, env: withEnv(d.env()), fresh: true })

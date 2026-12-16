@@ -1,8 +1,10 @@
 import type { TranscriptMessage } from '../types'
 
-export type AgentHistoryKind = 'antigravity' | 'opencode'
+export const AGENT_HISTORY_KINDS = ['antigravity', 'copilot', 'opencode'] as const
+export type AgentHistoryKind = (typeof AGENT_HISTORY_KINDS)[number]
+export const isAgentHistoryKind = (v: unknown): v is AgentHistoryKind => (AGENT_HISTORY_KINDS as readonly unknown[]).includes(v)
 /** Which store a conversation came from: the version of the agent's own format decides how it can be read and continued. */
-export type AgentHistoryStore = 'agy' | 'opencode-v1' | 'opencode-v2'
+export type AgentHistoryStore = 'agy' | 'copilot' | 'opencode-v1' | 'opencode-v2'
 
 export interface AgentConversation {
   kind: AgentHistoryKind

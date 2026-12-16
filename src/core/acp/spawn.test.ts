@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { copilotAccountFields } from '../agents/copilotAccount'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
 import { MANAGED_ENV_KEYS, INHERITED_AGENT_ENV_KEYS } from '../sessions/cliEnv'
 
@@ -17,6 +18,9 @@ describe('agentChildEnv', () => {
     const env = agentChildEnv({ PATH: 'C:/bin', nodefaultcurrentdirectoryinexepath: '0' }, 'win32')
     expect(env).toEqual({ PATH: 'C:/bin', NoDefaultCurrentDirectoryInExePath: '1', NO_BROWSER: 'true' })
     expect(agentChildEnv({ PATH: '/bin' }, 'darwin')).not.toHaveProperty('NoDefaultCurrentDirectoryInExePath')
+  })
+  it('leaves out what has Copilot approve by itself', () => {
+    expect(agentChildEnv({ PATH: '/bin', COPILOT_ALLOW_ALL: 'true', COPILOT_ASSISTED_APPROVAL: 'true', COPILOT_HOME: '/c' }, 'linux')).toEqual({ PATH: '/bin', COPILOT_HOME: '/c', NO_BROWSER: 'true' })
   })
 })
 
@@ -50,6 +54,11 @@ describe('resolveAgentCommand', () => {
       exists: (p) => p === 'C:/Users/x/AppData/Roaming/npm/gemini.cmd'
     })
     expect(r).toEqual({ ok: true, file: 'cmd.exe', args: ['/d', '/c', 'call', 'C:/Users/x/AppData/Roaming/npm/gemini.cmd'] })
+  })
+  it('starts a Copilot account nobody signed in to so that it says so', async () => {
+    const reg = { command: 'copilot', preset: 'copilot' as const, ...copilotAccountFields('/no/such/copilot-home') }
+    expect(await resolveAgentCommand(reg, 'linux', noEnsure)).toEqual({ ok: true, file: 'copilot', args: ['--acp', '--no-auto-login'] })
+    expect(await resolveAgentCommand(reg, 'win32', { ...noEnsure, resolve: () => 'C:/t/copilot.exe' })).toEqual({ ok: true, file: 'C:/t/copilot.exe', args: ['--acp', '--no-auto-login'] })
   })
   // Final fix wave A2: a relative path runs from the reviewed folder, which the reviewed work can write
   it('refuses a command that is a relative path, on every platform, and keeps a bare name and an absolute path', async () => {

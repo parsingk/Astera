@@ -51,8 +51,8 @@ Astera はコーディングエージェントのためのデスクトップア�
 | Ubuntu 22.04 / Debian 12 以降 | `astera-<version>-x86_64.AppImage` または `astera-<version>-amd64.deb` |
 
 Astera はコーディングエージェントを置き換えず、それらを実行します。[Claude Code](https://claude.com/claude-code)、
-Codex CLI、Google Antigravity、OpenCode のうち少なくとも一つを `PATH` に置いてください。複数のアカウントは Claude Code、Codex、
-Antigravity で使えます。利用量の上限に達したときに次のアカウントで続ける機能は Claude Code と Codex だけのものです。エージェントごとに何に対応しているかは
+Codex CLI、Google Antigravity、GitHub Copilot、OpenCode のうち少なくとも一つを `PATH` に置いてください。複数のアカウントは Claude Code、Codex、
+Antigravity、Copilot で使えます。利用量の上限に達したときに次のアカウントで続ける機能は Claude Code と Codex だけのものです。エージェントごとに何に対応しているかは
 [使い方ガイド](docs/usage-guide.md#what-each-agent-supports)にあります。インストール後はアプリが自分で更新します。
 Windows は最初から、macOS は 1.5.6 からです。
 
@@ -72,9 +72,9 @@ Windows は最初から、macOS は 1.5.6 からです。
 | | |
 |---|---|
 | [ターミナルかチャット](https://astera.run/guide.html#sessions) | セッションを分割ペインで開き、それぞれをエージェント自身のターミナル画面かチャット画面で使います |
-| [複数のアカウント](https://astera.run/guide.html#accounts) | Claude Code、Codex、Antigravity は複数のアカウントを持ち、アカウントごとにフォルダ（`CLAUDE_CONFIG_DIR`、`CODEX_HOME`）を分けます。Claude Code または Codex のセッションが利用量の上限に達すると、Astera がリセット時刻を読み取り、同じ会話を次のアカウントで続けます |
+| [複数のアカウント](https://astera.run/guide.html#accounts) | Claude Code、Codex、Antigravity、Copilot は複数のアカウントを持ち、アカウントごとにフォルダ（`CLAUDE_CONFIG_DIR`、`CODEX_HOME`）を分けます。Claude Code または Codex のセッションが利用量の上限に達すると、Astera がリセット時刻を読み取り、同じ会話を次のアカウントで続けます |
 | [スマート再開](https://astera.run/guide.html#smart-resume) | 次のアカウントのセッションが、会話全体を読み込み直さず、要約した作業のチェックポイントから始まります。既定ではオフです |
-| [Antigravity と OpenCode](docs/usage-guide.md#use-antigravity-and-opencode) | この二つのエージェントのセッションも同じように開き、サインインはそれぞれのものを使います。過去の会話は履歴に並びます。どのエージェントがインストール済みで使える状態かは[エージェント一覧](docs/usage-guide.md#check-your-agents-in-the-agent-list)で確かめられます |
+| [Antigravity、Copilot、OpenCode](docs/usage-guide.md#use-antigravity-copilot-and-opencode) | この三つのエージェントのセッションも同じように開き、サインインはそれぞれのものを使います。過去の会話は履歴に並びます。Copilot は GitHub アカウントではまだ確認していません。どのエージェントがインストール済みで使える状態かは[エージェント一覧](docs/usage-guide.md#check-your-agents-in-the-agent-list)で確かめられます |
 | [モデルプロファイル](docs/usage-guide.md#start-opencode-on-a-model-profile) | OpenCode を Ollama のモデルで始めます |
 | [MCP & Skills](https://astera.run/guide.html#mcp-skills) | MCP サーバーとスキルを一度設定すれば、複数のアカウントで共有できます |
 | [エージェントプロファイル](https://astera.run/guide.html#agent-profiles) | 作業のやり方に名前を付けておきます。順に切り替えて使うアカウント、外しておく共有 MCP サーバー、権限の確認方法をまとめます |

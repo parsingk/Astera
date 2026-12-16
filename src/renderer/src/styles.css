@@ -671,7 +671,7 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 /* provider badge — shared by account rows, the detection list, and history entries */
 .provider-badge { flex: none; display: inline-flex; align-items: center; line-height: 1; opacity: 0.85; }
 .provider-badge.claude { color: var(--brand-claude); font-size: 11px; }
-.provider-badge.antigravity, .provider-badge.opencode, .provider-badge.custom { color: var(--text); }
+.provider-badge.antigravity, .provider-badge.copilot, .provider-badge.opencode, .provider-badge.custom { color: var(--text); }
 .provider-badge.codex { color: var(--brand-codex); } /* the OpenAI mark — its size is set by the svg attributes */
 /* 확인 창 안의 곁가지 선택들. 본문과 버튼 줄 사이에 서므로 위아래 여백을 스스로 갖는다 */
 .confirm-choices { display: flex; flex-direction: column; gap: 8px; margin: 2px 0; }

@@ -20,6 +20,7 @@ import type { K8sObject } from './kube/objects'
 import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, KindDef, LiveOp, LivePreview, LogMessage, LogSpec, ManifestMatch, ObjectRef, Read, SecretValue, ShellMessage, ShellSpec, WatchMessage, WatchSpec } from './kube/cluster/types'
 import type { ReviewerSettings } from './settings/externalReviewers'
 import type { AgentConfirmAnswer, AgentSecretWrite, AgentStates } from './agents/trustView'
+import type { AccountPreset } from './agents/agentAccount'
 import type { AgentDetection } from './agents/detect'
 import type { AgentRow } from './agents/view'
 import type { AgentUsageStore } from './agentTerminals/usage'
@@ -1371,13 +1372,15 @@ export interface ExplorerFolder {
   unreachable: boolean
 }
 
-/** A new Antigravity account. `dir` absent: a folder of its own is made; null: the sign-in this PC's agy has; else an
- *  account folder `candidates` listed. `copySettings`: with the PC login's settings, for a new folder. */
-export interface AgyAccountInput { label: string; dir?: string | null; copySettings?: boolean }
-/** A sign-in on this PC no Antigravity account has. `loggedIn` null: agy could not be asked. `removed`: a person took it
- *  out of the list before. */
-export interface AgyCandidate { dir: string | null; path: string; label: string; loggedIn: boolean | null; removed: boolean }
-export interface AgySignIn { loggedIn: boolean; email: string | null }
+/** A new account of an agent that is no Claude or Codex. `dir` absent: a folder of its own is made; null: the sign-in the
+ *  agent has on this PC; else an account folder `candidates` listed. `copySettings`: with the PC login's settings, for a new
+ *  folder. */
+export interface AgentAccountInput { preset: AccountPreset; label: string; dir?: string | null; copySettings?: boolean }
+/** A sign-in on this PC no account has. `loggedIn` null: it is not known. `removed`: a person took it out of the list
+ *  before. */
+export interface AgentCandidate { preset: AccountPreset; dir: string | null; path: string; label: string; loggedIn: boolean | null; removed: boolean }
+/** `who`: an Antigravity account's email, a Copilot account's GitHub user. */
+export interface AgentSignIn { loggedIn: boolean; who: string | null }
 
 /** The contract the renderer sees as window.api. The IPC adapter implements it. */
 export interface CoreApi {
@@ -2225,7 +2228,7 @@ export interface CoreApi {
   agentList: {
     read(): Promise<{ ok: true; rows: AgentRow[] } | { ok: false; error: string }>
   }
-  /** Where Antigravity and OpenCode are, as main last searched (S5c). `state` starts no search; `refresh` runs one. */
+  /** Where Antigravity, Copilot and OpenCode are, as main last searched (S5c). `state` starts no search; `refresh` runs one. */
   agentAccounts: {
     state(): Promise<AgentDetection>
     /** Main's memory as it stands, without waiting for a search under way as `state` does (ruling R17: the entry gate's
@@ -2233,11 +2236,11 @@ export interface CoreApi {
      *  Starts no search and runs nothing. */
     peek(): Promise<AgentDetection>
     refresh(): Promise<AgentDetection>
-    /** Antigravity accounts (main/agyAccounts.ts), as `accounts` is for Claude and Codex. An account's id is its
+    /** Antigravity and Copilot accounts (main/agentAccounts.ts), as `accounts` is for Claude and Codex. An account's id is its
      *  registration's. */
-    add(input: AgyAccountInput): Promise<{ ok: true; id: string; warning?: Message } | { ok: false; message: Message }>
-    candidates(withRemoved: boolean): Promise<AgyCandidate[]>
-    signIn(): Promise<{ states: Record<string, AgySignIn>; renamed: boolean }>
+    add(input: AgentAccountInput): Promise<{ ok: true; id: string; warning?: Message } | { ok: false; message: Message }>
+    candidates(withRemoved: boolean): Promise<AgentCandidate[]>
+    signIn(): Promise<{ states: Record<string, AgentSignIn>; renamed: boolean }>
     remove(id: string, logout: boolean): Promise<{ ok: boolean; titles: string[]; logoutFailed?: Message }>
     syncSettings(id: string): Promise<{ ok: boolean; message?: Message }>
     /** Antigravity's last quota per registration, as the Host kept it in the profile; empty when it kept none. */

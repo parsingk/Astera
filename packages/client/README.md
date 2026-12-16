@@ -84,7 +84,7 @@ for await (const item of astera.runs.follow(run.id)) {
 - `jobs.create` takes a `projectId` (its folder is looked up) or an absolute `cwd`; a relative one is refused, since
   the Host would resolve it against its own folder. With no `coordinator`, the Job runs only the Tasks added to it, as
   with the CLI. `tasks.create` without `accountIds` runs on its agent profile's accounts (its own `agentProfileId`, or
-  its Job's), else on the Job's coordinator account, and is refused when the Job has neither; on an agent-coordinated Job (an Antigravity or OpenCode coordinator), a Task created without an account defaults to the Job's worker account.
+  its Job's), else on the Job's coordinator account, and is refused when the Job has neither; on an agent-coordinated Job (an Antigravity, Copilot or OpenCode coordinator), a Task created without an account defaults to the Job's worker account.
 - `runs.follow` throws when the Run is deleted (`NOT_FOUND`) or the Host goes away (`HOST_NOT_RUNNING`); it does not
   pick up where it left off. Leaving the loop (`break`, `return()`) or aborting its signal ends the call it is waiting
   on.

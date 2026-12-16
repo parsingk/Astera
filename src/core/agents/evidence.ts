@@ -207,10 +207,18 @@ const RECORDS: readonly EvidenceRecord[] = [
   ...(['src/core/agentTerminals/limitResume.test.ts', 'src/host/agentLimitResume.test.ts'] as const).map((ref): EvidenceRecord => ({
     agentId: 'google-antigravity', capability: 'limitResume', evidence: { kind: 'contract', ref, date: '2026-12-12', note: 'fake terminal and fake clock; no real agent or account, and no real limit reset' }
   })),
-  // Antigravity accounts (2026-12-16): added, signed in to, picked, signed out of and removed with a stand-in agy; no Google account signed in.
-  ...(['src/main/agyAccounts.test.ts', 'src/core/agentTerminals/launch.test.ts'] as const).map((ref): EvidenceRecord => ({
-    agentId: 'google-antigravity', capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-16', note: 'fake agy; no real Google sign-in in an account folder' }
+  // Copilot (2026-12-16): its terminal session, and a Run coordinated from one. Both were measured by hand too, with a local Ollama model and no GitHub account, which is no real-account record.
+  ...([
+    ['role:coordinator', 'src/host/agentTerminals.commands.test.ts'],
+    ['terminalSession', 'src/core/agentTerminals/launch.test.ts'],
+    ['terminalSession', 'src/host/agentTerminals.test.ts'],
+    ['terminalSession', 'src/renderer/src/lib/agentTerminals.test.ts'],
+  ] as const).map(([capability, ref]): EvidenceRecord => ({
+    agentId: 'github-copilot-cli', capability, evidence: { kind: 'contract', ref, date: '2026-12-16', note: 'fake pty and fake status channel; no real agent or account' }
   })),
+  // Antigravity and Copilot accounts (2026-12-16): added, asked who is signed in, picked and removed with a stand-in program or folder; no Google or GitHub account signed in.
+  ...([['google-antigravity', 'fake agy; no real Google sign-in in an account folder'], ['github-copilot-cli', 'a config.json written by the test; no real GitHub sign-in in an account folder']] as const).flatMap(([agentId, note]) =>
+    ['src/main/agentAccounts.test.ts', 'src/core/agentTerminals/launch.test.ts'].map((ref): EvidenceRecord => ({ agentId, capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-16', note } }))),
 ]
 
 const CONTRACT_SUITE = 'src/core/orchestration/collabContract.test.ts'

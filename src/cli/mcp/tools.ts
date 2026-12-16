@@ -205,7 +205,7 @@ const coordinatorProvider = z
 const coordinatorAgentId = id
   .optional()
   .describe(
-    'A registered Antigravity or OpenCode agent (its ext_ id, from list_agents) that coordinates instead of an account. Not with coordinatorAccountId, coordinatorProvider or agentProfileId.'
+    'A registered Antigravity, Copilot or OpenCode agent (its ext_ id, from list_agents) that coordinates instead of an account. Not with coordinatorAccountId, coordinatorProvider or agentProfileId.'
   )
 /** How the agent coordinator runs (chat coordinator): sent as the CLI's `--coordinator-kind`. */
 const coordinatorAgentKind = z
@@ -397,7 +397,7 @@ const LISTED_TOOLS: ToolDef[] = [
     readOnly: false,
     cmd: 'jobs-create',
     description:
-      "Create a durable Astera Job for a project. This does not start execution. Use run_job after reviewing the returned Job id. The coordinator account runs a coordinator that plans and places the work; without coordinatorAccountId it is coordinatorProvider's default account (claude unless given). With coordinatorAgentId a registered Antigravity or OpenCode agent coordinates instead, and workerAccountId is the Claude or Codex account its workers run on. With agentProfileId, the Job's Tasks run as that agent profile unless a Task names its own; the profile does not pick the coordinator. With convergence: true, a Task whose checks or review fail gets bounded repair and recheck loops instead of failing at once; maxFixAttempts, maxReviewRounds, blockingSeverity and maxTotalMinutes set those bounds.",
+      "Create a durable Astera Job for a project. This does not start execution. Use run_job after reviewing the returned Job id. The coordinator account runs a coordinator that plans and places the work; without coordinatorAccountId it is coordinatorProvider's default account (claude unless given). With coordinatorAgentId a registered Antigravity, Copilot or OpenCode agent coordinates instead, and workerAccountId is the Claude or Codex account its workers run on. With agentProfileId, the Job's Tasks run as that agent profile unless a Task names its own; the profile does not pick the coordinator. With convergence: true, a Task whose checks or review fail gets bounded repair and recheck loops instead of failing at once; maxFixAttempts, maxReviewRounds, blockingSeverity and maxTotalMinutes set those bounds.",
     inputSchema: {
       projectId: id,
       objective: z.string().min(1).max(MCP_LIMITS.objective),

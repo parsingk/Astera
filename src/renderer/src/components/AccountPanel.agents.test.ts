@@ -25,7 +25,7 @@ const { AccountKindPicker, AccountPanel } = await import('./AccountPanel')
 const here = path.dirname(fileURLToPath(import.meta.url))
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
 const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'C:\\npm\\opencode.cmd', args: ['acp'], preset: 'opencode' as const, source: 'detected' as const }
-const FOUND: AgentDetection = { presets: { antigravity: { found: true, path: AGY.command }, opencode: { found: true, path: OC.command } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
+const FOUND: AgentDetection = { presets: { antigravity: { found: true, path: AGY.command }, copilot: { found: false, path: null }, opencode: { found: true, path: OC.command } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
 const USAGE: AgentUsageStore = { [AGY.id]: { checkedAt: '2026-12-11T03:00:00.000Z', buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2999-12-17T01:34:40Z' } } } }
 const C1: Account = { id: 'c1', label: 'Work', configDir: 'D:/c1', color: '#4488ff', createdAt: '', provider: 'claude' }
 
@@ -63,33 +63,34 @@ describe('the sidebar’s account list', () => {
 
   // The person's words (2026-12-16): "계정 추가에 라디오 버튼이 좀 구리다. 테마에 맞게 이쁘게 해줘"
   it('picks the kind of a new account by a card with its logo and name, each a real radio', () => {
-    const html = renderToStaticMarkup(React.createElement(AccountKindPicker, { name: 'k', kinds: ['claude', 'codex', 'antigravity'], value: 'codex', onChange: () => {} }))
+    const html = renderToStaticMarkup(React.createElement(AccountKindPicker, { name: 'k', kinds: ['claude', 'codex', 'antigravity', 'copilot'], value: 'codex', onChange: () => {} }))
     const cards = html.split('<label class="account-kind">').slice(1)
-    expect(cards).toHaveLength(3)
+    expect(cards).toHaveLength(4)
     cards.forEach((c, i) => {
       expect(c).toMatch(/^<input type="radio" [^>]*name="k"/)
-      expect(c).toContain(`provider-badge ${['claude', 'codex', 'antigravity'][i]}`)
-      expect(c).toContain(`<span class="account-kind-name">${['Claude', 'Codex', 'Antigravity'][i]}</span>`)
+      expect(c).toContain(`provider-badge ${['claude', 'codex', 'antigravity', 'copilot'][i]}`)
+      expect(c).toContain(`<span class="account-kind-name">${['Claude', 'Codex', 'Antigravity', 'Copilot'][i]}</span>`)
       expect(c.includes('checked=""')).toBe(i === 1)
     })
   })
 
-  it('adds an Antigravity account under the nickname, with the sign-in said to be in its session, and lists it at once', () => {
+  it('adds an Antigravity or a Copilot account under the nickname, with the sign-in said to be in its session, and lists it at once', () => {
     const src = readFileSync(path.join(here, 'AccountPanel.tsx'), 'utf8')
     const from = src.indexOf('const submitAdd = async (')
     const body = src.slice(from, src.indexOf('\n  }\n', from))
-    expect(body).toContain("await window.api.agentAccounts.add({ label, copySettings: addCopySettings })")
+    expect(body).toContain("await window.api.agentAccounts.add({ preset: addProvider, label, copySettings: addCopySettings })")
     expect(body).toContain('await agents.reload()')
     expect(src).toContain("antigravity: 'account.add.loginHintAntigravity'")
-    // With no agy on this PC that is said in place of the sign-in hint, and nothing is added
-    expect(src).toContain("t('account.agy.notInstalled')")
+    expect(src).toContain("copilot: 'account.add.loginHintCopilot'")
+    // With no such program on this PC that is said in place of the sign-in hint, and nothing is added
+    expect(src).toContain("t('account.agent.notInstalled', { agent: kindName(addProvider) })")
     // The folder import is for Claude and Codex, whose account is a folder a person keeps
     expect(src).toContain('kinds={PROVIDERS}')
-    // 자동 감지 finds this PC's agy sign-in and account folders taken out of the list before
+    // 자동 감지 finds this PC's agent sign-ins and account folders taken out of the list before
     expect(src).toContain('window.api.agentAccounts.candidates(!isAuto)')
     // One taken out before is shown only to a person who asked, and not picked for them
     expect(src).toContain('selected: !c.removed')
-    expect(src).toContain('window.api.agentAccounts.add({ label: item.label.trim(), dir: item.agyDir })')
+    expect(src).toContain('window.api.agentAccounts.add({ preset: item.kind, label: item.label.trim(), dir: item.dir })')
     // Why one was refused is said with the count: a Host to restart is something to do about it
     const pick = src.slice(src.indexOf('const importSelected = async ('), src.indexOf('const submitAdd = async ('))
     expect(pick).toContain('refused = r.message')

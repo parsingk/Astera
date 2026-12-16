@@ -3,6 +3,7 @@ import type { Account } from '../../../core/types'
 import { PICK_KIND_LABEL, pickOfValue, pickUsageSummary, pickValue, type PickGroup, type SessionPick } from '../lib/sessionPick'
 import { useI18n } from '../i18n/I18nProvider'
 import { AccountSelect } from './AccountSelect'
+import type { AgentBadgeKind } from '../lib/agentStatusBar'
 import { AgentBadge, ProviderBadge } from './ProviderBadge'
 import { Select, type SelectOption } from './Select'
 
@@ -26,7 +27,7 @@ export function sessionPickOptions(groups: readonly PickGroup[], t: T): SelectOp
       out.push({
         value,
         label: it.name,
-        icon: <AgentBadge kind={g.kind as 'antigravity' | 'opencode' | 'custom'} />,
+        icon: <AgentBadge kind={g.kind as AgentBadgeKind} />,
         group: groupLabel(g.kind, t),
         meta: it.missing ? t('session.pick.missing') : it.untrusted === true ? t('agents.trust.needed') : it.unverified === true ? t('session.pick.unverified') : usage ? t(usage.key, usage.params) : undefined,
         disabled: it.disabled,

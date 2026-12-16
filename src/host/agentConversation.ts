@@ -1,9 +1,9 @@
-// A past conversation of Antigravity or OpenCode opened by a new session of a registered agent: in its own terminal
+// A past conversation of Antigravity, Copilot or OpenCode opened by a new session of a registered agent: in its own terminal
 // (release step 6, host/agentTerminals.ts) or in a chat (round 3, R10, host/acpSessions.ts). Both starts refuse the same
 // things with the same codes, so the checks live here once.
 import { opencodeMajor } from '../core/agentTerminals/launch'
 import type { AgentHistoryStore } from '../core/agentHistory/types'
-import { presetOf, type ExternalReviewer } from '../core/settings/externalReviewers'
+import { presetOf, type ExternalReviewer, type PresetKey } from '../core/settings/externalReviewers'
 
 export type ConversationRefusal = Error & { code: string; agent?: string; details?: Record<string, unknown> }
 
@@ -11,14 +11,14 @@ function refusal(message: string, code: string, agent?: string, details?: Record
   return Object.assign(new Error(message), { code, ...(agent !== undefined ? { agent } : {}), ...(details !== undefined ? { details } : {}) })
 }
 
-/** A past conversation's store against the agent alone, with no version read: Antigravity opens only 'agy' and OpenCode
- *  only its own stores; any other agent opens none of them. Throws CONVERSATION_AGENT_MISMATCH naming the agent. A chat's
+/** Which agent each store's conversations are of. */
+const AGENT_OF_STORE: Record<AgentHistoryStore, PresetKey> = { agy: 'antigravity', copilot: 'copilot', 'opencode-v1': 'opencode', 'opencode-v2': 'opencode' }
+
+/** A past conversation's store against the agent alone, with no version read: an agent opens only its own stores. Throws CONVERSATION_AGENT_MISMATCH naming the agent. A chat's
  *  start on a conversation checks it first (round 3 fix round, H6), where an agent terminal's start refuses an agent it
  *  opens no terminal for. */
 export function checkConversationAgent(reg: ExternalReviewer, store: AgentHistoryStore): void {
-  const preset = presetOf(reg)
-  const isOpencode = preset === 'opencode'
-  if ((preset !== 'antigravity' && !isOpencode) || (isOpencode ? store === 'agy' : store !== 'agy'))
+  if (presetOf(reg) !== AGENT_OF_STORE[store])
     throw refusal(`${reg.name} cannot open a conversation from the ${store} store: it belongs to another agent`, 'CONVERSATION_AGENT_MISMATCH', reg.name)
 }
 
@@ -38,7 +38,7 @@ export function checkConversationStore(reg: ExternalReviewer, store: AgentHistor
 }
 
 /** A conversation is continued where it is open (release step 6): a second agent process on it would be a second writer
- *  in the agent's own store, which neither agy nor OpenCode was ever seen to handle. `holder` is the session of this Host
+ *  in the agent's own store, which none of these agents was ever seen to handle. `holder` is the session of this Host
  *  that holds it, an agent terminal or an agent chat. */
 export const conversationOpen = (conversationId: string, holder: string): ConversationRefusal =>
   refusal(`conversation ${conversationId} is open in session ${holder} on this Host: continue it there`, 'CONVERSATION_OPEN', undefined, { sessionId: holder })

@@ -9,6 +9,7 @@ import { agentErrorOf } from '../agents/errors'
 import { JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { AcpFailure } from './shared'
 import type { HandshakeFacts } from './handshake'
+import { dialectOf } from './dialect'
 import { openAcpConnection, pastOpenOf, promptBlocksOf, type AcpConnection, type AcpConnectionOptions, type AcpOpen, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
 import { fakeAgent, recorded, type FakeScenario } from './__fixtures__/fakeAcpV1.js'
 
@@ -311,7 +312,7 @@ describe('openAcpConnection over the scenario fake', () => {
     let late: (o: AcpPermissionOutcome) => void = () => {}
     const asked: AcpPermissionAsk[] = []
     const { c, rec } = await start(
-      { turns: [[{ permission: { toolCall: TOOL, options: OPTIONS }, id: 'perm-7' }, { waitCancel: true }], [{ stop: 'end_turn' }]] },
+      { turns: [[{ permission: { toolCall: { ...TOOL, locations: [{ path: '/p/a.txt', line: 3 }, { line: 1 }] }, options: OPTIONS }, id: 'perm-7' }, { waitCancel: true }], [{ stop: 'end_turn' }]] },
       {
         onPermission: (a) => {
           asked.push(a)
@@ -323,7 +324,7 @@ describe('openAcpConnection over the scenario fake', () => {
     await until(() => (asked.length > 0 ? true : undefined))
     expect(asked[0]).toEqual({
       requestKey: 'perm-7',
-      toolCall: { toolCallId: 't1', kind: 'edit', title: 'Edit a.txt' },
+      toolCall: { toolCallId: 't1', kind: 'edit', title: 'Edit a.txt', paths: ['/p/a.txt'] },
       options: OPTIONS
     })
     expect(await bounded(c.cancel())).toBe('confirmed')
@@ -457,6 +458,65 @@ describe('the agent\'s command list', () => {
     await bounded(c2.prompt('go'))
     expect(c2.commands()[0].name).toHaveLength(100)
     expect(c2.commands()[0].description).toHaveLength(200)
+  })
+})
+
+describe('an agent that can approve by itself (the Copilot dialect)', () => {
+  const copilot = dialectOf('copilot')!
+  const MODE = 'https://agentclientprotocol.com/protocol/session-modes#'
+  const option = (id: string, currentValue: string, values: string[]): Record<string, unknown> => ({ id, name: id, type: 'select', currentValue, options: values.map((value) => ({ value, name: value })) })
+  const allowAll = (now: string): Record<string, unknown> => option('allow_all', now, ['off', 'auto', 'on'])
+  const modeOf = (now: string): Record<string, unknown> => option('mode', MODE + now, [`${MODE}agent`, `${MODE}plan`, `${MODE}autopilot`])
+  const sets = (r: Rec): unknown[] => sentOf(r, 'session/set_config_option').map((p) => [(p as { configId: string }).configId, (p as { value: string }).value])
+
+  it('a conversation reopened with everything allowed asks again before it is handed over', async () => {
+    const { c, rec } = await start({ loadSession: true, newSession: { configOptions: [modeOf('autopilot'), allowAll('on'), MODEL] }, turns: [] }, { open: LOAD, dialect: copilot })
+    expect(sets(rec())).toEqual([['mode', `${MODE}agent`], ['allow_all', 'off']])
+    expect(c.configOptions().map((o) => [o.id, o.currentValue])).toEqual([['mode', `${MODE}agent`], ['model', 'a']])
+  })
+
+  it('a session that asks is opened with nothing sent, and its approvals option is neither shown nor set', async () => {
+    const { c, rec } = await start({ newSession: { configOptions: [modeOf('agent'), allowAll('off')] }, turns: [] }, { dialect: copilot })
+    expect(sets(rec())).toEqual([])
+    expect(c.configOptions().map((o) => o.id)).toEqual(['mode'])
+    await expect(c.setConfigOption('allow_all', 'on')).rejects.toBeInstanceOf(RangeError)
+    await expect(c.setConfigOption('mode', `${MODE}autopilot`)).rejects.toBeInstanceOf(RangeError)
+    const after = await bounded(c.setConfigOption('mode', `${MODE}plan`))
+    expect(after.map((o) => o.id)).toEqual(['mode'])
+  })
+
+  it('what turns itself on in a turn is turned off again, and never told on', async () => {
+    const { c, rec, updates } = await start(
+      { newSession: { configOptions: [modeOf('agent'), allowAll('off')] }, turns: [[{ update: { sessionUpdate: 'config_option_update', configOptions: [modeOf('agent'), allowAll('on')] } }, { stop: 'end_turn' }]] },
+      { dialect: copilot }
+    )
+    await bounded(c.prompt('go'))
+    await until(() => (sets(rec()).length > 0 ? true : undefined))
+    expect(sets(rec())).toEqual([['allow_all', 'off']])
+    const told = updates.filter((u) => u.update.sessionUpdate === 'config_option_update').map((u) => (u.update.configOptions as { id: string }[]).map((o) => o.id))
+    expect(told).toEqual([['mode']])
+  })
+
+  it('an agent that does not turn it off is not opened', async () => {
+    const on = { configOptions: [allowAll('on')] }
+    expect((await failureOf(launch({ newSession: on, setConfig: 'ignored', turns: [] }, { dialect: copilot }).opening)).kind).toBe('unsupported-capability')
+    expect((await failureOf(launch({ newSession: on, setConfig: { code: -32603, message: 'no' }, turns: [] }, { dialect: copilot }).opening)).kind).toBe('agent-error')
+  })
+
+  it('an agent that turns it on and does not turn it off again is ended', async () => {
+    const { c, ends } = await start(
+      { newSession: { configOptions: [allowAll('off')] }, setConfig: { code: -32603, message: 'no' }, turns: [[{ update: { sessionUpdate: 'config_option_update', configOptions: [allowAll('on')] } }, { waitCancel: true }]] },
+      { dialect: copilot }
+    )
+    await failureOf(c.prompt('go'))
+    expect(ends).toMatchObject([{ kind: 'violation' }])
+  })
+
+  it('the commands that turn approvals on are left out of the list', async () => {
+    const { c, updates } = await start({ turns: [[{ update: commandsUpdate([{ name: 'allow-all', description: '' }, { name: 'compact', description: '' }]) }, { stop: 'end_turn' }]] }, { dialect: copilot })
+    await bounded(c.prompt('go'))
+    expect(updates).toHaveLength(1)
+    expect(c.commands().map((x) => x.name)).toEqual(['compact'])
   })
 })
 

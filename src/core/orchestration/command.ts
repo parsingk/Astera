@@ -8,6 +8,7 @@
 // — the app's loopback HTTP server was removed once nothing reached it any more (§7). Nothing here
 // knows whether a dependency is answered locally or across a socket, which is what lets the same
 // command layer run in both places.
+import { signsInInSession } from '../agents/agentAccount'
 import { isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS } from '../agents/launchGate'
 import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type StopResult, type WaitEnding, type WaitTimeout } from '../publicContract'
 import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
@@ -350,7 +351,8 @@ export interface AcpSessionsPort {
   /** Closes a chat (chat coordinator): the session/close the agent offers, else a kill. The Host's `stopCoordinator` calls it
    *  for an `acp_` coordinator. Optional: a port without it closes nothing. */
   stop?(id: string): Promise<{ via: 'session/close' | 'kill' | 'already-closed' }>
-  /** Rejects `code: 'BUSY'`, naming the lifecycle, unless the session is ready; nothing is sent then. */
+  /** Rejects `code: 'BUSY'`, naming the lifecycle, unless the session is ready, and `code: 'COMMAND_WITHHELD'` for a command
+   *  its agent would approve by itself with (acp/dialect.ts); nothing is sent then. */
   send(id: string, text: string, by?: { person: true }, attachments?: readonly AcpAttachment[]): Promise<ChatSendResult>
   /** What the agent's prompt accepts besides text; null before its initialize answered, undefined for an unknown id. */
   promptCapabilities?(id: string): { image: boolean; embeddedContext: boolean } | null | undefined
@@ -1796,11 +1798,12 @@ export function acpStartRefusal(e: unknown): Reply {
     if (message.startsWith(`${prefix}:`)) return { status: 409, body: { error: message, code: prefix } }
   if (code === 'NOT_FOUND') return notFound(message)
   if (message.startsWith('CWD_MISSING')) return { status: 400, body: { error: message, code: 'CWD_MISSING' } }
-  // An Antigravity account signs in from a session of its own: `agy` typed in a terminal signs in the PC's (agyAccount.ts)
-  if (code === 'AUTH_REQUIRED' && typeof agent === 'string' && (e as { agentId?: unknown }).agentId === 'google-antigravity')
+  // An agent's account signs in from a session of its own: its program typed in a terminal signs in the PC's (agentAccount.ts)
+  const agentId = (e as { agentId?: unknown } | null)?.agentId
+  if (code === 'AUTH_REQUIRED' && typeof agent === 'string' && signsInInSession(agentId))
     return {
       status: 424,
-      body: { error: `${agent} needs you to sign in. Open a terminal session with it in Astera, sign in there, then try again.`, code, agent, agentId: 'google-antigravity' }
+      body: { error: `${agent} needs you to sign in. Open a terminal session with it in Astera, sign in there, then try again.`, code, agent, agentId }
     }
   if (typeof code === 'string' && typeof agent === 'string')
     return {
@@ -1974,10 +1977,11 @@ function unconfirmedRefusal(r: Registration, agentId: string): Reply | null {
   return null
 }
 
-const AGY_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** agy's and Copilot's. */
+const UUID_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // OpenCode 1.x and 2.x name a session alike: `ses_` and 26 base62 characters (a range, so a longer one is not turned away)
 const OPENCODE_CONVERSATION_ID = /^ses_[0-9A-Za-z]{20,40}$/
-const HISTORY_STORES: readonly AgentHistoryStore[] = ['agy', 'opencode-v1', 'opencode-v2']
+const HISTORY_STORES: readonly AgentHistoryStore[] = ['agy', 'copilot', 'opencode-v1', 'opencode-v2']
 
 /** The most a terminal agent's first prompt may hold (release step 7, Task 5): the continue memo's pointer is one line
  *  naming a file, far shorter. */
@@ -2018,10 +2022,11 @@ function conversationOf(args: Record<string, unknown>): { id: string; store: Age
   const store = HISTORY_STORES.find((x) => x === args.conversationStore)
   if (store === undefined) return { error: `--conversation-store is one of ${HISTORY_STORES.join(', ')}` }
   const id = str(args.conversation)
-  if (id === null || !(store === 'agy' ? AGY_CONVERSATION_ID : OPENCODE_CONVERSATION_ID).test(id)) return { error: `--conversation is not a conversation id of the ${store} store: ${store === 'agy' ? 'a UUID' : '`ses_` and its letters and digits'}` }
-  // agy keeps its ids lower-case (its folders are named by them), so an upper-case one is the same conversation; an
-  // OpenCode id is case-sensitive and passed as given
-  return { id: store === 'agy' ? id.toLowerCase() : id, store }
+  const uuid = store === 'agy' || store === 'copilot'
+  if (id === null || !(uuid ? UUID_CONVERSATION_ID : OPENCODE_CONVERSATION_ID).test(id)) return { error: `--conversation is not a conversation id of the ${store} store: ${uuid ? 'a UUID' : '`ses_` and its letters and digits'}` }
+  // agy and Copilot keep their ids lower-case (their folders are named by them), so an upper-case one is the same
+  // conversation; an OpenCode id is case-sensitive and passed as given
+  return { id: uuid ? id.toLowerCase() : id, store }
 }
 
 /** What `sessions create --agent --kind terminal` answers when the Host's agent terminal manager refused or the agent did
@@ -2165,6 +2170,7 @@ async function sendToAcp(
     const message = e instanceof Error ? e.message : String(e)
     const code = (e as { code?: unknown } | null)?.code
     if (code === 'NOT_FOUND') return notFound(`unknown session: ${id}`)
+    if (code === 'COMMAND_WITHHELD') return { status: 409, body: { error: message, code } }
     return conflict(code === 'BUSY' ? message : `could not send to ${id}: ${message}`)
   }
   return okBody(wait ? { id, sent: true, turn: await pollTurn(waitFor, timeoutMs) } : { id, sent: true })
@@ -2937,17 +2943,17 @@ async function coordinatorAgentArgs(
   if (args.coordinatorAccount !== undefined || args.coordinatorProvider !== undefined)
     return bad('--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider')
   // A profile brings its own accounts, which the worker-account rule would refuse (plan ruling)
-  if (args.agentProfileId !== undefined) return bad('an Antigravity or OpenCode coordinator takes --worker-account, not --agent-profile')
+  if (args.agentProfileId !== undefined) return bad('an Antigravity, Copilot or OpenCode coordinator takes --worker-account, not --agent-profile')
   if (chat) {
     // A chat coordinator is chosen on the computer that runs it, and works through the Astera tools (chat coordinator)
     if (caller.role === 'controller') return denied('a chat coordinator is chosen on the computer that runs it, not from a paired computer')
     if (!deps.acpSessions || deps.canStartChatCoordinator !== true) return conflict('a chat coordinator is started by the Astera Host')
     if (!(await mcpIsControl(deps))) return conflict(CHAT_COORDINATOR_NEEDS_MCP)
   } else if (!deps.agentTerminals || deps.canStartAgentCoordinator === false)
-    return conflict('an Antigravity or OpenCode coordinator is started by the Astera Host')
+    return conflict('an Antigravity, Copilot or OpenCode coordinator is started by the Astera Host')
   // eligibleAgents keeps a sandboxed caller out of the worker role only, and the agent runs outside any sandbox (Ruling P1)
   const callerSandboxed = await sandboxedCaller(deps, caller)
-  if (callerSandboxed) return conflict('a sandboxed session cannot start an Antigravity or OpenCode coordinator')
+  if (callerSandboxed) return conflict('a sandboxed session cannot start an Antigravity, Copilot or OpenCode coordinator')
   const rows = await agentRows(deps)
   if (!Array.isArray(rows)) return rows
   const entry = eligibleAgents(s, { role: 'coordinator', rows, callerSandboxed }).find((e) => e.ref === agentId && e.instance.kind === 'external' && e.kind === (chat ? 'chat' : 'terminal'))
@@ -3562,7 +3568,7 @@ export async function handleCommand(
     // An agent runs outside any sandbox, so a sandboxed Job never starts one (run-create refuses to make such a Job; only a
     // hand-edited file holds one). Refused before the worktree, so there is nothing to clean up.
     if (coord.kind === 'agent' && job.sandboxed === true)
-      return conflict('a sandboxed Job cannot be coordinated by an Antigravity or OpenCode agent')
+      return conflict('a sandboxed Job cannot be coordinated by an Antigravity, Copilot or OpenCode agent')
     // A chat coordinator works through the Astera tools: refused before the worktree when the MCP access was lowered since the Job
     const chatCoordinator = coord.kind === 'agent' && job.coordinatorAgentKind === 'chat'
     if (chatCoordinator && !(await mcpIsControl(deps))) return conflict(CHAT_COORDINATOR_NEEDS_MCP)

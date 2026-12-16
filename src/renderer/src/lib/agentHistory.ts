@@ -1,8 +1,9 @@
-// The history panel's side of an Antigravity or OpenCode conversation: whose it is, which registrations can continue it, and
+// The history panel's side of an Antigravity, Copilot or OpenCode conversation: whose it is, which registrations can continue it, and
 // the start that opens it again as a new terminal tab or, since round 3 (R10), a new chat tab (from the resume window a
 // Claude/Codex row opens too). Since release step 7 (Task 6), also the rows of the other kinds that window offers for any
 // conversation, and the start of one of them briefed by the conversation's continue memo.
 import type { Account, HistoryEntry, Provider, SessionKind } from '../../../core/types'
+import { DETECTED_NAME, TERMINAL_PRESET_ORDER, type TerminalPresetKey } from '../../../core/agents/detect'
 import type { Message, MessageKey } from '../../../core/i18n'
 import { providerOf } from '../../../core/providers/meta'
 import { resumeAccountOptions, resumeChatAllowed } from '../../../core/resume'
@@ -13,19 +14,17 @@ import type { PickGroup, PickItem, SessionPick } from './sessionPick'
 import { agentTerminalCodeMessage } from './spawnErrors'
 import { sendAcceptingModelChange, type ModelChangeConfirm } from './modelProfileChange'
 
-const AGENT_LABEL = { antigravity: 'Antigravity', opencode: 'OpenCode' } as const
-
 /** Whose words a transcript's assistant turns are: the agent's name for an agent row, else Codex or Claude. */
 export function assistantLabel(entry: HistoryEntry, provider: Provider | undefined): string {
-  if (entry.agent) return AGENT_LABEL[entry.agent.kind]
+  if (entry.agent) return DETECTED_NAME[entry.agent.kind]
   return provider === 'codex' ? 'Codex' : 'Claude'
 }
 
-/** A registration as the resume window lists it. `home`: the folder of an Antigravity account of its own (agyAccount.ts). */
+/** A registration as the resume window lists it. `home`: the folder of an account of its own (agentAccount.ts). */
 export interface AgentRegistration { id: string; name: string; preset?: string; home?: string; missing?: boolean; hidden?: boolean }
 
 /** The registrations that can continue the entry's conversation: those of its agent, none for a row that is not an agent's.
- *  An Antigravity conversation is in one account's folder, and only that account's agy finds it. */
+ *  A conversation of an agent with accounts is in one account's folder, and only that account's program finds it. */
 export function agentChoices<T extends { id: string; preset?: string; name: string; home?: string }>(entry: HistoryEntry, registrations: T[]): T[] {
   const agent = entry.agent
   return agent === undefined ? [] : registrations.filter((r) => r.preset === agent.kind && r.home === agent.home)
@@ -166,19 +165,19 @@ export function resumeScheduleHintKey(
 // continue memo main builds (Task 5) — a Claude or Codex account through the spawn's `continueFrom`, an agent's terminal
 // with the memo's one-line pointer as its first prompt, an agent's chat with the memo's text (ruling 8).
 
-/** A row of the resume window's list: a Claude or Codex account, or an Antigravity or OpenCode registration (`missing`:
+/** A row of the resume window's list: a Claude or Codex account, or a registration of a terminal agent (`missing`:
  *  its program is not there). */
 export interface ContinueTarget {
   pick: SessionPick
-  kind: 'claude' | 'codex' | 'antigravity' | 'opencode'
+  kind: Provider | TerminalPresetKey
   name: string
   missing: boolean
 }
 
 /** New Session's order of its groups (sessionPick.ts), custom agents aside: those continue nothing. */
-const TARGET_ORDER = ['claude', 'codex', 'antigravity', 'opencode'] as const
+const TARGET_ORDER = ['claude', 'codex', ...TERMINAL_PRESET_ORDER] as const
 
-const TARGET_LABEL: Record<ContinueTarget['kind'], string> = { claude: 'Claude', codex: 'Codex', ...AGENT_LABEL }
+const TARGET_LABEL: Record<ContinueTarget['kind'], string> = { claude: 'Claude', codex: 'Codex', ...DETECTED_NAME }
 
 /** The kind's name, as the window's hint says where the conversation goes (session.resume.otherAgent). */
 export const continueTargetLabel = (kind: ContinueTarget['kind']): string => TARGET_LABEL[kind]
@@ -187,8 +186,8 @@ export const continueTargetLabel = (kind: ContinueTarget['kind']): string => TAR
  *  Claude or Codex row's logged-in accounts of its provider, its owner first (resumeAccountOptions), an agent's row's
  *  registrations of its agent, one whose program is not there included (agentChoices). `other` is the logged-in accounts
  *  and the found registrations (shown, their program there) of the other kinds, in New Session's order: Codex accounts and
- *  both agents for a Claude row, Claude accounts and both agents for a Codex row, Claude and Codex accounts and the other
- *  agent for an agent's row. An Antigravity row's `other` starts with the Antigravity accounts that do not hold it. `accounts` are the logged-in registered accounts; `owner` the row's owner when known, a ghost
+ *  the agents for a Claude row, Claude accounts and the agents for a Codex row, Claude and Codex accounts and the other
+ *  agents for an agent's row. An agent's row's `other` starts with the accounts of its agent that do not hold it. `accounts` are the logged-in registered accounts; `owner` the row's owner when known, a ghost
  *  included, whose provider is a Claude or Codex row's kind (Claude when unknown, as resumeAccountOptions takes it). */
 export function continueTargets(
   entry: HistoryEntry,
@@ -199,7 +198,7 @@ export function continueTargets(
   const own: ContinueTarget['kind'] = entry.agent?.kind ?? (owner ? providerOf(owner) : 'claude')
   const shown = regs.filter((r) => r.hidden !== true)
   const ofAccount = (a: Account): ContinueTarget => ({ pick: { kind: 'account', id: a.id }, kind: providerOf(a), name: a.label, missing: false })
-  const ofAgent = (r: { id: string; name: string; missing?: boolean }, kind: 'antigravity' | 'opencode'): ContinueTarget => ({
+  const ofAgent = (r: { id: string; name: string; missing?: boolean }, kind: TerminalPresetKey): ContinueTarget => ({
     pick: { kind: 'agent', id: r.id },
     kind,
     name: r.name,
@@ -208,7 +207,7 @@ export function continueTargets(
   const same = entry.agent
     ? agentChoices(entry, shown).map((r) => ofAgent(r, entry.agent!.kind))
     : resumeAccountOptions([...accounts], new Set(accounts.map((a) => a.id)), owner).map(ofAccount)
-  const ofKind = (k: 'antigravity' | 'opencode'): ContinueTarget[] => shown.filter((r) => r.preset === k && r.missing !== true).map((r) => ofAgent(r, k))
+  const ofKind = (k: TerminalPresetKey): ContinueTarget[] => shown.filter((r) => r.preset === k && r.missing !== true).map((r) => ofAgent(r, k))
   const other = TARGET_ORDER.filter((k) => k !== own).flatMap((k) => (k === 'claude' || k === 'codex' ? accounts.filter((a) => providerOf(a) === k).map(ofAccount) : ofKind(k)))
   const otherAccounts = entry.agent ? ofKind(entry.agent.kind).filter((x) => !same.some((s) => s.pick.id === x.pick.id)) : []
   return { same, other: [...otherAccounts, ...other] }

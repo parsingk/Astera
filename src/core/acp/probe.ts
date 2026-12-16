@@ -6,7 +6,7 @@ import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
 import type { AgentProbe } from './probeTypes'
 import { checkAgentVersion } from './version'
-import type { PresetKey } from '../settings/externalReviewers'
+import type { ExternalReviewer } from '../settings/externalReviewers'
 
 export type { ReviewerProbe } from './probeTypes'
 
@@ -15,7 +15,7 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 /** The version gate first (an agent older than its preset's minimum is refused and not started), then initialize +
  *  session/new in `cwd` (a temporary folder the caller made), then close. Never throws. */
 export async function probeReviewer(a: {
-  reviewer: { command: string; args: string[]; preset?: PresetKey }
+  reviewer: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'env'>
   cwd: string
   spawn: ProcFactory
   baseEnv: NodeJS.ProcessEnv

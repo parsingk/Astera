@@ -112,6 +112,7 @@ export function sourcesOf(
       const source = agent.status === 'osc7501' ? 'osc7501' : 'plugin'
       return { status: wired ? source : 'none', prompt: wired ? source : 'none', usage: 'none', conversation: 'none' }
     }
+    if (agent.preset === 'copilot') return { status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' }
     return { ...NO_SOURCES }
   }
   if (provider === undefined) return { ...NO_SOURCES }

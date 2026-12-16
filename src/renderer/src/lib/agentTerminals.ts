@@ -16,15 +16,16 @@ import { callErrorText } from './remoteSessions'
 import { agentTerminalCodeMessage } from './spawnErrors'
 import type { AgentHistoryStore } from '../../../core/agentHistory/types'
 import type { AgentLimitChoice } from '../../../core/agentTerminals/limitChoice'
+import type { TerminalPresetKey } from '../../../core/agents/detect'
 
 /** The presets that open as a terminal session (core/agentTerminals/ids.ts TERMINAL_PRESETS). */
-export type AgentTerminalPreset = 'antigravity' | 'opencode'
+export type AgentTerminalPreset = TerminalPresetKey
 /** The Host's word for where a session is (core/hooks/sessionState.ts SessionState, which the renderer cannot import). */
 export type SessionState = AgentTerminalState['state']
 export type AgentTerminalPrompt = AgentTerminalState['prompt']
 
 /** The catalog id a terminal agent's row carries (`agent.id`, core/agents/catalog.ts), as its preset. */
-const PRESET_OF_CATALOG: Readonly<Record<string, AgentTerminalPreset>> = { 'google-antigravity': 'antigravity', opencode: 'opencode' }
+const PRESET_OF_CATALOG: Readonly<Record<string, AgentTerminalPreset>> = { 'google-antigravity': 'antigravity', 'github-copilot-cli': 'copilot', opencode: 'opencode' }
 const STATES: ReadonlySet<string> = new Set(['working', 'waiting', 'unknown'])
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)

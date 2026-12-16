@@ -35,6 +35,8 @@ import type { ModelProfile, ModelProfilesPort } from '../core/modelProfiles/type
 import type { OllamaFailure } from '../core/modelProfiles/ollama'
 import { bindingOf } from '../core/modelProfiles/store'
 import { opencodeProfileConfig } from '../core/modelProfiles/opencodeConfig'
+import { copilotAccountFields } from '../core/agents/copilotAccount'
+import { plainEnvOf } from '../core/agents/registrationEnv'
 import { createLaunchGate, type LaunchContext, type LaunchGate } from '../core/agents/launchGate'
 import { agentTrust } from '../core/agents/trust'
 import { agentSecrets } from '../core/agents/agentSecrets'
@@ -3679,5 +3681,52 @@ describe('the Astera tools of a chat session', () => {
     expect(row.id).not.toBe(old.id)
     expect(c.calls).toContainEqual(['hand', row.id, cwd])
     expect(c.calls).toContainEqual(['drop', old.id])
+  })
+})
+
+// Copilot's own way to approve by itself is kept shut in a chat (core/acp/dialect.ts): Astera asks in its place
+describe('a Copilot chat', () => {
+  const ALLOW_ALL = { id: 'allow_all', name: 'Allow all', category: 'permissions', type: 'select', currentValue: 'on', options: ['off', 'auto', 'on'].map((value) => ({ value, name: value })) }
+
+  /** The fake as a registration of Copilot's preset, on an account folder of its own that nobody signed in to. */
+  function copilotRegistered(s: FakeScenario) {
+    const f = fakeAgent(s, fakes)
+    const program = path.join(fakes, 'copilot.exe')
+    fs.writeFileSync(program, '')
+    const reg: ExternalReviewer = { id: AGENT_ID, name: 'work', command: program, preset: 'copilot', ...copilotAccountFields(path.join(root, 'copilot-home')) }
+    const started: { args: string[]; env: Record<string, string | undefined> }[] = []
+    const spawn: ProcFactory = (file, args, opts) => {
+      if (!file.endsWith('copilot.exe')) return nodeProcFactory(file, args, opts)
+      started.push({ args, env: opts.env as Record<string, string | undefined> })
+      return nodeProcFactory(f.command, f.args, opts)
+    }
+    const launch: LaunchGate = { check: async () => ({ ok: true, env: plainEnvOf(reg), secretNames: [] }) }
+    return { reg, spawn, launch, started, rec: () => recorded(f.record) }
+  }
+  const VERSION = async () => ({ version: '1.0.128', min: null, refusal: null })
+
+  it('asks again before it is handed over, on its own folder, and without the PC\'s GitHub user', async () => {
+    const a = copilotRegistered({ newSession: { configOptions: [ALLOW_ALL, MODEL] }, turns: [[{ stop: 'end_turn' }]] })
+    const { m } = managerOf([a.reg], { spawn: a.spawn, launch: a.launch, checkVersion: VERSION, env: () => ({ ...process.env, GH_TOKEN: 'pc', COPILOT_ALLOW_ALL: 'true' }) })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(a.started.map((x) => x.args)).toEqual([['--acp', '--no-auto-login']])
+    expect(a.started[0].env).toMatchObject({ COPILOT_HOME: path.join(root, 'copilot-home') })
+    expect(a.started[0].env).not.toHaveProperty('GH_TOKEN')
+    expect(a.started[0].env).not.toHaveProperty('COPILOT_ALLOW_ALL')
+    expect(ins(a.rec()).filter((x) => x.method === 'session/set_config_option').map((x) => x.params)).toEqual([{ sessionId: 'p1', configId: 'allow_all', value: 'off' }])
+    expect(m.facts(row.id)!.configOptions.map((o) => o.id)).toEqual(['model'])
+  })
+
+  it('refuses the commands that would have it approve by itself, with nothing sent', async () => {
+    const a = copilotRegistered({ turns: [[{ stop: 'end_turn' }]] })
+    const { m } = managerOf([a.reg], { spawn: a.spawn, launch: a.launch, checkVersion: VERSION })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    const e = await errorOf(m.send(row.id, ' /YOLO on'))
+    expect(e).toMatchObject({ code: 'COMMAND_WITHHELD', agent: 'work' })
+    expect(e.message).toContain('/yolo')
+    expect(m.record(row.id)!.lifecycle).toBe('ready')
+    await m.send(row.id, 'what does /yolo do?')
+    await until(() => m.record(row.id)!.lifecycle === 'ready' && promptsOf(a.rec()).length === 1)
+    expect(promptsOf(a.rec())).toEqual(['what does /yolo do?'])
   })
 })

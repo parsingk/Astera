@@ -248,7 +248,7 @@ describe('agent terminal tabs in a saved layout', () => {
 
   it('does not bring back a record whose preset is not one that opens a terminal', () => {
     const s = withAgents([])
-    const bad = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { preset: 'copilot' }) } } }
+    const bad = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { preset: 'gemini' }) } } }
     expect(restoredAgentTerminalTabs(bad, [`session:${A}`])).toEqual([])
   })
 

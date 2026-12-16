@@ -119,6 +119,11 @@ describe('the agent terminal state push (S5b Task 8)', () => {
       expect.objectContaining({ id: 'agt_ba9876543210', agentKind: 'antigravity' })
     ])
     expect(sent[1]).not.toHaveProperty('conversationId')
+    const c = fakeTerminals({ agt_0123456789ab: { alive: true, state: 'working', prompt: null } }, { agt_0123456789ab: { preset: 'copilot', conversationId: 'c-1' } })
+    const other = attachAgentTerminalPush({ terminals: c.terminals, broadcast: (m) => sent.push(m) })
+    c.tell('agt_0123456789ab', { state: 'waiting', prompt: null, alive: true, notify: true })
+    expect(sent[2]).toMatchObject({ conversationId: 'c-1', agentKind: 'copilot' })
+    expect(other).toBeDefined()
     const told: HostMessage[] = []
     push.greeted((m) => told.push(m), new Set([HOST_YIELD_AGENT_TERMINALS]))
     expect(told[0]).toMatchObject({ id: 'agt_0123456789ab', conversationId: 'ses_1', agentKind: 'opencode', notify: false })

@@ -2,12 +2,16 @@ import { afterEach, beforeEach, describe, it, expect } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createAgyAccounts, type AgyAccountsDeps } from './agyAccounts'
+import { createAgentAccounts, type AgentAccountsDeps } from './agentAccounts'
+import { accountFields } from '../core/agents/agentAccount'
 import { agyAccountDirOf, agyAccountFields } from '../core/agents/agyAccount'
+import { copilotAccountDirOf } from '../core/agents/copilotAccount'
+import type { AgentAccountInput } from '../core/types'
 import { narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
 
 const AGY = path.resolve('/tools/agy')
 const pc: ExternalReviewer = { id: 'ext_00000001', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' }
+const COPILOT = path.resolve('/tools/copilot')
 const OC: ExternalReviewer = { id: 'ext_00000002', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode', source: 'detected' }
 
 let home: string
@@ -18,8 +22,8 @@ let ran: { args: string[]; file: string | undefined }[]
 let signedIn: Map<string, string>
 let users: { agentId: string; title: string }[] | 'unknown'
 let changes: number
-/** Whether the PC login was taken out of the list before. */
-let dismissed: boolean
+/** The PC logins taken out of the list before. */
+let dismissed: Set<string>
 
 beforeEach(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-acc-'))
@@ -29,15 +33,15 @@ beforeEach(async () => {
   signedIn = new Map()
   users = []
   changes = 0
-  dismissed = false
+  dismissed = new Set()
 })
 afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true })
 })
 
-const make = (o: Partial<AgyAccountsDeps> = {}) => {
+const makeAll = (o: Partial<AgentAccountsDeps> = {}) => {
   let n = 0
-  return createAgyAccounts({
+  return createAgentAccounts({
     homedir: home,
     settings: () => structuredClone(current),
     change: async (fn) => {
@@ -46,7 +50,7 @@ const make = (o: Partial<AgyAccountsDeps> = {}) => {
       confirmed.push(...(r.confirm ?? []))
       return structuredClone(current)
     },
-    command: async () => AGY,
+    command: async (preset) => (preset === 'antigravity' ? AGY : COPILOT),
     version: async () => '1.5.32',
     envOf: async (r) => Object.fromEntries((r.env ?? []).map((v) => [v.name, v.secret ? undefined : v.value])),
     baseEnv: () => ({}),
@@ -61,13 +65,22 @@ const make = (o: Partial<AgyAccountsDeps> = {}) => {
       return email === undefined ? { code: 1, out: '', err: 'Error: not signed in' } : { code: 0, out: `Signed in as ${email} (Google OAuth).\n`, err: '' }
     },
     users: async () => users,
-    hostIgnoresFolders: () => false,
-    pcLoginDismissed: { get: () => dismissed, set: async (v) => void (dismissed = v) },
+    hostCannot: () => false,
+    pcLoginDismissed: { get: (preset) => dismissed.has(preset), set: async (preset, v) => void (v ? dismissed.add(preset) : dismissed.delete(preset)) },
     newId: () => `ext_aaaa000${++n}`,
     onChanged: () => void changes++,
     log: () => undefined,
     ...o
   })
+}
+/** The same, where only Antigravity is on this PC and is what is added. */
+const make = (o: Partial<AgentAccountsDeps> = {}) => {
+  const p = makeAll({ ...o, command: async (preset) => (preset === 'antigravity' ? (o.command ?? (async () => AGY))(preset) : null) })
+  return {
+    ...p,
+    add: (input: Omit<AgentAccountInput, 'preset'>) => p.add({ preset: 'antigravity', ...input }),
+    candidates: async (withRemoved: boolean) => (await p.candidates(withRemoved)).map(({ preset: _preset, ...c }) => c)
+  }
 }
 const root = (): string => path.join(home, '.antigravity-accounts')
 
@@ -109,8 +122,8 @@ describe('adding an Antigravity account', () => {
   })
   // The Host of an older version stays up over an update while it holds sessions
   it('with a Host that would start it on the PC’s sign-in, only the PC login is added', async () => {
-    const old = make({ hostIgnoresFolders: () => true })
-    const refused = { ok: false, message: { key: 'account.agy.hostOld' } }
+    const old = make({ hostCannot: (_preset, ownFolder) => ownFolder })
+    const refused = { ok: false, message: { key: 'account.agent.hostOld', params: { agent: 'Antigravity' } } }
     expect(await old.add({ label: 'work' })).toEqual(refused)
     await expect(fs.stat(root())).rejects.toThrow()
     await fs.mkdir(path.join(root(), 'left'), { recursive: true })
@@ -120,8 +133,8 @@ describe('adding an Antigravity account', () => {
     expect(current.reviewers.map((r) => r.name)).toEqual(['mine'])
   })
   it('is refused with no agy on this PC, a full list or a name the settings would drop, and leaves no folder', async () => {
-    expect(await make({ command: async () => null }).add({ label: 'a' })).toEqual({ ok: false, message: { key: 'account.agy.notInstalled' } })
-    expect(await make().add({ label: 'x'.repeat(41) })).toEqual({ ok: false, message: { key: 'account.agy.nameTooLong', params: { max: 40 } } })
+    expect(await make({ command: async () => null }).add({ label: 'a' })).toEqual({ ok: false, message: { key: 'account.agent.notInstalled', params: { agent: 'Antigravity' } } })
+    expect(await make().add({ label: 'x'.repeat(41) })).toEqual({ ok: false, message: { key: 'account.agent.nameTooLong', params: { max: 40 } } })
     expect(await make().add({ label: '  ' })).toMatchObject({ ok: false })
     current = { reviewers: Array.from({ length: 10 }, (_, i) => ({ id: `ext_1000000${i}`, name: `C${i}`, command: 'copilot', args: ['--acp'] })), reviewBy: null }
     expect(await make().add({ label: 'a' })).toEqual({ ok: false, message: { key: 'settings.reviewer.limit', params: { max: 10 } } })
@@ -164,7 +177,7 @@ describe('the sign-ins found on this PC', () => {
     expect(ran).toEqual([])
     expect((await p.candidates(true)).map((c) => [c.dir, c.removed])).toEqual([[null, true], [work, true]])
     await p.add({ label: '나', dir: null })
-    expect(dismissed).toBe(false)
+    expect(dismissed.size).toBe(0)
     expect(await p.candidates(false)).toEqual([])
   })
   it('the PC login never in the list is offered by itself', async () => {
@@ -210,7 +223,7 @@ describe('who is signed in', () => {
     const dir = path.join(root(), 'work')
     current = { reviewers: [{ ...pc, name: '나' }, { ...pc, id: 'ext_00000003', name: '회사', ...agyAccountFields(dir) }, OC], reviewBy: null }
     signedIn.set(dir, 'w@example.com')
-    expect(await make().signIn()).toEqual({ states: { [pc.id]: { loggedIn: false, email: null }, ext_00000003: { loggedIn: true, email: 'w@example.com' } }, renamed: false })
+    expect(await make().signIn()).toEqual({ states: { [pc.id]: { loggedIn: false, who: null }, ext_00000003: { loggedIn: true, who: 'w@example.com' } }, renamed: false })
     expect(ran).toEqual([
       { args: ['login', '--status'], file: undefined },
       { args: [`--gemini_dir=${dir}`, 'login', '--status'], file: '1' }
@@ -269,7 +282,7 @@ describe('taking an account out', () => {
     expect((await make().remove(work().id, true)).ok).toBe(true)
     expect(await make().remove(pc.id, false)).toEqual({ ok: true, titles: [] })
     // The PC login is still in the list, under the other registration
-    expect(dismissed).toBe(false)
+    expect(dismissed.size).toBe(0)
   })
   it('takes only an Antigravity account', async () => {
     current = { reviewers: [OC], reviewBy: null }
@@ -344,6 +357,95 @@ describe('the folders History reads', () => {
     await fs.mkdir(b, { recursive: true })
     const elsewhere = path.join(home, 'elsewhere')
     current = { reviewers: [pc, { ...pc, id: 'ext_00000003', ...agyAccountFields(a) }, { ...pc, id: 'ext_00000004', ...agyAccountFields(elsewhere) }], reviewBy: null }
-    expect(make().historyDirs()).toEqual([a, elsewhere, b])
+    expect(make().accountDirs()).toEqual({ antigravity: [a, elsewhere, b], copilot: [] })
+  })
+})
+
+// Copilot (design 2026-12-16): an account's folder is its COPILOT_HOME, who is signed in is in that folder's config.json,
+// and the token is in the operating system's store, where every folder of that GitHub user shares it. So nothing is run.
+describe('Copilot accounts', () => {
+  const rootOf = (): string => path.join(home, '.copilot-accounts')
+  const pcHome = (): string => path.join(home, '.copilot')
+  const copilotAt = async (dir: string, login?: string): Promise<void> => {
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(path.join(dir, 'config.json'), `// This file is managed automatically.\n${JSON.stringify(login === undefined ? { firstLaunchAt: 'x' } : { lastLoggedInUser: { host: 'https://github.com', login } })}`)
+  }
+  const work = (dir: string): ExternalReviewer => ({ id: 'ext_00000009', name: '회사', command: COPILOT, preset: 'copilot', source: 'detected', ...accountFields('copilot', dir) })
+  const pcCopilot: ExternalReviewer = { id: 'ext_00000008', name: 'Copilot', command: COPILOT, args: ['--acp'], preset: 'copilot', source: 'detected' }
+
+  it('are added under a nickname beside Antigravity’s, each in its own folder', async () => {
+    const p = makeAll()
+    expect(await p.add({ preset: 'copilot', label: 'work' })).toEqual({ ok: true, id: 'ext_aaaa0001' })
+    expect(await p.add({ preset: 'antigravity', label: 'work' })).toEqual({ ok: true, id: 'ext_aaaa0002' })
+    const dir = path.join(rootOf(), 'work')
+    expect((await fs.stat(dir)).isDirectory()).toBe(true)
+    expect(current.reviewers[0]).toEqual({ id: 'ext_aaaa0001', name: 'work', command: COPILOT, preset: 'copilot', source: 'detected', args: ['--acp'], env: [{ name: 'COPILOT_HOME', secret: false, value: dir }] })
+    expect(agyAccountDirOf(current.reviewers[1])).toBe(path.join(root(), 'work'))
+    expect(confirmed).toEqual(['ext_aaaa0001', 'ext_aaaa0002'])
+  })
+  it('are refused by name where the Host cannot hold them or the program is not there', async () => {
+    expect(await makeAll({ hostCannot: (preset) => preset === 'copilot' }).add({ preset: 'copilot', label: 'work', dir: null })).toEqual({ ok: false, message: { key: 'account.agent.hostOld', params: { agent: 'Copilot' } } })
+    expect(await makeAll({ command: async () => null }).add({ preset: 'copilot', label: 'work' })).toEqual({ ok: false, message: { key: 'account.agent.notInstalled', params: { agent: 'Copilot' } } })
+    expect(current.reviewers).toEqual([])
+  })
+  it('take the PC login’s settings, and nothing of its sign-in, trusted folders, approvals or conversations', async () => {
+    await copilotAt(pcHome(), 'me')
+    for (const d of ['session-state/c1', 'mcp-oauth-config', 'skills/a', 'agents']) await fs.mkdir(path.join(pcHome(), d), { recursive: true })
+    for (const [f, text] of [
+      ['settings.json', '{"theme":"dark"}'], ['mcp-config.json', '{"mcpServers":{"a":{"command":"x"}}}'], ['copilot-instructions.md', 'be kind'],
+      ['permissions-config.json', '{}'], ['session-store.db', 'db'], ['mcp-oauth-config/a.json', 'secret'], ['skills/a/SKILL.md', 'skill'], ['agents/r.agent.md', 'agent']
+    ]) await fs.writeFile(path.join(pcHome(), f), text)
+    await makeAll().add({ preset: 'copilot', label: 'work', copySettings: true })
+    const to = path.join(rootOf(), 'work')
+    expect((await fs.readdir(to)).sort()).toEqual(['agents', 'copilot-instructions.md', 'mcp-config.json', 'settings.json', 'skills'])
+    expect(JSON.parse(await fs.readFile(path.join(to, 'settings.json'), 'utf8'))).toEqual({ theme: 'dark' })
+    expect(await fs.readFile(path.join(to, 'skills', 'a', 'SKILL.md'), 'utf8')).toBe('skill')
+  })
+  it('read who is signed in from each folder, running nothing; the PC’s own with no name there is not known', async () => {
+    const dir = path.join(rootOf(), 'work')
+    current = { reviewers: [pcCopilot, work(dir)], reviewBy: null }
+    await copilotAt(dir)
+    const p = makeAll()
+    // The PC's Copilot also runs on a token variable or the GitHub CLI's user, which its folder does not say
+    expect(await p.signIn()).toEqual({ states: { [work(dir).id]: { loggedIn: false, who: null } }, renamed: false })
+    await copilotAt(dir, 'octo-work')
+    await copilotAt(pcHome(), 'octocat')
+    expect(await p.signIn()).toEqual({ states: { [pcCopilot.id]: { loggedIn: true, who: 'octocat' }, [work(dir).id]: { loggedIn: true, who: 'octo-work' } }, renamed: true })
+    expect(current.reviewers.map((r) => r.name)).toEqual(['octocat', '회사'])
+    expect(ran).toEqual([])
+  })
+  it('offer the PC login under its GitHub name, and a folder left behind', async () => {
+    await copilotAt(pcHome(), 'octocat')
+    await copilotAt(path.join(rootOf(), 'old'), 'gone')
+    signedIn.set('', 'me@example.com')
+    expect(await makeAll().candidates(true)).toEqual([
+      { preset: 'antigravity', dir: null, path: path.join(home, '.gemini'), label: 'me@example.com', loggedIn: true, removed: false },
+      { preset: 'copilot', dir: null, path: pcHome(), label: 'octocat', loggedIn: true, removed: false },
+      { preset: 'copilot', dir: path.join(rootOf(), 'old'), path: path.join(rootOf(), 'old'), label: 'old', loggedIn: true, removed: true }
+    ])
+  })
+  it('the PC’s folder is the one COPILOT_HOME names when it is set', async () => {
+    const elsewhere = path.join(home, 'elsewhere')
+    await copilotAt(elsewhere, 'octocat')
+    expect(await makeAll({ baseEnv: () => ({ COPILOT_HOME: elsewhere }) }).candidates(false)).toEqual([{ preset: 'copilot', dir: null, path: elsewhere, label: 'octocat', loggedIn: true, removed: false }])
+  })
+  it('one taken out is not signed out, and the PC login then stays out on its own', async () => {
+    const dir = path.join(rootOf(), 'work')
+    await copilotAt(dir, 'octocat')
+    current = { reviewers: [pcCopilot, work(dir)], reviewBy: null }
+    const p = makeAll()
+    expect(await p.remove(work(dir).id, true)).toEqual({ ok: true, titles: [] })
+    expect(await p.remove(pcCopilot.id, false)).toEqual({ ok: true, titles: [] })
+    expect(current.reviewers).toEqual([])
+    expect(await fs.readdir(dir)).toEqual(['config.json'])
+    expect([...dismissed]).toEqual(['copilot'])
+    expect(ran).toEqual([])
+  })
+  it('keep their conversations in their own folders, listed for History', async () => {
+    const dir = path.join(rootOf(), 'work')
+    await fs.mkdir(dir, { recursive: true })
+    current = { reviewers: [pcCopilot, work(dir)], reviewBy: null }
+    expect(makeAll().accountDirs()).toEqual({ antigravity: [], copilot: [dir] })
+    expect(copilotAccountDirOf(current.reviewers[0])).toBeNull()
   })
 })

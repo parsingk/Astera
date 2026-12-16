@@ -89,17 +89,20 @@ describe('visibleRows', () => {
 
 describe('rowActionsOf', () => {
   const acp = row('opencode')
-  it('sends a Gemini sign-in to test, Antigravity and OpenCode to the terminal', () => {
+  it('sends a Gemini sign-in to test, and the agents with a terminal session to it', () => {
     expect(rowActionsOf(acp, 'sign-in', 'gemini')).toEqual(['test', 'details'])
     expect(rowActionsOf(acp, 'sign-in', 'antigravity')).toContain('open-terminal')
+    expect(rowActionsOf(acp, 'sign-in', 'copilot')).toEqual(['open-terminal', 'details'])
     expect(rowActionsOf(acp, 'sign-in', 'opencode')).not.toContain('test')
   })
   it('gives nothing for trust-unavailable', () => {
     expect(rowActionsOf(acp, 'trust-unavailable')).toEqual([])
   })
-  // An Antigravity account is added under a nickname in Accounts, as a Claude one is (agyAccounts.ts), not registered here
-  it('sends an installed Antigravity nobody added to Accounts', () => {
+  // An account of Antigravity or Copilot is added under a nickname in Accounts, as a Claude one is (agentAccounts.ts), not
+  // registered here
+  it('sends an installed Antigravity or Copilot nobody added to Accounts', () => {
     expect(rowActionsOf({ ...acp, agentId: 'google-antigravity' }, 'found')).toEqual(['accounts'])
+    expect(rowActionsOf({ ...acp, agentId: 'github-copilot-cli' }, 'found')).toEqual(['accounts'])
   })
   it('follows the state table', () => {
     expect(rowActionsOf(acp, 'found')).toEqual(['register'])

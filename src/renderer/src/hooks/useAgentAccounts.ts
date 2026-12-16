@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentUsageStore } from '../../../core/agentTerminals/usage'
 import type { AgentDetection } from '../../../core/agents/detect'
+import { isAccountPreset } from '../../../core/agents/agentAccount'
 import { presetOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
-import type { AgySignIn } from '../../../core/types'
+import type { AgentSignIn } from '../../../core/types'
 import { useI18n } from '../i18n/I18nProvider'
 import { agentLoadOutcome, foundAgentRows, withAgentHidden, writeAgentSettings } from '../lib/agentAccounts'
 import { sameOrNext } from '../lib/remoteSessions'
@@ -16,19 +17,19 @@ const USAGE_POLL_MS = 30_000
 /** At most this often the sign-ins are asked again as the window gets the focus: each time runs agy once per account. */
 const SIGN_IN_REREAD_MS = 10_000
 
-/** What an account list draws its Antigravity and OpenCode rows from, and how many rows those are. */
+/** What an account list draws its Antigravity, Copilot and OpenCode rows from, and how many rows those are. */
 export interface AgentAccounts {
   settings: ReviewerSettings | null
   det: AgentDetection | null
   usage: AgentUsageStore
   count: number
-  /** Who is signed in to each Antigravity account; one not in it could not be asked. */
-  signIn: Record<string, AgySignIn>
+  /** Who is signed in to each account; one not in it could not be asked. */
+  signIn: Record<string, AgentSignIn>
   /** Reads the list and the sign-ins again, after an account was added or removed. */
   reload(): Promise<void>
 }
 
-/** The registrations, the detection and the usage behind the Antigravity and OpenCode rows of the sidebar's account list
+/** The registrations, the detection and the usage behind the agents' rows of the sidebar's account list
  *  (read in App, whose status bar counts them) and of Settings > 계정. `held` reads nothing while true and reads again once
  *  it is not: the sidebar stays on screen under Settings, where an agent is found, added or taken out. */
 export function useAgentAccounts(held = false): AgentAccounts & {
@@ -38,7 +39,7 @@ export function useAgentAccounts(held = false): AgentAccounts & {
   const [settings, setSettings] = useState<ReviewerSettings | null>(null)
   const [det, setDet] = useState<AgentDetection | null>(null)
   const [usage, setUsage] = useState<AgentUsageStore>({})
-  const [signIn, setSignIn] = useState<Record<string, AgySignIn>>({})
+  const [signIn, setSignIn] = useState<Record<string, AgentSignIn>>({})
   const alive = useRef(true)
   // The settings the rows show, for a load that failed to keep them
   const settingsRef = useRef<ReviewerSettings | null>(null)
@@ -63,10 +64,10 @@ export function useAgentAccounts(held = false): AgentAccounts & {
     putSettings(agentLoadOutcome(data, settingsRef.current).settings)
   }, [putSettings])
 
-  // Asking runs agy once per account, so only with one in the list. Main gives an account still named as the start-up
-  // search once named it its email (agyAccount.ts namedByEmail), and the list is then read again.
+  // Asking runs agy once per Antigravity account, so only with an account in the list. Main gives one still named as the
+  // start-up search once named it who is signed in (agentAccount.ts namedBySignIn), and the list is then read again.
   const readSignIn = useCallback(async (): Promise<void> => {
-    if (!settingsRef.current?.reviewers.some((r) => presetOf(r) === 'antigravity' && r.hidden !== true)) return
+    if (!settingsRef.current?.reviewers.some((r) => isAccountPreset(presetOf(r)) && r.hidden !== true)) return
     const r = await window.api.agentAccounts.signIn().catch(() => null)
     if (r === null || !alive.current) return
     setSignIn((held) => sameOrNext(held, r.states))

@@ -50,7 +50,7 @@ Astera는 코딩 에이전트를 위한 데스크톱 앱입니다. Claude Code, 
 | Ubuntu 22.04 / Debian 12 이상 | `astera-<version>-x86_64.AppImage` 또는 `astera-<version>-amd64.deb` |
 
 Astera는 코딩 에이전트를 대체하지 않고 실행만 합니다. [Claude Code](https://claude.com/claude-code), Codex CLI,
-Google Antigravity, OpenCode 가운데 하나 이상을 `PATH`에 두세요. 계정은 Claude Code, Codex, Antigravity에서
+Google Antigravity, GitHub Copilot, OpenCode 가운데 하나 이상을 `PATH`에 두세요. 계정은 Claude Code, Codex, Antigravity, Copilot에서
 여러 개 둘 수 있고, 사용량 한도에 걸렸을 때 다음 계정으로 이어 가기는 Claude Code와 Codex에만 있습니다. 에이전트마다 무엇을 지원하는지는
 [사용 가이드](docs/usage-guide.md#what-each-agent-supports)에 있습니다. 설치한 뒤에는 앱이 스스로 업데이트합니다.
 Windows는 처음부터, macOS는 1.5.6부터입니다.
@@ -71,9 +71,9 @@ Windows는 처음부터, macOS는 1.5.6부터입니다.
 | | |
 |---|---|
 | [터미널 또는 채팅](https://astera.run/guide.ko.html#sessions) | 세션을 창을 나눠 띄우고 세션마다 에이전트의 터미널 화면이나 채팅 화면으로 엽니다 |
-| [계정 여러 개](https://astera.run/guide.ko.html#accounts) | Claude Code, Codex, Antigravity는 계정을 여러 개 두고 계정마다 폴더(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`)를 따로 씁니다. Claude Code나 Codex 세션이 사용량 한도에 걸리면 Astera가 초기화 시각을 읽고 같은 대화를 다음 계정에서 이어 갑니다 |
+| [계정 여러 개](https://astera.run/guide.ko.html#accounts) | Claude Code, Codex, Antigravity, Copilot은 계정을 여러 개 두고 계정마다 폴더(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`)를 따로 씁니다. Claude Code나 Codex 세션이 사용량 한도에 걸리면 Astera가 초기화 시각을 읽고 같은 대화를 다음 계정에서 이어 갑니다 |
 | [스마트 재개](https://astera.run/guide.ko.html#smart-resume) | 다음 계정의 세션이 대화 전체를 다시 싣지 않고 간추린 작업 요약에서 시작합니다. 기본은 꺼져 있습니다 |
-| [Antigravity와 OpenCode](docs/usage-guide.md#use-antigravity-and-opencode) | 이 두 에이전트의 세션도 같은 방식으로 열고 로그인은 각자의 것을 씁니다. 지난 대화는 히스토리에 함께 나옵니다. 어떤 에이전트가 설치되어 있고 쓸 준비가 됐는지는 [에이전트 목록](docs/usage-guide.md#check-your-agents-in-the-agent-list)에서 봅니다 |
+| [Antigravity, Copilot, OpenCode](docs/usage-guide.md#use-antigravity-copilot-and-opencode) | 이 세 에이전트의 세션도 같은 방식으로 열고 로그인은 각자의 것을 씁니다. 지난 대화는 히스토리에 함께 나옵니다. Copilot은 아직 GitHub 계정으로 확인하지 못했습니다. 어떤 에이전트가 설치되어 있고 쓸 준비가 됐는지는 [에이전트 목록](docs/usage-guide.md#check-your-agents-in-the-agent-list)에서 봅니다 |
 | [모델 프로필](docs/usage-guide.md#start-opencode-on-a-model-profile) | OpenCode를 Ollama의 모델로 시작합니다 |
 | [MCP & Skills](https://astera.run/guide.ko.html#mcp-skills) | MCP 서버와 스킬을 한 번만 설정해 여러 계정이 함께 씁니다 |
 | [에이전트 프로필](https://astera.run/guide.ko.html#agent-profiles) | 일하는 방식에 이름을 붙여 둡니다. 차례로 넘겨 쓸 계정, 빼 둘 공유 MCP 서버, 권한 확인 방식을 묶습니다 |

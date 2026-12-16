@@ -420,6 +420,8 @@ describe('agent terminal sessions through remoteSessions (S5b Task 6)', () => {
         open: (a) => (opened.push(a), { ok: true as const, pid: 7 }),
         onExit: (cb) => (exits.add(cb), () => void exits.delete(cb)),
         onData: () => () => {},
+        personSubmittedBetween: () => false,
+        personTypedAfter: () => null,
         note: () => {},
         kill: (id) => void killed.push(id)
       },

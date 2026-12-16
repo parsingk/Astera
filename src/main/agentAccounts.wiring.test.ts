@@ -18,15 +18,15 @@ describe('agent accounts wiring', () => {
   it('preload exposes state, peek, refresh and usage', () => {
     expect(preload).toMatch(/agentAccounts: \{\s*state: invoke\('agentAccounts\.state'\),\s*peek: invoke\('agentAccounts\.peek'\),\s*refresh: invoke\('agentAccounts\.refresh'\),\s*usage: invoke\('agentAccounts\.usage'\)/)
   })
-  it('preload and ipc carry what adds, finds, asks, removes and fills an Antigravity account', () => {
+  it('preload and ipc carry what adds, finds, asks, removes and fills an agent’s account', () => {
     for (const name of ['add', 'candidates', 'signIn', 'remove', 'syncSettings']) {
       expect(preload).toContain(`${name}: invoke('agentAccounts.${name}')`)
-      expect(ipc).toMatch(new RegExp(`ipcMain\\.handle\\('agentAccounts\\.${name}', .*core\\.agyAccounts\\.${name}\\(`))
+      expect(ipc).toMatch(new RegExp(`ipcMain\\.handle\\('agentAccounts\\.${name}', .*core\\.agentAccountStore\\.${name}\\(`))
     }
   })
   it('an account is added by what the attached Host says it can start', () => {
-    expect(core).toContain('hostIgnoresFolders: () => hostIgnoresAgyFolders()')
-    expect(ipc).toMatch(/core\.agentAccountUsers\.use\([\s\S]{0,900}\}, \(\) => hostIgnoresAgyAccounts\(hostClient\?\.status\(\) \?\? \{ connected: false, features: \[\] \}\)\)/)
+    expect(core).toContain('hostCannot: (preset, ownFolder) => hostCannotRun(preset, ownFolder)')
+    expect(ipc).toMatch(/core\.agentAccountUsers\.use\([\s\S]{0,900}\}, \(preset, ownFolder\) => hostCannotRunAccount\(preset, ownFolder, hostClient\?\.status\(\) \?\? \{ connected: false, features: \[\] \}\)\)/)
   })
   // Final review M10: the S5c handlers had gone in between the S5b comment and the handler it describes
   it('each comment sits above its own handlers', () => {

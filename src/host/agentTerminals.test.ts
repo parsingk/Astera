@@ -18,6 +18,7 @@ import { readAgentTerminalRegistry, updateAgentTerminalRegistry } from '../core/
 import { agentUsageFile, readAgentUsage } from '../core/agentTerminals/usageFile'
 import { captureCommand } from '../core/sessions/statusline'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
+import { copilotAccountFields } from '../core/agents/copilotAccount'
 import type { HostMessage, PtyMeta, PtyOpenOptions } from '../core/host/protocol'
 import type { AgentTerminalSignal } from '../core/orchestration/command'
 import { PtyRegistry } from './registry'
@@ -40,7 +41,8 @@ const AT = new Date('2026-12-10T09:00:00.000Z')
 
 const AGY: ExternalReviewer = { id: 'ext_0000a9a9', name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
 const OPENCODE: ExternalReviewer = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
-const COPILOT: ExternalReviewer = { id: 'ext_0000c0b1', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], preset: 'copilot' }
+const GEMINI: ExternalReviewer = { id: 'ext_0000c0b1', name: 'Gemini CLI', command: 'gemini', args: ['--acp'], preset: 'gemini' }
+const COPILOT: ExternalReviewer = { id: 'ext_0000c0b0', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], preset: 'copilot' }
 
 /** The gate of every test that is not about it: each registration confirmed, nothing to add to its environment. */
 const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
@@ -102,6 +104,12 @@ function fakePtys(o: { refuse?: string } = {}) {
     kill: (id: string) => {
       killed.push(id)
     },
+    /** Whether a person submitted in (from, to]: a test sets it as the person's Enter. */
+    personEnter: false,
+    personSubmittedBetween: () => f.personEnter,
+    /** What a person last typed: a test sets it. */
+    personKey: null as string | null,
+    personTypedAfter: () => f.personKey,
     exit: (id: string, code = 0) => {
       for (const cb of exitCbs) cb(id, code)
     },
@@ -757,16 +765,15 @@ describe('agent terminals: refusals', () => {
 
   it('an unknown agent, a non-terminal preset and a missing cwd are refused', async () => {
     const { profileDir, cwd } = folders()
-    const { m, ptys, versions } = managerOf(profileDir, [AGY, COPILOT, { ...AGY, id: 'ext_0000f00d', command: 'node', preset: 'antigravity' }])
+    const { m, ptys, versions } = managerOf(profileDir, [AGY, GEMINI, { ...AGY, id: 'ext_0000f00d', command: 'node', preset: 'antigravity' }])
     const unknown = await errorOf(m.create({ agentId: 'ext_0000dead', cwd }, { callerBoxed: false }))
     expect(unknown.code).toBe('NOT_FOUND')
     expect(unknown.message).toContain('ext_0000dead')
     expect((await errorOf(m.create({ agentId: 'not-an-ext-id', cwd }, { callerBoxed: false }))).code).toBe('NOT_FOUND')
-    const copilot = await errorOf(m.create({ agentId: COPILOT.id, cwd }, { callerBoxed: false }))
-    expect(copilot.code).toBe('UNSUPPORTED_AGENT')
-    expect(copilot.message).toContain('Copilot CLI')
-    expect(copilot.message).toContain('Google Antigravity')
-    expect(copilot.message).toContain('OpenCode')
+    const gemini = await errorOf(m.create({ agentId: GEMINI.id, cwd }, { callerBoxed: false }))
+    expect(gemini.code).toBe('UNSUPPORTED_AGENT')
+    expect(gemini.message).toContain('Gemini CLI')
+    expect(gemini.message).toContain('only Copilot CLI, OpenCode and Google Antigravity do')
     // A registration whose command is no longer the preset's program is a custom agent, which keeps the chat
     expect((await errorOf(m.create({ agentId: 'ext_0000f00d', cwd }, { callerBoxed: false }))).code).toBe('UNSUPPORTED_AGENT')
     const missing = path.join(cwd, 'gone')
@@ -872,6 +879,149 @@ describe('agent terminals: refusals', () => {
     expect(ptys.opened).toHaveLength(1)
     expect(ptys.killed).toEqual([ptys.opened[0].id])
     expect(m.list()).toEqual([])
+  })
+})
+
+// Copilot (design 2026-12-16): its conversation is named by the start, its state is the OSC 7501 it prints by itself, and
+// its sign-in, settings and folder trust are read from the folder its account runs on.
+describe('agent terminals: Copilot', () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  const V = { checkVersion: async () => ({ version: '1.0.128', min: null, refusal: null }) }
+  /** A Copilot folder: `signedIn`, `trusted` folders and `settings` as Copilot writes them. */
+  function copilotHomeAt(dir: string, o: { signedIn?: boolean; trusted?: string[]; settings?: Record<string, unknown> } = {}): string {
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'config.json'), `// User settings belong in settings.json.\n${JSON.stringify({ ...(o.signedIn ? { lastLoggedInUser: { host: 'https://github.com', login: 'octocat' } } : {}), trustedFolders: o.trusted ?? [] })}`)
+    if (o.settings !== undefined) fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify(o.settings))
+    return dir
+  }
+  const account = (dir: string): ExternalReviewer => ({ ...COPILOT, id: 'ext_0000c0b2', name: 'work', ...copilotAccountFields(dir) })
+
+  it('starts on a conversation of its own name, which its record and its pty keep, and reads no status file', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dir = copilotHomeAt(path.join(root, 'acc'), { signedIn: true, trusted: [cwd] })
+    const launch: LaunchGate = { check: async () => ({ ok: true, env: { COPILOT_HOME: dir }, secretNames: [] }) }
+    const { m, ptys } = managerOf(profileDir, [account(dir)], { ...V, launch })
+    const row = await m.create({ agentId: 'ext_0000c0b2', cwd }, { callerBoxed: false })
+    const { args, opts, meta } = ptys.opened[0]
+    const conversation = (args as string[])[1]
+    expect(args).toEqual(['--session-id', conversation, '-i', '/permissions default'])
+    expect(conversation).toMatch(UUID)
+    expect(opts.env).toMatchObject({ COPILOT_HOME: dir, ASTERA_SESSION: row.id })
+    expect(m.record(row.id)).toMatchObject({ preset: 'copilot', conversationId: conversation, status: 'osc7501' })
+    expect(meta).toMatchObject({ kind: 'agent', restore: { conversationId: conversation } })
+    expect(row).toMatchObject({ agent: { id: 'github-copilot-cli' }, sources: { status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' } })
+    ptys.data(ptys.opened[0].id, osc('state=working:app=copilot'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'working', prompt: null })
+    await writeStatus(statusFileOf(profileDir, row.id), { state: 'idle', conversationId: 'another' })
+    await sleep(120)
+    expect(m.turnOf(row.id)?.state).toBe('working')
+    expect(m.record(row.id)?.conversationId).toBe(conversation)
+  })
+
+  it("a folder nobody signed in to is kept from the PC's GitHub sign-in; the PC's own is not", async () => {
+    const { profileDir, cwd, root } = folders()
+    const dir = copilotHomeAt(path.join(root, 'acc'), { trusted: [cwd] })
+    const { m, ptys } = managerOf(profileDir, [COPILOT, account(dir)], { ...V, homedir: () => root })
+    await m.create({ agentId: 'ext_0000c0b2', cwd }, { callerBoxed: false })
+    await m.create({ agentId: COPILOT.id, cwd }, { callerBoxed: false })
+    expect(ptys.opened[0].args).toContain('--no-auto-login')
+    expect(ptys.opened[1].args).not.toContain('--no-auto-login')
+    const byToken = account(dir)
+    const t = managerOf(profileDir, [{ ...byToken, env: [...(byToken.env ?? []), { name: 'GH_TOKEN', secret: true }] }], V)
+    await t.m.create({ agentId: 'ext_0000c0b2', cwd }, { callerBoxed: false })
+    expect(t.ptys.opened[0].args).not.toContain('--no-auto-login')
+  })
+
+  it('a session that asks says so first, and is refused a first prompt its settings would not ask for', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dir = copilotHomeAt(path.join(root, 'acc'), { signedIn: true, trusted: [cwd] })
+    const { m, ptys } = managerOf(profileDir, [account(dir)], V)
+    await m.create({ agentId: 'ext_0000c0b2', cwd }, { callerBoxed: false })
+    expect(ptys.opened[0].args).toEqual(expect.arrayContaining(['-i', '/permissions default']))
+    const e = await errorOf(m.create({ agentId: 'ext_0000c0b2', cwd, initialPrompt: 'go' }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'COMMAND_REFUSED', agent: 'work' })
+    expect(e.message).toContain('defaultPermissionMode')
+    expect(ptys.opened).toHaveLength(1)
+  })
+
+  it('opens a past conversation of its own', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dir = copilotHomeAt(path.join(root, 'acc'), { signedIn: true, trusted: [cwd] })
+    const { m, ptys } = managerOf(profileDir, [account(dir)], V)
+    const id = '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10'
+    const row = await m.create({ agentId: 'ext_0000c0b2', cwd, conversation: { id, store: 'copilot' } }, { callerBoxed: false })
+    expect((ptys.opened[0].args as string[]).slice(0, 2)).toEqual(['--session-id', id])
+    expect(m.record(row.id)?.conversationId).toBe(id)
+  })
+
+  it('resumes in the conversation it was started on', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dir = copilotHomeAt(path.join(root, 'acc'), { signedIn: true, trusted: [cwd] })
+    const { m, ptys } = managerOf(profileDir, [account(dir)], V)
+    const row = await m.create({ agentId: 'ext_0000c0b2', cwd }, { callerBoxed: false })
+    const conversation = m.record(row.id)?.conversationId
+    ptys.exit(ptys.opened[0].id)
+    await m.resume(row.id, { callerBoxed: false })
+    expect((ptys.opened[1].args as string[]).slice(0, 2)).toEqual(['--session-id', conversation])
+  })
+
+  // Measured (1.0.128): it says `idle` first and then asks whether the folder can be trusted, so that first `idle` is no
+  // free session: what the Host types there, with its Enter, would answer for the person
+  it('in a folder it has not been told to trust, its first idle is a question until a person answers', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dir = copilotHomeAt(path.join(root, 'acc'), { signedIn: true })
+    const { m, ptys } = managerOf(profileDir, [account(dir)], V)
+    const told: AgentTerminalSignal[] = []
+    m.subscribe((_id, s) => told.push(s))
+    const row = await m.create({ agentId: 'ext_0000c0b2', cwd }, { callerBoxed: false })
+    const pty = ptys.opened[0].id
+    ptys.data(pty, osc('state=idle:app=copilot'))
+    ptys.data(pty, 'Do you trust the files in this folder?')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    ptys.personEnter = true
+    ptys.data(pty, 'MCP Servers reloaded')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null })
+    expect(told).toEqual([
+      { state: 'waiting', prompt: 'question', alive: true, notify: false },
+      { state: 'waiting', prompt: null, alive: true, notify: false }
+    ])
+  })
+
+  // Measured (1.0.128): 1 and 2 answer at once, with no Enter; the arrows only move
+  it('a number answers it as an Enter does', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { m, ptys } = managerOf(profileDir, [account(copilotHomeAt(path.join(root, 'acc'), { signedIn: true }))], V)
+    const row = await m.create({ agentId: 'ext_0000c0b2', cwd }, { callerBoxed: false })
+    const pty = ptys.opened[0].id
+    ptys.data(pty, osc('state=idle:app=copilot'))
+    ptys.personKey = '\x1b[B'
+    ptys.data(pty, '❯ 2. Yes')
+    expect(m.turnOf(row.id)?.prompt).toBe('question')
+    ptys.personKey = '2'
+    ptys.data(pty, 'MCP Servers reloaded')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null })
+  })
+
+  it('a turn it starts there says by itself that the folder was answered for', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { m, ptys } = managerOf(profileDir, [account(copilotHomeAt(path.join(root, 'acc'), { signedIn: true, settings: { defaultPermissionMode: 'manual' } }))], V)
+    const row = await m.create({ agentId: 'ext_0000c0b2', cwd, initialPrompt: 'go' }, { callerBoxed: false })
+    const pty = ptys.opened[0].id
+    for (const state of ['idle', 'working', 'done']) ptys.data(pty, osc(`state=${state}:app=copilot`))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null })
+  })
+
+  it("reads its last answer from its account's folder", async () => {
+    const { profileDir, cwd, root } = folders()
+    const dir = copilotHomeAt(path.join(root, 'acc'), { signedIn: true, trusted: [cwd] })
+    const { m } = managerOf(profileDir, [account(dir)], { ...V, homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: 'ext_0000c0b2', cwd }, { callerBoxed: false })
+    expect(await m.lastAnswer(row.id)).toBeNull()
+    const at = path.join(dir, 'session-state', m.record(row.id)?.conversationId ?? '')
+    fs.mkdirSync(at, { recursive: true })
+    fs.writeFileSync(path.join(at, 'workspace.yaml'), `id: ${m.record(row.id)?.conversationId}\ncwd: ${cwd}\n`)
+    fs.writeFileSync(path.join(at, 'events.jsonl'), `${JSON.stringify({ type: 'assistant.message', timestamp: '2026-12-16T13:00:00.000Z', data: { content: ' the answer ' } })}\n`)
+    expect(await m.lastAnswer(row.id)).toBe('the answer')
   })
 })
 
@@ -1534,10 +1684,10 @@ describe('agent terminals: stop and resume', () => {
     policy = 'compatibility'
     expect((await errorOf(m.resume(row.id, { callerBoxed: true }))).message).toBe('SANDBOX_UNAVAILABLE: agent-terminal')
     // The same registration, now an agent that keeps the chat
-    agents.splice(0, 1, { ...COPILOT, id: AGY.id })
-    const copilot = await errorOf(m.resume(row.id, { callerBoxed: false }))
-    expect(copilot.code).toBe('UNSUPPORTED_AGENT')
-    expect(copilot.message).toContain('Copilot CLI')
+    agents.splice(0, 1, { ...GEMINI, id: AGY.id })
+    const other = await errorOf(m.resume(row.id, { callerBoxed: false }))
+    expect(other.code).toBe('UNSUPPORTED_AGENT')
+    expect(other.message).toContain('Gemini CLI')
     // The same registration, now the other terminal agent: the conversation is not its
     agents.splice(0, 1, { ...OPENCODE, id: AGY.id })
     expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).code).toBe('UNSUPPORTED_AGENT')
@@ -2101,9 +2251,9 @@ describe('agent terminals: a new terminal on a past conversation (release step 6
   it("a store of the other agent is CONVERSATION_AGENT_MISMATCH, before anything is minted or written", async () => {
     const { profileDir, cwd } = folders()
     let minted = 0
-    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE], { ...V2, mintGateway: () => (minted++, { ASTERA_GATEWAY_TOKEN: 't', ASTERA_GATEWAY_GRANT: '' }) })
-    for (const [agentId, store] of [[AGY.id, 'opencode-v2'], [AGY.id, 'opencode-v1'], [OPENCODE.id, 'agy']] as const) {
-      const e = await errorOf(m.create({ agentId, cwd, conversation: { id: store === 'agy' ? UUID : SES, store } }, { callerBoxed: false }))
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE, COPILOT], { ...V2, mintGateway: () => (minted++, { ASTERA_GATEWAY_TOKEN: 't', ASTERA_GATEWAY_GRANT: '' }) })
+    for (const [agentId, store] of [[AGY.id, 'opencode-v2'], [AGY.id, 'opencode-v1'], [AGY.id, 'copilot'], [OPENCODE.id, 'agy'], [COPILOT.id, 'agy'], [COPILOT.id, 'opencode-v2']] as const) {
+      const e = await errorOf(m.create({ agentId, cwd, conversation: { id: store.startsWith('opencode') ? SES : UUID, store } }, { callerBoxed: false }))
       expect(e.code).toBe('CONVERSATION_AGENT_MISMATCH')
     }
     expect(minted).toBe(0)

@@ -6,7 +6,8 @@ describe('terminal preset registrations', () => {
     expect(isTerminalPresetRegistration({ command: 'agy', args: ['acp'] })).toBe(true)
     expect(isTerminalPresetRegistration({ command: 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe', args: ['acp'], preset: 'antigravity' })).toBe(true)
     expect(isTerminalPresetRegistration({ command: 'opencode', args: ['acp'], preset: 'opencode' })).toBe(true)
-    expect(isTerminalPresetRegistration({ command: 'copilot', args: ['--acp'], preset: 'copilot' })).toBe(false)
+    expect(isTerminalPresetRegistration({ command: 'copilot', args: ['--acp'], preset: 'copilot' })).toBe(true)
+    expect(isTerminalPresetRegistration({ command: 'gemini', args: ['--acp'], preset: 'gemini' })).toBe(false)
     expect(isTerminalPresetRegistration({ command: 'node', args: ['x.js'], preset: 'opencode' })).toBe(false)
   })
 

@@ -1220,7 +1220,7 @@ and `--validate` with the Job's run configurations when it has any), then runs t
 earliest registered one that is logged in, the one `accounts list` marks `default: true`. With no
 account of that provider logged in it is a 2 that names the provider. When both flags are given,
 `--coordinator-account` wins.
-`--coordinator-agent <agentId>` has a registered Antigravity or OpenCode agent (its `ext_` id from
+`--coordinator-agent <agentId>` has a registered Antigravity, Copilot or OpenCode agent (its `ext_` id from
 `agents list`) coordinate instead, in a terminal session the Astera Host starts when the Job runs. It
 goes with neither of those two flags nor `--agent-profile`, and a sandboxed session is refused.
 `--coordinator-kind chat` has the agent coordinate from a chat session the Host opens instead (terminal, the
@@ -2587,7 +2587,7 @@ astera sessions resume --id acp_0123456789ab --checkpoint
 
 **`sessions create --agent <ext_id> --kind terminal` opens the agent's own terminal program instead**, a
 terminal agent session: the Host runs it in a pty, Astera open or closed, and answers its row once the
-program runs. Only Google Antigravity and OpenCode open in a terminal; any other registration is a 2
+program runs. Only Google Antigravity, GitHub Copilot and OpenCode open in a terminal; any other registration is a 2
 naming them, with `code` `UNSUPPORTED_AGENT`.
 
 ```sh
@@ -2599,7 +2599,7 @@ astera sessions resume --id agt_0123456789ab
 ```
 
 - The row is a `terminal` with no `accountId`, its id `agt_` and 12 hex. Its `state` is the one its agent
-  reports itself: Antigravity by OSC 7501 records and its statusLine file, OpenCode by Astera's status plugin.
+  reports itself: Antigravity by OSC 7501 records and its statusLine file, Copilot by OSC 7501 records, OpenCode by Astera's status plugin.
   `sources` says where each comes from, and `none` when its start could not wire them (OpenCode run with
   a person's own config folder): such a session's state is `unknown`, and `sessions send --wait` to it is a
   6 before anything is typed.
@@ -2616,7 +2616,7 @@ astera sessions resume --id agt_0123456789ab
   and the conversation it last reported; one that is not running is a 6.
   An Antigravity terminal that ended while waiting out its usage limit answers stopped (`via` is
   `wait-ended`) instead, and the wait ends. **`sessions resume`** starts it
-  again in place on that conversation (Antigravity's `--conversation`, OpenCode's `--session`), with the
+  again in place on that conversation (Antigravity's `--conversation`, Copilot's `--session-id`, OpenCode's `--session`), with the
   same id, folder and title. One that never reported a conversation is a 6 (start a new session), and so
   are one that runs and one whose registration is gone or no longer opens in a terminal. `--checkpoint`
   is a 2. From inside an agent session, only the session that started it stops or resumes it.

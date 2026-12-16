@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { AGENT_LOGIN_FILE, agentAccountFolders, agentLoginEntries, agyLoginEntries, appKeyDenies, appKeyEntries, credentialStoreDenies, credentialStoreEntries, ensureOwnFolders, hostSocketDenies, installRootOf, localAsteraDir, namedPathFor, namedPaths, otherHostFolders, presentOrNull, profileReadOnly, publicShuttleFiles, sandboxReadOnly, sensitiveEntries, sensitiveLocations, updaterCacheDir } from './locations'
+import { AGENT_LOGIN_FILE, agentAccountFolders, agentLoginEntries, agyLoginEntries, appKeyDenies, copilotLoginEntries, appKeyEntries, credentialStoreDenies, credentialStoreEntries, ensureOwnFolders, hostSocketDenies, installRootOf, localAsteraDir, namedPathFor, namedPaths, otherHostFolders, presentOrNull, profileReadOnly, publicShuttleFiles, sandboxReadOnly, sensitiveEntries, sensitiveLocations, updaterCacheDir } from './locations'
 
 describe('sandbox locations', () => {
   it('lists E6 on every OS, with gh and gcloud where each OS keeps them', () => {
@@ -569,6 +569,30 @@ describe('agyLoginEntries', () => {
   })
   it('names none for a home where agy was never used, and never throws', () => {
     expect(agyLoginEntries(path.join(os.tmpdir(), 'astera-no-such-home-xyz'))).toEqual([])
+  })
+})
+
+// Where the operating system has no store, Copilot's config.json holds its token; its MCP sign-ins are in folders of their own
+describe('copilotLoginEntries', () => {
+  it("names the sign-in file and the MCP sign-ins of the PC's Copilot and of every account folder", () => {
+    const h = mkdtempSync(path.join(os.tmpdir(), 'astera-copilot-login-'))
+    try {
+      const at = (p: string) => `${h.split(path.sep).join('/')}/${p}`
+      for (const d of ['.copilot/mcp-oauth-config', '.copilot/session-state', '.copilot-accounts/work/mcp-secrets', '.copilot-accounts/new']) mkdirSync(path.join(h, d), { recursive: true })
+      for (const f of ['.copilot/config.json', '.copilot/settings.json', '.copilot-accounts/work/config.json', '.copilot-accounts/work/providers.json']) writeFileSync(path.join(h, f), '{}')
+      expect(copilotLoginEntries(h)).toEqual([
+        { path: at('.copilot/config.json'), kind: 'file' },
+        { path: at('.copilot/mcp-oauth-config'), kind: 'folder' },
+        { path: at('.copilot-accounts/work/config.json'), kind: 'file' },
+        { path: at('.copilot-accounts/work/mcp-secrets'), kind: 'folder' },
+        { path: at('.copilot-accounts/work/providers.json'), kind: 'file' }
+      ])
+    } finally {
+      rmSync(h, { recursive: true, force: true })
+    }
+  })
+  it('names none for a home where Copilot was never used, and never throws', () => {
+    expect(copilotLoginEntries(path.join(os.tmpdir(), 'astera-no-such-home-xyz'))).toEqual([])
   })
 })
 

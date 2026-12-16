@@ -58,7 +58,9 @@ import { catalogIdOf } from '../core/agents/catalog'
 import { launchRefusalError, type LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv } from '../core/agents/registrationEnv'
 import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
-import { agyAccountDirOf } from '../core/agents/agyAccount'
+import { accountDirOf } from '../core/agents/agentAccount'
+import { copilotAsksByDefault, copilotSignedIn, copilotTrusts } from '../core/agents/copilotSignIn'
+import { copilotHome, copilotLastAnswer } from '../core/agentHistory/copilotStore'
 import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
 import { readOpencodeUsage, type OpencodeUsage } from '../core/agentHistory/opencodeUsage'
 import { redactAgentText } from '../core/acp/shared'
@@ -96,7 +98,7 @@ export interface AgentTerminalDeps {
   profileDir: string
   platform: NodeJS.Platform
   /** The Host's own pty registry. */
-  ptys: Pick<PtyRegistry, 'open' | 'onExit' | 'onData' | 'note' | 'kill'>
+  ptys: Pick<PtyRegistry, 'open' | 'onExit' | 'onData' | 'note' | 'kill' | 'personSubmittedBetween' | 'personTypedAfter'>
   /** This profile's registrations, read at each start. */
   agents(): Promise<ExternalReviewer[]>
   /** Whether Astera's permission mode is bypass, read at each start of a session that made no choice of its own. Rejects
@@ -190,7 +192,8 @@ const USAGE_READ_MIN_MS = 15_000
 const MODEL_TEXT_MAX = 200
 const TERMINAL_NAMES = REVIEWER_PRESETS.filter((p) => TERMINAL_PRESETS.has(p.key))
   .map((p) => p.name)
-  .join(' and ')
+  .join(', ')
+  .replace(/, ([^,]*)$/, ' and $1')
 
 type CodedError = Error & { code: string; agent?: string; details?: Record<string, unknown> }
 
@@ -232,6 +235,9 @@ interface Live {
   scanner: ReturnType<typeof createProgramStatusScanner> | null
   /** An OSC 7501 state record arrived: agy's status file no longer gives the state. */
   osc: boolean
+  /** Copilot asks whether this run's folder can be trusted, after it said `idle` (measured, 1.0.128): until the person
+   *  answers, that state is their question. `asked` is when it was said, null before it. Null when it asks nothing. */
+  trust: { asked: number | null } | null
   usage: SessionUsage | null
   model: string | null
   /** The status file's reads, while the pty lives. */
@@ -408,9 +414,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       s.again = true
       return
     }
-    // OpenCode 2.x says its state in OSC 7501 and writes no status file; one found there is not its own, and must not
-    // change the conversation Astera named for it
-    if (s.rec.preset === 'opencode' && s.rec.status === 'osc7501') return
+    // OpenCode 2.x and Copilot say their state in OSC 7501 and write no status file; one found there is not their own, and
+    // must not change the conversation Astera named for them
+    if (s.rec.preset !== 'antigravity' && s.rec.status === 'osc7501') return
     s.reading = true
     const run = s.run
     try {
@@ -496,7 +502,17 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
         const next = agentStateOf(r)
         if (next === null) continue // a child's record
         s.osc = true
+        if (s.trust !== null && r.state === 'idle') {
+          s.trust.asked ??= now().getTime()
+          next.prompt = 'question'
+        } else s.trust = null // a turn, or a question of its own: the folder was answered for
         report(s, next.state, next.prompt, s.rec.preset === 'antigravity' && r.state === 'blocked' && r.kind === 'auth', { title: r.title })
+      }
+      // What it draws once the person answered the question, by Enter or by the number of a Yes, which it takes at once
+      const asked = s.trust?.asked ?? null
+      if (asked !== null && (d.ptys.personSubmittedBetween(ptyId, asked, now().getTime()) || /^[12]$/.test(d.ptys.personTypedAfter(ptyId, asked) ?? ''))) {
+        s.trust = null
+        report(s, 'waiting', null, false)
       }
     } catch (e) {
       log(`agent terminal ${s.rec.id}: its output could not be read for its state (${messageOf(e)})`)
@@ -701,6 +717,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       at: null,
       scanner: ptyId !== null ? scannerOf(rec) : null,
       osc: false,
+      trust: null,
       usage: null,
       model: null,
       watch: null,
@@ -739,6 +756,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     skip: boolean
     sessionDir: string
     launch: TerminalLaunch
+    /** Copilot will ask whether the folder can be trusted (`Live.trust`). */
+    asksTrust: boolean
     file: string
     args: string[]
     env: Record<string, string | undefined>
@@ -838,9 +857,15 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       else log(`agent terminal ${id}: opencode ${version?.version ?? ''} → ${(opencodeMajor(version?.version ?? null) ?? 0) >= 2 ? '2.x' : '1.x'} launch`)
     }
     const guide = unreadable ? undefined : await readGuide()
+    const ownDir = accountDirOf(reg)
+    const copilotDir = presetOf(reg) === 'copilot' ? copilotHome(base, d.homedir?.() ?? osHomedir(), ownDir) : null
+    const copilot =
+      copilotDir === null
+        ? undefined
+        : { sessionId: randomUUID(), signedIn: await copilotSignedIn(reg), asksByDefault: await copilotAsksByDefault(copilotDir) }
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, ...(skip ? { skipPermissions: true } : {}), opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}), ...(model !== undefined ? { modelConfig: model.config } : {}) })
-    if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'UNSUPPORTED_AGENT')
+    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, ...(skip ? { skipPermissions: true } : {}), opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(copilot !== undefined ? { copilot } : {}), ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}), ...(model !== undefined ? { modelConfig: model.config } : {}) })
+    if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'COMMAND_REFUSED', reg.name)
     const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
     if (!resolved.ok) {
       // A program that is not there is refused as win32's pty open refuses one, on every platform
@@ -866,6 +891,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       skip,
       sessionDir,
       launch,
+      asksTrust: copilotDir !== null && !(await copilotTrusts(copilotDir, cwd, d.platform)),
       file: resolved.file,
       args: resolved.args,
       env,
@@ -1030,6 +1056,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     }
     // Held before the record is written: the pty's end, and agy's first records, may come while it is
     const s = liveOf(rec, ptyId)
+    if (p.asksTrust) s.trust = { asked: null }
     sessions.set(id, s)
     byPty.set(ptyId, s)
     try {
@@ -1161,6 +1188,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     s.known = false
     s.at = null
     s.osc = false
+    s.trust = p.asksTrust ? { asked: null } : null
     s.lastText = null
     s.scanner = scannerOf(s.rec)
     byPty.set(ptyId, s)
@@ -1290,16 +1318,19 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       const conversation = s?.rec.conversationId
       if (s === undefined || !conversation) return null
       const home = d.homedir?.() ?? osHomedir()
-      const registration = s.rec.preset === 'antigravity' ? (await d.agents()).find((a) => a.id === s.rec.agentId) : undefined
-      // An Antigravity account of its own keeps its conversations in its own folder. OpenCode
+      const registration = (await d.agents()).find((a) => a.id === s.rec.agentId)
+      const ownDir = registration === undefined ? null : accountDirOf(registration)
+      // An Antigravity or Copilot account of its own keeps its conversations in its own folder. OpenCode
       // reads the environment its session was started with (its XDG_DATA_HOME / OPENCODE_DB), not the Host's bare one.
       // A store that cannot be read is told in the Host's log and answers null
       const text =
         s.rec.preset === 'antigravity'
-          ? await agyLastAnswer(agyHome(home, registration && agyAccountDirOf(registration)), conversation, { log })
-          : s.rec.preset === 'opencode'
-            ? await opencodeLastAnswer(opencodeDbPath(d.env(s.rec.cwd), home), conversation, { log })
-            : null
+          ? await agyLastAnswer(agyHome(home, ownDir), conversation, { log })
+          : s.rec.preset === 'copilot'
+            ? await copilotLastAnswer(copilotHome(d.env(s.rec.cwd), home, ownDir), conversation, { log })
+            : s.rec.preset === 'opencode'
+              ? await opencodeLastAnswer(opencodeDbPath(d.env(s.rec.cwd), home), conversation, { log })
+              : null
       return text?.trim() || null
     },
     turnOf: (id, since) => {

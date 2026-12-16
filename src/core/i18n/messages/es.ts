@@ -1474,8 +1474,8 @@ export const es: Catalog = {
   'settings.history.deleteBusy': 'Se omitieron {count}: {name} está en ejecución.',
   'history.delete.inUseUnknown': 'No se pudo confirmar que nada esté usando esta carpeta de proyecto, así que no se eliminó nada. Vuelve a intentarlo en un momento.',
   'settings.history.deleteFailed': 'No se pudieron eliminar {count}.',
-  'settings.history.deleteAgentKept': 'Las conversaciones de Antigravity y OpenCode no se eliminan, así que {count} proyecto(s) siguen ocultos.',
-  'settings.history.deleteAgentUnchecked': 'No se pudo comprobar si hay conversaciones de Antigravity y OpenCode, así que {count} proyecto(s) siguen ocultos.',
+  'settings.history.deleteAgentKept': 'Las conversaciones de Antigravity, Copilot y OpenCode no se eliminan, así que {count} proyecto(s) siguen ocultos.',
+  'settings.history.deleteAgentUnchecked': 'No se pudo comprobar si hay conversaciones de Antigravity, Copilot y OpenCode, así que {count} proyecto(s) siguen ocultos.',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': 'Tema',
   'settings.theme.hint':
@@ -2132,6 +2132,8 @@ export const es: Catalog = {
     'Inicia sesión desde el terminal de la sesión siguiendo las indicaciones de codex.',
   'account.add.loginHintAntigravity':
     'Inicia sesión en la terminal de una sesión abierta con esta cuenta, siguiendo los pasos de Google.',
+  'account.add.loginHintCopilot':
+    'Inicia sesión en la terminal de una sesión abierta con esta cuenta, escribiendo /login.',
   'account.add.syncFailed': 'La cuenta se agregó, pero falló la importación de la configuración: {detail}',
   'account.import.title': 'Importar cuenta',
   'account.import.button': 'Importar',
@@ -2159,23 +2161,24 @@ export const es: Catalog = {
   'account.logout.failed': 'Error al cerrar sesión: {detail}\n\nLa anulación del registro continúa igualmente.',
   'account.remove.inUse': 'Una sesión en curso está usando esta cuenta, así que no se puede anular su registro: {titles}\n\nCierra la sesión o quita la cuenta de su orden de rotación.',
   // The Message key accountLogout in core.ts returns
-  'account.agy.pcLogin':
-    'Antigravity de este PC',
+  'account.agent.pcLogin': '{agent} de este PC',
   'account.agy.mergeNote':
     'Combina GEMINI.md, AGENTS.md, habilidades y reglas, servidores MCP y archivos de ajustes. El mismo elemento toma el valor de origen; lo que solo tiene esta cuenta y sus carpetas de confianza se conservan. No se copian el inicio de sesión ni las conversaciones.',
-  'account.agy.inUse':
+  'account.agent.inUse':
     'No se puede quitar esta cuenta mientras está en uso: {titles}',
-  'account.agy.inUseUnknown':
+  'account.agent.inUseUnknown':
     'No se pudo comprobar si hay una sesión con esta cuenta. Inténtalo de nuevo en un momento.',
   'account.agy.logoutWarning':
     'Al cerrar sesión se borra el inicio de sesión de Google de esta cuenta y tendrás que iniciar sesión de nuevo.',
   'account.agy.logoutWarningPc':
     'Al cerrar sesión se borra el inicio de sesión de Antigravity de este PC. Antigravity fuera de Astera también tendrá que iniciar sesión de nuevo.',
-  'account.agy.notInstalled':
-    'No se encontró Antigravity. Instálalo y pulsa «Buscar de nuevo» en Ajustes › Agentes.',
-  'account.agy.hostOld':
-    'Sigue en marcha el Host de la versión anterior, que abriría esta cuenta con el inicio de sesión de este PC. Pulsa «Actualización del Host» en la barra de estado para reiniciarlo y añade la cuenta después.',
-  'account.agy.nameTooLong': 'El nombre puede tener como máximo {max} caracteres.',
+  'account.copilot.mergeNote':
+    'Combina las instrucciones (copilot-instructions.md), habilidades y agentes, servidores MCP y archivos de ajustes. El mismo elemento toma el valor de origen; lo que solo tiene esta cuenta y sus carpetas de confianza se conservan. No se copian el inicio de sesión ni las conversaciones.',
+  'account.copilot.logoutNote':
+    'El inicio de sesión de Copilot se conserva. Para cerrarlo, escribe antes /logout en una sesión abierta con esta cuenta.',
+  'account.agent.notInstalled': 'No se encontró {agent}. Instálalo y pulsa «Buscar de nuevo» en Ajustes › Agentes.',
+  'account.agent.hostOld': 'Sigue en marcha el Host de la versión anterior, que no puede abrir bien una cuenta de {agent}. Pulsa «Actualización del Host» en la barra de estado para reiniciarlo y añade la cuenta después.',
+  'account.agent.nameTooLong': 'El nombre puede tener como máximo {max} caracteres.',
   'account.error.raw': '{detail}',
   'account.error.logoutFailed': 'Error al cerrar sesión',
   // AccountPanel.tsx — default-account settings sync. A destructive action that overwrites the target account's settings.
@@ -2265,11 +2268,12 @@ export const es: Catalog = {
   'firstRun.terminalWhat': 'La CLI en un terminal',
   'firstRun.chat': 'Conversación',
   'firstRun.chatWhat': 'Sin terminal: solo el intercambio',
-  'setup.title': 'No se encontraron Claude Code ni Codex',
-  'setup.body': 'Pulsa Instalar, abajo, en el que quieras usar.',
+  'setup.title': 'No se encontró ningún agente que puedas usar',
+  'setup.body': 'Instala uno de estos para empezar. Si no tiene el botón Instalar, sigue los pasos de cómo instalarlo y después pulsa Buscar de nuevo.',
   'setup.claudeWhat': 'El agente de programación de Anthropic',
   'setup.codexWhat': 'El agente de programación de OpenAI',
   'setup.agyWhat': 'El agente de programación de Google',
+  'setup.copilotWhat': 'El agente de programación de GitHub',
   'setup.opencodeWhat': 'Un agente de programación que usa varios modelos',
   'setup.source': 'Descarga e instala desde {host}',
   'setup.install': 'Instalar',
@@ -3252,11 +3256,11 @@ export const es: Catalog = {
   'jobs.new.coordinatorPick': 'Elige una cuenta',
   'jobs.new.coordinatorPickAny': 'Elige un coordinador',
   'jobs.new.coordinatorHint': 'La cuenta de la sesión de agente que gestiona este trabajo.',
-  'jobs.new.coordinatorAgentsHint': 'La sesión de agente que gestiona este trabajo. Un coordinador Antigravity u OpenCode se abre como sesión de terminal y su avance se ve en su pestaña.',
+  'jobs.new.coordinatorAgentsHint': 'La sesión de agente que gestiona este trabajo. Un coordinador Antigravity, Copilot u OpenCode se abre como sesión de terminal y su avance se ve en su pestaña.',
   'jobs.new.coordinatorKind': 'Tipo de sesión del coordinador',
   'jobs.new.coordinatorChatHint': 'La sesión del agente que gestiona este trabajo. Un coordinador agente se abre como sesión de terminal o de chat, y puedes seguir su avance en su pestaña.',
   'jobs.new.workerAccount': 'Cuenta de trabajo de Claude/Codex',
-  'jobs.new.workerAccountHint': 'Un coordinador {agent} solo encarga trabajo a esta cuenta y a los agentes registrados (Antigravity, OpenCode). Rechaza los comandos que intenten usar otra cuenta. Si llega al límite, el trabajo no pasa a otra cuenta.',
+  'jobs.new.workerAccountHint': 'Un coordinador {agent} solo encarga trabajo a esta cuenta y a los agentes registrados (Antigravity, Copilot, OpenCode). Rechaza los comandos que intenten usar otra cuenta. Si llega al límite, el trabajo no pasa a otra cuenta.',
   'jobs.new.concurrency': 'En paralelo',
   'jobs.new.concurrencyHint': 'Cuántos workers mantiene abiertos a la vez',
   'jobs.new.schedule': 'Ejecución programada',
@@ -3450,13 +3454,13 @@ export const es: Catalog = {
   'conversation.outcome.failed': 'falló',
   'conversation.group.read': 'lectura',
   'conversation.group.find': 'búsqueda',
+  'conversation.ask.title': 'Claude tiene una pregunta',
   'conversation.group.edit': 'edición',
+  'conversation.ask.otherPlaceholder': 'Escribe aquí.',
   'conversation.group.create': 'creación',
   'conversation.group.run': 'ejecución',
   'conversation.pending.terminal': 'Ir al terminal',
-  'conversation.ask.title': 'Claude tiene una pregunta',
   'conversation.ask.other': 'Escribe la tuya',
-  'conversation.ask.otherPlaceholder': 'Escribe aquí.',
   'conversation.ask.submit': 'Enviar respuestas',
   'conversation.ask.answering': 'Enviando.',
   'conversation.running.thinking': 'Pensando',
@@ -3537,6 +3541,7 @@ export const es: Catalog = {
   'acp.session.bindingMismatch': '{agent} cambió desde que empezó esta sesión ({field}), así que no puede continuar esta conversación. Reinicia desde el registro.',
   'acp.session.cannotResume': '{agent} no puede continuar esta conversación. Reinicia desde el registro.',
   'acp.session.attachmentUnsupported': '{agent} no admite imágenes, así que no se envió.',
+  'acp.session.commandWithheld': 'Ese comando haría que {agent} actuara sin preguntar, así que un chat no lo envía. Para trabajar sin comprobar permisos, elíjalo al crear una sesión.',
   'acp.session.answerClosed': 'Esta solicitud ya no está abierta, así que no se envió la respuesta.',
   'acp.session.notFound': 'El Host ya no tiene esta sesión de agente ni su agente.',
   'acp.session.busy': 'La sesión no puede hacer eso en su estado actual ({state}).',
@@ -3553,7 +3558,7 @@ export const es: Catalog = {
   'agentTerminal.noConversation': '{agent} no informó de ninguna conversación para esta sesión, así que no hay ninguna que reanudar. Inicia una sesión nueva.',
   'agentTerminal.busy': 'La sesión se está iniciando o está en marcha ahora mismo, así que no se hizo. Vuelve a intentarlo en un momento.',
   'agentTerminal.conversationOpen': 'Esta conversación ya continúa en una sesión abierta.',
-  'agentTerminal.unsupportedAgent': '{agent} no se abre como sesión de terminal. Solo lo hacen Google Antigravity y OpenCode.',
+  'agentTerminal.unsupportedAgent': '{agent} no se abre como sesión de terminal. Solo lo hacen Google Antigravity, GitHub Copilot y OpenCode. Si es uno de ellos, puede que siga en marcha el Host de la versión anterior: pulsa «Actualización del Host» en la barra de estado.',
   'jobs.changes.show': 'Mostrar archivos cambiados',
   'jobs.changes.hide': 'Ocultar archivos cambiados',
   'jobs.changes.failed': 'No se pudieron leer los archivos cambiados: {message}',

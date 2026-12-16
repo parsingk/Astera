@@ -1,15 +1,16 @@
-// Finding Antigravity (`agy`), which a person adds as an account (agyAccount.ts), and OpenCode, which needs no account and
-// is registered by the search itself (S5c). Node-free: platform, environment and
+// Finding Antigravity (`agy`) and Copilot, which a person adds as accounts (agentAccount.ts), and OpenCode, which needs no
+// account and is registered by the search itself (S5c). Node-free: platform, environment and
 // the file check come in as arguments. Nothing here runs a program; main/agentDetect.ts asks the OS where one is.
 import {
   MAX_EXTERNAL_REVIEWERS, REVIEWER_PRESETS, presetOf,
-  type ExternalReviewer, type ReviewerSettings
+  type ExternalReviewer, type PresetKey, type ReviewerSettings
 } from '../settings/externalReviewers'
 import { registrationsForPreset } from '../agentTerminals/ids'
 
-export type TerminalPresetKey = 'antigravity' | 'opencode'
-export const TERMINAL_PRESET_ORDER: readonly TerminalPresetKey[] = ['antigravity', 'opencode']
-export const DETECTED_NAME: Record<TerminalPresetKey, string> = { antigravity: 'Antigravity', opencode: 'OpenCode' }
+export type TerminalPresetKey = 'antigravity' | 'copilot' | 'opencode'
+export const TERMINAL_PRESET_ORDER: readonly TerminalPresetKey[] = ['antigravity', 'copilot', 'opencode']
+export const DETECTED_NAME: Record<TerminalPresetKey, string> = { antigravity: 'Antigravity', copilot: 'Copilot', opencode: 'OpenCode' }
+export const isTerminalPreset = (key: string | null | undefined): key is TerminalPresetKey => (TERMINAL_PRESET_ORDER as readonly unknown[]).includes(key)
 
 export interface AgentDetection {
   presets: Record<TerminalPresetKey, { found: boolean; path: string | null }>
@@ -41,7 +42,8 @@ export function detectedCommandOf(found: string | null, platform: string, exists
   return found
 }
 
-/** What the search registers when it finds it. Not Antigravity: it is an account, so a person names it and signs it in. */
+/** What the search registers when it finds it. Not Antigravity or Copilot: each is an account, so a person names it and
+ *  signs it in. */
 const SEARCH_REGISTERS: readonly TerminalPresetKey[] = ['opencode']
 
 /** Adds a registration for each preset of SEARCH_REGISTERS found that has none (hidden ones count). Returns `s` itself when
@@ -62,7 +64,7 @@ export function withDetectedRegistrations(
   return added.length === 0 ? s : { ...s, reviewers: [...s.reviewers, ...added] }
 }
 
-const NONE_FOUND: AgentDetection['presets'] = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+export const NONE_FOUND: AgentDetection['presets'] = { antigravity: { found: false, path: null }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }
 
 /** A registration the search made (`source: 'detected'`, an absolute path) whose program is gone, pointed at the path the
  *  search just found for its agent (the person's answer, 2026-12-12: a moved program is followed when the app starts).
@@ -75,7 +77,7 @@ export function withRepointedRegistrations(
   const reviewers = s.reviewers.map((r) => {
     if (r.source !== 'detected' || !ABSOLUTE.test(r.command)) return r
     const key = presetOf(r)
-    if (key !== 'antigravity' && key !== 'opencode') return r
+    if (!isTerminalPreset(key)) return r
     const to = found[key]
     if (to === undefined || to === r.command || commandExistsOf(r, NONE_FOUND, exists, platform)) return r
     repointed.push({ id: r.id, name: r.name, from: r.command, to })
@@ -96,7 +98,7 @@ export function commandExistsOf(
     return platform === 'win32' && !LAUNCHER_EXTENSION.test(r.command) && SHIM_EXTENSIONS.some((ext) => exists(r.command + ext))
   }
   const key = presetOf({ command: r.command, args: r.args, preset: r.preset })
-  if (key === 'antigravity' || key === 'opencode') {
+  if (isTerminalPreset(key)) {
     const bare = REVIEWER_PRESETS.find((p) => p.key === key)?.command
     if (r.command === bare) return presets[key].found
   }

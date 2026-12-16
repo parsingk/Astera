@@ -23,7 +23,8 @@ describe('guideAgentsOf', () => {
     expect(guideAgentsOf(rows, new Set(['ext_1']))).toEqual([{ name: 'Gemini', noAccount: false }])
   })
 
-  it('lists Antigravity found with no account as no account, as Claude is', () => {
+  it('lists Antigravity or Copilot found with no account as no account, as Claude is', () => {
+    expect(guideAgentsOf([row('github-copilot-cli', { name: 'GitHub Copilot CLI', state: 'found' })], new Set())).toEqual([{ name: 'GitHub Copilot', noAccount: true }])
     expect(guideAgentsOf([row('google-antigravity', { name: 'Google Antigravity', state: 'found' })], new Set())).toEqual([{ name: 'Antigravity', noAccount: true }])
     expect(guideAgentsOf([row('google-antigravity', { name: 'Google Antigravity', state: 'not-installed' })], new Set())).toEqual([])
     expect(guideAgentsOf([row('gemini-cli', { name: 'Gemini CLI', state: 'found' })], new Set())).toEqual([])
@@ -49,7 +50,7 @@ describe('readGuideAgents', () => {
     const promise = new Promise<T>((r) => (resolve = r))
     return { promise, resolve }
   }
-  const NONE: AgentDetection = { presets: { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: null }
+  const NONE: AgentDetection = { presets: { antigravity: { found: false, path: null }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: null }
   const fakeApi = (state: Promise<AgentDetection>, read: () => Promise<Awaited<ReturnType<CoreApi['agentList']['read']>>>) => {
     const calls: string[] = []
     const api = {

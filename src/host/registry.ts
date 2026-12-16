@@ -156,6 +156,7 @@ interface Entry {
    *  reply), never the Host's own (a nudge, a spawn's or a roll's prompt). A finished Run's sessions end
    *  once nobody has typed into them for a while (dispatchLoop.ts, FINISHED_RUN_GRACE_MS). */
   lastPersonWriteAt: number | null
+  lastPersonWrite: string | null
   /** The last SUBMISSIONS_KEPT writes with an Enter in them, and whether a person made each (`submittedBetween`). */
   submissions: Submission[]
   /** How the pty ended, or null while it is alive. Kept after the ring is cleared, because the
@@ -349,6 +350,7 @@ export class PtyRegistry {
       lastWriteAt: null,
       lastOutputAt: null,
       lastPersonWriteAt: null,
+      lastPersonWrite: null,
       submissions: [],
       exitCode: null,
       killSent: false,
@@ -579,7 +581,10 @@ export class PtyRegistry {
     if (reports) return
     const at = (this.deps.now ?? Date.now)()
     e.lastWriteAt = at
-    if (by?.person) e.lastPersonWriteAt = at
+    if (by?.person) {
+      e.lastPersonWriteAt = at
+      e.lastPersonWrite = data
+    }
     if (data.includes('\r')) keepSubmission(e.submissions, { at, person: by?.person === true && by.delivery !== true })
   }
 
@@ -603,6 +608,12 @@ export class PtyRegistry {
    *  prompt as the Host's carry-on unless a person typed before it (observe deferred fix round 4). */
   personSubmittedBetween(id: string, from: number, to: number): boolean {
     return personIn(this.entries.get(id)?.submissions, from, to)
+  }
+
+  /** What a person last typed, when it was after `from`; null for nothing, or a pty never here. */
+  personTypedAfter(id: string, from: number): string | null {
+    const e = this.entries.get(id)
+    return e !== undefined && e.lastPersonWriteAt !== null && e.lastPersonWriteAt > from ? e.lastPersonWrite : null
   }
 
   /** When a write marked `person` last reached this pty, or null for none or one never here. */

@@ -13,7 +13,7 @@ import { renameRetrying } from '../renameRetry'
 
 // Paths compare through comparablePath (core/files/tree.ts): case folded on win32 and darwin, exact on linux.
 
-/** A folder name from an account's name. The Antigravity accounts' folders are named by it too (main/agyAccounts.ts). */
+/** A folder name from an account's name. The Antigravity and Copilot accounts' folders are named by it too (main/agentAccounts.ts). */
 export function slugify(label: string): string {
   const s = label
     .toLowerCase()

@@ -11,9 +11,10 @@ const make = (env: Record<string, string | undefined> = {}) =>
   agentHistorySources({ env, homedir: path.join('/h', 'me'), platform: 'linux' })
 
 describe('agentHistorySources', () => {
-  it('has the two sources under ids that are not accounts', () => {
+  it('has the three sources under ids that are not accounts', () => {
     expect(make().map((s) => [s.id, s.kind])).toEqual([
       [AGENT_SOURCE_IDS.antigravity, 'antigravity'],
+      [AGENT_SOURCE_IDS.copilot, 'copilot'],
       [AGENT_SOURCE_IDS.opencode, 'opencode']
     ])
   })
@@ -28,10 +29,10 @@ describe('agentHistorySources', () => {
   // Antigravity accounts of their own (agyAccount.ts) keep their conversations in their own folders
   it('has one more Antigravity source for each account folder, which its rows name', () => {
     const dir = path.join('/h', 'me', '.antigravity-accounts', 'work')
-    const s = agentHistorySources({ env: {}, homedir: path.join('/h', 'me'), platform: 'linux', agyDirs: [dir] })
-    expect(s.map((x) => [x.kind, x.home])).toEqual([['antigravity', undefined], ['antigravity', dir], ['opencode', undefined]])
+    const s = agentHistorySources({ env: {}, homedir: path.join('/h', 'me'), platform: 'linux', accountDirs: { antigravity: [dir] } })
+    expect(s.map((x) => [x.kind, x.home])).toEqual([['antigravity', undefined], ['antigravity', dir], ['copilot', undefined], ['opencode', undefined]])
     expect(s[1].watch()[0].dir).toBe(path.join(dir, 'antigravity-cli'))
-    expect(new Set(s.map((x) => x.id)).size).toBe(3)
+    expect(new Set(s.map((x) => x.id)).size).toBe(4)
     // No source's ids begin as another's do: a row is looked up by its source's id as a prefix
     for (const a of s) for (const b of s) if (a !== b) expect(a.id.startsWith(`${b.id}:`)).toBe(false)
     const c = { kind: 'antigravity' as const, store: 'agy' as const, id: 'c1', title: 'T', folder: '/w/a', updatedAt: '2026-01-02T00:00:00Z' }
@@ -39,8 +40,16 @@ describe('agentHistorySources', () => {
     expect(agentEntryOf(s[0], c).agent).not.toHaveProperty('home')
   })
 
+  it('has a Copilot source for the PC and one for each account folder, watched by the index Copilot keeps', () => {
+    const dir = path.join('/h', 'me', '.copilot-accounts', 'work')
+    const s = agentHistorySources({ env: {}, homedir: path.join('/h', 'me'), platform: 'linux', accountDirs: { copilot: [dir] } }).filter((x) => x.kind === 'copilot')
+    expect(s.map((x) => [x.home, x.watch()[0].dir])).toEqual([[undefined, path.join('/h', 'me', '.copilot')], [dir, dir]])
+    for (const n of ['session-store.db', 'session-store.db-wal']) expect(s[0].watch()[0].names.test(n)).toBe(true)
+    expect(s[0].watch()[0].names.test('config.json')).toBe(false)
+  })
+
   it('watches the OpenCode database where opencodeDbPath says, with its -wal', () => {
-    const [w] = make()[1].watch()
+    const [w] = make()[2].watch()
     const db = opencodeDbPath({}, path.join('/h', 'me'))
     expect(w.dir).toBe(path.dirname(db))
     expect(w.names.test('opencode.db')).toBe(true)
@@ -49,7 +58,7 @@ describe('agentHistorySources', () => {
   })
 
   it('follows OPENCODE_DB and escapes its name', () => {
-    const [w] = make({ OPENCODE_DB: 'my.db+x' })[1].watch()
+    const [w] = make({ OPENCODE_DB: 'my.db+x' })[2].watch()
     expect(w.names.test('my.db+x')).toBe(true)
     expect(w.names.test('my.db+x-wal')).toBe(true)
     expect(w.names.test('myxdb+x')).toBe(false)
@@ -65,7 +74,7 @@ describe("the sources' log", () => {
       fs.writeFileSync(db, 'this is not a database, just text that is long enough to look like a header'.repeat(20))
       fs.mkdirSync(path.join(agyHome(home), 'brain', 'c1', '.system_generated', 'logs', 'transcript.jsonl'), { recursive: true })
       const logs: string[] = []
-      const [agy, oc] = agentHistorySources({ env: { OPENCODE_DB: db }, homedir: home, platform: process.platform, log: (m) => logs.push(m) })
+      const [agy, , oc] = agentHistorySources({ env: { OPENCODE_DB: db }, homedir: home, platform: process.platform, log: (m) => logs.push(m) })
       expect((await agy.preview('c1')).messages).toEqual([])
       expect((await oc.preview('ses_x')).messages).toEqual([])
       expect(logs).toHaveLength(2)
@@ -120,7 +129,7 @@ describe("a probe's session", () => {
       s.run('ses_test', null, path.join(tmp, 'astera-reviewer-test-b41WIs'), '', 1796871072000, null)
       s.run('ses_doctor', null, path.join(tmp, 'astera-agent-doctor-OXOneE'), '', 1796871071000, null)
       d.close()
-      const oc = agentHistorySources({ env: { OPENCODE_DB: db }, homedir: home, platform: process.platform, tmpdirs: [tmp] })[1]
+      const oc = agentHistorySources({ env: { OPENCODE_DB: db }, homedir: home, platform: process.platform, tmpdirs: [tmp] })[2]
       const list = await oc.list()
       expect(list.map((c) => c.id)).toEqual(['ses_work'])
       expect(agentProjectsOf(oc, list).map((p) => p.name)).toEqual(['work'])

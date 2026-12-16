@@ -65,7 +65,7 @@ describe('entryOf', () => {
       ({
         settings: { getReviewerSettings: async () => ({ reviewers: [reg], reviewBy: null }) },
         agentAccounts: {
-          peek: async () => ({ presets: { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: { [reg.id]: file }, searchedAt: null }),
+          peek: async () => ({ presets: { antigravity: { found: false, path: null }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: { [reg.id]: file }, searchedAt: null }),
           state: () => new Promise(() => {})
         }
       }) as never

@@ -14,6 +14,10 @@ describe('ProviderBadge and AgentBadge', () => {
     expect(html).toContain('viewBox="0 0 180 180"')
     expect(html).toContain('d="M144.248 149.062c7.5 5.626 18.75 1.876 8.437-8.437-30.937-30-24.375-112.5-62.812-112.5-38.438 0-31.875 82.5-62.813 112.5-11.25 11.25.938 14.063 8.438 8.437 29.062-19.687 27.187-54.375 54.375-54.375 27.187 0 25.312 34.688 54.375 54.375Z"')
   })
+  it("Copilot draws its installed program's mark", () => {
+    const html = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'copilot' }))
+    for (const s of ['class="provider-badge copilot"', 'title="Copilot"', 'viewBox="103 103 618 618"', 'd="M662.29 384.036L659.741 382.761', 'fill="currentColor"']) expect(html).toContain(s)
+  })
   it('OpenCode draws its logo-mark, the outer O evenodd and the inner shade', () => {
     const html = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'opencode' }))
     for (const s of ['title="OpenCode"', 'viewBox="0 0 16 20"', 'd="M12 4H4V16H12V4ZM16 20H0V0H16V20Z"', 'fill-rule="evenodd"', 'd="M12 16H4V8H12V16Z"']) expect(html).toContain(s)

@@ -141,7 +141,7 @@ export type StartCoordinatorArgs = Extract<CoordinatorStart, { accountId: string
 /** The app's own driving path has no agent terminals, so it starts an account coordinator only (release step 2 ruling):
  *  an agent coordinator's start throws, before anything is written; an account's is answered as it came. */
 export function accountCoordinatorStart(a: CoordinatorStart): StartCoordinatorArgs {
-  if (a.agentId !== undefined) throw new Error('an Antigravity or OpenCode coordinator is started by the Astera Host')
+  if (a.agentId !== undefined) throw new Error('an Antigravity, Copilot or OpenCode coordinator is started by the Astera Host')
   return a
 }
 

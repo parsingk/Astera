@@ -181,10 +181,10 @@ describe('sessions create --agent --kind terminal', () => {
       const deps = makeDeps(stubTerminals({ create: async () => Promise.reject(e) }))
       return handleCommand(deps, shell, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p' })
     }
-    const copilot = await refused(coded('Copilot CLI does not open in a terminal: only Google Antigravity and OpenCode do', 'UNSUPPORTED_AGENT'))
-    expect(copilot).toEqual({
+    const gemini = await refused(coded('Gemini CLI does not open in a terminal: only Copilot CLI, OpenCode and Google Antigravity do', 'UNSUPPORTED_AGENT'))
+    expect(gemini).toEqual({
       status: 400,
-      body: { error: 'Copilot CLI does not open in a terminal: only Google Antigravity and OpenCode do', code: 'UNSUPPORTED_AGENT' }
+      body: { error: 'Gemini CLI does not open in a terminal: only Copilot CLI, OpenCode and Google Antigravity do', code: 'UNSUPPORTED_AGENT' }
     })
     expect((await refused(coded(`no agent is registered as ${AGY}`, 'NOT_FOUND'))).status).toBe(404)
     const missing = await refused(new Error('CWD_MISSING: D:/gone does not exist'))
@@ -211,8 +211,8 @@ describe('sessions create --agent --kind terminal', () => {
       return handleCommand(deps, who, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', ...args }).then((r) => ({ r, terminals, deps }))
     }
 
-    it('passes the conversation and its store to the manager, from a person and from an agent alike, an agy id lower-cased as agy keeps it', async () => {
-      for (const [id, store, passed] of [[UUID, 'agy', UUID], [UUID.toUpperCase(), 'agy', UUID], [SES, 'opencode-v1', SES], [SES, 'opencode-v2', SES]] as const) {
+    it('passes the conversation and its store to the manager, from a person and from an agent alike, an agy or Copilot id lower-cased as they keep it', async () => {
+      for (const [id, store, passed] of [[UUID, 'agy', UUID], [UUID.toUpperCase(), 'agy', UUID], [UUID, 'copilot', UUID], [UUID.toUpperCase(), 'copilot', UUID], [SES, 'opencode-v1', SES], [SES, 'opencode-v2', SES]] as const) {
         const { r, terminals } = await start({ conversation: id, conversationStore: store })
         expect(r.status).toBe(200)
         expect(terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', conversation: { id: passed, store } }, { callerBoxed: false })
@@ -271,6 +271,7 @@ describe('sessions create --agent --kind terminal', () => {
         { conversation: UUID, conversationStore: 'claude' },
         { conversation: UUID, conversationStore: 7 },
         { conversation: SES, conversationStore: 'agy' },
+        { conversation: SES, conversationStore: 'copilot' },
         { conversation: UUID, conversationStore: 'opencode-v2' },
         { conversation: UUID.slice(1), conversationStore: 'agy' },
         { conversation: UUID + '0', conversationStore: 'agy' },

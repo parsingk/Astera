@@ -122,6 +122,11 @@ describe('buildContinueBrief — an Antigravity or OpenCode conversation', () =>
     expect(brief!.text).toContain(`SOURCE CONVERSATION\nOpenCode conversation ${OC_ID} (opencode-v2)`)
   })
 
+  it('a Copilot conversation is named as Copilot’s', async () => {
+    const brief = await buildContinueBrief({ ...agyEntry, id: `agent:copilot:${AGY_ID}`, accountId: 'agent:copilot', agent: { kind: 'copilot', store: 'copilot' } }, agentDeps(fourMessages))
+    expect(brief!.text).toContain(`SOURCE CONVERSATION\nCopilot conversation ${AGY_ID} (copilot)`)
+  })
+
   it('never carries more than the last 6 messages and the last 5 requests of a long conversation', async () => {
     const long: TranscriptMessage[] = Array.from({ length: 14 }, (_, i) => ({
       role: i % 2 === 0 ? 'user' : 'assistant',
@@ -418,7 +423,7 @@ describe('continueBriefOf — an Antigravity account’s folder', () => {
   })
   it('the app names the PC login’s and every account’s', () => {
     const ipc = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ipc.ts'), 'utf8')
-    expect(ipc).toContain("agentDirs: [path.join(os.homedir(), '.gemini'), ...core.agyAccounts.historyDirs()]")
+    expect(ipc).toContain("agentDirs: [path.join(os.homedir(), '.gemini'), copilotHome(process.env, os.homedir()), ...Object.values(core.agentAccountStore.accountDirs()).flat()]")
   })
 })
 

@@ -1,0 +1,380 @@
+// The app's side of an agent's accounts, Antigravity's and Copilot's (agy accounts and Copilot designs, 2026-12-16): adding
+// one under a nickname, who is signed in to each, taking one out, and importing the PC login's settings, as accounts.* does
+// for Claude and Codex. An account is a registration whose agent runs on a folder of its own (core/agents/agentAccount.ts).
+// Signing in is the person's own step in a session's terminal; nothing here reads a sign-in, and `agy logout` runs only for
+// the PC's own.
+import { execFile } from 'node:child_process'
+import { existsSync, promises as fs, readdirSync } from 'node:fs'
+import path from 'node:path'
+import { slugify, uniqueDir } from '../core/accounts/registry'
+import { syncAgySettings, syncCopilotSettings } from '../core/accounts/settingsSync'
+import { resolveAgentCommand } from '../core/acp/spawn'
+import { copilotHome } from '../core/agentHistory/copilotStore'
+import { ACCOUNT_PRESETS, ACCOUNT_ROOT, accountDirOf, accountFields, isAccountPreset, isPcLogin, namedBySignIn, nameOfSignIn, type AccountPreset } from '../core/agents/agentAccount'
+import { AGY_LOGIN_MIN_VERSION, AGY_SIGN_IN_DIR, agyDirFlag, agyEmailOf, isAgySignInFile } from '../core/agents/agyAccount'
+import { copilotLoginOf } from '../core/agents/copilotSignIn'
+import { DETECTED_NAME } from '../core/agents/detect'
+import { canonicalOf } from '../core/agents/trustView'
+import { comparablePath } from '../core/files/tree'
+import type { Message } from '../core/i18n'
+import { atLeast } from '../core/sessions/versionCompare'
+import {
+  MAX_EXTERNAL_REVIEWERS, MAX_REVIEWER_NAME, newExternalReviewerId, presetOf, REVIEWER_PRESETS, type ExternalReviewer, type ReviewerSettings
+} from '../core/settings/externalReviewers'
+import type { AgentAccountInput, AgentCandidate, AgentSignIn } from '../core/types'
+
+type Env = Record<string, string | undefined>
+type Answer = { ok: true } | { ok: false; message: Message }
+export interface AgentRun { code: number | null; out: string; err: string }
+
+export interface AgentAccountStore {
+  /** `warning`: the account is there, and its settings could not be copied. */
+  add(input: AgentAccountInput): Promise<{ ok: true; id: string; warning?: Message } | { ok: false; message: Message }>
+  /** The sign-ins no account in the list has: each agent's PC login and, with `withRemoved`, what a person took out before. */
+  candidates(withRemoved: boolean): Promise<AgentCandidate[]>
+  /** Who is signed in to each account. An account missing from `states` could not be asked. `renamed`: an account took who
+   *  is signed in for a name, so the list has to be read again. */
+  signIn(): Promise<{ states: Record<string, AgentSignIn>; renamed: boolean }>
+  /** Takes an account out of the list, signed out first when `logout`; its folder stays. Refused while a session runs on it,
+   *  or with `logout` on any registration of the same sign-in (`titles`: theirs, empty when the Host could not say), and
+   *  then nothing is signed out either. `logoutFailed`: it is out of the list, and still signed in. */
+  remove(id: string, logout: boolean): Promise<{ ok: boolean; titles: string[]; logoutFailed?: Message }>
+  syncSettings(id: string): Promise<{ ok: boolean; message?: Message }>
+  /** The accounts' own folders, whose conversations History lists: each registered one's and each left under its root. */
+  accountDirs(): Record<AccountPreset, string[]>
+}
+
+export interface AgentAccountsDeps {
+  homedir: string
+  settings(): ReviewerSettings
+  /** One change of the saved registrations, read and written with no other between; `confirm`: the ids the person added. */
+  change(fn: (s: ReviewerSettings) => { next: ReviewerSettings; confirm?: string[] }): Promise<ReviewerSettings>
+  /** Where an agent's program is on this PC, or null. */
+  command(preset: AccountPreset): Promise<string | null>
+  version(command: string): Promise<string | null>
+  /** The environment a registration's agent runs with, through the launch gate; null when the gate refuses it. */
+  envOf(r: ExternalReviewer): Promise<Env | null>
+  /** The environment of an agent no registration is for. */
+  baseEnv(): Env
+  run(command: string, args: string[], env: Env): Promise<AgentRun>
+  /** Who runs on which registration now; 'unknown' when the Host did not answer. */
+  users(): Promise<ReadonlyArray<{ agentId: string; title: string }> | 'unknown'>
+  /** Whether the attached Host is an older one that could not run the account: one on its own folder, or the PC's login. */
+  hostCannot(preset: AccountPreset, ownFolder: boolean): boolean
+  /** Whether the person took an agent's PC login out of the list, so it is not offered by itself again. A folder left under
+   *  the accounts' root needs no such record: it is there because it was an account (core/accounts/suggest.ts). */
+  pcLoginDismissed: { get(preset: AccountPreset): boolean; set(preset: AccountPreset, v: boolean): Promise<void> }
+  newId?: () => string
+  /** The accounts changed: History has other folders to read. */
+  onChanged(): void
+  log(m: string): void
+}
+
+/** What is an agent's own about its accounts. */
+interface AccountKind {
+  /** The folder its PC login is in. */
+  pcDir(): string
+  /** Whether it was ever used on this PC, when who is signed in is not known. */
+  pcUsed(): boolean
+  /** Who is signed in to the folder `dir` (null: the PC login). Null when that is not known. */
+  signInOf(command: string, dir: string | null, env: Env): Promise<AgentSignIn | null>
+  /** Absent: Astera signs nobody out of it. */
+  signOut?(r: ExternalReviewer, dir: string | null): Promise<Answer>
+  /** Copies the PC login's settings into an account's folder; false when there was nothing to copy. */
+  syncSettings(from: string, to: string): Promise<boolean>
+}
+
+const RUN_TIMEOUT_MS = 15_000
+
+const raw = (detail: string): { ok: false; message: Message } => ({ ok: false, message: { key: 'account.error.raw', params: { detail } } })
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** Runs an agent's program and answers what it printed; a run that could not start or took too long answers `code: null`. */
+export async function runAgent(command: string, args: string[], env: Env): Promise<AgentRun> {
+  const r = await resolveAgentCommand({ command, args }, process.platform)
+  if (!r.ok) return { code: null, out: '', err: r.error }
+  return new Promise((resolve) => {
+    const child = execFile(r.file, r.args, { env: env as NodeJS.ProcessEnv, windowsHide: true, timeout: RUN_TIMEOUT_MS, encoding: 'utf8' }, (e, out, err) =>
+      resolve({ code: e === null ? 0 : typeof e.code === 'number' ? e.code : null, out, err: err || (e !== null && typeof e.code !== 'number' ? e.message : '') })
+    )
+    child.stdin?.end()
+  })
+}
+
+/** What agentAccounts.add is given, as the renderer sends it. */
+export function agentAccountInputOf(v: unknown): AgentAccountInput {
+  const o = v !== null && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+  const preset = ACCOUNT_PRESETS.find((p) => p === o.preset)
+  if (preset === undefined || typeof o.label !== 'string' || !(o.dir === undefined || o.dir === null || typeof o.dir === 'string'))
+    throw new Error('INVALID_AGENT_ACCOUNT: an account is { preset, label, dir?, copySettings? }')
+  return { preset, label: o.label, ...(o.dir !== undefined ? { dir: o.dir } : {}), ...(o.copySettings === true ? { copySettings: true } : {}) }
+}
+
+function antigravityKind(d: AgentAccountsDeps): AccountKind {
+  const pcDir = path.join(d.homedir, '.gemini')
+  /** An agy without `login` would take the word for a prompt, so one whose version is older or not known is not run. */
+  const signInOf: AccountKind['signInOf'] = async (command, dir, env) => {
+    const version = await d.version(command)
+    if (version === null || !atLeast(version, AGY_LOGIN_MIN_VERSION)) return null
+    const r = await d.run(command, [...(dir !== null ? [agyDirFlag(dir)] : []), 'login', '--status'], env)
+    if (r.code === null) return null
+    return { loggedIn: r.code === 0, who: r.code === 0 ? agyEmailOf(r.out) : null }
+  }
+  return {
+    pcDir: () => pcDir,
+    pcUsed: () => existsSync(path.join(pcDir, AGY_SIGN_IN_DIR)),
+    signInOf,
+    syncSettings: syncAgySettings,
+    async signOut(r, dir) {
+      const env = await d.envOf(r)
+      if (dir !== null) {
+        const at = path.join(dir, AGY_SIGN_IN_DIR)
+        const files = await fs.readdir(at).catch(() => [] as string[]) // no folder yet: nobody signed in
+        await Promise.all(files.filter(isAgySignInFile).map((f) => fs.rm(path.join(at, f), { force: true })))
+        const still = env !== null && (await signInOf(r.command, dir, env))?.loggedIn === true
+        return still ? { ok: false, message: { key: 'account.error.logoutFailed' } } : { ok: true }
+      }
+      const version = await d.version(r.command)
+      if (env === null || version === null || !atLeast(version, AGY_LOGIN_MIN_VERSION)) return { ok: false, message: { key: 'account.error.logoutFailed' } }
+      const ran = await d.run(r.command, ['logout'], env)
+      if (ran.code === 0) return { ok: true }
+      const detail = (ran.err || ran.out).trim()
+      return detail === '' ? { ok: false, message: { key: 'account.error.logoutFailed' } } : raw(detail)
+    }
+  }
+}
+
+/** Copilot's token is in the operating system's store under its GitHub user, shared by every folder signed in as them, so
+ *  signing one account out could sign others out: that is left to `/logout` in a session of it. */
+function copilotKind(d: AgentAccountsDeps): AccountKind {
+  const pcDir = (): string => copilotHome(d.baseEnv(), d.homedir)
+  return {
+    pcDir,
+    pcUsed: () => existsSync(pcDir()),
+    async signInOf(_command, dir) {
+      const who = await copilotLoginOf(dir ?? pcDir())
+      // The PC's Copilot also runs on a token variable or the GitHub CLI's user, which its folder does not say
+      return who === null && dir === null ? null : { loggedIn: who !== null, who }
+    },
+    syncSettings: syncCopilotSettings
+  }
+}
+
+export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
+  const newId = d.newId ?? newExternalReviewerId
+  const kinds: Record<AccountPreset, AccountKind> = { antigravity: antigravityKind(d), copilot: copilotKind(d) }
+  const rootOf = (preset: AccountPreset): string => path.join(d.homedir, ACCOUNT_ROOT[preset])
+  const presetOfAccount = (r: ExternalReviewer): AccountPreset | null => {
+    const preset = presetOf(r)
+    return isAccountPreset(preset) ? preset : null
+  }
+  const accountOf = (id: string): { r: ExternalReviewer; preset: AccountPreset } => {
+    const r = d.settings().reviewers.find((x) => x.id === id)
+    const preset = r === undefined ? null : presetOfAccount(r)
+    if (r === undefined || preset === null) throw new Error(`no agent account has the id ${id}`)
+    return { r, preset }
+  }
+  const hasDir = (s: ReviewerSettings, preset: AccountPreset, dir: string): ExternalReviewer | undefined =>
+    s.reviewers.find((r) => {
+      const own = presetOf(r) === preset ? accountDirOf(r) : null
+      return own !== null && comparablePath(own) === comparablePath(dir)
+    })
+  /** The registration on an agent's PC login: the one in the list, else one an older version hid. */
+  const pcLoginIn = (s: ReviewerSettings, preset: AccountPreset): ExternalReviewer | undefined => {
+    const all = s.reviewers.filter((r) => presetOf(r) === preset && isPcLogin(r))
+    return all.find((r) => r.hidden !== true) ?? all[0]
+  }
+  const sameSignIn = (a: ExternalReviewer, b: ExternalReviewer): boolean => {
+    const [x, y] = [accountDirOf(a), accountDirOf(b)]
+    return presetOf(a) === presetOf(b) && (x === null || y === null ? x === y : comparablePath(x) === comparablePath(y))
+  }
+  const foldersLeft = (preset: AccountPreset): string[] => {
+    const root = rootOf(preset)
+    try {
+      return readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(root, e.name))
+    } catch {
+      return [] // no account folder yet
+    }
+  }
+
+  const readSignIn = async (): Promise<{ states: Record<string, AgentSignIn>; renamed: boolean }> => {
+    const states: Record<string, AgentSignIn> = {}
+    const accounts = d.settings().reviewers.flatMap((r) => {
+      const preset = r.hidden === true ? null : presetOfAccount(r)
+      return preset === null ? [] : [{ r, preset }]
+    })
+    const answers = await Promise.all(
+      accounts.map(async ({ r, preset }) => {
+        try {
+          const env = await d.envOf(r)
+          return env === null ? null : await kinds[preset].signInOf(r.command, accountDirOf(r), env)
+        } catch (e) {
+          d.log(`agent accounts: ${r.id} could not be asked who is signed in (${messageOf(e)})`)
+          return null
+        }
+      })
+    )
+    accounts.forEach(({ r }, i) => {
+      const a = answers[i]
+      if (a !== null) states[r.id] = a
+    })
+    const who = new Map(Object.entries(states).flatMap(([id, s]) => (s.who !== null ? [[id, s.who] as const] : [])))
+    const before = d.settings()
+    if (namedBySignIn(before, who) === before) return { states, renamed: false }
+    await d.change((s) => ({ next: namedBySignIn(s, who) }))
+    return { states, renamed: true }
+  }
+  let reading: ReturnType<typeof readSignIn> | null = null
+
+  /** A record that cannot be written undoes nothing: the list is saved already, and the PC login is at worst offered again. */
+  const keepDismissed = async (preset: AccountPreset, v: boolean): Promise<void> => {
+    if (d.pcLoginDismissed.get(preset) === v) return
+    await d.pcLoginDismissed.set(preset, v).catch((e) => d.log(`agent accounts: whether the PC login was taken out could not be saved (${messageOf(e)})`))
+  }
+
+  // One at a time: two adds of one nickname would find the same folder free
+  let adding: Promise<unknown> = Promise.resolve()
+
+  const add = async (input: AgentAccountInput): Promise<{ ok: true; id: string; warning?: Message } | { ok: false; message: Message }> => {
+    const { preset } = input
+    const agent = DETECTED_NAME[preset]
+    const name = input.label.trim()
+    if (name === '') return raw('an account needs a name')
+    if (name.length > MAX_REVIEWER_NAME) return { ok: false, message: { key: 'account.agent.nameTooLong', params: { max: MAX_REVIEWER_NAME } } }
+    // Refused here, where every account of its own begins, so no session, Job or CLI start can run one on the wrong sign-in
+    if (d.hostCannot(preset, input.dir !== null)) return { ok: false, message: { key: 'account.agent.hostOld', params: { agent } } }
+    const command = await d.command(preset)
+    if (command === null) return { ok: false, message: { key: 'account.agent.notInstalled', params: { agent } } }
+
+    const now = d.settings()
+    const known = input.dir === undefined ? undefined : input.dir === null ? pcLoginIn(now, preset) : hasDir(now, preset, input.dir)
+    if (known === undefined && now.reviewers.length >= MAX_EXTERNAL_REVIEWERS)
+      return { ok: false, message: { key: 'settings.reviewer.limit', params: { max: MAX_EXTERNAL_REVIEWERS } } }
+
+    let dir = input.dir ?? null
+    if (dir !== null && known === undefined) {
+      const given = comparablePath(dir)
+      if (!foldersLeft(preset).some((f) => comparablePath(f) === given)) return raw(`not an account folder of ${agent}: ${dir}`)
+    }
+    const fresh = input.dir === undefined
+    if (fresh) {
+      dir = await uniqueDir(rootOf(preset), slugify(name))
+      await fs.mkdir(dir, { recursive: true })
+    }
+
+    let id = ''
+    try {
+      const saved = await d.change((s) => {
+        const old = dir === null ? pcLoginIn(s, preset) : hasDir(s, preset, dir)
+        id = old?.id ?? newId()
+        const own = dir !== null ? accountFields(preset, dir) : { args: [...(REVIEWER_PRESETS.find((p) => p.key === preset)?.args ?? [])] }
+        const r: ExternalReviewer = { id, name, command, preset, source: 'detected', ...own }
+        if (old === undefined) return { next: { ...s, reviewers: [...s.reviewers, r] }, confirm: [id] }
+        // The person picked this sign-in, which is no confirm of a command line or variables written by hand since
+        const { hidden: _hidden, ...shown } = old
+        return { next: { ...s, reviewers: s.reviewers.map((x) => (x.id === id ? { ...shown, name } : x)) }, confirm: canonicalOf(old) === canonicalOf(r) ? [id] : [] }
+      })
+      if (!saved.reviewers.some((r) => r.id === id)) throw new Error('the account could not be saved')
+    } catch (e) {
+      if (fresh && dir !== null) await fs.rmdir(dir).catch(() => undefined)
+      return raw(messageOf(e))
+    }
+    if (dir === null) await keepDismissed(preset, false)
+    d.onChanged()
+    if (fresh && dir !== null && input.copySettings === true) {
+      try {
+        await kinds[preset].syncSettings(kinds[preset].pcDir(), dir)
+      } catch (e) {
+        return { ok: true, id, warning: { key: 'account.add.syncFailed', params: { detail: messageOf(e) } } }
+      }
+    }
+    return { ok: true, id }
+  }
+
+  const candidatesOf = async (preset: AccountPreset, withRemoved: boolean): Promise<AgentCandidate[]> => {
+    const command = await d.command(preset)
+    if (command === null) return []
+    const kind = kinds[preset]
+    const s = d.settings()
+    const out: AgentCandidate[] = []
+    const ask = async (dir: string | null): Promise<AgentSignIn | null> => {
+      try {
+        const own = dir === null ? [] : (accountFields(preset, dir).env ?? []).map((v) => [v.name, v.secret ? '' : v.value])
+        return await kind.signInOf(command, dir, { ...d.baseEnv(), ...Object.fromEntries(own) })
+      } catch {
+        return null
+      }
+    }
+    const pc = pcLoginIn(s, preset)
+    const removed = pc?.hidden === true || d.pcLoginDismissed.get(preset)
+    if ((pc === undefined || pc.hidden === true) && (withRemoved || !removed)) {
+      const a = await ask(null)
+      if (a?.who != null || kind.pcUsed())
+        out.push({ preset, dir: null, path: kind.pcDir(), label: a?.who != null ? nameOfSignIn(a.who) : DETECTED_NAME[preset], loggedIn: a?.loggedIn ?? null, removed })
+    }
+    if (!withRemoved) return out
+    const left = foldersLeft(preset).filter((dir) => hasDir(s, preset, dir) === undefined)
+    const asked = await Promise.all(left.map(ask))
+    left.forEach((dir, i) => out.push({ preset, dir, path: dir, label: path.basename(dir), loggedIn: asked[i]?.loggedIn ?? null, removed: true }))
+    return out
+  }
+
+  return {
+    add: (input) => {
+      const run = adding.then(() => add(input))
+      adding = run.catch(() => undefined)
+      return run
+    },
+
+    async candidates(withRemoved) {
+      const each = await Promise.all(ACCOUNT_PRESETS.map((preset) => candidatesOf(preset, withRemoved)))
+      return each.flat()
+    },
+
+    signIn() {
+      if (reading === null) reading = readSignIn().finally(() => { reading = null })
+      return reading
+    },
+
+    async remove(id, logout) {
+      const { r, preset } = accountOf(id)
+      const signOut = logout ? kinds[preset].signOut : undefined
+      const users = await d.users()
+      if (users === 'unknown') return { ok: false, titles: [] }
+      const ids = new Set(signOut !== undefined ? d.settings().reviewers.filter((x) => sameSignIn(x, r)).map((x) => x.id) : [id])
+      const titles = users.filter((u) => ids.has(u.agentId)).map((u) => u.title)
+      if (titles.length > 0) return { ok: false, titles }
+      const out: Answer = signOut === undefined ? { ok: true } : await signOut(r, accountDirOf(r)).catch((e) => raw(messageOf(e)))
+      const saved = await d.change((s) => ({ next: { ...s, reviewers: s.reviewers.filter((x) => x.id !== id), reviewBy: s.reviewBy === id ? null : s.reviewBy } }))
+      if (isPcLogin(r) && pcLoginIn(saved, preset) === undefined) await keepDismissed(preset, true)
+      d.onChanged()
+      return { ok: true, titles: [], ...(out.ok ? {} : { logoutFailed: out.message }) }
+    },
+
+    async syncSettings(id) {
+      const { r, preset } = accountOf(id)
+      const dir = accountDirOf(r)
+      if (dir === null) return { ok: false, message: { key: 'account.sync.isDefaultSource' } }
+      try {
+        return (await kinds[preset].syncSettings(kinds[preset].pcDir(), dir)) ? { ok: true } : { ok: true, message: { key: 'account.sync.nothingToCopy' } }
+      } catch (e) {
+        return raw(messageOf(e))
+      }
+    },
+
+    accountDirs() {
+      const s = d.settings()
+      const dirsOf = (preset: AccountPreset): string[] => {
+        const seen = new Set<string>()
+        const own = s.reviewers.flatMap((r) => (presetOf(r) === preset ? (accountDirOf(r) ?? []) : []))
+        return [...own, ...foldersLeft(preset)].filter((dir) => {
+          const key = comparablePath(dir)
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+      }
+      return { antigravity: dirsOf('antigravity'), copilot: dirsOf('copilot') }
+    }
+  }
+}
