@@ -41,6 +41,7 @@ export function AcpConversationPane({
   remote = false,
   sessionKey,
   agentName,
+  agentId,
   onOpen,
   onRow,
   schedState = null,
@@ -56,6 +57,8 @@ export function AcpConversationPane({
   sessionKey?: string;
   /** The agent's name as the tab knows it, until the facts say. */
   agentName?: string | null;
+  /** The agent's catalog id as the tab knows it, for its logo on a request card. Absent until it is read. */
+  agentId?: string | undefined;
   /** A session restarted from this one's record, to open beside it. */
   onOpen?: (row: AcpSessionRow) => void;
   /** This session's row, as its native resume answered it: the tab takes it at once (the profile the resume put on). */
@@ -277,6 +280,7 @@ export function AcpConversationPane({
           canInterrupt={actions.cancel}
           canSend={actions.send}
           agentName={name || undefined}
+          agentId={agentId}
           completionRoute={remote || readOnly ? undefined : route}
         />
       </div>

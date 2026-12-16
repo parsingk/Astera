@@ -419,6 +419,7 @@ export function PaneGrid({
                   rollState={rollStates[s.id] ?? null}
                   schedState={schedStates[s.id] ?? null}
                   cwd={s.cwd}
+                  accountLabel={accounts.find((a) => a.id === s.accountId)?.label}
                   onOpenPath={onOpenPath}
                 />
               </div>
@@ -517,6 +518,7 @@ export function PaneGrid({
                   call={localAcpCall(a.route)}
                   route={a.route}
                   agentName={a.agentName}
+                  agentId={a.agentId}
                   schedState={schedStates[a.id] ?? null}
                   onOpen={(row) => onOpenAcp?.(row, null, a.route)}
                   onRow={onAcpRow}

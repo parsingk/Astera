@@ -63,6 +63,7 @@ export function RemoteConversationPane({
   canInterrupt = false,
   canSend,
   agentName,
+  agentId,
   notices,
   completionRoute
 }: {
@@ -80,6 +81,8 @@ export function RemoteConversationPane({
   canSend?: boolean;
   /** The agent the card names (an ACP session's). */
   agentName?: string;
+  /** Its catalog id, for its logo on the card. */
+  agentId?: string | undefined;
   /** Lines under the head row, in place of a remote chat's "ended" note: an ACP session's notices. */
   notices?: ReactNode;
   /** The folder of an ACP session on this computer's Host, which the `@` list searches and the files it picks are named
@@ -398,7 +401,7 @@ export function RemoteConversationPane({
     view.card === "note" ? (
       <div className="remote-chat-note">{t("remote.session.readOnlyAnswer")}</div>
     ) : (
-      <ChatRequestCard sessionId={key} request={request} provider={session.provider ?? "claude"} answer={answer} agentName={agentName} agentSession={acp} />
+      <ChatRequestCard sessionId={key} request={request} provider={session.provider ?? "claude"} answer={answer} agentName={agentName} agentId={agentId} agentSession={acp} />
     )
   ) : (
     completion.menu

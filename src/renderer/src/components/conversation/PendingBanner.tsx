@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Button } from "../ui/button";
 import { useI18n } from "../../i18n/I18nProvider";
+import { RequestCardHead } from "./RequestCardHead";
 
 /** The mark that says the CLI is doing something.
  *
@@ -93,39 +93,31 @@ export function ExitedNotice({
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return (
-    <div
-      role="status"
-      data-slot="conversation-exited"
-      className="flex flex-col gap-1.5 rounded-(--composer-radius) border border-[var(--warn-line)] bg-[var(--warn-bg)] px-4 py-2.5 text-sm text-[var(--warn-ink)]"
-    >
-      <div className="flex items-center justify-between gap-3">
-        <p className="font-medium">
-          {exitCode === null
-            ? t("conversation.exited.title")
-            : t("conversation.exited.withCode", { code: exitCode })}
-        </p>
-        <div className="flex shrink-0 items-center gap-2">
+    <div role="status" data-slot="conversation-exited" className="req-card">
+      <RequestCardHead
+        title={exitCode === null ? t("conversation.exited.title") : t("conversation.exited.withCode", { code: exitCode })}
+        dot={exitCode === null || exitCode === 0 ? "ended" : "failed"}
+      >
+        <div className="req-card-actions">
           {detail !== null && detail.trim() !== "" && (
-            <Button size="sm" variant="ghost" onClick={() => setOpen((v) => !v)}>
+            <button type="button" className="quiet" onClick={() => setOpen((v) => !v)}>
               {t("conversation.exited.detail")}
-            </Button>
+            </button>
           )}
           {onRestart !== null && (
-            <Button size="sm" variant="default" onClick={onRestart}>
+            <button type="button" className="primary" onClick={onRestart}>
               {t("conversation.exited.restart")}
-            </Button>
+            </button>
           )}
           {onGoTerminal !== null && onGoTerminal !== undefined && (
-            <Button size="sm" variant="default" onClick={onGoTerminal}>
+            <button type="button" className="primary" onClick={onGoTerminal}>
               {t("conversation.pending.terminal")}
-            </Button>
+            </button>
           )}
         </div>
-      </div>
-      {reason !== null && <p className="text-xs opacity-90">{reason}</p>}
-      {open && detail !== null && (
-        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs opacity-80">{detail}</pre>
-      )}
+      </RequestCardHead>
+      {reason !== null && <p className="req-card-note">{reason}</p>}
+      {open && detail !== null && <pre className="req-card-detail">{detail}</pre>}
     </div>
   );
 }

@@ -3,9 +3,9 @@
 
 import type { ReactNode } from "react";
 import { CheckIcon, Loader2Icon } from "lucide-react";
-import { Button } from "../ui/button";
 import { useI18n } from "../../i18n/I18nProvider";
 import { isAnswered, type AskForm, type Answer } from "../../../../core/prompts/askUserQuestion";
+import { RequestCardHead } from "./RequestCardHead";
 
 /** What the card offers right now. `ready` takes an answer; `answering` is one already on its way. */
 export type AskCardState = "ready" | "answering";
@@ -17,9 +17,8 @@ export interface QuestionCardProps {
   state: AskCardState;
   /** Why the last attempt stopped, if it did. The answers are kept; the terminal button becomes primary. */
   canSubmit: boolean;
-  /** Who is asking, written out. Defaults to the Claude wording every terminal caller wants; a chat
-   *  session passes its own, because the asker there is Codex. */
-  title?: string;
+  /** Who is asking, at the right of the card's title (RequestCardHead.tsx). */
+  asker: ReactNode;
   onToggle: (question: number, option: number) => void;
   onOther: (question: number, text: string) => void;
   onSubmit: () => void;
@@ -33,6 +32,7 @@ export interface QuestionCardProps {
  * for one choice and checkboxes for several, a free-text row per question because the CLI always offers
  * one, one section per question top to bottom, and a single Submit that is enabled only once every
  * question has an answer. Sits in the banner slot above the composer while the question is waiting.
+ * A question asked alone is the card's own title; several are counted there, each above its answers.
  *
  * Vertical rather than tabbed on purpose: the complaint this answers was that the content could not be
  * seen, and the CLI's own limits (≤ 4 questions of ≤ 4 options) keep the whole form short. The card
@@ -43,7 +43,7 @@ export function QuestionCard({
   answers,
   state,
   canSubmit,
-  title,
+  asker,
   onToggle,
   onOther,
   onSubmit,
@@ -51,7 +51,7 @@ export function QuestionCard({
 }: QuestionCardProps): ReactNode {
   const { t } = useI18n();
   const busy = state === "answering";
-  const drivable = state === "ready";
+  const only = form.questions.length === 1 ? form.questions[0]! : null;
   // Drawn whether or not it can be pressed. Hiding it made a blocked answer look like a missing
   // feature: a chat session's card always has this button (it answers over the protocol, with no
   // terminal screen to drive), and beside that one a terminal session's card looked like it simply
@@ -60,36 +60,23 @@ export function QuestionCard({
   const status: string | null = state === "answering" ? t("conversation.ask.answering") : null;
 
   return (
-    <div
-      role="form"
-      data-slot="conversation-question-card"
-      className="border-border/60 bg-background/95 flex flex-col gap-3 rounded-(--composer-radius) border px-4 py-3 text-sm"
-    >
-      <div className="flex items-center justify-between gap-3">
-        <p className="font-medium">{title ?? t("conversation.ask.title")}</p>
-        {onGoTerminal !== null && (
-          <Button size="sm" variant={drivable ? "outline" : "default"} className="shrink-0" onClick={onGoTerminal}>
-            {t("conversation.pending.terminal")}
-          </Button>
-        )}
-      </div>
+    <div role="form" data-slot="conversation-question-card" className="req-card">
+      <RequestCardHead title={only !== null ? only.question : t("chat.ask.many", { count: form.questions.length })}>{asker}</RequestCardHead>
 
-      <div data-slot="conversation-question-list" className="flex max-h-[50vh] flex-col gap-4 overflow-auto pr-1">
+      <div data-slot="conversation-question-list" className="req-card-questions">
         {form.questions.map((q, qi) => {
           const a = answers[qi] ?? { picks: [], other: "" };
-          const answered = isAnswered(form, answers, qi);
+          const kind = q.multiSelect ? "box" : "dot";
+          const typed = a.other.trim() !== "";
           return (
-            <section key={`${qi}-${q.question}`} data-slot="conversation-question" className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-2">
-                {q.header !== "" && (
-                  <span className="text-muted-foreground rounded-sm border border-border/60 px-1.5 py-0.5 text-[10px] font-medium tracking-wide uppercase">
-                    {q.header}
-                  </span>
-                )}
-                {answered && <CheckIcon className="text-muted-foreground size-3.5" aria-hidden="true" />}
-              </div>
-              <p className="font-medium">{q.question}</p>
-              <div role={q.multiSelect ? "group" : "radiogroup"} className="flex flex-col gap-0.5">
+            <section key={`${qi}-${q.question}`} data-slot="conversation-question" className="req-card-question">
+              {only === null && (
+                <p>
+                  {q.question}
+                  {isAnswered(form, answers, qi) && <CheckIcon aria-hidden="true" />}
+                </p>
+              )}
+              <div role={q.multiSelect ? "group" : "radiogroup"} aria-label={q.question} className="req-card-opts">
                 {q.options.map((opt, oi) => {
                   const on = a.picks.includes(oi);
                   return (
@@ -100,28 +87,25 @@ export function QuestionCard({
                       aria-checked={on}
                       disabled={busy}
                       onClick={() => onToggle(qi, oi)}
-                      className="hover:bg-muted/60 flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-start disabled:opacity-60"
+                      className={on ? "req-card-opt on" : "req-card-opt"}
                     >
-                      <Indicator kind={q.multiSelect ? "box" : "dot"} on={on} />
-                      <span className="min-w-0 flex-1">
-                        <span className="font-medium">{opt.label}</span>
-                        {opt.description !== null && (
-                          <span className="text-muted-foreground block text-xs leading-snug">{opt.description}</span>
-                        )}
+                      <Indicator kind={kind} on={on} />
+                      <span>
+                        <b>{opt.label}</b>
+                        {opt.description !== null && <i>{opt.description}</i>}
                       </span>
                     </button>
                   );
                 })}
-                <label className="hover:bg-muted/60 flex w-full items-center gap-2.5 rounded-md px-2 py-1.5">
-                  <Indicator kind={q.multiSelect ? "box" : "dot"} on={a.other.trim() !== ""} />
-                  <span className="text-muted-foreground shrink-0 text-xs">{t("conversation.ask.other")}</span>
+                <label className={typed ? "req-card-opt on" : "req-card-opt"}>
+                  <Indicator kind={kind} on={typed} />
                   <input
                     type="text"
                     value={a.other}
                     disabled={busy}
-                    placeholder={t("conversation.ask.otherPlaceholder")}
+                    aria-label={t("conversation.ask.other")}
+                    placeholder={t("conversation.ask.other")}
                     onChange={(e) => onOther(qi, e.target.value)}
-                    className="border-border/60 placeholder:text-muted-foreground/60 min-w-0 flex-1 border-b bg-transparent px-1 py-0.5 text-sm outline-none focus:border-foreground/60 disabled:opacity-60"
                   />
                 </label>
               </div>
@@ -130,20 +114,19 @@ export function QuestionCard({
         })}
       </div>
 
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-muted-foreground min-w-0 text-xs" role="status">
-          {busy && <Loader2Icon className="mr-1.5 inline size-3 animate-spin" aria-hidden="true" />}
+      <div className="req-card-actions">
+        <p className="req-card-note" role="status">
+          {busy && <Loader2Icon className="animate-spin" aria-hidden="true" />}
           {status}
         </p>
-        <Button
-          size="sm"
-          variant="default"
-          className="shrink-0"
-          disabled={!canPressSubmit}
-          onClick={onSubmit}
-        >
+        {onGoTerminal !== null && (
+          <button type="button" onClick={onGoTerminal}>
+            {t("conversation.pending.terminal")}
+          </button>
+        )}
+        <button type="button" className="primary" disabled={!canPressSubmit} onClick={onSubmit}>
           {t("conversation.ask.submit")}
-        </Button>
+        </button>
       </div>
     </div>
   );
@@ -151,13 +134,9 @@ export function QuestionCard({
 
 /** A radio dot or a checkbox square, drawn rather than a native input so the whole row is the target. */
 function Indicator({ kind, on }: { kind: "dot" | "box"; on: boolean }): ReactNode {
-  const shape = kind === "dot" ? "rounded-full" : "rounded-[3px]";
   return (
-    <span
-      aria-hidden="true"
-      className={`mt-0.5 flex size-3.5 shrink-0 items-center justify-center border ${shape} ${on ? "border-foreground bg-foreground" : "border-border"}`}
-    >
-      {on && (kind === "dot" ? <span className="bg-background size-1.5 rounded-full" /> : <CheckIcon className="text-background size-2.5" />)}
+    <span aria-hidden="true" className={`req-card-mark ${kind}`}>
+      {on && kind === "box" && <CheckIcon />}
     </span>
   );
 }

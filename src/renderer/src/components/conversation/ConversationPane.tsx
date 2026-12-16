@@ -80,6 +80,8 @@ export interface ConversationPaneProps {
   /** Opens a file a SendUserFile row names, once main has resolved it (App: media in the viewer,
    *  anything else as a file tab). Absent, the row's file names are plain text. */
   onOpenPath?: (path: string) => void;
+  /** The session's account, which a request card names as the one that asks. */
+  accountLabel?: string | undefined;
   /** What the session's sandboxed start warned about (SessionInfo.sandboxWarnings, Task E fix round 3), said in the line
    *  above the thread. Absent for a session outside the sandbox or with nothing to say. */
   sandboxWarnings?: readonly SandboxStartWarning[];
@@ -441,6 +443,7 @@ export function ConversationPane({
   schedState = null,
   cwd,
   onOpenPath,
+  accountLabel,
   sandboxWarnings
 }: ConversationPaneProps): ReactNode {
   const { t } = useI18n();
@@ -1273,6 +1276,7 @@ export function ConversationPane({
       sessionId={sessionId}
       request={chatBanner.request}
       provider={chat === null ? "codex" : chat.provider}
+      accountLabel={accountLabel}
     />
   ) : chatBanner.kind === "error" ? (
     <ChatNotice text={t("chat.notice.error", { message: chatBanner.message })} />

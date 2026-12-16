@@ -51,3 +51,66 @@ export function describeToolRequest(tool: string, input: unknown): ToolRequestSu
       return null
   }
 }
+
+/** What a request would do, which is the question its card asks. `action` is an ACP request of no particular kind, and
+ *  `tool` any tool not known here, which the card names. */
+export type ApprovalAsk = 'edit' | 'command' | 'read' | 'delete' | 'move' | 'web' | 'action' | 'tool'
+
+/** From the request's tool: Claude's tool names, Codex's two (codexProtocol.ts) or an ACP tool call's kind. */
+export function approvalAskOf(tool: string): ApprovalAsk {
+  switch (tool) {
+    case 'Edit':
+    case 'Write':
+    case 'MultiEdit':
+    case 'NotebookEdit':
+    case 'apply_patch':
+    case 'edit':
+      return 'edit'
+    case 'Bash':
+    case 'PowerShell':
+    case 'shell':
+    case 'execute':
+      return 'command'
+    case 'Read':
+    case 'Glob':
+    case 'Grep':
+    case 'read':
+    case 'search':
+      return 'read'
+    case 'WebFetch':
+    case 'WebSearch':
+    case 'fetch':
+      return 'web'
+    case 'delete':
+    case 'move':
+      return tool
+    // ACP's kinds that say nothing of what is done; `tool` is a request with no kind (host/acpPermissions.ts)
+    case 'think':
+    case 'switch_mode':
+    case 'other':
+    case 'tool':
+      return 'action'
+    default:
+      return 'tool'
+  }
+}
+
+export interface ApprovalLine {
+  text: string
+  /** `sub`: less to the point than the line beside it. `add`, `del`: an edit's new and old text. */
+  tone?: 'sub' | 'add' | 'del'
+}
+
+/** A request's lines as its card draws them: the command or the path stands out, and an edit's two sides are marked. */
+export function approvalLinesOf(about: ToolRequestSummary): ApprovalLine[] {
+  const { tool, lines } = about
+  // A command's own description (describeToolRequest), and the title an ACP file request puts above its paths
+  const sub = tool === 'Bash' || tool === 'PowerShell' ? 1 : ['edit', 'read', 'delete', 'move'].includes(tool) && lines.length > 1 ? 0 : -1
+  const marked = tool === 'Edit' || tool === 'apply_patch'
+  return lines.map((text, i): ApprovalLine => {
+    if (i === sub) return { text, tone: 'sub' }
+    if (marked && text.startsWith('-')) return { text, tone: 'del' }
+    if (marked && text.startsWith('+')) return { text, tone: 'add' }
+    return { text }
+  })
+}
