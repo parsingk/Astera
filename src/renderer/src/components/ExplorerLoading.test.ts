@@ -24,10 +24,15 @@ describe('RowLoading — 폴더 행의 인라인 로딩 표시', () => {
 })
 
 describe('RootReading — 루트 첫 읽기가 느릴 때', () => {
-  it('느리다고 판정되면 "폴더를 읽는 중" 을 스피너와 함께 보인다', () => {
+  // 큰 폴더나 잠든 공유 폴더가 멈춘 것처럼 보이지 않게, 작은 고리 한 줄 대신 가운데에 통통 튀는 점 셋을 둔다
+  it('느리다고 판정되면 통통 튀는 점 셋과 "폴더를 읽는 중" 을 보인다', () => {
     const html = renderToStaticMarkup(React.createElement(RootReading, { slow: true }))
     expect(html).toContain('explorer.dir.reading')
-    expect(html).toContain('loading-spinner')
+    expect(html).toContain('class="loading-dots large"')
+    expect(html.match(/<i><\/i>/g)).toHaveLength(3)
+    expect(html).not.toContain('loading-spinner')
+    expect(html).toContain('role="status"')
+    expect(html).toContain('fx-reading-block')
   })
 
   // 빠른 폴더에서 한 프레임 깜빡이는 문구를 막는다 — 기다림이 ROOT_SLOW_MS 를 넘어야 보인다

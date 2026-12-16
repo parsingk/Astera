@@ -1887,7 +1887,8 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 /* The first page of a list still loading — the dots on their own row, centred. Text-align does not
    centre them (the indicator is a flex box, not an inline glyph), hence the flex row. */
 .history-loading { display: flex; justify-content: center; padding: 14px 12px; }
-/* Three dots taking turns, for the two lists in the history panel (HistoryBrowser's LoadingDots).
+/* Three dots taking turns, for the two lists in the history panel (HistoryBrowser's LoadingDots), and
+   larger (.large) in the explorer while a folder's first read is slow (ExplorerLoading.tsx's RootReading).
    **Not the shared .loading-spinner**: a 14px ring is what the app puts in an overlay or on a button,
    and what is missing here is a row — a short line of dots sits in the gap the list is about to fill.
    **A new keyframe is right here** even though cm-spin exists: this is not a rotation, so there is
@@ -1899,6 +1900,10 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 .loading-dots i:nth-child(2) { animation-delay: .15s; }
 .loading-dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes cm-bounce { 0%, 70%, 100% { transform: none; opacity: .35; } 35% { transform: translateY(-5px); opacity: 1; } }
+/* The explorer's: the same rhythm and turns, bigger dots and a higher hop, so it reads on its own in an empty panel */
+.loading-dots.large { gap: 7px; height: 24px; }
+.loading-dots.large i { width: 8px; height: 8px; animation-name: cm-bounce-lg; }
+@keyframes cm-bounce-lg { 0%, 70%, 100% { transform: none; opacity: .35; } 35% { transform: translateY(-9px); opacity: 1; } }
 /* the per-project list */
 .project-group { border-bottom: 1px solid var(--line-soft); }
 /* 그룹 헤더라 .worktree-row/.session-row 와 같은 종류의 행이 아니다 — --row-pad-y 를 걸지 않은 게 빠뜨린 게 아니다 */
@@ -2775,11 +2780,15 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 }
 .fx-note { padding: 2px 8px; font-size: 12px; color: var(--text-faint); white-space: nowrap; }
 /* Loading states (ExplorerLoading.tsx): the small shared spinner after a folder's name while its children
-   are read, and the "Reading folder…" line when the root's first read is slow */
+   are read, the spinner line of a slow delete or paste (.fx-reading), and the large bouncing dots with
+   "Reading folder…" under them when the root's first read is slow (.fx-reading-block) */
 .fx-row-loading { flex-shrink: 0; margin-left: 4px; }
 /* The refresh icon turns while the root is read again (a refresh keeps the tree on screen, so nothing else moves) */
 .fx-refreshing { transform-origin: 50% 50%; animation: cm-spin .8s linear infinite; }
 .fx-reading { display: flex; align-items: center; gap: 6px; padding-left: 12px; }
+/* In the tree this is the rootReading row: padding, dots, gap and the 16px line add up to explorerRows.ts's
+   ROOT_READING_H (160), so change them together */
+.fx-reading-block { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 96px 12px 12px; font-size: 12px; line-height: 16px; color: var(--text-faint); text-align: center; }
 /* git status could not be checked — the kept badges are the last answer, so they are dimmed */
 .fx-git-stale { flex: none; overflow: hidden; text-overflow: ellipsis; }
 .fx-tree.git-stale .fx-git-mark,
@@ -2809,6 +2818,8 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 .fx-empty .empty { padding: 0; }
 .fx-empty .git-picker-menu { position: static; box-shadow: none; min-width: 0; width: 100%; }
 .fx-empty-sub { font-size: 11px; color: var(--text-faint); }
+/* A tab's project being checked from the empty explorer: the dots over the note and the list, not far down the panel */
+.fx-empty .fx-reading-block { align-self: stretch; padding: 12px 0; }
 
 /* tree selection and inline editing */
 /* Tree selection — a background alone overlaps :hover in luminance and multi-selection does not read.

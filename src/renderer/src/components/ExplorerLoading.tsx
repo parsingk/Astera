@@ -48,15 +48,20 @@ export function FileOpStatusLine({ status }: { status: FileOpStatus | null }): R
 }
 
 /** What the tree shows while the root's first read is still out. Nothing until it has taken longer
- *  than ROOT_SLOW_MS (the caller decides that — `slow`), then "Reading folder…" with the spinner, so a
- *  big folder or a shared drive never looks like an empty or frozen explorer. */
+ *  than ROOT_SLOW_MS (the caller decides that — `slow`), then the history panel's bouncing dots, large and
+ *  centred, with "Reading folder…" under them, so a big folder or a shared drive never looks like an empty
+ *  or frozen explorer. In the tree it is the rootReading row, ROOT_READING_H tall (explorerRows.ts). */
 export function RootReading({ slow }: { slow: boolean }): React.JSX.Element | null {
   const { t } = useI18n()
   if (!slow) return null
   return (
-    <div className="fx-note fx-reading" role="status">
-      <span className="loading-spinner small" aria-hidden="true" />
-      {t('explorer.dir.reading')}
+    <div className="fx-reading-block" role="status">
+      <span className="loading-dots large" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span>{t('explorer.dir.reading')}</span>
     </div>
   )
 }
