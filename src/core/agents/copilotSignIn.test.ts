@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { accountFields } from './agentAccount'
+import { absPath } from '../testPaths'
 import { copilotAcpArgs, copilotAsksByDefault, copilotLoginOf, copilotTrusts } from './copilotSignIn'
 
 let home = ''
@@ -74,14 +75,19 @@ describe('what a Copilot folder asks by itself', () => {
 describe('whether Copilot asks if a folder can be trusted', () => {
   // Measured (1.0.128, Windows): a folder under a trusted one, and one written in another case, are not asked about
   it('does not for a folder on its list or under one', async () => {
+    write('config.json', config({ trustedFolders: [absPath('work', 'app')] }))
+    expect(await copilotTrusts(home, absPath('work', 'app'), 'win32')).toBe(true)
+    expect(await copilotTrusts(home, absPath('work', 'APP', 'src'), 'win32')).toBe(true)
+    expect(await copilotTrusts(home, absPath('work', 'app2'), 'win32')).toBe(false)
+    expect(await copilotTrusts(home, absPath('work'), 'win32')).toBe(false)
+    expect(await copilotTrusts(home, absPath('work', 'app', 'src'), 'linux')).toBe(true)
+    expect(await copilotTrusts(home, absPath('work', 'APP'), 'linux')).toBe(false)
+  })
+
+  // Only Windows takes both separators
+  it.runIf(process.platform === 'win32')('does not for one written with the other separator', async () => {
     write('config.json', config({ trustedFolders: ['F:\\work\\app'] }))
-    expect(await copilotTrusts(home, 'F:\\work\\app', 'win32')).toBe(true)
     expect(await copilotTrusts(home, 'f:/work/APP/src', 'win32')).toBe(true)
-    expect(await copilotTrusts(home, 'F:\\work\\app2', 'win32')).toBe(false)
-    expect(await copilotTrusts(home, 'F:\\work', 'win32')).toBe(false)
-    write('config.json', config({ trustedFolders: ['/work/app'] }))
-    expect(await copilotTrusts(home, '/work/app/src', 'linux')).toBe(true)
-    expect(await copilotTrusts(home, '/work/APP', 'linux')).toBe(false)
   })
 
   it('does for every folder when there is no list to read', async () => {
