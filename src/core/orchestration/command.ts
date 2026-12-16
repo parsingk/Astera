@@ -1796,6 +1796,12 @@ export function acpStartRefusal(e: unknown): Reply {
     if (message.startsWith(`${prefix}:`)) return { status: 409, body: { error: message, code: prefix } }
   if (code === 'NOT_FOUND') return notFound(message)
   if (message.startsWith('CWD_MISSING')) return { status: 400, body: { error: message, code: 'CWD_MISSING' } }
+  // An Antigravity account signs in from a session of its own: `agy` typed in a terminal signs in the PC's (agyAccount.ts)
+  if (code === 'AUTH_REQUIRED' && typeof agent === 'string' && (e as { agentId?: unknown }).agentId === 'google-antigravity')
+    return {
+      status: 424,
+      body: { error: `${agent} needs you to sign in. Open a terminal session with it in Astera, sign in there, then try again.`, code, agent, agentId: 'google-antigravity' }
+    }
   if (typeof code === 'string' && typeof agent === 'string')
     return {
       status: 424,

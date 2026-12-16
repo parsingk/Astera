@@ -164,7 +164,7 @@ describe('renaming a session tab', () => {
       })
     )
   const agent = (over: Partial<Extract<WorkbenchTab, { kind: 'session' }>> = {}): WorkbenchTab =>
-    session({ tabId: 'session:agt_0123456789ab', sessionId: 'agt_0123456789ab', title: 'OpenCode 계정', hint: 'Fix the login', renamable: true, renameValue: 'Fix the login', ...over })
+    session({ tabId: 'session:agt_0123456789ab', sessionId: 'agt_0123456789ab', title: 'astera', logo: 'opencode', renamable: true, ...over })
 
   it('a double-click renames a local session’s tab and an agent session’s, never a Runtime’s or another kind', () => {
     expect(renamesOnDoubleClick(session({ renamable: true }))).toBe(true)
@@ -177,20 +177,25 @@ describe('renaming a session tab', () => {
     expect(tabs).toContain('onDoubleClick={renamesOnDoubleClick(tab) ? () => onRenameStart(tab.tabId) : undefined}')
   })
 
-  it('an agent tab’s editor starts from the session’s name, never the agent’s label', () => {
-    const html = renderRenaming([agent()], 'session:agt_0123456789ab')
-    expect(html).toMatch(/<input class="tab-title-edit"[^>]* value="Fix the login"/)
-    expect(html).not.toContain('value="OpenCode 계정"')
-    expect(renderRenaming([agent({ renameValue: '' })], 'session:agt_0123456789ab')).toMatch(/<input class="tab-title-edit"[^>]* value=""/)
-  })
-
-  it('an agent tab being renamed shows the editor alone, as a Claude tab does, and its title after it otherwise', () => {
-    expect(renderRenaming([agent()], 'session:agt_0123456789ab')).not.toContain('tab-hint')
-    expect(renderRenaming([agent()], 'session:other')).toContain('<span class="tab-hint">Fix the login</span>')
-  })
-
-  it('a Claude tab’s editor starts from its label, as before', () => {
+  it('a tab’s editor starts from its label, a Claude tab’s and an agent’s alike', () => {
     expect(renderRenaming([session({ renamable: true })], 'session:s1')).toMatch(/<input class="tab-title-edit"[^>]* value="Worker"/)
+    expect(renderRenaming([agent()], 'session:agt_0123456789ab')).toMatch(/<input class="tab-title-edit"[^>]* value="astera"/)
+  })
+
+  // The person's decision for the agents' screens (2026-12-11 design, "아이콘은 실제 로고를 쓴다"), which the tab had missed:
+  // its logo stands after the account's colour, which a Claude tab shows alone and which gives way to the same two marks
+  it('an agent’s tab shows its colour, the spinner or the needs-you mark as a Claude tab does, with its logo after it', () => {
+    const dot = '<span class="tab-dot" style="background:#888"></span>'
+    expect(render([session()])).toContain(dot)
+    const agy = render([agent({ logo: 'antigravity' })])
+    expect(agy).toContain(`${dot}<span class="provider-badge antigravity"`)
+    expect(render([agent()])).toContain(`${dot}<span class="provider-badge opencode"`)
+    expect(render([agent({ exited: true })])).toContain(`${dot}<span class="provider-badge opencode"`)
+    expect(render([agent({ busy: true })])).toMatch(/<span class="tab-dot busy"[^>]*><\/span><span class="provider-badge opencode"/)
+    expect(render([agent({ needsYou: 'permission' })])).toMatch(/<span class="tab-dot needs-you"[^>]*><\/span><span class="provider-badge opencode"/)
+    // A Claude tab has no logo, and neither has a chat whose agent is not known yet
+    expect(render([session()])).not.toContain('provider-badge')
+    expect(render([agent({ logo: null })])).not.toContain('provider-badge')
   })
 
   it('the pane grid makes a local session’s, an agent terminal’s and a chat session’s tab renamable, and not a Runtime’s', () => {
@@ -198,13 +203,11 @@ describe('renaming a session tab', () => {
     const draw = grid.slice(grid.indexOf('const tabs = l.tabIds'), grid.indexOf("if (ref?.kind === 'record')", grid.indexOf('const tabs = l.tabIds')))
     const branch = (from: string, to: string): string => draw.slice(draw.indexOf(from), draw.indexOf(to, draw.indexOf(from)))
     const term = branch('if (g)', 'const a = ')
-    expect(term).toContain('...agentTabLabel(g, t)')
+    expect(term).toContain('...agentTabDraw(g)')
     expect(term).toContain('renamable: true')
-    expect(term).toContain('renameValue: agentRenameValue(g)')
     expect(term).not.toContain('remote: true')
     const chat = branch('if (a)', 'const r = ')
     expect(chat).toContain('renamable: true')
-    expect(chat).toContain('renameValue: agentRenameValue(a)')
     expect(chat).toContain('needsYou: acpTabNeedsYou(a, acpStatus[a.id])')
     expect(chat).not.toContain('remote: true')
     const runtime = branch('if (r)', 'if (!s) return null')
@@ -212,7 +215,6 @@ describe('renaming a session tab', () => {
     expect(runtime).not.toContain('renamable')
     const local = draw.slice(draw.indexOf('if (!s) return null'))
     expect(local).toContain('renamable: true')
-    expect(local).not.toContain('renameValue')
   })
 
   it('says a refused rename in every language', () => {

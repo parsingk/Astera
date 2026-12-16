@@ -33,22 +33,22 @@ describe('SessionAccountSelect', () => {
     expect(sessionPickOptions(groups, tko as never).map(({ value, label, group, meta, disabled }) => ({ value, label, group, meta, disabled }))).toEqual([
       { value: 'account:a1', label: 'Work', group: 'Claude', meta: undefined, disabled: undefined },
       { value: 'account:a2', label: 'Codex main', group: 'Codex', meta: undefined, disabled: undefined },
-      { value: 'agent:ext_0000000a', label: 'Antigravity 계정', group: 'Antigravity(Gemini)', meta: 'gemini-weekly 86% 남음 · 12/17 리셋', disabled: false },
-      { value: 'agent:ext_0000000b', label: 'Antigravity (work) 계정', group: 'Antigravity(Gemini)', meta: undefined, disabled: false },
-      { value: 'agent:ext_0000000c', label: 'OpenCode 계정', group: 'OpenCode', meta: '못 찾음', disabled: true },
-      { value: 'agent:ext_0000000d', label: 'Copilot 계정', group: '직접 등록한 에이전트', meta: undefined, disabled: false }])
+      { value: 'agent:ext_0000000a', label: 'Antigravity', group: 'Antigravity(Gemini)', meta: 'gemini-weekly 86% 남음 · 12/17 리셋', disabled: false },
+      { value: 'agent:ext_0000000b', label: 'Antigravity (work)', group: 'Antigravity(Gemini)', meta: undefined, disabled: false },
+      { value: 'agent:ext_0000000c', label: 'OpenCode', group: 'OpenCode', meta: '못 찾음', disabled: true },
+      { value: 'agent:ext_0000000d', label: 'Copilot', group: '직접 등록한 에이전트', meta: undefined, disabled: false }])
   })
-  it('shows the picked agent with its kind beside it, and no CLI anywhere', () => {
+  it('shows the picked agent by its name, and no CLI anywhere', () => {
     const html = renderToStaticMarkup(React.createElement(SessionAccountSelect, { groups, value: { kind: 'agent', id: 'ext_0000000a' }, onChange: () => {} }))
-    expect(html).toContain('Antigravity 계정')
-    expect(html).toContain('<span class="sel-trigger-meta">이 PC의 Google 로그인</span>')
+    expect(html).toContain('Antigravity')
+    expect(html).not.toContain('sel-trigger-meta')
     expect(html).not.toContain('session-pick-kind')
     expect(html).not.toMatch(/\bCLI\b/)
   })
-  it('puts the sign-in text inside the box for Antigravity, OpenCode and a custom agent, and none for an account', () => {
+  it('says inside the box that an agent is one a person registered, and nothing for an account, Antigravity’s and OpenCode’s included', () => {
     const by = Object.fromEntries(sessionPickOptions(groups, tko as never).map((o) => [o.value, o.triggerMeta]))
-    expect(by['agent:ext_0000000a']).toBe('이 PC의 Google 로그인')
-    expect(by['agent:ext_0000000c']).toBe('이 PC의 OpenCode 로그인')
+    expect(by['agent:ext_0000000a']).toBeUndefined()
+    expect(by['agent:ext_0000000c']).toBeUndefined()
     expect(by['agent:ext_0000000d']).toBe('직접 등록한 에이전트')
     expect(by['account:a1']).toBeUndefined()
     expect(by['account:a2']).toBeUndefined()

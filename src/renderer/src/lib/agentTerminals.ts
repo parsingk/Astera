@@ -7,9 +7,9 @@
 import { isAgentTerminalId, TERMINAL_PRESETS } from '../../../core/agentTerminals/ids'
 import { presetOf, type ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { sessionTab } from '../../../core/panes/tabId'
-import type { Message, MessageKey, MessageParams } from '../../../core/i18n'
+import type { Message } from '../../../core/i18n'
 import type { AgentTerminalInfo, AgentTerminalState } from '../../../core/types'
-import { acpRefusalMessage, closeAcpSession, type AcpCall } from './acpSessions'
+import { acpRefusalMessage, agentTabTitle, closeAcpSession, type AcpCall } from './acpSessions'
 import { modelOf, sameModel, type TabModel } from './modelProfilesText'
 import { sendAcceptingModelChange, type ModelChangeConfirm } from './modelProfileChange'
 import { callErrorText } from './remoteSessions'
@@ -54,9 +54,10 @@ export interface AgentTerminalRow {
 }
 
 /** An agent terminal session's tab as the app holds it: its tab is `key` (`sessionTab(sessionId)`). `termId` is the
- *  terminal its body types into, the session id itself (R6). `name` is the agent's registration name, the tab's label;
- *  `title` the session's, its second text. `route` is the folder its calls go through (one main allows: the folder it was
- *  started in, or the one its row was listed through), never taken from a row after the tab opened. */
+ *  terminal its body types into, the session id itself (R6). `name` is the agent's registration name; `title` the one the
+ *  session was started with, null for most (agentTabTitle names the tab). `route` is the folder its calls go through
+ *  (one main allows: the folder it was started in, or the one its row was listed through), never taken from a row after
+ *  the tab opened. */
 export interface AgentTerminalTab {
   key: string
   sessionId: string
@@ -69,7 +70,9 @@ export interface AgentTerminalTab {
   state: SessionState
   prompt: AgentTerminalPrompt
   route: string
-  /** The name a person gave the session (release step 7, the Host's `customTitle`), the tab's label alone while set.
+  /** The id of the registration it runs, whose colour its tab has. */
+  registration?: string
+  /** The name a person gave the session (release step 7, the Host's `customTitle`), the tab's name while set.
    *  Absent or null for none. */
   customTitle?: string | null
   /** The Host's row says this session never reports its state (`sources.status` is `'none'`), so a send from the app can
@@ -124,6 +127,7 @@ export function agentTerminalTabOf(row: AgentTerminalRow, termId: string, route:
     state: stateOf(row.state),
     prompt: null,
     route,
+    registration: row.agent.instanceId,
     ...(customTitle !== null ? { customTitle } : {}),
     ...(isRecord(row.sources) && row.sources.status === 'none' ? { statusless: true as const } : {}),
     ...(row.skipsChecks === true ? { skipsChecks: true as const } : {}),
@@ -149,7 +153,8 @@ export function agentTerminalTabOfHeld(info: AgentTerminalInfo, regs: readonly E
     alive: true,
     state: 'unknown',
     prompt: null,
-    route
+    route,
+    registration: info.agentId
   }
 }
 
@@ -164,17 +169,18 @@ const sameTab = (a: AgentTerminalTab, b: AgentTerminalTab): boolean =>
   a.state === b.state &&
   a.prompt === b.prompt &&
   a.route === b.route &&
+  a.registration === b.registration &&
   (a.customTitle ?? null) === (b.customTitle ?? null) &&
   a.statusless === b.statusless &&
   a.skipsChecks === b.skipsChecks &&
   sameModel(a.model, b.model)
 
-/** A tab after main's push for its session: its state, its prompt and whether it lives. A push carries the agent's title
- *  only now and then, so one without keeps the tab's; the name a person gave the session (release step 7) is set or
- *  cleared (null) by a push that carries it, and kept through one from an older Host, which does not. An OpenCode
- *  session's model profile is the same (Task 12 real run): a push sets it, or clears it with null, so the status bar
- *  follows a resume made anywhere. The tab itself when the push is another session's or changes nothing (each push is the
- *  current state: two in a row can be the same). */
+/** A tab after main's push for its session: its state, its prompt and whether it lives. A title the agent reports of
+ *  itself is not taken: a Claude or Codex tab's name does not follow its CLI either. The name a person gave the session
+ *  (release step 7) is set or cleared (null) by a push that carries it, and kept through one from an older Host, which
+ *  does not. An OpenCode session's model profile is the same (Task 12 real run): a push sets it, or clears it with null,
+ *  so the status bar follows a resume made anywhere. The tab itself when the push is another session's or changes nothing
+ *  (each push is the current state: two in a row can be the same). */
 export function withAgentState(tab: AgentTerminalTab, s: AgentTerminalState): AgentTerminalTab {
   if (s.id !== tab.sessionId) return tab
   const next: AgentTerminalTab = {
@@ -182,7 +188,6 @@ export function withAgentState(tab: AgentTerminalTab, s: AgentTerminalState): Ag
     state: s.state,
     prompt: s.prompt,
     alive: s.alive,
-    ...(s.title !== undefined ? { title: s.title } : {}),
     ...(s.customTitle !== undefined ? { customTitle: nameOf(s.customTitle) } : {})
   }
   if (s.model !== undefined) {
@@ -238,33 +243,16 @@ export function openAgentTab(prev: readonly AgentTerminalTab[], tab: AgentTermin
   return sameTab(open, next) ? (prev as AgentTerminalTab[]) : prev.map((a) => (a.sessionId === tab.sessionId ? next : a))
 }
 
-/** What the tab bar draws for an agent terminal: the agent's name as its label, the session's title as its second text, a
- *  spinner while it works, a mark while it waits on a permission or a question, struck through once it ended. */
-export function agentTabDraw(tab: AgentTerminalTab): { title: string; hint: string | null; busy: boolean; exited: boolean; needsYou: AgentTerminalPrompt } {
+/** What the tab bar draws for an agent terminal: its name, its agent's logo, a spinner while it works, a mark while it
+ *  waits on a permission or a question, struck through once it ended. */
+export function agentTabDraw(tab: AgentTerminalTab): { title: string; logo: AgentTerminalPreset; busy: boolean; exited: boolean; needsYou: AgentTerminalPrompt } {
   return {
-    title: tab.name,
-    hint: tab.title || null,
+    title: agentTabTitle(tab),
+    logo: tab.preset,
     busy: tab.alive && tab.state === 'working',
     exited: !tab.alive,
     needsYou: tab.alive && tab.state === 'waiting' ? tab.prompt : null
   }
-}
-
-/** What an agent session's tab shows as its name (release step 7), terminal or chat alike in its rule: the name a person
- *  gave it alone, else the label of its agent's item in New Session's account list (R16) with the session's title after
- *  it, quieter. `t` is the app's words. */
-export function agentTabLabel(
-  tab: { customTitle?: string | null; title: string | null; name: string },
-  t: (key: MessageKey, params?: MessageParams) => string
-): { title: string; hint: string | null } {
-  if (tab.customTitle) return { title: tab.customTitle, hint: null }
-  return { title: t('session.pick.agentAccount', { name: tab.name }), hint: tab.title || null }
-}
-
-/** What an agent session's tab editor starts from (release step 7), terminal or chat: the name a person gave it, else the
- *  session's title, else nothing; never the agent's label, which is no name of the session. */
-export function agentRenameValue(tab: { customTitle?: string | null; title: string | null }): string {
-  return tab.customTitle || tab.title || ''
 }
 
 /** A name for an agent session (release step 7), terminal or chat: the Host's `agent-rename` through the folder its tab's

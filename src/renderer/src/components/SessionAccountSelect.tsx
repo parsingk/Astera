@@ -25,12 +25,12 @@ export function sessionPickOptions(groups: readonly PickGroup[], t: T): SelectOp
       const usage = pickUsageSummary(it.usage)
       out.push({
         value,
-        label: t('session.pick.agentAccount', { name: it.name }),
+        label: it.name,
         icon: <AgentBadge kind={g.kind as 'antigravity' | 'opencode' | 'custom'} />,
         group: groupLabel(g.kind, t),
         meta: it.missing ? t('session.pick.missing') : it.untrusted === true ? t('agents.trust.needed') : it.unverified === true ? t('session.pick.unverified') : usage ? t(usage.key, usage.params) : undefined,
         disabled: it.disabled,
-        triggerMeta: g.kind === 'antigravity' ? t('session.pick.signin.antigravity') : g.kind === 'opencode' ? t('session.pick.signin.opencode') : t('session.pick.group.custom')
+        triggerMeta: g.kind === 'custom' ? t('session.pick.group.custom') : undefined
       })
     }
   }

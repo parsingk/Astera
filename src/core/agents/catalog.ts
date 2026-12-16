@@ -87,7 +87,8 @@ function acpCaps(id: string): AgentCapabilities {
     configOptions: cap(id, 'configOptions', true),
     // OpenCode's own reports (ACP prompt results, and its store for terminals) give usage; the other ACP agents report none.
     usage: id === 'opencode' ? cap(id, 'usage', true, 'reported' as const) : cap(id, 'usage', false, 'unavailable' as const),
-    accountSelection: cap(id, 'accountSelection', false),
+    // Only Antigravity has accounts of its own in Astera (agyAccount.ts); OpenCode needs none, and the others run on their own sign-in.
+    accountSelection: cap(id, 'accountSelection', id === 'google-antigravity'),
     accountRolling: cap(id, 'accountRolling', false),
     // Only Antigravity's terminal sessions are built to wait out a limit; with no real record it reads unverified, and the other ACP agents report no quota.
     limitResume: cap<boolean>(id, 'limitResume', id === 'google-antigravity', undefined, id === 'google-antigravity' ? LIMIT_RESUME_PREVIEW : 'the agent reports no quota'),

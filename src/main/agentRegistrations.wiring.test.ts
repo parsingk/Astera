@@ -31,9 +31,7 @@ describe('registered agents wiring', () => {
   })
   // Ruling R3 and the custom agents design: what the search registers is signed before the file holds it
   it('the agent search signs what it registers before it saves', () => {
-    expect(core).toContain(
-      'set: async (n) => { await agentRegistrations.signDetected(appSettings.getReviewerSettings(), n); return agentRegistrations.setSettings(n) }'
-    )
+    expect(core).toContain('change: (fn) => agentRegistrations.detected(fn)')
     expect(core).not.toContain('set: (n) => appSettings.setReviewerSettings(n)')
   })
   it('ipc answers the settings API from core, checking what the renderer sends', () => {

@@ -160,10 +160,16 @@ export class HistoryIndex {
     cwdCache?: CwdStore,
     /** `watch`: a test seam, node's fs.watch when left out. `log`: where a closed watch is told. */
     private watchDeps: { watch?: typeof fsWatch; log?: (m: string) => void; exists?: (dir: string) => boolean } = {},
-    /** Agents whose conversations are rows beside the accounts' (never accounts themselves, never deleted). */
-    private agentSources: AgentHistorySource[] = []
+    /** Agents whose conversations are rows beside the accounts' (never accounts themselves, never deleted). A function is
+     *  asked at the first use and after each reload(): an Antigravity account added or removed changes the list. */
+    private sourcesOf: AgentHistorySource[] | (() => AgentHistorySource[]) = []
   ) {
     this.store = cwdCache ?? new MemoryCwdStore()
+  }
+
+  private sources: AgentHistorySource[] | null = null
+  private get agentSources(): AgentHistorySource[] {
+    return (this.sources ??= typeof this.sourcesOf === 'function' ? this.sourcesOf() : this.sourcesOf)
   }
 
   // The narrow interface handed to a strategy — ownership of the cache and file traversal stays here
@@ -217,6 +223,7 @@ export class HistoryIndex {
 
   private async doReload(): Promise<void> {
     await this.closeWatchers()
+    this.sources = null
     this.invalidate()
     await this.startWatcher()
     this.emitUpdated()

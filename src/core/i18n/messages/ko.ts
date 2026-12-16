@@ -1380,6 +1380,7 @@ export const ko = {
   'session.spawn.enforce.acpAgent': 'Enforce 모드에는 OS 격리가 필요한데, 외부 에이전트 세션에는 그것이 없습니다.',
   'session.spawn.enforce.agentTerminal': 'Enforce 모드에는 OS 격리가 필요한데, 에이전트 터미널 세션에는 그것이 없습니다.',
   'session.spawn.signIn': '{agent}에 로그인해야 합니다. 터미널에서 그 명령을 실행해 로그인한 뒤 다시 시도하세요.',
+  'session.spawn.signInSession': '{agent}에 로그인해야 합니다. 이 계정으로 터미널 세션을 열어 로그인한 뒤 다시 시도하세요.',
   'session.spawn.agentFailed': '{agent}을(를) 시작하지 못했습니다({code}).',
   // The sandbox's refusals (sandbox design §6, E5): `SANDBOX_UNAVAILABLE: <code>` (core/sandbox/unavailable.ts)
   'session.spawn.sandbox.windowsSetup': '이 Codex 계정은 Windows sandbox가 설정되지 않았습니다. 설정하기를 누르면 관리자 확인 창이 한 번 뜹니다. Codex가 이 계정의 기본 sandbox를 elevated로 기록하지만 Astera가 그 줄을 다시 지우므로, sandbox 세션만 이것을 씁니다.',
@@ -2266,6 +2267,8 @@ export const ko = {
   'account.add.copySettingsLabel': '기본 계정에서 설정 가져오기',
   'account.add.loginHintClaude': '로그인은 세션 터미널에서 /login으로 진행합니다.',
   'account.add.loginHintCodex': '로그인은 세션 터미널에서 codex 로그인 안내에 따라 진행합니다.',
+  'account.add.loginHintAntigravity':
+    '로그인은 이 계정으로 연 세션 터미널에서 구글 로그인 안내에 따라 진행합니다.',
   'account.add.syncFailed': '계정은 추가됐지만 설정 가져오기에 실패했습니다: {detail}',
   'account.import.title': '계정 가져오기',
   'account.import.button': '가져오기',
@@ -2297,6 +2300,23 @@ export const ko = {
   // The Message key accountLogout in core.ts returns. account.logout.failed (above) is the outer template that
   // slots this value into {detail}, so the two cannot share a name — it was split into the
   // account.error.* namespace, alongside account.error.raw.
+  'account.agy.pcLogin':
+    '이 PC의 Antigravity',
+  'account.agy.mergeNote':
+    'GEMINI.md, AGENTS.md, 스킬과 규칙, MCP 서버, 설정 파일을 합칩니다. 같은 항목은 원본 값으로 덮어쓰고, 이 계정에만 있는 항목과 신뢰한 폴더는 남습니다. 로그인과 대화 기록은 복사하지 않습니다.',
+  'account.agy.inUse':
+    '이 계정으로 돌아가는 작업이 있어 등록을 해제할 수 없습니다: {titles}',
+  'account.agy.inUseUnknown':
+    '이 계정으로 돌아가는 세션이 있는지 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
+  'account.agy.logoutWarning':
+    '로그아웃하면 이 계정의 Google 로그인이 지워져 다시 로그인해야 합니다.',
+  'account.agy.logoutWarningPc':
+    '로그아웃하면 이 PC의 Antigravity 로그인이 지워집니다. Astera 밖에서 쓰던 Antigravity도 다시 로그인해야 합니다.',
+  'account.agy.notInstalled':
+    'Antigravity를 찾지 못했습니다. 설치한 뒤 설정 › 에이전트에서 ‘다시 찾기’를 눌러 주세요.',
+  'account.agy.hostOld':
+    '아직 이전 버전의 호스트가 실행 중이라, 이 계정으로 시작해도 이 PC의 로그인으로 열립니다. 아래 상태 표시줄의 ‘호스트 업데이트’를 눌러 다시 시작한 뒤 추가해 주세요.',
+  'account.agy.nameTooLong': '이름은 {max}자까지 쓸 수 있습니다.',
   'account.error.raw': '{detail}',
   'account.error.logoutFailed': '로그아웃 실패',
   // AccountPanel.tsx — default-account settings sync. A destructive action that overwrites the target account's settings.
@@ -2345,10 +2365,7 @@ export const ko = {
   'session.kind.chat': '대화',
   'session.pick.usage': '{bucket} {percent}% 남음 · {date} 리셋',
   'session.pick.usageReset': '{bucket} 리셋됨 · 아직 확인 안 함',
-  'session.pick.agentAccount': '{name} 계정',
   'session.pick.group.custom': '직접 등록한 에이전트',
-  'session.pick.signin.antigravity': '이 PC의 Google 로그인',
-  'session.pick.signin.opencode': '이 PC의 OpenCode 로그인',
   'session.pick.missing': '못 찾음',
   'session.pick.unverified': '미검증',
   'settings.agentAccounts.hide': '목록에서 빼기',
@@ -2486,6 +2503,8 @@ export const ko = {
   'session.resume.confirm': '이어하기',
   // Release step 7, Task 6: 세션 이어하기 to another agent (a new session briefed by the continue memo)
   'session.resume.otherAgent': '{agent}로 새로 시작합니다. 작업, 바뀐 파일, 미완료, 최근 대화 요약만 넘깁니다.',
+  'session.resume.otherAgentAccount':
+    '이 대화는 다른 계정에 있습니다. ‘{account}’ 계정에서 새로 시작하고, 작업, 바뀐 파일, 미완료, 최근 대화 요약만 넘깁니다.',
   'session.resume.nothingToCarry': '이어 갈 대화 내용이 없습니다',
   'session.resume.entryGone': '이 대화가 기록에 더는 없어서 아무것도 시작하지 않았습니다.',
   'session.resume.pointerMangled': '이어 갈 내용을 {agent}에 넘기지 못해서 아무것도 시작하지 않았습니다.',

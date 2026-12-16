@@ -207,6 +207,10 @@ const RECORDS: readonly EvidenceRecord[] = [
   ...(['src/core/agentTerminals/limitResume.test.ts', 'src/host/agentLimitResume.test.ts'] as const).map((ref): EvidenceRecord => ({
     agentId: 'google-antigravity', capability: 'limitResume', evidence: { kind: 'contract', ref, date: '2026-12-12', note: 'fake terminal and fake clock; no real agent or account, and no real limit reset' }
   })),
+  // Antigravity accounts (2026-12-16): added, signed in to, picked, signed out of and removed with a stand-in agy; no Google account signed in.
+  ...(['src/main/agyAccounts.test.ts', 'src/core/agentTerminals/launch.test.ts'] as const).map((ref): EvidenceRecord => ({
+    agentId: 'google-antigravity', capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-16', note: 'fake agy; no real Google sign-in in an account folder' }
+  })),
 ]
 
 const CONTRACT_SUITE = 'src/core/orchestration/collabContract.test.ts'

@@ -102,12 +102,24 @@ account. If checkpoint creation fails, Astera falls back to ordinary resume.
 
 ## Use Antigravity and OpenCode
 
-Besides Claude Code and Codex, Astera can run Google Antigravity and OpenCode, with their own
-sign-ins and their own installed programs. To register one, open **Settings → Agents**, find
-**Reviewer**, choose the agent in the preset list next to **Add reviewer**, and click **Add
-reviewer**. Use **Test** to check that Astera can reach it. Astera may also find an installed
-Antigravity or OpenCode by itself and list it in **New session**. A registered agent shows there as
-"{name} account".
+Besides Claude Code and Codex, Astera can run Google Antigravity and OpenCode, each from its own
+installed program.
+
+Antigravity runs on accounts, as Claude Code and Codex do. In the account list of the sidebar, click
+**Add**, choose **Antigravity** and give the account a name. Then start a session on it in a terminal
+and follow Antigravity's own steps to sign in with Google. You can add several, each with its own
+sign-in, settings and conversations in a folder under `.antigravity-accounts` in your home folder. To
+use the sign-in this computer's Antigravity already has, click **Auto-detect** and register it: it is
+marked **default**, and it is the account that the settings import copies from. An account you take out
+of the list keeps its folder, and **Auto-detect** shows it again, not selected. Astera does not move work
+from one Antigravity account to another by itself.
+
+Astera shows who is signed in with Antigravity CLI 1.5.28 or later. Keeping accounts apart uses options
+of that CLI that Google does not document, so an update of it can change this. The sign-in of an account
+you add is kept in a file in its folder, not in the credential store of your operating system.
+
+OpenCode needs no account. Astera finds it by itself and lists it in **New session** and in the account
+list of the sidebar.
 
 In **New session**, pick the agent as the **Account**, then choose **Chat** or **Terminal**. Chat is
 a conversation window; Terminal opens the agent's own interface in a tab. Both can start with
@@ -178,15 +190,15 @@ Each row offers its next step:
   **Official docs**. Astera only shows and copies the command; it never runs it. Run it yourself,
   then click **Search again**.
 - **Search again** looks again for the agent programs installed on this computer. It only asks
-  where they are and starts none of them. An Antigravity or OpenCode it finds is registered.
+  where they are and starts none of them. An OpenCode it finds is registered.
 - **Register** registers an installed agent. Astera first shows what it will run, and saves the
   registration only when you click **Allow to run**.
 - **Confirm**, **Details** and **Test** work as they do under **Settings → Agents → Reviewer**.
   **Test** connects to the agent and keeps the result for its row. Opening the list starts no agent.
 - **Open terminal** opens **New session** on that agent in a terminal, for an Antigravity or
   OpenCode that asks you to sign in.
-- For Claude Code and Codex, **Install** uses Astera's installer and **Accounts** opens **Settings →
-  Accounts**. **+ Add your own** opens the form to register an agent of your own.
+- For Claude Code and Codex, **Install** uses Astera's installer. **Accounts** opens **Settings →
+  Accounts**, for an installed Antigravity with no account too. **+ Add your own** opens the form to register an agent of your own.
 
 The **Account** list in **New session** ends with **Agent list…**, which opens this list over the
 dialog. When you close Settings, the dialog reads the agents again. `astera agents list` gives the
@@ -197,13 +209,12 @@ same states.
 If neither Claude Code nor Codex is installed, Astera opens on a screen that offers to install them.
 Below them it shows Antigravity and OpenCode, each with **Show how to install**, which shows the
 official install command and docs. Astera does not install these two for you. After you install
-one, click **Search again**. A computer with only Antigravity or OpenCode now gets past this screen:
-once Astera finds one of them registered and ready to pick in **New session**, it opens the
-workbench.
+one, click **Search again**. A computer with only Antigravity or OpenCode gets past this screen
+too: once Astera finds one of them, it opens the workbench.
 
 On a new install, until your first session opens, the empty workbench shows three steps above
 **+ Start a new session**: **Installed agents** lists the agents you can start, with **No account**
-next to Claude Code or Codex while it has no account, and a link to the agent list. **Sign in** says
+next to Claude Code, Codex or Antigravity while it has no account, and a link to the agent list. **Sign in** says
 that an agent you use for the first time asks you to sign in during its first session. **First
 chat** points to the button below. The steps go away once a session opens, and an install that was
 in use before this version does not show them.
@@ -236,7 +247,7 @@ Chat coordinators are Unverified in the **Chat coordinator** column below, as no
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Claude Code | native | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
 | Codex | native | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Unsupported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
-| Google Antigravity | acp | Supported | Unverified | Unverified | Supported | Unverified | Supported | Supported | Supported | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unverified (preview) | Unverified | Unverified | Unverified | Unsupported | Unverified | 2026-12-12 |
+| Google Antigravity | acp | Supported | Unverified | Unverified | Supported | Unverified | Supported | Supported | Supported | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unverified (preview) | Unverified | Unverified | Unverified | Unsupported | Unverified | 2026-12-12 |
 | DeepSeek Harness (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
 | OpenCode | acp | Supported | Supported | Unverified | Supported | Supported | Supported | Unverified | Unverified | Supported | Supported | Supported | Unsupported | Unsupported | Unsupported | Supported | Unverified | Supported | Unsupported | Unverified | 2026-12-15 |
 | Gemini CLI (legacy) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
@@ -258,8 +269,8 @@ Isolation is the agent's own sandbox, not the separate worktree you can start a 
 Attachments is the agent session's own attachment capability: files and images sent through the agent
 protocol, which is why it reads Unsupported for Claude Code and Codex even though you can drop a file or paste
 an image into their chats. Account selection is choosing among several accounts of the same agent, so
-Antigravity and OpenCode read Unsupported although you pick the agent itself as the Account. Remote is
-running the agent's sessions on a paired Runtime.
+OpenCode reads Unsupported although you pick the agent itself as the Account. Remote is running the
+agent's sessions on a paired Runtime.
 
 Usage here is what a session reports while it runs, which Antigravity does not. Its remaining
 allowance shows beside its account in **Settings → Accounts** and in the **New session** account list.

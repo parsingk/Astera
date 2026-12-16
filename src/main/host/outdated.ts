@@ -6,6 +6,7 @@
 // so it can replace the old Host the first moment doing so costs nothing (§4).
 import { compareVersions } from '../updatePolicy'
 import {
+  HOST_FEATURE_AGY_ACCOUNTS,
   HOST_FEATURE_PROC,
   HOST_FEATURE_PING,
   HOST_FEATURE_SPAWN,
@@ -193,4 +194,15 @@ export function hostSpeaksWorkUnits(status: {
  *  screen needs the answers. An older Host is asked nothing, and the screen says it needs the current one. */
 export function hostSpeaksMcpHttp(status: { connected: boolean; features: readonly string[] }): boolean {
   return status.connected && status.features.includes(HOST_FEATURE_MCP_HTTP)
+}
+
+/** A Host is there that starts an Antigravity account on the PC's own sign-in, its folder ignored: one from before those
+ *  accounts, kept over an update by the sessions it holds. An unresponsive one counts, since it may answer again. With no
+ *  Host this is false: the next one the app starts is its own version. */
+export function hostIgnoresAgyAccounts(status: {
+  connected: boolean
+  unresponsive?: boolean
+  features: readonly string[]
+}): boolean {
+  return (status.connected || status.unresponsive === true) && !status.features.includes(HOST_FEATURE_AGY_ACCOUNTS)
 }

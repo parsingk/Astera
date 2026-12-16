@@ -59,6 +59,12 @@ export function hasPickableAgent(
   return pickableIds(regs, commandExists).size > 0
 }
 
+/** Whether the person has an agent to work with: one New Session can start, or Antigravity on this PC, which they add as an
+ *  account (the entry gate lets them in to do it, as with Claude installed and no account yet). */
+export function hasAgentToUse(regs: readonly Pick<ExternalReviewer, 'id' | 'hidden'>[], detection: Pick<AgentDetection, 'commandExists' | 'presets'>): boolean {
+  return detection.presets.antigravity.found || hasPickableAgent(regs, detection.commandExists)
+}
+
 const ORDER: readonly PickKind[] = ['claude', 'codex', 'antigravity', 'opencode', 'custom']
 
 export function sessionPickGroups(o: {

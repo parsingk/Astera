@@ -4,14 +4,12 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { t as translate, type Message } from '../../../core/i18n'
-import { acpRowsOf, acpTabOf, acpTabTitle, localAcpCall, type AcpCall } from './acpSessions'
+import { acpRowsOf, acpTabOf, agentTabTitle, localAcpCall, type AcpCall } from './acpSessions'
 import {
   agentBodyFocusesOnMount,
   agentEndErrorsOf,
-  agentRenameValue,
   agentTabAfterSync,
   agentTabDraw,
-  agentTabLabel,
   agentTitleAfterClear,
   agentTerminalRefusalMessage,
   agentTerminalRowsOf,
@@ -174,7 +172,9 @@ describe('agentTerminalTabOf', () => {
       state: 'working',
       prompt: null,
       // Its calls go through the folder it was started in unless another is given
-      route: 'D:/work/app'
+      route: 'D:/work/app',
+      // Whose colour the tab has
+      registration: row().agent.instanceId
     })
     const ended = agentTerminalTabOf(row({ alive: false, state: 'zzz', cwd: null, agent: { id: 'opencode', instanceId: 'ext_0000000c', name: 'OpenCode', adapter: 'pty' } }), AGT, 'D:/listed')
     expect(ended).toMatchObject({ preset: 'opencode', alive: false, state: 'unknown', cwd: 'D:/listed', route: 'D:/listed' })
@@ -193,7 +193,8 @@ describe('agentTerminalTabOf', () => {
       alive: true,
       state: 'unknown',
       prompt: null,
-      route: 'D:/project'
+      route: 'D:/project',
+      registration: 'ext_0000000c'
     })
     // A registration that is gone, or no longer a terminal agent, names nothing to open it as
     expect(agentTerminalTabOfHeld({ ...info, agentId: 'ext_0000000b' }, REGS, 'D:/p')).toBeNull()
@@ -202,10 +203,11 @@ describe('agentTerminalTabOf', () => {
 })
 
 describe('what a push and a row do to a tab', () => {
-  it('takes the state, the prompt and the end of a push, and keeps a title the push does not carry', () => {
+  // A Claude or Codex tab's name never follows what its CLI says of itself, so neither does an agent's (2026-12-16)
+  it('takes the state, the prompt and the end of a push, and never the title the agent reports of itself', () => {
     const t = tabOf()
     expect(withAgentState(t, { id: AGT, state: 'waiting', prompt: 'permission', alive: true })).toMatchObject({ state: 'waiting', prompt: 'permission', alive: true, title: 'Fix the login' })
-    expect(withAgentState(t, { id: AGT, state: 'working', prompt: null, alive: true, title: 'Renamed' })).toMatchObject({ title: 'Renamed' })
+    expect(withAgentState(t, { id: AGT, state: 'working', prompt: null, alive: true, title: 'Renamed' })).toBe(t)
     expect(withAgentState(t, { id: AGT, state: 'unknown', prompt: null, alive: false })).toMatchObject({ alive: false, state: 'unknown', prompt: null })
     // A push for another session, and one that changes nothing, return the tab itself
     expect(withAgentState(t, { id: 'agt_00000000000b', state: 'unknown', prompt: null, alive: false })).toBe(t)
@@ -229,10 +231,12 @@ describe('what a push and a row do to a tab', () => {
 })
 
 describe('agentTabDraw', () => {
-  it('labels the tab with the agent’s name, the title as its second text, a spinner while working and a mark while a prompt waits', () => {
-    expect(agentTabDraw(tabOf())).toEqual({ title: 'Antigravity (work)', hint: 'Fix the login', busy: true, exited: false, needsYou: null })
+  it('names the tab as a Claude tab is named, with its agent’s logo, a spinner while working and a mark while a prompt waits', () => {
+    expect(agentTabDraw(tabOf({ title: null }))).toEqual({ title: 'app', logo: 'antigravity', busy: true, exited: false, needsYou: null })
+    expect(agentTabDraw(tabOf({ title: null, preset: 'opencode' }))).toMatchObject({ logo: 'opencode' })
+    expect(agentTabDraw(tabOf())).toMatchObject({ title: 'Fix the login' })
     expect(agentTabDraw(tabOf({ state: 'waiting', prompt: 'permission' }))).toMatchObject({ busy: false, needsYou: 'permission' })
-    expect(agentTabDraw(tabOf({ state: 'waiting', prompt: 'question', title: null }))).toMatchObject({ hint: null, needsYou: 'question' })
+    expect(agentTabDraw(tabOf({ state: 'waiting', prompt: 'question', title: null }))).toMatchObject({ needsYou: 'question' })
     // A turn's end waits on nobody in particular: no mark
     expect(agentTabDraw(tabOf({ state: 'waiting', prompt: null }))).toMatchObject({ busy: false, needsYou: null })
     // Ended: struck through, nothing spins and nothing waits
@@ -502,27 +506,9 @@ describe('agentTerminalRefusalMessage', () => {
 })
 
 // Release step 7, Task 2: an Antigravity or OpenCode tab is renamed as a Claude tab is. The Host keeps the name
-// (`customTitle`, Task 1); the tab reads it from its rows and main's pushes, shows it as its label alone, starts its editor
-// from the session's own name (never the agent's label) and asks the Host through the folder its calls go through.
+// (`customTitle`, Task 1); the tab reads it from its rows and main's pushes, shows it as its label (its editor starts from
+// that label, as a Claude tab's does) and asks the Host through the folder its calls go through.
 describe('a name the person gives an agent session', () => {
-  const words = (key: string, params?: Record<string, unknown>): string => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`
-
-  it('agentTabLabel shows the name alone, and else the agent’s label with the session’s title after it', () => {
-    expect(agentTabLabel({ customTitle: 'README 정리', title: 'Fix the login', name: 'OpenCode' }, words)).toEqual({ title: 'README 정리', hint: null })
-    expect(agentTabLabel({ title: 'Fix the login', name: 'OpenCode' }, words)).toEqual({ title: 'session.pick.agentAccount {"name":"OpenCode"}', hint: 'Fix the login' })
-    expect(agentTabLabel({ customTitle: null, title: null, name: 'OpenCode' }, words)).toEqual({ title: 'session.pick.agentAccount {"name":"OpenCode"}', hint: null })
-    expect(agentTabLabel({ customTitle: '', title: '', name: 'OpenCode' }, words)).toEqual({ title: 'session.pick.agentAccount {"name":"OpenCode"}', hint: null })
-    // In the app's own words
-    expect(agentTabLabel({ title: 'Fix', name: 'OpenCode' }, (k, p) => translate('ko', k, p))).toEqual({ title: 'OpenCode 계정', hint: 'Fix' })
-  })
-
-  it('the editor starts from the name, else the session’s title, else nothing', () => {
-    expect(agentRenameValue({ customTitle: 'README 정리', title: 'Fix the login' })).toBe('README 정리')
-    expect(agentRenameValue({ customTitle: null, title: 'Fix the login' })).toBe('Fix the login')
-    expect(agentRenameValue({ title: 'Fix the login' })).toBe('Fix the login')
-    expect(agentRenameValue({ customTitle: null, title: null })).toBe('')
-  })
-
   it('a row carries the name, and a row without one has none', () => {
     expect(agentTerminalTabOf(row({ title: 'README 정리', customTitle: 'README 정리' }), AGT)).toMatchObject({ customTitle: 'README 정리' })
     expect(agentTerminalTabOf(row(), AGT).customTitle ?? null).toBeNull()
@@ -585,7 +571,6 @@ describe('a name the person gives an agent session', () => {
 // must leave the tab as a never-named tab of that session shows, so a clear reads the session's own title from its row
 // once, and only for such a tab.
 describe('clearing the name of a tab opened from a named row', () => {
-  const words = (key: string, params?: Record<string, unknown>): string => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`
   const ACP = 'acp_0123456789ab'
   const acpRow = (over: Record<string, unknown> = {}) => ({
     id: ACP,
@@ -616,8 +601,8 @@ describe('clearing the name of a tab opened from a named row', () => {
     expect(own).toBe('Fix the login')
     const cleared = withAgentName(named, null, own)
     const never = agentTerminalTabOf(row(), AGT, 'D:/work')
-    expect(agentTabLabel(cleared, words)).toEqual(agentTabLabel(never, words))
-    expect(agentTabLabel(cleared, words)).toEqual({ title: 'session.pick.agentAccount {"name":"Antigravity (work)"}', hint: 'Fix the login' })
+    expect(agentTabTitle(cleared)).toBe(agentTabTitle(never))
+    expect(agentTabTitle(cleared)).toBe('Fix the login')
   })
 
   it('a chat tab shows what a never-named tab of the session shows', async () => {
@@ -627,8 +612,8 @@ describe('clearing the name of a tab opened from a named row', () => {
     const own = await agentTitleAfterClear(h.call, ACP, named)
     expect(own).toBe('Fix the login')
     const [plain] = acpRowsOf([acpRow()])
-    expect(acpTabTitle(withAgentName(named, null, own))).toBe(acpTabTitle(acpTabOf(plain, 'D:/work')))
-    expect(acpTabTitle(withAgentName(named, null, own))).toBe('Fix the login · OpenCode')
+    expect(agentTabTitle(withAgentName(named, null, own))).toBe(agentTabTitle(acpTabOf(plain, 'D:/work')))
+    expect(agentTabTitle(withAgentName(named, null, own))).toBe('Fix the login')
   })
 
   it('a session with no title of its own shows none', async () => {

@@ -615,12 +615,10 @@ app.whenReady().then(async () => {
     settings: core!.appSettings,
     isFocused: () => !win.isDestroyed() && win.isFocused(),
     getSession: (id) => core!.sessions.list().find((s) => s.id === id) ?? null,
-    // An agent terminal session the Host started (S5b Task 8) has no SessionInfo: it is told by the name a person gave it
-    // (release step 7), else by its agent's registered name
+    // An agent terminal session the Host started (S5b Task 8) has no SessionInfo: it is told by its tab's name
     titleOf: (id) =>
       agentTerminalNameOf(id, {
         agentOf: (x) => core!.terminal.agentOf(x),
-        reviewers: () => core!.appSettings.getReviewerSettings().reviewers,
         customTitleOf: (x) => agentTerminalStatesRef?.stateOf(x)?.customTitle
       }),
     lang: () => core!.lang,

@@ -91,18 +91,22 @@ describe('New Session › Terminal › an agent', () => {
     expect(app).toMatch(/onAgentTerminal=\{\(tab\) => \{[\s\S]*?openAgentTerminal\(tab, pending\)/)
     expect(app).toContain('updateAgentTabs((prev) => openAgentTerminalTab(prev, next))')
     expect(app).toContain('place(layoutRef.current, next.sessionId, splitDir, null, background)')
-    // R16: a tab's label is the item's label, for an agent terminal and for the agent part of an ACP tab (an agent
-    // terminal's through agentTabLabel since release step 7, which shows a name the person gave the session instead)
-    expect(grid).toContain('...agentTabLabel(g, t),')
-    expect(grid).toContain("agentName: a.agentName === null ? null : t('session.pick.agentAccount', { name: a.agentName })")
+    // A tab is named as a Claude tab is (2026-12-16), an agent terminal's and an ACP chat's alike, with the agent's logo
+    expect(grid).toContain('...agentTabDraw(g),')
+    expect(grid).toContain('title: agentTabTitle(a),')
+    expect(grid).toContain('logo: agentBadgeKindOf(a.agentId),')
+    // Its colour is its registration's, as a Claude tab's is its account's; a session with none left keeps the grey
+    expect(grid).toContain('color: agentColorOf(agentRegistrations, g.registration) ?? REMOTE_TAB_COLOR,')
+    expect(grid).toContain('color: agentColorOf(agentRegistrations, a.registration) ?? REMOTE_TAB_COLOR,')
+    expect(app).toContain('agentRegistrations={agentRegs}')
   })
 
   it('takes agent terminals back on mount and follows main’s two events, by id', () => {
     expect(app).toContain('window.api.agentTerminal.list()')
     expect(app).toContain("window.api.on('agentTerminal:created'")
     expect(app).toContain("window.api.on('agentTerminal:state'")
-    // A state can come before its session's tab: it is kept by id, with the title an earlier push carried
-    expect(app).toContain('...(s.title === undefined && held?.title !== undefined ? { title: held.title } : {}),')
+    // A state can come before its session's tab: it is kept by id, with the name an earlier push carried
+    expect(app).toContain('...(s.customTitle === undefined && held?.customTitle !== undefined ? { customTitle: held.customTitle } : {})')
     // A tab open for the session mounts its terminal again on the new pty; one with none gets a tab in the background
     expect(app).toMatch(/if \(open\) \{[\s\S]*?void readAgentBody\(info\.id, true\)[\s\S]*?\} else void openHeldAgentTerminalRef\.current\(info\.id, true\)/)
   })
@@ -253,7 +257,7 @@ describe('New Session › Terminal › an agent', () => {
     expect(app).toMatch(/for \(const a of agents\) \{\s*seedSchedState\(a\.sessionId\)\s*seedRollState\(a\.sessionId\)\s*\}/)
     const stalled = app.slice(app.indexOf("if (ev.state === 'stalled') {"), app.indexOf("toast.error(t('session.toast.stalled', { title }))"))
     expect(stalled).toContain('const agentTab = agentTabsRef.current.find((a) => a.sessionId === ev.sessionId)')
-    expect(stalled).toContain('(agentTab ? agentTabLabel(agentTab, t).title : ev.sessionId)')
+    expect(stalled).toContain('(agentTab ? agentTabTitle(agentTab) : ev.sessionId)')
   })
 
   it('tells main the agent tab on screen, so a notification for it is held back, and opens its tab from a notification', () => {
@@ -288,11 +292,11 @@ describe('an agent terminal tab', () => {
   }
 
   it('a working state shows the spinner and a permission prompt shows the needs-you mark', () => {
-    const working = render(tab({ state: 'working', title: 'Fix the login' }))
+    const working = render(tab({ state: 'working', title: null }))
     expect(working).toContain('class="tab-dot busy"')
     expect(working).not.toContain('needs-you')
-    expect(working).toContain('<span class="tab-title">Antigravity (work)</span>')
-    expect(working).toContain('<span class="tab-hint">Fix the login</span>')
+    expect(working).toContain(`<span class="tab-title">${ROW.cwd!.split('/').pop()}</span>`)
+    expect(working).not.toContain('tab-hint')
     const asking = render(tab({ state: 'waiting', prompt: 'permission' }))
     expect(asking).not.toContain('class="tab-dot busy"')
     expect(asking).toMatch(/<span class="tab-dot needs-you" title="agentTerminal\.needs\.permission" role="img" aria-label="agentTerminal\.needs\.permission"><\/span>/)
@@ -373,7 +377,7 @@ describe('the words an agent terminal tab gives a send that cannot land and a he
     const on = afterOf("window.api.on('session:schedState'", 1100)
     expect(on).toContain('const held = ev.typedHeld === true && isAgentTerminalId(ev.sessionId) ? agentTabsRef.current.find((a) => a.sessionId === ev.sessionId) : undefined')
     // It names the tab, as the tab bar does, so two agent tabs tell which input holds the text
-    expect(on).toContain("toast.info(tRef.current('context.preview.agentTypedHeld', { name: agentTabLabel(held, tRef.current).title }))")
+    expect(on).toContain("toast.info(tRef.current('context.preview.agentTypedHeld', { name: agentTabTitle(held) }))")
     expect(on).toContain('setSchedStates((prev) => {')
   })
 

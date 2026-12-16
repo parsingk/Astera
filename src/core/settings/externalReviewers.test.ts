@@ -31,6 +31,16 @@ const entry = (over: Record<string, unknown> = {}): Record<string, unknown> => (
 const of = (externalReviewers: unknown, reviewBy?: unknown): ReturnType<typeof reviewerSettingsOf> =>
   reviewerSettingsOf({ externalReviewers, reviewBy })
 
+// A registration carries a colour as an account does (the person, 2026-12-16, "계정 색깔은 왜 없어?")
+describe('a registration’s colour', () => {
+  const base = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const }
+
+  it('is kept when it is a six-digit hex and dropped when it is anything else', () => {
+    expect(of([{ ...base, color: '#22c55e' }]).reviewers).toEqual([{ ...base, color: '#22c55e' }])
+    for (const color of ['red', '#fff', 'url(x)', 1, null]) expect(of([{ ...base, color }]).reviewers).toEqual([base])
+  })
+})
+
 describe('reviewerSettingsOf', () => {
   it('keeps source detected or manual and hidden true, and drops any other value of them', () => {
     const base = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const }

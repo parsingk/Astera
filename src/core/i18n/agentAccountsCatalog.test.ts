@@ -5,13 +5,16 @@ import { CATALOGS, LANGS } from './index'
 
 // Settings > 계정's found/missing notes, path editor and search again went with R9 (2026-12-12): a found agent is a row of
 // the Claude/Codex form, whose remove button is settings.agentAccounts.hide
-const KEYS = ['session.pick.usage', 'session.pick.usageReset', 'session.pick.agentAccount', 'session.pick.group.custom', 'session.pick.missing',
-  'settings.agentAccounts.hide']
+const KEYS = ['session.pick.usage', 'session.pick.usageReset', 'session.pick.group.custom', 'session.pick.missing',
+  'settings.agentAccounts.hide', 'account.add.loginHintAntigravity', 'account.agy.notInstalled', 'account.agy.pcLogin', 'account.agy.mergeNote', 'account.agy.inUse', 'account.agy.inUseUnknown',
+  'account.agy.logoutWarning', 'account.agy.logoutWarningPc', 'account.agy.nameTooLong', 'account.agy.hostOld', 'session.resume.otherAgentAccount']
 
 const PLACEHOLDERS: Record<string, string[]> = {
   'session.pick.usage': ['{bucket}', '{percent}', '{date}'],
   'session.pick.usageReset': ['{bucket}'],
-  'session.pick.agentAccount': ['{name}']
+  'account.agy.nameTooLong': ['{max}'],
+  'account.agy.inUse': ['{titles}'],
+  'session.resume.otherAgentAccount': ['{account}']
 }
 
 describe('the agent accounts’ words', () => {

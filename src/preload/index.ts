@@ -481,7 +481,12 @@ const api = {
     state: invoke('agentAccounts.state'),
     peek: invoke('agentAccounts.peek'),
     refresh: invoke('agentAccounts.refresh'),
-    usage: invoke('agentAccounts.usage')
+    usage: invoke('agentAccounts.usage'),
+    add: invoke('agentAccounts.add'),
+    candidates: invoke('agentAccounts.candidates'),
+    signIn: invoke('agentAccounts.signIn'),
+    remove: invoke('agentAccounts.remove'),
+    syncSettings: invoke('agentAccounts.syncSettings')
   },
   system: {
     pickFolder: invoke('system.pickFolder'),

@@ -1,18 +1,22 @@
 import { useState } from 'react'
 import type { Account } from '../../../core/types'
+import { agyAccountDirOf, isPcLogin } from '../../../core/agents/agyAccount'
 import { providerOf } from '../../../core/providers/meta'
+import { presetOf, type ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { useAccountStatus } from '../hooks/useAccountStatus'
 import { useAccountUsage } from '../hooks/useAccountUsage'
+import { useAgentAccounts } from '../hooks/useAgentAccounts'
 import { AccountRow } from './AccountRow'
-import { AgentAccountRows, type AgentRemoveTarget } from './AgentAccountRows'
+import { AgentAccountRowList, SettingsImportButton } from './AgentAccountRows'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
+import { agyInUseText } from '../lib/agentAccounts'
 import { backdropProps } from '../lib/backdrop'
 
-/** The 등록 해제 window a row's × opens, as c102087c drew it: a Claude/Codex account's with its log-out box (`logout`), and a
- *  found Antigravity or OpenCode's (review I2, the person's answer "확인 후 숨기기") the same with the agent's name, and no
- *  log-out box, since Astera signs no agent in or out. The backdrop and 취소 close it unless a removal is under way.
- *  Exported for the tests. */
+/** The 등록 해제 window a row's × opens, as c102087c drew it: a Claude/Codex or Antigravity account's with its log-out box
+ *  (`logout`, whose `warning` says what the log-out reaches when it is not Claude's and Codex's), and OpenCode's (review I2,
+ *  the person's answer "확인 후 숨기기") the same with no log-out box, since it has no account. The backdrop and 취소 close it
+ *  unless a removal is under way. Exported for the tests. */
 export function RemoveAccountConfirm({
   label,
   removing,
@@ -22,7 +26,7 @@ export function RemoveAccountConfirm({
 }: {
   label: string
   removing: boolean
-  logout?: { checked: boolean; onChange: (v: boolean) => void }
+  logout?: { checked: boolean; onChange: (v: boolean) => void; warning?: string }
   onCancel: () => void
   onConfirm: () => void
 }): React.JSX.Element {
@@ -45,7 +49,7 @@ export function RemoveAccountConfirm({
             <span>{t('account.remove.logoutToo')}</span>
           </label>
         )}
-        {logoutToo && <p className="warn-text">{t('account.remove.logoutWarning')}</p>}
+        {logoutToo && <p className="warn-text">{logout.warning ?? t('account.remove.logoutWarning')}</p>}
         <div className="row right">
           <button type="button" disabled={removing} onClick={onCancel}>
             {t('common.cancel')}
@@ -79,8 +83,10 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
   const [removeTarget, setRemoveTarget] = useState<Account | null>(null)
   const [logoutToo, setLogoutToo] = useState(false)
   const [removing, setRemoving] = useState(false)
-  // A found Antigravity or OpenCode whose × was pressed: the row's name and the hide its 등록 해제 confirms
-  const [agentRemoveTarget, setAgentRemoveTarget] = useState<AgentRemoveTarget | null>(null)
+  // The Antigravity accounts and OpenCode, each a registration (agyAccount.ts): the one whose × or ⤓ was pressed
+  const agents = useAgentAccounts()
+  const [agentRemove, setAgentRemove] = useState<ExternalReviewer | null>(null)
+  const [agentSync, setAgentSync] = useState<ExternalReviewer | null>(null)
   const [syncTarget, setSyncTarget] = useState<Account | null>(null)
   const [syncing, setSyncing] = useState(false)
 
@@ -114,17 +120,49 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
     }
   }
 
+  // An Antigravity account's removal, log-out included, is main's, which refuses it while a session runs on it. OpenCode
+  // is only hidden: the start-up search would register it again.
+  const confirmAgentRemove = async (): Promise<void> => {
+    if (!agentRemove || removing) return
+    if (presetOf(agentRemove) !== 'antigravity') {
+      agents.hide(agentRemove.id)
+      setAgentRemove(null)
+      return
+    }
+    setRemoving(true)
+    try {
+      const r = await window.api.agentAccounts.remove(agentRemove.id, logoutToo)
+      if (!r.ok) {
+        toast.error(agyInUseText(r.titles, t))
+        return
+      }
+      if (r.logoutFailed) toast.error(t('account.logout.failed', { detail: tm(r.logoutFailed) ?? '' }))
+      await agents.reload()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setRemoving(false)
+      setAgentRemove(null)
+      setLogoutToo(false)
+    }
+  }
+
+  const closeSync = (): void => {
+    setSyncing(false)
+    setSyncTarget(null)
+    setAgentSync(null)
+  }
+
   const confirmSync = async (): Promise<void> => {
-    if (!syncTarget || syncing) return
+    if ((!syncTarget && !agentSync) || syncing) return
     setSyncing(true)
     try {
-      const r = await window.api.accounts.syncSettings(syncTarget.id)
+      const r = agentSync ? await window.api.agentAccounts.syncSettings(agentSync.id) : await window.api.accounts.syncSettings(syncTarget!.id)
       if (!r.ok) toast.error(t('account.sync.failed', { detail: tm(r.message ?? null) ?? '' }))
       else if (r.message) toast.info(t(r.message.key, r.message.params))
       else toast.success(t('account.sync.done'))
     } finally {
-      setSyncing(false)
-      setSyncTarget(null)
+      closeSync()
     }
   }
 
@@ -149,18 +187,7 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
                 itself (it would be copying onto itself) and when the provider has no default yet, which
                 means nothing of that CLI is logged in. */}
             {defaultId !== null && defaultId !== a.id && (
-              <button
-                className="ghost"
-                aria-label={t('account.sync.title')}
-                title={t('account.sync.title')}
-                onClick={() => setSyncTarget(a)}
-              >
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M8 2v7.5" />
-                  <path d="M5 6.5 8 9.5l3-3" />
-                  <path d="M3 12.5h10" />
-                </svg>
-              </button>
+              <SettingsImportButton onClick={() => setSyncTarget(a)} />
             )}
             <button
               className="ghost danger"
@@ -176,8 +203,21 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
           </AccountRow>
           )
         })}
-        {accounts.length === 0 && <li className="empty">{t('account.panel.empty')}</li>}
-        <AgentAccountRows expandedId={expandedId} onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))} onRemove={setAgentRemoveTarget} />
+        {accounts.length + agents.count === 0 && <li className="empty">{t('account.panel.empty')}</li>}
+        <AgentAccountRowList
+          settings={agents.settings}
+          det={agents.det}
+          usage={agents.usage}
+          now={Date.now()}
+          expandedId={expandedId}
+          onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))}
+          signIn={agents.signIn}
+          onSync={setAgentSync}
+          onRemove={(reg) => {
+            setLogoutToo(false)
+            setAgentRemove(reg)
+          }}
+        />
       </ul>
       {removeTarget && (
         <RemoveAccountConfirm
@@ -188,41 +228,45 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
           onConfirm={() => void confirmRemove()}
         />
       )}
-      {agentRemoveTarget && (
+      {agentRemove && (
         <RemoveAccountConfirm
-          label={agentRemoveTarget.label}
-          removing={false}
-          onCancel={() => setAgentRemoveTarget(null)}
-          onConfirm={() => {
-            agentRemoveTarget.hide()
-            setAgentRemoveTarget(null)
-          }}
+          label={agentRemove.name}
+          removing={removing}
+          logout={
+            presetOf(agentRemove) === 'antigravity'
+              ? {
+                  checked: logoutToo,
+                  onChange: setLogoutToo,
+                  warning: t(agyAccountDirOf(agentRemove) === null ? 'account.agy.logoutWarningPc' : 'account.agy.logoutWarning')
+                }
+              : undefined
+          }
+          onCancel={() => setAgentRemove(null)}
+          onConfirm={() => void confirmAgentRemove()}
         />
       )}
-      {syncTarget && (
-        <div className="modal-backdrop" {...backdropProps(() => !syncing && setSyncTarget(null))}>
+      {(syncTarget || agentSync) && (
+        <div className="modal-backdrop" {...backdropProps(() => !syncing && closeSync())}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>{t('account.sync.title')}</h2>
             <p className="confirm-text">
               {t('account.sync.confirmBody', {
-                source:
-                  accounts.find((a) => a.id === defaultIdByProvider[providerOf(syncTarget)])?.label ??
-                  '',
-                label: syncTarget.label
+                source: syncTarget
+                  ? (accounts.find((a) => a.id === defaultIdByProvider[providerOf(syncTarget)])?.label ?? '')
+                  : (agents.settings?.reviewers.find((r) => isPcLogin(r) && r.hidden !== true)?.name ?? t('account.agy.pcLogin')),
+                label: syncTarget?.label ?? agentSync?.name ?? ''
               })}
             </p>
             {/* Both CLIs merge now; codex keeps the account's own trusted folders and hook approvals, so it gets
-                its own sentence. */}
-            {providerOf(syncTarget) === 'codex' ? (
-              <p className="confirm-text">{t('account.sync.codexMergeNote')}</p>
-            ) : (
-              <p className="confirm-text">{t('account.sync.mergeNote')}</p>
-            )}
-            <p className="confirm-text">{t('account.sync.extensionsNote')}</p>
-            {providerOf(syncTarget) !== 'codex' && <p className="confirm-text">{t('account.sync.pluginsNote')}</p>}
+                its own sentence. Antigravity's files are others, and nothing is shared into them. */}
+            <p className="confirm-text">
+              {t(!syncTarget ? 'account.agy.mergeNote' : providerOf(syncTarget) === 'codex' ? 'account.sync.codexMergeNote' : 'account.sync.mergeNote')}
+            </p>
+            {syncTarget && <p className="confirm-text">{t('account.sync.extensionsNote')}</p>}
+            {syncTarget && providerOf(syncTarget) !== 'codex' && <p className="confirm-text">{t('account.sync.pluginsNote')}</p>}
             <p className="warn-text">{t('account.sync.appliesNextSession')}</p>
             <div className="row right">
-              <button type="button" disabled={syncing} onClick={() => setSyncTarget(null)}>
+              <button type="button" disabled={syncing} onClick={closeSync}>
                 {t('common.cancel')}
               </button>
               <button

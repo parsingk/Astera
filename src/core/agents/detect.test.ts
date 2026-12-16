@@ -10,20 +10,21 @@ const seq = (): (() => string) => {
 }
 
 describe('agent detection', () => {
-  it('registers what was found with its absolute path, the preset args and source detected', () => {
+  // The person's decision (2026-12-16): Antigravity is an account, added as Claude's is (a nickname, then a sign-in), so the
+  // search never registers it; OpenCode needs no account and is registered as before
+  it('registers OpenCode with its absolute path, the preset args and source detected, and never Antigravity', () => {
     expect(withDetectedRegistrations({ reviewers: [], reviewBy: null }, { antigravity: AGY, opencode: OC }, seq())).toEqual({ reviewBy: null, reviewers: [
-      { id: 'ext_00000001', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' },
-      { id: 'ext_00000002', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode', source: 'detected' }] })
+      { id: 'ext_00000001', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode', source: 'detected' }] })
   })
-  it('a profile that already registers agy by hand gets no second Antigravity', () => {
-    const hand = { id: 'ext_a9e70001', name: 'agy', command: 'agy', args: ['acp'] }
-    expect(withDetectedRegistrations({ reviewers: [hand], reviewBy: null }, { antigravity: AGY }, seq()).reviewers).toEqual([hand])
+  it('a profile that already registers OpenCode by hand gets no second one', () => {
+    const hand = { id: 'ext_a9e70001', name: 'oc', command: 'opencode', args: ['acp'] }
+    expect(withDetectedRegistrations({ reviewers: [hand], reviewBy: null }, { opencode: OC }, seq()).reviewers).toEqual([hand])
   })
   it('a hidden registration of the preset, a full list and nothing found each add nothing', () => {
     const s = { reviewers: [{ id: 'ext_0000000c', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode' as const, hidden: true }], reviewBy: null }
     expect(withDetectedRegistrations(s, { opencode: OC }, seq())).toBe(s)
     const full = { reviewers: Array.from({ length: 10 }, (_, i) => ({ id: `ext_1000000${i}`, name: `C${i}`, command: 'copilot', args: ['--acp'] })), reviewBy: null }
-    expect(withDetectedRegistrations(full, { antigravity: AGY }, seq())).toBe(full)
+    expect(withDetectedRegistrations(full, { opencode: OC }, seq())).toBe(full)
     expect(withDetectedRegistrations({ reviewers: [], reviewBy: null }, {}, seq()).reviewers).toEqual([])
   })
   it('a located .ps1 is the .cmd beside it; none beside it is not found; a bare name is not found', () => {

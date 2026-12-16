@@ -424,6 +424,8 @@ describe('createAcpSessionManager', () => {
     const e = await errorOf(m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false }))
     expect(e.code).toBe('AUTH_REQUIRED')
     expect(e.agent).toBe('Fake Agent')
+    // Which agent it is, for what to do about it: an Antigravity account signs in from its own session
+    expect(e).toMatchObject({ agentId: `custom.${AGENT_ID}` })
     expect(e.message).toContain('Authentication required')
     expect(e.message).not.toContain('sk-abc123')
 
@@ -558,11 +560,11 @@ describe('createAcpSessionManager', () => {
     expect(m.live()).toEqual([])
   })
 
-  it('live() names an untitled session by its agent, not its id', async () => {
+  it('live() names an untitled session by its folder, as its tab is named', async () => {
     const { reg } = registered({ turns: [] }, 'Open Code')
     const { m } = managerOf([reg])
     const { id } = await m.create({ agentId: AGENT_ID, cwd, title: '' }, { callerBoxed: false })
-    expect(m.live()).toEqual([{ id, cwd, title: 'Open Code' }])
+    expect(m.live()).toEqual([{ id, cwd, title: path.basename(cwd) }])
     await m.stop(id)
   })
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
-import { agentAccountRows, agentAccountUsage, foundAgentRows, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
+import { agentAccountRows, agentAccountUsage, agentColorOf, agentStoreColorOf, agyInUseText, foundAgentRows, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
 import { loadAgentPickData, sessionPickGroups } from './sessionPick'
 import { agentChoices } from './agentHistory'
 import { withReviewerAdded } from './reviewerSettingsView'
@@ -24,6 +24,11 @@ const same = (r: ReviewerSettings | { error: string }): void => {
 }
 
 describe('agentAccounts', () => {
+  it('says which sessions keep an Antigravity account, or that it could not be checked', () => {
+    const t = (key: string, params?: object): string => `${key} ${JSON.stringify(params ?? {})}`
+    expect(agyInUseText(['a', 'b'], t)).toBe('account.agy.inUse {"titles":"a, b"}')
+    expect(agyInUseText([], t)).toBe('account.agy.inUseUnknown {}')
+  })
   it('both presets always have a row, a registered one per registration', () => {
     expect(agentAccountRows([AGY, AGY2, COPILOT], DET).map((r) => [r.key, r.status, r.source])).toEqual([
       ['ext_0000000a', 'found', 'detected'], ['ext_0000000b', 'found', 'manual'], ['preset:opencode', 'missing', null]
@@ -70,6 +75,32 @@ describe('agentAccounts', () => {
     const back = withAgentHidden(h, 'ext_0000000a', false)
     expect(back).toEqual(s)
     same(back)
+  })
+})
+
+describe('an agent’s colour', () => {
+  const regs = [
+    { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy.exe', args: ['acp'], preset: 'antigravity' as const, hidden: true, color: '#22c55e' },
+    { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
+  ]
+
+  it('is its registration’s by id, and null for one that is gone, has none yet or is not known', () => {
+    expect(agentColorOf(regs, 'ext_0000000a')).toBe('#22c55e')
+    for (const id of ['ext_0000000c', 'ext_99999999', undefined]) expect(agentColorOf(regs, id)).toBeNull()
+  })
+
+  // A conversation in History says only which agent's store it is in
+  it('of a conversation in History is the first registration of that agent’s, one out of the list too', () => {
+    expect(agentStoreColorOf(regs, 'antigravity')).toBe('#22c55e')
+    expect(agentStoreColorOf([], 'antigravity')).toBeNull()
+  })
+
+  // An account of its own keeps its conversations in its own folder (agyAccount.ts), which the row names
+  it('of an Antigravity conversation is the account’s that holds it', () => {
+    const work = { ...regs[0], id: 'ext_0000000b', args: ['acp', '--gemini_dir=/h/work'], color: '#a855f7' }
+    expect(agentStoreColorOf([work, ...regs], 'antigravity')).toBe('#22c55e')
+    expect(agentStoreColorOf([work, ...regs], 'antigravity', '/h/work')).toBe('#a855f7')
+    expect(agentStoreColorOf([work, ...regs], 'antigravity', '/h/gone')).toBeNull()
   })
 })
 

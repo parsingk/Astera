@@ -19,6 +19,9 @@ export interface ExternalReviewer {
   source?: 'detected' | 'manual'
   /** True: out of the account list (only the list reads it). Only true is kept; false reads as absent. */
   hidden?: boolean
+  /** The colour that tells it apart wherever it is drawn, as an account's does. main gives it
+   *  one (accounts/colors.ts withAgentColors); absent only until then. No part of what a person confirms (trustView.ts canonicalOf). */
+  color?: string
   /** The variables this agent starts with, in the order the person set them. Absent when there are none. */
   env?: AgentEnvVar[]
 }
@@ -35,11 +38,12 @@ export interface ReviewerSettings {
 }
 
 export const MAX_EXTERNAL_REVIEWERS = 10
-const MAX_NAME_LENGTH = 40
+export const MAX_REVIEWER_NAME = 40
 const MAX_ARGS = 20
 /** An external agent's id as Settings, Agents makes it: `ext_` and 8 hex. What reads one from a caller checks it with this. */
 export const EXTERNAL_AGENT_ID = /^ext_[0-9a-f]{8}$/
 const LINE_BREAK = /[\r\n]/
+const COLOR = /^#[0-9a-f]{6}$/i
 
 export const EMPTY_REVIEWER_SETTINGS: ReviewerSettings = { reviewers: [], reviewBy: null }
 
@@ -89,14 +93,15 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
   if (typeof o.name !== 'string' || typeof o.command !== 'string') return null
   const name = o.name.trim()
   const command = o.command.trim()
-  if (!name || name.length > MAX_NAME_LENGTH || LINE_BREAK.test(name)) return null
+  if (!name || name.length > MAX_REVIEWER_NAME || LINE_BREAK.test(name)) return null
   if (!command || LINE_BREAK.test(command) || isRelativeCommandPath(command)) return null
   if (!Array.isArray(o.args) || o.args.length > MAX_ARGS || !o.args.every((a) => typeof a === 'string')) return null
   const preset = typeof o.preset === 'string' && PRESET_KEYS.has(o.preset) ? { preset: o.preset as PresetKey } : {}
   const source = o.source === 'detected' || o.source === 'manual' ? { source: o.source as 'detected' | 'manual' } : {}
   const hidden = o.hidden === true ? { hidden: true } : {}
+  const color = typeof o.color === 'string' && COLOR.test(o.color) ? { color: o.color } : {}
   const env = cleanEnv(o.env)
-  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset, ...source, ...hidden, ...(env.length > 0 ? { env } : {}) }
+  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset, ...source, ...hidden, ...color, ...(env.length > 0 ? { env } : {}) }
 }
 
 /** Narrowing over the parsed app-settings.json object (fields `externalReviewers`, `reviewBy`). Never

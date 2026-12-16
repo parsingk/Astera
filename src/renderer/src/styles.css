@@ -1069,6 +1069,7 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 label.field > span:first-child { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }
 /* .confirm-input: a dialog's own text input, a password or one with no type among them, drawn as the forms' are */
 .field input[type="text"], .field textarea, .confirm-input { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line-soft); padding: 6px; border-radius: var(--radius); }
+.field input[type="text"]:focus, .field textarea:focus, .confirm-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
 /* A field entered line by line, like environment variables — monospaced so the values line up visibly, and resizable in height by the user */
 .field textarea { font-family: var(--mono); font-size: 12px; resize: vertical; }
 /* The session-kind toggle (터미널/대화, Task 7) — two labelled buttons, not the icon pair
@@ -1085,6 +1086,24 @@ label.field > span:first-child { display: block; font-size: 12px; color: var(--t
 }
 .kind-segmented .segmented.active { color: var(--text); border-color: var(--accent); background: var(--elevated); }
 .kind-segmented .segmented:disabled { opacity: 0.5; cursor: not-allowed; }
+/* The kind of an account to add or import: one card a kind, its logo over its name, sharing the row. The radio inside is
+   there for the keyboard and a screen reader (.sr-only); the card shows it picked and focused. `label.account-kind` to win
+   over `.field label`, which would draw it as a field's small caption. */
+.account-kinds { display: flex; gap: 8px; }
+label.account-kind {
+  position: relative; flex: 1; min-width: 0; margin: 0; padding: 14px 8px 11px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--text-dim); background: var(--bg);
+  border: 1px solid var(--line-soft); border-radius: var(--radius); cursor: pointer;
+  transition: border-color var(--ease), background var(--ease), color var(--ease);
+}
+label.account-kind:hover { color: var(--text); border-color: var(--text-faint); }
+.account-kind .provider-badge { height: 22px; opacity: 0.75; }
+.account-kind .provider-badge.claude { font-size: 21px; }
+.account-kind .provider-badge svg { width: auto; height: 20px; }
+label.account-kind:has(input:checked) { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
+.account-kind:has(input:checked) .provider-badge { opacity: 1; }
+label.account-kind:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--ring); }
 /* An agent terminal tab's head row (an ended session, a refused resume): its refusal in the danger colour */
 .agent-terminal-error { color: var(--danger); }
 /* The kind toggle's own hint and disabled-reason note. Scoped to its own class rather than written as
@@ -1876,6 +1895,26 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--ring);
 }
+/* 라디오 버튼도 체크박스와 같은 이유로 같은 값에서 다시 그린다. 고른 것은 강조색 테두리 안의 강조색 점이다. */
+input[type="radio"] {
+  appearance: none;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  display: inline-grid;
+  place-items: center;
+  margin: 0;
+  background: var(--bg);
+  border: 1px solid var(--text-faint);
+  border-radius: 50%;
+  cursor: pointer;
+  transition: border-color var(--ease), background var(--ease);
+}
+input[type="radio"]:not(:disabled):not(:checked):hover { border-color: var(--text-dim); }
+input[type="radio"]:disabled { opacity: .5; cursor: not-allowed; }
+input[type="radio"]:checked { border-color: var(--accent); }
+input[type="radio"]:checked::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
 
 /* ---------- history ---------- */
 .history-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -3864,7 +3903,8 @@ kbd.shortcut-conflict { color: var(--fi-red); border-color: var(--fi-red); }
    같고, 이 블록이 파일 뒤에 있어 배경 선언이 그쪽을 이긴다. 그래서 처음에는 체크된 상자까지
    --elevated 로 칠해졌고, 그 위에 --accent-ink 체크가 얹혀 대비 1.21:1 로 사라졌다. 원본도
    쉴 때(bg-input/30)와 체크됐을 때(data-[state=checked]:bg-primary)를 나눈다. */
-[data-theme='sirius'] input[type='checkbox']:not(.md-task input):not(:checked) {
+[data-theme='sirius'] input[type='checkbox']:not(.md-task input):not(:checked),
+[data-theme='sirius'] input[type='radio']:not(:checked) {
   background: var(--elevated);
 }
 /* The media viewer tab (MediaViewer): the bar is .app-mirror-bar's shape, the stage letterboxes the

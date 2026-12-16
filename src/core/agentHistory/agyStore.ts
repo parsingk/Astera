@@ -10,8 +10,9 @@ const APP_DATA_DIR = 'antigravity-cli'
 // Astera's own guide folder is added to every agent terminal with --add-dir; it is never the working folder.
 const GUIDE_SUFFIX = 'agent-terminals/guide'
 
-export function agyHome(homedir: string): string {
-  return path.join(homedir, '.gemini', 'antigravity-cli')
+/** Where agy keeps its data: under ~/.gemini, or under the folder of an account of its own (agyAccount.ts). */
+export function agyHome(homedir: string, accountDir?: string | null): string {
+  return path.join(accountDir ?? path.join(homedir, '.gemini'), APP_DATA_DIR)
 }
 
 export function fileUriToPath(uri: string, platform: NodeJS.Platform): string | null {

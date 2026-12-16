@@ -381,17 +381,17 @@ describe('the targets an agent session offers', () => {
   it('names each by its name, else its title, with its registration label; terminals, then chats', () => {
     const got = agentSendTargets({ terminals: [terminal({ customTitle: 'Mine' })], chats: [chat()], status: {}, t: ko })
     expect(got).toEqual([
-      { id: AGT, title: 'Mine', account: 'OpenCode 계정', agent: 'OpenCode', chat: false, cwd: 'D:/p', route: 'D:/p', now: 'free', busy: false },
-      { id: ACP, title: 'Review', account: 'Antigravity 계정', agent: 'Antigravity', chat: true, cwd: 'D:/p', route: 'D:/p', now: 'free', busy: false }
+      { id: AGT, title: 'Mine', account: 'OpenCode', agent: 'OpenCode', chat: false, cwd: 'D:/p', route: 'D:/p', now: 'free', busy: false },
+      { id: ACP, title: 'Review', account: 'Antigravity', agent: 'Antigravity', chat: true, cwd: 'D:/p', route: 'D:/p', now: 'free', busy: false }
     ])
     expect(agentSendName(got[0])).toBe('Mine')
     expect(agentSendName(got[1])).toBe('Review')
   })
 
-  it('an untitled one is named by its registration label alone', () => {
-    const [a] = agentSendTargets({ terminals: [terminal({ title: null })], chats: [], status: {}, t: ko })
-    expect(a.title).toBe('')
-    expect(agentSendName(a)).toBe('OpenCode 계정')
+  it('an untitled one is named by its folder, as its tab is', () => {
+    const [a, b] = agentSendTargets({ terminals: [terminal({ title: null, cwd: 'D:/work/app' })], chats: [chat({ title: null, cwd: 'D:/work/app' })], status: {}, t: ko })
+    expect([a.title, b.title]).toEqual(['app', 'app'])
+    expect(agentSendName(a)).toBe('app')
   })
 
   it('marks one working and one showing a prompt, and leaves out one that ended', () => {

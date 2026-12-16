@@ -1,9 +1,10 @@
 // The places a sandboxed session may not read (sandbox design §6): the sensitive locations of the credentials design's E6
 // list, the OS credential stores a CLI's own sandbox does not close by itself, and the agents' own login files (Claude
-// Code's `.credentials.json`, Codex's `auth.json`) of every account and of the two default folders. All paths come out
+// Code's `.credentials.json`, Codex's `auth.json`, Antigravity's sign-in file) of every account and of the default folders. All paths come out
 // absolute with forward slashes, the one form both CLIs' settings and the Codex profile take on every OS.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { lstat, readdir } from 'node:fs/promises'
+import { AGY_ACCOUNTS_ROOT, AGY_SIGN_IN_DIR, isAgySignInFile } from '../agents/agyAccount'
 
 const slashed = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
 
@@ -59,6 +60,27 @@ export function agentLoginEntries(o: { homeDir: string; accounts: readonly { pro
  *  `withFileTypes` is one. */
 type FolderList = (dir: string) => readonly { name: string; isDirectory(): boolean; isSymbolicLink?(): boolean }[]
 
+const onDisk: FolderList = (dir) => readdirSync(dir, { withFileTypes: true })
+
+/** A folder's entries, a link to a folder counted as one; none when it cannot be listed. */
+function entriesOf(dir: string, list: FolderList): { name: string; isDirectory(): boolean }[] {
+  try {
+    return [...list(dir)].map((e) => ({
+      name: e.name,
+      isDirectory: () => {
+        if (e.isDirectory()) return true
+        try {
+          return Boolean(e.isSymbolicLink?.()) && statSync(`${dir}/${e.name}`).isDirectory()
+        } catch {
+          return false
+        }
+      }
+    }))
+  } catch {
+    return []
+  }
+}
+
 /** The folders account detection looks at, for both providers, found on the disk now (sandbox design §6): `~/.claude`,
  *  every sub-folder of `~/.claude-accounts`, every `~/.claude-*` folder, and the same three for `.codex`. It mirrors
  *  `collectCandidateDirs` in accounts/detect.ts and its Codex twin in accounts/detectCodex.ts, minus their config marker
@@ -74,38 +96,35 @@ type FolderList = (dir: string) => readonly { name: string; isDirectory(): boole
  *  test seam for the directory read. */
 export function agentAccountFolders(
   homeDir: string,
-  list: FolderList = (dir) => readdirSync(dir, { withFileTypes: true })
+  list: FolderList = onDisk
 ): { provider: 'claude' | 'codex'; configDir: string }[] {
   const home = slashed(homeDir)
-  const entries = (dir: string): { name: string; isDirectory(): boolean }[] => {
-    try {
-      return [...list(dir)].map((e) => ({
-        name: e.name,
-        isDirectory: () => {
-          if (e.isDirectory()) return true
-          try {
-            return Boolean(e.isSymbolicLink?.()) && statSync(`${dir}/${e.name}`).isDirectory()
-          } catch {
-            return false
-          }
-        }
-      }))
-    } catch {
-      return []
-    }
-  }
-  const top = entries(home)
+  const top = entriesOf(home, list)
   return (['claude', 'codex'] as const).flatMap((provider) => {
     const base = `.${provider}`
     const folders = [`${home}/${base}`]
     for (const entry of top) {
       if (!entry.isDirectory()) continue
       if (entry.name === `${base}-accounts`) {
-        for (const sub of entries(`${home}/${entry.name}`)) if (sub.isDirectory()) folders.push(`${home}/${entry.name}/${sub.name}`)
+        for (const sub of entriesOf(`${home}/${entry.name}`, list)) if (sub.isDirectory()) folders.push(`${home}/${entry.name}/${sub.name}`)
       } else if (entry.name.startsWith(`${base}-`)) folders.push(`${home}/${entry.name}`)
     }
     return folders.map((configDir) => ({ provider, configDir }))
   })
+}
+
+/** Antigravity's sign-in files as deny entries, beside agentLoginEntries': the ones there now in the PC's own agy folder
+ *  (`~/.gemini`; on Windows and macOS its sign-in is usually in the OS's store instead) and in each account folder
+ *  (agyAccount.ts). Read from the disk at each ask and synchronously, as agentAccountFolders is. */
+export function agyLoginEntries(homeDir: string): DenyEntry[] {
+  const home = slashed(homeDir)
+  const root = `${home}/${AGY_ACCOUNTS_ROOT}`
+  const folders = [`${home}/.gemini`, ...entriesOf(root, onDisk).filter((e) => e.isDirectory()).map((e) => `${root}/${e.name}`)]
+  return folders.flatMap((dir) =>
+    entriesOf(`${dir}/${AGY_SIGN_IN_DIR}`, onDisk)
+      .filter((e) => isAgySignInFile(e.name))
+      .map((e) => ({ path: `${dir}/${AGY_SIGN_IN_DIR}/${e.name}`, kind: 'file' as const }))
+  )
 }
 
 /** The app's key (`<profile>/host/app.key`, core/host/hostKey.ts appKeyPath): what lets a process be the app to the

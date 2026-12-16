@@ -76,7 +76,8 @@ export function rowActionsOf(row: AgentRow, state: AgentState, preset?: string):
   }
   switch (state) {
     case 'not-installed': return ['install-guide']
-    case 'found': return ['register']
+    // An Antigravity is an account, added in Accounts as a Claude one is (main/agyAccounts.ts)
+    case 'found': return [row.agentId === 'google-antigravity' ? 'accounts' : 'register']
     case 'trust-unavailable': return []
     case 'untrusted': return ['confirm', 'details']
     case 'secret-missing': return ['details']

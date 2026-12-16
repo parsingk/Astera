@@ -102,6 +102,8 @@ export class AppSettingsStore {
   private dismissedCampaignId: string | null = null
   /** The crash loop the desktop notification last told of (PE-D part 3 final review m10): its Safe Mode time. */
   private pluginsCrashLoopToldAt: number | null = null
+  /** Whether the person took the Antigravity PC login out of the account list (agyAccounts.ts): it is not offered by itself again. */
+  private agyPcLoginDismissed = false
   private workUnitTrackingEnabled = SKILL_SETTINGS_DEFAULTS.workUnitTrackingEnabled
   private agentBrowserEnabled = SKILL_SETTINGS_DEFAULTS.agentBrowserEnabled
   private agentAppEnabled = SKILL_SETTINGS_DEFAULTS.agentAppEnabled
@@ -204,6 +206,7 @@ export class AppSettingsStore {
         typeof dismissed === 'string' && dismissed.trim() ? dismissed : null
       const toldAt = (parsed as { pluginsCrashLoopToldAt?: unknown }).pluginsCrashLoopToldAt
       this.pluginsCrashLoopToldAt = typeof toldAt === 'number' && Number.isFinite(toldAt) ? toldAt : null
+      this.agyPcLoginDismissed = (parsed as { agyPcLoginDismissed?: unknown }).agyPcLoginDismissed === true
       this.workUnitTrackingEnabled = gates.workUnitTrackingEnabled
       this.agentBrowserEnabled = gates.agentBrowserEnabled
       this.agentAppEnabled = gates.agentAppEnabled
@@ -292,6 +295,7 @@ export class AppSettingsStore {
         this.lang = null
         this.dismissedCampaignId = null
         this.pluginsCrashLoopToldAt = null
+        this.agyPcLoginDismissed = false
         this.workUnitTrackingEnabled = SKILL_SETTINGS_DEFAULTS.workUnitTrackingEnabled
         this.agentBrowserEnabled = SKILL_SETTINGS_DEFAULTS.agentBrowserEnabled
         this.agentAppEnabled = SKILL_SETTINGS_DEFAULTS.agentAppEnabled
@@ -329,6 +333,7 @@ export class AppSettingsStore {
       this.lang = null
       this.dismissedCampaignId = null
       this.pluginsCrashLoopToldAt = null
+      this.agyPcLoginDismissed = false
       // The failure branch resets these too — otherwise, on a reload through the same instance, the previous value
       // survives the corrupt-file recovery and leaves a setting enabled that the file does not contain
       this.workUnitTrackingEnabled = SKILL_SETTINGS_DEFAULTS.workUnitTrackingEnabled
@@ -415,6 +420,15 @@ export class AppSettingsStore {
 
   async setPluginsCrashLoopToldAt(at: number): Promise<void> {
     this.pluginsCrashLoopToldAt = at
+    await this.persist()
+  }
+
+  getAgyPcLoginDismissed(): boolean {
+    return this.agyPcLoginDismissed
+  }
+
+  async setAgyPcLoginDismissed(dismissed: boolean): Promise<void> {
+    this.agyPcLoginDismissed = dismissed
     await this.persist()
   }
 
@@ -758,6 +772,7 @@ export class AppSettingsStore {
       lang?: Lang
       dismissedCampaignId?: string
       pluginsCrashLoopToldAt?: number
+      agyPcLoginDismissed?: true
       workUnitTrackingEnabled?: boolean
       agentBrowserEnabled?: boolean
       agentAppEnabled?: boolean
@@ -792,6 +807,7 @@ export class AppSettingsStore {
     if (this.lang) data.lang = this.lang
     if (this.dismissedCampaignId) data.dismissedCampaignId = this.dismissedCampaignId
     if (this.pluginsCrashLoopToldAt !== null) data.pluginsCrashLoopToldAt = this.pluginsCrashLoopToldAt
+    if (this.agyPcLoginDismissed) data.agyPcLoginDismissed = true
     if (this.workUnitTrackingEnabled) data.workUnitTrackingEnabled = true
     if (this.agentBrowserEnabled) data.agentBrowserEnabled = true
     if (this.agentAppEnabled) data.agentAppEnabled = true

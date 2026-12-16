@@ -27,7 +27,7 @@ describe('App.tsx and the Host’s ACP agent sessions', () => {
     const watch = src.slice(src.indexOf('watchAcpSessions({'), src.indexOf('ACP_WATCH_MS', src.indexOf('watchAcpSessions({')))
     expect(watch).toContain('routes: [acpRouteRef.current ?? \'\']')
     expect(watch).toContain('acpKnownRef.current = known')
-    expect(watch).toMatch(/onWaiting: \(row, route\) => window\.api\.notify\.remoteWaiting\(\{ key: row\.id, title: acpTabTitle\(acpTabOf\(row, route\)\) \}\)/)
+    expect(watch).toMatch(/onWaiting: \(row, route\) => window\.api\.notify\.remoteWaiting\(\{ key: row\.id, title: agentTabTitle\(acpTabOf\(row, route\)\) \}\)/)
   })
 
   it('opens a tab for a notification on a session that has none', () => {
@@ -175,7 +175,7 @@ describe('renaming an agent session’s tab', () => {
     expect(fn).toContain('const term = agentTabsRef.current.find((a) => a.sessionId === id)')
     expect(fn).toContain('const chat = term ? undefined : acpTabs.find((a) => a.id === id)')
     // Text left as the editor started is no rename
-    expect(fn).toContain('if (title.trim() === agentRenameValue(tab).trim()) return true')
+    expect(fn).toContain('if (title.trim() === agentTabTitle(tab).trim()) return true')
     expect(fn).toContain('const call = localAcpCall(tab.route)')
     expect(fn).toContain('renameAgentSession(call, id, title, ')
     expect(fn).toContain("toast.error(t('session.tab.renameFailed', { error: r.error }))")

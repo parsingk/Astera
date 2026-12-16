@@ -40,7 +40,7 @@ describe('the entry gate in App', () => {
   it('waits for the startup search only when Claude and Codex are both missing and nothing could be picked at once', () => {
     const body = effectFrom('if (!cliInstalled || cliInstalled.claude || cliInstalled.codex || agentEntry.pickableNow !== false || agentEntry.searchDone) return')
     expect(body).toContain('loadAgentPickData(window.api)')
-    expect(body).toContain('searchDone: true, pickableAfter: hasPickableAgent(d.regs, d.detection.commandExists)')
+    expect(body).toContain('searchDone: true, pickableAfter: hasAgentToUse(d.regs, d.detection)')
     expect(app).toContain('}, [cliInstalled, agentEntry.pickableNow, agentEntry.searchDone])')
   })
 
@@ -49,7 +49,7 @@ describe('the entry gate in App', () => {
     expect(at).toBeGreaterThan(-1)
     const body = app.slice(at, app.indexOf('\n  }\n', at))
     expect(body).toContain('loadAgentPickData(window.api)')
-    expect(body).toContain('hasPickableAgent(d.regs, d.detection.commandExists)')
+    expect(body).toContain('hasAgentToUse(d.regs, d.detection)')
     expect(body).toContain('setAgentEntry((e) => ({ ...e, searchDone: true, pickableAfter: true }))')
     expect(body).toContain('window.api.system.checkCliInstalled()')
     expect(body).toContain('setCliInstalled(installed)')

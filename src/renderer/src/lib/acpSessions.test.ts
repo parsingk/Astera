@@ -11,7 +11,7 @@ import {
   acpTabNeedsYou,
   acpRowsOf,
   acpTabOf,
-  acpTabTitle,
+  agentTabTitle,
   acpTabToOpen,
   actionsOf,
   canEndAcp,
@@ -226,7 +226,8 @@ describe('the rows and tabs of ACP sessions', () => {
       agentName: 'Gemini CLI',
       alive: true,
       lifecycle: 'ready',
-      agentId: 'gemini-cli'
+      agentId: 'gemini-cli',
+      registration: 'ext_0000abcd'
     })
     const [noCwd] = acpRowsOf([row({ cwd: null, title: 'Fix', agent: undefined, lifecycle: undefined })])
     expect(acpTabOf(noCwd, 'D:/known')).toEqual({ id: 'acp_0123456789ab', route: 'D:/known', cwd: 'D:/known', title: 'Fix', agentName: null, alive: true, lifecycle: null })
@@ -260,12 +261,16 @@ describe('the rows and tabs of ACP sessions', () => {
     expect(acpTabsWithRow(next, acpRowsOf([row({ id: 'acp_ffffffffffff' })])[0])).toBe(next)
   })
 
-  it('names a tab by its title and agent', () => {
-    const base: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/p', cwd: 'D:/p', title: null, agentName: 'Gemini CLI', alive: true, lifecycle: 'ready' }
-    expect(acpTabTitle(base)).toBe('Gemini CLI')
-    expect(acpTabTitle({ ...base, title: 'Fix' })).toBe('Fix · Gemini CLI')
-    expect(acpTabTitle({ ...base, agentName: null })).toBe('acp_0123456789ab')
-    expect(acpTabTitle({ ...base, agentName: null, title: 'Fix' })).toBe('Fix')
+  // The person's rule (2026-12-16, "그냥 claude랑 codex와 동일하게해"): as core/sessions/title.ts names a Claude or Codex
+  // session: the title it was started with, else its folder's name, with nothing of the agent in it
+  it('names an agent session’s tab as a Claude tab is named: its title, else its folder', () => {
+    expect(agentTabTitle({ title: null, cwd: 'D:\\work\\my app' })).toBe('my app')
+    expect(agentTabTitle({ title: null, cwd: '/home/me/app/' })).toBe('app')
+    expect(agentTabTitle({ title: '', cwd: 'D:/work/app' })).toBe('app')
+    expect(agentTabTitle({ title: 'Coordinator · run_1', cwd: 'D:/work/app' })).toBe('Coordinator · run_1')
+    // A path with no folder name is itself, as defaultSessionTitle leaves it
+    expect(agentTabTitle({ title: null, cwd: 'D:\\' })).toBe('D:\\')
+    expect(agentTabTitle({ title: null, cwd: '/' })).toBe('/')
   })
 })
 
@@ -460,7 +465,7 @@ describe('watchAcpSessions', () => {
     const h = rig()
     h.set({ 'D:/known': [row({ cwd: 'D:/elsewhere', lifecycle: 'running', state: 'working', title: 'Fix' })] })
     await h.look([tab({ route: 'D:/known', cwd: 'D:/known' })], [])
-    expect(h.updates).toEqual([tab({ route: 'D:/known', cwd: 'D:/elsewhere', lifecycle: 'running', title: 'Fix', agentId: 'gemini-cli' })])
+    expect(h.updates).toEqual([tab({ route: 'D:/known', cwd: 'D:/elsewhere', lifecycle: 'running', title: 'Fix', agentId: 'gemini-cli', registration: 'ext_0000abcd' })])
     expect(h.status).toEqual([['acp_0123456789ab', 'working']])
     // A list that fails leaves its tabs unknown, never their last status as current
     h.set({})
@@ -577,12 +582,11 @@ describe('acpTabsToAdopt', () => {
 describe('a chat session’s name and its needs-you mark', () => {
   const base: AcpTabRef = { id: 'acp_0123456789ab', route: 'D:/p', cwd: 'D:/p', title: 'Fix', agentName: 'Gemini CLI', alive: true, lifecycle: 'ready' }
 
-  it('acpTabTitle names a tab by its name alone', () => {
-    expect(acpTabTitle({ title: 't', agentName: 'OpenCode 계정', customTitle: 'README 정리' })).toBe('README 정리')
-    expect(acpTabTitle({ ...base, customTitle: 'README 정리' })).toBe('README 정리')
-    // None: as before
-    expect(acpTabTitle({ ...base, customTitle: null })).toBe('Fix · Gemini CLI')
-    expect(acpTabTitle({ ...base, customTitle: '' })).toBe('Fix · Gemini CLI')
+  it('agentTabTitle names a tab by the name a person gave it first', () => {
+    expect(agentTabTitle({ ...base, customTitle: 'README 정리' })).toBe('README 정리')
+    expect(agentTabTitle({ ...base, title: null, customTitle: 'README 정리' })).toBe('README 정리')
+    expect(agentTabTitle({ ...base, customTitle: null })).toBe('Fix')
+    expect(agentTabTitle({ ...base, customTitle: '' })).toBe('Fix')
   })
 
   it('a row carries the name, and a row without one has none', () => {

@@ -28,6 +28,7 @@ const { agentAccountRows } = await import('../lib/agentAccounts')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(path.join(here, 'AgentAccountRows.tsx'), 'utf8')
+const hookSrc = readFileSync(path.join(here, '../hooks/useAgentAccounts.ts'), 'utf8')
 const settingsSrc = readFileSync(path.join(here, 'AccountSettings.tsx'), 'utf8')
 
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
@@ -67,23 +68,50 @@ describe('Settings > 계정 with no Antigravity or OpenCode found', () => {
 })
 
 describe('a found Antigravity or OpenCode', () => {
-  const agyRow = (): string => list({ settings: { reviewers: [AGY, OC], reviewBy: null }, det: FOUND, usage: AGY_USAGE })
+  const agyRow = (): string => list({ settings: { reviewers: [{ ...AGY, color: '#22c55e' }, { ...OC, color: '#e879f9' }], reviewBy: null }, det: FOUND, usage: AGY_USAGE })
 
   it('is a row of the Claude/Codex row form: dot, logo, name, usage meter, login dot and the remove button, in that order', () => {
     const html = agyRow()
     const agy = html.slice(0, html.indexOf('</li>') + 5)
     const oc = html.slice(agy.length)
     expect(agy).toBe(
-      `<li class="account-row" title="C:\\agy\\agy.exe" tabindex="0" aria-expanded="false"><span class="color-dot" style="visibility:hidden"></span>` +
+      `<li class="account-row" title="C:\\agy\\agy.exe" tabindex="0" aria-expanded="false"><span class="color-dot" style="background:#22c55e"></span>` +
         `<span class="provider-badge antigravity" title="Antigravity(Gemini)">${agy.slice(agy.indexOf('<svg'), agy.indexOf('</svg>') + 6)}</span>` +
-        `<span class="account-label">Antigravity 계정</span><span class="acct-meter stale" aria-hidden="true"><span></span><span><i class="ok" style="width:14%"></i></span></span>` +
-        `<span class="login-dot" style="visibility:hidden"></span><span class="account-row-actions">${X_BUTTON('목록에서 빼기')}</span></li>`
+        `<span class="account-label">Antigravity</span><span class="acct-meter stale" aria-hidden="true"><span></span><span><i class="ok" style="width:14%"></i></span></span>` +
+        `<span class="login-dot" style="visibility:hidden"></span><span class="account-row-actions">${X_BUTTON('등록 해제')}</span></li>`
     )
     expect(oc).toBe(
-      `<li class="account-row" title="C:\\npm\\opencode.cmd"><span class="color-dot" style="visibility:hidden"></span>` +
+      `<li class="account-row" title="C:\\npm\\opencode.cmd"><span class="color-dot" style="background:#e879f9"></span>` +
         `<span class="provider-badge opencode" title="OpenCode">${oc.slice(oc.indexOf('<svg'), oc.indexOf('</svg>') + 6)}</span>` +
-        `<span class="account-label">OpenCode 계정</span><span class="login-dot" style="visibility:hidden"></span><span class="account-row-actions">${X_BUTTON('목록에서 빼기')}</span></li>`
+        `<span class="account-label">OpenCode</span><span class="login-dot" style="visibility:hidden"></span><span class="account-row-actions">${X_BUTTON('목록에서 빼기')}</span></li>`
     )
+  })
+
+  // The person's decision (2026-12-16): an Antigravity account is added, signed in and shown as a Claude one is. OpenCode
+  // needs no account, so its login dot keeps its place with nothing drawn, as does one nobody could ask (an older agy)
+  it('an Antigravity account shows who is signed in as a Claude account does, and the PC’s own is the default', () => {
+    const work = { ...AGY, id: 'ext_0000000b', name: '회사', args: ['acp', '--gemini_dir=C:\\Users\\me\\.antigravity-accounts\\work'] }
+    const signIn = { [AGY.id]: { loggedIn: true, email: 'me@example.com' }, [work.id]: { loggedIn: false, email: null } }
+    const html = list({ settings: { reviewers: [AGY, work], reviewBy: null }, det: FOUND, usage: { ...AGY_USAGE, [work.id]: AGY_USAGE[AGY.id] }, signIn })
+    const [pc, own] = html.split('</li>')
+    expect(pc).toContain('title="Antigravity · me@example.com"')
+    expect(pc).toContain('<span class="badge">default</span>')
+    expect(pc).toContain('<span class="login-dot on" title="로그인됨"></span>')
+    expect(own).toContain('title="C:\\Users\\me\\.antigravity-accounts\\work"')
+    expect(own).toContain('<span class="login-dot" title="미로그인"></span>')
+    expect(own).not.toContain('default')
+    // A signed-out account has no usage to show, as a Claude one has none
+    expect(own).not.toContain('acct-meter')
+  })
+  it('offers the settings import on an account of its own, not on the PC’s, which is where they come from, nor on OpenCode', () => {
+    const work = { ...AGY, id: 'ext_0000000b', name: '회사', args: ['acp', '--gemini_dir=/h/work'] }
+    const html = list({ settings: { reviewers: [AGY, work, OC], reviewBy: null }, det: FOUND, onSync: () => {} })
+    expect(html.split('</li>').slice(0, 3).map((r) => r.includes('aria-label="기본 계정 설정 가져오기"'))).toEqual([false, true, false])
+  })
+  it('keeps an account a person added in the list while agy is gone from this PC, unlike the PC’s own', () => {
+    const work = { ...AGY, id: 'ext_0000000b', name: '회사', args: ['acp', '--gemini_dir=/h/work'] }
+    const html = list({ settings: { reviewers: [AGY, work], reviewBy: null }, det: { ...NONE, commandExists: { [AGY.id]: false, [work.id]: false } } })
+    expect(html.match(/account-label">([^<]*)</g)).toEqual(['account-label">회사<'])
   })
 
   // Whatever its logo, and whatever its sign-in: the login dot keeps its place on an agent's row, with nothing drawn
@@ -124,7 +152,7 @@ describe('a found Antigravity or OpenCode', () => {
     li.props.onKeyDown!({ key: 'Enter', preventDefault: () => {} })
     const actions = (li.props.children as React.ReactElement<Props>[]).find((c) => c?.props?.className === 'account-row-actions')!
     actions.props.onClick!({ stopPropagation: () => seen.push('stopped') })
-    ;(actions.props.children as React.ReactElement<Props>).props.onClick!()
+    ;(actions.props.children as React.ReactElement<Props>[]).at(-1)!.props.onClick!()
     expect(seen).toEqual(['toggle', 'toggle', 'stopped', 'remove'])
     // OpenCode, or Antigravity with no reading: nothing to open, so not a control
     expect(make(undefined).props.onClick).toBeUndefined()
@@ -133,12 +161,13 @@ describe('a found Antigravity or OpenCode', () => {
 
 describe('the list that holds them', () => {
   it('one row is open at a time across the Claude/Codex rows and these', () => {
-    expect(settingsSrc).toContain('<AgentAccountRows expandedId={expandedId} onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))} onRemove={setAgentRemoveTarget} />')
-    expect(settingsSrc.indexOf("t('account.panel.empty')")).toBeLessThan(settingsSrc.indexOf('<AgentAccountRows'))
+    expect(settingsSrc).toContain('expandedId={expandedId}')
+    expect(settingsSrc).toContain('onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))}')
+    expect(settingsSrc.indexOf("t('account.panel.empty')")).toBeLessThan(settingsSrc.indexOf('<AgentAccountRowList'))
   })
   it('removing hides the registration at once, puts it back with a toast when the write fails', () => {
-    const from = src.indexOf('const hide = (id: string)')
-    const body = src.slice(from, src.indexOf('\n  }\n', from))
+    const from = hookSrc.indexOf('const hide = (id: string)')
+    const body = hookSrc.slice(from, hookSrc.indexOf('\n  }\n', from))
     expect(body).toContain('const settings = settingsRef.current')
     expect(body).toContain('writeAgentSettings(withAgentHidden(settings, id, true), settings,')
     expect(body).toContain("toast.error(t('settings.reviewer.saveFailed'))")
@@ -146,8 +175,8 @@ describe('the list that holds them', () => {
   // Final review I1: settings read beside the search's state could be the list from before the start-up search, and a save
   // here writes the whole list back, dropping the registration that search made
   it('the settings a save writes back are read only after the search under way ended', () => {
-    const from = src.indexOf('const load = useCallback(')
-    const body = src.slice(from, src.indexOf('}, [putSettings])', from))
+    const from = hookSrc.indexOf('const load = useCallback(')
+    const body = hookSrc.slice(from, hookSrc.indexOf('}, [putSettings])', from))
     expect(body).toContain('await loadAgentPickData(window.api)')
     expect(body).not.toContain('getReviewerSettings')
     expect(body).toContain('putSettings(agentLoadOutcome(data, settingsRef.current).settings)')
@@ -171,24 +200,25 @@ describe('the × of a found Antigravity or OpenCode', () => {
     expect(confirm({ logout: { checked: true, onChange: () => {} } })).toBe(C102087C_REMOVE_LOGOUT)
   })
 
-  it('an agent’s is the same window with its name, and no log-out box, which it has no use for', () => {
+  it('OpenCode’s is the same window with its name, and no log-out box, which it has no use for', () => {
     const logoutRow = '<label class="toggle-row"><input type="checkbox"/><span>로그아웃까지 진행 (인증 제거)</span></label>'
-    expect(confirm({ label: 'Antigravity' })).toBe(C102087C_REMOVE.replace('‘Work’', '‘Antigravity’').replace(logoutRow, ''))
+    expect(confirm({ label: 'OpenCode' })).toBe(C102087C_REMOVE.replace('‘Work’', '‘OpenCode’').replace(logoutRow, ''))
+  })
+  it('an Antigravity account’s has the log-out box, and says what its log-out reaches', () => {
+    const html = confirm({ label: '회사', logout: { checked: true, onChange: () => {}, warning: 'w' } })
+    expect(html).toContain('<p class="warn-text">w</p>')
+    expect(html).not.toContain('~/.claude')
+    expect(settingsSrc).toContain("warning: t(agyAccountDirOf(agentRemove) === null ? 'account.agy.logoutWarningPc' : 'account.agy.logoutWarning')")
   })
 
-  it('opens from the row’s ×, and only its 등록 해제 hides the registration; 취소 and the backdrop close it', () => {
-    // The list hands the target up: the row's name and the hide it confirms
-    const from = src.indexOf('export function AgentAccountRows(')
-    const rows = src.slice(from)
-    expect(rows).toContain('onRemove={(id) => {')
-    expect(rows).toContain('onRemove({ label: reg.name, hide: () => hide(id) })')
-    expect(rows).not.toContain('onHide={hide}')
-    // AccountSettings draws it where the account's window is, after the list
-    const agentWindow = settingsSrc.slice(settingsSrc.indexOf('{agentRemoveTarget && ('))
-    expect(settingsSrc.indexOf('{removeTarget && (')).toBeGreaterThan(settingsSrc.indexOf('</ul>'))
-    expect(settingsSrc.indexOf('{agentRemoveTarget && (')).toBeGreaterThan(settingsSrc.indexOf('{removeTarget && ('))
-    expect(agentWindow).toContain('<RemoveAccountConfirm\n          label={agentRemoveTarget.label}\n          removing={false}\n          onCancel={() => setAgentRemoveTarget(null)}\n          onConfirm={() => {\n            agentRemoveTarget.hide()\n            setAgentRemoveTarget(null)\n          }}\n        />')
-    expect(agentWindow.slice(0, agentWindow.indexOf('/>'))).not.toContain('logout')
+  it('opens from the row’s ×: an Antigravity account is removed by main, which says who holds it; OpenCode is hidden', () => {
+    const from = settingsSrc.indexOf('const confirmAgentRemove = async (')
+    const body = settingsSrc.slice(from, settingsSrc.indexOf('\n  }\n', from))
+    expect(body).toContain('agents.hide(agentRemove.id)')
+    expect(body).toContain('window.api.agentAccounts.remove(agentRemove.id, logoutToo)')
+    expect(body).toContain('toast.error(agyInUseText(r.titles, t))')
+    expect(body).toContain('await agents.reload()')
+    expect(settingsSrc.indexOf('{agentRemove && (')).toBeGreaterThan(settingsSrc.indexOf('</ul>'))
   })
 
   it('cancels and confirms through its two buttons, and the backdrop cancels unless a removal is under way', () => {

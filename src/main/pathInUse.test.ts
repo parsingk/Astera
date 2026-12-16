@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { pathInUseVerdict, acpSessionsForInUse, acpSessionRoot, reapBeforeRemove, type PathUsers } from './pathInUse'
+import { pathInUseVerdict, acpSessionsForInUse, acpSessionRoot, agentUsers, reapBeforeRemove, type PathUsers } from './pathInUse'
 
 const none: PathUsers = { sessions: [], runs: [], agentTerminals: [], acpSessions: [] }
 const P = process.platform === 'win32' ? 'D:\\w\\a' : '/w/a'
@@ -16,11 +16,6 @@ describe('pathInUseVerdict', () => {
   it('an agent terminal in the folder', () => {
     expect(pathInUseVerdict(P, { ...none, agentTerminals: [{ cwd: IN, title: 'gem', agentId: 'ext_1' }] })).toBe('SESSION:gem')
     expect(pathInUseVerdict(P, { ...none, agentTerminals: [{ cwd: IN, title: null, agentId: 'ext_1' }] })).toBe('SESSION:ext_1')
-  })
-  it('an untitled agent terminal is named by its registration, the id last', () => {
-    expect(pathInUseVerdict(P, { ...none, agentTerminals: [{ cwd: IN, title: 'mine', name: 'Antigravity', agentId: 'ext_1' }] })).toBe('SESSION:mine')
-    expect(pathInUseVerdict(P, { ...none, agentTerminals: [{ cwd: IN, title: null, name: 'Antigravity', agentId: 'ext_1' }] })).toBe('SESSION:Antigravity')
-    expect(pathInUseVerdict(P, { ...none, agentTerminals: [{ cwd: IN, title: null, name: null, agentId: 'ext_1' }] })).toBe('SESSION:ext_1')
   })
   it('a live ACP session in the folder', () => {
     expect(pathInUseVerdict(P, { ...none, acpSessions: [{ cwd: IN, title: 'chat', alive: true }] })).toBe('SESSION:chat')
@@ -50,18 +45,31 @@ describe('acpSessionsForInUse', () => {
   })
 })
 
+describe('agentUsers', () => {
+  const rows = [
+    { id: 'agt_1', title: 'astera', cwd: 'D:/p/astera', alive: true, agent: { id: 'google-antigravity', instanceId: 'ext_1' } },
+    { id: 'acp_2', title: '', cwd: 'D:/p/web', alive: true, agent: { id: 'google-antigravity', instanceId: 'ext_1' } },
+    { id: 'acp_3', title: 'ended', cwd: 'D:/p', alive: false, agent: { instanceId: 'ext_1' } },
+    { id: 'acp_4', title: 'no agent', cwd: 'D:/p', alive: true }
+  ]
+  it('names each running session by its tab, with the registration it runs on', async () => {
+    expect(await agentUsers(async () => ({ status: 200, body: rows }))).toEqual([{ agentId: 'ext_1', title: 'astera' }, { agentId: 'ext_1', title: 'web' }])
+  })
+  it('is none with no Host and unknown when it did not answer', async () => {
+    expect(await agentUsers(async () => ({ status: 409, body: { code: 'HOST_NOT_RUNNING' } }))).toEqual([])
+    expect(await agentUsers(async () => ({ status: 504, body: {} }))).toBe('unknown')
+  })
+})
+
 describe('a row without a title', () => {
-  it('is tagged with its agent name, then its id, then agent', async () => {
+  // As its tab is named, so a person finds the session the refusal speaks of
+  it('is tagged with the name a person gave it, else its folder', async () => {
     const n = await acpSessionsForInUse(async () => ({ status: 200, body: [
       { id: 'acp_9', title: 'mine', agent: { name: 'OpenCode' }, cwd: 'D:/p', alive: true },
       { id: 'acp_8', title: '', agent: { name: 'OpenCode' }, cwd: 'D:/p', alive: true },
       { id: 'acp_7', title: '', agent: {}, cwd: 'D:/p', alive: true }
     ] }))
-    expect(n).toEqual([{ cwd: 'D:/p', title: 'mine', alive: true }, { cwd: 'D:/p', title: 'OpenCode', alive: true }, { cwd: 'D:/p', title: 'acp_7', alive: true }])
-  })
-  it('is tagged with its id, or agent', async () => {
-    const r = await acpSessionsForInUse(async () => ({ status: 200, body: [{ id: 'acp_9', cwd: 'D:/p', alive: true }, { cwd: 'D:/q', alive: true }] }))
-    expect(r).toEqual([{ cwd: 'D:/p', title: 'acp_9', alive: true }, { cwd: 'D:/q', title: 'agent', alive: true }])
+    expect(n).toEqual([{ cwd: 'D:/p', title: 'mine', alive: true }, { cwd: 'D:/p', title: 'p', alive: true }, { cwd: 'D:/p', title: 'p', alive: true }])
   })
 })
 

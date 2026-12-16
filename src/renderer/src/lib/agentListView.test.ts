@@ -97,6 +97,10 @@ describe('rowActionsOf', () => {
   it('gives nothing for trust-unavailable', () => {
     expect(rowActionsOf(acp, 'trust-unavailable')).toEqual([])
   })
+  // An Antigravity account is added under a nickname in Accounts, as a Claude one is (agyAccounts.ts), not registered here
+  it('sends an installed Antigravity nobody added to Accounts', () => {
+    expect(rowActionsOf({ ...acp, agentId: 'google-antigravity' }, 'found')).toEqual(['accounts'])
+  })
   it('follows the state table', () => {
     expect(rowActionsOf(acp, 'found')).toEqual(['register'])
     expect(rowActionsOf(acp, 'not-installed')).toEqual(['install-guide'])

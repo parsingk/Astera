@@ -58,6 +58,7 @@ import { catalogIdOf } from '../core/agents/catalog'
 import { launchRefusalError, type LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv } from '../core/agents/registrationEnv'
 import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
+import { agyAccountDirOf } from '../core/agents/agyAccount'
 import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
 import { readOpencodeUsage, type OpencodeUsage } from '../core/agentHistory/opencodeUsage'
 import { redactAgentText } from '../core/acp/shared'
@@ -1289,11 +1290,13 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       const conversation = s?.rec.conversationId
       if (s === undefined || !conversation) return null
       const home = d.homedir?.() ?? osHomedir()
-      // OpenCode reads the environment its session was started with (its XDG_DATA_HOME / OPENCODE_DB), not the Host's bare one.
+      const registration = s.rec.preset === 'antigravity' ? (await d.agents()).find((a) => a.id === s.rec.agentId) : undefined
+      // An Antigravity account of its own keeps its conversations in its own folder. OpenCode
+      // reads the environment its session was started with (its XDG_DATA_HOME / OPENCODE_DB), not the Host's bare one.
       // A store that cannot be read is told in the Host's log and answers null
       const text =
         s.rec.preset === 'antigravity'
-          ? await agyLastAnswer(agyHome(home), conversation, { log })
+          ? await agyLastAnswer(agyHome(home, registration && agyAccountDirOf(registration)), conversation, { log })
           : s.rec.preset === 'opencode'
             ? await opencodeLastAnswer(opencodeDbPath(d.env(s.rec.cwd), home), conversation, { log })
             : null

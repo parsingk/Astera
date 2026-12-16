@@ -1,5 +1,5 @@
 // The status bar on an Antigravity or OpenCode tab (release step 7, Task 3): the Claude bar's items, item for item, with
-// the agent's badge where a Claude tab's account dot is, the chips only where the Host says agy's statusLine fills them,
+// the agent's badge after the dot of its colour, the chips only where the Host says agy's statusLine fills them,
 // and a session count that is the same words as before while no agent tab is open. Mutation: show the 5-hour chip on an
 // agent tab, show chips for OpenCode or a chat, poll with no agent tab on screen, or change the Claude bar or the
 // "세션 없음" bar, and this fails.
@@ -108,11 +108,17 @@ describe('what the bar shows of an agent tab', () => {
       id: 'agt_0123456789ab',
       route: 'D:/work',
       badge: 'opencode',
-      account: 'OpenCode 계정',
+      account: 'OpenCode',
       title: 'Fix the login',
       cwd: 'D:/work/app'
     })
-    expect(agentBarOf({ terminal: { ...term, name: 'Antigravity', preset: 'antigravity' } }, ko)).toMatchObject({ badge: 'antigravity', account: 'Antigravity 계정' })
+    expect(agentBarOf({ terminal: { ...term, name: 'Antigravity', preset: 'antigravity' } }, ko)).toMatchObject({ badge: 'antigravity', account: 'Antigravity' })
+  })
+
+  it('names the registration whose colour the bar’s dot has, once the tab knows it', () => {
+    expect(agentBarOf({ terminal: { ...term, registration: 'ext_0000000c' } }, ko)?.registration).toBe('ext_0000000c')
+    expect(agentBarOf({ chat: { ...chat, registration: 'ext_0000000c' } }, ko)?.registration).toBe('ext_0000000c')
+    expect(agentBarOf({ chat }, ko)).not.toHaveProperty('registration')
   })
 
   it('passes skipsChecks of a terminal tab or a chat tab, and has none otherwise', () => {
@@ -127,7 +133,7 @@ describe('what the bar shows of an agent tab', () => {
       id: 'acp_0123456789ab',
       route: 'D:/work',
       badge: 'opencode',
-      account: 'OpenCode 계정',
+      account: 'OpenCode',
       title: 'Fix the login',
       cwd: 'D:/work/app'
     })
@@ -136,11 +142,11 @@ describe('what the bar shows of an agent tab', () => {
     expect(agentBarOf({ chat: { ...chat, agentName: null } }, ko)?.account).toBe('')
   })
 
-  it('the title is the name the person gave the session alone, else its own title, never the agent’s label', () => {
+  it('the title is the tab’s name: what the person gave the session, else its own title, else its folder', () => {
     expect(agentBarOf({ terminal: { ...term, customTitle: 'README 정리' } }, ko)?.title).toBe('README 정리')
     expect(agentBarOf({ chat: { ...chat, customTitle: 'README 정리' } }, ko)?.title).toBe('README 정리')
-    expect(agentBarOf({ terminal: { ...term, customTitle: null, title: null } }, ko)?.title).toBe('')
-    expect(agentBarOf({ chat: { ...chat, customTitle: '', title: null } }, ko)?.title).toBe('')
+    expect(agentBarOf({ terminal: { ...term, customTitle: null, title: null } }, ko)?.title).toBe('app')
+    expect(agentBarOf({ chat: { ...chat, customTitle: '', title: null } }, ko)?.title).toBe('app')
   })
 
   it('nothing for no agent tab', () => {
@@ -235,16 +241,18 @@ describe('App.tsx’s status bar', () => {
     expect(bar).not.toContain("t('session.statusbar.count'")
   })
 
-  it('keeps the "세션 없음" bar as it was', () => {
+  it('keeps the "세션 없음" bar, counting what the sidebar’s account list counts', () => {
     const none = bar.slice(bar.lastIndexOf(') : ('))
     expect(none).toContain("<span>{t('session.statusbar.none')}</span>")
-    expect(none).toContain("<span className=\"sp\">{t('session.statusbar.accountCount', { count: accounts.length })}</span>")
+    expect(none).toContain("<span className=\"sp\">{t('session.statusbar.accountCount', { count: accounts.length + agentAccounts.count })}</span>")
     expect(none).not.toContain('sessionCountText')
   })
 
-  it('shows an agent tab with the Claude bar’s items, its badge where the dot is, and no 5-hour chip', () => {
+  it('shows an agent tab with the Claude bar’s items, its colour and then its badge, and no 5-hour chip', () => {
     const agent = between(') : agentBar ? (', ') : (', bar)
-    expect(agent).toContain('<span className="status-account">\n              {agentBar.badge && <AgentBadge kind={agentBar.badge} />}\n              {agentBar.account}\n            </span>')
+    expect(agent).toContain(
+      '<span className="status-account">\n              <span className="status-dot" style={{ background: agentColorOf(agentRegs, agentBar.registration) ?? \'#888\' }} />\n              {agentBar.badge && <AgentBadge kind={agentBar.badge} />}\n              {agentBar.account}\n            </span>'
+    )
     expect(agent).toContain('<span className="status-item status-path">{agentBar.cwd}</span>')
     expect(agent).toContain('{agentChipsShown(agentBarFacts) && (')
     expect(agent).toContain('<span className="status-metrics">')
@@ -258,17 +266,13 @@ describe('App.tsx’s status bar', () => {
     expect(agent).not.toMatch(/\bagentFacts\b/)
     expect(agent).toContain('<span className="sp">{sessionCountText(t, sessions.length, agentTabs.length + acpTabs.length)}</span>')
     expect(agent).not.toContain('fiveHour')
-    expect(agent).not.toContain('status-dot')
     expect(agent.match(/<UsageChip/g)).toHaveLength(2)
   })
 
-  // Final review M-1: a session continued from History starts untitled, and an empty item doubled the bar's gap between the
-  // account and the folder. A Claude bar never draws an empty item, so the agent's draws its title only when it has one.
-  it('draws an agent tab’s title item only when it has a title', () => {
+  // Its title is the tab's name, which is never empty, so it is drawn as a Claude bar draws its own
+  it('draws an agent tab’s title item as a Claude bar does', () => {
     const agent = between(') : agentBar ? (', ') : (', bar)
-    expect(agent).toContain("{agentBar.title !== '' && <span className=\"status-item\">{agentBar.title}</span>}")
-    expect(agent.match(/<span className="status-item">\{agentBar\.title\}<\/span>/g)).toHaveLength(1)
-    expect(agent).not.toMatch(/^\s*<span className="status-item">\{agentBar\.title\}<\/span>$/m)
+    expect(agent).toMatch(/^\s*<span className="status-item">\{agentBar\.title\}<\/span>$/m)
   })
 
   it('draws one status-item after the folder, only in the agent branch and only when the bar says so', () => {

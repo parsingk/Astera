@@ -1,4 +1,5 @@
-// Finding the agents Astera registers on its own (S5c): Antigravity (`agy`) and OpenCode. Node-free: platform, environment and
+// Finding Antigravity (`agy`), which a person adds as an account (agyAccount.ts), and OpenCode, which needs no account and
+// is registered by the search itself (S5c). Node-free: platform, environment and
 // the file check come in as arguments. Nothing here runs a program; main/agentDetect.ts asks the OS where one is.
 import {
   MAX_EXTERNAL_REVIEWERS, REVIEWER_PRESETS, presetOf,
@@ -40,12 +41,16 @@ export function detectedCommandOf(found: string | null, platform: string, exists
   return found
 }
 
-/** Adds a registration for each found preset that has none (hidden ones count). Returns `s` itself when nothing is added. */
+/** What the search registers when it finds it. Not Antigravity: it is an account, so a person names it and signs it in. */
+const SEARCH_REGISTERS: readonly TerminalPresetKey[] = ['opencode']
+
+/** Adds a registration for each preset of SEARCH_REGISTERS found that has none (hidden ones count). Returns `s` itself when
+ *  nothing is added. */
 export function withDetectedRegistrations(
   s: ReviewerSettings, found: Partial<Record<TerminalPresetKey, string>>, newId: () => string
 ): ReviewerSettings {
   const added: ExternalReviewer[] = []
-  for (const key of TERMINAL_PRESET_ORDER) {
+  for (const key of SEARCH_REGISTERS) {
     const command = found[key]
     if (command === undefined) continue
     if (registrationsForPreset([...s.reviewers, ...added], key).length > 0) continue

@@ -111,6 +111,8 @@ describe('spawnErrorMessage', () => {
     })
     const signIn = { error: 'Gemini CLI needs you to sign in. Run its command in a terminal, sign in, then try again.', code: 'AUTH_REQUIRED', agent: 'Gemini CLI' }
     expect(acpStartRefusalMessage({ status: 424, body: signIn })).toEqual({ key: 'session.spawn.signIn', params: { agent: 'Gemini CLI' } })
+    // `agy` in a terminal signs in the PC's, so an Antigravity account is sent to a session of its own
+    expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '회사', agentId: 'google-antigravity' } })).toEqual({ key: 'session.spawn.signInSession', params: { agent: '회사' } })
     // Another start failure keeps its code and the agent's name; the agent's own words are not shown
     expect(acpStartRefusalMessage({ status: 424, body: { error: 'spawn agy ENOENT', code: 'NOT_INSTALLED', agent: 'Google Antigravity' } })).toEqual({
       key: 'session.spawn.agentFailed',

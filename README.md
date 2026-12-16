@@ -50,8 +50,8 @@ Download the latest release from **[Releases](https://github.com/parsingk/Astera
 | Ubuntu 22.04 / Debian 12 or later | `astera-<version>-x86_64.AppImage` or `astera-<version>-amd64.deb` |
 
 Astera runs your coding agents rather than replacing them, so put at least one of them on your `PATH`:
-[Claude Code](https://claude.com/claude-code), the Codex CLI, Google Antigravity or OpenCode. Several accounts and the
-move to the next account at a usage limit are for Claude Code and Codex; the
+[Claude Code](https://claude.com/claude-code), the Codex CLI, Google Antigravity or OpenCode. Several accounts are
+for Claude Code, Codex and Antigravity, and the move to the next account at a usage limit for Claude Code and Codex; the
 [usage guide](docs/usage-guide.md#what-each-agent-supports) says what each agent supports. Once installed, the app
 updates itself on Windows, and on macOS from 1.5.6.
 
@@ -71,7 +71,7 @@ Each name links to the page that covers it step by step, most of them in the [gu
 | | |
 |---|---|
 | [Terminal or chat](https://astera.run/guide.html#sessions) | Sessions in split panes, each opened as the agent's own terminal or as a chat |
-| [Several accounts](https://astera.run/guide.html#accounts) | Claude Code and Codex accounts, each isolated in its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. When a session hits a usage limit, Astera reads the reset time and carries the conversation on to the next account |
+| [Several accounts](https://astera.run/guide.html#accounts) | Claude Code, Codex and Antigravity accounts, each isolated in a folder of its own (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). When a Claude Code or Codex session hits a usage limit, Astera reads the reset time and carries the conversation on to the next account |
 | [Smart Resume](https://astera.run/guide.html#smart-resume) | Starts that next session from a compact checkpoint instead of replaying the whole conversation. Off by default |
 | [Antigravity and OpenCode](docs/usage-guide.md#use-antigravity-and-opencode) | Their sessions open the same way, on their own sign-ins, and History lists their past conversations. The [agent list](docs/usage-guide.md#check-your-agents-in-the-agent-list) shows which agents are installed and ready |
 | [Model profiles](docs/usage-guide.md#start-opencode-on-a-model-profile) | Start OpenCode on a model from Ollama |

@@ -335,8 +335,9 @@ export interface HistoryEntry {
   /** A file of the project's history that is not a row of the list: a codex child thread (a sub-agent's
    *  rollout, which repeats its parent's session id). page() leaves it out; deletionTargets() keeps it. */
   hidden?: true
-  /** Set on a row that is an Antigravity or OpenCode conversation (absent on Claude and Codex rows). */
-  agent?: { kind: AgentHistoryKind; store: AgentHistoryStore; steps?: number }
+  /** Set on a row that is an Antigravity or OpenCode conversation (absent on Claude and Codex rows). `home`: the folder of
+   *  the Antigravity account that holds it; absent on the PC login's. */
+  agent?: { kind: AgentHistoryKind; store: AgentHistoryStore; steps?: number; home?: string }
 }
 
 export interface TranscriptMessage {
@@ -1370,6 +1371,14 @@ export interface ExplorerFolder {
   unreachable: boolean
 }
 
+/** A new Antigravity account. `dir` absent: a folder of its own is made; null: the sign-in this PC's agy has; else an
+ *  account folder `candidates` listed. `copySettings`: with the PC login's settings, for a new folder. */
+export interface AgyAccountInput { label: string; dir?: string | null; copySettings?: boolean }
+/** A sign-in on this PC no Antigravity account has. `loggedIn` null: agy could not be asked. `removed`: a person took it
+ *  out of the list before. */
+export interface AgyCandidate { dir: string | null; path: string; label: string; loggedIn: boolean | null; removed: boolean }
+export interface AgySignIn { loggedIn: boolean; email: string | null }
+
 /** The contract the renderer sees as window.api. The IPC adapter implements it. */
 export interface CoreApi {
   accounts: {
@@ -2224,6 +2233,13 @@ export interface CoreApi {
      *  Starts no search and runs nothing. */
     peek(): Promise<AgentDetection>
     refresh(): Promise<AgentDetection>
+    /** Antigravity accounts (main/agyAccounts.ts), as `accounts` is for Claude and Codex. An account's id is its
+     *  registration's. */
+    add(input: AgyAccountInput): Promise<{ ok: true; id: string; warning?: Message } | { ok: false; message: Message }>
+    candidates(withRemoved: boolean): Promise<AgyCandidate[]>
+    signIn(): Promise<{ states: Record<string, AgySignIn>; renamed: boolean }>
+    remove(id: string, logout: boolean): Promise<{ ok: boolean; titles: string[]; logoutFailed?: Message }>
+    syncSettings(id: string): Promise<{ ok: boolean; message?: Message }>
     /** Antigravity's last quota per registration, as the Host kept it in the profile; empty when it kept none. */
     usage(): Promise<AgentUsageStore>
   }

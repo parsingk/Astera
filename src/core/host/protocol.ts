@@ -184,6 +184,10 @@ export const HOST_FEATURE_TASK_REVIEWER = 'task-reviewer'
  *  (`--checkpoint` too, S5 Task 10), and the sessions and chats commands of an `acp_` id. Announced by every Host, like `task-reviewer`: its own process factory starts them. A
  *  client checks for it first: an older Host ignores `--agent` and answers `--account is required`. */
 export const HOST_FEATURE_ACP_SESSIONS = 'acp-sessions'
+/** Antigravity accounts (2026-12-16): this Host starts an account's terminal on that account's own folder. Announced by
+ *  every Host, like `acp-sessions`. The app checks for it before it adds such an account: an older Host ignores the folder
+ *  and runs the session on the PC's own sign-in. */
+export const HOST_FEATURE_AGY_ACCOUNTS = 'agy-accounts'
 /** An agent coordinator (release step 2): this Host's `run-create`, `jobs create` and the Job-making commands beside them
  *  take `coordinatorAgent` (a registered Antigravity or OpenCode agent coordinates the Job instead of an account) and
  *  `workerAccount` (the one Claude or Codex account its work starts on). Announced only by a Host that can start an agent

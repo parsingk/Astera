@@ -4,11 +4,13 @@ import { resolveFileIcon } from '../../../core/files/icons'
 import type { KubeFileKind } from '../../../core/kube/types'
 import { displayContextName } from '../../../core/kube/contextName'
 import { useI18n } from '../i18n/I18nProvider'
+import { AgentBadge } from './ProviderBadge'
 import { FileIcon } from './FileIcon'
 import { FileDiff, Film, Globe, Image as ImageIcon, MessageSquare, Monitor, Repeat, ScrollText, Shield, Terminal } from 'lucide-react'
 import { SidebarIcon } from './SidebarIcon'
 import type { SidebarIconName } from '../../../core/plugins/sidebarIcons'
 import { SandboxMarker } from './SandboxMarker'
+import type { AgentBadgeKind } from '../lib/agentStatusBar'
 import { endRenameOnce } from '../lib/renameOnce'
 import { renamesOnDoubleClick, scrollThumb, tabFloor, wheelShift } from './tabStrip'
 
@@ -114,12 +116,9 @@ export type WorkbenchTab =
       /** A double-click and the tab menu rename it: a local Claude or Codex session's tab, and an Antigravity or OpenCode
        *  session's, terminal or chat (release step 7). Absent or false: not renamed here (a Runtime's session). */
       renamable?: boolean
-      /** What its name editor starts from when that is not its label: an Antigravity or OpenCode tab's label can be its
-       *  agent's (release step 7), and the editor starts from the session's own name. Absent: the label, as a Claude tab's. */
-      renameValue?: string
-      /** A second, quieter text after the label: an agent terminal session's title, its label being the agent's name
-       *  (S5b Task 9). Absent or null for none. */
-      hint?: string | null
+      /** Its agent's logo, drawn after the dot in `color`: an Antigravity, OpenCode or registered agent's session. Absent for
+       *  a Claude or Codex one, null while the agent is not known. */
+      logo?: AgentBadgeKind | null
       /** The session waits on the person for a permission or an answer (an agent terminal session, S5b Task 9): a mark
        *  in the dot's place, titled for what it waits on. Absent or null otherwise. */
       needsYou?: 'permission' | 'question' | null
@@ -478,11 +477,12 @@ ${tab.profileTooltip}`
           ) : (
             <span className="tab-dot" style={{ background: tab.color }} />
           )}
+          {tab.kind === 'session' && tab.logo && <AgentBadge kind={tab.logo} />}
           {renamingTabId === tab.tabId ? (
             <input
               className="tab-title-edit"
               autoFocus
-              defaultValue={tab.kind === 'session' && tab.renameValue !== undefined ? tab.renameValue : tab.title}
+              defaultValue={tab.title}
               // 탭의 onClick(선택)과 드래그로 새어 올라가지 않게 막는다
               onClick={(ev) => ev.stopPropagation()}
               onMouseDown={(ev) => ev.stopPropagation()}
@@ -517,8 +517,6 @@ ${tab.profileTooltip}`
           )}
           {tab.kind === 'app' && <span className="run-tag" title={t('workspace.tab.tag')}>{t('workspace.tab.tag')}</span>}
           {tab.kind === 'file' && tab.hint && <span className="tab-hint">{tab.hint}</span>}
-          {/* An agent session's tab (release step 7) shows its editor alone while it is renamed, as a Claude tab does */}
-          {tab.kind === 'session' && tab.hint && renamingTabId !== tab.tabId && <span className="tab-hint">{tab.hint}</span>}
           {tab.kind === 'kube' && <span className="tab-hint">{displayContextName(tab.context).short}</span>}
           {tab.kind === 'plugin' && <span className="tab-hint">{tab.pluginName}</span>}
           {tab.kind === 'git' && <span className="tab-hint">{tab.side}</span>}

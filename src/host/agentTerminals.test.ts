@@ -2325,6 +2325,27 @@ describe('agent terminals: the last answer of a terminal (release step 6, Task 5
     expect(await m.lastAnswer(row.id)).toBe('the answer')
   })
 
+  // An Antigravity account of its own (agyAccount.ts) keeps its conversations in its own folder
+  it("reads an Antigravity account's answer from that account's folder, not the PC's", async () => {
+    const { profileDir, cwd, root } = folders()
+    const PC = '3f2b6c1e-0d4a-4c55-9a77-1b2c3d4e5f60'
+    const OWN = '3f2b6c1e-0d4a-4c55-9a77-1b2c3d4e5f61'
+    const seedAgy = (dir: string, conv: string, answer: string): void => {
+      const logs = path.join(dir, 'antigravity-cli', 'brain', conv, '.system_generated', 'logs')
+      fs.mkdirSync(logs, { recursive: true })
+      fs.writeFileSync(path.join(logs, 'transcript.jsonl'), JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', content: answer }) + '\n')
+    }
+    const own = path.join(root, 'work')
+    seedAgy(path.join(root, '.gemini'), PC, "the PC's")
+    seedAgy(own, OWN, "the account's")
+    const WORK: ExternalReviewer = { ...AGY, id: 'ext_0000a9aa', args: ['acp', `--gemini_dir=${own}`] }
+    const { m } = managerOf(profileDir, [AGY, WORK], { homedir: () => root })
+    const pc = await m.create({ agentId: AGY.id, cwd, conversation: { id: PC, store: 'agy' } }, { callerBoxed: false })
+    const work = await m.create({ agentId: WORK.id, cwd, conversation: { id: OWN, store: 'agy' } }, { callerBoxed: false })
+    expect(await m.lastAnswer(pc.id)).toBe("the PC's")
+    expect(await m.lastAnswer(work.id)).toBe("the account's")
+  })
+
   it('is null for an empty answer or a conversation the store does not hold', async () => {
     const { profileDir, cwd, root } = folders()
     const dataHome = path.join(root, 'scratch-data')

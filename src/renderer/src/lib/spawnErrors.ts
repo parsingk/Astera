@@ -127,12 +127,13 @@ export function agentGateRefusalMessage(r: { status: number; body: unknown }, ag
  *  codes' words; a start that failed (424) is its code and the agent's name, a sign-in in words of its own. The body's
  *  `error` is the CLI's English sentence and is never shown. Null for any other answer: the caller words it. */
 export function acpStartRefusalMessage(r: { status: number; body: unknown }): Message | null {
-  const b = (r.body ?? {}) as { code?: unknown; agent?: unknown; error?: unknown }
+  const b = (r.body ?? {}) as { code?: unknown; agent?: unknown; agentId?: unknown; error?: unknown }
   const code = typeof b.code === 'string' ? b.code : null
   if (code === null) return null
   if (r.status === 424) {
     const agent = typeof b.agent === 'string' ? b.agent : ''
-    return code === 'AUTH_REQUIRED' ? { key: 'session.spawn.signIn', params: { agent } } : { key: 'session.spawn.agentFailed', params: { agent, code } }
+    if (code !== 'AUTH_REQUIRED') return { key: 'session.spawn.agentFailed', params: { agent, code } }
+    return { key: b.agentId === 'google-antigravity' ? 'session.spawn.signInSession' : 'session.spawn.signIn', params: { agent } }
   }
   // These three carry the code's own text (`ENFORCE_UNAVAILABLE: acp-agent`, `CWD_MISSING: <path> …`), not a sentence
   if ((code === 'ENFORCE_UNAVAILABLE' || code === 'SANDBOX_UNAVAILABLE' || code === 'CWD_MISSING') && typeof b.error === 'string')

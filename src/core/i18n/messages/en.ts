@@ -1353,6 +1353,7 @@ export const en: Record<keyof typeof ko, string> = {
   'session.spawn.enforce.acpAgent': 'Enforce mode needs OS isolation, which an external agent session does not have.',
   'session.spawn.enforce.agentTerminal': 'Enforce mode needs OS isolation, which an agent terminal session does not have.',
   'session.spawn.signIn': '{agent} needs you to sign in. Run its command in a terminal, sign in, then try again.',
+  'session.spawn.signInSession': '{agent} needs you to sign in. Open a terminal session with this account, sign in there, then try again.',
   'session.spawn.agentFailed': '{agent} could not start ({code}).',
   'session.spawn.sandbox.windowsSetup': "This Codex account has no Windows sandbox set up yet. Set up shows Windows' administrator prompt once. Codex records the elevated sandbox as this account's default, and Astera takes that line back out, so only sandboxed sessions use it.",
   'session.spawn.sandbox.windowsCheckFailed': "Codex could not be asked about this account's Windows sandbox. Update Codex or start it again.",
@@ -2162,6 +2163,8 @@ export const en: Record<keyof typeof ko, string> = {
   'account.add.loginHintClaude': 'Log in from the session terminal with /login.',
   'account.add.loginHintCodex':
     'Log in from the session terminal by following the codex sign-in prompts.',
+  'account.add.loginHintAntigravity':
+    'Sign in from the terminal of a session opened with this account, following the Google sign-in steps.',
   'account.add.syncFailed': 'The account was added, but importing settings failed: {detail}',
   'account.import.title': 'Import account',
   'account.import.button': 'Import',
@@ -2187,6 +2190,23 @@ export const en: Record<keyof typeof ko, string> = {
   'account.remove.confirmWithLogout': 'Unregister + log out',
   'account.logout.failed': 'Logout failed: {detail}\n\nUnregistering will continue anyway.',
   'account.remove.inUse': 'This account is in use by a running session and cannot be unregistered: {titles}\n\nClose the session first, or remove the account from its rolling order.',
+  'account.agy.pcLogin':
+    'Antigravity on this PC',
+  'account.agy.mergeNote':
+    'Merges GEMINI.md, AGENTS.md, skills and rules, MCP servers and the settings files. The same item takes the source value; what only this account has and the folders it trusts stay. The sign-in and the conversations are not copied.',
+  'account.agy.inUse':
+    'This account cannot be removed while it is in use: {titles}',
+  'account.agy.inUseUnknown':
+    'Could not check whether a session is running on this account. Try again in a moment.',
+  'account.agy.logoutWarning':
+    'Logging out removes the Google sign-in of this account, and you have to sign in again.',
+  'account.agy.logoutWarningPc':
+    'Logging out removes the Antigravity sign-in of this PC. Antigravity used outside Astera has to sign in again too.',
+  'account.agy.notInstalled':
+    'Antigravity was not found. Install it, then press Search again in Settings › Agents.',
+  'account.agy.hostOld':
+    'The Host of the previous version is still running, and it would open this account on the sign-in of this PC. Press Host update in the status bar to restart it, then add the account.',
+  'account.agy.nameTooLong': 'A name can be at most {max} characters.',
   'account.error.raw': '{detail}',
   'account.error.logoutFailed': 'Logout failed',
   'account.sync.title': 'Import default account settings',
@@ -2230,10 +2250,7 @@ export const en: Record<keyof typeof ko, string> = {
   'session.kind.chat': 'Chat',
   'session.pick.usage': '{bucket} {percent}% left · resets {date}',
   'session.pick.usageReset': '{bucket} reset · not checked yet',
-  'session.pick.agentAccount': '{name} account',
   'session.pick.group.custom': 'Agents you registered',
-  'session.pick.signin.antigravity': 'Google sign-in on this PC',
-  'session.pick.signin.opencode': 'OpenCode sign-in on this PC',
   'session.pick.missing': 'Not found',
   'session.pick.unverified': 'Unverified',
   'settings.agentAccounts.hide': 'Remove from list',
@@ -2358,6 +2375,8 @@ export const en: Record<keyof typeof ko, string> = {
   'session.resume.rollChainHint': 'Rolls through these accounts on limit: {chain}',
   'session.resume.confirm': 'Resume',
   'session.resume.otherAgent': 'Starts fresh in {agent}. Only a summary of the task, changed files, unfinished work and the recent conversation goes over.',
+  'session.resume.otherAgentAccount':
+    'This conversation belongs to another account. It starts fresh in the {account} account, and only a summary of the task, changed files, unfinished work and the recent conversation goes over.',
   'session.resume.nothingToCarry': 'There is nothing of this conversation to carry over',
   'session.resume.entryGone': 'This conversation is no longer in the history, so nothing was started.',
   'session.resume.pointerMangled': 'The summary could not be handed to {agent}, so nothing was started.',

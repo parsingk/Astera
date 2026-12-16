@@ -292,6 +292,11 @@ describe('AccountRegistry', () => {
       expect(new Set(colors).size).toBe(colors.length)
     })
 
+    it('does not take a colour an Antigravity or OpenCode registration has', async () => {
+      registry.agentColors = () => [ACCOUNT_COLORS[0]]
+      expect((await registry.create({ label: 'first' })).color).toBe(ACCOUNT_COLORS[1])
+    })
+
     it('does not reuse a live account’s colour after one is removed', async () => {
       const first = await registry.create({ label: 'first' })
       await registry.create({ label: 'second' })

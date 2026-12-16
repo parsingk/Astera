@@ -109,6 +109,14 @@ describe('terminalLaunchOf', () => {
     expect(l.args).toEqual(['--settings', path.join(dir, 'agy-settings.json'), '--conversation', 'c-1'])
   })
 
+  // An account of its own (agyAccount.ts): its folder is in the registration's ACP args, which a terminal launch ignores otherwise
+  it('agy on an account of its own runs on that account\'s folder, a resume too; the PC login names none', () => {
+    const own = { ...reviewer('antigravity'), args: ['acp', '--gemini_dir=/h/me/.antigravity-accounts/work'] }
+    const settings = path.join(dir, 'agy-settings.json')
+    expect(ok(terminalLaunchOf(own, base)).args).toEqual(['--gemini_dir=/h/me/.antigravity-accounts/work', '--settings', settings])
+    expect(ok(terminalLaunchOf(own, { ...base, resume: 'c-1' })).args).toEqual(['--gemini_dir=/h/me/.antigravity-accounts/work', '--settings', settings, '--conversation', 'c-1'])
+  })
+
   it('adds the guide folder to an agy session as a workspace folder', () => {
     const l = ok(terminalLaunchOf(reviewer('antigravity'), { ...base, guideDir: 'G' }))
     expect(l.args).toEqual(['--settings', path.join(dir, 'agy-settings.json'), '--add-dir', 'G'])

@@ -2,6 +2,7 @@ import path from 'node:path'
 import { captureCommand } from '../sessions/statusline'
 import { TERMINAL_PRESETS } from './ids'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
+import { agyAccountDirOf, agyDirFlag } from '../agents/agyAccount'
 import { mergeOpencodeContent } from '../modelProfiles/opencodeConfig'
 
 export interface TerminalLaunch {
@@ -173,7 +174,7 @@ type Options = {
 }
 
 /** The pty launch of a registered agent's terminal session: its arguments, extra environment and the files to write first.
- *  The registration's own args are its ACP args; a terminal launch ignores them. */
+ *  The registration's own args are its ACP args; a terminal launch takes only an Antigravity account's folder from them. */
 export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalLaunch | { error: string } {
   const preset = presetOf(agent)
   if (preset === null || !TERMINAL_PRESETS.has(preset)) return { error: 'This agent has no terminal session.' }
@@ -187,8 +188,10 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
       statusLine: { type: 'command', command: statusLine.command, stack_with_default: true }
     }
     if (o.ask) settings.agentMode = ''
+    const accountDir = agyAccountDirOf(agent)
     return {
       args: [
+        ...(accountDir !== null ? [agyDirFlag(accountDir)] : []),
         '--settings',
         settingsPath,
         ...(skip ? ['--dangerously-skip-permissions'] : []),

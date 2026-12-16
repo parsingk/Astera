@@ -16,6 +16,7 @@ import fsSync, { promises as fs, existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
+import { agyAccountDirOf } from '../core/agents/agyAccount'
 import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
 import { createThisMachineControl } from './remote/thisMachineControl'
 import { readRemoteSettings, writeRemoteSettings } from '../core/remote/settings'
@@ -61,7 +62,7 @@ import { folderHead } from '../host/folderCommit'
 import { createHostPtyFactory } from './host/ptyFactory'
 import { createHostProcFactory } from './host/procFactory'
 import { APP_CALLER } from '../core/host/driver'
-import { hostSpeaksProcs, hostSpeaksPing, hostSpeaksSpawn, hostSpeaksDispatch, hostSpeaksRolling, hostSpeaksChatTakeover, hostSpeaksUnderstanding, hostSpeaksWorkUnits } from './host/outdated'
+import { hostSpeaksProcs, hostSpeaksPing, hostSpeaksSpawn, hostSpeaksDispatch, hostSpeaksRolling, hostSpeaksChatTakeover, hostSpeaksUnderstanding, hostSpeaksWorkUnits, hostIgnoresAgyAccounts } from './host/outdated'
 import { askHostCoordinatorIdle } from './host/coordinatorIdle'
 import { createBlockSync } from './host/blockSync'
 import { createHostDriverView, type HostDriverView } from './host/hostDriver'
@@ -70,6 +71,7 @@ import { clampAppSize } from '../core/workspace/size'
 import { createHostMcpHttpView, type HostMcpHttpView } from './host/hostMcpHttp'
 import type { ReviewerSettings } from '../core/settings/externalReviewers'
 import type { AgentRow } from '../core/agents/view'
+import { agyAccountInputOf } from './agyAccounts'
 import { agentIdOf, readAgentList, confirmShownOf, saveOptionsOf, testAgentRegistration } from './agentRegistrations'
 import { mcpHttpHostsProblem, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
 import { appProfileSpawn, profileSpawn } from '../core/agentProfiles/permission'
@@ -290,7 +292,7 @@ import { createHostLspView, createInterpreterLookup, venvInterpreterFor } from '
 import { interpreterPathProblem, languageServerPathProblem, type LanguageServerSettings } from '../core/settings/languageServers'
 import type { LspOpenFile } from '../core/lsp/model'
 import { filterFilePaths } from '../core/files/fileMatch'
-import { pathInUseVerdict, acpSessionsForInUse, acpSessionRoot, reapBeforeRemove } from './pathInUse'
+import { pathInUseVerdict, acpSessionsForInUse, acpSessionRoot, agentUsers, reapBeforeRemove } from './pathInUse'
 import { sortEntries, isPathWithin, isSamePath, renamePlan, resolveProjectRootFrom } from '../core/files/tree'
 import { OUTSIDE_ROOT, writeWithinRoot } from '../core/files/atomicWrite'
 import { warmWindowsExecutable, windowsSpawn } from '../core/sessions/windowsExecutable'
@@ -1107,13 +1109,13 @@ export function registerIpc(
   // Release step 5: where the Host last said each agent chat session (`acp_`) stands, and the scheduler's feed from it. Built
   // below, with the scheduler; the schedule IPC reads its `stateOf`.
   let acpScheduleFeed: ReturnType<typeof createAcpScheduleFeed> | null = null
-  /** The agent terminals as the in-use verdict reads them: with the registration's name, which an untitled one is told by. */
+  /** The agent terminals as the in-use verdict reads them: titled by their tabs' names, which a person finds them by. */
   const agentTerminalUsers = () =>
     core.terminal.agentList().map((a) => ({
       ...a,
-      name: agentTerminalNameOf(a.id, {
+      title: agentTerminalNameOf(a.id, {
         agentOf: (x) => core.terminal.agentOf(x),
-        reviewers: () => core.appSettings.getReviewerSettings().reviewers
+        customTitleOf: (x) => agentTerminalStates.stateOf(x)?.customTitle
       })
     }))
   pendingPrompt.subscribe((sessionId, prompt) => send('conversation:pendingPrompt', { sessionId, prompt }))
@@ -2329,6 +2331,7 @@ export function registerIpc(
       dir: tabResumeDir,
       entry: (id) => core.history.entry(id),
       accounts: [...core.accounts.list(), ...core.ghostAccounts()],
+      agentDirs: [path.join(os.homedir(), '.gemini'), ...core.agyAccounts.historyDirs()],
       preview: (id) => core.history.preview(id),
       homedir: os.homedir(),
       log: orchLog,
@@ -5344,6 +5347,17 @@ export function registerIpc(
     notRunning: ACP_NOT_RUNNING
   })
   orchWiring?.onAgentSendReady?.((cmd, args) => hostAcpSessions(cmd, args))
+  // Who keeps an Antigravity account in the list: its sessions, which the Host holds, and the workers and reviews on it
+  core.agentAccountUsers.use(async () => {
+    const sessions = await agentUsers(() => hostAcpSessions('sessions-list', { acp: true }))
+    if (sessions === 'unknown') return sessions
+    const s = orch?.deps.getState()
+    const working = (s?.dispatches ?? []).flatMap((x) => {
+      const agent = x.externalAgent ?? x.externalReviewer
+      return agent === undefined || x.endedAt !== undefined ? [] : [{ agentId: agent.id, title: s?.tasks.find((t) => t.id === x.taskId)?.title ?? agent.name }]
+    })
+    return [...sessions, ...working]
+  }, () => hostIgnoresAgyAccounts(hostClient?.status() ?? { connected: false, features: [] }))
   const orchLocalCommand = async (projectPath: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
       // A person's agent session start in the folder they picked goes through as a Claude start does (sessions.spawn):
       // the folder may be one nothing here knows yet. Once the Host holds the session, assertAllowedPath allows its folder
@@ -6376,6 +6390,11 @@ export function registerIpc(
   // The entry gate's question at once (ruling R17): main's memory as it stands, not waiting for the search under way
   ipcMain.handle('agentAccounts.peek', () => core.agentAccounts.peek())
   ipcMain.handle('agentAccounts.refresh', () => core.agentAccounts.refresh())
+  ipcMain.handle('agentAccounts.add', (_e, input: unknown) => core.agyAccounts.add(agyAccountInputOf(input)))
+  ipcMain.handle('agentAccounts.candidates', (_e, withRemoved: unknown) => core.agyAccounts.candidates(withRemoved === true))
+  ipcMain.handle('agentAccounts.signIn', () => core.agyAccounts.signIn())
+  ipcMain.handle('agentAccounts.remove', (_e, id: unknown, logout: unknown) => core.agyAccounts.remove(agentIdOf(id), logout === true))
+  ipcMain.handle('agentAccounts.syncSettings', (_e, id: unknown) => core.agyAccounts.syncSettings(agentIdOf(id)))
   ipcMain.handle('agentAccounts.usage', () => readAgentUsage(app.getPath('userData')))
   // S5b Task 8: the Host's agent terminal sessions held here, with their replay buffers and last state, for a window that
   // mounts after their `agentTerminal:created` went out. Takes no path; nothing in it opens anything.
@@ -8045,10 +8064,12 @@ export function registerIpc(
         },
         // main's own environment: the one an agent terminal of this app's own Host inherits. A store that cannot be read
         // answers null and is told in the same log as the feed
-        terminalAnswer: (_id, c) => {
+        terminalAnswer: (id, c) => {
           const o = { log: (m: string) => hostWiring?.log(`host: ${m}`) }
+          const agentId = core.terminal.agentOf(id)?.agentId
+          const registration = core.appSettings.getReviewerSettings().reviewers.find((r) => r.id === agentId)
           return c.agentKind === 'antigravity'
-            ? agyLastAnswer(agyHome(os.homedir()), c.conversationId, o)
+            ? agyLastAnswer(agyHome(os.homedir(), registration && agyAccountDirOf(registration)), c.conversationId, o)
             : opencodeLastAnswer(opencodeDbPath(process.env, os.homedir()), c.conversationId, o)
         },
         log: (m) => hostWiring?.log(`host: ${m}`)

@@ -157,16 +157,16 @@ describe("createAgentTerminalStates: an OpenCode session's model profile (Task 1
 })
 
 describe('agentTerminalNameOf: what a desktop notification of an agent terminal is titled', () => {
-  const d = (custom?: string | null) => ({
-    agentOf: (id: string) => (id === ID ? { agentId: 'ext_1' } : null),
-    reviewers: () => [{ id: 'ext_1', name: 'Google Antigravity' }],
+  const d = (custom?: string | null, title: string | null = null) => ({
+    agentOf: (id: string) => (id === ID ? { cwd: path.join('work', 'app'), title } : null),
     ...(custom !== undefined ? { customTitleOf: () => custom } : {})
   })
-  it("is the person's name for the session first, else the agent's registered name", () => {
+  it("is its tab's name: the person's for the session, else its title, else its folder, as a Claude session's", () => {
     expect(agentTerminalNameOf(ID, d('쿠폰 고치기'))).toBe('쿠폰 고치기')
-    expect(agentTerminalNameOf(ID, d(null))).toBe('Google Antigravity')
-    expect(agentTerminalNameOf(ID, d(''))).toBe('Google Antigravity')
-    expect(agentTerminalNameOf(ID, d())).toBe('Google Antigravity')
+    expect(agentTerminalNameOf(ID, d(null, 'Coordinator · run_1'))).toBe('Coordinator · run_1')
+    expect(agentTerminalNameOf(ID, d(null))).toBe('app')
+    expect(agentTerminalNameOf(ID, d(''))).toBe('app')
+    expect(agentTerminalNameOf(ID, d())).toBe('app')
     expect(agentTerminalNameOf('agt_ffffffffffff', d())).toBeNull()
   })
 

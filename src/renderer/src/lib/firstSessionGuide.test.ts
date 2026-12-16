@@ -23,6 +23,12 @@ describe('guideAgentsOf', () => {
     expect(guideAgentsOf(rows, new Set(['ext_1']))).toEqual([{ name: 'Gemini', noAccount: false }])
   })
 
+  it('lists Antigravity found with no account as no account, as Claude is', () => {
+    expect(guideAgentsOf([row('google-antigravity', { name: 'Google Antigravity', state: 'found' })], new Set())).toEqual([{ name: 'Antigravity', noAccount: true }])
+    expect(guideAgentsOf([row('google-antigravity', { name: 'Google Antigravity', state: 'not-installed' })], new Set())).toEqual([])
+    expect(guideAgentsOf([row('gemini-cli', { name: 'Gemini CLI', state: 'found' })], new Set())).toEqual([])
+  })
+
   it('does not list a hidden or missing registration', () => {
     const pickable = pickableIds([{ id: 'ext_1', hidden: true }, { id: 'ext_2' }, { id: 'ext_3' }], { ext_3: false })
     expect([...pickable]).toEqual(['ext_2'])

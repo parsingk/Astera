@@ -13,7 +13,8 @@ export interface GuideAgent {
 }
 
 /** Natives in state `accounts` or `no-account` (`noAccount` for the latter); ACP agents with a registration in
- *  `pickable` (see sessionPick's pickableIds). A hidden catalog row without a registration is dropped. */
+ *  `pickable` (see sessionPick's pickableIds), and Antigravity installed with none, an account to add as Claude's is. A hidden
+ *  catalog row without a registration is dropped. */
 export function guideAgentsOf(rows: readonly AgentRow[], pickable: ReadonlySet<string>): GuideAgent[] {
   const out: GuideAgent[] = []
   for (const row of rows) {
@@ -23,6 +24,8 @@ export function guideAgentsOf(rows: readonly AgentRow[], pickable: ReadonlySet<s
       if (row.state === 'accounts' || row.state === 'no-account') out.push({ name: screenNameOf(row), noAccount: row.state === 'no-account' })
     } else if (row.instances.some((i) => i.kind === 'external' && pickable.has(i.id))) {
       out.push({ name: screenNameOf(row), noAccount: false })
+    } else if (row.agentId === 'google-antigravity' && row.instances.length === 0 && row.state === 'found') {
+      out.push({ name: screenNameOf(row), noAccount: true })
     }
   }
   return out
@@ -30,7 +33,7 @@ export function guideAgentsOf(rows: readonly AgentRow[], pickable: ReadonlySet<s
 
 /** The guide's agents, or null when a read failed (the caller reads again later). Main's pick data comes first:
  *  loadAgentPickData awaits agentAccounts.state(), which awaits main's start-up search, and on a new install that search
- *  is what writes agent-search.json (the Host's answer for Claude and Codex) and registers Antigravity and OpenCode. A Host
+ *  is what writes agent-search.json (the Host's answer for Claude and Codex) and registers OpenCode. A Host
  *  read made before it would show those as never searched, or not there at all. */
 export async function readGuideAgents(api: Pick<CoreApi, 'agentAccounts' | 'settings' | 'agentList'>): Promise<GuideAgent[] | null> {
   const pick = await loadAgentPickData(api).catch(() => null)

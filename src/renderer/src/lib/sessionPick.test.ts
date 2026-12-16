@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import {
   sessionPickGroups, pickValue, pickOfValue, pickAfterKindSwitch, defaultAgentPick, pickUsageSummary, loadAgentPickData, untrustedIds,
-  hasPickableAgent, pickableAtOnce, pickableIds, type PickGroup
+  hasAgentToUse, hasPickableAgent, pickableAtOnce, pickableIds, type PickGroup
 } from './sessionPick'
 
 const CLAUDE = { id: 'a1', label: 'Work', provider: 'claude' as const }
@@ -156,6 +156,17 @@ describe('hasPickableAgent', () => {
     const body = src.slice(src.indexOf('export function sessionPickGroups('), src.indexOf('export const pickValue'))
     expect(body).toContain('pickableIds(o.regs, o.commandExists)')
     expect(body).not.toContain('commandExists[')
+  })
+})
+
+// Antigravity is an account a person adds (agyAccounts.ts), so a search that found it registers nothing: the gate lets a
+// person whose only agent it is in, to add it, as it does a person with Claude installed and no account yet.
+const NO_PRESETS = { antigravity: { found: false, path: null }, opencode: { found: false, path: null } }
+describe('hasAgentToUse', () => {
+  it('is a registration to pick, or Antigravity found on this PC', () => {
+    expect(hasAgentToUse([AGY], { ...DET, commandExists: {}, presets: NO_PRESETS })).toBe(true)
+    expect(hasAgentToUse([], { ...DET, presets: { ...NO_PRESETS, antigravity: { found: true, path: '/agy' } } })).toBe(true)
+    expect(hasAgentToUse([HIDDEN], { ...DET, commandExists: {}, presets: NO_PRESETS })).toBe(false)
   })
 })
 

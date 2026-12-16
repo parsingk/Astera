@@ -1283,6 +1283,7 @@ export const ja: Catalog = {
   'session.spawn.enforce.acpAgent': 'Enforce モードには OS による分離が必要ですが、外部エージェントのセッションにはそれがありません。',
   'session.spawn.enforce.agentTerminal': 'Enforce モードには OS による分離が必要ですが、エージェントのターミナルセッションにはそれがありません。',
   'session.spawn.signIn': '{agent} にサインインする必要があります。ターミナルでそのコマンドを実行してサインインしてから、もう一度試してください。',
+  'session.spawn.signInSession': '{agent} にサインインする必要があります。このアカウントでターミナルセッションを開いてサインインしてから、もう一度試してください。',
   'session.spawn.agentFailed': '{agent} を起動できませんでした（{code}）。',
   'session.spawn.sandbox.windowsSetup': 'この Codex アカウントには Windows サンドボックスがまだ設定されていません。「設定する」を押すと管理者の確認が一度表示されます。Codex はこのアカウントの既定のサンドボックスを elevated として記録しますが、Astera がその行を削除するため、これを使うのはサンドボックスのセッションだけです。',
   'session.spawn.sandbox.windowsCheckFailed': 'このアカウントの Windows サンドボックスの状態を Codex に確認できませんでした。Codex を更新するか、もう一度起動してください。',
@@ -2116,6 +2117,8 @@ export const ja: Catalog = {
   'account.add.loginHintClaude': 'ログインはセッションのターミナルで /login から行います。',
   'account.add.loginHintCodex':
     'ログインはセッションのターミナルで codex のログイン案内に従って行います。',
+  'account.add.loginHintAntigravity':
+    'ログインは、このアカウントで開いたセッションのターミナルで、Google ログインの案内に沿って行います。',
   'account.add.syncFailed': 'アカウントは追加されましたが、設定の取り込みに失敗しました: {detail}',
   'account.import.title': 'アカウントの取り込み',
   'account.import.button': '取り込む',
@@ -2143,6 +2146,23 @@ export const ja: Catalog = {
   'account.logout.failed': 'ログアウトに失敗しました: {detail}\n\n登録解除はこのまま続行します。',
   'account.remove.inUse': '実行中のセッションがこのアカウントを使用しているため、登録を解除できません: {titles}\n\nセッションを閉じるか、そのセッションのローテーション順からこのアカウントを外してください。',
   // The Message key accountLogout in core.ts returns
+  'account.agy.pcLogin':
+    'この PC の Antigravity',
+  'account.agy.mergeNote':
+    'GEMINI.md、AGENTS.md、スキルとルール、MCP サーバー、設定ファイルをまとめます。同じ項目は元の値で上書きし、このアカウントだけの項目と信頼したフォルダーは残ります。ログインと会話履歴はコピーしません。',
+  'account.agy.inUse':
+    'このアカウントで動いている作業があるため、登録を解除できません: {titles}',
+  'account.agy.inUseUnknown':
+    'このアカウントで動いているセッションがあるか確認できませんでした。しばらくしてからもう一度お試しください。',
+  'account.agy.logoutWarning':
+    'ログアウトすると、このアカウントの Google ログインが消え、もう一度ログインが必要です。',
+  'account.agy.logoutWarningPc':
+    'ログアウトすると、この PC の Antigravity ログインが消えます。Astera の外で使っている Antigravity も、もう一度ログインが必要です。',
+  'account.agy.notInstalled':
+    'Antigravity が見つかりません。インストールしてから、設定 › エージェントで「もう一度探す」を押してください。',
+  'account.agy.hostOld':
+    '以前のバージョンの Host がまだ動いているため、このアカウントで始めてもこの PC のログインで開いてしまいます。下のステータスバーの「Host の更新」を押して再起動してから追加してください。',
+  'account.agy.nameTooLong': '名前は {max} 文字までです。',
   'account.error.raw': '{detail}',
   'account.error.logoutFailed': 'ログアウトに失敗しました',
   // AccountPanel.tsx — default-account settings sync. A destructive action that overwrites the target account's settings.
@@ -2189,10 +2209,7 @@ export const ja: Catalog = {
   'session.kind.chat': 'チャット',
   'session.pick.usage': '{bucket} 残り {percent}% · {date} にリセット',
   'session.pick.usageReset': '{bucket} リセット済み · まだ確認していません',
-  'session.pick.agentAccount': '{name} アカウント',
   'session.pick.group.custom': '自分で登録したエージェント',
-  'session.pick.signin.antigravity': 'この PC の Google ログイン',
-  'session.pick.signin.opencode': 'この PC の OpenCode ログイン',
   'session.pick.missing': '見つかりません',
   'session.pick.unverified': '未検証',
   'settings.agentAccounts.hide': '一覧から外す',
@@ -2370,6 +2387,8 @@ export const ja: Catalog = {
   'session.resume.rollChainHint': '上限到達時はこの順で切り替えます: {chain}',
   'session.resume.confirm': '再開',
   'session.resume.otherAgent': '{agent} で新しく始めます。作業、変更したファイル、未完了の作業、最近の会話の要約だけを渡します。',
+  'session.resume.otherAgentAccount':
+    'この会話は別のアカウントのものです。「{account}」アカウントで新しく始め、作業、変更したファイル、未完了の作業、最近の会話の要約だけを渡します。',
   'session.resume.nothingToCarry': '引き継ぐ会話の内容がありません',
   'session.resume.entryGone': 'この会話は履歴にもうないため、何も始めませんでした。',
   'session.resume.pointerMangled': '引き継ぐ内容を {agent} に渡せなかったため、何も始めませんでした。',

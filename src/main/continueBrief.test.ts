@@ -3,9 +3,10 @@
 // comes from its history preview (a copy of its store, read by the history index), a Claude or Codex one from its
 // transcript. Fixtures only: no agent store and no real git are read.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { promises as fs } from 'node:fs'
+import { promises as fs, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { ACCOUNT_FOLDER, buildContinueBrief, continueBriefOf, continuePromptOf, continueSpawn } from './continueBrief'
 import { buildTabResumeText, tabResumeLine } from '../core/orchestration/exec/resumePacket'
 import { sanitizeResumePrompt } from '../core/sessions/commands'
@@ -395,6 +396,29 @@ describe('continueBriefOf — what history.continueBrief answers', () => {
   it('a Claude entry is read with its account’s provider', async () => {
     const r = await continueBriefOf(claudeEntry.id, CWD, deps([claudeEntry]))
     expect((r as { text: string }).text).toContain(`Claude transcript ${claudeEntry.sessionId}`)
+  })
+})
+
+// Antigravity accounts (2026-12-16) are folders too, and no Account: named beside them
+describe('continueBriefOf — an Antigravity account’s folder', () => {
+  it('is not named either, whichever agent the row is of', async () => {
+    const own = 'C:\\Users\\p\\.antigravity-accounts\\work'
+    const r = await continueBriefOf(agyEntry.id, CWD, {
+      dir,
+      git: fakeGit(),
+      entry: async () => agyEntry,
+      accounts: [registered],
+      agentDirs: [own],
+      homedir: 'C:\\Users\\p',
+      preview: async () => ({ messages: [{ role: 'user' as const, text: `Read ${own}\\antigravity-cli\\settings.json and ~/.antigravity-accounts/work/GEMINI.md` }], truncated: false })
+    })
+    const text = (r as { text: string }).text
+    expect(text).toContain(`Read ${ACCOUNT_FOLDER} and ${ACCOUNT_FOLDER}`)
+    expect(text).not.toContain('.antigravity-accounts')
+  })
+  it('the app names the PC login’s and every account’s', () => {
+    const ipc = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ipc.ts'), 'utf8')
+    expect(ipc).toContain("agentDirs: [path.join(os.homedir(), '.gemini'), ...core.agyAccounts.historyDirs()]")
   })
 })
 

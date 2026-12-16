@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { AGENT_LOGIN_FILE, agentAccountFolders, agentLoginEntries, appKeyDenies, appKeyEntries, credentialStoreDenies, credentialStoreEntries, ensureOwnFolders, hostSocketDenies, installRootOf, localAsteraDir, namedPathFor, namedPaths, otherHostFolders, presentOrNull, profileReadOnly, publicShuttleFiles, sandboxReadOnly, sensitiveEntries, sensitiveLocations, updaterCacheDir } from './locations'
+import { AGENT_LOGIN_FILE, agentAccountFolders, agentLoginEntries, agyLoginEntries, appKeyDenies, appKeyEntries, credentialStoreDenies, credentialStoreEntries, ensureOwnFolders, hostSocketDenies, installRootOf, localAsteraDir, namedPathFor, namedPaths, otherHostFolders, presentOrNull, profileReadOnly, publicShuttleFiles, sandboxReadOnly, sensitiveEntries, sensitiveLocations, updaterCacheDir } from './locations'
 
 describe('sandbox locations', () => {
   it('lists E6 on every OS, with gh and gcloud where each OS keeps them', () => {
@@ -546,6 +546,29 @@ describe('agentAccountFolders', () => {
       { provider: 'claude', configDir: '/h/.claude' },
       { provider: 'codex', configDir: '/h/.codex' }
     ])
+  })
+})
+
+// Antigravity accounts (2026-12-16): agy keeps an account's sign-in in a file of its folder, and Google documents no name
+// for it, so what is there now is named by how it ends
+describe('agyLoginEntries', () => {
+  it("names the sign-in files of the PC's agy and of every account folder, and nothing else in them", () => {
+    const h = mkdtempSync(path.join(os.tmpdir(), 'astera-agy-login-'))
+    try {
+      const at = (p: string) => `${h.split(path.sep).join('/')}/${p}`
+      for (const d of ['.gemini/antigravity-cli', '.antigravity-accounts/work/antigravity-cli', '.antigravity-accounts/new']) mkdirSync(path.join(h, d), { recursive: true })
+      for (const f of ['.gemini/antigravity-cli/antigravity-oauth-token', '.gemini/antigravity-cli/settings.json', '.antigravity-accounts/work/antigravity-cli/jetski-oauth-token', '.antigravity-accounts/loose-oauth-token'])
+        writeFileSync(path.join(h, f), 'x')
+      expect(agyLoginEntries(h)).toEqual([
+        { path: at('.gemini/antigravity-cli/antigravity-oauth-token'), kind: 'file' },
+        { path: at('.antigravity-accounts/work/antigravity-cli/jetski-oauth-token'), kind: 'file' }
+      ])
+    } finally {
+      rmSync(h, { recursive: true, force: true })
+    }
+  })
+  it('names none for a home where agy was never used, and never throws', () => {
+    expect(agyLoginEntries(path.join(os.tmpdir(), 'astera-no-such-home-xyz'))).toEqual([])
   })
 })
 

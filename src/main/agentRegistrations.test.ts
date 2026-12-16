@@ -67,6 +67,34 @@ describe('createAgentRegistrations', () => {
     expect(await storeOf().read(`e.${NEW.id}.MY_API_KEY`)).toBe(SECRET)
   })
 
+  it('gives each registration a colour no account has, at a save and at start, and keeps it through a save without it', async () => {
+    reg = createAgentRegistrations({ profileDir, appSettings, accountColors: () => ['#4f9cf9'], log: (m) => void logs.push(m) })
+    // One saved by an older version has none until the app starts
+    await reg.colour()
+    expect(current.reviewers.map((r) => r.color)).toEqual(['#f97316'])
+    await reg.colour()
+    expect(saved).toHaveLength(1)
+    const out = await reg.save(withNew, { confirm: [NEW.id], secrets: [] })
+    expect(out.settings.reviewers.map((r) => r.color)).toEqual(['#f97316', '#22c55e'])
+    expect((await reg.setSettings(withNew)).reviewers.map((r) => r.color)).toEqual(['#f97316', '#22c55e'])
+    // A colour is no part of what a person confirms
+    expect((await reg.states()).trusted).toEqual([OLD.id, NEW.id])
+  })
+
+  // Antigravity accounts (agyAccounts.ts): the list is read and written in the queue, so a save beside it loses nothing
+  it('change reads the list as it stands at its turn, and confirms what it says it added', async () => {
+    const third: ExternalReviewer = { id: 'ext_0000000c', name: 'Third', command: 'third', args: ['acp'] }
+    const [, changed] = await Promise.all([
+      reg.save(withNew, { confirm: [NEW.id], secrets: [] }),
+      reg.change((s) => ({ next: { ...s, reviewers: [...s.reviewers, third] }, confirm: [third.id] }))
+    ])
+    expect(changed.reviewers.map((r) => r.id)).toEqual([OLD.id, NEW.id, third.id])
+    expect((await reg.states()).trusted).toEqual([OLD.id, NEW.id, third.id])
+    const left = await reg.change((s) => ({ next: { ...s, reviewers: s.reviewers.filter((r) => r.id !== third.id) } }))
+    expect(left.reviewers.map((r) => r.id)).toEqual([OLD.id, NEW.id])
+    expect(await storeOf().read(`t.${third.id}`)).toBeNull()
+  })
+
   it('writes nothing when a secret write is bad', async () => {
     await expect(reg.save(withNew, { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'NOT_LISTED', value: 'x'.repeat(8) }] })).rejects.toThrow()
     expect(saved).toHaveLength(0); expect((await reg.states()).trusted).not.toContain(NEW.id)
@@ -173,10 +201,8 @@ describe('createAgentRegistrations', () => {
     current = { reviewers: [], reviewBy: null }
     await reg.save({ reviewers: [OLD, AGY], reviewBy: null }, { confirm: [OLD.id], secrets: [] })
     const onScreen = appSettings.getReviewerSettings().reviewers[1]
-    const before = appSettings.getReviewerSettings()
     const moved: ReviewerSettings = { reviewers: [OLD, { ...AGY, command: '/new/bin/agy' }], reviewBy: null }
-    await reg.signDetected(before, moved)
-    await reg.setSettings(moved)
+    await reg.detected(() => moved)
     const out = await reg.confirm(AGY.id, canonicalOf(onScreen))
     expect(out).toMatchObject({ ok: false, changed: true })
     expect(out.states.trusted).not.toContain(AGY.id)
@@ -194,13 +220,11 @@ describe('createAgentRegistrations', () => {
     const MANUAL_NEW: ExternalReviewer = { id: 'ext_000000a4', name: 'Mine', command: '/new/bin/mine', args: [], source: 'manual' }
     current = { reviewers: [], reviewBy: null }
     await reg.save({ reviewers: [MOVED_TRUSTED, MOVED_UNTRUSTED], reviewBy: null }, { confirm: [MOVED_TRUSTED.id], secrets: [] })
-    const before = appSettings.getReviewerSettings()
     const afterWithNewAndMoved: ReviewerSettings = {
       reviewers: [{ ...MOVED_TRUSTED, command: '/new/bin/opencode' }, { ...MOVED_UNTRUSTED, command: '/new/bin/agy' }, DETECTED_NEW, MANUAL_NEW],
       reviewBy: null
     }
-    await reg.signDetected(before, afterWithNewAndMoved)
-    await reg.setSettings(afterWithNewAndMoved)
+    await reg.detected(() => afterWithNewAndMoved)
     expect((await reg.states()).trusted).toEqual(expect.arrayContaining([DETECTED_NEW.id, MOVED_TRUSTED.id]))
     expect((await reg.states()).trusted).not.toContain(MOVED_UNTRUSTED.id)
     expect((await reg.states()).trusted).not.toContain(MANUAL_NEW.id)
@@ -212,11 +236,23 @@ describe('createAgentRegistrations', () => {
     const OC: ExternalReviewer = { id: 'ext_000000b2', name: 'OpenCode', command: '/old/bin/opencode', args: ['acp'], preset: 'opencode', source: 'detected' }
     const AGY: ExternalReviewer = { id: 'ext_000000b3', name: 'Antigravity', command: '/new/bin/agy', args: ['acp'], preset: 'antigravity', source: 'detected' }
     current = { reviewers: [MINE, OC], reviewBy: null }
-    const before = appSettings.getReviewerSettings()
     const after: ReviewerSettings = { reviewers: [MINE, { ...OC, command: '/new/bin/opencode' }, AGY], reviewBy: null }
-    await reg.signDetected(before, after)
-    await reg.setSettings(after)
+    await reg.detected(() => after)
     expect((await reg.states()).trusted).toEqual([MINE.id, OC.id, AGY.id])
+  })
+
+  // The search and an add overlap: each works on the list the other left, so neither drops what the other added
+  it('an account added while the search saves what it found is kept, and so is what it found', async () => {
+    const FOUND: ExternalReviewer = { id: 'ext_000000d1', name: 'OpenCode', command: '/bin/opencode', args: ['acp'], preset: 'opencode', source: 'detected' }
+    const ADDED: ExternalReviewer = { id: 'ext_000000d2', name: 'work', command: '/bin/agy', args: ['acp', '--gemini_dir=/a'], preset: 'antigravity', source: 'detected' }
+    current = { reviewers: [], reviewBy: null }
+    await Promise.all([
+      reg.detected((s) => ({ ...s, reviewers: [...s.reviewers, FOUND] })),
+      reg.change((s) => ({ next: { ...s, reviewers: [...s.reviewers, ADDED] }, confirm: [ADDED.id] })),
+      reg.detected((s) => s)
+    ])
+    expect(appSettings.getReviewerSettings().reviewers.map((r) => r.id)).toEqual([FOUND.id, ADDED.id])
+    expect((await reg.states()).trusted).toEqual([FOUND.id, ADDED.id])
   })
 
   it('answers the store problem instead of throwing', async () => {
@@ -250,7 +286,7 @@ describe('createAgentRegistrations', () => {
     expect(saved).toHaveLength(0)
     expect(current).toEqual({ reviewers: [OLD], reviewBy: null })
     // A rename, a hidden flag and the review choice change nothing a confirmation covers: saved
-    expect((await brokenReg.setSettings({ reviewers: [{ ...OLD, name: 'Renamed', hidden: true }], reviewBy: null })).reviewers).toEqual([{ ...OLD, name: 'Renamed', hidden: true }])
+    expect((await brokenReg.setSettings({ reviewers: [{ ...OLD, name: 'Renamed', hidden: true }], reviewBy: null })).reviewers).toMatchObject([{ ...OLD, name: 'Renamed', hidden: true }])
     // A removal: saved
     expect((await brokenReg.setSettings({ reviewers: [], reviewBy: null })).reviewers).toEqual([])
     expect(saved).toHaveLength(2)

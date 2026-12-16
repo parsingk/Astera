@@ -645,6 +645,30 @@ describe('AppSettingsStore and the crash loop told', () => {
   })
 })
 
+// Antigravity accounts: the PC login a person took out of the list is not offered by itself again (agyAccounts.ts)
+describe('AppSettingsStore and the Antigravity PC login taken out', () => {
+  it('remembers it across a reload, drops it once added again, and forgets it with a corrupt or missing file', async () => {
+    const f = file()
+    const a = new AppSettingsStore(f)
+    await a.load()
+    expect(a.getAgyPcLoginDismissed()).toBe(false)
+    await a.setAgyPcLoginDismissed(true)
+    const b = new AppSettingsStore(f)
+    await b.load()
+    expect(b.getAgyPcLoginDismissed()).toBe(true)
+    await b.setAgyPcLoginDismissed(false)
+    expect(JSON.parse(await fs.readFile(f, 'utf8'))).not.toHaveProperty('agyPcLoginDismissed')
+    await a.setAgyPcLoginDismissed(true)
+    await fs.writeFile(f, '{ not json', 'utf8')
+    await a.load()
+    expect(a.getAgyPcLoginDismissed()).toBe(false)
+    await a.setAgyPcLoginDismissed(true)
+    await fs.rm(f)
+    await a.load()
+    expect(a.getAgyPcLoginDismissed()).toBe(false)
+  })
+})
+
 describe('AppSettingsStore desktop notifications', () => {
   it('defaults: the two stopped-work events on, the two progress events off', async () => {
     const s = new AppSettingsStore(file())
