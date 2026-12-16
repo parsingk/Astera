@@ -558,11 +558,11 @@ describe('createAcpSessionManager', () => {
     expect(m.live()).toEqual([])
   })
 
-  it('live() names an untitled session by its agent, not its id', async () => {
+  it('live() names an untitled session by its folder, as its tab is named', async () => {
     const { reg } = registered({ turns: [] }, 'Open Code')
     const { m } = managerOf([reg])
     const { id } = await m.create({ agentId: AGENT_ID, cwd, title: '' }, { callerBoxed: false })
-    expect(m.live()).toEqual([{ id, cwd, title: 'Open Code' }])
+    expect(m.live()).toEqual([{ id, cwd, title: path.basename(cwd) }])
     await m.stop(id)
   })
 

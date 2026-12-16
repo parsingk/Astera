@@ -1107,13 +1107,13 @@ export function registerIpc(
   // Release step 5: where the Host last said each agent chat session (`acp_`) stands, and the scheduler's feed from it. Built
   // below, with the scheduler; the schedule IPC reads its `stateOf`.
   let acpScheduleFeed: ReturnType<typeof createAcpScheduleFeed> | null = null
-  /** The agent terminals as the in-use verdict reads them: with the registration's name, which an untitled one is told by. */
+  /** The agent terminals as the in-use verdict reads them: titled by their tabs' names, which a person finds them by. */
   const agentTerminalUsers = () =>
     core.terminal.agentList().map((a) => ({
       ...a,
-      name: agentTerminalNameOf(a.id, {
+      title: agentTerminalNameOf(a.id, {
         agentOf: (x) => core.terminal.agentOf(x),
-        reviewers: () => core.appSettings.getReviewerSettings().reviewers
+        customTitleOf: (x) => agentTerminalStates.stateOf(x)?.customTitle
       })
     }))
   pendingPrompt.subscribe((sessionId, prompt) => send('conversation:pendingPrompt', { sessionId, prompt }))

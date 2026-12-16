@@ -201,7 +201,7 @@ import {
   acpTabsToAdopt,
   acpTabOf,
   acpTabsWithRow,
-  acpTabTitle,
+  agentTabTitle,
   acpTabToOpen,
   canEndAcp,
   closeAcpSession,
@@ -215,10 +215,8 @@ import {
 } from './lib/acpSessions'
 import {
   agentEndErrorsOf,
-  agentRenameValue,
   agentTabAfterSync,
   readAgentRow,
-  agentTabLabel,
   agentTitleAfterClear,
   agentTerminalRefusalMessage,
   agentTerminalRowsOf,
@@ -235,6 +233,7 @@ import {
   type AgentTerminalRow,
   type AgentTerminalTab
 } from './lib/agentTerminals'
+import { agentColorOf } from './lib/agentAccounts'
 import { agentBarOf, agentChipsShown, sessionCountText, sessionFactsOf, type SessionFacts } from './lib/agentStatusBar'
 import {
   acpSendNow,
@@ -251,6 +250,7 @@ import {
   type HeldSend
 } from './lib/agentSendHold'
 import { AgentBadge } from './components/ProviderBadge'
+import { useAgentAccounts } from './hooks/useAgentAccounts'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
 import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
 import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '../../core/panes/savedLayout'
@@ -1010,6 +1010,9 @@ export default function App(): React.JSX.Element {
   const sidebarOpenRef = useRef(sidebarOpen)
   sidebarOpenRef.current = sidebarOpen
   const [showSettings, setShowSettings] = useState(false)
+  const agentAccounts = useAgentAccounts(showSettings)
+  // Whose colours the agents' tabs, History rows and status bar draw
+  const agentRegs = agentAccounts.settings?.reviewers ?? []
   // The CLI tab's install status, as CliSettings last read it, for McpSettings beside it.
   const [cliInstallStatus, setCliInstallStatus] = useState<CliInstallStatus | null>(null)
   const [settingsTab, setSettingsTab] = useState<
@@ -2154,7 +2157,7 @@ export default function App(): React.JSX.Element {
         // array from mount time and always stamp a UUID into the title — the latest value comes from a ref.
         // An Antigravity terminal's limit resume (release step 9) is told by its tab's name
         const agentTab = agentTabsRef.current.find((a) => a.sessionId === ev.sessionId)
-        const title = sessionsRef.current.find((s) => s.id === ev.sessionId)?.title ?? (agentTab ? agentTabLabel(agentTab, t).title : ev.sessionId)
+        const title = sessionsRef.current.find((s) => s.id === ev.sessionId)?.title ?? (agentTab ? agentTabTitle(agentTab) : ev.sessionId)
         toast.error(t('session.toast.stalled', { title }))
         return // a momentary event, so it is not kept as banner state
       }
@@ -2175,7 +2178,7 @@ export default function App(): React.JSX.Element {
       // schedule banner and the Claude and Codex panes do not read it)
       const held = ev.typedHeld === true && isAgentTerminalId(ev.sessionId) ? agentTabsRef.current.find((a) => a.sessionId === ev.sessionId) : undefined
       // It names the tab as the tab bar does: with two agent tabs the person tells which input holds the text
-      if (held) toast.info(tRef.current('context.preview.agentTypedHeld', { name: agentTabLabel(held, tRef.current).title }))
+      if (held) toast.info(tRef.current('context.preview.agentTypedHeld', { name: agentTabTitle(held) }))
       setSchedStates((prev) => {
         if (ev.state === 'off') {
           const { [ev.sessionId]: _dropped, ...rest } = prev
@@ -2230,12 +2233,11 @@ export default function App(): React.JSX.Element {
       } else void openHeldAgentTerminalRef.current(info.id, true)
     })
     const offState = window.api.on('agentTerminal:state', (s) => {
-      // A push carries the agent's title only now and then: one without keeps the title an earlier one carried. One from
-      // an older Host carries no name a person gave the session (release step 7): the one an earlier push carried stays
+      // A push from an older Host carries no name a person gave the session (release step 7): the one an earlier push
+      // carried stays
       const held = agentStatesRef.current.get(s.id)
       agentStatesRef.current.set(s.id, {
         ...s,
-        ...(s.title === undefined && held?.title !== undefined ? { title: held.title } : {}),
         ...(s.customTitle === undefined && held?.customTitle !== undefined ? { customTitle: held.customTitle } : {})
       })
       applyAgentState(s)
@@ -2930,7 +2932,7 @@ export default function App(): React.JSX.Element {
     const chat = term ? undefined : acpTabs.find((a) => a.id === id)
     const tab = term ?? chat
     if (!tab) return false
-    if (title.trim() === agentRenameValue(tab).trim()) return true
+    if (title.trim() === agentTabTitle(tab).trim()) return true
     const call = localAcpCall(tab.route)
     void renameAgentSession(call, id, title, { agent: term?.name ?? chat?.agentName ?? null, words: (m) => tm(m) ?? '' }).then(async (r) => {
       if ('error' in r) return void toast.error(t('session.tab.renameFailed', { error: r.error }))
@@ -4443,7 +4445,7 @@ export default function App(): React.JSX.Element {
           setAcpTabs((prev) => prev.map((a) => (a.id === next.id ? next : a)))
         },
         onStatus: (id, status) => setAcpStatus((prev) => (prev[id] === status ? prev : { ...prev, [id]: status })),
-        onWaiting: (row, route) => window.api.notify.remoteWaiting({ key: row.id, title: acpTabTitle(acpTabOf(row, route)) })
+        onWaiting: (row, route) => window.api.notify.remoteWaiting({ key: row.id, title: agentTabTitle(acpTabOf(row, route)) })
       })
       if (!stopped && known.size > 0) acpKnownRef.current = known
       // A send waiting for a chat goes by this look (release step 7): one that ended drops it, one ready takes it, and one
@@ -7436,7 +7438,7 @@ export default function App(): React.JSX.Element {
               </div>
             ) : (
               <>
-                <AccountPanel accounts={accounts} />
+                <AccountPanel accounts={accounts} agents={agentAccounts} />
                 <WorktreePanel
                   onStartSession={(p) => {
                     setNewSessionCwd(p)
@@ -7446,6 +7448,7 @@ export default function App(): React.JSX.Element {
                 <HistoryBrowser
                   accounts={accounts}
                   ghostAccounts={ghostAccounts}
+                  agentRegistrations={agentRegs}
                   defaultSessionKind={defaultSessionKind}
                   tabProfileOf={(id) => profileOfConversation(sessionsRef.current, id)}
                   onResume={resumeFromHistory}
@@ -7527,6 +7530,7 @@ export default function App(): React.JSX.Element {
                 onOpenAcp={openAcpRow}
                 onAcpRow={takeAcpRow}
                 agentTerminals={agentTabs}
+                agentRegistrations={agentRegs}
                 agentBodies={agentBodies}
                 onAgentRow={takeAgentRow}
                 agentEndErrors={agentEndErrors}
@@ -7897,11 +7901,11 @@ export default function App(): React.JSX.Element {
         ) : agentBar ? (
           <>
             <span className="status-account">
+              <span className="status-dot" style={{ background: agentColorOf(agentRegs, agentBar.registration) ?? '#888' }} />
               {agentBar.badge && <AgentBadge kind={agentBar.badge} />}
               {agentBar.account}
             </span>
-            {/* An untitled session (one continued from History starts so) draws no empty item: the bar's gap stays single, as a Claude bar's */}
-            {agentBar.title !== '' && <span className="status-item">{agentBar.title}</span>}
+            <span className="status-item">{agentBar.title}</span>
             <span className="status-item status-path">{agentBar.cwd}</span>
             {agentBar.model !== undefined && <span className="status-item">{agentBar.model}</span>}
             {agentBar.tokens !== undefined && <span className="status-item">{t('modelProfiles.bar.tokens', { n: agentBar.tokens.toLocaleString() })}</span>}
@@ -7936,7 +7940,7 @@ export default function App(): React.JSX.Element {
         ) : (
           <>
             <span>{t('session.statusbar.none')}</span>
-            <span className="sp">{t('session.statusbar.accountCount', { count: accounts.length })}</span>
+            <span className="sp">{t('session.statusbar.accountCount', { count: accounts.length + agentAccounts.count })}</span>
           </>
         )}
         {/* Plugins' status items (Phase 2 remaining): beyond the session count, before the Host's notices. Text only;

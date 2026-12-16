@@ -31,6 +31,7 @@ const renderExpanded = (): string =>
       refreshNonce: 0,
       scrollRootRef: { current: null },
       accountOf: () => undefined,
+      agentColorOfEntry: () => undefined,
       isSeen: () => true,
       markSeen: () => {},
       onOpenPreview: () => {},
@@ -81,21 +82,21 @@ const claudeEntry: HistoryEntry = {
   rootUuid: null
 }
 const agentEntry: HistoryEntry = { ...claudeEntry, id: 'agent:antigravity:c1', accountId: 'agent:antigravity', filePath: '', agent: { kind: 'antigravity', store: 'agy', steps: 14 } }
-const renderRow = (entry: HistoryEntry): string =>
-  renderToStaticMarkup(React.createElement(SessionRow, { entry, account: undefined, unread: false, onOpenPreview: () => {}, onResume: () => {} }))
+const renderRow = (entry: HistoryEntry, agentColor?: string): string =>
+  renderToStaticMarkup(React.createElement(SessionRow, { entry, account: undefined, agentColor, unread: false, onOpenPreview: () => {}, onResume: () => {} }))
 
 describe('SessionRow', () => {
   // The person's rule: a row that existed before keeps its form. An agent row is a Claude/Codex row with the agent's logo
-  // in the place of the account's badge: title, time, resume button, the same tooltip. The agent has no colour, so the
-  // dot keeps its place with nothing drawn (as in Settings > Accounts), and the logo and title line up with the badge and
-  // title of the Claude/Codex rows (the screen check: they started 14 px to the left).
-  it('draws an agent row as a Claude/Codex row: the dot’s place kept with nothing drawn, its logo in the badge’s place', () => {
-    const agentHtml = renderRow(agentEntry)
+  // in the place of the account's badge and the colour of its registration in the account's dot: title, time, resume
+  // button, the same tooltip. Grey while no registration is left to have a colour, as a Claude row with no account is.
+  it('draws an agent row as a Claude/Codex row: its registration’s colour in the dot, its logo in the badge’s place', () => {
+    const agentHtml = renderRow(agentEntry, '#22c55e')
     const agentLogo = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'antigravity' }))
-    const hiddenDot = '<span class="color-dot" style="visibility:hidden"></span>'
+    const ownDot = '<span class="color-dot" style="background:#22c55e"></span>'
     const dotAndBadge = '<span class="color-dot" style="background:#888"></span>' + renderToStaticMarkup(React.createElement(ProviderBadge, { provider: undefined }))
-    expect(agentHtml).toContain(`<li class="session-row" title="${/title="([^"]*)"/.exec(agentHtml)?.[1] ?? ''}">${hiddenDot}${agentLogo}<span class="entry-title">`)
-    expect(agentHtml.replace(hiddenDot + agentLogo, dotAndBadge)).toBe(renderRow(claudeEntry))
+    expect(agentHtml).toContain(`<li class="session-row" title="${/title="([^"]*)"/.exec(agentHtml)?.[1] ?? ''}">${ownDot}${agentLogo}<span class="entry-title">`)
+    expect(agentHtml.replace(ownDot + agentLogo, dotAndBadge)).toBe(renderRow(claudeEntry))
+    expect(renderRow(agentEntry)).toContain(`<span class="color-dot" style="background:#888"></span>${agentLogo}`)
   })
 
   it('reads only the time in the row\'s meta and "<title> · <time>" in its tooltip, with no agent name or step count', () => {

@@ -28,6 +28,7 @@ const { agentAccountRows } = await import('../lib/agentAccounts')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(path.join(here, 'AgentAccountRows.tsx'), 'utf8')
+const hookSrc = readFileSync(path.join(here, '../hooks/useAgentAccounts.ts'), 'utf8')
 const settingsSrc = readFileSync(path.join(here, 'AccountSettings.tsx'), 'utf8')
 
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
@@ -67,20 +68,20 @@ describe('Settings > 계정 with no Antigravity or OpenCode found', () => {
 })
 
 describe('a found Antigravity or OpenCode', () => {
-  const agyRow = (): string => list({ settings: { reviewers: [AGY, OC], reviewBy: null }, det: FOUND, usage: AGY_USAGE })
+  const agyRow = (): string => list({ settings: { reviewers: [{ ...AGY, color: '#22c55e' }, { ...OC, color: '#e879f9' }], reviewBy: null }, det: FOUND, usage: AGY_USAGE })
 
   it('is a row of the Claude/Codex row form: dot, logo, name, usage meter, login dot and the remove button, in that order', () => {
     const html = agyRow()
     const agy = html.slice(0, html.indexOf('</li>') + 5)
     const oc = html.slice(agy.length)
     expect(agy).toBe(
-      `<li class="account-row" title="C:\\agy\\agy.exe" tabindex="0" aria-expanded="false"><span class="color-dot" style="visibility:hidden"></span>` +
+      `<li class="account-row" title="C:\\agy\\agy.exe" tabindex="0" aria-expanded="false"><span class="color-dot" style="background:#22c55e"></span>` +
         `<span class="provider-badge antigravity" title="Antigravity(Gemini)">${agy.slice(agy.indexOf('<svg'), agy.indexOf('</svg>') + 6)}</span>` +
         `<span class="account-label">Antigravity 계정</span><span class="acct-meter stale" aria-hidden="true"><span></span><span><i class="ok" style="width:14%"></i></span></span>` +
         `<span class="login-dot" style="visibility:hidden"></span><span class="account-row-actions">${X_BUTTON('목록에서 빼기')}</span></li>`
     )
     expect(oc).toBe(
-      `<li class="account-row" title="C:\\npm\\opencode.cmd"><span class="color-dot" style="visibility:hidden"></span>` +
+      `<li class="account-row" title="C:\\npm\\opencode.cmd"><span class="color-dot" style="background:#e879f9"></span>` +
         `<span class="provider-badge opencode" title="OpenCode">${oc.slice(oc.indexOf('<svg'), oc.indexOf('</svg>') + 6)}</span>` +
         `<span class="account-label">OpenCode 계정</span><span class="login-dot" style="visibility:hidden"></span><span class="account-row-actions">${X_BUTTON('목록에서 빼기')}</span></li>`
     )
@@ -137,8 +138,8 @@ describe('the list that holds them', () => {
     expect(settingsSrc.indexOf("t('account.panel.empty')")).toBeLessThan(settingsSrc.indexOf('<AgentAccountRows'))
   })
   it('removing hides the registration at once, puts it back with a toast when the write fails', () => {
-    const from = src.indexOf('const hide = (id: string)')
-    const body = src.slice(from, src.indexOf('\n  }\n', from))
+    const from = hookSrc.indexOf('const hide = (id: string)')
+    const body = hookSrc.slice(from, hookSrc.indexOf('\n  }\n', from))
     expect(body).toContain('const settings = settingsRef.current')
     expect(body).toContain('writeAgentSettings(withAgentHidden(settings, id, true), settings,')
     expect(body).toContain("toast.error(t('settings.reviewer.saveFailed'))")
@@ -146,8 +147,8 @@ describe('the list that holds them', () => {
   // Final review I1: settings read beside the search's state could be the list from before the start-up search, and a save
   // here writes the whole list back, dropping the registration that search made
   it('the settings a save writes back are read only after the search under way ended', () => {
-    const from = src.indexOf('const load = useCallback(')
-    const body = src.slice(from, src.indexOf('}, [putSettings])', from))
+    const from = hookSrc.indexOf('const load = useCallback(')
+    const body = hookSrc.slice(from, hookSrc.indexOf('}, [putSettings])', from))
     expect(body).toContain('await loadAgentPickData(window.api)')
     expect(body).not.toContain('getReviewerSettings')
     expect(body).toContain('putSettings(agentLoadOutcome(data, settingsRef.current).settings)')

@@ -2,6 +2,7 @@
 // person's confirmation of each, signing what the agent search registers itself, and the launch gate everything main
 // starts passes. main is the only writer of confirmations besides the Host's one-time marking (trust.ts createKey). Secret
 // values go into the agent store and never come back: what this answers carries names only.
+import { withAgentColors } from '../core/accounts/colors'
 import type { ReviewerProbe } from '../core/acp/probeTypes'
 import type { AgentRow } from '../core/agents/view'
 import { contentHashOf } from '../core/agents/agentChecks'
@@ -35,6 +36,8 @@ export interface AgentRegistrations {
   confirm(id: string, shown: string): Promise<AgentConfirmAnswer>
   /** Before detection saves `next`: confirms each registration it added, and carries a confirmed one it moved. */
   signDetected(before: ReviewerSettings, next: ReviewerSettings): Promise<void>
+  /** Gives a colour to each saved registration that has none, one an older version saved. Writes nothing when all do. */
+  colour(): Promise<void>
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -43,6 +46,8 @@ const sameArgs = (a: readonly string[], b: readonly string[]): boolean => a.leng
 export function createAgentRegistrations(d: {
   profileDir: string
   appSettings: { getReviewerSettings(): ReviewerSettings; setReviewerSettings(v: ReviewerSettings): Promise<ReviewerSettings> }
+  /** The colours the accounts have, which no registration takes. */
+  accountColors?: () => string[]
   recordUse?: (u: AgentUse) => void
   log(m: string): void
   /** Called after a save that wrote secret values succeeded, with the distinct ids they were for: a Test answer recorded for
@@ -56,6 +61,9 @@ export function createAgentRegistrations(d: {
   const trust = agentTrust(store)
   const secrets = agentSecrets(store)
   const saved = (): ExternalReviewer[] => d.appSettings.getReviewerSettings().reviewers
+  /** Every save goes through here, so no registration is kept without a colour. */
+  const write = (next: ReviewerSettings): Promise<ReviewerSettings> =>
+    d.appSettings.setReviewerSettings(withAgentColors(narrowedReviewerSettings(next), saved(), d.accountColors?.() ?? []))
   const gate = createLaunchGate({ actor: 'app', registrations: async () => saved(), trust, secrets, ...(d.recordUse ? { recordUse: d.recordUse } : {}) })
 
   // One change at a time: a save's tidy reads the list it saved, so a second save running beside it could have its new
@@ -111,7 +119,7 @@ export function createAgentRegistrations(d: {
         if (narrowedReviewerSettings(next).reviewers.some((r) => was.get(r.id) !== canonicalOf(r))) throw e
         d.log(`agent registrations: the confirmations are not available before a save (${messageOf(e)})`)
       }
-      const settings = await d.appSettings.setReviewerSettings(next)
+      const settings = await write(next)
       await tidy(settings.reviewers)
       return settings
     }),
@@ -132,7 +140,7 @@ export function createAgentRegistrations(d: {
       // The fingerprint before the file, so no start ever reads the new file without it
       const confirmed = narrowed.reviewers.filter((r) => o.confirm.includes(r.id))
       if (confirmed.length > 0) await trust.confirm(confirmed)
-      const settings = await d.appSettings.setReviewerSettings(next)
+      const settings = await write(next)
       await tidy(settings.reviewers)
       if (o.secrets.length > 0 && d.onSecretsSaved) {
         try {
@@ -169,6 +177,10 @@ export function createAgentRegistrations(d: {
         }
       }
       if (added.length > 0) await trust.confirm(added)
+    }),
+
+    colour: () => queued(async () => {
+      if (saved().some((r) => r.color === undefined)) await write(d.appSettings.getReviewerSettings())
     })
   }
 }

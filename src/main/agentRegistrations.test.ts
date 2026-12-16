@@ -67,6 +67,20 @@ describe('createAgentRegistrations', () => {
     expect(await storeOf().read(`e.${NEW.id}.MY_API_KEY`)).toBe(SECRET)
   })
 
+  it('gives each registration a colour no account has, at a save and at start, and keeps it through a save without it', async () => {
+    reg = createAgentRegistrations({ profileDir, appSettings, accountColors: () => ['#4f9cf9'], log: (m) => void logs.push(m) })
+    // One saved by an older version has none until the app starts
+    await reg.colour()
+    expect(current.reviewers.map((r) => r.color)).toEqual(['#f97316'])
+    await reg.colour()
+    expect(saved).toHaveLength(1)
+    const out = await reg.save(withNew, { confirm: [NEW.id], secrets: [] })
+    expect(out.settings.reviewers.map((r) => r.color)).toEqual(['#f97316', '#22c55e'])
+    expect((await reg.setSettings(withNew)).reviewers.map((r) => r.color)).toEqual(['#f97316', '#22c55e'])
+    // A colour is no part of what a person confirms
+    expect((await reg.states()).trusted).toEqual([OLD.id, NEW.id])
+  })
+
   it('writes nothing when a secret write is bad', async () => {
     await expect(reg.save(withNew, { confirm: [NEW.id], secrets: [{ id: NEW.id, name: 'NOT_LISTED', value: 'x'.repeat(8) }] })).rejects.toThrow()
     expect(saved).toHaveLength(0); expect((await reg.states()).trusted).not.toContain(NEW.id)
@@ -250,7 +264,7 @@ describe('createAgentRegistrations', () => {
     expect(saved).toHaveLength(0)
     expect(current).toEqual({ reviewers: [OLD], reviewBy: null })
     // A rename, a hidden flag and the review choice change nothing a confirmation covers: saved
-    expect((await brokenReg.setSettings({ reviewers: [{ ...OLD, name: 'Renamed', hidden: true }], reviewBy: null })).reviewers).toEqual([{ ...OLD, name: 'Renamed', hidden: true }])
+    expect((await brokenReg.setSettings({ reviewers: [{ ...OLD, name: 'Renamed', hidden: true }], reviewBy: null })).reviewers).toMatchObject([{ ...OLD, name: 'Renamed', hidden: true }])
     // A removal: saved
     expect((await brokenReg.setSettings({ reviewers: [], reviewBy: null })).reviewers).toEqual([])
     expect(saved).toHaveLength(2)

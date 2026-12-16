@@ -9,6 +9,7 @@ import type { PtyLike } from '../core/sessions/pty'
 import type { AgentTerminalInfo, AgentTerminalState, CoreEvents } from '../core/types'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import { isModelBillingKind } from '../core/modelProfiles/types'
+import { defaultSessionTitle } from '../core/sessions/title'
 
 const STATES: ReadonlySet<unknown> = new Set(['working', 'waiting', 'unknown'])
 const PROMPTS: ReadonlySet<unknown> = new Set(['permission', 'question', null])
@@ -140,21 +141,18 @@ export function adoptAgentTerminal(
   return true
 }
 
-/** The name an agent terminal session is told by (the desktop notification's title): the name a person gave it (release
- *  step 7, `customTitleOf`: the Host's last push, as createAgentTerminalStates keeps it), as a Claude session's rename is its
- *  notification's title; else the registration's name, from the `ext_` id its note carries. Null for a session the app does
- *  not hold, or whose registration is gone. */
+/** The name an agent terminal session is told by (the desktop notification's title, the in-use refusal): its tab's, as a
+ *  Claude session's is (renderer lib/acpSessions.ts agentTabTitle). The name a person gave it (release step 7,
+ *  `customTitleOf`: the Host's last push, as createAgentTerminalStates keeps it), else the title it was started with, else
+ *  its folder's name. Null for a session the app does not hold. */
 export function agentTerminalNameOf(
   id: string,
   d: {
-    agentOf(id: string): { agentId: string } | null
-    reviewers(): ReadonlyArray<{ id: string; name: string }>
+    agentOf(id: string): { cwd: string; title: string | null } | null
     customTitleOf?(id: string): string | null | undefined
   }
 ): string | null {
   const agent = d.agentOf(id)
   if (!agent) return null
-  const custom = d.customTitleOf?.(id)
-  if (typeof custom === 'string' && custom !== '') return custom
-  return d.reviewers().find((r) => r.id === agent.agentId)?.name ?? null
+  return d.customTitleOf?.(id) || agent.title || defaultSessionTitle(agent.cwd)
 }

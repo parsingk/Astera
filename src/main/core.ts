@@ -677,6 +677,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   const agentRegistrations = createAgentRegistrations({
     profileDir: userDataDir,
     appSettings,
+    accountColors: () => accounts.list().map((a) => a.color),
     recordUse: hostAgentUseRecorder({ call: () => hostUseCall, log: (m) => sessionsLog(m) }),
     // New secret values make a recorded Test say nothing about them. The save answers once the Host cleared them, so the
     // agent list read after it no longer shows the old result
@@ -699,6 +700,8 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     },
     log: (m) => sessionsLog(m)
   })
+  accounts.agentColors = () => appSettings.getReviewerSettings().reviewers.flatMap((r) => r.color ?? [])
+  agentRegistrations.colour().catch((e) => sessionsLog(`agent registrations: the colours could not be saved (${e instanceof Error ? e.message : String(e)})`))
   void agentAccounts.refresh()
   return {
     accounts,

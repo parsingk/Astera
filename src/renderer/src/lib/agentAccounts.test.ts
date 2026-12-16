@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
-import { agentAccountRows, agentAccountUsage, foundAgentRows, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
+import { agentAccountRows, agentAccountUsage, agentColorOf, agentStoreColorOf, foundAgentRows, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
 import { loadAgentPickData, sessionPickGroups } from './sessionPick'
 import { agentChoices } from './agentHistory'
 import { withReviewerAdded } from './reviewerSettingsView'
@@ -70,6 +70,24 @@ describe('agentAccounts', () => {
     const back = withAgentHidden(h, 'ext_0000000a', false)
     expect(back).toEqual(s)
     same(back)
+  })
+})
+
+describe('an agent’s colour', () => {
+  const regs = [
+    { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy.exe', args: ['acp'], preset: 'antigravity' as const, hidden: true, color: '#22c55e' },
+    { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
+  ]
+
+  it('is its registration’s by id, and null for one that is gone, has none yet or is not known', () => {
+    expect(agentColorOf(regs, 'ext_0000000a')).toBe('#22c55e')
+    for (const id of ['ext_0000000c', 'ext_99999999', undefined]) expect(agentColorOf(regs, id)).toBeNull()
+  })
+
+  // A conversation in History says only which agent's store it is in
+  it('of a conversation in History is the first registration of that agent’s, one out of the list too', () => {
+    expect(agentStoreColorOf(regs, 'antigravity')).toBe('#22c55e')
+    expect(agentStoreColorOf([], 'antigravity')).toBeNull()
   })
 })
 

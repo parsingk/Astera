@@ -52,6 +52,8 @@ export class AccountRegistry {
    *  path back. Only an explicit unregister excludes. */
   private dismissed: string[] = []
   onChanged?: (accounts: Account[]) => void
+  /** The colours the registered agents have (colors.ts withAgentColors), which a new account takes none of. */
+  agentColors?: () => string[]
   private roots: Record<Provider, string>
   private descriptors: Record<Provider, ProviderDescriptor> = makeDescriptors(process.platform)
 
@@ -267,7 +269,7 @@ export class AccountRegistry {
       label,
       configDir,
       provider,
-      color: color ?? nextAccountColor(this.accounts.map((a) => a.color)),
+      color: color ?? nextAccountColor([...this.accounts.map((a) => a.color), ...(this.agentColors?.() ?? [])]),
       createdAt: new Date().toISOString()
     }
     return this.changing(() => {

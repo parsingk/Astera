@@ -9,7 +9,7 @@
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { SessionUsage } from '../../../core/types'
 import { modelUsageTokens, type ModelUsageTotal, type ObservedModel } from '../../../core/modelProfiles/usage'
-import { acpTabTitle, type AcpTabRef } from './acpSessions'
+import { agentTabTitle, type AcpTabRef } from './acpSessions'
 import type { AgentTerminalTab } from './agentTerminals'
 import { modelLineOf, type TabModel } from './modelProfilesText'
 import type { RemoteFacts } from './remoteSessions'
@@ -71,11 +71,13 @@ export interface AgentBar {
   id: string
   /** The folder its calls go through (one main allows). */
   route: string
-  /** Drawn where a Claude tab's account dot is. Null while a chat tab's agent is not yet known. */
+  /** The registration whose colour the bar's dot has, as a Claude tab's is its account's. Absent while not yet known. */
+  registration?: string
+  /** Drawn after the dot. Null while a chat tab's agent is not yet known. */
   badge: AgentBadgeKind | null
-  /** Its registration's label, as New Session's account list and its tab name it. */
+  /** Its registration's label, as New Session's account list names it. */
   account: string
-  /** The name the person gave the session alone, else the session's own title (Task 2). */
+  /** The session's name, as its tab shows it (agentTabTitle). */
   title: string
   /** The session's folder. */
   cwd: string
@@ -117,9 +119,9 @@ function factsItemsOf(id: string, profile: TabModel | undefined, facts: SessionF
   return { ...(model !== undefined ? { model } : {}), ...(tokens !== undefined ? { tokens } : {}) }
 }
 
-/** The bar of the agent tab on screen, a terminal or a chat one; null for none. The title follows the tab's rule with the
- *  agent's label left out, because the account item already shows it. `facts`: the Host's facts of the session, which
- *  give the model OpenCode reports and the tokens; facts of another session are not taken. */
+/** The bar of the agent tab on screen, a terminal or a chat one; null for none. The title is its tab's name, as a
+ *  Claude bar's is. `facts`: the Host's facts of the session, which give the model OpenCode reports and the tokens; facts
+ *  of another session are not taken. */
 export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTabRef | null; facts?: SessionFacts | null }, t: Words): AgentBar | null {
   const term = o.terminal
   if (term) {
@@ -128,8 +130,9 @@ export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTa
       route: term.route,
       badge: term.preset,
       account: t('session.pick.agentAccount', { name: term.name }),
-      title: acpTabTitle({ title: term.title, agentName: null, customTitle: term.customTitle }),
+      title: agentTabTitle(term),
       cwd: term.cwd,
+      ...(term.registration !== undefined ? { registration: term.registration } : {}),
       ...(term.skipsChecks === true ? { skipsChecks: true as const } : {}),
       ...factsItemsOf(term.sessionId, term.model ?? undefined, o.facts, t)
     }
@@ -141,8 +144,9 @@ export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTa
       route: chat.route,
       badge: agentBadgeKindOf(chat.agentId),
       account: chat.agentName === null ? '' : t('session.pick.agentAccount', { name: chat.agentName }),
-      title: acpTabTitle({ title: chat.title, agentName: null, customTitle: chat.customTitle }),
+      title: agentTabTitle(chat),
       cwd: chat.cwd,
+      ...(chat.registration !== undefined ? { registration: chat.registration } : {}),
       ...(chat.skipsChecks === true ? { skipsChecks: true as const } : {}),
       ...factsItemsOf(chat.id, chat.model ?? undefined, o.facts, t)
     }

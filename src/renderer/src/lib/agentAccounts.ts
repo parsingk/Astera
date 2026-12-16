@@ -1,6 +1,7 @@
 // What Settings › Accounts decides about the registered Antigravity and OpenCode (S5c Task 8, R9): the registrations
 // found on this PC, each a row of the Claude/Codex form, Antigravity's usage for that row's usage slot, and the edit a row
 // makes. Node-free. Every result survives reviewerSettingsOf.
+import type { AgentHistoryKind } from '../../../core/agentHistory/types'
 import { registrationsForPreset } from '../../../core/agentTerminals/ids'
 import type { AgentUsageRecord } from '../../../core/agentTerminals/usage'
 import { TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
@@ -47,6 +48,16 @@ export function agentAccountRows(regs: readonly ExternalReviewer[], det: AgentDe
  *  list as it was before the agents came, with nothing added. */
 export function foundAgentRows(regs: readonly ExternalReviewer[], det: AgentDetection | null): (AgentAccountRowView & { reg: ExternalReviewer })[] {
   return agentAccountRows(regs, det).filter((r): r is AgentAccountRowView & { reg: ExternalReviewer } => r.reg !== null && r.status === 'found' && !r.hidden)
+}
+
+/** The colour of the registration `id`, as an account's is found by its id. Null when it is gone or not known. */
+export function agentColorOf(regs: readonly ExternalReviewer[], id: string | undefined): string | null {
+  return regs.find((r) => r.id === id)?.color ?? null
+}
+
+/** The colour of a conversation in History, which says only whose store it is in: that agent's first registration's. */
+export function agentStoreColorOf(regs: readonly ExternalReviewer[], kind: AgentHistoryKind): string | null {
+  return registrationsForPreset(regs, kind)[0]?.color ?? null
 }
 
 /** Antigravity's last reading as a Claude/Codex row's usage (R9): the weekly window, read as an Antigravity terminal's

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ACCOUNT_COLORS, hueOf, nextAccountColor } from './colors'
+import { ACCOUNT_COLORS, hueOf, nextAccountColor, withAgentColors } from './colors'
 
 /** Distance between two hues around the circle: 350° and 10° are 20° apart. */
 function hueGap(a: number, b: number): number {
@@ -103,5 +103,23 @@ describe('nextAccountColor', () => {
   it('still answers when a taken value cannot be read as a colour', () => {
     const color = nextAccountColor([...ACCOUNT_COLORS, 'not-a-color'])
     expect(color).toMatch(/^#[0-9a-f]{6}$/)
+  })
+})
+
+// The person, 2026-12-16, "계정 색깔은 왜 없어?": a registered agent is drawn with a colour where an account is
+describe('withAgentColors', () => {
+  const base = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'] }
+  const two = { ...base, id: 'ext_0a1b2c3e', name: 'OpenCode' }
+
+  it('is the first of the accounts’ palette that no account and no other registration has', () => {
+    const s = withAgentColors({ reviewers: [base, two], reviewBy: null }, [], [ACCOUNT_COLORS[0], ACCOUNT_COLORS[2]])
+    expect(s.reviewers.map((r) => r.color)).toEqual([ACCOUNT_COLORS[1], ACCOUNT_COLORS[3]])
+  })
+
+  it('stays the one it had when a save comes without it, and a list that has them all is the same list', () => {
+    const had = [{ ...base, color: '#22c55e' }]
+    expect(withAgentColors({ reviewers: [base, two], reviewBy: null }, had, []).reviewers.map((r) => r.color)).toEqual(['#22c55e', ACCOUNT_COLORS[0]])
+    const all = { reviewers: had, reviewBy: null }
+    expect(withAgentColors(all, [], ['#22c55e'])).toBe(all)
   })
 })

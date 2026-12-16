@@ -1,3 +1,5 @@
+import type { ExternalReviewer, ReviewerSettings } from '../settings/externalReviewers'
+
 /**
  * The colours that tell accounts apart. Not only the sidebar dot: the tab marker (WorkbenchTabs), the
  * pane border (PaneGrid) and the history rail (HistoryBrowser) all read the same value, so two accounts
@@ -111,4 +113,19 @@ export function nextAccountColor(taken: Iterable<string>): string {
   // largest such distance would mean all 360 hues are occupied, which takes 360 accounts. So below that
   // the colour returned here differs from every colour in `taken`.
   return hslToHex(best, GENERATED_SATURATION, GENERATED_LIGHTNESS)
+}
+
+/** `next` with a colour for each registration that has none: the one it had in `before` (a screen's copy can be older than
+ *  the file), else one that neither an account (`taken`) nor another registration has. `next` itself when all have one. */
+export function withAgentColors(next: ReviewerSettings, before: readonly ExternalReviewer[], taken: readonly string[]): ReviewerSettings {
+  if (next.reviewers.every((r) => r.color !== undefined)) return next
+  const had = new Map(before.map((r) => [r.id, r.color]))
+  const kept = next.reviewers.map((r) => r.color ?? had.get(r.id))
+  const used = [...taken, ...kept.filter((c) => c !== undefined)]
+  const reviewers = next.reviewers.map((r, i) => {
+    const color = kept[i] ?? nextAccountColor(used)
+    used.push(color)
+    return { ...r, color }
+  })
+  return { ...next, reviewers }
 }

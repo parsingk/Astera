@@ -5,8 +5,8 @@
 // goes into an agent session only while it is free and shows no confirmation prompt (an Enter there approves it), so the
 // hold puts a send in only on a free state, and the delivery reads the session again at the moment it goes. Node-free.
 import type { MessageKey, MessageParams } from '../../../core/i18n'
-import { acpTabEnded, acpTabNeedsYou, canEndAcp, type AcpTabRef } from './acpSessions'
-import { agentRenameValue, type AgentTerminalTab } from './agentTerminals'
+import { acpTabEnded, acpTabNeedsYou, agentTabTitle, canEndAcp, type AcpTabRef } from './acpSessions'
+import type { AgentTerminalTab } from './agentTerminals'
 import type { RemoteFacts } from './remoteSessions'
 
 /** What waits: the text, and whether it is submitted (the browser's, by the Host's `agent-send`) or only put in the input
@@ -130,9 +130,8 @@ export function acpSendNow(tab: Pick<AcpTabRef, 'alive' | 'lifecycle'> | null | 
   return tab.alive && tab.lifecycle === 'ready' ? 'free' : 'busy'
 }
 
-/** An open agent session's tab as a send offers it: `title` its name (the one a person gave it, else its title, else ''),
- *  `account` its registration label, `agent` its agent's name for a refusal's words, `chat` an `acp_` one, `cwd` the
- *  folder it works in, `route` the one its calls go through, `now` where it stands, `busy` working (the tab's spinner). */
+/** An open agent session's tab as a send offers it: `title` its tab's name (agentTabTitle), `account` its registration
+ *  label, `agent` its agent's name for a refusal's words, `chat` an `acp_` one, `cwd` the folder it works in, `route` the one its calls go through, `now` where it stands, `busy` working (the tab's spinner). */
 export interface AgentSendTarget {
   id: string
   title: string
@@ -153,7 +152,7 @@ export function agentSendTargetOf(tab: { terminal: AgentTerminalTab } | { chat: 
     const a = tab.terminal
     return {
       id: a.sessionId,
-      title: agentRenameValue(a),
+      title: agentTabTitle(a),
       account: t('session.pick.agentAccount', { name: a.name }),
       agent: a.name,
       chat: false,
@@ -166,7 +165,7 @@ export function agentSendTargetOf(tab: { terminal: AgentTerminalTab } | { chat: 
   const c = tab.chat
   return {
     id: c.id,
-    title: agentRenameValue(c),
+    title: agentTabTitle(c),
     account: c.agentName ? t('session.pick.agentAccount', { name: c.agentName }) : '',
     agent: c.agentName,
     chat: true,

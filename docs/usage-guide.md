@@ -106,8 +106,8 @@ Besides Claude Code and Codex, Astera can run Google Antigravity and OpenCode, w
 sign-ins and their own installed programs. To register one, open **Settings → Agents**, find
 **Reviewer**, choose the agent in the preset list next to **Add reviewer**, and click **Add
 reviewer**. Use **Test** to check that Astera can reach it. Astera may also find an installed
-Antigravity or OpenCode by itself and list it in **New session**. A registered agent shows there as
-"{name} account".
+Antigravity or OpenCode by itself and list it in **New session** and in the account list of the sidebar.
+A registered agent shows there as "{name} account".
 
 In **New session**, pick the agent as the **Account**, then choose **Chat** or **Terminal**. Chat is
 a conversation window; Terminal opens the agent's own interface in a tab. Both can start with

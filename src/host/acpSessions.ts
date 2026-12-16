@@ -101,6 +101,7 @@ import {
 } from '../core/acpSessions/lifecycle'
 import { localRuntimeId, newAcpSessionId, readAcpRegistry, updateAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
 import { agentSessionTitle } from '../core/agentTerminals/registry'
+import { defaultSessionTitle } from '../core/sessions/title'
 import type { ChatToolsPort } from './chatTools'
 import { createAcpPermissionGate, type AcpPermissionGate } from './acpPermissions'
 import { checkConversationAgent, checkConversationStore, conversationOpen } from './agentConversation'
@@ -192,8 +193,8 @@ export interface AcpSessionManager {
   rows(): HostSession[]
   /** `rows`, each chat's `skipsChecks` settled against Astera's permission mode, which is read once for the whole list. */
   listRows(): Promise<HostSession[]>
-  /** The sessions whose agent process is alive now (the test `rows` gives `alive`); title is the row's (the name a person gave
-   *  it first), or the agent's name, or the id. */
+  /** The sessions whose agent process is alive now (the test `rows` gives `alive`); title is its tab's name:
+   *  the one a person gave it, else its own, else its folder's. */
   live(): Array<{ id: string; cwd: string; title: string }>
   has(id: string): boolean
   record(id: string): AcpSessionRecord | undefined
@@ -1876,7 +1877,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const mode = await appMode()
       return [...sessions.values()].map((s) => rowOf(s, mode))
     },
-    live: () => [...sessions.values()].filter(aliveOf).map((s) => ({ id: s.rec.id, cwd: s.rec.cwd, title: customTitleOf(s.rec) || s.rec.title || s.rec.agent.name || s.rec.id })),
+    live: () => [...sessions.values()].filter(aliveOf).map((s) => ({ id: s.rec.id, cwd: s.rec.cwd, title: customTitleOf(s.rec) || s.rec.title || defaultSessionTitle(s.rec.cwd) })),
     has: (id) => sessions.has(id),
     record: (id) => {
       const s = sessions.get(id)

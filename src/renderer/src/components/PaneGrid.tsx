@@ -42,9 +42,12 @@ import { RemoteTerminalView } from './RemoteTerminalView'
 import { RemoteConversationPane } from './conversation/RemoteConversationPane'
 import { AcpConversationPane } from './conversation/AcpConversationPane'
 import type { RemoteFacts, RemoteSessionRef } from '../lib/remoteSessions'
-import { acpTabEnded, acpTabNeedsYou, acpTabTitle, localAcpCall, remoteAcpCall, type AcpSessionRow, type AcpTabRef } from '../lib/acpSessions'
+import { acpTabEnded, acpTabNeedsYou, agentTabTitle, localAcpCall, remoteAcpCall, type AcpSessionRow, type AcpTabRef } from '../lib/acpSessions'
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
-import { agentRenameValue, agentTabDraw, agentTabLabel, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
+import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
+import { agentColorOf } from '../lib/agentAccounts'
+import { agentBadgeKindOf } from '../lib/agentStatusBar'
+import { agentTabDraw, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
 import { AgentTerminalPane } from './AgentTerminalPane'
 import { RECORD_GLYPH, RECORD_GLYPH_COLOR } from './UnderstandingIcons'
 import {
@@ -67,7 +70,8 @@ import {
  *  session slots. There is **one editor per pane, not one per open file** — twenty open files would
  *  otherwise mean twenty CodeMirror instances, while a pane switching between its own file tabs reuses
  *  the one editor and lets App's EditorStateCache carry undo and scroll across. */
-/** A remote session tab's underline: no local account colours it, since its account is the Runtime's. */
+/** A remote session tab's underline: no local account colours it, since its account is the Runtime's. An agent session's
+ *  too while its registration is not known, or is gone. */
 const REMOTE_TAB_COLOR = '#8a8f98'
 
 export function PaneGrid({
@@ -126,6 +130,7 @@ export function PaneGrid({
   onOpenAcp,
   onAcpRow,
   agentTerminals = [],
+  agentRegistrations = [],
   agentBodies = {},
   onAgentRow,
   agentEndErrors = {},
@@ -133,6 +138,8 @@ export function PaneGrid({
 }: {
   /** This computer's Host's agent terminal sessions open in tabs (S5b Task 9), each in the tab `tab.key`. */
   agentTerminals?: AgentTerminalTab[]
+  /** The registered agents, for the colour of a tab that runs one. */
+  agentRegistrations?: readonly ExternalReviewer[]
   /** Each one's replay and which pty main holds for it, by session id; absent until read, and nothing is mounted until
    *  then. */
   agentBodies?: Record<string, { buffer: string; gen: number }>
@@ -893,19 +900,14 @@ export function PaneGrid({
                   tabId,
                   kind: 'session',
                   sessionId: g.sessionId,
-                  // Its spinner, and a mark while it waits on the person
+                  // Named as a Claude tab is, with its agent's logo, its spinner, and a mark while it waits on the person
                   ...agentTabDraw(g),
-                  // Its label is the label of its item in New Session's account list (R16) with the session's title after
-                  // it, or the name the person gave it alone (release step 7)
-                  ...agentTabLabel(g, t),
-                  color: REMOTE_TAB_COLOR,
+                  color: agentColorOf(agentRegistrations, g.registration) ?? REMOTE_TAB_COLOR,
                   profileTooltip: null,
                   sandboxKind: undefined,
                   rollTooltip: null,
-                  // Renamed as a Claude tab is (release step 7): the Host keeps the name, and the editor starts from the
-                  // session's own name, never the agent's label
-                  renamable: true,
-                  renameValue: agentRenameValue(g)
+                  // Renamed as a Claude tab is (release step 7): the Host keeps the name
+                  renamable: true
                 }
               const a = s ? undefined : acpOf.get(ref.id)
               if (a)
@@ -913,10 +915,9 @@ export function PaneGrid({
                   tabId,
                   kind: 'session',
                   sessionId: a.id,
-                  // Its agent part is the label of the agent's item in New Session's account list (R16); a name the person
-                  // gave it is its name alone (release step 7)
-                  title: acpTabTitle({ ...a, agentName: a.agentName === null ? null : t('session.pick.agentAccount', { name: a.agentName }) }),
-                  color: REMOTE_TAB_COLOR,
+                  title: agentTabTitle(a),
+                  logo: agentBadgeKindOf(a.agentId),
+                  color: agentColorOf(agentRegistrations, a.registration) ?? REMOTE_TAB_COLOR,
                   busy: acpStatus[a.id] === 'working',
                   // Struck through only once ended: a starting session has no live agent yet
                   exited: acpTabEnded(a.lifecycle, a.alive),
@@ -925,10 +926,8 @@ export function PaneGrid({
                   profileTooltip: null,
                   sandboxKind: undefined,
                   rollTooltip: null,
-                  // Renamed as a Claude tab is (release step 7): the Host keeps the name, and the editor starts from the
-                  // session's own name, never the agent's label
-                  renamable: true,
-                  renameValue: agentRenameValue(a)
+                  // Renamed as a Claude tab is (release step 7): the Host keeps the name
+                  renamable: true
                 }
               const r = s ? undefined : remoteOf.get(ref.id)
               if (r)

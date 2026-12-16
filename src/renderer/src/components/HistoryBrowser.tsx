@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Account, HistoryEntry, ProjectSummary, ScheduleConfig, SessionKind, TranscriptPreview } from '../../../core/types'
+import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { ResumeDialog } from './ResumeDialog'
 import { AccountSelect } from './AccountSelect'
 import { AgentBadge, ProviderBadge } from './ProviderBadge'
+import { agentStoreColorOf } from '../lib/agentAccounts'
 import { assistantLabel } from '../lib/agentHistory'
 import type { AgentTerminalTab } from '../lib/agentTerminals'
 import type { AcpTabRef } from '../lib/acpSessions'
@@ -57,17 +59,20 @@ export function ScanStatus({ scan }: { scan: ScanState | null }): React.JSX.Elem
   )
 }
 
-/** One session row. An Antigravity or OpenCode conversation is drawn as a Claude/Codex row, its agent's logo alone in the place
- *  of the account's colour dot and badge (it has no account): the logo is what tells the agent. Exported for HistoryBrowser.test.ts. */
+/** One session row. An Antigravity or OpenCode conversation is drawn as a Claude/Codex row, its registration's colour and
+ *  its agent's logo in the place of the account's colour dot and badge (it has no account). Exported for HistoryBrowser.test.ts. */
 export function SessionRow({
   entry: e,
   account,
+  agentColor,
   unread,
   onOpenPreview,
   onResume
 }: {
   entry: HistoryEntry
   account: Account | undefined
+  /** The colour of an agent's conversation: its registration's. Absent when it has none, and for a Claude/Codex row. */
+  agentColor?: string
   unread: boolean
   onOpenPreview: () => void
   onResume: () => void
@@ -81,8 +86,7 @@ export function SessionRow({
     >
       {e.agent ? (
         <>
-          {/* An agent has no colour: the dot keeps its place with nothing drawn, so its logo sits in the badge's column */}
-          <span className="color-dot" style={{ visibility: 'hidden' }} />
+          <span className="color-dot" style={{ background: agentColor ?? '#888' }} />
           <AgentBadge kind={e.agent.kind} />
         </>
       ) : (
@@ -161,6 +165,7 @@ export function ProjectRow({
   refreshNonce,
   scrollRootRef,
   accountOf,
+  agentColorOfEntry,
   isSeen,
   markSeen,
   onOpenPreview,
@@ -174,6 +179,7 @@ export function ProjectRow({
   refreshNonce: number
   scrollRootRef: React.RefObject<HTMLUListElement | null>
   accountOf: (id: string) => Account | undefined
+  agentColorOfEntry: (e: HistoryEntry) => string | undefined
   isSeen: (e: HistoryEntry) => boolean
   markSeen: (e: HistoryEntry) => void
   onOpenPreview: (e: HistoryEntry) => void
@@ -279,14 +285,15 @@ export function ProjectRow({
       {expanded && (
         <ul
           className="session-sublist"
-          // Rail color = the account color of that project's most recent session (while loading, or unknown, the CSS default line color)
-          style={{ borderLeftColor: accountOf(sessions[0]?.accountId ?? '')?.color }}
+          // Rail color = the account (or agent) color of that project's most recent session (while loading, or unknown, the CSS default line color)
+          style={{ borderLeftColor: sessions[0] && (accountOf(sessions[0].accountId)?.color ?? agentColorOfEntry(sessions[0])) }}
         >
           {sessions.map((e) => (
             <SessionRow
               key={e.id}
               entry={e}
               account={accountOf(e.accountId)}
+              agentColor={agentColorOfEntry(e)}
               unread={e.awaitingReply && !isSeen(e)}
               onOpenPreview={() => {
                 markSeen(e)
@@ -317,6 +324,7 @@ export function ProjectRow({
 export function HistoryBrowser({
   accounts,
   ghostAccounts,
+  agentRegistrations,
   defaultSessionKind,
   tabProfileOf,
   onResume,
@@ -328,6 +336,8 @@ export function HistoryBrowser({
   /** Unregistered sources, for display only. Kept apart from `accounts` so nothing here can be picked as
    *  a spawn or rolling target; accountOf() looks through both so dots, badges and the filter keep working. */
   ghostAccounts: Account[]
+  /** The registered agents, for the colour of an Antigravity or OpenCode conversation. */
+  agentRegistrations: readonly ExternalReviewer[]
   /** Passed straight to ResumeDialog — the Settings default the kind picker opens on. */
   defaultSessionKind: SessionKind
   /** The agent profile of an open tab that holds a conversation, for ResumeDialog to decide the profile it carries. */
@@ -396,6 +406,7 @@ export function HistoryBrowser({
 
   const accountOf = (id: string): Account | undefined =>
     accounts.find((a) => a.id === id) ?? ghostAccounts.find((a) => a.id === id)
+  const agentColorOfEntry = (e: HistoryEntry): string | undefined => (e.agent && agentStoreColorOf(agentRegistrations, e.agent.kind)) ?? undefined
   const isSeen = (e: HistoryEntry): boolean => seenMap[e.id] === e.updatedAt
 
   const markSeen = (e: HistoryEntry): void => {
@@ -606,6 +617,7 @@ export function HistoryBrowser({
             refreshNonce={refreshNonce}
             scrollRootRef={listRef}
             accountOf={accountOf}
+            agentColorOfEntry={agentColorOfEntry}
             isSeen={isSeen}
             markSeen={markSeen}
             onOpenPreview={openPreview}

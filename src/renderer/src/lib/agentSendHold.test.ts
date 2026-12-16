@@ -388,10 +388,10 @@ describe('the targets an agent session offers', () => {
     expect(agentSendName(got[1])).toBe('Review')
   })
 
-  it('an untitled one is named by its registration label alone', () => {
-    const [a] = agentSendTargets({ terminals: [terminal({ title: null })], chats: [], status: {}, t: ko })
-    expect(a.title).toBe('')
-    expect(agentSendName(a)).toBe('OpenCode 계정')
+  it('an untitled one is named by its folder, as its tab is', () => {
+    const [a, b] = agentSendTargets({ terminals: [terminal({ title: null, cwd: 'D:/work/app' })], chats: [chat({ title: null, cwd: 'D:/work/app' })], status: {}, t: ko })
+    expect([a.title, b.title]).toEqual(['app', 'app'])
+    expect(agentSendName(a)).toBe('app')
   })
 
   it('marks one working and one showing a prompt, and leaves out one that ended', () => {

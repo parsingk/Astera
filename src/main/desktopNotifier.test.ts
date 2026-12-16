@@ -473,7 +473,7 @@ describe('DesktopNotifier and a crash loop', () => {
 // S5b Task 8: an Antigravity or OpenCode session the Host started is no SessionInfo and has no account. Its state reaches the
 // app as the Host's `agent-terminal-state` push, whose `notify` is the Host's rule for telling a person (agentTerminals.ts:
 // never the first state, a move from working to waiting, a move into a prompt). main feeds that to the one attention verdict,
-// and this sink fires from it as it does for every session, with the agent's registered name as the title.
+// and this sink fires from it as it does for every session, with its tab's name as the title.
 describe('DesktopNotifier — an agent terminal session', () => {
   const ID = 'agt_0123456789ab'
   const rig = (focusedOn: string | null = null) => {
@@ -482,15 +482,11 @@ describe('DesktopNotifier — an agent terminal session', () => {
     const quietPty: PtyLike = { pid: 1, onData: () => {}, onExit: () => {}, write: () => {}, resize: () => {}, kill: () => {}, pause: () => {}, resume: () => {} }
     const terminals = new TerminalManager(() => quietPty, 'win32', async () => null)
     terminals.adoptAgent({ kind: 'agent', id: ID, pty: quietPty, restore: { agentId: 'ext_agy', cwd: 'D:/p', title: null } })
-    const reviewers = [
-      { id: 'ext_oc', name: 'OpenCode', command: 'opencode', args: [] },
-      { id: 'ext_agy', name: 'Antigravity (work)', command: 'agy', args: [] }
-    ]
     const notifier = new DesktopNotifier({
       settings: { getDesktopNotify: () => DESKTOP_NOTIFY_DEFAULTS },
       isFocused: () => focusedOn !== null,
       getSession: () => null,
-      titleOf: (id) => agentTerminalNameOf(id, { agentOf: (x) => terminals.agentOf(x), reviewers: () => reviewers }),
+      titleOf: (id) => agentTerminalNameOf(id, { agentOf: (x) => terminals.agentOf(x) }),
       lang: () => 'en',
       show: (req) => shown.push(req),
       attention
@@ -502,9 +498,9 @@ describe('DesktopNotifier — an agent terminal session', () => {
       states.pushed({ t: 'agent-terminal-state', id: ID, alive: true, ...s })
     return { shown, push, forwarded, attention }
   }
-  const inputNeeded = { event: 'inputNeeded', sessionId: ID, title: 'Antigravity (work)', body: 'Needs your confirmation' }
+  const inputNeeded = { event: 'inputNeeded', sessionId: ID, title: 'p', body: 'Needs your confirmation' }
 
-  it("an agent terminal moving to waiting with a permission prompt raises the input-needed notification with the agent's name", () => {
+  it("an agent terminal moving to waiting with a permission prompt raises the input-needed notification with its tab's name", () => {
     const r = rig()
     // agy's sign-in screen, the first state after the start: the person who opened it is looking at it
     r.push({ state: 'waiting', prompt: 'question', notify: false })
@@ -545,9 +541,8 @@ describe('DesktopNotifier — an agent terminal session', () => {
     expect(r.shown).toEqual([])
   })
 
-  it('an agent whose registration is gone, or a session the app does not hold, is told under the fallback title', () => {
-    expect(agentTerminalNameOf(ID, { agentOf: () => ({ agentId: 'ext_gone' }), reviewers: () => [] })).toBeNull()
-    expect(agentTerminalNameOf(ID, { agentOf: () => null, reviewers: () => [{ id: 'ext_gone', name: 'x' }] })).toBeNull()
+  it('a session the app does not hold is told under the fallback title', () => {
+    expect(agentTerminalNameOf(ID, { agentOf: () => null })).toBeNull()
     const shown: DesktopShowRequest[] = []
     const attention = createAttentionState()
     new DesktopNotifier({

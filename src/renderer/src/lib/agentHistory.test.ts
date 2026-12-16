@@ -160,7 +160,7 @@ describe('continueChatConversation', () => {
     const row = { id: 'acp_0123456789ab', kind: 'chat', title: 't', cwd: 'D:/work/app', alive: true, state: 'running', agent: { id: 'antigravity', instanceId: 'a', name: 'Agy', adapter: 'acp' }, lifecycle: 'ready' }
     const call = answering(200, row)
     expect(await continueChatConversation(call, base, f)).toEqual({
-      tab: { id: 'acp_0123456789ab', route: 'D:/work/app', cwd: 'D:/work/app', title: 't', agentName: 'Agy', agentId: 'antigravity', alive: true, lifecycle: 'ready' }
+      tab: { id: 'acp_0123456789ab', route: 'D:/work/app', cwd: 'D:/work/app', title: 't', agentName: 'Agy', agentId: 'antigravity', registration: 'a', alive: true, lifecycle: 'ready' }
     })
     expect(call).toHaveBeenCalledWith('sessions-create', continueChatArgs(base, f))
   })
@@ -406,7 +406,7 @@ describe('continueInAgent', () => {
     const call = vi.fn(async () => ({ status: 200, body: acp }))
     const r = await continueInAgent({ brief: async () => ({ pointer: 'PTR', text: 'MEMO' }), call }, base, 'chat', { ...f, agentId: 'o1', agentName: 'OC' })
     expect(call).toHaveBeenCalledWith('sessions-create', continueMemoChatArgs({ ...f, agentId: 'o1', text: 'MEMO' }))
-    expect(r).toEqual({ chat: { id: 'acp_0123456789ab', route: 'D:/work/app', cwd: 'D:/work/app', title: null, agentName: 'OC', agentId: 'opencode', alive: true, lifecycle: 'ready' } })
+    expect(r).toEqual({ chat: { id: 'acp_0123456789ab', route: 'D:/work/app', cwd: 'D:/work/app', title: null, agentName: 'OC', agentId: 'opencode', registration: 'o1', alive: true, lifecycle: 'ready' } })
   })
 
   // Ruling 7: nothing readable, nothing started

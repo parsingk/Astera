@@ -176,6 +176,8 @@ export interface AcpTabRef {
   /** The catalog id of the agent its row names (`agent.id`, core/agents/catalog.ts), for the badge the status bar draws
    *  (release step 7). Absent until a row was read: a restored tab has it from the watch's first look. */
   agentId?: string
+  /** The id of the registration it runs (`agent.instanceId`), whose colour its tab has. Absent as `agentId` is. */
+  registration?: string
   /** The Host's row says the chat runs without permission checks: the status bar says so. Absent otherwise. */
   skipsChecks?: true
   /** The provider and model of the profile the session runs on (the Host's `model`): the status bar says them. Absent otherwise. */
@@ -195,6 +197,7 @@ export function acpTabOf(row: AcpSessionRow, route: string): AcpTabRef {
     lifecycle: row.lifecycle ?? null,
     ...(customTitle !== null ? { customTitle } : {}),
     ...(typeof row.agent?.id === 'string' && row.agent.id !== '' ? { agentId: row.agent.id } : {}),
+    ...(typeof row.agent?.instanceId === 'string' && row.agent.instanceId !== '' ? { registration: row.agent.instanceId } : {}),
     ...(row.skipsChecks === true ? { skipsChecks: true as const } : {}),
     ...(modelOf(row.model) !== null ? { model: modelOf(row.model)! } : {})
   }
@@ -248,14 +251,16 @@ export const sameAcpTab = (a: AcpTabRef, b: AcpTabRef): boolean =>
   a.lifecycle === b.lifecycle &&
   (a.customTitle ?? null) === (b.customTitle ?? null) &&
   (a.agentId ?? null) === (b.agentId ?? null) &&
+  (a.registration ?? null) === (b.registration ?? null) &&
   a.skipsChecks === b.skipsChecks &&
   sameModel(a.model, b.model)
 
-/** A tab's name: the name a person gave the session alone (release step 7), else its title and the agent it talks to. */
-export function acpTabTitle(r: Pick<AcpTabRef, 'title' | 'agentName'> & { id?: string; customTitle?: string | null }): string {
-  if (r.customTitle) return r.customTitle
-  if (r.title && r.agentName) return `${r.title} · ${r.agentName}`
-  return r.title || r.agentName || r.id || ''
+/** An agent session's name, terminal or chat: its tab's, the one its tab's editor starts from, its status bar's and a
+ *  toast's. A Claude or Codex session's rule (core/sessions/title.ts defaultSessionTitle, which needs node:path): the name
+ *  a person gave it, else the title it was started with, else its folder's name, or the path when it has none. Its agent
+ *  is told by the tab's logo, not by its name (the person, 2026-12-16). */
+export function agentTabTitle(r: { customTitle?: string | null; title: string | null; cwd: string }): string {
+  return r.customTitle || r.title || (/[\\/]([^\\/]+)[\\/]*$/.exec(r.cwd)?.[1] ?? r.cwd)
 }
 
 /** What a refusal of an ACP session's command says, in the app's words, from its code, its reason or its status. The

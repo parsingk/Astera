@@ -5,9 +5,11 @@ import { toast } from '../lib/toast'
 import { useI18n } from '../i18n/I18nProvider'
 import { useAccountStatus } from '../hooks/useAccountStatus'
 import { useAccountUsage } from '../hooks/useAccountUsage'
+import type { AgentAccounts } from '../hooks/useAgentAccounts'
 import { ProviderBadge } from './ProviderBadge'
 import { FolderGlyph } from './FolderGlyph'
 import { AccountRow } from './AccountRow'
+import { AgentAccountRowList } from './AgentAccountRows'
 import { backdropProps } from '../lib/backdrop'
 
 interface DetectItem {
@@ -44,7 +46,8 @@ function ProviderPicker({
   )
 }
 
-export function AccountPanel({ accounts }: { accounts: Account[] }): React.JSX.Element {
+/** `agents`: the Antigravity and OpenCode found on this PC, listed after the accounts as Settings > 계정 lists them. */
+export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents: AgentAccounts }): React.JSX.Element {
   const { t, tm } = useI18n()
   const { loginMap, emailMap, defaultIdByProvider } = useAccountStatus(accounts)
   const usage = useAccountUsage()
@@ -195,7 +198,7 @@ export function AccountPanel({ accounts }: { accounts: Account[] }): React.JSX.E
     <section className="account-panel">
       <header className="panel-header">
         <h2>
-          {t('account.panel.title')} <span className="count">{accounts.length}</span>
+          {t('account.panel.title')} <span className="count">{accounts.length + agents.count}</span>
         </h2>
         <div className="panel-actions">
           <button
@@ -244,7 +247,15 @@ export function AccountPanel({ accounts }: { accounts: Account[] }): React.JSX.E
             onToggle={() => setExpandedId((cur) => (cur === a.id ? null : a.id))}
           />
         ))}
-        {accounts.length === 0 && <li className="empty">{t('account.panel.empty')}</li>}
+        <AgentAccountRowList
+          settings={agents.settings}
+          det={agents.det}
+          usage={agents.usage}
+          now={Date.now()}
+          expandedId={expandedId}
+          onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))}
+        />
+        {accounts.length + agents.count === 0 && <li className="empty">{t('account.panel.empty')}</li>}
       </ul>
       {addOpen && (
         <div className="modal-backdrop" {...backdropProps(() => setAddOpen(false))}>

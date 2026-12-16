@@ -3,12 +3,13 @@
 // (only the Host holds them; main asks for their rows). The reason travels as a tag plus a value; the renderer
 // translates it (worktreeErrors.ts), and a bare UNKNOWN reads as the generic "in use" text.
 import { isPathWithin } from '../core/files/tree'
+import { defaultSessionTitle } from '../core/sessions/title'
 
 export interface PathUsers {
   sessions: ReadonlyArray<{ status: string; cwd: string; title: string }>
   runs: ReadonlyArray<{ projectPath: string; configName: string }>
-  // `name` is the registration's name (main/agentTerminals.ts agentTerminalNameOf), resolved by the caller to keep this pure
-  agentTerminals: ReadonlyArray<{ cwd: string; title: string | null; name?: string | null; agentId: string }>
+  // `title` is its tab's name (main/agentTerminals.ts agentTerminalNameOf), resolved by the caller to keep this pure
+  agentTerminals: ReadonlyArray<{ cwd: string; title: string | null; agentId: string }>
   acpSessions: ReadonlyArray<{ cwd: string; title: string; alive: boolean }> | 'unknown'
 }
 
@@ -19,20 +20,15 @@ export function pathInUseVerdict(p: string, u: PathUsers): string | null {
   const r = u.runs.find((x) => isPathWithin(p, x.projectPath))
   if (r) return `RUN:${r.configName}`
   const t = u.agentTerminals.find((x) => isPathWithin(p, x.cwd))
-  if (t) return `SESSION:${t.title ?? t.name ?? t.agentId}`
+  if (t) return `SESSION:${t.title ?? t.agentId}`
   if (u.acpSessions === 'unknown') return 'UNKNOWN'
   const a = u.acpSessions.find((x) => x.alive && isPathWithin(p, x.cwd))
   if (a) return `SESSION:${a.title}`
   return null
 }
 
-/** The first of these that is a non-empty string. */
-function firstText(...v: unknown[]): string | null {
-  for (const x of v) if (typeof x === 'string' && x !== '') return x
-  return null
-}
-
-/** The Host's agent sessions as rows, from `sessions-list --acp` (a bare array of session rows). No Host means none are
+/** The Host's agent sessions as rows, from `sessions-list --acp` (a bare array of session rows), each titled as its tab is
+ *  (its row's title, which is the name a person gave it while one is set, else its folder). No Host means none are
  *  running; a Host that did not answer, or answered something else, means we cannot tell. */
 export async function acpSessionsForInUse(
   list: () => Promise<{ status: number; body: unknown }>
@@ -44,7 +40,7 @@ export async function acpSessionsForInUse(
     const rows: Array<{ cwd: string; title: string; alive: boolean }> = []
     for (const x of r.body as Array<Record<string, unknown>>) {
       if (!x || typeof x.cwd !== 'string') continue
-      rows.push({ cwd: x.cwd, title: firstText(x.title, (x.agent as { name?: unknown } | null | undefined)?.name, x.id) ?? 'agent', alive: x.alive === true })
+      rows.push({ cwd: x.cwd, title: typeof x.title === 'string' && x.title !== '' ? x.title : defaultSessionTitle(x.cwd), alive: x.alive === true })
     }
     return rows
   } catch {
