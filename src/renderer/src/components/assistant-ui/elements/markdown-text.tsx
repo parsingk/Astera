@@ -1,7 +1,7 @@
 "use client";
 
-import "@assistant-ui/react-markdown/styles/dot.css";
-
+// Upstream's styles/dot.css is left out: it draws a pulsing dot after the words being written, a second mark beside the
+// thread's own (the `Running` slot, thread.aui.tsx).
 import {
   type CodeHeaderProps,
   MarkdownTextPrimitive,

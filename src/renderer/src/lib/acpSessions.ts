@@ -8,7 +8,7 @@ import { isAcpSessionId } from '../../../core/acpSessions/ids'
 import { CHECKPOINT_FROM, NATIVE_RESUME_FROM, type AcpLifecycle } from '../../../core/acpSessions/lifecycle'
 import { LANGS, t, type Message, type MessageKey } from '../../../core/i18n'
 import type { ChatAnswer } from '../../../core/chat/types'
-import { callErrorText, createFactsReader, readFacts, remoteCall, type RemoteFacts } from './remoteSessions'
+import { callErrorText, createFactsReader, forgettingFacts, readFacts, remoteCall, type RemoteFacts } from './remoteSessions'
 import { modelOf, modelProfileRefusalMessage, sameModel, type TabModel } from './modelProfilesText'
 import { acpStartRefusalMessage, agentGateRefusalMessage } from './spawnErrors'
 import type { AcpConfigOptionFact } from './acpModelControl'
@@ -66,7 +66,10 @@ const readLocalFacts = createFactsReader(localCommand)
  *  (the folder the session was started in, or the one its row was listed through), never taken from the Host's row;
  *  main sends the command on to the Host. */
 export function localAcpCall(route: string): AcpCall {
-  return (cmd, args) => (cmd === 'sessions-facts' && typeof args.id === 'string' ? readLocalFacts(route, args.id) : localCommand(route, cmd, args))
+  return (cmd, args) =>
+    cmd === 'sessions-facts' && typeof args.id === 'string'
+      ? readLocalFacts(route, args.id)
+      : forgettingFacts(readLocalFacts, route, cmd, args, localCommand(route, cmd, args))
 }
 
 /** An ACP session on a paired Runtime: its Host's commands, as every remote session's (`remoteCall`). */

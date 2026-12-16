@@ -202,9 +202,11 @@ const ThreadRoot: FC<{
             <ThreadHistorySkeleton />
           </AuiIf>
 
+          {/* The empty block assistant-ui puts after the last message, to hold the sent words at the top of the view,
+              goes last: the mark stands right under those words and not below the block. */}
           <div
             data-slot="aui_message-group"
-            className="mb-14 flex flex-col gap-y-6 empty:hidden"
+            className="mb-14 flex flex-col gap-y-6 empty:hidden [&>[data-aui-top-anchor-reserve]]:order-last"
           >
             <ThreadPrimitive.Messages>
               {() => <ThreadMessage />}
@@ -423,6 +425,10 @@ const AssistantMessage: FC = () => {
     ),
   );
 
+  // The turn that waits for its first words has nothing in it yet. Drawn, it is the height of its own action bar between
+  // what the person sent and the mark that says it is being answered, which belong together.
+  const isEmpty = useAuiState((s) => s.message.content.length === 0);
+
   const ACTION_BAR_PT = "pt-1.5";
   // Keep the action bar inside the contained root's paint box, then cancel its reserved space in flow.
   const ACTION_BAR_HEIGHT = `min-h-7.5 ${ACTION_BAR_PT}`;
@@ -431,7 +437,10 @@ const AssistantMessage: FC = () => {
     <MessagePrimitive.Root
       data-slot="aui_assistant-message-root"
       data-role="assistant"
-      className="fade-in slide-in-from-bottom-1 animate-in relative -mb-7.5 pb-7.5 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto]"
+      className={cn(
+        "fade-in slide-in-from-bottom-1 animate-in relative -mb-7.5 pb-7.5 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto]",
+        isEmpty && "hidden",
+      )}
     >
       <div
         data-slot="aui_assistant-message-content"

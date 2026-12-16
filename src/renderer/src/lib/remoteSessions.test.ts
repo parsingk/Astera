@@ -234,6 +234,20 @@ describe('createFactsReader', () => {
     await read('rt', 's1')
     expect(asked.length).toBe(3)
   })
+
+  // 2026-12-17: the facts read right after a send still said ready for up to a second, so the mark that says the agent
+  // is working came late
+  it('asks again at once for a session whose facts were forgotten, also while a read is in flight', async () => {
+    let n = 0
+    const read = createFactsReader(async () => ({ status: 200, body: { n: ++n } }), { now: () => 0 })
+    const before = read('rt', 's1')
+    read.forget('rt', 's1')
+    const after = read('rt', 's1')
+    expect((await before).body).toEqual({ n: 1 })
+    expect((await after).body).toEqual({ n: 2 })
+    read.forget('rt', 's2')
+    expect((await read('rt', 's1')).body).toEqual({ n: 2 })
+  })
 })
 
 // Phase 9b review M3: a closed tab's baseline is forgotten, so reopening a waiting session does not notify at once.
@@ -355,6 +369,54 @@ describe('remote chat polling', () => {
       expect(n).toBe(1)
       hidden = false
       await vi.advanceTimersByTimeAsync(2_000)
+      expect(n).toBe(2)
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // 2026-12-17: a chat that is being answered is read more often, and at once after a send
+  it('takes its pace anew after each read, and reads at once when asked', async () => {
+    vi.useFakeTimers()
+    try {
+      let n = 0
+      let ms = 2_000
+      const stop = pollEvery(async () => void n++, () => ms)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(n).toBe(1)
+      ms = 500
+      stop.now()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(n).toBe(2)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(n).toBe(4)
+      stop()
+      stop.now()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(n).toBe(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a read asked for while one is in flight runs once, right after it', async () => {
+    vi.useFakeTimers()
+    try {
+      let n = 0
+      let open = (): void => {}
+      const stop = pollEvery(() => {
+        n++
+        return n === 1 ? new Promise<void>((r) => (open = r)) : Promise.resolve()
+      }, 2_000)
+      stop.now()
+      stop.now()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(n).toBe(1)
+      open()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(n).toBe(2)
+      await vi.advanceTimersByTimeAsync(1_999)
       expect(n).toBe(2)
       stop()
     } finally {

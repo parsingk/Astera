@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SessionStateBanners, stateBannerHeight } from "../SessionStateBanners";
 import type { SchedStateEvent } from "../../../../core/types";
-import { RemoteConversationPane, REMOTE_CHAT_POLL_MS } from "./RemoteConversationPane";
+import { RemoteConversationPane } from "./RemoteConversationPane";
 import { useI18n } from "../../i18n/I18nProvider";
 import { toast } from "../../lib/toast";
 import * as sessionBus from "../../lib/sessionBus";
@@ -16,7 +16,7 @@ import { draftOf, forgetDraft } from "./drafts";
 import { confirmModal } from "../../lib/confirm";
 import { confirmModelChange, sendAcceptingModelChange } from "../../lib/modelProfileChange";
 import type { Message } from "../../../../core/i18n";
-import { callErrorText, pollEvery, sameOrNext, type RemoteSessionRef } from "../../lib/remoteSessions";
+import { callErrorText, sameOrNext, type RemoteSessionRef } from "../../lib/remoteSessions";
 import { headShowsModel } from "../../lib/acpModelControl";
 import {
   acpFactsProblem,
@@ -131,23 +131,13 @@ export function AcpConversationPane({
     };
   }, [remote, readOnly, takeHeldDraft]);
 
-  // The header's own read of the facts: the pane reads them too, through the same shared reader (one read serves both).
-  useEffect(() => {
-    let stopped = false;
-    const tick = async (): Promise<void> => {
-      const r = await callRef.current("sessions-facts", { id: sessionId });
-      if (stopped) return;
-      if (r.status === 200) {
-        setFacts((held) => sameOrNext(held, r.body as AcpFactsReply));
-        setUnreachable(null);
-      } else setUnreachable(acpFactsProblem(r, remoteRef.current));
-    };
-    const stop = pollEvery(tick, REMOTE_CHAT_POLL_MS, { paused: () => document.hidden });
-    return () => {
-      stopped = true;
-      stop();
-    };
-  }, [sessionId]);
+  // The header shows what the pane below read: one read serves both, so the two never say different states.
+  const onFacts = useCallback((r: { status: number; body: unknown }): void => {
+    if (r.status === 200) {
+      setFacts((held) => sameOrNext(held, r.body as AcpFactsReply));
+      setUnreachable(null);
+    } else setUnreachable(acpFactsProblem(r, remoteRef.current));
+  }, []);
 
   const acp = facts?.acp ?? null;
   const name = acp?.agentName || agentName || "";
@@ -282,6 +272,8 @@ export function AcpConversationPane({
           agentName={name || undefined}
           agentId={agentId}
           completionRoute={remote || readOnly ? undefined : route}
+          live={!remote}
+          onFacts={onFacts}
         />
       </div>
     </div>

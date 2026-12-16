@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sendPending, unsettledSends, dropPending, isAwaitingReply, isWorkingNow, leavesNoUserTurn } from './pendingSends'
+import { sendPending, unsettledSends, dropPending, isAwaitingReply, isToolRunning, isWorkingNow, leavesNoUserTurn, echoSend, openEchoes } from './pendingSends'
 import { CODEX_CHAT_COMMANDS } from '../chat/codexAdapter'
 import type { ConvTurn } from './convTypes'
 
@@ -147,5 +147,54 @@ describe('trailing whitespace and turn-less commands', () => {
   it('keeps its list in step with the adapter', () => {
     for (const row of CODEX_CHAT_COMMANDS) expect(leavesNoUserTurn('codex', `/${row.name}`)).toBe(true)
     expect(CODEX_CHAT_COMMANDS).toHaveLength(2)
+  })
+})
+
+// An agent chat's or a Runtime's chat's copy of a send (2026-12-17): the Host writes the person's turn itself, redacted,
+// cut and with a line for each attached file, so the words cannot settle the copy. Its place can: a user turn after the
+// last one held when it was sent.
+describe('echoSend / openEchoes', () => {
+  const held = [said('u1', 'user', '안녕'), said('a1', 'assistant', '네')]
+
+  it('keeps the copy until a user turn comes after what was held, whatever that turn says', () => {
+    const e = echoSend([], held, '토큰은 ghp_x 야', 'e1', 1000)
+    expect(openEchoes(e, held, 1100, MAX)).toHaveLength(1)
+    expect(openEchoes(e, [...held, said('u2', 'user', '토큰은 [가림] 야\n[그림: a.png]')], 1200, MAX)).toHaveLength(0)
+  })
+
+  it('is not settled by the agent’s own turns, nor by earlier pages read in above', () => {
+    const e = echoSend([], held, '안녕', 'e1', 1000)
+    expect(openEchoes(e, [...held, said('a2', 'assistant', '…')], 1100, MAX)).toHaveLength(1)
+    expect(openEchoes(e, [said('u0', 'user', '안녕'), ...held], 1100, MAX)).toHaveLength(1)
+  })
+
+  it('settles two sends in a row one at a time', () => {
+    const one = echoSend([], held, '하나', 'e1', 1000)
+    const two = echoSend(one, held, '둘', 'e2', 1001)
+    const first = [...held, said('u2', 'user', '하나')]
+    expect(openEchoes(two, first, 1100, MAX).map((x) => x.id)).toEqual(['e2'])
+    expect(openEchoes(openEchoes(two, first, 1100, MAX), [...first, said('u3', 'user', '둘')], 1200, MAX)).toHaveLength(0)
+  })
+
+  it('works in an empty chat and gives up on one that is never written', () => {
+    const e = echoSend([], [], '첫 말', 'e1', 1000)
+    expect(openEchoes(e, [], 1100, MAX)).toHaveLength(1)
+    expect(openEchoes(e, [said('u1', 'user', '첫 말')], 1100, MAX)).toHaveLength(0)
+    expect(openEchoes(e, [], 1000 + MAX, MAX)).toHaveLength(0)
+  })
+})
+
+// What the mark at the end of the output calls the wait.
+describe('isToolRunning', () => {
+  const tool = (outcome: unknown): ConvTurn => ({ id: 't', role: 'assistant', parts: [{ kind: 'text', text: '볼게요' }, { kind: 'tool', id: 'c', name: 'Bash', target: 'npm test', outcome }] }) as ConvTurn
+
+  it('is true while a tool of the last turn has no result yet', () => {
+    expect(isToolRunning([said('u', 'user', '돌려 줘'), tool(null)])).toBe(true)
+    expect(isToolRunning([said('u', 'user', '돌려 줘'), tool({ ok: true, detail: '' })])).toBe(false)
+  })
+
+  it('is false for a tool left without a result in an earlier turn, and for no turns', () => {
+    expect(isToolRunning([tool(null), said('u', 'user', '다음')])).toBe(false)
+    expect(isToolRunning([])).toBe(false)
   })
 })

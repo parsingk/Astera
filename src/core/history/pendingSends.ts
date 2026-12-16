@@ -84,9 +84,45 @@ export function unsettledSends(
  *
  * The same list back when the id is not among them.
  */
-export function dropPending(pending: readonly PendingSend[], id: string): PendingSend[] {
+export function dropPending<T extends { id: string }>(pending: readonly T[], id: string): T[] {
   const next = pending.filter((p) => p.id !== id)
-  return next.length === pending.length ? (pending as PendingSend[]) : next
+  return next.length === pending.length ? (pending as T[]) : next
+}
+
+/** A copy of a send in a chat the Host writes down itself: an agent's (ACP), or one on a paired Runtime. */
+export interface SentEcho {
+  id: string
+  text: string
+  at: number
+  /** The last turn held when it was sent; null in an empty chat. */
+  after: string | null
+  /** How many user turns have to come after that one: its own, and those of the sends still waiting before it. */
+  needs: number
+}
+
+const userTurnsAfter = (turns: readonly ConvTurn[], after: string | null): number =>
+  turns.slice(turns.findIndex((t) => t.id === after) + 1).filter((t) => t.role === 'user').length
+
+/**
+ * A send to such a chat, as `sendPending` above is one to a local Claude or Codex chat.
+ *
+ * Settled by its place and not by its words: the Host redacts and cuts the person's turn, and writes a line into it for
+ * each attached file, so a copy matched by its text would stay beside the turn it stands in for.
+ */
+export function echoSend(echoes: readonly SentEcho[], turns: readonly ConvTurn[], text: string, id: string, at: number): SentEcho[] {
+  return [...echoes, { id, text, at, after: turns.at(-1)?.id ?? null, needs: echoes.length + 1 }]
+}
+
+/** The copies still to be shown, as `unsettledSends` is for the others. */
+export function openEchoes(echoes: readonly SentEcho[], turns: readonly ConvTurn[], now: number, maxAgeMs: number): SentEcho[] {
+  return echoes.filter((e) => now - e.at < maxAgeMs && userTurnsAfter(turns, e.after) < e.needs)
+}
+
+/** Whether the conversation ends in a tool that has no result yet: what the mark at the end of the output then says is
+ *  going on. A tool left without one in an earlier turn was stopped, and says nothing about now. */
+export function isToolRunning(turns: readonly ConvTurn[]): boolean {
+  const last = turns.at(-1)
+  return last?.role === 'assistant' && last.parts.some((p) => p.kind === 'tool' && p.outcome === null)
 }
 
 /**

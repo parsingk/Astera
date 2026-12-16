@@ -36,6 +36,7 @@ import { useComposerCompletion } from "./useComposerCompletion";
 import { draftOf, forgetDraft, keepDraft } from "./drafts";
 import {
   isAwaitingReply,
+  isToolRunning,
   isWorkingNow,
   sendPending,
   leavesNoUserTurn,
@@ -381,14 +382,14 @@ function ConversationBannerSlot(): ReactNode {
  *  fixed at module scope and everything that changes arrives through here. */
 const RunningSlotContext = createContext<{
   show: boolean;
-  working: boolean;
+  tool: boolean;
   onStop: () => void;
-}>({ show: false, working: false, onStop: () => {} });
+}>({ show: false, tool: false, onStop: () => {} });
 
 function ConversationRunningSlot(): ReactNode {
-  const { show, working, onStop } = useContext(RunningSlotContext);
+  const { show, tool, onStop } = useContext(RunningSlotContext);
   if (!show) return null;
-  return <RunningNotice working={working} onStop={onStop} />;
+  return <RunningNotice tool={tool} onStop={onStop} />;
 }
 
 function ComposerModelSlot(): ReactNode {
@@ -1241,15 +1242,16 @@ export function ConversationPane({
    *
    *  Memoised into one object because it is a context value the Thread's slot reads: a fresh object
    *  every render would re-render that slot on every keystroke in the composer beside it. */
+  const toolRunning = isToolRunning(turns);
   const runningSlot = useMemo(
     () => ({
       show: isWorkingNow(pending.length, cliBusy),
-      working: chatStatus === "working",
+      tool: toolRunning,
       // Through the ref, so the memo does not rebuild — and so the button presses the very same stop
       // Escape does, rather than a second path that could drift from it.
       onStop: () => void interruptRef.current()
     }),
-    [pending.length, cliBusy, chatStatus]
+    [pending.length, cliBusy, toolRunning]
   );
   /** What the banner slot is for, in the order paneTransport.ts sets out. */
   const lastPart = turns.at(-1)?.parts.at(-1);
