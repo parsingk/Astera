@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { GitPickerMenu } from './GitPicker'
 
 vi.mock('../../i18n/I18nProvider', () => ({
@@ -44,5 +46,15 @@ describe('GitPickerMenu', () => {
 
   it('dims a missing opened repository and says its folder is gone', () => {
     expect(html).toContain('git.picker.missing')
+  })
+})
+
+// GitPicker keeps its open state in hooks and the tests run without a DOM, so its keyboard wiring is pinned by text
+describe('GitPicker', () => {
+  const src = readFileSync(path.join(__dirname, 'GitPicker.tsx'), 'utf8')
+
+  it('returns the keyboard to the picker button when Escape closes the menu', () => {
+    expect(src).toMatch(/if \(e\.key === 'Escape'\) \{\s*setOpen\(false\)\s*buttonRef\.current\?\.focus\(\)/)
+    expect(src).toMatch(/<button ref=\{buttonRef\} type="button" className="git-picker-btn"/)
   })
 })

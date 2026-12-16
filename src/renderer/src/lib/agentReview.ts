@@ -4,7 +4,7 @@
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { Diagnostic, DiagnosticSeverity } from '../../../core/problems/diagnostic'
 import type { Dispatch } from '../../../core/orchestration/types'
-import { PROVIDER_META } from '../../../core/providers/meta'
+import { PROVIDER_META, type Provider } from '../../../core/providers/meta'
 import type { AttributionKind, DiffFinding, FileAttribution } from '../../../core/review/types'
 import type { ReviewSeverity } from '../../../core/orchestration/types'
 
@@ -13,10 +13,15 @@ type T = (key: MessageKey, params?: MessageParams) => string
 /** A commit as the screen names it: its first seven characters. */
 export const shortSha = (sha: string | null): string => (sha ?? '').slice(0, 7)
 
+/** Who worked an attempt: the external agent by its name (its id until the registry gave one), else its provider. An external
+ *  agent's stored provider is a placeholder and never says Claude. */
+const agentName = (d: { externalAgent?: { id: string; name: string }; provider?: Provider }): string =>
+  d.externalAgent !== undefined ? d.externalAgent.name || d.externalAgent.id : PROVIDER_META[d.provider ?? 'claude'].displayName
+
 /** "Attempt 2 · Codex · 10:20", with a repair or a retry said after it. */
 export function attemptLabel(t: T, d: Dispatch, n: number): string {
   const time = new Date(d.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  const label = t('agentReview.attempt', { n, provider: PROVIDER_META[d.provider].displayName, time })
+  const label = t('agentReview.attempt', { n, provider: agentName(d), time })
   if (d.repair !== undefined) return `${label} · ${t('agentReview.attempt.repair')}`
   if (d.retryOf !== undefined) return `${label} · ${t('agentReview.attempt.retry')}`
   return label
@@ -45,7 +50,7 @@ const LEVEL_KEY = { 'recorded-range': 'agentReview.level.recorded-range', 'obser
 export function attributionBadge(t: T, a: FileAttribution | undefined): { text: string; tone: AttributionKind } | null {
   if (a === undefined) return null
   if (a.kind === 'agent') {
-    const providers = [...new Set(a.evidence.map((e) => PROVIDER_META[e.provider].displayName))].join(', ')
+    const providers = [...new Set(a.evidence.map(agentName))].join(', ')
     return { text: t('agentReview.attr.agent', { provider: providers }), tone: 'agent' }
   }
   return { text: t(a.kind === 'mixed' ? 'agentReview.attr.mixed' : 'agentReview.attr.unknown'), tone: a.kind }
@@ -54,7 +59,9 @@ export function attributionBadge(t: T, a: FileAttribution | undefined): { text: 
 /** The badge's title: one line per attempt (provider, account, session, range), the level or the reason, then the limit. */
 export function attributionTitle(t: T, a: FileAttribution): string {
   const lines = a.evidence.map((e) =>
-    t('agentReview.evidence', { provider: PROVIDER_META[e.provider].displayName, account: e.accountId, session: e.sessionId, range: rangeLabel(t, e) })
+    e.externalAgent !== undefined
+      ? t('agentReview.evidence.external', { provider: agentName(e), session: e.sessionId, range: rangeLabel(t, e) })
+      : t('agentReview.evidence', { provider: agentName(e), account: e.accountId ?? '', session: e.sessionId, range: rangeLabel(t, e) })
   )
   if (a.level !== undefined) lines.push(t(LEVEL_KEY[a.level]))
   if (a.why !== undefined) lines.push(t(WHY_KEY[a.why]))

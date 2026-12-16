@@ -58,6 +58,9 @@ export interface ReattachDeps {
     session(a: AdoptArgs): boolean
     run(a: AdoptArgs): boolean
     terminal(a: AdoptArgs): boolean
+    /** An agent terminal session the Host started (S5b, note kind `agent`); absent, such a pty is refused like any note
+     *  this build cannot read. */
+    agent?(a: AdoptArgs): boolean
     chat?(a: AdoptProcArgs): boolean
   }
   log(m: string): void

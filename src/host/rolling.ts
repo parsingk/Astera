@@ -159,6 +159,9 @@ export interface HostRolling {
   /** The one block registry both coordinators share (S6 D3). The wiring sends its changes to the apps
    *  and absorbs theirs into it (Task 3). */
   readonly blocks: BlockRegistry
+  /** A roll state no coordinator holds, told as a coordinator's is (release step 9: an Antigravity session's limit wait,
+   *  agentLimitResume.ts): the roll tap, the Slack tap, then the apps, each isolated as a coordinator's send is. */
+  publishRollState(e: RollStateEvent): void
   dispose(): void
 }
 
@@ -528,6 +531,7 @@ export function createHostRolling(d: HostRollingDeps): HostRolling {
     accountsRead: () => accountsRead,
     onHookEvent: onHook,
     account: (id) => accounts.find((x) => x.id === id) ?? null,
+    publishRollState: (e) => send('session:rollState', e),
     dispose: () => {
       try {
         stopChatFeed?.()

@@ -286,6 +286,43 @@ describe('lifecycleToStart', () => {
   })
 })
 
+// Universal agents Task 10: a delegated Task (hostPlaced) is Astera's to place whoever drives its Run, as a lifecycle
+// integration Task is
+describe('slotsToFill: a delegated Task', () => {
+  const external = { accountIds: undefined, externalAgentId: 'ext_0a1b2c3d' }
+
+  it('is a slot in a coordinator-driven Run, on accounts or with an external agent, and no other Task of that Run is', () => {
+    const s = state({
+      runs: [run({ autoDispatch: false })],
+      tasks: [task('t1'), task('t2', { hostPlaced: true }), task('t3', { hostPlaced: true, ...external })]
+    })
+    expect(slotsToFill(s)).toEqual([
+      { runId: 'run_1', taskId: 't2', accountIds: ['acc_1'] },
+      { runId: 'run_1', taskId: 't3', accountIds: [], externalAgentId: 'ext_0a1b2c3d' }
+    ])
+  })
+
+  it('waits while its Run is paused or its Job waits for its start, and is never put to the account gate there', () => {
+    for (const over of [{ autoDispatch: false, paused: true }, { pendingStart: true }]) {
+      const s = state({ runs: [run(over)], tasks: [task('t1', { hostPlaced: true, ...external })] })
+      expect(slotsToFill(s), JSON.stringify(over)).toEqual([])
+    }
+    const coordinated = state({ runs: [run({ autoDispatch: false })], tasks: [task('t1', { hostPlaced: true, accountIds: undefined })] })
+    expect(tasksMissingAccounts(coordinated)).toEqual([])
+  })
+
+  it('counts against its Run’s concurrency like any other Task', () => {
+    const s = state({
+      runs: [run({ autoDispatch: false, concurrency: 1 })],
+      tasks: [task('t1', { status: 'dispatched' }), task('t2', { hostPlaced: true })]
+    })
+    s.dispatches = [
+      { id: 'dsp_1', taskId: 't1', provider: 'codex', accountId: 'acc_1', sessionId: 's', cwd: '/p', specPath: '', startedAt: '2026-08-19T00:00:00.000Z', workerState: 'ready', retained: false }
+    ]
+    expect(slotsToFill(s)).toEqual([])
+  })
+})
+
 describe('tasksMissingAccounts', () => {
   it('계정 없는 ready Task 를 낸다', () => {
     const s = state({ tasks: [task('t1', { accountIds: undefined }), task('t2')] })

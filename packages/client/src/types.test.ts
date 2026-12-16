@@ -45,6 +45,9 @@ const job = {
   questionsOpen: 0,
   archivedProfiles: ['Reviewer']
 } satisfies Job
+// Release step 2: a Job a registered agent coordinates instead of an account, its Claude or Codex work on one account
+const { coordinatorAccountId: _account, ...accountless } = job
+const agentJob = { ...accountless, coordinatorAgentId: 'ext_0a1b2c3d', workerAccountId: 'acc' } satisfies Job
 const run = {
   id: 'run_1',
   jobId: 'job_1',
@@ -162,6 +165,6 @@ describe('the public DTOs', () => {
   })
 
   it('take the reference samples', () => {
-    expect([project, job, run, task, detail, question, answered, completion, event, endings, stopped, listed, withRun, runEvent, repairEvent, page, wrongPayload, inputEvent, limitEvent, switchEvent, gapHasNoSession, wrongPrompt, profile].length).toBe(23)
+    expect([project, job, agentJob, run, task, detail, question, answered, completion, event, endings, stopped, listed, withRun, runEvent, repairEvent, page, wrongPayload, inputEvent, limitEvent, switchEvent, gapHasNoSession, wrongPrompt, profile].length).toBe(24)
   })
 })

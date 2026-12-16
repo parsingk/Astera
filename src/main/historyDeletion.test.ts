@@ -22,6 +22,7 @@ function deps(over: Partial<DeletionDeps> = {}): DeletionDeps & { trashed: strin
       trashed.push(p)
     },
     isEmptyDir: async () => true,
+    hasAgentHistory: async () => false,
     ...over
   }
 }
@@ -133,6 +134,43 @@ describe('deleteProjectHistory', () => {
     const r = await deleteProjectHistory([], d)
     expect(r).toEqual({ deleted: [], skipped: [] })
     expect(d.trashed).toEqual([])
+  })
+
+  // Antigravity·OpenCode 대화는 지우지 않는다. 그 폴더를 "지웠다"고 보고하면 부르는 쪽이 숨김을 풀어, 사람이
+  // 방금 치우라고 한 폴더가 그 대화들과 함께 목록에 다시 나타난다.
+  it('에이전트 대화만 있는 숨긴 폴더는 지웠다고 보고하지 않고 AGENT_HISTORY 로 건너뛴다', async () => {
+    const d = deps({
+      targetsOf: async () => ({ files: [], dirs: [], scanRoots: [ROOT] }),
+      hasAgentHistory: async (p) => p === 'agentOnly'
+    })
+    const r = await deleteProjectHistory(['agentOnly'], d)
+    expect(r.deleted).toEqual([])
+    expect(r.skipped).toEqual([{ projectPath: 'agentOnly', reason: 'AGENT_HISTORY' }])
+    expect(d.trashed).toEqual([])
+  })
+
+  it('Claude 기록과 에이전트 대화가 섞인 폴더는 Claude 파일만 휴지통으로 보내고 AGENT_HISTORY 로 건너뛴다', async () => {
+    const d = deps({ hasAgentHistory: async (p) => p === 'mixed' })
+    const r = await deleteProjectHistory(['mixed', 'plain'], d)
+    expect(d.trashed).toContain(file('mixed', 'a.jsonl'))
+    expect(d.trashed).toContain(file('mixed', 'b.jsonl'))
+    expect(r.deleted).toEqual(['plain'])
+    expect(r.skipped).toEqual([{ projectPath: 'mixed', reason: 'AGENT_HISTORY' }])
+  })
+
+  // Final re-review N1: 읽지 못한 에이전트 저장소는 "대화 없음"이 아니다. 확인하지 못한 폴더는 그 사실을 따로 알린다
+  it('에이전트 대화가 있는지 확인하지 못하면 숨김을 풀지 않고 AGENT_HISTORY_UNCHECKED 로 건너뛴다', async () => {
+    const d = deps({
+      hasAgentHistory: async (p) => {
+        if (p === 'unread') throw new Error('agent:opencode could not be read')
+        return false
+      }
+    })
+    const r = await deleteProjectHistory(['unread', 'plain'], d)
+    expect(r.deleted).toEqual(['plain'])
+    expect(r.skipped).toEqual([{ projectPath: 'unread', reason: 'AGENT_HISTORY_UNCHECKED' }])
+    // Claude 기록은 지운다: 남기는 것은 숨김뿐이다
+    expect(d.trashed).toContain(file('unread', 'a.jsonl'))
   })
 
   it('디렉터리가 비었는지 묻는 것 자체가 실패해도 지운 것은 지운 것이다', async () => {

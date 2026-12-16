@@ -590,4 +590,23 @@ describe('GitPanel', () => {
     expect(src).toContain('<span className="git-toolbar-running-text">{t(RUNNING[running])}</span>')
     expect(rule('.git-picker')).toMatch(/flex: none;/)
   })
+
+  // Task 3 review of the explorer picker, the same defect here: an older answer to the opened list arriving after a
+  // newer one (× then the picker opened again) put back the repository just taken off
+  it('keeps only the answer to the latest opened-list request, and reads the list again after a refused forget', () => {
+    const load = src.slice(src.indexOf('const loadOpened = useCallback('), src.indexOf('useEffect(loadOpened, [loadOpened])'))
+    expect(src).toContain('const openedSeq = useRef(0)')
+    expect(load).toMatch(/const seq = \+\+openedSeq\.current/)
+    expect(load).toMatch(/if \(seq === openedSeq\.current\) setOpened\(o\)/)
+    expect(load).toMatch(/if \(seq === openedSeq\.current\) setOpened\(\[\]\)/)
+    expect(src).toMatch(/window\.api\.gitPanel\.forget\(r\)\.then\(loadOpened, loadOpened\)/)
+  })
+
+  // Final review M4: choosing an opened repository marks it used; a refused mark was swallowed, so the list was not read
+  // again. It is now, as after a refused forget
+  it('reads the opened list again after a refused mark of a chosen repository as used', () => {
+    const choose = src.slice(src.indexOf('const choose = (r: string, source:'), src.indexOf('const forget = (r: string)'))
+    expect(choose).toMatch(/if \(source === 'opened'\) void window\.api\.gitPanel\.use\(r\)\.then\(loadOpened, loadOpened\)/)
+    expect(choose).not.toContain('() => undefined')
+  })
 })

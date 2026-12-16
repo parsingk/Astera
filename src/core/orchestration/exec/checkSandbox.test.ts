@@ -35,6 +35,16 @@ describe('checkSandboxOf', () => {
     expect(checkSandboxOf(s, t, 'linux')).toEqual({ kind: 'sandbox', provider: 'claude', accountId: 'new' })
   })
 
+  // PoC-A finding 4: an external agent's attempt carries provider claude and no account, so it names no sandbox to run checks in
+  it('an external agent’s attempt is no Claude account whose sandbox the checks follow', () => {
+    const t = task('t1', { sandboxed: true } as Partial<Task>)
+    const ext = dispatch('d1', 't1', 0, { provider: 'claude', accountId: '', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } })
+    expect(checkSandboxOf(state([t], [ext]), t, 'linux')).toBeNull()
+    // Another attempt that is an account's is still the one the checks follow, whichever started last
+    const mine = dispatch('d0', 't1', -5, { provider: 'codex', accountId: 'acc1' })
+    expect(checkSandboxOf(state([t], [mine, ext]), t, 'linux')).toEqual({ kind: 'sandbox', provider: 'codex', accountId: 'acc1' })
+  })
+
   it("an ordinary Task's own implementers only: its reviewer and other Tasks do not count", () => {
     const t = task('t1')
     const s = state(

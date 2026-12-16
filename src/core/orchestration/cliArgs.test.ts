@@ -50,11 +50,26 @@ describe('parseArgs', () => {
     const r = parseArgs(['inbox', '--limit', '10']) as { args: Record<string, unknown> }
     expect(r.args.limit).toBe(10)
   })
+  // The Host's boundedInt wants a number for these three, so a string left by the parser was always refused (PoC-A finding 2)
+  it('--lines, --skip-lines and --offset of tasks-output and tasks-check-output are numbers too', () => {
+    const out = parseArgs(['tasks-output', '--id', 'tsk_1', '--lines', '50', '--skip-lines', '10']) as { args: Record<string, unknown> }
+    expect(out.args).toMatchObject({ id: 'tsk_1', lines: 50, skipLines: 10 })
+    const check = parseArgs(['tasks-check-output', '--id', 'tsk_1', '--offset', '4000', '--limit', '100']) as { args: Record<string, unknown> }
+    expect(check.args).toMatchObject({ offset: 4000, limit: 100 })
+    expect((parseArgs(['tasks-output', '--id', 'tsk_1', '--revision', '1']) as { args: Record<string, unknown> }).args).toMatchObject({ revision: 1 })
+    expect(parseArgs(['tasks-output', '--id', 'tsk_1', '--lines', 'many'])).toEqual({ error: '--lines must be a number' })
+  })
   it('값이 - 인 플래그는 stdin 대상으로 표시한다', () => {
     const r = parseArgs(['task-create', '--spec', '-']) as { wantsStdin: string[] }
     expect(r.wantsStdin).toEqual(['spec'])
     // Security audit SEC-6: a pairing string off the command line, where other users of the machine can read it.
     expect(parseArgs(['runtimes', 'add', '--pair', '-'])).toMatchObject({ cmd: 'runtimes-add', wantsStdin: ['pair'] })
+    // `tasks delegate --objective -`, as its usage line says: run.ts's applyStdin fills it from standard input
+    expect(parseArgs(['tasks', 'delegate', '--run', 'r', '--objective', '-', '--agent', 'acc1'])).toMatchObject({
+      cmd: 'tasks-delegate',
+      wantsStdin: ['objective'],
+      args: { run: 'r', agent: 'acc1' }
+    })
   })
   // Remote governance design §10.2, ruling C4: the Runtime is --id, as `runtimes remove` takes it, and expect's ids are
   // comma lists
@@ -235,7 +250,7 @@ describe('공개 표면 — 두 낱말 명령', () => {
   // 플래그가 동사 자리에 오면 동사를 안 준 것이다 — `--json` 을 동사로 읽으면 엉뚱한 오류가 난다
   it('플래그를 동사로 읽지 않는다', () => {
     expect(parseArgs(['tasks', '--json'])).toEqual({
-      error: 'tasks needs one of: list, add, dispatch, repair, findings, dismiss, undismiss'
+      error: 'tasks needs one of: list, add, delegate, result, revise, review, cancel, dispatch, repair, findings, dismiss, undismiss'
     })
   })
 
@@ -301,7 +316,7 @@ describe('공개 표면 — 두 낱말 명령', () => {
   })
 
   // sessions 도 동사가 있어야 한다. `--no-enter` 는 다른 플래그처럼 camelCase 로 온다.
-  it('sessions list, read, send, create', () => {
+  it('sessions list, read, send, create, cancel, option, stop', () => {
     expect(parseArgs(['sessions', 'list'])).toMatchObject({ cmd: 'sessions-list', args: {} })
     expect(parseArgs(['sessions', 'read', '--id', 's1', '--lines', '50'])).toMatchObject({
       cmd: 'sessions-read',
@@ -315,7 +330,27 @@ describe('공개 표면 — 두 낱말 명령', () => {
       cmd: 'sessions-create',
       args: { account: 'a', cwd: '.', rollAccounts: 'a,b' }
     })
-    expect(parseArgs(['sessions'])).toEqual({ error: 'sessions needs one of: list, read, send, create' })
+    // S5 Task 9: an ACP agent session, started with --agent, its turn cancelled, an option set and the session stopped
+    expect(parseArgs(['sessions', 'create', '--agent', 'ext_0000abcd', '--cwd', '.'])).toMatchObject({
+      cmd: 'sessions-create',
+      args: { agent: 'ext_0000abcd', cwd: '.' }
+    })
+    expect(parseArgs(['sessions', 'list', '--acp'])).toMatchObject({ cmd: 'sessions-list', args: { acp: true } })
+    expect(parseArgs(['sessions', 'cancel', '--id', 'acp_0123456789ab'])).toMatchObject({ cmd: 'sessions-cancel', args: { id: 'acp_0123456789ab' } })
+    expect(parseArgs(['sessions', 'option', '--id', 'acp_0123456789ab', '--config', 'mode', '--value', 'code'])).toMatchObject({
+      cmd: 'sessions-option',
+      args: { id: 'acp_0123456789ab', config: 'mode', value: 'code' }
+    })
+    expect(parseArgs(['sessions', 'stop', '--id', 'acp_0123456789ab'])).toMatchObject({ cmd: 'sessions-stop', args: { id: 'acp_0123456789ab' } })
+    // Flags only: the id is never a loose word
+    expect(parseArgs(['sessions', 'stop', 'acp_0123456789ab'])).toEqual({ error: 'unexpected argument: acp_0123456789ab' })
+    expect(parseArgs(['sessions'])).toEqual({ error: 'sessions needs one of: list, read, send, create, cancel, option, stop, resume' })
+    // S5 Task 10: resume, natively or from the record with --checkpoint (a switch)
+    expect(parseArgs(['sessions', 'resume', '--id', 'acp_0123456789ab'])).toMatchObject({ cmd: 'sessions-resume', args: { id: 'acp_0123456789ab' } })
+    expect(parseArgs(['sessions', 'resume', '--id', 'acp_0123456789ab', '--checkpoint'])).toMatchObject({
+      cmd: 'sessions-resume',
+      args: { id: 'acp_0123456789ab', checkpoint: true }
+    })
   })
 
   // 코디네이터 전용 명령은 한 낱말 그대로다 — 개명이 가이드 재작성만 사고 아무것도 주지 않는다
@@ -497,5 +532,80 @@ describe('parseArgs — credentials', () => {
     expect(parseArgs(['credentials', 'show', '--id', 'Cloud keys'])).toMatchObject({ cmd: 'credentials-show', args: { id: 'Cloud keys' } })
     expect(parseArgs(['credentials', 'doctor'])).toMatchObject({ cmd: 'credentials-doctor' })
     expect(parseArgs(['credentials', 'register'])).toHaveProperty('error')
+  })
+})
+
+describe('--flag=value', () => {
+  it('reads --objective="Fix sum test" as the flag and its value', () => {
+    expect(parseArgs(['run-create', '--objective=Fix sum test', '--cwd', '.'])).toMatchObject({ args: { objective: 'Fix sum test', cwd: '.' } })
+  })
+
+  it('splits at the first =', () => {
+    expect(parseArgs(['run-create', '--objective=a=b'])).toMatchObject({ args: { objective: 'a=b' } })
+  })
+
+  it('reads a two-word command with inline values like the spaced form', () => {
+    const inline = parseArgs(['tasks', 'review', '--run=run_1', '--reviewer=acct', '--revision=2'])
+    const spaced = parseArgs(['tasks', 'review', '--run', 'run_1', '--reviewer', 'acct', '--revision', '2'])
+    expect(inline).toMatchObject({ cmd: 'tasks-review', args: { run: 'run_1', reviewer: 'acct' } })
+    expect(inline).toEqual(spaced)
+  })
+
+  it('reads a number inline, with the same error', () => {
+    expect(parseArgs(['ask', '--timeout-ms=600000'])).toMatchObject({ args: { timeoutMs: 600000 } })
+    expect(parseArgs(['ask', '--timeout-ms=soon'])).toEqual({ error: '--timeout-ms must be a number' })
+  })
+
+  it('sends - to stdin', () => {
+    const r = parseArgs(['sessions', 'send', '--id=s1', '--text=-'])
+    expect(r).toMatchObject({ wantsStdin: ['text'] })
+    expect((r as { args: Record<string, unknown> }).args).not.toHaveProperty('text')
+  })
+
+  it('takes an empty inline value as given', () => {
+    expect(parseArgs(['sessions', 'send', '--id', 's1', '--text='])).toMatchObject({ args: { text: '' } })
+  })
+
+  it('takes an inline value that starts with -- as given', () => {
+    expect(parseArgs(['sessions', 'send', '--id', 's1', '--text=--x'])).toMatchObject({ args: { text: '--x' } })
+  })
+
+  it('does not eat the next token', () => {
+    expect(parseArgs(['check', '--run=run_1', '--wait'])).toMatchObject({ args: { run: 'run_1', wait: true } })
+  })
+
+  it('appends a repeatable flag given twice inline', () => {
+    expect(parseArgs(['check', '--check=a', '--check=b'])).toMatchObject({ args: { check: ['a', 'b'] } })
+  })
+
+  it('reads an inline JSON array, with the same error', () => {
+    expect(parseArgs(['task-create', '--deps=["a"]'])).toMatchObject({ args: { deps: ['a'] } })
+    expect(parseArgs(['task-create', '--deps=x'])).toEqual({ error: '--deps must be a JSON array' })
+  })
+
+  it('refuses a value on a mode flag', () => {
+    expect(parseArgs(['jobs', 'list', '--json=true'])).toEqual({ error: '--json takes no value' })
+    expect(parseArgs(['--json=1', 'jobs', 'list'])).toEqual({ error: '--json takes no value' })
+  })
+
+  it('refuses --=x', () => {
+    expect(parseArgs(['jobs', 'list', '--=x'])).toEqual({ error: 'unexpected argument: --=x' })
+  })
+
+  it('reads the leading --project= and --runtime=', () => {
+    expect(parseArgs(['--project=/work/p', 'jobs', 'list'])).toMatchObject({ project: '/work/p', cmd: 'jobs-list' })
+    expect(parseArgs(['--project=', 'jobs', 'list'])).toEqual({ error: '--project needs a path' })
+    expect(parseArgs(['--runtime=rt1', 'jobs', 'list'])).toMatchObject({ runtime: 'rt1', cmd: 'jobs-list' })
+    expect(parseArgs(['--runtime=', 'jobs', 'list'])).toEqual({ error: '--runtime needs a runtime id or name' })
+  })
+
+  it('gives equal results for the spaced and the inline form', () => {
+    expect(parseArgs(['run-create', '--objective=X', '--cwd=F:\\p'])).toEqual(parseArgs(['run-create', '--objective', 'X', '--cwd', 'F:\\p']))
+  })
+})
+
+describe('parseArgs: --help takes no value', () => {
+  it('refuses --help=<anything> instead of running the command', () => {
+    expect(parseArgs(['jobs', 'list', '--help=1'])).toEqual({ error: '--help takes no value' })
   })
 })

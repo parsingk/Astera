@@ -11,6 +11,7 @@ import { ensureHostKey } from '../../core/host/hostKey'
 import { HOST_PROTOCOL } from '../../core/host/protocol'
 import { createMcpServer, serveMcp } from './server'
 import type { HostLink } from './hostLink'
+import { DELEGATION_KEY_MAX } from '../../core/orchestration/types'
 
 const TOOLS = [
   'list_projects', 'get_project', 'list_accounts', 'list_jobs', 'get_job', 'create_job', 'run_job',
@@ -20,15 +21,18 @@ const TOOLS = [
   'get_pr_status', 'get_ci', 'get_issue', 'create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run',
   'list_work_records', 'get_work_record', 'wait_for_run', 'regenerate_work_record',
   'list_job_sources', 'list_source_items', 'get_source_item', 'create_job_from_source',
-  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool'
+  'list_agent_profiles', 'list_plugin_tools', 'call_plugin_tool', 'list_agents', 'list_eligible_agents', 'delegate_task', 'get_task_result', 'request_revision', 'request_review', 'cancel_task',
+  'list_model_profiles', 'start_run', 'reply_to_worker', 'ask_person', 'start_worker'
 ]
 
 /** The list tools MCP does not page itself. list_runtimes answers this machine's few pairings whole (remote runtime
  *  design §2.8); list_job_sources answers the few sources whole, and list_source_items is paged by the source, with the
  *  source's own cursor (plugin 4b R4). */
 // list_agent_profiles answers this machine's few profiles whole (Agent Profiles design §6), list_plugin_tools the few tools
-// the running plugins offer (at most 20 a plugin, plugin agent tools design §1).
-const UNPAGED = new Set(['list_runtimes', 'list_job_sources', 'list_source_items', 'list_agent_profiles', 'list_plugin_tools'])
+// the running plugins offer (at most 20 a plugin, plugin agent tools design §1), list_agents the seven catalog agents and at
+// most ten registered ones (universal agents Task 6).
+// list_model_profiles answers this machine's few model profiles whole, as list_agent_profiles does (model profiles design 3.7).
+const UNPAGED = new Set(['list_runtimes', 'list_job_sources', 'list_source_items', 'list_agent_profiles', 'list_plugin_tools', 'list_agents', 'list_eligible_agents', 'list_model_profiles'])
 
 async function connected(link: HostLink) {
   const server = createMcpServer({ link, version: '1.4.1', log: () => {} })
@@ -88,7 +92,7 @@ const INITIALIZE = {
 }
 
 describe('the MCP server', () => {
-  it('lists exactly the forty tools (a server with no Runtimes behind it)', async () => {
+  it('lists exactly the forty-nine tools (a server with no Runtimes behind it)', async () => {
     const client = await connected(answering({}).link)
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort())
@@ -173,6 +177,92 @@ describe('the MCP server', () => {
       arguments: { projectId: 'p1', objective: 'o', coordinatorAccountId: 'acc_1', coordinatorProvider: 'codex' }
     })
     expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorAccount: 'acc_1' })
+  })
+
+  // Release step 2: a registered Antigravity or OpenCode agent coordinates instead of an account, its work on one account
+  it('create_job with coordinatorAgentId sends coordinatorAgent and workerAccount and no provider', async () => {
+    const { link, calls } = answering({
+      'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
+    })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentId: 'ext_0a1b2c3d', workerAccountId: 'acc_w' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(calls.at(-1)).toMatchObject({ cmd: 'jobs-create' })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorAgent: 'ext_0a1b2c3d', workerAccount: 'acc_w' })
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentId: 'ext_0a1b2c3d' } })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorAgent: 'ext_0a1b2c3d' })
+    // An account or a provider beside it goes too, for the Host to refuse: dropping either would hide the conflict
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentId: 'ext_0a1b2c3d', coordinatorAccountId: 'acc_1', coordinatorProvider: 'codex' } })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorAgent: 'ext_0a1b2c3d', coordinatorAccount: 'acc_1', coordinatorProvider: 'codex' })
+    // The tools that make a Job from an issue or a source item take the same two fields
+    const { tools } = await client.listTools()
+    for (const name of ['create_job', 'create_job_from_issue', 'create_job_from_source']) {
+      const props = Object.keys((tools.find((t) => t.name === name)?.inputSchema as { properties: Record<string, unknown> }).properties)
+      expect(props, name).toEqual(expect.arrayContaining(['coordinatorAgentId', 'workerAccountId']))
+    }
+    await client.callTool({ name: 'create_job_from_source', arguments: { source: 'github', itemId: '12', projectId: 'p1', coordinatorAgentId: 'ext_0a1b2c3d', workerAccountId: 'acc_w' } })
+    expect(calls.at(-1)).toMatchObject({ cmd: 'jobs-create-from-source' })
+    expect(calls.at(-1)?.args).toEqual({ source: 'github', item: '12', project: 'p1', coordinatorAgent: 'ext_0a1b2c3d', workerAccount: 'acc_w' })
+  })
+
+  it('create_job sends coordinatorKind beside coordinatorAgent, and even without an agent so the Host refuses it', async () => {
+    const { link, calls } = answering({
+      'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
+    })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentId: 'ext_0a1b2c3d', coordinatorAgentKind: 'chat' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorAgent: 'ext_0a1b2c3d', coordinatorKind: 'chat' })
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentKind: 'chat' } })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorProvider: 'claude', coordinatorKind: 'chat' })
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', coordinatorAgentId: 'ext_0a1b2c3d' } })
+    expect(calls.at(-1)?.args).not.toHaveProperty('coordinatorKind')
+  })
+
+  it('create_job_from_source and create_job_from_issue send coordinatorKind as create_job does', async () => {
+    const { link, calls } = answering({
+      'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
+    })
+    const client = await connected(link)
+    const { tools } = await client.listTools()
+    for (const name of ['create_job_from_issue', 'create_job_from_source'])
+      expect(Object.keys((tools.find((t) => t.name === name)?.inputSchema as { properties: Record<string, unknown> }).properties), name).toContain('coordinatorAgentKind')
+    await client.callTool({ name: 'create_job_from_source', arguments: { source: 'github', itemId: '12', projectId: 'p1', coordinatorAgentId: 'ext_0a1b2c3d', coordinatorAgentKind: 'chat' } })
+    expect(calls.at(-1)).toMatchObject({ cmd: 'jobs-create-from-source' })
+    expect(calls.at(-1)?.args).toEqual({ source: 'github', item: '12', project: 'p1', coordinatorAgent: 'ext_0a1b2c3d', coordinatorKind: 'chat' })
+    await client.callTool({ name: 'create_job_from_issue', arguments: { projectId: 'p1', number: 7, coordinatorAgentId: 'ext_0a1b2c3d', coordinatorAgentKind: 'chat' } })
+    expect(calls.at(-1)).toMatchObject({ cmd: 'jobs-create-from-issue' })
+    expect(calls.at(-1)?.args).toMatchObject({ coordinatorAgent: 'ext_0a1b2c3d', coordinatorKind: 'chat' })
+  })
+
+  it('marks the Host calls of a tools/call as tool calls, and the ones a resources listing makes as not', async () => {
+    const seen: Array<{ cmd: string; tool: boolean }> = []
+    const link: HostLink = {
+      call: async (cmd, _args, _request, opts) => {
+        seen.push({ cmd, tool: opts?.tool === true })
+        return { status: 200, body: cmd === 'jobs-list' || cmd === 'runs-list' ? [] : { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
+      },
+      close: () => {}
+    }
+    const client = await connected(link)
+    await client.listResources()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every((s) => !s.tool)).toBe(true)
+    seen.length = 0
+    await client.callTool({ name: 'get_project', arguments: { projectId: 'p1' } })
+    expect(seen).toEqual([{ cmd: 'projects-get', tool: true }])
+  })
+
+  it('create_job with neither still defaults coordinatorProvider to claude', async () => {
+    const { link, calls } = answering({
+      'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } }
+    })
+    const client = await connected(link)
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o' } })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorProvider: 'claude' })
+    // A worker account alone is sent as it is, for the Host to refuse: it goes with an agent coordinator only
+    await client.callTool({ name: 'create_job', arguments: { projectId: 'p1', objective: 'o', workerAccountId: 'acc_w' } })
+    expect(calls.at(-1)?.args).toEqual({ objective: 'o', cwd: 'D:/repo', coordinatorProvider: 'claude', workerAccount: 'acc_w' })
   })
 
   it('create_job with convergence sends it and its knobs to jobs-create as the CLI parser would', async () => {
@@ -585,6 +675,18 @@ describe('the MCP server', () => {
     expect(calls.find((c) => c.cmd === 'tasks-add')).toMatchObject({ args: { run: 'run_1', externalAgent: 'ext_0a1b2c3d' } })
   })
 
+  // Universal agents Task 18: a Task names its own reviewer when it is made, as `tasks add --reviewer` takes it
+  it('create_task passes its reviewer as tasks add takes it, and sends none when none is given', async () => {
+    const { link, calls } = answering({ 'tasks-add': { status: 200, body: { id: 'tsk_1' } } })
+    const client = await connected(link)
+    await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', accountId: 'acc_1', review: true, reviewer: 'ext_0a1b2c3d' } })
+    expect(calls.filter((c) => c.cmd === 'tasks-add').at(-1)).toMatchObject({ args: { run: 'run_1', account: 'acc_1', review: true, reviewer: 'ext_0a1b2c3d' } })
+    await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', accountId: 'acc_1' } })
+    expect(calls.filter((c) => c.cmd === 'tasks-add').at(-1)?.args).not.toHaveProperty('reviewer')
+    const { tools } = await client.listTools()
+    expect(JSON.stringify(tools.find((t) => t.name === 'create_task')?.inputSchema)).toContain('list_eligible_agents')
+  })
+
   it('create_task passes a plugin check’s id as it is, and a missing plugin comes back as PLUGIN_CAPABILITY_MISSING with its step', async () => {
     const { link, calls } = answering({
       'tasks-add': { status: 409, body: { error: 'no plugin astera-x is installed', code: 'PLUGIN_CAPABILITY_MISSING' } }
@@ -757,8 +859,307 @@ describe('the MCP server', () => {
     expect(r.structuredContent).toEqual({ profiles: [shaped] })
     const { tools } = await client.listTools()
     expect(tools.find((t) => t.name === 'list_agent_profiles')?.annotations?.readOnlyHint).toBe(true)
-    // No tool changes a profile: they change only from the app and the CLI
-    expect(tools.map((t) => t.name).filter((n) => n.includes('profile'))).toEqual(['list_agent_profiles'])
+    // No tool changes a profile: they change only from the app and the CLI (model profiles only from the app)
+    expect(tools.map((t) => t.name).filter((n) => n.includes('profile'))).toEqual(['list_agent_profiles', 'list_model_profiles'])
+  })
+
+  // Model profiles design 3.7: the model profiles a Task may name, read only, as the Host answers model-profiles-list
+  // Fix round 1: each profile by its listed fields alone, its endpoint as baseUrl, so a field the store gains later (a
+  // credential's reference) never reaches an MCP client
+  it('list_model_profiles reads model-profiles-list whole, each profile by its listed fields alone, and is a read', async () => {
+    const shown = { id: 'mp_0123456789ab', name: 'GPT OSS', agentProviderId: 'opencode', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', status: 'active', allowInCollaboration: true }
+    const stored = {
+      ...shown,
+      revision: 3,
+      runtimeId: 'local',
+      authKind: 'local-no-auth',
+      endpoint: { baseUrl: 'http://127.0.0.1:11434', headers: { authorization: 'Bearer x' } },
+      billingKind: 'local',
+      credentialRef: 'cred_secret',
+      createdAt: '2026-12-13T00:00:00.000Z',
+      updatedAt: '2026-12-13T00:00:00.000Z'
+    }
+    const { link, calls } = answering({ 'model-profiles-list': { status: 200, body: { profiles: [stored], allowedEndpoints: ['http://10.0.0.5:11434'], secret: 'x' } } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'list_model_profiles', arguments: {} })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(calls).toEqual([{ cmd: 'model-profiles-list', args: {}, request: undefined }])
+    expect(r.structuredContent).toEqual({ profiles: [{ ...shown, baseUrl: 'http://127.0.0.1:11434' }], allowedEndpoints: ['http://10.0.0.5:11434'] })
+    expect(JSON.stringify(r.content)).not.toContain('cred_secret')
+    expect(JSON.stringify(r.content)).not.toContain('Bearer')
+    const { tools } = await client.listTools()
+    const tool = tools.find((t) => t.name === 'list_model_profiles')
+    expect(tool?.annotations?.readOnlyHint).toBe(true)
+    expect(tool?.description).toContain('modelProfileId')
+  })
+
+  it('create_task and delegate_task send a model profile id as --model-profile and --reviewer-model-profile, ids only', async () => {
+    const task = { id: 'tsk_1', runId: 'run_1', title: 'o', spec: 'o', deps: [], status: 'ready' }
+    const { link, calls } = answering({ 'tasks-add': { status: 200, body: task }, 'tasks-delegate': { status: 201, body: { task, placedBy: 'astera' } } })
+    const client = await connected(link)
+    const made = await client.callTool({
+      name: 'create_task',
+      arguments: { runId: 'run_1', spec: 'Fix', externalAgentId: 'ext_0000c0de', modelProfileId: 'mp_0123456789ab', reviewer: 'ext_0000c0de', reviewerModelProfileId: 'mp_aaaaaaaaaaaa' }
+    })
+    expect(made.isError, JSON.stringify(made.content)).toBeFalsy()
+    expect(calls.find((c) => c.cmd === 'tasks-add')?.args).toEqual({
+      run: 'run_1', spec: 'Fix', externalAgent: 'ext_0000c0de', reviewer: 'ext_0000c0de', modelProfile: 'mp_0123456789ab', reviewerModelProfile: 'mp_aaaaaaaaaaaa'
+    })
+    const delegated = await client.callTool({
+      name: 'delegate_task',
+      arguments: { runId: 'run_1', objective: 'o', agent: 'ext_0000c0de', modelProfileId: 'mp_0123456789ab', reviewer: 'ext_0000c0de', reviewerModelProfileId: 'mp_aaaaaaaaaaaa' }
+    })
+    expect(delegated.isError, JSON.stringify(delegated.content)).toBeFalsy()
+    expect(calls.find((c) => c.cmd === 'tasks-delegate')?.args).toEqual({
+      run: 'run_1', objective: 'o', agent: 'ext_0000c0de', reviewer: 'ext_0000c0de', modelProfile: 'mp_0123456789ab', reviewerModelProfile: 'mp_aaaaaaaaaaaa'
+    })
+    // None given: none sent
+    await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', externalAgentId: 'ext_0000c0de' } })
+    expect(calls.filter((c) => c.cmd === 'tasks-add').at(-1)?.args).not.toHaveProperty('modelProfile')
+    const before = calls.length
+    // A name is not an id: refused before anything is sent
+    for (const [name, args] of [
+      ['create_task', { runId: 'run_1', spec: 'Fix', externalAgentId: 'ext_0000c0de', modelProfileId: 'GPT OSS' }],
+      ['create_task', { runId: 'run_1', spec: 'Fix', reviewer: 'ext_0000c0de', reviewerModelProfileId: 'mp_123' }],
+      ['delegate_task', { runId: 'run_1', objective: 'o', agent: 'ext_0000c0de', modelProfileId: 'gpt' }],
+      ['delegate_task', { runId: 'run_1', objective: 'o', agent: 'ext_0000c0de', reviewerModelProfileId: 'MP_0123456789AB' }]
+    ] as const)
+      expect((await client.callTool({ name, arguments: args })).isError, `${name} ${JSON.stringify(args)}`).toBe(true)
+    expect(calls).toHaveLength(before)
+  })
+
+  // Model profiles design 3.11: a Task may require its reviews to be by a different model, sent as the bare
+  // --require-different-model; false or absent sends nothing
+  it('create_task and delegate_task send requireDifferentModel as the bare flag, and only when true', async () => {
+    const task = { id: 'tsk_1', runId: 'run_1', title: 'o', spec: 'o', deps: [], status: 'ready', requireDifferentModel: true }
+    const { link, calls } = answering({ 'tasks-add': { status: 200, body: task }, 'tasks-delegate': { status: 201, body: { task, placedBy: 'astera' } } })
+    const client = await connected(link)
+    const made = await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', accountId: 'acc1', review: true, requireDifferentModel: true } })
+    expect(made.isError, JSON.stringify(made.content)).toBeFalsy()
+    expect(calls.find((c) => c.cmd === 'tasks-add')?.args).toEqual({ run: 'run_1', spec: 'Fix', account: 'acc1', review: true, requireDifferentModel: true })
+    const delegated = await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc1', requireDifferentModel: true } })
+    expect(delegated.isError, JSON.stringify(delegated.content)).toBeFalsy()
+    expect(calls.find((c) => c.cmd === 'tasks-delegate')?.args).toEqual({ run: 'run_1', objective: 'o', agent: 'acc1', requireDifferentModel: true })
+    await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 'Fix', accountId: 'acc1', requireDifferentModel: false } })
+    expect(calls.filter((c) => c.cmd === 'tasks-add').at(-1)?.args).not.toHaveProperty('requireDifferentModel')
+    await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc1' } })
+    expect(calls.filter((c) => c.cmd === 'tasks-delegate').at(-1)?.args).not.toHaveProperty('requireDifferentModel')
+    const { tools } = await client.listTools()
+    for (const name of ['create_task', 'delegate_task'])
+      expect(JSON.stringify(tools.find((t) => t.name === name)?.inputSchema), name).toContain('requireDifferentModel')
+  })
+
+  // Universal agents Task 6: the agents and the roles each may take, read only; an `agent` reads one with its evidence
+  it('list_agents reads agents-list, and with an agent agents-inspect, and is a read', async () => {
+    const row = { agentId: 'opencode', name: 'OpenCode', kind: 'acp', stage: 'stable', source: 'builtin', instances: [], roles: {} }
+    const { link, calls } = answering({
+      'agents-list': { status: 200, body: [row] },
+      'agents-inspect': { status: 200, body: { ...row, capabilities: {}, evidence: [] } }
+    })
+    const client = await connected(link)
+    const listed = await client.callTool({ name: 'list_agents', arguments: {} })
+    expect(listed.isError, JSON.stringify(listed.content)).toBeFalsy()
+    expect(listed.structuredContent).toEqual({ agents: [row] })
+    const one = await client.callTool({ name: 'list_agents', arguments: { agent: 'opencode' } })
+    expect(one.isError, JSON.stringify(one.content)).toBeFalsy()
+    expect(one.structuredContent).toEqual({ ...row, capabilities: {}, evidence: [] })
+    expect(calls).toEqual([
+      { cmd: 'agents-list', args: {}, request: undefined },
+      { cmd: 'agents-inspect', args: { agent: 'opencode' }, request: undefined }
+    ])
+    const { tools } = await client.listTools()
+    expect(tools.find((t) => t.name === 'list_agents')?.annotations?.readOnlyHint).toBe(true)
+    // agents doctor starts a program: no tool sends it
+    expect(tools.map((t) => t.name).filter((n) => n.includes('agent') && !n.includes('profile'))).toEqual(['list_agents', 'list_eligible_agents'])
+  })
+
+  // Universal agents Task 9: who may take which role in a Run, read only
+  it('list_eligible_agents reads agents-eligible with the Run and role as the command names them, and is a read', async () => {
+    const entry = { agentId: 'claude', instance: { kind: 'account', provider: 'claude', accountIds: ['a1'] }, role: 'worker', eligible: true, status: 'supported', ref: 'a1' }
+    const { link, calls } = answering({ 'agents-eligible': { status: 200, body: [entry] } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'list_eligible_agents', arguments: { runId: 'run_1', role: 'worker' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(r.structuredContent).toEqual({ eligible: [entry] })
+    await client.callTool({ name: 'list_eligible_agents', arguments: {} })
+    expect(calls).toEqual([
+      { cmd: 'agents-eligible', args: { run: 'run_1', role: 'worker' }, request: undefined },
+      { cmd: 'agents-eligible', args: {}, request: undefined }
+    ])
+    expect((await client.callTool({ name: 'list_eligible_agents', arguments: { role: 'interactive' } })).isError).toBe(true)
+    const { tools } = await client.listTools()
+    expect(tools.find((t) => t.name === 'list_eligible_agents')?.annotations?.readOnlyHint).toBe(true)
+  })
+
+  // ACP chat coordinator Task 3: the chat that calls these coordinates the Run itself
+  it('start_run reads the project folder as create_job does and sends run-create with cwd', async () => {
+    const { link, calls } = answering({
+      'projects-get': { status: 200, body: { id: 'p1', name: 'Astera', path: 'D:/repo', addedAt: 'x' } },
+      'run-create': { status: 200, body: { id: 'run_1', jobId: 'job_1' } }
+    })
+    const client = await connected(link)
+    const r = await client.callTool({
+      name: 'start_run',
+      arguments: { projectId: 'p1', objective: 'o', concurrency: 2, convergence: true, maxFixAttempts: 3, requestId: 'req-1' }
+    })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(calls[0]).toMatchObject({ cmd: 'projects-get', args: { id: 'p1' } })
+    expect(calls.at(-1)).toEqual({
+      cmd: 'run-create',
+      args: { objective: 'o', cwd: 'D:/repo', concurrency: 2, convergence: true, maxFixAttempts: 3 },
+      request: 'req-1'
+    })
+  })
+
+  it('maps reply_to_worker, ask_person and start_worker to reply, gate-create and worker-start', async () => {
+    const { link, calls } = answering({})
+    const client = await connected(link)
+    await client.callTool({ name: 'reply_to_worker', arguments: { id: 'msg_1', body: 'yes', requestId: 'r1' } })
+    await client.callTool({ name: 'ask_person', arguments: { task: 'tsk_1', question: 'which?', options: ['a', 'b'], requestId: 'r2' } })
+    await client.callTool({ name: 'start_worker', arguments: { task: 'tsk_1', agent: 'claude', account: 'acc_1', retryOf: 'dsp_1', name: 'w', worktree: 'current', requestId: 'r3' } })
+    await client.callTool({ name: 'start_worker', arguments: { task: 'tsk_1', agent: 'codex', account: 'acc_2' } })
+    expect(calls).toEqual([
+      { cmd: 'reply', args: { id: 'msg_1', body: 'yes' }, request: 'r1' },
+      { cmd: 'gate-create', args: { task: 'tsk_1', question: 'which?', options: ['a', 'b'] }, request: 'r2' },
+      { cmd: 'worker-start', args: { task: 'tsk_1', agent: 'claude', account: 'acc_1', retryOf: 'dsp_1', name: 'w', worktree: 'current' }, request: 'r3' },
+      { cmd: 'worker-start', args: { task: 'tsk_1', agent: 'codex', account: 'acc_2' }, request: undefined }
+    ])
+  })
+
+  // Universal agents Task 10: a Task for any eligible agent, which Astera places; a control tool with a request id
+  it('delegate_task sends tasks-delegate with the Run, objective, agent and the rest as the command names them', async () => {
+    const task = { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'ready', delegation: { by: 'ses-a', key: 'k-1', at: 'T' }, hostPlaced: true }
+    const { link, calls } = answering({ 'tasks-delegate': { status: 201, body: { task, placedBy: 'astera' } } })
+    const client = await connected(link)
+    const r = await client.callTool({
+      name: 'delegate_task',
+      arguments: { runId: 'run_1', objective: 'Fix it', agent: 'ext_0a1b2c3d', acceptance: ['tests pass'], deps: [], review: true, reviewer: 'acc_1', key: 'k-1', requestId: 'req-1' }
+    })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    // The public shape: the key and the Host's placement mark stay on the Host
+    expect(r.structuredContent).toEqual({ task: { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'ready', delegation: { by: 'ses-a', at: 'T' } }, placedBy: 'astera' })
+    expect(calls).toEqual([
+      {
+        cmd: 'tasks-delegate',
+        args: { run: 'run_1', objective: 'Fix it', agent: 'ext_0a1b2c3d', acceptance: ['tests pass'], review: true, reviewer: 'acc_1', key: 'k-1' },
+        request: 'req-1'
+      }
+    ])
+    // 21 criteria, or one over 500 characters, are refused before anything is sent
+    const many = Array.from({ length: 21 }, (_, i) => `c${i}`)
+    for (const acceptance of [many, ['x'.repeat(501)]])
+      expect((await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1', acceptance } })).isError).toBe(true)
+    expect(calls).toHaveLength(1)
+    // Fix round 1: two account ids in failover order, and a key as long as the Host takes, pass as they are; one longer
+    // than the Host takes is refused before anything is sent
+    const key = 'k'.repeat(DELEGATION_KEY_MAX)
+    const two = await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1,acc_2', reviewer: 'acc_3,acc_4', key } })
+    expect(two.isError, JSON.stringify(two.content)).toBeFalsy()
+    expect(calls[1]).toEqual({ cmd: 'tasks-delegate', args: { run: 'run_1', objective: 'o', agent: 'acc_1,acc_2', reviewer: 'acc_3,acc_4', key }, request: undefined })
+    expect((await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1', key: `${key}k` } })).isError).toBe(true)
+    expect(calls).toHaveLength(2)
+    // Universal agents Task 20: the checks its result must pass go as tasks add's --validate list
+    const checked = await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1', validate: ['unit', 'plugin:lint'] } })
+    expect(checked.isError, JSON.stringify(checked.content)).toBeFalsy()
+    expect(calls[2]).toEqual({ cmd: 'tasks-delegate', args: { run: 'run_1', objective: 'o', agent: 'acc_1', validate: 'unit,plugin:lint' }, request: undefined })
+    expect((await client.callTool({ name: 'delegate_task', arguments: { runId: 'run_1', objective: 'o', agent: 'acc_1', validate: [] } })).isError).toBe(true)
+    expect(calls).toHaveLength(3)
+    const { tools } = await client.listTools()
+    const tool = tools.find((t) => t.name === 'delegate_task')
+    expect(tool?.annotations?.readOnlyHint).toBe(false)
+    // A client that passes no session is told before it calls that it will be refused
+    expect(tool?.description).toContain('a client that passes no session')
+  })
+
+  // Universal agents Task 11: what a Task came to; a read
+  it('get_task_result sends tasks-result with the Task and the revision, and is read only', async () => {
+    const result = { taskId: 'tsk_1', status: 'unknown', report: { text: 'hi', untrusted: true }, observed: { changedPaths: [], checks: [] }, limitations: [] }
+    const { link, calls } = answering({ 'tasks-result': { status: 200, body: result } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'get_task_result', arguments: { taskId: 'tsk_1', revision: 2 } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(r.structuredContent).toEqual(result)
+    await client.callTool({ name: 'get_task_result', arguments: { taskId: 'tsk_1' } })
+    expect(calls).toEqual([
+      { cmd: 'tasks-result', args: { task: 'tsk_1', revision: 2 }, request: undefined },
+      { cmd: 'tasks-result', args: { task: 'tsk_1' }, request: undefined }
+    ])
+    expect((await client.callTool({ name: 'get_task_result', arguments: { taskId: 'tsk_1', revision: 0 } })).isError).toBe(true)
+    const { tools } = await client.listTools()
+    expect(tools.find((x) => x.name === 'get_task_result')?.annotations?.readOnlyHint).toBe(true)
+  })
+
+  // Universal agents Task 12: a finished Task back to its agent with an instruction; a control tool with a request id
+  // Universal agents Task 13: a Task's current revision before a chosen reviewer; a control tool with a request id
+  it('request_review sends tasks-review with the Task, the reviewer, the revision and the independence ask, and is not read only', async () => {
+    const task = { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'reviewing', hostPlaced: true, reviewer: { accountIds: ['acc_x1'] } }
+    const review = { reviewer: 'acc_x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' } }
+    const { link, calls } = answering({ 'tasks-review': { status: 200, body: { task, review } } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'request_review', arguments: { taskId: 'tsk_1', reviewer: 'acc_x1', revision: 2, requireIndependent: true, requestId: 'req-1' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    // The public shape: what stays on the Host does not leave it
+    const { hostPlaced: _hidden, ...shown } = task
+    expect(r.structuredContent).toEqual({ task: shown, review })
+    expect(calls).toEqual([{ cmd: 'tasks-review', args: { task: 'tsk_1', reviewer: 'acc_x1', revision: 2, requireIndependent: true }, request: 'req-1' }])
+    await client.callTool({ name: 'request_review', arguments: { taskId: 'tsk_1', reviewer: 'ext_0000000b', requireIndependent: false } })
+    expect(calls[1]).toEqual({ cmd: 'tasks-review', args: { task: 'tsk_1', reviewer: 'ext_0000000b' } })
+    // Fix round 1, minor 6: the reviewer is an id, bound as every other id is
+    for (const args of [{ taskId: 'tsk_1', reviewer: '' }, { taskId: 'tsk_1', reviewer: 'a'.repeat(201) }, { taskId: 'tsk_1', reviewer: 'acc_x1', revision: 0 }, { taskId: 'tsk_1' }])
+      expect((await client.callTool({ name: 'request_review', arguments: args })).isError, JSON.stringify(args)).toBe(true)
+    expect(calls).toHaveLength(2)
+    const { tools } = await client.listTools()
+    const tool = tools.find((x) => x.name === 'request_review')
+    expect(tool?.annotations?.readOnlyHint).toBe(false)
+    expect(tool?.description).toContain('a client that passes no session')
+  })
+
+  // Universal agents Task 14: a Task's work stopped; a control tool with a request id, sent with the session
+  it('cancel_task sends tasks-cancel with the Task and the reason, and is not read only', async () => {
+    const record = { by: 'ses-a', at: 'T', reason: 'not needed', confirmed: true }
+    const task = { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'failed', hostPlaced: true, cancelled: record }
+    const { link, calls } = answering({ 'tasks-cancel': { status: 200, body: { task, cancelled: record, dependents: ['tsk_2'] } } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'cancel_task', arguments: { taskId: 'tsk_1', reason: 'not needed', requestId: 'req-1' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    // The public shape: what stays on the Host does not leave it
+    const { hostPlaced: _hidden, ...shown } = task
+    expect(r.structuredContent).toEqual({ task: shown, cancelled: record, dependents: ['tsk_2'] })
+    expect(calls).toEqual([{ cmd: 'tasks-cancel', args: { task: 'tsk_1', reason: 'not needed' }, request: 'req-1' }])
+    await client.callTool({ name: 'cancel_task', arguments: { taskId: 'tsk_1' } })
+    expect(calls[1]).toEqual({ cmd: 'tasks-cancel', args: { task: 'tsk_1' } })
+    for (const args of [{ taskId: '' }, { taskId: 'tsk_1', reason: '' }, { taskId: 'tsk_1', reason: 'r'.repeat(2001) }, {}])
+      expect((await client.callTool({ name: 'cancel_task', arguments: args })).isError, JSON.stringify(args)).toBe(true)
+    expect(calls).toHaveLength(2)
+    const { tools } = await client.listTools()
+    const tool = tools.find((x) => x.name === 'cancel_task')
+    expect(tool?.annotations?.readOnlyHint).toBe(false)
+    expect(tool?.description).toContain('a client that passes no session')
+  })
+
+  it('request_revision sends tasks-revise with the Task, the instruction and the key, and is not read only', async () => {
+    const task = { id: 'tsk_1', runId: 'run_1', title: 'Fix it', spec: 'Fix it', deps: [], status: 'ready', revision: 2, revisionRequests: [{ revision: 2, instruction: 'smaller', by: 'ses-a', at: 'T', key: 'k-1' }] }
+    const { link, calls } = answering({ 'tasks-revise': { status: 200, body: { task, revision: 2 } } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'request_revision', arguments: { taskId: 'tsk_1', instruction: 'smaller', key: 'k-1', requestId: 'req-1' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    // The public shape: the key stays on the Host
+    expect(r.structuredContent).toEqual({ task: { ...task, revisionRequests: [{ revision: 2, instruction: 'smaller', by: 'ses-a', at: 'T' }] }, revision: 2 })
+    expect(calls).toEqual([{ cmd: 'tasks-revise', args: { task: 'tsk_1', instruction: 'smaller', key: 'k-1' }, request: 'req-1' }])
+    for (const args of [{ taskId: 'tsk_1', instruction: '' }, { taskId: 'tsk_1', instruction: 'x'.repeat(20_001) }, { taskId: 'tsk_1', instruction: 'x', key: 'k'.repeat(201) }])
+      expect((await client.callTool({ name: 'request_revision', arguments: args })).isError, JSON.stringify(args).slice(0, 60)).toBe(true)
+    expect(calls).toHaveLength(1)
+    const { tools } = await client.listTools()
+    const tool = tools.find((x) => x.name === 'request_revision')
+    expect(tool?.annotations?.readOnlyHint).toBe(false)
+    expect(tool?.description).toContain('a client that passes no session')
+  })
+
+  it('list_agents names the command it sent in a refusal', async () => {
+    const { link } = answering({ 'agents-inspect': { status: 404, body: { error: 'unknown agent: nope' } } })
+    const r = await (await connected(link)).callTool({ name: 'list_agents', arguments: { agent: 'nope' } })
+    expect(r.isError).toBe(true)
+    expect(errorOf(r)).toMatchObject({ code: 'NOT_FOUND' })
   })
 
   it("create_task without an accountId uses the Job's coordinator account", async () => {
@@ -770,6 +1171,24 @@ describe('the MCP server', () => {
       ['jobs-get', { id: 'run_1' }],
       ['tasks-add', { run: 'run_1', spec: 's', account: 'coord_1' }]
     ])
+  })
+
+  it("create_task defaults to the Job's worker account when it has no coordinator account", async () => {
+    const { link, calls } = answering({
+      'jobs-get': { status: 200, body: { id: 'job_1', coordinatorAgentId: 'ext_0a1b2c3d', workerAccountId: 'acc_w' } }
+    })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'create_task', arguments: { runId: 'run_1', spec: 's' } })
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy()
+    expect(calls.map((c) => [c.cmd, c.args])).toEqual([
+      ['jobs-get', { id: 'run_1' }],
+      ['tasks-add', { run: 'run_1', spec: 's', account: 'acc_w' }]
+    ])
+    // An agent coordinator with no worker account leaves nothing to default to: today's error
+    const bare = answering({ 'jobs-get': { status: 200, body: { id: 'job_1', coordinatorAgentId: 'ext_0a1b2c3d' } } })
+    const refused = await (await connected(bare.link)).callTool({ name: 'create_task', arguments: { jobId: 'job_1', spec: 's' } })
+    expect(errorOf(refused)).toMatchObject({ code: 'INVALID_ARGUMENTS', message: 'accountId is required: this Job has no coordinator account to default to' })
+    expect(bare.calls.map((c) => c.cmd)).toEqual(['jobs-get'])
   })
 
   it('create_task without an accountId on a Job with no coordinator account is INVALID_ARGUMENTS', async () => {
@@ -991,7 +1410,8 @@ describe('the session and output tools (MCP P1)', () => {
       // offset and limit page the redacted log in the server, never the Host's raw one.
       ['get_check_output', { taskId: 't1', check: 'test', offset: 10, limit: 20 }, 'tasks-check-output', { id: 't1', check: 'test' }],
       ['get_task_output', { taskId: 't1' }, 'tasks-output', { id: 't1' }],
-      ['get_task_output', { taskId: 't1', skipLines: 200, lines: 50 }, 'tasks-output', { id: 't1', skipLines: 200, lines: 50 }]
+      ['get_task_output', { taskId: 't1', skipLines: 200, lines: 50 }, 'tasks-output', { id: 't1', skipLines: 200, lines: 50 }],
+      ['get_task_output', { taskId: 't1', revision: 2 }, 'tasks-output', { id: 't1', revision: 2 }]
     ]
     const { link, calls } = answering({})
     const client = await connected(link)
@@ -1020,6 +1440,17 @@ describe('the session and output tools (MCP P1)', () => {
     expect(data).toMatchObject({ truncated: true, total: 3 })
     const next = await client.callTool({ name: 'list_sessions', arguments: { limit: 2, cursor: data.nextCursor } })
     expect((next.structuredContent as { sessions: Array<{ id: string }> }).sessions.map((s) => s.id)).toEqual(['s1'])
+  })
+
+  // Task 12 real run: an OpenCode session's read carries the model profile it runs on (`model`) and its usage by model
+  // (`modelUsage`), and get_session passes both on, as `sessions read` does
+  it("get_session carries an OpenCode session's model profile and its usage by model", async () => {
+    const model = { profileId: 'mp_0123456789ab', revision: 2, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'qwen3:4b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' }
+    const modelUsage = [{ agentId: 'opencode', modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: 'mp_0123456789ab', runtimeId: 'local', billingKind: 'local', attempts: 1, tokens: { input: 2046, output: 25, cachedRead: 4, total: 2075 } }]
+    const { link } = answering({ 'sessions-read': { status: 200, body: { id: 'acp_0123456789ab', kind: 'chat', alive: true, model, modelUsage, turns: [], pending: null } } })
+    const client = await connected(link)
+    const r = await client.callTool({ name: 'get_session', arguments: { sessionId: 'acp_0123456789ab', turns: 5 } })
+    expect(r.structuredContent).toMatchObject({ id: 'acp_0123456789ab', model, modelUsage })
   })
 
   // The Host refuses `--lines` for a chat session and defaults a terminal to 200 rows; MCP's terminal
@@ -1060,7 +1491,8 @@ describe('the session and output tools (MCP P1)', () => {
       ['get_check_output', { taskId: 't1', offset: -1 }],
       ['get_task_output', { taskId: 't1', lines: 0 }],
       ['get_task_output', { taskId: 't1', lines: 501 }],
-      ['get_task_output', { taskId: 't1', skipLines: -1 }]
+      ['get_task_output', { taskId: 't1', skipLines: -1 }],
+      ['get_task_output', { taskId: 't1', revision: 0 }]
     ] as const) {
       const r = await client.callTool({ name, arguments: input })
       expect(r.isError, `${name} ${JSON.stringify(input).slice(0, 80)}`).toBe(true)
@@ -1299,6 +1731,26 @@ describe('the session and output tools (MCP P1)', () => {
     expect(r.structuredContent).toBeUndefined()
     expect(errorOf(r)).toMatchObject({ code: 'PERMISSION_DENIED', message: error })
   })
+
+  // Ruling R12: a launch refusal goes through the CLI's envelope builder (refusalDetailsOf, nextStepsFor), so its next
+  // step is the gate's sentence, saying where in the app the person confirms, and not `astera status`
+  it("a launch refusal's next step says where in the app the person confirms the agent", async () => {
+    const refusal = (status: number, code: string) => ({
+      status,
+      body: { error: `The agent My Agent is refused (${code}).`, code, agent: 'My Agent', details: { registrationId: 'ext_0000000a', name: 'My Agent' } }
+    })
+    const expected: Array<[number, string, string, string]> = [
+      [409, 'AGENT_UNTRUSTED', 'CONFLICT', 'Ask the person to confirm My Agent in the Astera app (Settings › Agents › Reviewers), then try again.'],
+      [409, 'AGENT_SECRET_MISSING', 'CONFLICT', 'Ask the person to enter the missing secret values for My Agent in the Astera app (Settings › Agents › Reviewers › Details), then try again.'],
+      [424, 'AGENT_TRUST_UNAVAILABLE', 'FAILED', 'Run astera doctor, or ask the person to open Settings › Agents › Reviewers in the Astera app.']
+    ]
+    for (const [status, code, envelope, step] of expected) {
+      const client = await connected(answering({ ...PROJECT, ...ACCOUNTS, 'sessions-create': refusal(status, code) }).link)
+      const r = await client.callTool({ name: 'create_session', arguments: { projectId: 'p1', kind: 'chat' } })
+      expect(r.isError).toBe(true)
+      expect(errorOf(r)).toMatchObject({ code: envelope, nextSteps: [step], details: { agent: 'My Agent', code, registrationId: 'ext_0000000a' } })
+    }
+  })
 })
 
 describe('the session and output tools: final review fixes', () => {
@@ -1451,9 +1903,9 @@ describe('the GitHub tools (MCP P2-B)', () => {
     return { r, calls }
   }
 
-  it('lists forty-two tools, seven of them GitHub: the reads read-only, the writes not', async () => {
+  it('lists fifty-four tools, seven of them GitHub: the reads read-only, the writes not', async () => {
     const { tools } = await (await connected(answering({}).link)).listTools()
-    expect(tools).toHaveLength(42)
+    expect(tools).toHaveLength(54)
     const by = (n: string) => tools.find((t) => t.name === n)
     for (const n of ['get_pr_status', 'get_ci', 'get_issue']) expect(by(n)?.annotations?.readOnlyHint).toBe(true)
     for (const n of ['create_pr', 'retry_ci', 'create_job_from_issue', 'reconverge_run']) expect(by(n)?.annotations?.readOnlyHint).toBe(false)

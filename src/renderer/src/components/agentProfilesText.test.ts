@@ -8,7 +8,6 @@ import {
   PROFILE_REASONS,
   addableAccounts,
   archivedNote,
-  chatHoldsPrompts,
   permissionFields,
   permissionLabel,
   pickableProfiles,
@@ -160,7 +159,9 @@ describe('agentProfilesText', () => {
     expect(resumeProfile(list, 'ap_gone', 'ap_1')).toBeNull()
     const dialog = source('./ResumeDialog.tsx')
     expect(dialog).toMatch(/setSavedProfile\(d\.agentProfileId\)/)
-    expect(dialog).toContain('const carried = resumeProfile(profiles, tabProfileId, savedProfile)')
+    // An Antigravity or OpenCode conversation resumed in the same window carries none: profiles are Claude/Codex sessions'.
+    // Nor does a conversation continued in another kind (release step 7, Task 6): a profile's accounts are one provider's
+    expect(dialog).toContain('const carried = entry.agent || otherPick !== null ? null : resumeProfile(profiles, tabProfileId, savedProfile)')
     const history = source('./HistoryBrowser.tsx')
     expect(history).toContain('tabProfileId={tabProfileOf(pendingResume.entry.sessionId)}')
     const app = source('../App.tsx')
@@ -213,15 +214,6 @@ describe('agentProfilesText', () => {
     expect(profileOfConversation(sessions, 'thr-b')).toBe('ap_2')
     expect(profileOfConversation(sessions, 'conv-c')).toBeUndefined()
     expect(profileOfConversation(sessions, 'unknown')).toBeUndefined()
-  })
-
-  it('a chat session holds a prompt only when it asks for permission', () => {
-    expect(chatHoldsPrompts(undefined, true, false)).toBe(true) // no profile: the checkbox, unticked
-    expect(chatHoldsPrompts(undefined, false, true)).toBe(false)
-    expect(chatHoldsPrompts(profile({ permission: 'ask' }), true, true)).toBe(true)
-    expect(chatHoldsPrompts(profile({ permission: 'bypass' }), false, false)).toBe(false)
-    expect(chatHoldsPrompts(profile({ permission: 'inherit' }), false, true)).toBe(true) // the app-wide mode asks
-    expect(chatHoldsPrompts(profile({ permission: 'inherit' }), true, true)).toBe(false)
   })
 
   it('names a profile by its name, or by its id when the list does not have it', () => {

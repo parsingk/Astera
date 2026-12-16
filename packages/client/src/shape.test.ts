@@ -159,6 +159,65 @@ describe('publicFor', () => {
     expect(out[0]).toEqual({ id: 't1', kind: 'lifecycle' })
   })
 
+  it('a Task publishes its delegation without the key, and never its hostPlaced', () => {
+    const out = publicFor('tasks-list', [
+      { id: 't1', delegation: { by: 'person', key: 'k', at: 'T' }, hostPlaced: true, revision: 2, cancelled: { by: 'p', at: 'T', confirmed: true } }
+    ]) as Record<string, unknown>[]
+    expect(out[0]).toEqual({ id: 't1', delegation: { by: 'person', at: 'T' }, revision: 2, cancelled: { by: 'p', at: 'T', confirmed: true } })
+  })
+
+  // Universal agents Task 10: tasks delegate answers the Task as tasks list shapes it, beside who places it
+  it('tasks delegate publishes its Task without the key or hostPlaced, with placedBy or deduplicated', () => {
+    const task = { id: 't1', acceptanceCriteria: ['a'], reviewer: { agentId: 'ext_0a1b2c3d' }, delegation: { by: 'person', key: 'k', at: 'T' }, hostPlaced: true, secret: 1 }
+    expect(publicFor('tasks-delegate', { task, placedBy: 'astera', other: 1 })).toEqual({
+      task: { id: 't1', acceptanceCriteria: ['a'], reviewer: { agentId: 'ext_0a1b2c3d' }, delegation: { by: 'person', at: 'T' } },
+      placedBy: 'astera'
+    })
+    expect(publicFor('tasks-delegate', { task, deduplicated: true })).toEqual({
+      task: { id: 't1', acceptanceCriteria: ['a'], reviewer: { agentId: 'ext_0a1b2c3d' }, delegation: { by: 'person', at: 'T' } },
+      deduplicated: true
+    })
+  })
+
+  // Universal agents Task 12: a revision's key stays on the Host, wherever a Task is published
+  it('a Task publishes its revision requests without their keys, and tasks revise its Task beside the revision', () => {
+    const task = { id: 't1', revision: 2, revisionRequests: [{ revision: 2, instruction: 'i', by: 'person', at: 'T', key: 'k' }], hostPlaced: true, secret: 1 }
+    const shown = { id: 't1', revision: 2, revisionRequests: [{ revision: 2, instruction: 'i', by: 'person', at: 'T' }] }
+    expect(publicFor('tasks-list', [task])).toEqual([shown])
+    expect(publicFor('tasks-revise', { task, revision: 2, other: 1 })).toEqual({ task: shown, revision: 2 })
+    expect(publicFor('tasks-revise', { task, revision: 2, deduplicated: true })).toEqual({ task: shown, revision: 2, deduplicated: true })
+  })
+
+  // Universal agents Task 13: the Task shaped as tasks list shapes one, and the review's own fields only
+  it('tasks review shows the Task as tasks list does, and the review it asked for', () => {
+    const independence = { sameAgent: false, sameProvider: true, label: 'cross-agent' }
+    const task = { id: 't1', hostPlaced: true, delegation: { by: 'person', key: 'k', at: 'T' }, reviewer: { agentId: 'ext_0000000b' } }
+    expect(publicFor('tasks-review', { task, review: { reviewer: 'ext_0000000b', independence, queued: true, extra: 1 }, other: 1 })).toEqual({
+      task: { id: 't1', delegation: { by: 'person', at: 'T' }, reviewer: { agentId: 'ext_0000000b' } },
+      review: { reviewer: 'ext_0000000b', independence, queued: true }
+    })
+    // A Run a person drives by hand: the note says what a verdict sends back is theirs to start
+    expect(publicFor('tasks-review', { task, review: { reviewer: 'x1', independence }, placedBy: 'hand', note: 'start it by hand' })).toMatchObject({ placedBy: 'hand', note: 'start it by hand' })
+  })
+
+  // Universal agents Task 14: the Task shaped as tasks list shapes one, the record's own fields, and the dependents
+  it('tasks cancel shows the Task as tasks list does, its cancel record and the Tasks left pending', () => {
+    const record = { by: 'person', at: 'T', reason: 'r', confirmed: true }
+    const task = { id: 't1', hostPlaced: true, delegation: { by: 'person', key: 'k', at: 'T' }, cancelled: record }
+    expect(publicFor('tasks-cancel', { task, cancelled: { ...record, extra: 1 }, dependents: ['t2'], other: 1 })).toEqual({
+      task: { id: 't1', delegation: { by: 'person', at: 'T' }, cancelled: record },
+      cancelled: record,
+      dependents: ['t2']
+    })
+    expect(publicFor('tasks-cancel', { task, cancelled: record, dependents: [], repeated: true })).toMatchObject({ repeated: true })
+  })
+
+  it('a task event publishes its delegation without the key', () => {
+    const e = { id: 'ev_0123456789ab_3', type: 'task.started', sequence: 3, occurredAt: 'T', payload: { id: 't1', delegation: { by: 'person', key: 'k', at: 'T' }, hostPlaced: true } }
+    const out = publicFor('events-poll', { events: [e], cursor: 'c', gap: false }) as { events: { payload: unknown }[] }
+    expect(out.events[0].payload).toEqual({ id: 't1', delegation: { by: 'person', at: 'T' } })
+  })
+
   // phase C 의 셋. 새 목록을 만들지 않는다 — 개체마다 한 목록이다(설계 §11).
   it('jobs create 는 계획으로, tasks add 는 Task 로 가린다', () => {
     expect(
@@ -434,6 +493,102 @@ describe('publicFor', () => {
       { id: 's1', kind: 'chat', title: 't', accountId: 'a', cwd: 'D:/p', alive: true, state: 'unknown', sandboxed: true, sandboxKind: 'deny-only' }
     ])
     expect(publicFor('sessions-create', row)).toMatchObject({ sandboxed: true, sandboxKind: 'deny-only' })
+  })
+
+  // S5 Task 9: an ACP agent session's row names its agent, its lifecycle and the session it restarted from; a Claude or
+  // Codex row has none of them and is printed as it was
+  it("keeps an ACP session's agent, lifecycle and restartOf, and leaves other rows as they were", () => {
+    const acp = {
+      id: 'acp_0123456789ab',
+      kind: 'chat',
+      title: null,
+      accountId: null,
+      cwd: 'D:/p',
+      alive: true,
+      state: 'waiting',
+      agent: { id: 'gemini', instanceId: 'ext_0000abcd', name: 'Gemini', adapter: 'acp' },
+      lifecycle: 'ready',
+      restartOf: 'acp_ba9876543210',
+      sources: { status: 'chat', prompt: 'chat', usage: 'none', conversation: 'chat' }
+    }
+    expect(publicFor('sessions-list', [acp])).toEqual([acp])
+    expect(publicFor('sessions-create', acp)).toEqual(acp)
+    const claude = { id: 's1', kind: 'terminal', title: 't', accountId: 'a', cwd: 'D:/p', alive: true, state: 'waiting', ptyId: 'p1' }
+    expect(publicFor('sessions-list', [claude])).toEqual([{ id: 's1', kind: 'terminal', title: 't', accountId: 'a', cwd: 'D:/p', alive: true, state: 'waiting' }])
+    expect(pkg.SESSION_FIELDS).toEqual(expect.arrayContaining(['agent', 'lifecycle', 'restartOf']))
+  })
+
+  // S5b Task 4: an Antigravity or OpenCode terminal session is a terminal row on no account whose agent runs in a pty, its
+  // status read from OSC 7501 or the plugin; the pty id stays the Host's own
+  it("keeps an agent terminal's agent and sources, and drops its pty id", () => {
+    const row = {
+      id: 'agt_0123456789ab',
+      kind: 'terminal',
+      title: null,
+      accountId: null,
+      cwd: 'D:/p',
+      alive: true,
+      state: 'unknown',
+      ptyId: 'p1',
+      agent: { id: 'google-antigravity', instanceId: 'ext_0000a9a9', name: 'Google Antigravity', adapter: 'pty' },
+      sources: { status: 'osc7501', prompt: 'osc7501', usage: 'agent-statusline', conversation: 'none' }
+    }
+    const { ptyId: _, ...shown } = row
+    expect(publicFor('sessions-list', [row])).toEqual([shown])
+    expect(publicFor('sessions-create', row)).toEqual(shown)
+  })
+
+  // Model profiles (Task 5): an OpenCode session started on a model profile names the model it started on, in its row and
+  // in what `sessions read` answers
+  it("keeps the model an OpenCode session started on, in its row and its read", () => {
+    const model = {
+      profileId: 'mp_0123456789ab',
+      revision: 2,
+      name: 'GPT OSS',
+      modelProviderId: 'ollama',
+      modelId: 'gpt-oss:20b',
+      baseUrl: 'http://127.0.0.1:11434',
+      runtimeId: 'local',
+      billingKind: 'local',
+      authKind: 'local-no-auth'
+    }
+    expect(pkg.SESSION_FIELDS).toContain('model')
+    const row = { id: 'agt_0123456789ab', kind: 'terminal', title: null, accountId: null, cwd: 'D:/p', alive: true, state: 'unknown', model }
+    expect(publicFor('sessions-list', [row])).toEqual([row])
+    expect(publicFor('sessions-create', row)).toEqual(row)
+    expect(publicFor('sessions-read', { id: 'agt_0123456789ab', kind: 'terminal', alive: true, model, screen: [], scrollback: [] })).toEqual({
+      id: 'agt_0123456789ab',
+      kind: 'terminal',
+      alive: true,
+      model,
+      screen: [],
+      scrollback: []
+    })
+  })
+
+  // Task 12 real run, check 5: `sessions read` of an OpenCode terminal or chat carries its usage by model, which the public
+  // shaping used to drop. A Claude or Codex read carries none and reads as before
+  it("keeps an OpenCode session's usage by model in its read, a terminal's and a chat's; a Claude or Codex read is unchanged", () => {
+    const modelUsage = [
+      { agentId: 'ext_0000c0de', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: 'mp_0123456789ab', runtimeId: 'local', billingKind: 'local', attempts: 2, tokens: { input: 2046, output: 11, cachedRead: 4, total: 2061 } },
+      { agentId: 'ext_0000c0de', modelProviderId: 'ollama', modelId: 'qwen3:4b', modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { input: 3, output: 1, total: 4 }, costs: [{ currency: 'USD', amount: 0.25 }] }
+    ]
+    const terminal = { id: 'agt_0123456789ab', kind: 'terminal', alive: true, cols: 80, rows: 24, screen: [], scrollback: [], modelUsage, raw: 'x' }
+    const { raw: _raw, ...terminalShown } = terminal
+    expect(publicFor('sessions-read', terminal)).toEqual(terminalShown)
+    const chat = { id: 'acp_0123456789ab', kind: 'chat', alive: true, turns: [], pending: null, modelUsage }
+    expect(publicFor('sessions-read', chat)).toEqual(chat)
+    // A Claude terminal and a Codex chat: nothing added, nothing else kept
+    expect(publicFor('sessions-read', { id: 's1', kind: 'terminal', alive: true, cols: 80, rows: 24, screen: ['hi'], scrollback: [], raw: 'x' })).toEqual({
+      id: 's1',
+      kind: 'terminal',
+      alive: true,
+      cols: 80,
+      rows: 24,
+      screen: ['hi'],
+      scrollback: []
+    })
+    expect(publicFor('sessions-read', { id: 'c1', kind: 'chat', alive: true, turns: [], pending: null, threadId: 't' })).toEqual({ id: 'c1', kind: 'chat', alive: true, turns: [], pending: null })
   })
 
   it('객체가 아닌 것은 그대로 둔다', () => {

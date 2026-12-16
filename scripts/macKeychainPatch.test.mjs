@@ -2,7 +2,8 @@
 // password, imports the Developer ID .p12 into it, and lets codesign use the key with `security set-key-partition-list`.
 // app-builder-lib 26.15.3 passed that command the .p12's import password instead of the keychain's own, and the v1.5.6
 // release failed there: "SecKeychainUnlock: The user name or passphrase you entered is not correct" (upstream #10066,
-// fixed in 26.16.1 by #10172). patches/app-builder-lib+26.15.3.patch carries that fix until electron-builder moves on.
+// fixed in 26.16.1 by #10172). A patch carried that fix until the lock moved to 26.18.1, which ships it; this test keeps
+// a later electron-builder from bringing the bug back unnoticed.
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { describe, it, expect } from 'vitest'

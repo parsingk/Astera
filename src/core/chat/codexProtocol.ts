@@ -164,6 +164,17 @@ export function turnStartParams(a: {
   }
 }
 
+// The two Codex built-ins that have a chat path. Shapes read from `codex app-server generate-ts`,
+// codex-cli 0.172.0 (upstream codex-rs/app-server-protocol: v2/review.rs for review/start, common.rs for
+// the method names thread/compact/start and review/start). `delivery` is left out: inline is the default.
+export function compactStartParams(threadId: string): { threadId: string } {
+  return { threadId }
+}
+
+export function reviewStartParams(threadId: string): { threadId: string; target: { type: 'uncommittedChanges' } } {
+  return { threadId, target: { type: 'uncommittedChanges' } }
+}
+
 export interface FileChange {
   path: string
   kind: string
@@ -282,6 +293,11 @@ export type ProtocolEffect =
    *  conversation is on and the adapter does. Emitted only when the figures are usable, so an aborted
    *  turn's row of zeros cannot blank a chip that was reading correctly a moment ago. */
   | { type: 'usage'; usedTokens: number; windowByModel: Record<string, number> }
+  /** Claude only: `system/commands_changed` — the full list of commands, as the wire sent it (unfiltered;
+   *  core/chat/claudeCommands.ts shapes it). */
+  | { type: 'commands'; commands: unknown }
+  /** Claude only: `system/init`'s `terminal_slash_commands`, the names bound to a local terminal. */
+  | { type: 'terminalCommands'; names: string[] }
 
 /** The sentence a failed codex turn's message carries. codex 0.160 forwards the API's own error body
  *  as the message (`{"type":"error","status":400,"error":{"type":…,"message":"…"}}`, measured

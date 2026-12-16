@@ -1,4 +1,5 @@
 import type { PanelAnswer, PanelAsk } from './plugins/broker'
+import type { ModelBillingKind } from './modelProfiles/types'
 import type { RerunScope, RerunWhy, TestRunResult } from './tests/model'
 import type { LanguageServerSettings, LspInstalled, LspOpenFile, LspServerStatus } from './lsp/model'
 import type { GitHubLifecycleDefaults } from './github/lifecycleDefaults'
@@ -17,7 +18,12 @@ import type {
 } from './kube/types'
 import type { K8sObject } from './kube/objects'
 import type { CountInfo, Dependents, EditBase, ForwardMessage, ForwardSpec, KindDef, LiveOp, LivePreview, LogMessage, LogSpec, ManifestMatch, ObjectRef, Read, SecretValue, ShellMessage, ShellSpec, WatchMessage, WatchSpec } from './kube/cluster/types'
-import type { PresetKey, ReviewerSettings } from './settings/externalReviewers'
+import type { ReviewerSettings } from './settings/externalReviewers'
+import type { AgentConfirmAnswer, AgentSecretWrite, AgentStates } from './agents/trustView'
+import type { AgentDetection } from './agents/detect'
+import type { AgentRow } from './agents/view'
+import type { AgentUsageStore } from './agentTerminals/usage'
+import type { AgentLimitChoice } from './agentTerminals/limitChoice'
 import type { TextSearchAnswer } from './files/textMatch'
 import type { Diagnostic } from './problems/diagnostic'
 import type { PanelRefusalCode } from './plugins/pluginRows'
@@ -40,6 +46,7 @@ export type { PythonInterpreter } from './run/python'
 // with that session history entry; the two types are unrelated.
 import type { HistoryEntry as LocalHistoryEntry } from './files/localHistory'
 import type { FileChangeBatch } from './files/changeBatch'
+import type { AgentHistoryKind, AgentHistoryStore } from './agentHistory/types'
 export type { HistoryEntry as LocalHistoryEntry } from './files/localHistory'
 import type { Lang, LangPreference, Message } from './i18n'
 import type { ScheduleRule, ScheduleConfig } from './scheduler/rule'
@@ -59,6 +66,7 @@ import type { DesktopNotifySettings } from './notify/settings'
 import type { WorkspaceFeatures } from './settings/workspaceFeatures'
 import type { PluginRail } from './settings/pluginRail'
 import type { ModelDescriptor, ModelListResult } from './models/types'
+import type { SlashRow } from './commands/slashFilter'
 import type {
   ChatAnswer,
   ChatEvent,
@@ -69,6 +77,7 @@ import type {
 } from './chat/types'
 import type { ThemeId } from './theme/themes'
 import type { ProfilePermission } from './agentProfiles/types'
+import type { ModelProfileInput } from './modelProfiles/types'
 import type { AuditDecision, AuditMode, AuditRule } from './audit/types'
 import type { Hiding } from './credentials/types'
 import type { RuntimeFacts, RuntimeSnapshot } from './controlPlane/report'
@@ -105,6 +114,12 @@ export type RepoProbe =
  *  be started (not installed), the folder is not there, or something else failed (IPC, an odd spawn
  *  error). Each gets its own hint — blaming a slow share for a missing git sends people the wrong way. */
 export type RepoUnknownReason = 'timeout' | 'no-git' | 'no-folder' | 'error'
+
+/** A folder's remembered agent (an external registration), beside its account default. */
+export interface DefaultAgent {
+  id: string
+  kind: 'terminal' | 'chat'
+}
 
 export interface Account {
   id: string
@@ -320,6 +335,8 @@ export interface HistoryEntry {
   /** A file of the project's history that is not a row of the list: a codex child thread (a sub-agent's
    *  rollout, which repeats its parent's session id). page() leaves it out; deletionTargets() keeps it. */
   hidden?: true
+  /** Set on a row that is an Antigravity or OpenCode conversation (absent on Claude and Codex rows). */
+  agent?: { kind: AgentHistoryKind; store: AgentHistoryStore; steps?: number }
 }
 
 export interface TranscriptMessage {
@@ -370,7 +387,8 @@ export interface ProjectSummary {
   updatedAt: string // ISO — mtime of that project's newest file
 }
 
-/** history.deleteProjects 의 결과. reason 은 SESSION:<제목> / RUN:<이름> / FAILED 중 하나다 —
+/** history.deleteProjects 의 결과. reason 은 SESSION:<제목> / RUN:<이름> / UNKNOWN / FAILED / AGENT_HISTORY(지우지 않는
+ *  Antigravity·OpenCode 대화가 남아 숨긴 채로 둔다) 중 하나다 —
  *  문장이 아니라 태그로 오는 이유는 worktrees 쪽과 같다(번역은 렌더러의 몫). */
 export interface HistoryDeletionResult {
   deleted: string[]
@@ -505,6 +523,9 @@ export interface SchedStateEvent {
   state: 'active' | 'off' // off covers turning it off, the session ending, and clearing the old id when rolling re-keys it
   nextAt?: string // ISO — the next run time, when state='active'
   rule?: ScheduleRule // for the rule summary shown in the banner
+  /** An agent terminal session's round typed its text and withheld the Enter (the agent started working, or a confirmation
+   *  opened, while it was typed). Sent once for that round, with the entry's own state; the banner does not read it. */
+  typedHeld?: true
 }
 
 /** Where a session stands right now (core/sessions/attention.ts's own type, restated here). This file cannot
@@ -537,6 +558,43 @@ export interface TerminalInfo {
 export interface TerminalBuffer {
   id: string
   buffer: string
+}
+
+/** An Antigravity or OpenCode session the Host started (S5b, note kind `agent`), as the app holds it: its pty is in the
+ *  terminal manager under `id`, the session's `agt_` id, which is also the terminal id the tab types, sizes and reads
+ *  output by (`terminal.write`, `terminal.resize`, `terminal:data`, `terminal:exit`). Read from the pty's note:
+ *  `agentId` is the `ext_` registration it was started from, `title` the one it was given, `conversationId` the agent's
+ *  own conversation when the Host knew it at the adoption. */
+export interface AgentTerminalInfo {
+  id: string
+  agentId: string
+  cwd: string
+  title: string | null
+  conversationId?: string
+}
+
+/** An agent terminal session's state as the Host last pushed it (`agent-terminal-state`). `state` is `working`,
+ *  `waiting` (on a person, with `prompt` when that is a permission or a question) or `unknown`; `alive` is false once
+ *  its pty ended, and true again after a resume. `title` is the agent's own, when its report carried one. `customTitle` is
+ *  the name a person gave the session (release step 7, `agent-rename`), null once it is cleared; absent from an older
+ *  Host, which has none. `model` is the provider and model of an OpenCode session's model profile as the Host says it now
+ *  (Task 12 real run), and its billing when it is one the app knows (a local one's status bar shows no count of tokens),
+ *  null for none; absent for another agent and from an older Host. Two in a row can be the same. */
+export interface AgentTerminalState {
+  id: string
+  state: 'working' | 'waiting' | 'unknown'
+  prompt: 'permission' | 'question' | null
+  alive: boolean
+  title?: string
+  customTitle?: string | null
+  model?: { modelProviderId: string; modelId: string; billingKind?: ModelBillingKind } | null
+}
+
+/** An agent terminal session main holds, with its replay buffer (what `terminal.list` is to a shell) and the state the
+ *  Host last pushed for it, or null before any. */
+export interface AgentTerminalHeld extends AgentTerminalInfo {
+  buffer: string
+  state: AgentTerminalState | null
 }
 
 /** JobTask.checks 의 한 칸 — CheckResult 에서 칩이 그릴 것만. outputTail·startedAt·endedAt 은 싣지 않는다
@@ -715,6 +773,9 @@ export interface JobEvent {
    *  없기 때문이다 — `Task.checks` 는 **마지막 라운드**만 갖고 `checkHistory` 는 통과/실패 수열만
    *  가진다. 지어내지 않는다(설계 §3 의 W4, 그리고 그 대가를 §6 에 적어 두었다). */
   repair?: RepairReason
+  /** `dispatch-started` of an external attempt or review on a model profile (model profiles design 3.7): the model it ran
+   *  on, '<Provider> · <model>' (modelLineOf), from the binding its start recorded. Absent without one. */
+  model?: string
   /** 이 앱이 아직 아는 세션이면 그 id — 클릭하면 그 탭으로 간다. view.ts 의 jobTaskOf 와 같은
    *  판정이고 같은 이유로 주입받는다 */
   sessionId?: string
@@ -775,6 +836,8 @@ export interface JobRow {
    *  앱이 스스로 다시 띄우지 않는 이유는 Run.coordinatorSessionId 의 주석에 있다 — 탭을 닫는 것은
    *  사람의 결정이다. */
   coordinatorMissing?: boolean
+  /** The chat coordinator Astera started ended its first turn without one Astera tool call (Run.coordinatorNoToolsAt). */
+  coordinatorNoTools?: true
   /** 이 Run 이 동시에 열어 둘 Dispatch 수 — Run 이 들고 있는 값을 그대로 옮긴 것이다. 없으면
    *  DEFAULT_CONCURRENCY(core/orchestration/types.ts) 인데, 그 기본값도 여기서 채우지 않는다 —
    *  계산도 기본값도 이 값을 쓰는 쪽(RunDetail.tsx)의 일이라는 이 타입의 관례다.
@@ -786,6 +849,9 @@ export interface JobRow {
   concurrency?: number
   /** The agent profile the Job runs as (Job.agentProfileId), its id; the screen shows its name from the profile list. */
   agentProfileId?: string
+  /** The model profile the Job's OpenCode Tasks run on by default (Job.modelProfileId), its id; the New Task form names it
+   *  from the model profile list (model profiles design 3.7). */
+  modelProfileId?: string
   /** 저장된 값이 아니라 Task 에서 계산된다 — core/orchestration/view.ts 의 outcomeOf */
   outcome: RunOutcome
   done: number
@@ -1067,6 +1133,14 @@ export interface CoreEvents {
    *  projectPath is not the project it is showing; those stay alive in main, unshown, exactly as the
    *  list query already leaves them (see `terminalsWithCreated`). */
   'terminal:created': TerminalInfo
+  /** Main took one of the Host's agent terminal sessions (S5b) into its terminal manager: at a sweep after a start or a
+   *  reconnect, or for the `pty-opened` of a session started or resumed. Sent before its replay is asked for, as
+   *  `terminal:created` is, and again for the same id after a reconnect or a resume. Never `terminal:created`: an agent is
+   *  not one of the bottom panel's shells. `agentTerminal.list` answers the same for a window that mounts later. */
+  'agentTerminal:created': AgentTerminalInfo
+  /** The Host pushed an agent terminal session's state (S5b): every change, and where each stands after a (re)connect.
+   *  Can arrive before that session's `agentTerminal:created`, and for a session main does not hold (an ended one). */
+  'agentTerminal:state': AgentTerminalState
   // The Jobs sidebar's whole snapshot, re-sent on every orchestration state change. Small enough to
   // send whole (one project's Runs and Tasks) and it removes any question of the renderer's copy
   // drifting from main's. Which project it is folded for is the last one orch.list asked about, after
@@ -1289,6 +1363,13 @@ export interface HostHoldings {
   chats: number
 }
 
+/** A folder opened in the explorer without a session, with whether it is there now. */
+export interface ExplorerFolder {
+  path: string
+  missing: boolean
+  unreachable: boolean
+}
+
 /** The contract the renderer sees as window.api. The IPC adapter implements it. */
 export interface CoreApi {
   accounts: {
@@ -1335,6 +1416,12 @@ export interface CoreApi {
       /** The agent profile picked in the new-session dialog (Agent Profiles design §6). Sent without bypassPermissions,
        *  which would otherwise win over the profile's permission. */
       agentProfileId?: string
+      /** Release step 7, Task 5: a new session briefed by the conversation of a history row of any agent (History's
+       *  세션 이어하기 to another agent), by its entry id. Its first prompt is the continue memo: a terminal gets its
+       *  one-line pointer (Codex's through the resume sanitizer), a chat its text. No resume id is used, whatever else
+       *  is sent. Rejects `NO_CONVERSATION: …` when nothing of the conversation could be read and `NOT_FOUND: …` for a
+       *  row the history no longer has, before anything is started. */
+      continueFrom?: { entryId: string }
     }): Promise<SessionInfo>
     write(id: string, data: string): void
     resize(id: string, cols: number, rows: number): void
@@ -1353,6 +1440,13 @@ export interface CoreApi {
     page(req?: HistoryPageRequest): Promise<HistoryPage> // a page of sessions within a project
     projectsPage(req?: HistoryProjectsPageRequest): Promise<HistoryProjectsPage> // a page of projects
     preview(entryId: string): Promise<TranscriptPreview>
+    /** Release step 7, Task 5: the continue memo of a history row, of any agent, for a new session of another agent in
+     *  `cwd`: written to the tab-resume folder; `pointer` is the one line that points at it (a terminal agent's
+     *  `firstPrompt` on `sessions-create`), `text` the memo itself (a chat's first prompt). A deleted account's row is
+     *  read with its folder's provider. `NOT_FOUND`: a row the history does not have; `PROVIDER_UNKNOWN`: a Claude or
+     *  Codex row whose account is neither registered nor left on disk, so its kind is not known; `NO_CONVERSATION`:
+     *  nothing of its conversation could be read. Nothing is to be started for any of them. */
+    continueBrief(entryId: string, cwd: string): Promise<{ pointer: string; text: string } | { error: 'NO_CONVERSATION' | 'NOT_FOUND' | 'PROVIDER_UNKNOWN' }>
     refresh(): Promise<void> // manual fallback when the watcher fails
     /** Deletes those projects transcripts (to the bin). Never touches the project folders themselves.
      *  skipped carries a reason tag per path — the renderer turns it into a sentence. */
@@ -1361,6 +1455,11 @@ export interface CoreApi {
   projects: {
     getDefaultAccount(projectPath: string): Promise<string | null>
     setDefaultAccount(projectPath: string, accountId: string | null): Promise<void>
+    getDefaultAgent(projectPath: string): Promise<DefaultAgent | null>
+    setDefaultAgent(projectPath: string, v: DefaultAgent | null): Promise<void>
+    /** The model profile an OpenCode start in this folder was last remembered with (its `mp_` id), or null. */
+    getDefaultModelProfile(projectPath: string): Promise<string | null>
+    setDefaultModelProfile(projectPath: string, id: string | null): Promise<void>
   }
   worktrees: {
     // Splitting a session off into a git worktree.
@@ -1582,6 +1681,8 @@ export interface CoreApi {
     restore(projectPath: string, id: string): Promise<string> // returns the path actually restored to (uniqueName avoids a name collision)
   }
   scheduler: {
+    // An Antigravity or OpenCode session's schedule under its own id (`agt_` terminal, `acp_` chat). False for an invalid config or an id of the other kind.
+    registerAgent(id: string, schedule: ScheduleConfig, kind: 'terminal' | 'chat'): Promise<boolean>
     disable(sessionId: string): Promise<void> // turn off the schedule of a running session — the banner button
     // What the banner would say for this session right now, or null when it has no live schedule. The
     // 'session:schedState' event is pushed on changes only, so a renderer that mounted after the
@@ -1707,9 +1808,17 @@ export interface CoreApi {
     // External reviewers registered and the one chosen (spec 3.1). The set returns the narrowed value it stored.
     getReviewerSettings(): Promise<ReviewerSettings>
     setReviewerSettings(next: ReviewerSettings): Promise<ReviewerSettings>
-    // Initialize and session/new against a registered reviewer's command, in a temporary folder (spec section 4, Test);
-    // first the version gate of the preset it was added from.
-    testExternalReviewer(reviewer: { command: string; args: string[]; preset?: PresetKey }): Promise<ReviewerProbe>
+    // Initialize and session/new against the saved registration `id` names, in a temporary folder (spec section 4, Test):
+    // first the launch gate (refused, nothing runs, when a person has not confirmed it or a secret is missing), then the
+    // version gate of the preset it was added from.
+    testExternalReviewer(reviewer: { id: string }): Promise<ReviewerProbe>
+    // Registered agents (custom agents design): which are confirmed and which secret names are held (never a value); saving
+    // the settings with secret values and the confirms the person gave (secret values never come back); confirming one
+    // saved registration with what the confirm showed (`shown`, its canonicalOf): main signs it only when the saved one is
+    // that content, and answers `changed` otherwise (ruling R11).
+    agentStates(): Promise<AgentStates>
+    saveAgentRegistrations(next: ReviewerSettings, o: { confirm: string[]; secrets: AgentSecretWrite[] }): Promise<{ settings: ReviewerSettings; states: AgentStates }>
+    confirmAgent(id: string, shown: string): Promise<AgentConfirmAnswer>
     // What an MCP client may do through `astera mcp serve`. See McpAccess.
     getMcpAccess(): Promise<McpAccess>
     setMcpAccess(v: McpAccess): Promise<void>
@@ -1743,6 +1852,11 @@ export interface CoreApi {
     getFirstRunAsked(): Promise<boolean>
     /** It has been put to them. Answering and dismissing are the same thing here: it asks once. */
     markFirstRunAsked(): Promise<void>
+    /** Whether a session has ever been made here. False only on a new install (no settings file); the empty screen's
+     *  first-session guide shows while it is false. */
+    getFirstSessionMade(): Promise<boolean>
+    /** The first session tab appeared. */
+    markFirstSessionMade(): Promise<void>
     /** True once after main's load recovered app-settings.json from a damaged file (settings reset,
      *  permission prompts on); asking clears it. */
     takeRecoveryNotice(): Promise<boolean>
@@ -1777,7 +1891,7 @@ export interface CoreApi {
   }
   files: {
     // The file explorer. Every files.* IPC call goes through assertAllowedPath, which permits only
-    // paths under a session cwd or a history project.
+    // paths under a session cwd, a history project or a folder opened in the explorer (explorer.openFolder).
     list(dirPath: string): Promise<{ name: string; path: string; isDir: boolean }[]>
     read(path: string): Promise<{ content: string; truncated: boolean; binary: boolean }>
     /** 마크다운 프리뷰의 이미지. 바이트를 data URL 로 돌려준다 — read 는 바이너리에 빈 문자열을
@@ -1789,6 +1903,10 @@ export interface CoreApi {
     write(path: string, content: string): Promise<void> // save a file
     watch(root: string): Promise<void> // start or replace the live-update watcher
     unwatch(): Promise<void>
+    /** The current project, watched beside the explorer's root while that root does not hold it (a pinned folder
+     *  elsewhere): its changes arrive on the same 'files:changedBatch'. Start or replace, as watch. */
+    watchProject(root: string): Promise<void>
+    unwatchProject(): Promise<void>
     create(parentDir: string, name: string, isDir: boolean): Promise<string> // returns the created path
     rename(from: string, newName: string): Promise<string> // returns the new path
     // opId (optional, here and on remove/copy/importExternal): the running entry count arrives on
@@ -1867,6 +1985,17 @@ export interface CoreApi {
     status(root: string): Promise<Record<string, GitState> | null>
     watch(root: string): Promise<void> // start or replace watching the git dir's index and HEAD — emits 'git:changed'
     unwatch(): Promise<void>
+  }
+  /** The folders the person opened in the explorer without a session. Only main's folder dialog adds one; the
+   *  path guard allows the paths under a listed folder. */
+  explorer: {
+    /** The opened folders, most recently used first. */
+    folders(): Promise<ExplorerFolder[]>
+    /** main's folder dialog; the chosen folder, or null when cancelled. The only way to add an opened folder. */
+    openFolder(): Promise<string | null>
+    /** Refuses a path not on the list. */
+    forgetFolder(path: string): Promise<void>
+    useFolder(path: string): Promise<void>
   }
   /** The Git panel (git panel design §2). A root is a work tree top main answered (repoOf, workTrees, opened, openRepo);
    *  any other root is refused unless the path guard allows it. Reads answer null when git cannot. */
@@ -2074,6 +2203,29 @@ export interface CoreApi {
     write(id: string, data: string): void
     resize(id: string, cols: number, rows: number): void
     close(id: string): Promise<void>
+  }
+  /** The Host's agent terminal sessions main holds (S5b): typed into, sized and read on `terminal` above by their
+   *  session id. */
+  agentTerminal: {
+    /** Every one main holds now, with its replay buffer and last state: for a window that mounts after their
+     *  `agentTerminal:created` went out (a restart takes them back before the renderer listens). */
+    list(): Promise<AgentTerminalHeld[]>
+  }
+  /** The Host's agent list with each agent's state (agents-list), for the agents tab; main asks, the renderer never sends
+   *  the Host command. */
+  agentList: {
+    read(): Promise<{ ok: true; rows: AgentRow[] } | { ok: false; error: string }>
+  }
+  /** Where Antigravity and OpenCode are, as main last searched (S5c). `state` starts no search; `refresh` runs one. */
+  agentAccounts: {
+    state(): Promise<AgentDetection>
+    /** Main's memory as it stands, without waiting for a search under way as `state` does (ruling R17: the entry gate's
+     *  question at once). An absolute command answers by its file, a bare preset name as not found until a search found it.
+     *  Starts no search and runs nothing. */
+    peek(): Promise<AgentDetection>
+    refresh(): Promise<AgentDetection>
+    /** Antigravity's last quota per registration, as the Host kept it in the profile; empty when it kept none. */
+    usage(): Promise<AgentUsageStore>
   }
 }
 
@@ -2366,13 +2518,17 @@ export type PluginSource = { path: string } | { npm: string }
 /** What the Host answered a job-source command, as the plugins' answers are. */
 export type SourcesCallAnswer = PluginsCallAnswer
 
+/** Who coordinates a Job made from a source: a Claude or Codex account, or a registered Antigravity or OpenCode agent and
+ *  the worker account the work it hands to Claude or Codex starts on (release step 2). The Host's run-create checks it. */
+export type SourceJobCoordinator = { coordinatorAccount: string } | { coordinatorAgent: string; workerAccount?: string; coordinatorLimitResume?: AgentLimitChoice; coordinatorKind?: 'chat' }
+
 /** The Jobs view's "+ From a source" (plugin Phase 4c): the Host's job-source commands, as the app, and no other. A
  *  project is named by its folder; main finds its id. */
 export interface SourcesApi {
   list(): Promise<SourcesCallAnswer>
   items(a: { source: string; projectPath: string; query?: string; cursor?: string }): Promise<SourcesCallAnswer>
   show(a: { source: string; item: string; projectPath: string }): Promise<SourcesCallAnswer>
-  create(a: { source: string; item: string; projectPath: string; coordinatorAccount: string; convergence?: boolean; githubLifecycle?: boolean }): Promise<SourcesCallAnswer>
+  create(a: { source: string; item: string; projectPath: string; convergence?: boolean; githubLifecycle?: boolean } & SourceJobCoordinator): Promise<SourcesCallAnswer>
 }
 
 /** Settings › Plugins (plugin runtime design slice 2d): the Host's `plugins-*` commands the tab uses, as the app, and
@@ -2508,6 +2664,25 @@ export interface AgentProfilesApi {
   sandboxDefaultRemove(profileId: string, accountId: string): Promise<PluginsCallAnswer>
 }
 
+/** Settings and the session forms' way to the model profiles (a named model an OpenCode session can run on): the Host's
+ *  `model-profiles-*` commands, as the app. A refusal carries the Host's `reason` (name-taken, url-invalid, ...), and a
+ *  failed `models` or `check` the code MODEL_PROFILE_CHECK_FAILED with its `reason`. Saving or listing makes no network
+ *  call; only `models` and `check` reach an Ollama. */
+export interface ModelProfilesApi {
+  /** `{ profiles, allowedEndpoints }` */
+  list(): Promise<PluginsCallAnswer>
+  create(fields: ModelProfileInput): Promise<PluginsCallAnswer>
+  update(id: string, changes: Partial<ModelProfileInput>): Promise<PluginsCallAnswer>
+  archive(id: string): Promise<PluginsCallAnswer>
+  restore(id: string): Promise<PluginsCallAnswer>
+  /** The models an Ollama at `baseUrl` has: `{ models }`. */
+  models(baseUrl: string): Promise<PluginsCallAnswer>
+  /** Whether a stored profile (`id`), or a model not stored yet (`baseUrl` and `modelId`), can be used: `{ ok: true }`. */
+  check(args: { id: string } | { baseUrl: string; modelId: string }): Promise<PluginsCallAnswer>
+  /** The endpoints the person allowed beyond the local default. */
+  setEndpoints(endpoints: string[]): Promise<PluginsCallAnswer>
+}
+
 /** What Audit Logs asks for (observe mode design §8, §11): audit-list's and audit-summary's filters, the period's start,
  *  and the next page's cursor as audit-list's `next` gives it. */
 export interface AuditQuery {
@@ -2550,7 +2725,7 @@ export interface AuditApi {
  *  last row's `at` and `id`. */
 export interface CredentialUsesQuery {
   entryId?: string
-  provider?: 'mcp' | 'github'
+  provider?: 'mcp' | 'github' | 'agent'
   sessionId?: string
   until?: string
   beforeId?: string
@@ -2728,6 +2903,9 @@ export type RendererApi = CoreApi & {
    *  convention. Do not fix it with `/// <reference types="node" />`: that drags the entire node
    *  global into the web compilation unit.) */
   platform: string
+  /** This computer's CPU architecture (process.arch), a string for the reason `platform` is one: Settings › 에이전트 목록's
+   *  이 PC line names it beside the OS. */
+  arch: string
   win: WindowApi
   app: AppControlApi
   keys: KeysApi
@@ -2738,6 +2916,7 @@ export type RendererApi = CoreApi & {
   extensions: ExtensionsApi
   /** Settings › Agent profiles and the profile pickers: the Host's agent profiles, as the app. */
   agentProfiles: AgentProfilesApi
+  modelProfiles: ModelProfilesApi
   /** Settings › Security & Access and Run detail's token totals: the Host's observe rules, records and tokens, as the app. */
   audit: AuditApi
   /** Settings › Security & Access › Credentials and Audit Logs' credential uses: the Host's Credentials list, as the app. */
@@ -2889,6 +3068,8 @@ export type RendererApi = CoreApi & {
      *  nothing to open. */
     listPermissionModes(sessionId: string): Promise<PermissionModeChoice[]>
     listModels(sessionId: string): Promise<ModelDescriptor[]>
+    /** The `/` rows the session offers; [] when it has none (a Codex chat, an adopted session with no saved list). */
+    listCommands(sessionId: string): Promise<SlashRow[]>
     /** The model this session's own settings choose, or null when they choose none.
      *
      *  What the composer names before the first turn. A chat session is launched without `--model`, so

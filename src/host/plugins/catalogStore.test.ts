@@ -696,3 +696,58 @@ describe('a cancelled package download', () => {
     expect(await fs.readFile(await store.download(v))).toEqual(ARTIFACT)
   })
 })
+
+// A check that lost its rename to a file Windows held open for a moment (a scanner, another reader of the copy) changed
+// nothing until the next check: the CI run that found it waited ten seconds for an index it had already read.
+describe('the copy and the floor are written through a rename Windows may refuse for a moment', () => {
+  for (const target of ['catalog-cache.json', 'catalog-floor.json']) {
+    it(`a refresh still lands when the first rename onto ${target} is refused as busy`, async () => {
+      const store = createCatalogStore({ root, now: () => 0 })
+      await store.setSource(SOURCE(await publish(indexText({ sequence: 7 }))))
+      const realRename = fs.rename.bind(fs)
+      let refused = 0
+      const spy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+        if (refused === 0 && path.basename(String(to)) === target) {
+          refused++
+          throw Object.assign(new Error(`EPERM: operation not permitted, rename '${String(from)}'`), { code: 'EPERM' })
+        }
+        return realRename(from, to)
+      })
+      try {
+        expect(await store.refresh()).toEqual({ ok: true })
+      } finally {
+        spy.mockRestore()
+      }
+      expect(refused).toBe(1)
+      expect((await store.current()).catalog?.sequence).toBe(7)
+      expect((await fs.readdir(root)).filter((f) => f.endsWith('.tmp'))).toEqual([])
+    })
+  }
+
+  it('a download still lands when the first rename onto the package is refused as busy', async () => {
+    const store = createCatalogStore({ root, now: () => 0 })
+    await store.setSource(SOURCE(await publish(indexText())))
+    expect(await store.refresh()).toEqual({ ok: true })
+    const c = await store.current()
+    if (!c.catalog) throw new Error('no catalog')
+    const v = c.catalog.plugins[0].versions[0]
+    const realRename = fs.rename.bind(fs)
+    let refused = 0
+    const spy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (refused === 0 && String(to).endsWith(`${SHA}.tgz`)) {
+        refused++
+        throw Object.assign(new Error(`EPERM: operation not permitted, rename '${String(from)}'`), { code: 'EPERM' })
+      }
+      return realRename(from, to)
+    })
+    let file: string
+    try {
+      file = await store.download(v)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(refused).toBe(1)
+    expect(await fs.readFile(file)).toEqual(ARTIFACT)
+    expect((await fs.readdir(path.dirname(file))).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
+})

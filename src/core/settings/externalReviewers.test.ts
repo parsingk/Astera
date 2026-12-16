@@ -8,6 +8,7 @@ import {
   OPENCODE_MIN_VERSION,
   REVIEWER_PRESETS,
   chosenReviewer,
+  narrowedReviewerSettings,
   newExternalReviewerId,
   presetOf,
   reviewerSettingsOf
@@ -31,6 +32,13 @@ const of = (externalReviewers: unknown, reviewBy?: unknown): ReturnType<typeof r
   reviewerSettingsOf({ externalReviewers, reviewBy })
 
 describe('reviewerSettingsOf', () => {
+  it('keeps source detected or manual and hidden true, and drops any other value of them', () => {
+    const base = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const }
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, source: 'detected', hidden: true }] }).reviewers).toEqual([{ ...base, source: 'detected', hidden: true }])
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, source: 'manual' }] }).reviewers).toEqual([{ ...base, source: 'manual' }])
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, source: 'auto', hidden: 'yes' }] }).reviewers).toEqual([base])
+    expect(reviewerSettingsOf({ externalReviewers: [{ ...base, hidden: false }] }).reviewers).toEqual([base])
+  })
   it('is empty for a missing object, missing fields or the wrong shapes', () => {
     expect(reviewerSettingsOf(null)).toEqual(EMPTY_REVIEWER_SETTINGS)
     expect(reviewerSettingsOf({})).toEqual({ reviewers: [], reviewBy: null })
@@ -107,6 +115,63 @@ describe('reviewerSettingsOf', () => {
     expect(reviewerSettingsOf([] as unknown as Record<string, unknown>)).toEqual(EMPTY_REVIEWER_SETTINGS)
     expect(of([[entry()]]).reviewers).toEqual([])
   })
+  // Model profiles design 3.7 (Ruling 18): the reviewer's model profile is kept only as a profile id beside a reviewBy
+  it('keeps reviewByModelProfile only when it is a model profile id and a reviewer is chosen', () => {
+    const oc = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_0000c0de', reviewByModelProfile: 'mp_0123456789ab' })).toMatchObject({
+      reviewBy: 'ext_0000c0de',
+      reviewByModelProfile: 'mp_0123456789ab'
+    })
+    for (const bad of ['gpt', 'mp_0123', 'mp_0123456789AB', 7, {}])
+      expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_0000c0de', reviewByModelProfile: bad }), String(bad)).not.toHaveProperty('reviewByModelProfile')
+    // No reviewer chosen, or one that is not registered: nothing to review on it
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewByModelProfile: 'mp_0123456789ab' })).toEqual({ reviewers: [oc], reviewBy: null })
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_99999999', reviewByModelProfile: 'mp_0123456789ab' })).toEqual({ reviewers: [oc], reviewBy: null })
+  })
+  // Final review M6: a reviewer registration whose preset is no longer OpenCode (or another reviewer's) hides the field, so
+  // a profile stored beside it could never be cleared and would make every review UNSUPPORTED: it is not read
+  it('drops reviewByModelProfile when Settings\' reviewer is not an OpenCode registration', () => {
+    const oc = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    const gemini = entry({ id: 'ext_0000ce11' })
+    // The same id, its command changed to another agent's since the profile was picked
+    const changed = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'gemini', args: ['--acp'], preset: 'opencode' })
+    expect(reviewerSettingsOf({ externalReviewers: [oc, gemini], reviewBy: 'ext_0000ce11', reviewByModelProfile: 'mp_0123456789ab' })).toEqual({ reviewers: [oc, gemini], reviewBy: 'ext_0000ce11' })
+    expect(reviewerSettingsOf({ externalReviewers: [changed], reviewBy: 'ext_0000c0de', reviewByModelProfile: 'mp_0123456789ab' })).not.toHaveProperty('reviewByModelProfile')
+    // An OpenCode registered by its own path is still OpenCode
+    const byPath = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'C:\\tools\\opencode.exe', args: ['acp'] })
+    expect(reviewerSettingsOf({ externalReviewers: [byPath], reviewBy: 'ext_0000c0de', reviewByModelProfile: 'mp_0123456789ab' }).reviewByModelProfile).toBe('mp_0123456789ab')
+  })
+  // Model profiles design 3.11 (controller ruling 19): 다른 모델 요구 under Settings › 검토자, for every reviewer, so kept
+  // with no reviewer chosen too; only true is kept, and an older build's file (no key) reads as off
+  it('keeps reviewRequireDifferentModel only as true, with or without a reviewer chosen', () => {
+    const oc = entry({ id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    expect(reviewerSettingsOf({ reviewRequireDifferentModel: true })).toEqual({ reviewers: [], reviewBy: null, reviewRequireDifferentModel: true })
+    expect(reviewerSettingsOf({ externalReviewers: [oc], reviewBy: 'ext_0000c0de', reviewRequireDifferentModel: true })).toMatchObject({
+      reviewBy: 'ext_0000c0de',
+      reviewRequireDifferentModel: true
+    })
+    for (const bad of [false, 'true', 1, null, {}])
+      expect(reviewerSettingsOf({ externalReviewers: [oc], reviewRequireDifferentModel: bad }), String(bad)).toEqual({ reviewers: [oc], reviewBy: null })
+    expect(reviewerSettingsOf({ externalReviewers: [oc] })).not.toHaveProperty('reviewRequireDifferentModel')
+  })
+})
+
+// What a save keeps (AppSettingsStore.setReviewerSettings, and what the app signs before it saves: agentRegistrations.ts)
+describe('narrowedReviewerSettings', () => {
+  const oc = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' as const }
+  it('keeps what reviewerSettingsOf would read back from the saved file', () => {
+    const v = { reviewers: [entry(), entry({ id: 'bad' }), oc], reviewBy: oc.id, reviewByModelProfile: 'mp_0123456789ab', reviewRequireDifferentModel: true as const }
+    expect(narrowedReviewerSettings(v as never)).toEqual({ reviewers: [entry(), oc], reviewBy: oc.id, reviewByModelProfile: 'mp_0123456789ab', reviewRequireDifferentModel: true })
+    expect(narrowedReviewerSettings({ reviewers: [entry()], reviewBy: 'ext_ffffffff' } as never)).toEqual({ reviewers: [entry()], reviewBy: null })
+  })
+  it('drops a secret value a caller put on a secret variable', () => {
+    const r = entry({ env: [{ name: 'K', secret: true, value: 'sk-leak' }] })
+    expect(JSON.stringify(narrowedReviewerSettings({ reviewers: [r], reviewBy: null } as never))).not.toContain('sk-leak')
+  })
+  it('never throws, whatever it is given', () => {
+    for (const bad of [null, undefined, 5, 'x', [], { reviewers: 'x' }])
+      expect(narrowedReviewerSettings(bad as never), String(bad)).toEqual({ reviewers: [], reviewBy: null })
+  })
 })
 
 describe('helpers', () => {
@@ -121,11 +186,24 @@ describe('helpers', () => {
     expect(chosenReviewer(EMPTY_REVIEWER_SETTINGS)).toBeNull()
     expect(chosenReviewer({ reviewers: s.reviewers, reviewBy: null })).toBeNull()
   })
+  // R8 (2026-12-12): a Task with 검토 ticked and no reviewer of its own is reviewed by Settings > 검토자's choice, and that
+  // choice can be the Antigravity or OpenCode registration the agent search made, as it can be any registered reviewer
+  it('Settings’ choice can be a detected Antigravity or OpenCode registration, kept through the settings file', () => {
+    const agy = { id: 'ext_00000001', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity', source: 'detected' }
+    const oc = { id: 'ext_00000002', name: 'OpenCode', command: 'C:\\npm\\opencode.cmd', args: ['acp'], preset: 'opencode', source: 'detected' }
+    for (const pick of [agy, oc]) {
+      const s = reviewerSettingsOf({ externalReviewers: [agy, oc], reviewBy: pick.id })
+      expect(s.reviewBy).toBe(pick.id)
+      expect(chosenReviewer(s)).toMatchObject({ id: pick.id, preset: pick.preset })
+    }
+  })
   it('presets are exact', () => {
     expect(REVIEWER_PRESETS).toEqual([
       { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
       { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'] },
-      { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } }
+      { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
+      { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
+      { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } }
     ])
   })
   it('starts OpenCode from 1.19.6, the version the real start check passed (batch C Task 15)', () => {
@@ -135,6 +213,8 @@ describe('helpers', () => {
     expect(of([entry({ name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })]).reviewers[0].preset).toBe('opencode')
     expect(of([entry({ preset: 'cursor' })]).reviewers[0]).not.toHaveProperty('preset')
     expect(of([entry({ preset: 3 })]).reviewers[0]).not.toHaveProperty('preset')
+    expect(of([entry({ name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness' })]).reviewers[0].preset).toBe('deepseek-harness')
+    expect(of([entry({ name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' })]).reviewers[0].preset).toBe('antigravity')
   })
 })
 
@@ -148,6 +228,14 @@ describe('presetOf', () => {
     expect(presetOf({ command: '/usr/local/bin/opencode', args: ['acp', '--port', '0'] })).toBe('opencode')
     expect(presetOf({ command: 'OpenCode.exe', args: ['acp'] })).toBe('opencode')
     expect(presetOf({ command: 'gemini', args: ['--acp'] })).toBe('gemini')
+  })
+  it('recognises Antigravity and DeepSeek Harness by program and every preset argument', () => {
+    expect(presetOf({ command: 'agy', args: ['acp'] })).toBe('antigravity')
+    expect(presetOf({ command: 'C:\\Users\\x\\AppData\\Local\\agy\\bin\\agy.exe', args: ['acp'] })).toBe('antigravity')
+    expect(presetOf({ command: 'dsh', args: ['--profile', 'acp'] })).toBe('deepseek-harness')
+    expect(presetOf({ command: 'dsh', args: ['--profile', 'acp', '--verbose'] })).toBe('deepseek-harness')
+    expect(presetOf({ command: 'dsh', args: ['web'] })).toBeNull()
+    expect(presetOf({ command: 'dsh', args: ['--profile'] })).toBeNull()
   })
   it('does not take a stored key over a command that is another program', () => {
     expect(presetOf({ command: 'gemini', args: ['--acp'], preset: 'opencode' })).toBe('gemini')
@@ -168,6 +256,15 @@ describe('readReviewerSettings', () => {
     await fs.writeFile(file(), JSON.stringify({ externalReviewers: [entry()], reviewBy: 'ext_0123abcd' }))
     expect((await readReviewerSettings(file())).reviewBy).toBe('ext_0123abcd')
   })
+  it('reads 다른 모델 요구 the app saved', async () => {
+    await fs.writeFile(file(), JSON.stringify({ reviewRequireDifferentModel: true }))
+    expect(await readReviewerSettings(file())).toEqual({ reviewers: [], reviewBy: null, reviewRequireDifferentModel: true })
+  })
+  it("reads the reviewer's model profile the app saved", async () => {
+    const oc = entry({ name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' })
+    await fs.writeFile(file(), JSON.stringify({ externalReviewers: [oc], reviewBy: 'ext_0123abcd', reviewByModelProfile: 'mp_0123456789ab' }))
+    expect((await readReviewerSettings(file())).reviewByModelProfile).toBe('mp_0123456789ab')
+  })
   it('is empty for a valid file that does not name the fields', async () => {
     await fs.writeFile(file(), JSON.stringify({ theme: 'dark' }))
     expect(await readReviewerSettings(file())).toEqual(EMPTY_REVIEWER_SETTINGS)
@@ -184,5 +281,11 @@ describe('readReviewerSettings', () => {
     await fs.rm(file())
     await fs.mkdir(file())
     await expect(readReviewerSettings(file())).rejects.toThrow(/could not be read/)
+  })
+
+  it('reads env through reviewerSettingsOf and leaves it out when empty', () => {
+    const s = reviewerSettingsOf({ externalReviewers: [{ id: 'ext_0000000a', name: 'A', command: 'C:\\a.exe', args: [], env: [{ name: 'K', secret: false, value: 'v' }, { name: 'ASTERA_X', secret: false, value: 'v' }] }] })
+    expect(s.reviewers[0].env).toEqual([{ name: 'K', secret: false, value: 'v' }])
+    expect('env' in reviewerSettingsOf({ externalReviewers: [{ id: 'ext_0000000b', name: 'B', command: 'C:\\b.exe', args: [], env: [] }] }).reviewers[0]).toBe(false)
   })
 })

@@ -71,6 +71,8 @@ const EVENT_CHANNELS = [
   'terminal:data',
   'terminal:exit',
   'terminal:created',
+  'agentTerminal:created',
+  'agentTerminal:state',
   'orch:state',
   'orch:host',
   'host:driver',
@@ -117,12 +119,17 @@ const api = {
     page: invoke('history.page'),
     projectsPage: invoke('history.projectsPage'),
     preview: invoke('history.preview'),
+    continueBrief: invoke('history.continueBrief'),
     refresh: invoke('history.refresh'),
     deleteProjects: invoke('history.deleteProjects')
   },
   projects: {
     getDefaultAccount: invoke('projects.getDefaultAccount'),
-    setDefaultAccount: invoke('projects.setDefaultAccount')
+    setDefaultAccount: invoke('projects.setDefaultAccount'),
+    getDefaultAgent: invoke('projects.getDefaultAgent'),
+    setDefaultAgent: invoke('projects.setDefaultAgent'),
+    getDefaultModelProfile: invoke('projects.getDefaultModelProfile'),
+    setDefaultModelProfile: invoke('projects.setDefaultModelProfile')
   },
   worktrees: {
     list: invoke('worktrees.list'),
@@ -228,6 +235,7 @@ const api = {
     restore: invoke('localHistory.restore')
   },
   scheduler: {
+    registerAgent: invoke('scheduler.registerAgent'),
     disable: invoke('scheduler.disable'),
     state: invoke('scheduler.state')
   },
@@ -285,6 +293,9 @@ const api = {
     getReviewerSettings: invoke('settings.getReviewerSettings'),
     setReviewerSettings: invoke('settings.setReviewerSettings'),
     testExternalReviewer: invoke('settings.testExternalReviewer'),
+    agentStates: invoke('settings.agentStates'),
+    saveAgentRegistrations: invoke('settings.saveAgentRegistrations'),
+    confirmAgent: invoke('settings.confirmAgent'),
     getMcpAccess: invoke('settings.getMcpAccess'),
     setMcpAccess: invoke('settings.setMcpAccess'),
     getMcpSessions: invoke('settings.getMcpSessions'),
@@ -303,6 +314,8 @@ const api = {
     setTheme: invoke('settings.setTheme'),
     getFirstRunAsked: invoke('settings.getFirstRunAsked'),
     markFirstRunAsked: invoke('settings.markFirstRunAsked'),
+    getFirstSessionMade: invoke('settings.getFirstSessionMade'),
+    markFirstSessionMade: invoke('settings.markFirstSessionMade'),
     takeRecoveryNotice: invoke('settings.takeRecoveryNotice'),
     getDefaultSessionKind: invoke('settings.getDefaultSessionKind'),
     setDefaultSessionKind: invoke('settings.setDefaultSessionKind')
@@ -331,6 +344,8 @@ const api = {
     write: invoke('files.write'),
     watch: invoke('files.watch'),
     unwatch: invoke('files.unwatch'),
+    watchProject: invoke('files.watchProject'),
+    unwatchProject: invoke('files.unwatchProject'),
     create: invoke('files.create'),
     rename: invoke('files.rename'),
     move: invoke('files.move'),
@@ -356,6 +371,12 @@ const api = {
     status: invoke('git.status'),
     watch: invoke('git.watch'),
     unwatch: invoke('git.unwatch')
+  },
+  explorer: {
+    folders: invoke('explorer.folders'),
+    openFolder: invoke('explorer.openFolder'),
+    forgetFolder: invoke('explorer.forgetFolder'),
+    useFolder: invoke('explorer.useFolder')
   },
   gitPanel: {
     probe: invoke('gitPanel.probe'),
@@ -449,6 +470,18 @@ const api = {
     write: fire('terminal.write'),
     resize: fire('terminal.resize'),
     close: invoke('terminal.close')
+  },
+  agentTerminal: {
+    list: invoke('agentTerminal.list')
+  },
+  agentList: {
+    read: invoke('agentList.read')
+  },
+  agentAccounts: {
+    state: invoke('agentAccounts.state'),
+    peek: invoke('agentAccounts.peek'),
+    refresh: invoke('agentAccounts.refresh'),
+    usage: invoke('agentAccounts.usage')
   },
   system: {
     pickFolder: invoke('system.pickFolder'),
@@ -592,6 +625,17 @@ const api = {
     sandboxReadiness: invoke('agentProfiles.sandboxReadiness'),
     sandboxDefaultRemove: invoke('agentProfiles.sandboxDefaultRemove')
   },
+  // Model profiles (a named model an OpenCode session can run on): the Host's profiles, through main's route
+  modelProfiles: {
+    list: invoke('modelProfiles.list'),
+    create: invoke('modelProfiles.create'),
+    update: invoke('modelProfiles.update'),
+    archive: invoke('modelProfiles.archive'),
+    restore: invoke('modelProfiles.restore'),
+    models: invoke('modelProfiles.models'),
+    check: invoke('modelProfiles.check'),
+    setEndpoints: invoke('modelProfiles.setEndpoints')
+  },
   // Settings › Security & Access and Run detail's token totals (observe mode design §11): the Host's observe rules,
   // records and tokens, through main's route
   audit: {
@@ -721,11 +765,13 @@ const api = {
     setUnattendedPermission: invoke('chat.setUnattendedPermission'),
     listPermissionModes: invoke('chat.listPermissionModes'),
     listModels: invoke('chat.listModels'),
+    listCommands: invoke('chat.listCommands'),
     configuredModel: invoke('chat.configuredModel'),
     state: invoke('chat.state'),
     retryWithBypass: invoke('chat.retryWithBypass')
   },
   platform: process.platform,
+  arch: process.arch,
   win: {
     minimize: () => ipcRenderer.send('win.minimize'),
     maximizeToggle: () => ipcRenderer.send('win.maximizeToggle'),

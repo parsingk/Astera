@@ -1,8 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { ProjectSummary } from '../../../core/types'
-import { ProjectRow, ScanStatus } from './HistoryBrowser'
+import type { HistoryEntry, ProjectSummary } from '../../../core/types'
+import { ProjectRow, ScanStatus, SessionRow, TranscriptPreviewModal } from './HistoryBrowser'
+import { AgentBadge, ProviderBadge } from './ProviderBadge'
+import { assistantLabel } from '../lib/agentHistory'
 
 // UnderstandingView.test.ts 와 같은 이유 — I18nProvider 의 효과는 renderToStaticMarkup 에서 돌지
 // 않고 실제 window.api 도 없다. 훅을 갈아 끼우면 jsdom 없이 진짜 렌더를 볼 수 있다.
@@ -64,5 +66,86 @@ describe('ScanStatus — Codex 기록을 처음 훑는 동안', () => {
   it('끝났거나 소식이 없으면 아무것도 그리지 않는다', () => {
     expect(renderToStaticMarkup(React.createElement(ScanStatus, { scan: { active: false, done: 340, total: 340 } }))).toBe('')
     expect(renderToStaticMarkup(React.createElement(ScanStatus, { scan: null }))).toBe('')
+  })
+})
+
+const claudeEntry: HistoryEntry = {
+  id: 'a1:s1',
+  accountId: 'a1',
+  sessionId: 's1',
+  projectPath: 'D:/work/astera',
+  title: '쿠폰 오류',
+  updatedAt: '2026-12-12T01:00:00.000Z',
+  filePath: 'D:/x.jsonl',
+  awaitingReply: false,
+  rootUuid: null
+}
+const agentEntry: HistoryEntry = { ...claudeEntry, id: 'agent:antigravity:c1', accountId: 'agent:antigravity', filePath: '', agent: { kind: 'antigravity', store: 'agy', steps: 14 } }
+const renderRow = (entry: HistoryEntry): string =>
+  renderToStaticMarkup(React.createElement(SessionRow, { entry, account: undefined, unread: false, onOpenPreview: () => {}, onResume: () => {} }))
+
+describe('SessionRow', () => {
+  // The person's rule: a row that existed before keeps its form. An agent row is a Claude/Codex row with the agent's logo
+  // in the place of the account's badge: title, time, resume button, the same tooltip. The agent has no colour, so the
+  // dot keeps its place with nothing drawn (as in Settings > Accounts), and the logo and title line up with the badge and
+  // title of the Claude/Codex rows (the screen check: they started 14 px to the left).
+  it('draws an agent row as a Claude/Codex row: the dot’s place kept with nothing drawn, its logo in the badge’s place', () => {
+    const agentHtml = renderRow(agentEntry)
+    const agentLogo = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'antigravity' }))
+    const hiddenDot = '<span class="color-dot" style="visibility:hidden"></span>'
+    const dotAndBadge = '<span class="color-dot" style="background:#888"></span>' + renderToStaticMarkup(React.createElement(ProviderBadge, { provider: undefined }))
+    expect(agentHtml).toContain(`<li class="session-row" title="${/title="([^"]*)"/.exec(agentHtml)?.[1] ?? ''}">${hiddenDot}${agentLogo}<span class="entry-title">`)
+    expect(agentHtml.replace(hiddenDot + agentLogo, dotAndBadge)).toBe(renderRow(claudeEntry))
+  })
+
+  it('reads only the time in the row\'s meta and "<title> · <time>" in its tooltip, with no agent name or step count', () => {
+    const sub = (h: string): string => /<span class="entry-sub">([^<]*)<\/span>/.exec(h)?.[1] ?? ''
+    const tip = (h: string): string => /<li class="session-row" title="([^"]*)"/.exec(h)?.[1] ?? ''
+    for (const e of [agentEntry, { ...agentEntry, agent: { kind: 'opencode' as const, store: 'opencode-v2' as const } }]) {
+      const html = renderRow(e)
+      expect(sub(html)).toBe(sub(renderRow(claudeEntry)))
+      expect(tip(html)).toBe(tip(renderRow(claudeEntry)))
+      expect(html).not.toContain('Antigravity ·')
+      expect(html).not.toContain('OpenCode ·')
+      expect(html).not.toContain('history.agent.steps')
+    }
+  })
+
+  it('leaves a Claude row as it was, and draws each agent row with its own logo', () => {
+    const html = renderRow(claudeEntry)
+    expect(html).toContain('color-dot')
+    expect(html).toContain('provider-badge claude')
+    expect(renderRow(agentEntry)).toContain('provider-badge antigravity')
+    expect(renderRow({ ...agentEntry, agent: { kind: 'opencode', store: 'opencode-v2' } })).toContain('provider-badge opencode')
+  })
+})
+
+describe('TranscriptPreviewModal', () => {
+  const preview = { entryId: 'a1:s1', messages: [{ role: 'user' as const, text: 'hi' }, { role: 'assistant' as const, text: 'PONG' }], truncated: false }
+  const render = (speaker: string, p = preview): string =>
+    renderToStaticMarkup(React.createElement(TranscriptPreviewModal, { preview: p, speaker, onClose: () => {} }))
+  // The window as it was before the agents came: heading, the turns, one close button. Only the speaker's name follows the row.
+  const before = (speaker: string): string =>
+    '<div class="modal-backdrop"><div class="modal preview"><h2>history.entry.preview </h2><div class="preview-scroll">' +
+    '<p class="msg user"><b>history.preview.me</b> hi</p>' +
+    `<p class="msg assistant"><b>${speaker}</b> PONG</p>` +
+    '</div><div class="row right"><button>common.close</button></div></div></div>'
+
+  it('is the same window for an agent row as for a Claude or Codex row: no hint line and no continue button', () => {
+    expect(render('Claude')).toBe(before('Claude'))
+    expect(render('Antigravity')).toBe(before('Antigravity'))
+    expect(render('OpenCode')).toBe(before('OpenCode'))
+    expect(render('Antigravity')).not.toContain('modal-hint')
+    expect(render('Antigravity')).not.toContain('primary')
+  })
+
+  it('names Codex for a Codex row, Claude for a Claude row and the agent for an agent row', () => {
+    expect(render(assistantLabel(claudeEntry, 'codex'))).toContain('<b>Codex</b> PONG')
+    expect(render(assistantLabel(claudeEntry, 'claude'))).toContain('<b>Claude</b> PONG')
+    expect(render(assistantLabel(agentEntry, undefined))).toContain('<b>Antigravity</b> PONG')
+  })
+
+  it('keeps the truncated note in the heading', () => {
+    expect(render('Claude', { ...preview, truncated: true })).toContain('<h2>history.entry.preview history.preview.truncated</h2>')
   })
 })

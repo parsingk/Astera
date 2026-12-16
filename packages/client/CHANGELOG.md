@@ -3,6 +3,52 @@
 `@astera-app/client` is versioned apart from the Astera app. [docs/sdk.md](https://github.com/parsingk/Astera/blob/main/docs/sdk.md)
 is the guide.
 
+## 0.9.0
+
+- `agents.list`, `agents.inspect` and `agents.eligible`: which agents Astera knows, what each can do and has been
+  verified for, and which can take a role (worker, reviewer or coordinator) in a Run, with the reason when one cannot.
+  Read only; installing is asked only by `astera agents doctor`, which no SDK method sends. `agents.eligible` entries
+  carry `statusReason`, the reason for a status other than `supported` (apart from `reason`, why an entry is not
+  eligible).
+- `tasks.delegate`, `tasks.result`, `tasks.revise`, `tasks.review` and `tasks.cancel`: a coordinator hands a Task with
+  acceptance criteria to any eligible agent, reads what it came to (the agent's report kept apart from what Astera
+  observed), asks for a follow-up revision, puts the current revision before a chosen eligible reviewer, and stops the
+  work. Each of the writes takes an idempotency `key` where it is retried. `tasks.delegate` takes `validate`, the checks
+  the result must pass, as `tasks.add` takes them.
+- `pickTask` drops `delegation.key` from every published Task: a Task's `delegation` is `{ by, at }` and the caller's
+  idempotency key stays on the Host.
+- `CollaborationResult`: the fields only an attempt has (`attempt`, `agentId`, `instance`, `modelProviderId`,
+  `sessionId`, `report`, the commits, `review` and `refs.diff`) are now optional, since a Task cancelled before its
+  first attempt has none. A type widening for readers: code that read them as always present now handles `undefined`.
+  `modelProviderId` is any provider's id rather than only `'unknown'`, and `modelProfileId` and `modelProfileName` name
+  the model profile an attempt ran on.
+- `tasks.create` takes an optional `reviewer` (an account id or an external agent id that `agents.eligible` lists as
+  eligible to review in that Run): every review of the Task uses it. A Host without the `task-reviewer` feature
+  refuses it with `VERSION_MISMATCH` rather than dropping it.
+- An agent coordinator: `jobs.create` takes `coordinator: { agentId, workerAccountId? }`, a registered Antigravity or
+  OpenCode agent (its `ext_` id) that coordinates the Job's Runs, with the Claude or Codex account its workers run on.
+  A Host without the `agent-coordinator` feature refuses it with `VERSION_MISMATCH`. A Job reads `coordinatorAgentId`,
+  `coordinatorAgentKind` (`'chat'` when the agent coordinates from a chat session) and `workerAccountId`, and a Task
+  added to such a Job without accounts runs on its worker account.
+- Model profiles: a Job's and a Task's `modelProfileId` (an `mp_` id) is the OpenCode model profile its external agent
+  Tasks run on, and a Task's `reviewer` may name one (`{ agentId, modelProfileId }`). `requireDifferentModel` asks that
+  each review be by another model than the work; a review reads `modelIndependence` (`same-model`, `different-model` or
+  `model-unknown`), and `modelRefusal` when it will be refused for that reason.
+- `Run.externalUsage` (`ExternalAgentUsage[]`): on `runs.get`, what each external agent (ACP) reported about its own
+  usage over the Run's attempts, per agent: `attempts` that reported, the `tokens` (input, output, total, thought and
+  cache) and `costs` (one entry per currency) it sent in its own units, and the model, model profile, runtime and
+  billing kind (`subscription`, `metered-api`, `local` or `unknown`) they were for. Apart from `tokens` and
+  `coordinatorTokens` and never added to them; absent when no attempt reported any.
+- `HostSession` (with `SessionAgent`, `SessionSources` and `AcpLifecycle`): a row of `call('sessions-list')` and
+  `call('sessions-create')`. A row of an agent session (started with `astera sessions create --agent`) keeps `agent`,
+  `lifecycle` and `restartOf`, which the client dropped before, `skipsChecks` when it runs without permission checks,
+  and its `model`; a claude or codex row is unchanged. A `call('sessions-read')` answer keeps `model` and `modelUsage`.
+
+New fields come from the Astera that ships them or later; an older one never sends them.
+
+Migration: nothing to change at runtime. Under strict TypeScript, a reader of `CollaborationResult` may need a check
+for the fields that became optional.
+
 ## 0.8.0
 
 - `CheckResult.revision`, `CheckResult.revisionNotHead`, `CompletionCheckDetail.revision` and

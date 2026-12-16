@@ -11,8 +11,10 @@ export type EvidenceLevel = 'recorded-range' | 'observe-audit'
 export interface AttemptEvidence {
   dispatchId: string
   taskId: string
-  provider: Provider
-  accountId: string
+  /** Absent for an external agent's attempt (`externalAgent` names it): its stored provider and account are placeholders. */
+  provider?: Provider
+  accountId?: string
+  externalAgent?: { id: string; name: string }
   sessionId: string
   nativeSessionId?: string
   cwd: string

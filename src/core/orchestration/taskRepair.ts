@@ -6,9 +6,9 @@
 // else is refused with a reason the app turns into a new Job draft instead. Pure: the Host's command decides with it, the
 // folder check is its caller's.
 import { maskForAgent } from '../context/contextRef'
-import { isSamePath } from '../files/tree'
 import { latestImplDispatch } from './convergence'
-import type { OrchState } from './state'
+import { dispatchesWorkingIn } from './integrate'
+import { leavingFailed, type OrchState } from './state'
 import type { AskedFinding, RepairRefusal } from './types'
 
 /** At most this many findings ride on one repair, each at most this long: a repair spec is a prompt, not a report. */
@@ -30,8 +30,9 @@ export function capAsked(asked: readonly AskedFinding[]): AskedFinding[] {
   })
 }
 
-/** Every Task built on `taskId`, down the whole chain (an integration Task included: its deps are the Tasks it merges). */
-function builtOn(s: OrchState, taskId: string): OrchState['tasks'] {
+/** Every Task built on `taskId`, down the whole chain (an integration Task included: its deps are the Tasks it merges).
+ *  `tasks revise` asks the same of a Task it sends back (revise.ts). */
+export function builtOn(s: OrchState, taskId: string): OrchState['tasks'] {
   const found = new Map<string, OrchState['tasks'][number]>()
   let frontier = [taskId]
   while (frontier.length > 0) {
@@ -49,14 +50,19 @@ function builtOn(s: OrchState, taskId: string): OrchState['tasks'] {
 /**
  * The state a person's repair opens on (final review I1): the Task ready, and every Task built on it that was ready back
  * to pending, so the loop places none of them on the result being repaired; recomputeReady promotes them again once the
- * Task completes. The Task's own move is past the transition table, as mark-failed's is.
+ * Task completes. The Task's own move is past the transition table, as mark-failed's is. A cancelled Task repaired is no
+ * longer cancelled (universal agents Task 14, state.ts leavingFailed).
  */
 export function readyForRepair(s: OrchState, taskId: string, now: string): OrchState {
   const demote = new Set(builtOn(s, taskId).filter((t) => t.status === 'ready').map((t) => t.id))
   return {
     ...s,
     tasks: s.tasks.map((t) =>
-      t.id === taskId ? { ...t, status: 'ready' as const, updatedAt: now } : demote.has(t.id) ? { ...t, status: 'pending' as const, updatedAt: now } : t
+      t.id === taskId
+        ? { ...leavingFailed(t, 'ready'), status: 'ready' as const, updatedAt: now }
+        : demote.has(t.id)
+          ? { ...t, status: 'pending' as const, updatedAt: now }
+          : t
     )
   }
 }
@@ -93,7 +99,7 @@ export function repairEligibility(s: OrchState, taskId: string, folderExists: (p
   const last = latestImplDispatch(s, taskId)
   if (!last) return refuse('not-repairable', 'the task has no attempt to repair')
   if (!folderExists(last.cwd)) return refuse('folder-gone', `the folder of its last attempt is gone: ${last.cwd}`)
-  const neighbour = s.dispatches.find((d) => d.taskId !== taskId && !d.outcome && !d.endedAt && isSamePath(d.cwd, last.cwd))
+  const neighbour = dispatchesWorkingIn(s, last.cwd).find((d) => d.taskId !== taskId)
   if (neighbour) return refuse('folder-in-use', `task ${neighbour.taskId} is working in ${last.cwd}`)
   return { ok: true, via, ...(gateId !== undefined ? { gateId } : {}) }
 }

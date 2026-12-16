@@ -6,7 +6,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { removeFixture } from './testFixtures'
+import { killIfAlive, removeFixture } from './testFixtures'
 
 const fixture = (): string => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'astera-fixture-test-'))
@@ -48,5 +48,42 @@ describe('removeFixture', () => {
     await expect(removeFixture(path.join(os.tmpdir(), 'mine-x'), failing('EBUSY'))).rejects.toThrow('EBUSY')
     await expect(removeFixture(path.join(os.tmpdir(), 'astera-host-x'), failing('EBUSY'))).rejects.toThrow('EBUSY')
     await expect(removeFixture(path.join(os.tmpdir(), 'astera-a', 'astera-b'), failing('EBUSY'))).rejects.toThrow('EBUSY')
+  })
+})
+
+// A test's cleanup killed what it checked was alive, and the process ended in between (Windows CI, 2026-12-15): the kill
+// threw ESRCH and turned a passing test red.
+describe('killIfAlive', () => {
+  const refuse = (code: string) =>
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error(`kill ${code}`), { code, syscall: 'kill' })
+    })
+
+  it('kills the process with the signal given', () => {
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
+    killIfAlive(4242, 'SIGKILL')
+    killIfAlive(4243)
+    expect(kill.mock.calls).toEqual([
+      [4242, 'SIGKILL'],
+      [4243, undefined]
+    ])
+  })
+
+  it('takes a process already gone (ESRCH) as done', () => {
+    refuse('ESRCH')
+    expect(() => killIfAlive(4242)).not.toThrow()
+  })
+
+  it('still throws any other refusal', () => {
+    refuse('EPERM')
+    expect(() => killIfAlive(4242)).toThrow('kill EPERM')
+  })
+
+  it('never signals pid 0 or below, which would reach the test runner itself', () => {
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
+    killIfAlive(0)
+    killIfAlive(-1)
+    killIfAlive(Number.NaN)
+    expect(kill).not.toHaveBeenCalled()
   })
 })

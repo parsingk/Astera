@@ -13,6 +13,9 @@ export interface SelectOption extends SelectItem {
    *  each family in itself, which is what lets the user see at a glance whether a font has Hangul —
    *  a font without it shows the sample as tofu. */
   font?: string
+  /** Text shown inside the CLOSED trigger, after the label and before the caret, only while this item is the
+   *  selected one — for a short note about where the choice comes from. The open list does not show it. */
+  triggerMeta?: string
 }
 
 const Chevron = (): React.JSX.Element => (
@@ -31,6 +34,8 @@ const Check = (): React.JSX.Element => (
 
 /** Distance between trigger and menu. Must stay equal to the 4px in .sel-menu's `top`/`bottom`. */
 const MENU_GAP = 4
+/** The footer row's value in the cursor's list: a string no item of a caller carries. */
+const FOOTER_VALUE = '\u0000footer'
 /** .sel-menu's own max-height. Needed here because the side decision depends on how tall the menu can
  *  get, and the CSS cap is the answer for any list longer than the cap. */
 const MENU_MAX_H = 240
@@ -80,7 +85,8 @@ export function Select({
   noCheck = false,
   ariaLabel,
   disabled = false,
-  autoFocus = false
+  autoFocus = false,
+  footer
 }: {
   items: SelectOption[]
   value: string
@@ -97,6 +103,9 @@ export function Select({
   disabled?: boolean
   /** Focuses the trigger on mount, as `autoFocus` does on a native control. */
   autoFocus?: boolean
+  /** One last row after the items, in the same row style, that is a link and no choice: picking it closes the list and
+   *  calls `onSelect`, and `onChange` and `value` are left alone. The arrow keys reach it as the list's last row. */
+  footer?: { label: string; onSelect: () => void }
 }): React.JSX.Element {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
@@ -112,6 +121,11 @@ export function Select({
   })
 
   const selected = items.find((it) => it.value === value) ?? null
+  // The footer is the cursor's last stop, so the cursor walks one list that ends with it. Its value matches no item's. It is
+  // drawn after the groups as a row of its own (sel-footer), so it does not read as an item of the last group.
+  const footerItem: SelectOption | null = footer ? { value: FOOTER_VALUE, label: footer.label } : null
+  const stops: SelectOption[] = footerItem ? [...items, footerItem] : items
+  const footerAt = items.length
   const rows = groupRowsOf(items)
   // Reserve the icon column for every row once any row has an icon, so labels line up in a mixed list
   // (the account filter's "All accounts" row has no badge). This is what provider-badge-spacer used to do.
@@ -166,18 +180,19 @@ export function Select({
     const ro = new ResizeObserver(measure)
     ro.observe(menu)
     return () => ro.disconnect()
-  }, [open, items.length])
+  }, [open, stops.length])
 
   const openList = (): void => {
     const at = items.findIndex((it) => it.value === value)
-    setCursor(at >= 0 && !items[at].disabled ? at : nextEnabledCursor(items, -1, 1))
+    setCursor(at >= 0 && !items[at].disabled ? at : nextEnabledCursor(stops, -1, 1))
     setOpen(true)
   }
 
   const commit = (item: SelectOption): void => {
     if (item.disabled) return
-    onChange(item.value)
     setOpen(false)
+    if (item === footerItem) footer?.onSelect()
+    else onChange(item.value)
   }
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
@@ -193,10 +208,10 @@ export function Select({
       setOpen(false)
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      setCursor((c) => nextEnabledCursor(items, c, e.key === 'ArrowDown' ? 1 : -1))
+      setCursor((c) => nextEnabledCursor(stops, c, e.key === 'ArrowDown' ? 1 : -1))
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
-      const item = items[cursor]
+      const item = stops[cursor]
       if (item) commit(item)
     }
   }
@@ -209,7 +224,7 @@ export function Select({
       <button
         ref={triggerRef}
         type="button"
-        className="sel-trigger"
+        className={selected?.triggerMeta ? 'sel-trigger has-meta' : 'sel-trigger'}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel}
@@ -224,6 +239,7 @@ export function Select({
             <span className="sel-value" style={selected.font ? { fontFamily: selected.font } : undefined}>
               {selected.label}
             </span>
+            {selected.triggerMeta && <span className="sel-trigger-meta">{selected.triggerMeta}</span>}
           </>
         ) : (
           <span className="sel-value empty">{placeholder ?? t('account.select.none')}</span>
@@ -261,11 +277,11 @@ export function Select({
                 onClick={() => commit(row.item)}
               >
                 {iconCell(row.item)}
-                <span className="sel-value" style={items[row.index].font ? { fontFamily: items[row.index].font } : undefined}>
+                <span className="sel-value" style={stops[row.index].font ? { fontFamily: stops[row.index].font } : undefined}>
                   {row.item.label}
                 </span>
                 {row.item.meta && (
-                  <span className="sel-meta" style={items[row.index].font ? { fontFamily: items[row.index].font } : undefined}>
+                  <span className="sel-meta" style={stops[row.index].font ? { fontFamily: stops[row.index].font } : undefined}>
                     {row.item.meta}
                   </span>
                 )}
@@ -276,6 +292,19 @@ export function Select({
                 )}
               </li>
             )
+          )}
+          {footerItem && (
+            // An action, not a choice: no icon column and no check, ruled off from the groups above it
+            <li
+              key="footer"
+              role="option"
+              {...optionAria(footerItem, value)}
+              className={`sel-option sel-footer${footerAt === cursor ? ' cursor' : ''}`}
+              onMouseEnter={() => setCursor(footerAt)}
+              onClick={() => commit(footerItem)}
+            >
+              <span className="sel-value">{footerItem.label}</span>
+            </li>
           )}
         </ul>
       )}

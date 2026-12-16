@@ -38,7 +38,20 @@ export const MCP_READ_COMMANDS = [
   'runs-changed-files',
   'runs-diff',
   // list_agent_profiles (Agent Profiles design §6): read only; the profiles change only from the app and the CLI.
-  'agent-profiles-list'
+  'agent-profiles-list',
+  // list_model_profiles (model profiles design 3.7): read only; they change only from the app.
+  'model-profiles-list',
+  // list_agents (universal agents Task 6): the agents and their roles, and one with its evidence. Neither starts a
+  // process; agents-doctor does, so it is not listed.
+  'agents-list',
+  'agents-inspect',
+  // list_eligible_agents (universal agents Task 9): who may take which role in a Run. A read; nothing is started.
+  'agents-eligible',
+  // `agents matrix` (universal agents Task 19): every coordinator and worker pair over the same entries. A read; nothing
+  // is started. No MCP tool sends it yet; it is listed so it is gated as the other agents reads are.
+  'agents-matrix',
+  // get_task_result (universal agents Task 11): what a Task came to, the worker's words apart from the Host's evidence. A read.
+  'tasks-result'
 ] as const
 
 export const MCP_CONTROL_COMMANDS = [
@@ -49,8 +62,24 @@ export const MCP_CONTROL_COMMANDS = [
   'runs-resume',
   'questions-answer',
   'tasks-add',
+  // delegate_task (universal agents Task 10): a Task for any eligible agent, which Astera places
+  'tasks-delegate',
+  // request_revision (universal agents Task 12): a finished Task back to its agent, as a new revision
+  'tasks-revise',
+  // request_review (universal agents Task 13): a Task's current revision before a chosen reviewer
+  'tasks-review',
+  // cancel_task (universal agents Task 14): a Task's work stopped
+  'tasks-cancel',
   // regenerate_work_record (E1 §5): a new write-up of one How It Works record, by the Host.
-  'understanding-regenerate'
+  'understanding-regenerate',
+  // start_run (ACP chat coordinator Task 3): a Run the calling chat coordinates; mcpCoordinatorRefusal asks whose chat it is
+  'run-create',
+  // reply_to_worker: a worker's question answered by the chat that coordinates its Run
+  'reply',
+  // ask_person: a gate on a Task, put to the person by the chat that coordinates its Run
+  'gate-create',
+  // start_worker: a worker for a Task, started by the chat that coordinates its Run
+  'worker-start'
 ] as const
 
 /** Session commands are a second gate on top of the access level: they need `mcpSessions` too (P1 design §1). */
@@ -94,6 +123,8 @@ export function mcpRefusal(
     return { status: 403, body: { error: `${cmd} needs MCP access "Read and control" in Astera Settings (CLI tab); it is "Read only".` } }
   }
   if (READ.has(cmd)) return null
+  // create_job's own forward carries `auto`; a client sends run-create only as start_run
+  if (cmd === 'run-create' && args?.auto === true) return { status: 403, body: { error: 'run-create with auto is create_job; use create_job' } }
   if (CONTROL.has(cmd))
     return access === 'control'
       ? null

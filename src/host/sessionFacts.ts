@@ -10,8 +10,12 @@
 // - Chat: status from the chat's turn, prompt from its open request, model from the chat, usage from the last usage
 //   event it sent (Claude; Codex chats send none). Only events seen since these facts began count: a chat whose last
 //   turn ended before (a Host restarted under it) has no usage until its next turn ends, rather than a stale figure.
+// - Agent terminal (S5b): status and prompt from its manager's turn (agy's OSC 7501 records, OpenCode's status plugin),
+//   through `sessionTurn`; agy's usage and model from its statusLine as the manager last read it. OpenCode has neither,
+//   but its usage by model and the model of its last answer, read from OpenCode's own store by its manager (model profiles
+//   design 3.6, 3.9: `modelUsage`, `observedModel`), each left out when the store says nothing or cannot be read.
 import { stat } from 'node:fs/promises'
-import type { HostSession, SessionSources } from '../core/orchestration/command'
+import type { AgentTerminalsPort, HostSession, SessionSources } from '../core/orchestration/command'
 import type { SessionUsage } from '../core/types'
 import type { ChatContextUsage, ChatRequest } from '../core/chat/types'
 import type { HostChats } from './hostChats'
@@ -22,6 +26,7 @@ import { limitStateFromLines } from '../core/rolling/codexSignal'
 import { extractCodexModel } from '../core/history/codexConversation'
 import { chatSessionUsage } from '../core/usage/chatSession'
 import { tailLines } from '../core/rolling/tailLines'
+import type { ModelUsageTotal, ObservedModel } from '../core/modelProfiles/usage'
 
 export interface SessionFacts {
   id: string
@@ -33,6 +38,10 @@ export interface SessionFacts {
   sources: SessionSources
   /** A chat's open approval or question cards, for a controller to show and answer (sessions-answer). */
   requests?: ChatRequest[]
+  /** An OpenCode session's usage by model (model profiles design 3.9). Absent for every other session, and when none is known. */
+  modelUsage?: ModelUsageTotal[]
+  /** The model OpenCode reports the session runs on (design 3.6). Absent for every other session, and when none is known. */
+  observedModel?: ObservedModel
 }
 
 export interface SessionFactsDeps {
@@ -45,6 +54,9 @@ export interface SessionFactsDeps {
   /** When a person last wrote to this pty (registry `lastWrite`). */
   lastWrite(ptyId: string): number | null
   chats: Pick<HostChats, 'turnOf' | 'requests' | 'chosenModelOf' | 'subscribe'> | null
+  /** The Host's agent terminal sessions (S5b): agy's usage and model, and an OpenCode one's usage by model. Absent: an agent
+   *  terminal has none of them. */
+  agentTerminals?: Pick<AgentTerminalsPort, 'usageOf' | 'modelOf' | 'modelUsageOf'> | null
   /** The end of a file as whole lines, and its modification time; null when it cannot be read. Test seam. */
   readTail?(path: string): Promise<{ lines: string[]; mtimeMs: number } | null>
 }
@@ -100,17 +112,49 @@ export function createSessionFacts(d: SessionFactsDeps): { factsOf(id: string): 
     return { ...base, status: s.alive ? status : 'unknown', usage, model: extractCodexModel(tail.lines).model }
   }
 
+  /** A terminal's status and prompt off its turn. The prompt is answered only while the session waits; otherwise there is
+   *  none, and an unknown status leaves it unknown. */
+  const turnFacts = (turn: SessionTurn | null): Pick<SessionFacts, 'status' | 'prompt'> => {
+    const status: SessionFacts['status'] = turn && turn.alive && turn.state !== 'unknown' ? turn.state : 'unknown'
+    return { status, prompt: status === 'waiting' ? (turn?.prompt ?? null) : status === 'unknown' ? 'unknown' : null }
+  }
+
   const claudeTerminal = async (s: HostSession, base: SessionFacts): Promise<SessionFacts> => {
     const [turn, payload] = await Promise.all([d.sessionTurn(s.id), d.statusLinePayload(s.id).catch(() => null)])
-    const status: SessionFacts['status'] = turn && turn.alive && turn.state !== 'unknown' ? turn.state : 'unknown'
     return {
       ...base,
-      status,
-      // The hooks answer the prompt only while the session waits; otherwise there is none.
-      prompt: status === 'waiting' ? (turn?.prompt ?? null) : status === 'unknown' ? 'unknown' : null,
+      ...turnFacts(turn),
       usage: payload ? parseStatusLinePayload(payload) : null,
       model: payload ? extractStatusLineModel(payload).model : null
     }
+  }
+
+  /** An OpenCode terminal's usage by model and the model of its last answer, from its manager; each left out when unknown.
+   *  A read that fails leaves both out and never fails the facts (the manager tells it in the Host's log). */
+  const opencodeUsage = async (id: string): Promise<Pick<SessionFacts, 'modelUsage' | 'observedModel'>> => {
+    const terminals = d.agentTerminals
+    if (!terminals?.modelUsageOf) return {}
+    let got: Awaited<ReturnType<NonNullable<AgentTerminalsPort['modelUsageOf']>>> = null
+    try {
+      got = await terminals.modelUsageOf(id)
+    } catch {
+      got = null
+    }
+    if (got === null) return {}
+    return { ...(got.totals.length > 0 ? { modelUsage: got.totals } : {}), ...(got.last !== null ? { observedModel: got.last } : {}) }
+  }
+
+  /** Usage and model only where the row says agy's statusLine is the source; status and prompt where it has one; an
+   *  OpenCode terminal's usage by model. */
+  const agentTerminal = async (s: HostSession, base: SessionFacts): Promise<SessionFacts> => {
+    const statusLine = base.sources.usage === 'agent-statusline'
+    const read = {
+      usage: statusLine ? (d.agentTerminals?.usageOf(s.id) ?? null) : null,
+      model: statusLine ? (d.agentTerminals?.modelOf(s.id) ?? null) : null,
+      ...(s.agent?.id === 'opencode' ? await opencodeUsage(s.id) : {})
+    }
+    if (base.sources.status === 'none') return { ...base, ...read }
+    return { ...base, ...turnFacts(await d.sessionTurn(s.id)), ...read }
   }
 
   const chat = (s: HostSession, base: SessionFacts): SessionFacts => {
@@ -136,6 +180,7 @@ export function createSessionFacts(d: SessionFactsDeps): { factsOf(id: string): 
       if (!s) return null
       const sources = s.sources ?? NO_SOURCES
       const base: SessionFacts = { id: s.id, alive: s.alive, status: 'unknown', prompt: 'unknown', usage: null, model: null, sources }
+      if (s.agent?.adapter === 'pty') return agentTerminal(s, base)
       if (sources.status === 'none') return base
       if (s.kind === 'chat') return chat(s, base)
       return s.provider === 'codex' ? codex(s, base) : claudeTerminal(s, base)

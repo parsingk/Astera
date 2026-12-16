@@ -9,10 +9,14 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createReviewStarter, type ReviewContext } from './review'
+import { createReviewStarter, type ExternalReviewDeps, type ReviewContext } from './review'
 import { applyWorkerDone, createJob, createTask, emptyState, openDispatch, reconvergeRun, startJobRun, type OrchState } from '../state'
 import type { Account } from '../../types'
+import type { Task } from '../types'
+import type { ReviewerSettings } from '../../settings/externalReviewers'
 import type { GitHubLogEntry } from '../../github/lifecycle'
+import type { ModelBinding } from '../../modelProfiles/types'
+import { DIFFERENT_MODEL_ADVICE, DIFFERENT_MODEL_REFUSAL } from '../reviewer'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const unwrap = <T>(r: { ok: boolean } & Record<string, unknown>): { state: OrchState; value: T } => {
@@ -51,6 +55,36 @@ interface RigOpts {
   reviewerSandboxKind?: 'sandbox' | 'deny-only'
   /** A sandboxed session made the work (final fix pass C3): it added the Task, or made its Job */
   madeBySandboxed?: 'task' | 'job'
+  /** The Task is on revision 2, with acceptance criteria (universal agents Task 12) */
+  revised?: boolean
+  /** The Task's own reviewer (universal agents Task 13) */
+  taskReviewer?: Task['reviewer']
+  /** The work was an external agent's (Phase 5 A1): its registration's id */
+  implExternal?: string
+  /** The implementer's recorded git range */
+  implGit?: { base: string; head: string }
+  /** The rig gives no external reviewer deps; with this it gives a Settings read that answers these */
+  external?: ReviewerSettings
+  /** With `external`: the Settings read throws this instead */
+  externalThrows?: string
+  /** What the folder's HEAD reads as (ReviewContext.headOf); absent, the rig gives no reader */
+  folderHead?: string | null
+  /** The paths changed in a range, as the Host reads them (ReviewContext.rangeFiles) */
+  rangeFiles?: string[]
+  /** Changes the state once, while the start reads the accounts' sign-ins: a change that lands between the start's first
+   *  read and its open */
+  duringLogin?: (s: OrchState) => OrchState
+  /** The commit that fills the review Dispatch with its session fails (universal agents Task 14, fix round 3) */
+  fillFails?: boolean
+  /** The review Dispatch is removed while the reviewer's session starts, as another start's Gate removes it */
+  removedWhileStarting?: boolean
+  /** The model the work ran on, as its Dispatch recorded it (model profiles design 3.4) */
+  implBinding?: ModelBinding
+  /** The Task requires a reviewer on a different model (model profiles design 3.11, Task.requireDifferentModel) */
+  taskRequireDifferent?: boolean
+  /** The Task is a copy of one in its Job's plan that requires a different model (fix round 1): made with `jobId`, then
+   *  copied into the Run by startJobRun */
+  plannedRequireDifferent?: boolean
 }
 
 type StartArgs = Parameters<ReviewContext['startWorker']>[0]
@@ -67,14 +101,21 @@ function rig(o: RigOpts) {
   const planned = unwrap<{ id: string }>(
     createJob(emptyState(), { objective: 'o', cwd: implCwd, ...(o.convergence ? { convergence: {} } : {}) }, NOW) as never
   )
-  const started0 = unwrap<{ id: string }>(startJobRun(planned.state, planned.value.id, NOW) as never)
-  const t = unwrap<{ id: string }>(
-    createTask(
-      started0.state,
-      { runId: started0.value.id, title: 'T', spec: 'do it', deps: [], reviewRequested: true, ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}) },
-      NOW
-    ) as never
-  )
+  const inPlan = o.plannedRequireDifferent
+    ? unwrap<{ id: string }>(
+        createTask(planned.state, { jobId: planned.value.id, title: 'T', spec: 'do it', deps: [], reviewRequested: true, requireDifferentModel: true }, NOW) as never
+      ).state
+    : planned.state
+  const started0 = unwrap<{ id: string }>(startJobRun(inPlan, planned.value.id, NOW) as never)
+  const t = o.plannedRequireDifferent
+    ? { state: started0.state, value: started0.state.tasks.find((x) => x.runId === started0.value.id)! }
+    : unwrap<{ id: string }>(
+        createTask(
+          started0.state,
+          { runId: started0.value.id, title: 'T', spec: 'do it', deps: [], reviewRequested: true, ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}) },
+          NOW
+        ) as never
+      )
   const d = unwrap<{ id: string }>(
     openDispatch(
       t.state,
@@ -100,35 +141,91 @@ function rig(o: RigOpts) {
   }
   if (o.madeBySandboxed === 'task') state = { ...state, tasks: state.tasks.map((x) => (x.id === t.value.id ? { ...x, sandboxed: true as const } : x)) }
   if (o.madeBySandboxed === 'job') state = { ...state, jobs: state.jobs.map((j) => ({ ...j, sandboxed: true as const })) }
+  if (o.taskReviewer) {
+    const chosen = o.taskReviewer
+    state = { ...state, tasks: state.tasks.map((x) => (x.id === t.value.id ? { ...x, reviewer: chosen } : x)) }
+  }
+  if (o.implExternal || o.implGit || o.implBinding) {
+    const ext = o.implExternal
+    const git = o.implGit
+    const modelBinding = o.implBinding
+    state = {
+      ...state,
+      dispatches: state.dispatches.map((x) =>
+        x.id === d.value.id
+          ? {
+              ...x,
+              ...(ext ? { externalAgent: { id: ext, name: 'Agent A' }, accountId: '', sessionId: 'acp:0a0a0a0a' } : {}),
+              ...(git ? { git } : {}),
+              ...(modelBinding ? { modelBinding } : {})
+            }
+          : x
+      )
+    }
+  }
+  if (o.taskRequireDifferent) state = { ...state, tasks: state.tasks.map((x) => (x.id === t.value.id ? { ...x, requireDifferentModel: true as const } : x)) }
+  if (o.revised)
+    state = {
+      ...state,
+      tasks: state.tasks.map((x) =>
+        x.id === t.value.id
+          ? { ...x, revision: 2, revisionRequests: [{ revision: 2, instruction: 'Rename the flag to --verbose.', by: 'coord', at: NOW }], acceptanceCriteria: ['the flag is --verbose'] }
+          : x
+      )
+    }
 
   const history: OrchState[] = []
   const logs: string[] = []
   let committed: boolean | undefined
   let specFileContent: string | undefined
+  let changed = false
   const startWorker = vi.fn(async (a: StartArgs) => {
     committed = state.dispatches.some((x) => x.id === a.dispatchId)
     specFileContent = a.specFileContent
     if (o.startFails !== undefined) throw new Error(o.startFails)
+    if (o.removedWhileStarting) state = { ...state, dispatches: state.dispatches.filter((x) => x.id !== a.dispatchId) }
     return { sessionId: 's-review', cwd: a.runCwd, specPath: path.join(specsDir, 'x.md'), ...(o.reviewerSandboxKind ? { sandboxKind: o.reviewerSandboxKind } : {}) }
   })
 
+  let settingsReads = 0
   const ctx: ReviewContext = {
     getState: () => state,
     setState: async (next) => {
+      if (o.fillFails && next.dispatches.some((x) => x.review && x.sessionId === 's-review')) throw new Error('disk full')
       history.push(next)
       state = next
     },
     now: () => NOW,
     log: (m) => logs.push(m),
     accounts: () => o.accounts,
-    loginStatus: async (id) => o.loggedIn.includes(id),
+    loginStatus: async (id) => {
+      if (o.duringLogin && !changed) {
+        changed = true
+        state = o.duringLogin(state)
+      }
+      return o.loggedIn.includes(id)
+    },
     assertAllowedPath: async (p) => p,
     startWorker,
-    specsDir
+    specsDir,
+    ...(o.external
+      ? {
+          external: {
+            settings: async () => {
+              settingsReads++
+              if (o.externalThrows !== undefined) throw new Error(o.externalThrows)
+              return o.external!
+            }
+          } as unknown as ExternalReviewDeps
+        }
+      : {}),
+    ...('folderHead' in o ? { headOf: async () => o.folderHead ?? null } : {}),
+    ...(o.rangeFiles ? { rangeFiles: async () => o.rangeFiles! } : {})
   }
 
   return {
     start: createReviewStarter(ctx),
+    settingsReads: () => settingsReads,
     taskId,
     implCwd,
     specsDir,
@@ -330,6 +427,22 @@ describe('createReviewStarter', () => {
     expect(h.task().status).toBe('blocked')
   })
 
+  // Universal agents Task 12 (the controller's rulings round, C2): a revised Task's reviewer judges the change asked for
+  it('gives the reviewer of a revised Task its revision request and acceptance criteria, and revision 1’s neither', async () => {
+    const revised = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], revised: true })
+    await revised.start({ taskId: revised.taskId })
+    const brief = revised.specFile()
+    expect(brief).toContain('## Revision request (assembled by the app, do not delete)')
+    expect(brief).toContain('This is revision 2 of the task.')
+    expect(brief).toContain('Revision 2 asked (the latest):\n\nRename the flag to --verbose.')
+    expect(brief).toContain('The acceptance criteria the result must still meet:\n\n- the flag is --verbose')
+    expect(brief.indexOf('do it')).toBeLessThan(brief.indexOf('## Revision request'))
+    expect(brief.indexOf('## Revision request')).toBeLessThan(brief.indexOf('## What the implementer reported'))
+    const plain = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'] })
+    await plain.start({ taskId: plain.taskId })
+    expect(plain.specFile()).not.toContain('Revision request')
+  })
+
   // Finding 1, as behaviour (R28).
   it('passes resultPath only when the Run converges', async () => {
     const plain = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'] })
@@ -364,5 +477,324 @@ describe('createReviewStarter', () => {
     await h.start({ taskId: h.taskId })
     expect(h.task().status).toBe('blocked')
     expect(h.state().dispatches.filter((d) => d.review && !d.endedAt)).toHaveLength(0)
+    // No session was started: no end is waited on (universal agents Task 14, fix round 3)
+    expect(h.task()).not.toHaveProperty('reviewEndsUnseen')
+  })
+
+  // Universal agents Task 14, fix round 3: a session left running behind a removed review Dispatch is waited on by a cancel
+  it('a review whose session started and whose Dispatch could not be filled keeps that session as an end not seen', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], fillFails: true })
+    await h.start({ taskId: h.taskId })
+    expect(h.task().status).toBe('blocked')
+    expect(h.state().dispatches.some((d) => d.review)).toBe(false)
+    const id = h.startWorker.mock.calls[0][0].dispatchId
+    expect(h.task().reviewEndsUnseen).toEqual([{ dispatchId: id, sessionId: 's-review' }])
+  })
+
+  it('a review whose Dispatch was removed while its session started keeps that session as an end not seen', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], removedWhileStarting: true })
+    await h.start({ taskId: h.taskId })
+    const id = h.startWorker.mock.calls[0][0].dispatchId
+    expect(h.state().dispatches.some((d) => d.id === id)).toBe(false)
+    expect(h.task().reviewEndsUnseen).toEqual([{ dispatchId: id, sessionId: 's-review' }])
+  })
+})
+
+// Universal agents Task 13: a Task's own reviewer (Task.reviewer) decides every review of it; unset, nothing changes
+describe("createReviewStarter — a Task's own reviewer", () => {
+  it('a Task done by ext_a and reviewed by a Codex account opens a review Dispatch on that account, at the head of the work', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1'), codex('x2')],
+      loggedIn: ['c1', 'x1', 'x2'],
+      implExternal: 'ext_0000000a',
+      implGit: { base: 'b0', head: 'h1' },
+      taskReviewer: { accountIds: ['x2'] }
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ provider: 'codex', accountId: 'x2' })
+    const review = h.state().dispatches.find((d) => d.review)!
+    expect(review).toMatchObject({ provider: 'codex', accountId: 'x2', independence: 'cross-agent', reviewHead: 'h1' })
+    expect(h.state().gates).toEqual([])
+  })
+
+  it('a chosen account on the implementer’s own provider reviews, and is marked the same agent when it is the same account', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], taskReviewer: { accountIds: ['c1'] } })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ provider: 'claude', accountId: 'c1' })
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ independence: 'same-agent-separate-session' })
+  })
+
+  it('a chosen account that is not signed in opens a question naming it, and no other account stands in', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1'), codex('x2')], loggedIn: ['c1', 'x1'], taskReviewer: { accountIds: ['x2'] } })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker).not.toHaveBeenCalled()
+    expect(h.task().status).toBe('blocked')
+    expect(h.state().gates.map((g) => g.question).join('\n')).toContain('x2')
+    expect(h.history().some((s) => s.dispatches.some((d) => d.review))).toBe(false)
+  })
+
+  it('a chosen external agent with no external reviews in this process opens a question naming it', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], taskReviewer: { agentId: 'ext_0000000b' } })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker).not.toHaveBeenCalled()
+    expect(h.task().status).toBe('blocked')
+    expect(h.state().gates.map((g) => g.question).join('\n')).toContain('ext_0000000b')
+  })
+
+  it('unset, the automatic choice is as before and the review Dispatch records nothing new', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implGit: { base: 'b0', head: 'h1' }, external: { reviewers: [], reviewBy: null } })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ provider: 'codex', accountId: 'x1' })
+    const review = h.state().dispatches.find((d) => d.review)!
+    expect(review).not.toHaveProperty('independence')
+    expect(review).not.toHaveProperty('reviewHead')
+  })
+})
+
+// Universal agents Task 13, fix round 1: a review with a recorded head judges the Task's own range up to that head, never
+// the folder as it is now; and a reviewer changed while the start began is started over with, never passed over
+describe("createReviewStarter — a Task's own reviewer, fix round 1", () => {
+  const BASE = 'b0'
+  const WORK = 'h1'
+  const SIBLING = 'h2'
+
+  it('a completed Task reviewed after a sibling commit landed in its folder: the brief names the range to its head and says the folder moved', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1')],
+      loggedIn: ['c1', 'x1'],
+      implGit: { base: BASE, head: WORK },
+      taskReviewer: { accountIds: ['x1'] },
+      folderHead: SIBLING,
+      rangeFiles: ['src/flag.ts', 'src/flag.test.ts']
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ reviewHead: WORK })
+    const brief = h.specFile()
+    expect(brief).toContain(`git diff ${BASE}..${WORK}`)
+    expect(brief).toContain('- src/flag.ts')
+    expect(brief).toContain('- src/flag.test.ts')
+    // The moved head is said, and the files are read at the work's head, never as the folder holds them now
+    expect(brief).toContain(SIBLING)
+    expect(brief).toContain(`git show ${WORK}:<path>`)
+  })
+
+  it('a chosen reviewer with nothing moved gets the range, and no moved-head note', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implGit: { base: BASE, head: WORK }, taskReviewer: { accountIds: ['x1'] }, folderHead: WORK })
+    await h.start({ taskId: h.taskId })
+    expect(h.specFile()).toContain(`git diff ${BASE}..${WORK}`)
+    expect(h.specFile()).not.toContain('git show')
+  })
+
+  it('a folder HEAD that cannot be read is said too', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implGit: { base: BASE, head: WORK }, taskReviewer: { accountIds: ['x1'] }, folderHead: null })
+    await h.start({ taskId: h.taskId })
+    expect(h.specFile()).toContain('could not be read')
+    expect(h.specFile()).toContain(`git show ${WORK}:<path>`)
+  })
+
+  it('an automatic review with nothing moved is as it was: no range in its brief and no head recorded', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implGit: { base: BASE, head: WORK }, folderHead: WORK })
+    await h.start({ taskId: h.taskId })
+    expect(h.specFile()).not.toContain(`git diff ${BASE}..${WORK}`)
+    expect(h.state().dispatches.find((d) => d.review)).not.toHaveProperty('reviewHead')
+  })
+
+  it('an automatic review after the folder moved judges the range to the recorded head too', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implGit: { base: BASE, head: WORK }, folderHead: SIBLING })
+    await h.start({ taskId: h.taskId })
+    expect(h.specFile()).toContain(`git diff ${BASE}..${WORK}`)
+    expect(h.specFile()).toContain(`git show ${WORK}:<path>`)
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ reviewHead: WORK })
+  })
+
+  it('a reviewer changed between the start’s read and its open is started over with: the new one reviews, never the old', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1'), codex('x2')],
+      loggedIn: ['c1', 'x1', 'x2'],
+      taskReviewer: { accountIds: ['x1'] },
+      duringLogin: (s) => ({ ...s, tasks: s.tasks.map((t) => (t.reviewer ? { ...t, reviewer: { accountIds: ['x2'] } } : t)) })
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ accountId: 'x2' })
+    expect(h.state().dispatches.filter((d) => d.review).map((d) => d.accountId)).toEqual(['x2'])
+  })
+
+  it('a reviewer chosen while an automatic start began takes the review from it', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1'), codex('x2')],
+      loggedIn: ['c1', 'x1', 'x2'],
+      duringLogin: (s) => ({ ...s, tasks: s.tasks.map((t) => ({ ...t, reviewer: { accountIds: ['x2'] } })) })
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker.mock.calls.map((c) => c[0].accountId)).toEqual(['x2'])
+  })
+
+  it('every Gate on a chosen reviewer names it, and marks it as one `tasks review` may choose again over', async () => {
+    const unread = rig({ accounts: [claude('c1')], loggedIn: ['c1'], taskReviewer: { agentId: 'ext_0000000b' }, external: { reviewers: [], reviewBy: null }, externalThrows: 'EACCES' })
+    await unread.start({ taskId: unread.taskId })
+    expect(unread.state().gates[0].question).toContain('ext_0000000b')
+    expect(unread.state().gates[0].question).toContain('EACCES')
+    expect(unread.state().gates[0]).toMatchObject({ chosenReviewer: 'ext_0000000b' })
+    const signedOut = rig({ accounts: [claude('c1'), codex('x2')], loggedIn: ['c1'], taskReviewer: { accountIds: ['x2'] } })
+    await signedOut.start({ taskId: signedOut.taskId })
+    expect(signedOut.state().gates[0]).toMatchObject({ chosenReviewer: 'x2' })
+    expect(signedOut.state().gates[0].question).toContain('tasks review')
+    // A reviewer that was there and failed to start is named too, though choosing again is not what it asks
+    const failed = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], taskReviewer: { accountIds: ['x1'] }, startFails: 'pty refused' })
+    await failed.start({ taskId: failed.taskId })
+    expect(failed.state().gates[0].question).toContain('x1')
+    expect(failed.state().gates[0].question).toContain('pty refused')
+    // The automatic choice's Gate is as it was: unmarked
+    const automatic = rig({ accounts: [claude('c1')], loggedIn: ['c1'] })
+    await automatic.start({ taskId: automatic.taskId })
+    expect(automatic.state().gates[0]).not.toHaveProperty('chosenReviewer')
+  })
+})
+
+// Model profiles design 3.11 (controller ruling 19): a review requires a different model when its Task says so or
+// Settings › 검토자 has 다른 모델 요구 ticked. A Claude or Codex account reviews on its provider's model (anthropic, openai,
+// the model itself not told); the work ran on its Dispatch's (an account's provider, or an external agent's binding). A
+// same or unknown model is refused before any review Dispatch opens or any session starts, and the review fails into a
+// question with the reason. Neither set: everything is as before, and the review Dispatch records its model independence.
+describe('createReviewStarter — a different model', () => {
+  const OLLAMA: ModelBinding = {
+    profileId: 'mp_aaaaaaaaaaaa', revision: 1, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434',
+    runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth'
+  }
+  const refused = (h: ReturnType<typeof rig>): void => {
+    expect(h.startWorker).not.toHaveBeenCalled()
+    expect(h.task().status).toBe('blocked')
+    expect(h.state().gates.map((g) => g.question).join('\n')).toContain(DIFFERENT_MODEL_REFUSAL)
+    expect(h.history().some((s) => s.dispatches.some((d) => d.review))).toBe(false)
+  }
+
+  it('from Settings alone: Codex reviewing a Claude account’s work is another model, so it runs, and its Dispatch says so', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], external: { reviewers: [], reviewBy: null, reviewRequireDifferentModel: true } })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ provider: 'codex', accountId: 'x1' })
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ modelIndependence: 'different-model' })
+    expect(h.state().gates).toEqual([])
+  })
+
+  it('from Settings alone: an external agent’s work that recorded no model is refused, and nothing opens or starts', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1')],
+      loggedIn: ['c1', 'x1'],
+      implExternal: 'ext_0000000a',
+      external: { reviewers: [], reviewBy: null, reviewRequireDifferentModel: true }
+    })
+    await h.start({ taskId: h.taskId })
+    refused(h)
+    // Fix round 1: the work's own model is unknown, so no reviewer would do: the advice says what would
+    const question = h.state().gates.map((g) => g.question).join('\n')
+    expect(question).toContain(DIFFERENT_MODEL_ADVICE.workUnknown)
+    expect(question).not.toContain(DIFFERENT_MODEL_ADVICE.settings)
+  })
+
+  it('from the Task alone: a chosen Claude account reviewing a Claude account’s work is refused, naming the reviewer it was chosen for', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], taskReviewer: { accountIds: ['c1'] }, taskRequireDifferent: true })
+    await h.start({ taskId: h.taskId })
+    refused(h)
+    expect(h.state().gates.find((g) => g.status === 'open')).toMatchObject({ chosenReviewer: 'c1' })
+  })
+
+  it('from the Task alone: an external agent’s work on Ollama reviewed by a Codex account is another model, and runs', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1')],
+      loggedIn: ['c1', 'x1'],
+      implExternal: 'ext_0000000a',
+      implBinding: OLLAMA,
+      taskReviewer: { accountIds: ['x1'] },
+      taskRequireDifferent: true
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ independence: 'cross-agent', modelIndependence: 'different-model' })
+  })
+
+  it('a chosen account reviewer reads Settings for the box: ticked there, it refuses an unknown model too', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1')],
+      loggedIn: ['c1', 'x1'],
+      taskReviewer: { accountIds: ['c1'] },
+      external: { reviewers: [], reviewBy: null, reviewRequireDifferentModel: true }
+    })
+    await h.start({ taskId: h.taskId })
+    refused(h)
+  })
+
+  // Fix round 1, ruling 1: a Task in a Job's plan keeps its ask in every Run's copy of it (state.ts startJobRun)
+  it('from a Job’s plan: the Run’s copy of a Task that requires a different model keeps it, and its review is refused', async () => {
+    const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implExternal: 'ext_0000000a', plannedRequireDifferent: true })
+    expect(h.task().requireDifferentModel).toBe(true)
+    await h.start({ taskId: h.taskId })
+    refused(h)
+  })
+
+  // Fix round 1, ruling 4: a chosen account reviewer is compared first; Settings are read only when its model is not known
+  // to differ and the Task does not already ask
+  it('a chosen account on another provider runs as before when Settings cannot be read, which it never reads', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1')],
+      loggedIn: ['c1', 'x1'],
+      taskReviewer: { accountIds: ['x1'] },
+      external: { reviewers: [], reviewBy: null },
+      externalThrows: 'EACCES'
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(h.settingsReads()).toBe(0)
+    expect(h.state().gates).toEqual([])
+    expect(h.state().dispatches.find((d) => d.review)).toMatchObject({ modelIndependence: 'different-model' })
+  })
+
+  it('a chosen account on the same or an unknown model stops when Settings cannot be read, saying that they could not be', async () => {
+    for (const o of [{}, { implExternal: 'ext_0000000a' }] as Partial<RigOpts>[]) {
+      const h = rig({
+        accounts: [claude('c1'), codex('x1')],
+        loggedIn: ['c1', 'x1'],
+        taskReviewer: { accountIds: ['c1'] },
+        external: { reviewers: [], reviewBy: null },
+        externalThrows: 'EACCES',
+        ...o
+      })
+      await h.start({ taskId: h.taskId })
+      expect(h.startWorker, JSON.stringify(o)).not.toHaveBeenCalled()
+      expect(h.task().status).toBe('blocked')
+      const gate = h.state().gates.find((g) => g.status === 'open')!
+      expect(gate.question).toContain('Settings could not be read')
+      expect(gate.question).toContain('EACCES')
+      expect(gate.question).not.toContain('choose another reviewer')
+      expect(gate.question).not.toContain(DIFFERENT_MODEL_ADVICE.chosen)
+      expect(gate.chosenReviewer).toBe('c1')
+      expect(h.history().some((s) => s.dispatches.some((d) => d.review))).toBe(false)
+    }
+  })
+
+  it('a chosen account on a Task that asks for a different model itself never reads Settings', async () => {
+    const h = rig({
+      accounts: [claude('c1'), codex('x1')],
+      loggedIn: ['c1', 'x1'],
+      taskReviewer: { accountIds: ['c1'] },
+      taskRequireDifferent: true,
+      external: { reviewers: [], reviewBy: null },
+      externalThrows: 'EACCES'
+    })
+    await h.start({ taskId: h.taskId })
+    expect(h.settingsReads()).toBe(0)
+    refused(h)
+    expect(h.state().gates.map((g) => g.question).join('\n')).toContain(DIFFERENT_MODEL_ADVICE.chosen)
+  })
+
+  it('neither: an unknown model reviews as before, and its review Dispatch records model-unknown', async () => {
+    for (const o of [{ external: { reviewers: [], reviewBy: null } }, {}, { taskReviewer: { accountIds: ['c1'] } }] as Partial<RigOpts>[]) {
+      const h = rig({ accounts: [claude('c1'), codex('x1')], loggedIn: ['c1', 'x1'], implExternal: 'ext_0000000a', ...o })
+      await h.start({ taskId: h.taskId })
+      expect(h.startWorker, JSON.stringify(o)).toHaveBeenCalledTimes(1)
+      expect(h.state().dispatches.find((d) => d.review), JSON.stringify(o)).toMatchObject({ modelIndependence: 'model-unknown' })
+      expect(h.state().gates, JSON.stringify(o)).toEqual([])
+    }
   })
 })

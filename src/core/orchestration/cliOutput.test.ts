@@ -9,12 +9,14 @@ import {
   messageFrom,
   nextStepsFor,
   okEnvelope,
+  refusalDetailsOf,
   remoteCodeOf,
   type CliErrorCode,
   silentHostEnd,
   sessionTurnEnd,
   waitEnd
 } from './cliOutput'
+import { launchRefusalNextSteps } from '../agents/trustView'
 
 describe('exitCodeFor', () => {
   // 설계 §8 의 표를 그대로 고정한다. 이 숫자들은 스크립트가 분기하는 값이라, 바뀌면 남의 CI 가
@@ -708,5 +710,62 @@ describe('the remote runtime codes', () => {
   it('a missing plugin check points at this machine’s plugins, and at nothing for a Runtime', () => {
     expect(nextStepsFor({ code: 'PLUGIN_CAPABILITY_MISSING', cmd: 'tasks-add' })).toEqual(['astera plugins list'])
     expect(nextStepsFor({ code: 'PLUGIN_CAPABILITY_MISSING', cmd: 'tasks-add', details: { runtime: 'rt_a' } })).toEqual([])
+  })
+})
+
+// Model profiles (Task 5): every MODEL_PROFILE_* refusal keeps its own code, its reason and its details, so a script
+// tells a missing model from an Ollama it could not reach without reading the sentence
+describe('refusalDetailsOf: a model profile refusal', () => {
+  it('carries the code, the reason and the details of every MODEL_PROFILE_ code, and of no other', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'model-missing' })).toEqual({ code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'model-missing' })
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_UNSUPPORTED', reason: 'runtime' })).toEqual({ code: 'MODEL_PROFILE_UNSUPPORTED', reason: 'runtime' })
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_UNKNOWN' })).toEqual({ code: 'MODEL_PROFILE_UNKNOWN' })
+    const details = { kind: 'changed', name: 'GPT OSS' }
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_CHANGED', details })).toEqual({ code: 'MODEL_PROFILE_CHANGED', details })
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_NOT_ALLOWED', details: 'odd' })).toEqual({ code: 'MODEL_PROFILE_NOT_ALLOWED' })
+    // Ruling 29
+    expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'refused' })).toEqual({ code: 'MODEL_PROFILE_NOT_SELECTABLE', reason: 'refused' })
+    expect(refusalDetailsOf({ error: 'x', code: 'CANCELED', details })).toBeUndefined()
+  })
+})
+
+describe('refusalDetailsOf: a launch refusal', () => {
+  it('surfaces a launch refusal’s details', () => {
+    expect(refusalDetailsOf({ code: 'AGENT_SECRET_MISSING', agent: 'A', details: { registrationId: 'ext_0000000a', missing: ['K'] } }))
+      .toMatchObject({ code: 'AGENT_SECRET_MISSING', agent: 'A', registrationId: 'ext_0000000a', missing: ['K'] })
+    expect(refusalDetailsOf({ code: 'AGENT_TRUST_UNAVAILABLE', agent: 'A', details: { registrationId: 'ext_0000000a', problem: 'busy' } }))
+      .toMatchObject({ problem: 'busy' })
+  })
+})
+
+// Ruling R12: a launch refusal only the app can fix says where in the app, in the gate's own sentence, and never sends the
+// caller to `astera status`
+describe('nextStepsFor: a launch refusal', () => {
+  const details = (code: string) => ({ agent: 'My Agent', code, registrationId: 'ext_0000000a' })
+  it("gives the gate's sentence for each code, at the status the gate answers it with", () => {
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'sessions-create', details: details('AGENT_UNTRUSTED') })).toEqual([
+      'Ask the person to confirm My Agent in the Astera app (Settings › Agents › Reviewers), then try again.'
+    ])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'sessions-create', details: { ...details('AGENT_SECRET_MISSING'), missing: ['K'] } })).toEqual(
+      launchRefusalNextSteps('AGENT_SECRET_MISSING', 'My Agent')
+    )
+    expect(nextStepsFor({ code: 'FAILED', cmd: 'sessions-create', details: { ...details('AGENT_TRUST_UNAVAILABLE'), problem: 'busy' } })).toEqual(
+      launchRefusalNextSteps('AGENT_TRUST_UNAVAILABLE', 'My Agent')
+    )
+    // Any command whose refusal carries them, `sessions resume` included
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'sessions-resume', details: details('AGENT_UNTRUSTED') })).toEqual(
+      launchRefusalNextSteps('AGENT_UNTRUSTED', 'My Agent')
+    )
+  })
+  it('keeps the table’s steps without an agent name, or at a status the gate does not answer that code with', () => {
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'sessions-create', details: { code: 'AGENT_UNTRUSTED' } })).toEqual(['astera status'])
+    expect(nextStepsFor({ code: 'NOT_FOUND', cmd: 'sessions-create', details: details('AGENT_UNTRUSTED') })).toEqual(['astera sessions list'])
+    expect(nextStepsFor({ code: 'FAILED', cmd: 'sessions-create', details: details('AGENT_UNTRUSTED') })).toEqual([])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'sessions-create', details: details('AGENT_TRUST_UNAVAILABLE') })).toEqual(['astera status'])
+    expect(nextStepsFor({ code: 'FAILED', cmd: 'sessions-create', details: details('AUTH_REQUIRED') })).toEqual([])
+  })
+  it('puts the sentence in the envelope', () => {
+    const out = JSON.parse(errEnvelope({ code: 'CONFLICT', message: 'm', details: details('AGENT_UNTRUSTED') }, 'sessions-create'))
+    expect(out.error.nextSteps).toEqual(launchRefusalNextSteps('AGENT_UNTRUSTED', 'My Agent'))
   })
 })

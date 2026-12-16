@@ -556,6 +556,51 @@ function runtimeDetailText(d: RuntimeDetail): string {
   ].join('\n\n')
 }
 
+/** What `sessions read` reads, as before model profiles: a terminal's screen, its earlier rows first, or a chat's turns. */
+function sessionReadText(data: Record<string, unknown>): string {
+  if (data.kind !== 'chat') return [...asList(data, 'scrollback'), ...asList(data, 'screen')].map(str).join('\n')
+  const turns = asList(data, 'turns').map((t) =>
+    [
+      `${str(t.role)}:`,
+      ...(str(t.text) === '' ? [] : [str(t.text).split('\n').map((l) => (l === '' ? '' : `  ${l}`)).join('\n')]),
+      ...(Array.isArray(t.tools) ? (t.tools as unknown[]).map((x) => `  [tool] ${str(x)}`) : [])
+    ].join('\n')
+  )
+  const p = data.pending !== null && typeof data.pending === 'object' ? (data.pending as Record<string, unknown>) : null
+  const tail = p === null ? [] : [`waiting on ${p.kind === 'approval' ? 'an approval' : 'a question'}: ${str(p.summary)}`]
+  const body = [...turns, ...tail]
+  return body.length === 0 ? '(no turns yet)' : body.join('\n\n')
+}
+
+/** The model profile a session row or read names (`model`, Task 5), when it is one; null otherwise, and the line prints as
+ *  before. */
+function sessionModelOf(x: Record<string, unknown>): { name: string; modelProviderId: string; modelId: string } | null {
+  const m = x.model
+  if (m === null || typeof m !== 'object') return null
+  const { name, modelProviderId, modelId } = m as Record<string, unknown>
+  return typeof name === 'string' && typeof modelProviderId === 'string' && typeof modelId === 'string' ? { name, modelProviderId, modelId } : null
+}
+
+const TOKEN_WORDS = ['input', 'output', 'total', 'thought', 'cachedRead', 'cachedWrite'] as const
+
+/** One row of a Run's external usage (model profiles design 3.9): the agent, the model it ran on (`unknown` for a run on no
+ *  profile whose model nobody reported), the profile or `-`, the runtime, the attempts, the tokens and the costs. */
+function usageRow(u: Record<string, unknown>): string[] {
+  const model = u.modelProviderId === 'unknown' || typeof u.modelProviderId !== 'string' ? 'unknown' : `${u.modelProviderId} · ${str(u.modelId)}`
+  const attempts = typeof u.attempts === 'number' ? u.attempts : 0
+  const tokens = u.tokens !== null && typeof u.tokens === 'object' ? (u.tokens as Record<string, unknown>) : {}
+  const costs = Array.isArray(u.costs) ? (u.costs as Record<string, unknown>[]) : []
+  return [
+    str(u.agentId),
+    model,
+    typeof u.modelProfileId === 'string' ? u.modelProfileId : '-',
+    str(u.runtimeId),
+    `${attempts} ${attempts === 1 ? 'attempt' : 'attempts'}`,
+    TOKEN_WORDS.filter((k) => typeof tokens[k] === 'number').map((k) => `${k} ${String(tokens[k])}`).join(', '),
+    costs.map((c) => `${str(c.currency)} ${str(c.amount)}`).join(', ')
+  ]
+}
+
 /** `args`: the flags the command was typed with, as the parser keys them, for an answer that names how to ask again;
  *  `shell`, the family a hint is quoted for (this machine's). The CLI's words differ from the screen's (strings in
  *  en.ts) for decisions, coverage classes and levels: they are the flag words and terse column heads a script reads back. */
@@ -614,7 +659,7 @@ export function humanFor(
     }
     // Credentials design §7: a row per entry (its name, kind, what it hides, where), never a value
     case 'credentials-list': {
-      const entries = asList(data, 'entries')
+      const entries = [...asList(data, 'entries'), ...asList(data, 'agents')]
       if (entries.length === 0) return '(nothing listed)'
       return columns(entries.map(credentialRow))
     }
@@ -818,6 +863,14 @@ export function humanFor(
           ]
         })
       )
+    // Model profiles: one line each, what it runs and where, and whether it is archived
+    case 'model-profiles-list':
+      return asList(data, 'profiles')
+        .map((p) => {
+          const endpoint = p.endpoint !== null && typeof p.endpoint === 'object' ? (p.endpoint as Record<string, unknown>) : {}
+          return `${str(p.name)}  ${str(p.modelProviderId)} · ${str(p.modelId)} · ${str(endpoint.baseUrl)}${p.status === 'archived' ? '  [archived]' : ''}`
+        })
+        .join('\n')
     case 'plugins-list': {
       // PE-D part 3: the kept data of removed plugins, under the installed ones
       const keptRows = asList(data, 'kept').map((k) => [
@@ -1018,17 +1071,21 @@ export function humanFor(
         asList(data, 'runConfigs').map((c) => [str(c.id), str(c.type), str(c.name)])
       )
     // The protection a session has: its CLI's own sandbox (`sandbox`), Claude Code's deny rules on Windows (`deny-only`),
-    // `sandboxed` for a kind this build does not name, `-` outside the sandbox
+    // `sandboxed` for a kind this build does not name, `-` outside the sandbox. An OpenCode session on a model profile says
+    // its model after its title
     case 'sessions-list':
       return columns(
-        asList(data, 'sessions').map((x) => [
-          x.alive === true ? 'ALIVE' : 'ENDED',
-          str(x.state),
-          str(x.id),
-          str(x.kind),
-          x.sandboxed === true ? (typeof x.sandboxKind === 'string' ? x.sandboxKind : 'sandboxed') : '-',
-          str(x.title)
-        ])
+        asList(data, 'sessions').map((x) => {
+          const model = sessionModelOf(x)
+          return [
+            x.alive === true ? 'ALIVE' : 'ENDED',
+            str(x.state),
+            str(x.id),
+            str(x.kind),
+            x.sandboxed === true ? (typeof x.sandboxKind === 'string' ? x.sandboxKind : 'sandboxed') : '-',
+            model === null ? str(x.title) : [str(x.title), `[${model.modelProviderId} · ${model.modelId}]`].filter((t) => t !== '').join(' ')
+          ]
+        })
       )
     // 프롬프트 하나에 한 줄. 앱에 묻지 못했으면 목록이 짧을 수 있다고 표 아래에 적는다 — 빈 목록이
     // "열린 것이 없다" 로 읽히면 안 된다.
@@ -1043,18 +1100,10 @@ export function humanFor(
     // 대화 세션은 화면이 아니라 턴이다 — 누가 말했는지 줄을 세우고, 글은 들여 쓰고, 도구는 한 줄씩.
     // 열린 카드는 맨 끝이다: 사람이 그 세션에서 가장 먼저 알아야 할 것이 거기 있다.
     case 'sessions-read': {
-      if (data.kind !== 'chat') return [...asList(data, 'scrollback'), ...asList(data, 'screen')].map(str).join('\n')
-      const turns = asList(data, 'turns').map((t) =>
-        [
-          `${str(t.role)}:`,
-          ...(str(t.text) === '' ? [] : [str(t.text).split('\n').map((l) => (l === '' ? '' : `  ${l}`)).join('\n')]),
-          ...(Array.isArray(t.tools) ? (t.tools as unknown[]).map((x) => `  [tool] ${str(x)}`) : [])
-        ].join('\n')
-      )
-      const p = data.pending !== null && typeof data.pending === 'object' ? (data.pending as Record<string, unknown>) : null
-      const tail = p === null ? [] : [`waiting on ${p.kind === 'approval' ? 'an approval' : 'a question'}: ${str(p.summary)}`]
-      const body = [...turns, ...tail]
-      return body.length === 0 ? '(no turns yet)' : body.join('\n\n')
+      // An OpenCode session on a model profile says it first
+      const model = sessionModelOf(data)
+      const read = sessionReadText(data)
+      return model === null ? read : `model: ${model.name} (${model.modelProviderId} · ${model.modelId})\n${read}`
     }
     // 계정×스킬 한 줄씩. install 은 설정이 꺼져 심지 않은 것과 그것을 켜는 설정, 그리고 이미 열린
     // 세션은 새 스킬을 못 본다는 한 줄을 표 아래에 붙인다(cli/skills.ts).
@@ -1137,6 +1186,7 @@ export function humanFor(
     case 'runs-wait':
     case 'projects-get':
     case 'agent-profiles-show':
+    case 'model-profiles-show':
     case 'agent-profiles-create':
     case 'agent-profiles-update':
     case 'agent-profiles-archive':
@@ -1150,8 +1200,90 @@ export function humanFor(
         return `${off.length > 0 ? `turned off: ${off.join(', ')}` : 'nothing was on'} (with no Host running; the Host reads it when it starts)`
       }
       return fields(data)
+    // Universal agents Task 10: the Task, as `tasks add` prints one, then who places it or that its key made it before
+    case 'tasks-delegate': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      return `${fields(task)}
+${data.deduplicated === true ? 'delegated before with this key: nothing was started' : 'Astera places it'}`
+    }
+    // Universal agents Task 12: the Task, then the revision it is on now, or that its key made it before
+    case 'tasks-revise': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      return `${fields(task)}
+${data.deduplicated === true ? `revised before with this key: still revision ${String(data.revision)}, nothing changed` : `sent back as revision ${String(data.revision)}`}${typeof data.note === 'string' ? `\n${data.note}` : ''}`
+    }
+    // Universal agents Task 13: the Task, then who reviews it, how that reviewer stands to the agent that did the work, and
+    // whether the review starts now or waits for the one still to come
+    case 'tasks-review': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      const review = data.review !== null && typeof data.review === 'object' ? (data.review as Record<string, unknown>) : {}
+      const independence = review.independence !== null && typeof review.independence === 'object' ? (review.independence as Record<string, unknown>) : {}
+      // A Run a person drives by hand: the note says what a verdict sends back is theirs to start
+      const note = typeof data.note === 'string' && data.note !== '' ? `\n${data.note}` : ''
+      // Whether the reviewer runs another model (model profiles design 3.11), beside the label; an older Host says none. Said
+      // only when a model profile is in the review (the person's ruling 26): the work's, the Task's modelProfileId, from
+      // which each attempt's Dispatch records its binding, or the reviewer's, its reviewer.modelProfileId. A review where
+      // neither side runs on one (Claude to Codex) prints the line as it was before model profiles; the JSON keeps
+      // independence.model on every review
+      const reviewerOfTask = task.reviewer !== null && typeof task.reviewer === 'object' ? (task.reviewer as Record<string, unknown>) : {}
+      const onProfile = typeof task.modelProfileId === 'string' || typeof reviewerOfTask.modelProfileId === 'string'
+      const model = onProfile && typeof independence.model === 'string' ? `, ${independence.model}` : ''
+      // A review that will be refused for its reviewer's model says so (model profiles design 3.11, fix round 1)
+      const refused = typeof review.modelRefusal === 'string' ? `\nthe review will be refused when it starts: ${review.modelRefusal}` : ''
+      return `${fields(task)}
+reviewer ${String(review.reviewer)} (${String(independence.label)}${model}): ${review.queued === true ? 'it takes the review still to come' : 'the review starts now'}${refused}${note}`
+    }
+    // Universal agents Task 19: a header, then a row per directed pair with its status, the kinds of record that show it
+    // ran (`ran`, so real-account reads as a kind of run, not as an account it runs on) and why it is blocked. Then the
+    // pair tallies, contract and real-account counted apart, and each role's over its eligible agents. A pair with no
+    // record reads unverified: nothing here says verified or supported without one. The triples are counted; the JSON
+    // output lists them
+    case 'agents-matrix': {
+      const pairs = asList(data, 'pairs')
+      const ran = (p: Record<string, unknown>): string => {
+        const kinds = Array.isArray(p.records) ? (p.records as unknown[]).map(str) : p.verified === 'real-account' || p.verified === 'contract' ? [str(p.verified)] : []
+        return kinds.length > 0 ? kinds.join(', ') : 'unverified'
+      }
+      const counts = data.counts !== null && typeof data.counts === 'object' ? (data.counts as Record<string, unknown>) : {}
+      const roles = data.roles !== null && typeof data.roles === 'object' ? (data.roles as Record<string, Record<string, unknown> | undefined>) : {}
+      const blocked = pairs.filter((p) => p.status !== 'eligible').length
+      const roleLines = (['coordinator', 'worker', 'reviewer'] as const).flatMap((role) => {
+        const r = roles[role]
+        return r === undefined || r === null ? [] : [`eligible ${role}s: ${str(r.eligible)} (real-account ${str(r.realAccount)}, contract ${str(r.contract)}, unverified ${str(r.unverified)})`]
+      })
+      return [
+        pairs.length === 0
+          ? '(no agents)'
+          : columns([['coordinator', 'worker', 'status', 'ran', 'reason'], ...pairs.map((p) => [str(p.coordinator), str(p.worker), str(p.status), ran(p), str(p.reason)])]),
+        '',
+        `eligible pairs: ${str(counts.eligiblePairs)} (real-account ${str(counts.realPassed)}, contract ${str(counts.contractPassed)}, unverified ${str(counts.unverified)}; a pair may count as both kinds); blocked: ${blocked}`,
+        ...roleLines,
+        `triples with a reviewer: ${asList(data, 'triples').length} (in the JSON output)`
+      ].join('\n')
+    }
+    // Universal agents Task 14: the Task, then whether its stop was seen, and the Tasks left waiting on it
+    case 'tasks-cancel': {
+      const task = data.task !== null && typeof data.task === 'object' ? (data.task as Record<string, unknown>) : {}
+      const record = data.cancelled !== null && typeof data.cancelled === 'object' ? (data.cancelled as Record<string, unknown>) : {}
+      const dependents = Array.isArray(data.dependents) ? (data.dependents as unknown[]).map(String) : []
+      const stop =
+        record.confirmed === true
+          ? 'cancelled: the stop was seen'
+          : 'cancelled: the stop is not confirmed yet, so its work may still be running (tasks result says unknown until it is)'
+      return `${fields(task)}
+${data.repeated === true ? `cancelled before, by ${String(record.by)} at ${String(record.at)}; ` : ''}${stop}${
+        dependents.length > 0 ? `
+left pending: ${dependents.join(', ')}` : ''
+      }`
+    }
+    // Model profiles Task 9 (design 3.9): a Run's external usage, a line per agent and the model it ran on, under its fields
+    case 'runs-get': {
+      const { externalUsage, ...run } = data
+      const usage = Array.isArray(externalUsage) ? (externalUsage as Record<string, unknown>[]) : []
+      if (usage.length === 0) return fields(data)
+      return [fields(run), '', 'external usage:', ...columns(usage.map(usageRow)).split('\n').map((l) => `  ${l}`)].join('\n')
+    }
     case 'projects-find':
-    case 'runs-get':
     case 'questions-get':
     case 'jobs-create':
     case 'jobs-create-from-source':
@@ -1262,17 +1394,29 @@ export function humanFor(
  *  없는 것을 지어내는 것보다 빈 줄이 정직하다.
  *
  *  `cmd`: the findings (lifecycle design §7) are named by their `key`, the id `audit-ignore` takes, so `agent-profiles
- *  audit` prints each finding's key, the ignored ones too under `--all`, as the Host left them in. */
+ *  audit` prints each finding's key, the ignored ones too under `--all`, as the Host left them in, and `agents list`
+ *  each agent's agentId. */
 export function quietFor(data: Record<string, unknown>, cmd?: string): string {
   if (cmd === 'agent-profiles-audit')
     return asList(data, 'findings')
       .flatMap((f) => (typeof f.key === 'string' ? [f.key] : []))
+      .join('\n')
+  // An agent is named by its agentId (universal agents Task 6), the id `agents inspect --agent` takes
+  if (cmd === 'agents-list')
+    return asList(data, 'agents')
+      .flatMap((a) => (typeof a.agentId === 'string' ? [a.agentId] : []))
       .join('\n')
   const ids: string[] = []
   const take = (v: unknown): void => {
     if (v === null || typeof v !== 'object') return
     const id = (v as { id?: unknown }).id
     if (typeof id === 'string') ids.push(id)
+  }
+  // The Task it made or found again (universal agents Task 10), sent back (Task 12), put before a reviewer (Task 13) or
+  // cancelled (Task 14)
+  if (cmd === 'tasks-delegate' || cmd === 'tasks-revise' || cmd === 'tasks-review' || cmd === 'tasks-cancel') {
+    take(data.task)
+    return ids.join('\n')
   }
   for (const v of Object.values(data)) {
     if (Array.isArray(v)) v.forEach(take)
@@ -1288,9 +1432,9 @@ function credentialRow(e: Record<string, unknown>): string[] {
   const hide = e.hide !== null && typeof e.hide === 'object' ? (e.hide as { on?: unknown; projects?: unknown }) : {}
   const where = Array.isArray(hide.projects) ? `hidden in ${(hide.projects as unknown[]).map(String).join(', ')}` : 'hidden in every agent session'
   return [
-    str(e.kind === 'mcp-secret' ? e.serverName : e.alias),
-    e.kind === 'mcp-secret' ? 'MCP server' : 'registered',
+    str(e.kind === 'mcp-secret' ? e.serverName : e.kind === 'agent-secret' ? e.agentName : e.alias),
+    e.kind === 'mcp-secret' ? 'MCP server' : e.kind === 'agent-secret' ? 'agent' : 'registered',
     [...names, ...presets].join(', ') || '-',
-    hide.on === true ? where : 'not hidden'
+    e.kind === 'agent-secret' ? 'values never shown' : hide.on === true ? where : 'not hidden'
   ]
 }

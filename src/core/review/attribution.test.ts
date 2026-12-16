@@ -31,6 +31,13 @@ describe('attributeFiles', () => {
     })
   })
 
+  // PoC-A finding 4: evidence of an external agent's attempt names the agent, not a Claude account
+  it('names an external agent as the attempt, with no provider or account', () => {
+    const ext = dispatch({ id: 'd1', provider: 'claude', accountId: '', sessionId: 'acp:work-1', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } })
+    const got = attributeFiles(['src/a.ts'], [attempt(ext, ['src/a.ts'])], [], NOW, 'win32')
+    expect(got['src/a.ts'].evidence).toEqual([{ dispatchId: 'd1', taskId: 't1', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' }, sessionId: 'acp:work-1', cwd: 'F:\\proj-wt', base: 'aaaaaaa', head: 'bbbbbbb' }])
+  })
+
   it('credits a file changed by an attempt and then by its repair in the same folder to both', () => {
     const d1 = dispatch({ id: 'd1' })
     const d2 = dispatch({ id: 'd2', provider: 'codex', startedAt: '2026-11-27T10:20:00.000Z', endedAt: '2026-11-27T10:30:00.000Z', git: { base: 'bbbbbbb', head: 'ccccccc' }, repair: 'review-failure' })

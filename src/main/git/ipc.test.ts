@@ -143,9 +143,22 @@ function setup(o: { allowed?: string[]; opened?: string[]; top?: Record<string, 
     trash: vi.fn(async () => {}),
     onWrite: (e) => void events.push(e),
   }
-  registerGitPanelIpc({ handle: (c, fn) => void handlers.set(c, fn) }, deps)
+  const registered = registerGitPanelIpc({ handle: (c, fn) => void handlers.set(c, fn) }, deps)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => handlers.get(channel)!({}, ...args))
-  return { call, store, reads, watcher, deps, handlers, writes, remotes, refWrites, operations, stash, history, rebase, submodules, flow, events, fetchSignals, releaseFetch }
+  return { call, store, reads, watcher, deps, handlers, registered, writes, remotes, refWrites, operations, stash, history, rebase, submodules, flow, events, fetchSignals, releaseFetch }
+}
+
+/** A presence probe of an opened repository that answers when the test says so: a root check that answers late. */
+function latePresence(deps: GitPanelIpcDeps): () => void {
+  let open!: () => void
+  const gate = new Promise<void>((res) => {
+    open = res
+  })
+  deps.presence = vi.fn(async () => {
+    await gate
+    return 'present' as const
+  })
+  return open
 }
 
 describe('Git panel IPC', () => {
@@ -290,6 +303,44 @@ describe('Git panel IPC', () => {
     expect(watcher.watch).toHaveBeenCalledWith(P('/repo'))
     await call('gitPanel.unwatch')
     expect(watcher.unwatch).toHaveBeenCalled()
+  })
+
+  // Re-review follow-up: the panel's watch awaited its root check (an opened repository's presence probe, or the path
+  // guard) before asking the watcher, so a check that answered late let a stale watch land after a later unwatch or
+  // watch (main/watchSlot.ts).
+  it('does not watch when an unwatch came while the root check was out', async () => {
+    const { call, watcher, deps } = setup({ opened: ['/slow'] })
+    const open = latePresence(deps)
+    const pending = call('gitPanel.watch', P('/slow'))
+    await call('gitPanel.unwatch')
+    open()
+    await pending
+    expect(watcher.unwatch).toHaveBeenCalledTimes(1)
+    expect(watcher.watch).not.toHaveBeenCalled()
+  })
+
+  it("watches only the later watch's checked root when an earlier check answers after it", async () => {
+    const { call, watcher, deps } = setup({ opened: ['/a'], allowed: ['/b'] })
+    const open = latePresence(deps)
+    const a = call('gitPanel.watch', P('/a'))
+    // Asked in another spelling: the check resolves it, and the resolved root is what is watched
+    await call('gitPanel.watch', P('/b') + path.sep + '.')
+    open()
+    await a
+    expect(watcher.watch.mock.calls).toEqual([[P('/b')]])
+  })
+
+  // The reload unwatch in main/ipc.ts goes through the same slot, so it drops a watch still being checked too
+  it('returns the unwatch a new document uses, which drops a watch still being checked', async () => {
+    const { call, watcher, deps, registered } = setup({ opened: ['/slow'] })
+    const open = latePresence(deps)
+    const pending = call('gitPanel.watch', P('/slow'))
+    await vi.waitFor(() => expect(deps.presence).toHaveBeenCalled())
+    await registered.unwatch()
+    open()
+    await pending
+    expect(watcher.unwatch).toHaveBeenCalledTimes(1)
+    expect(watcher.watch).not.toHaveBeenCalled()
   })
 
   it('says whether git is installed', async () => {

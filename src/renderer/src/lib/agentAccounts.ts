@@ -1,0 +1,97 @@
+// What Settings › Accounts decides about the registered Antigravity and OpenCode (S5c Task 8, R9): the registrations
+// found on this PC, each a row of the Claude/Codex form, Antigravity's usage for that row's usage slot, and the edit a row
+// makes. Node-free. Every result survives reviewerSettingsOf.
+import { registrationsForPreset } from '../../../core/agentTerminals/ids'
+import type { AgentUsageRecord } from '../../../core/agentTerminals/usage'
+import { TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
+import type { ExternalReviewer, ReviewerSettings } from '../../../core/settings/externalReviewers'
+import type { AccountUsage } from '../../../core/types'
+
+export interface AgentAccountRowView {
+  key: string
+  preset: TerminalPresetKey
+  reg: ExternalReviewer | null
+  status: 'found' | 'missing'
+  source: 'detected' | 'manual' | null
+  path: string | null
+  hidden: boolean
+}
+
+/** The program each row's preset is read by (see presetOf) */
+const AGENT_PROGRAM: Record<TerminalPresetKey, string> = { antigravity: 'agy', opencode: 'opencode' }
+
+export function agentAccountRows(regs: readonly ExternalReviewer[], det: AgentDetection | null): AgentAccountRowView[] {
+  const rows: AgentAccountRowView[] = []
+  for (const preset of TERMINAL_PRESET_ORDER) {
+    const own = registrationsForPreset(regs, preset)
+    if (own.length === 0) {
+      rows.push({ key: `preset:${preset}`, preset, reg: null, status: 'missing', source: null, path: null, hidden: false })
+      continue
+    }
+    for (const reg of own) {
+      // A bare `agy` is shown as the program the search found, with its folder
+      const found = det?.presets[preset]
+      const shown = reg.command.toLowerCase() === AGENT_PROGRAM[preset] && found?.found === true && found.path ? found.path : reg.command
+      rows.push({
+        key: reg.id, preset, reg,
+        status: det?.commandExists[reg.id] === false ? 'missing' : 'found',
+        source: reg.source === 'detected' ? 'detected' : 'manual',
+        path: shown, hidden: reg.hidden === true
+      })
+    }
+  }
+  return rows
+}
+
+/** The rows Settings › Accounts shows (R9): a registration found on this PC and not taken out of the list. None is the
+ *  list as it was before the agents came, with nothing added. */
+export function foundAgentRows(regs: readonly ExternalReviewer[], det: AgentDetection | null): (AgentAccountRowView & { reg: ExternalReviewer })[] {
+  return agentAccountRows(regs, det).filter((r): r is AgentAccountRowView & { reg: ExternalReviewer } => r.reg !== null && r.status === 'found' && !r.hidden)
+}
+
+/** Antigravity's last reading as a Claude/Codex row's usage (R9): the weekly window, read as an Antigravity terminal's
+ *  status reads it (core/agentTerminals/status.ts: the bucket whose name ends in `weekly`), and no 5-hour one. A
+ *  remembered reading, taken while an Antigravity terminal ran, with the time it was taken. Nothing once that window
+ *  reset, as a Claude/Codex reading past its reset is nothing. */
+export function agentAccountUsage(rec: AgentUsageRecord | undefined, nowMs: number): AccountUsage | undefined {
+  if (rec === undefined) return undefined
+  const weekly = Object.entries(rec.buckets).find(([name]) => name.endsWith('weekly'))?.[1]
+  if (weekly === undefined || !(Date.parse(weekly.resetTime) > nowMs)) return undefined
+  return { session: null, weekly: { usedPercent: Math.round((1 - weekly.remainingFraction) * 100), resetsAt: weekly.resetTime }, readAt: rec.checkedAt, remembered: true }
+}
+
+export function withAgentHidden(s: ReviewerSettings, id: string, hidden: boolean): ReviewerSettings {
+  return {
+    ...s,
+    reviewers: s.reviewers.map((r) => {
+      if (r.id !== id) return r
+      if (hidden) return { ...r, hidden: true }
+      const { hidden: _gone, ...rest } = r
+      return rest
+    })
+  }
+}
+
+/** Writes the settings, optimistically: `show` gets the new list at once, the saved one once the write resolves, and the
+ *  old one back when it fails. Resolves whether the write succeeded. */
+export async function writeAgentSettings(
+  next: ReviewerSettings, prev: ReviewerSettings | null, write: (s: ReviewerSettings) => Promise<ReviewerSettings>,
+  show: (s: ReviewerSettings) => void
+): Promise<boolean> {
+  show(next)
+  try {
+    show(await write(next))
+    return true
+  } catch {
+    if (prev !== null) show(prev)
+    return false
+  }
+}
+
+/** What a finished load means for the rows. `loadAgentPickData` never rejects: a failed settings read comes back as
+ *  `settings: null`, which is the failure, and the settings from before stay so the rows do not turn to "not found". */
+export function agentLoadOutcome(
+  data: { settings: ReviewerSettings | null }, prev: ReviewerSettings | null
+): { failed: boolean; settings: ReviewerSettings | null } {
+  return data.settings === null ? { failed: true, settings: prev } : { failed: false, settings: data.settings }
+}

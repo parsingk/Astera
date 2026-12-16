@@ -2,8 +2,9 @@
 // The same command resolution and environment as a review (spawn.ts), so a passing test means a review can start.
 import type { ProcFactory, ProcLike } from '../sessions/proc'
 import { killOnce, openAcpSession, type AcpFailureKind } from './client'
+import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
-import type { ReviewerProbe } from './probeTypes'
+import type { AgentProbe } from './probeTypes'
 import { checkAgentVersion } from './version'
 import type { PresetKey } from '../settings/externalReviewers'
 
@@ -25,7 +26,7 @@ export async function probeReviewer(a: {
   version?: typeof checkAgentVersion
   /** Tests shorten these. */
   timeouts?: { initializeMs?: number; newSessionMs?: number }
-}): Promise<ReviewerProbe> {
+}): Promise<AgentProbe> {
   let proc: ProcLike | undefined
   try {
     const resolved = await (a.resolve ?? resolveAgentCommand)(a.reviewer, a.platform)
@@ -35,7 +36,8 @@ export async function probeReviewer(a: {
     if (gate?.refusal && gate.version !== null && gate.min !== null)
       return { ok: false, kind: 'too-old', message: gate.refusal, version: gate.version, min: gate.min }
     // Killed once, though a failing session and the cleanup below both kill it (follow-up R4)
-    proc = killOnce(a.spawn(resolved.file, resolved.args, { cwd: a.cwd, env: agentChildEnv(a.baseEnv, a.platform), group: true }))
+    // With the protocol line cap, as a review's agent (S5 Task 12 follow-up)
+    proc = killOnce(a.spawn(resolved.file, resolved.args, { cwd: a.cwd, env: agentChildEnv(a.baseEnv, a.platform), group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS }))
     const session = await openAcpSession({ proc, cwd: a.cwd, clientVersion: a.clientVersion, log: () => {}, timeouts: a.timeouts })
     return { ok: true, agent: session.agent, ...(gate?.version ? { cliVersion: gate.version } : {}) }
   } catch (e) {

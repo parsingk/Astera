@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { answerFromFile, fileAnswerable, readStateFile } from './stateFile'
 import { emptyState } from './state'
+import { migrateLoadedState } from './store'
 
 describe('fileAnswerable', () => {
   // 아무도 안 쓰는 파일은 기다려도 바뀌지 않는다 — 기다리는 명령은 여기서 답할 수 없다.
@@ -166,5 +167,220 @@ describe('answerFromFile', () => {
     ]
     const r = await call('status', {}, state)
     expect(r.body).toMatchObject({ projects: 1, jobs: 0, questionsOpen: 0 })
+  })
+})
+
+describe('Task and Dispatch fields for delegation, revisions, reviewers and cancels (state file load)', () => {
+  const fixtureDir = path.join(__dirname, '__fixtures__')
+  let dir: string
+  beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-sf7-')) })
+  afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }) })
+
+  const load = async (mutate: (s: any) => void): Promise<any> => {
+    const s = JSON.parse(await fs.readFile(path.join(fixtureDir, 'state-c102087c.json'), 'utf8'))
+    mutate(s)
+    const f = path.join(dir, 'state.json')
+    await fs.writeFile(f, JSON.stringify(s))
+    return readStateFile(f)
+  }
+
+  it('a state file saved by c102087c loads deep-equal to itself', async () => {
+    const raw = JSON.parse(await fs.readFile(path.join(fixtureDir, 'state-c102087c.json'), 'utf8'))
+    const got = readStateFile(path.join(fixtureDir, 'state-c102087c.json'))
+    expect(got).toEqual(raw)
+  })
+
+  it('each new field round-trips', async () => {
+    const task = {
+      acceptanceCriteria: ['a', 'b'], delegation: { by: 'sess_1', key: 'k', at: 'T' }, revision: 3,
+      revisionRequests: [{ revision: 2, instruction: 'fix', by: 'person', at: 'T' }], hostPlaced: true,
+      reviewer: { accountIds: ['a1'] }, cancelled: { by: 'person', at: 'T', reason: 'r', confirmed: true }
+    }
+    const s = await load((x) => { Object.assign(x.tasks[0], task); x.dispatches[0].revision = 2; x.dispatches[0].report = 'body' })
+    const { id, runId, title, spec, deps, status, result, filesModified, externalAgentId, validateConfigIds, checks, reviewIssues, reviewRequested, consecutiveFailures, createdAt, updatedAt, ...extra } = s.tasks[0]
+    expect(extra).toEqual(task)
+    expect({ revision: s.dispatches[0].revision, report: s.dispatches[0].report }).toEqual({ revision: 2, report: 'body' })
+    const s2 = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d' } })
+    expect(s2.tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d' })
+    const s3 = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d', accountIds: 5 } })
+    expect(s3.tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d' })
+  })
+
+  // Model profiles fix round 1 (a Task 8 bug): the model profile a Task's chosen reviewer reviews on outlives a restart.
+  // Only a model profile id is kept; anything else is dropped and the reviewer stays.
+  it("a Task's chosen reviewer keeps its model profile across a load, and loses one that is not a profile id", async () => {
+    const kept = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' } })
+    expect(kept.tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' })
+    for (const bad of ['gpt', 'mp_0123', 'MP_0123456789AB', 7, null]) {
+      const s = await load((x) => { x.tasks[0].reviewer = { agentId: 'ext_0a1b2c3d', modelProfileId: bad } })
+      expect(s.tasks[0].reviewer, String(bad)).toEqual({ agentId: 'ext_0a1b2c3d' })
+    }
+    // The Host's own load takes the same path (migrateLoadedState)
+    const st = emptyState()
+    st.tasks = [{ id: 'tsk_a', runId: 'r', title: 't', spec: 's', deps: [], status: 'pending', consecutiveFailures: 0, createdAt: 'T', updatedAt: 'T', reviewer: { agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' } }]
+    expect(migrateLoadedState(st).tasks[0].reviewer).toEqual({ agentId: 'ext_0a1b2c3d', modelProfileId: 'mp_0123456789ab' })
+  })
+
+  it('malformed values are dropped on load, the Task is kept', async () => {
+    const s = await load((x) => {
+      Object.assign(x.tasks[0], {
+        revision: 0, acceptanceCriteria: 'x', delegation: { by: '', at: 'T' }, revisionRequests: [{ revision: 1, instruction: 'x', by: 'b', at: 'T' }],
+        hostPlaced: 'yes', reviewer: { agentId: '' }, cancelled: { by: 'p', at: 'T', confirmed: 'true' }
+      })
+      x.dispatches[0].revision = 0
+      x.dispatches[0].report = 5
+    })
+    const t = s.tasks[0]
+    for (const k of ['revision', 'acceptanceCriteria', 'delegation', 'revisionRequests', 'hostPlaced', 'reviewer', 'cancelled'])
+      expect(t).not.toHaveProperty(k)
+    expect(t.id).toBe('tsk_a')
+    expect(t.externalAgentId).toBe('ext_0a1b2c3d')
+    expect(s.dispatches[0]).not.toHaveProperty('revision')
+    expect(s.dispatches[0]).not.toHaveProperty('report')
+  })
+
+  it('21 criteria, an over-long criterion and an empty one drop the whole list', async () => {
+    for (const bad of [Array.from({ length: 21 }, () => 'c'), ['a'.repeat(501)], ['ok', ''], []]) {
+      const s = await load((x) => { x.tasks[0].acceptanceCriteria = bad })
+      expect(s.tasks[0]).not.toHaveProperty('acceptanceCriteria')
+    }
+    const ok = await load((x) => { x.tasks[0].acceptanceCriteria = Array.from({ length: 20 }, () => 'a'.repeat(500)) })
+    expect(ok.tasks[0].acceptanceCriteria).toHaveLength(20)
+  })
+
+  it('revisionRequests keeps only the well-formed items', async () => {
+    const good = { revision: 2, instruction: 'i', by: 'b', at: 'T' }
+    const s = await load((x) => { x.tasks[0].revisionRequests = [good, { ...good, revision: 1 }, { ...good, instruction: '' }, 7] })
+    expect(s.tasks[0].revisionRequests).toEqual([good])
+  })
+
+  // Universal agents Task 12: a revision's idempotency key rides on its request; a bad one is dropped, its request kept
+  it('a revision request keeps a good key, and loses only a bad one', async () => {
+    const good = { revision: 2, instruction: 'i', by: 'b', at: 'T' }
+    const keyed = { ...good, revision: 3, key: 'k'.repeat(200) }
+    const s = await load((x) => {
+      x.tasks[0].revisionRequests = [keyed, { ...good, revision: 4, key: '' }, { ...good, revision: 5, key: 7 }, { ...good, revision: 6, key: 'k'.repeat(201) }]
+    })
+    expect(s.tasks[0].revisionRequests).toEqual([keyed, { ...good, revision: 4 }, { ...good, revision: 5 }, { ...good, revision: 6 }])
+  })
+
+  // The controller's rulings round, C3: run-merge's stamp, which a completed Task's revision reads, is a text or nothing
+  it('a Run keeps a merge stamp that is a text, and loses one that is not', async () => {
+    const s = await load((x) => { x.runs[0].mergedAt = '2026-12-10T00:00:00.000Z' })
+    expect(s.runs[0].mergedAt).toBe('2026-12-10T00:00:00.000Z')
+    const bad = await load((x) => { x.runs[0].mergedAt = 7 })
+    expect(bad.runs[0]).not.toHaveProperty('mergedAt')
+    expect(bad.runs[0].id).toBe(s.runs[0].id)
+  })
+
+  // Universal agents Task 13: a review Dispatch's independence label, which tasks-result shows, is one of the two or nothing
+  it("a review Dispatch keeps an independence label it knows, and loses any other", async () => {
+    for (const label of ['cross-agent', 'same-agent-separate-session']) {
+      const s = await load((x) => { x.dispatches[0].independence = label })
+      expect(s.dispatches[0].independence).toBe(label)
+    }
+    for (const bad of ['independent', 7, null]) {
+      const s = await load((x) => { x.dispatches[0].independence = bad })
+      expect(s.dispatches[0]).not.toHaveProperty('independence')
+      expect(s.dispatches[0].id).toBeDefined()
+    }
+  })
+
+  // Model profiles design 3.11: a review Dispatch's model independence is one of the three or nothing, and a Task's ask
+  // for a different model is true or nothing
+  it('a review Dispatch keeps a model independence it knows and a Task keeps requireDifferentModel only as true', async () => {
+    for (const m of ['same-model', 'different-model', 'model-unknown']) {
+      const s = await load((x) => { x.dispatches[0].modelIndependence = m })
+      expect(s.dispatches[0].modelIndependence).toBe(m)
+    }
+    for (const bad of ['independent', 7, null]) {
+      const s = await load((x) => { x.dispatches[0].modelIndependence = bad })
+      expect(s.dispatches[0]).not.toHaveProperty('modelIndependence')
+      expect(s.dispatches[0].id).toBeDefined()
+    }
+    expect((await load((x) => { x.tasks[0].requireDifferentModel = true })).tasks[0].requireDifferentModel).toBe(true)
+    for (const bad of [false, 'true', 1]) {
+      const s = await load((x) => { x.tasks[0].requireDifferentModel = bad })
+      expect(s.tasks[0]).not.toHaveProperty('requireDifferentModel')
+      expect(s.tasks[0].id).toBeDefined()
+    }
+  })
+
+  // Final review M2: a Task's model profile is a profile id or nothing, and a Dispatch's binding a whole binding or nothing,
+  // so a damaged or hand-edited file never reaches the timeline as "undefined · undefined" or a profile lookup as a number
+  it('a Task keeps a model profile id and a Dispatch a whole model binding; anything else is dropped, the record kept', async () => {
+    const binding = { profileId: 'mp_0123456789ab', revision: 2, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local', authKind: 'local-no-auth' }
+    const kept = await load((x) => { x.tasks[0].modelProfileId = 'mp_0123456789ab'; x.dispatches[0].modelBinding = binding })
+    expect(kept.tasks[0].modelProfileId).toBe('mp_0123456789ab')
+    expect(kept.dispatches[0].modelBinding).toEqual(binding)
+    for (const bad of ['gpt', 'mp_0123', 'MP_0123456789AB', 7, null, {}]) {
+      const s = await load((x) => { x.tasks[0].modelProfileId = bad })
+      expect(s.tasks[0], String(bad)).not.toHaveProperty('modelProfileId')
+      expect(s.tasks[0].id).toBe('tsk_a')
+    }
+    for (const bad of [{}, { ...binding, modelId: 7 }, { ...binding, revision: '2' }, 'mp_0123456789ab', 7, null]) {
+      const s = await load((x) => { x.dispatches[0].modelBinding = bad })
+      expect(s.dispatches[0], JSON.stringify(bad)).not.toHaveProperty('modelBinding')
+      expect(s.dispatches[0].id).toBeDefined()
+    }
+    // A binding with a field of its own beyond the binding's keeps only the binding's; an unknown billing reads as unknown
+    const extra = await load((x) => { x.dispatches[0].modelBinding = { ...binding, billingKind: 'free', secret: 'x' } })
+    expect(extra.dispatches[0].modelBinding).toEqual({ ...binding, billingKind: 'unknown' })
+    // The Host's own load takes the same path (migrateLoadedState)
+    const st = emptyState()
+    st.tasks = [{ id: 'tsk_a', runId: 'r', title: 't', spec: 's', deps: [], status: 'pending', consecutiveFailures: 0, createdAt: 'T', updatedAt: 'T', modelProfileId: 7 as unknown as string }]
+    expect(migrateLoadedState(st).tasks[0]).not.toHaveProperty('modelProfileId')
+  })
+
+  // Universal agents Task 14: whether the end of a Dispatch a cancel stopped was seen, which confirms the cancel, is a
+  // boolean or nothing
+  it('a Dispatch keeps whether the end of the process a cancel stopped was seen, and loses any other value', async () => {
+    for (const seen of [true, false]) {
+      const s = await load((x) => { x.dispatches[0].exitObserved = seen })
+      expect(s.dispatches[0].exitObserved).toBe(seen)
+    }
+    for (const bad of ['true', 1, null]) {
+      const s = await load((x) => { x.dispatches[0].exitObserved = bad })
+      expect(s.dispatches[0]).not.toHaveProperty('exitObserved')
+      expect(s.dispatches[0].id).toBeDefined()
+    }
+  })
+
+  it('a report over 20 000 characters is cut to its last 20 000', async () => {
+    const long = 'x'.repeat(5) + 'y'.repeat(20_000)
+    const s = await load((x) => { x.dispatches[0].report = long })
+    expect(s.dispatches[0].report).toBe('y'.repeat(20_000))
+  })
+
+  // Universal agents Task 14, fix round 3: the ends of removed review Dispatches not seen yet; a bad entry is lost alone
+  it('reviewEndsUnseen keeps its good entries and drops the rest, and the field when none is left', async () => {
+    const s = await load((x) => {
+      x.tasks[0].reviewEndsUnseen = [{ dispatchId: 'dsp_r1', sessionId: 's1' }, { dispatchId: 'dsp_r2' }, { dispatchId: 5 }, { dispatchId: 'dsp_r3', sessionId: 7 }, 'x']
+    })
+    expect(s.tasks[0].reviewEndsUnseen).toEqual([{ dispatchId: 'dsp_r1', sessionId: 's1' }, { dispatchId: 'dsp_r2' }])
+    for (const bad of [[], 'x', [{ sessionId: 's' }]]) {
+      const t = await load((x) => { x.tasks[0].reviewEndsUnseen = bad })
+      expect(t.tasks[0]).not.toHaveProperty('reviewEndsUnseen')
+    }
+  })
+
+  // Universal agents Task 15: the outcomes already told to a delegated Task's coordinator; a bad entry is lost alone, so
+  // a reload never tells a good one twice
+  it('resultsDelivered keeps its well-formed keys and drops the rest, and the field when none is left', async () => {
+    const s = await load((x) => {
+      x.tasks[0].resultsDelivered = ['1:succeeded', '2:unknown', '2:cancelled', '0:failed', '1:done', 'x', 3, '1:blocked ']
+    })
+    expect(s.tasks[0].resultsDelivered).toEqual(['1:succeeded', '2:unknown', '2:cancelled'])
+    for (const bad of [[], 'x', ['1:maybe'], 7]) {
+      const t = await load((x) => { x.tasks[0].resultsDelivered = bad })
+      expect(t.tasks[0]).not.toHaveProperty('resultsDelivered')
+      expect(t.tasks[0].id).toBe('tsk_a')
+    }
+  })
+
+  it('delegation without key and a cancelled without reason are kept', async () => {
+    const s = await load((x) => { x.tasks[0].delegation = { by: 'person', at: 'T' }; x.tasks[0].cancelled = { by: 'p', at: 'T', confirmed: false } })
+    expect(s.tasks[0].delegation).toEqual({ by: 'person', at: 'T' })
+    expect(s.tasks[0].cancelled).toEqual({ by: 'p', at: 'T', confirmed: false })
   })
 })

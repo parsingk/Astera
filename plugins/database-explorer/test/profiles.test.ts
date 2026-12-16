@@ -86,4 +86,20 @@ describe('the panel’s profiles', () => {
     expect(profiles.readProfiles(undefined)).toEqual([])
     expect(profiles.newId(() => new Uint8Array(8).fill(171))).toBe('abababababababab')
   })
+
+  it('opens the profile’s database for MySQL and public for PostgreSQL, only when listed', () => {
+    expect(profiles.databaseToOpen('mysql', 'shop', ['analytics', 'shop'])).toBe('shop')
+    expect(profiles.databaseToOpen('mysql', 'gone', ['shop'])).toBeNull()
+    expect(profiles.databaseToOpen('mysql', '', ['shop'])).toBeNull()
+    expect(profiles.databaseToOpen('postgres', 'appdb', ['audit', 'public'])).toBe('public')
+    expect(profiles.databaseToOpen('postgres', 'appdb', ['audit'])).toBeNull()
+    expect(profiles.databaseToOpen('redis', 0, [])).toBeNull()
+  })
+
+  it('reconnects after a save only for the connection picked and connected', () => {
+    expect(profiles.reconnectsAfterSave({ id: 'a' }, true, 'a')).toBe(true)
+    expect(profiles.reconnectsAfterSave({ id: 'a' }, false, 'a')).toBe(false)
+    expect(profiles.reconnectsAfterSave({ id: 'a' }, true, 'b')).toBe(false)
+    expect(profiles.reconnectsAfterSave(null, false, 'b')).toBe(false)
+  })
 })

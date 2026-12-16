@@ -59,6 +59,7 @@ interface Entry {
   learning: boolean // guards against overlapping readStatusPayload calls
   rejections: number // deliver refusals within the current pending round — reset when a new round comes due, on a successful fire, on a rekey, and on a round drop
   disposed: boolean
+  agent: boolean // made by registerAgent (an `agt_`/`acp_` session): only these are dropped when the session is gone
 }
 
 export class SchedulerCoordinator {
@@ -104,7 +105,8 @@ export class SchedulerCoordinator {
           : PROVIDER_META[provider].usesStatusLine || (provider === 'codex' && this.deps.codexSessionId !== undefined),
       learning: false,
       rejections: 0,
-      disposed: false
+      disposed: false,
+      agent: false
     }
     this.entries.set(info.id, entry)
     this.ensureTicker()
@@ -112,6 +114,37 @@ export class SchedulerCoordinator {
     this.deps.log(
       `schedule registered session=${info.id} rule=${JSON.stringify(info.schedule.rule)} nextAt=${new Date(nextAt).toISOString()}`
     )
+  }
+
+  /** An Antigravity or OpenCode session (`agt_` terminal, `acp_` chat): its own id is the key, so nothing is learned.
+   *  It starts busy, because nothing is typed until the Host has said the agent is free (handleBusy). The config is
+   *  saved under the id, which also re-stamps the 30-day expiry each time the session is re-armed. */
+  registerAgent(id: string, config: ScheduleConfig, kind: 'terminal' | 'chat'): void {
+    const nextAt = nextFireAt(config.rule, this.now())
+    if (!Number.isFinite(nextAt)) return
+    const old = this.entries.get(id)
+    if (old) this.dispose(old)
+    const entry: Entry = {
+      liveId: id,
+      config,
+      nextAt,
+      pending: false,
+      busy: true,
+      suppressed: false,
+      provider: 'claude', // unused for an agent: it learns nothing
+      kind: kind === 'chat' ? 'chat' : 'terminal',
+      sessionKey: id,
+      learnable: false,
+      learning: false,
+      rejections: 0,
+      disposed: false,
+      agent: true
+    }
+    this.entries.set(id, entry)
+    this.ensureTicker()
+    this.deps.persistConfig?.(id, config)
+    this.pushState(entry)
+    this.deps.log(`schedule registered session=${id} rule=${JSON.stringify(config.rule)} nextAt=${new Date(nextAt).toISOString()}`)
   }
 
   /** Taps the busy signal of either kind — a terminal session's session:busy, a chat session's protocol
@@ -332,6 +365,24 @@ export class SchedulerCoordinator {
       },
       (err: unknown) => {
         if (entry.disposed || entry.liveId !== liveId) return
+        const e = typeof err === 'object' && err !== null ? (err as { code?: unknown; typed?: unknown }) : {}
+        // The text is already in the agent's input and only the Enter was withheld: a retry would type it twice, so the
+        // round ends here (the schedule stays and the next round starts clean).
+        if (entry.agent && e.typed === true) {
+          entry.rejections = 0
+          this.deps.log(`schedule round dropped session=${liveId}: typed, Enter withheld (${err instanceof Error ? err.message : String(err)})`)
+          // The agent tab says so once (App toasts it for an agent terminal tab only)
+          this.deps.send('session:schedState', { ...this.activeState(entry), typedHeld: true } satisfies SchedStateEvent)
+          return
+        }
+        // An agent session that is gone (unknown, or ended): there is nothing to retry into. The entry goes the way
+        // handleExit takes it, but the saved schedule stays, so a resume of the session picks it up again. A Claude or
+        // Codex entry is not dropped here: a roll can kill the old pty while a send is in flight, and rekey moves it.
+        if (entry.agent && (e.code === 'NOT_FOUND' || e.code === 'SESSION_ENDED')) {
+          this.dispose(entry)
+          this.deps.log(`schedule dropped session=${liveId} (session gone)`)
+          return
+        }
         entry.rejections += 1
         const reason = err instanceof Error ? err.message : String(err)
         if (entry.rejections < MAX_REJECTIONS_PER_ROUND) {

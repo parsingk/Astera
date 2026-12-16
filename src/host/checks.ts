@@ -35,6 +35,7 @@ import { createReviewStarter } from '../core/orchestration/exec/review'
 import { externalReviewIo } from '../core/orchestration/exec/externalReviewIo'
 import { nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import { readReviewerSettings } from '../core/settings/externalReviewersFile'
+import type { LaunchGate } from '../core/agents/launchGate'
 import { createTaskValidation } from '../core/orchestration/exec/validation'
 import { unavailable } from '../core/orchestration/pluginChecks'
 import type { TaskValidator } from '../core/orchestration/exec/validator'
@@ -50,6 +51,8 @@ import { treeKillCommand } from '../core/run/kill'
 import { isSamePath } from '../core/files/tree'
 import { changedNames } from '../core/git/changedNames'
 import { readRangeDiff, trackedTreeState } from '../core/git/changes'
+import { readRangeFiles } from '../core/git/range'
+import { folderHead } from './folderCommit'
 import { git as runGit } from '../core/worktrees/git'
 import { readFileRetrying } from '../core/renameRetry'
 import { settingsObjectOf } from '../core/settings/settingsObject'
@@ -107,6 +110,8 @@ export const FOREIGN_KILL_WAIT_MS = 5000
 
 export interface HostChecksDeps {
   profileDir: string
+  /** The Host's launch gate: an external review or attempt of a registered agent starts only through it. */
+  launch: LaunchGate
   platform: NodeJS.Platform
   env: NodeJS.ProcessEnv
   registry: PtyRegistry
@@ -252,6 +257,12 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     getState: () => d.deps().getState(),
     setState: (n) => d.deps().setState(n),
     startWorker: (a) => d.deps().startWorker(a),
+    // An external agent's repair is run by this Host's external work driver below, when it has one (universal agents
+    // Task 17). Read at the repair, since the driver is made after these deps: with none, the repair is put to a person
+    // (performRepair), never left open with nothing running it
+    get startExternalWork() {
+      return externalWorks ? (a: { dispatchId: string }) => externalWorks.start(a) : undefined
+    },
     isAlive,
     knowledge: (cwd) => knowledgeIn(cwd, log),
     lang: langNow,
@@ -269,6 +280,9 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     startWorker: (w) => d.deps().startWorker(w),
     specsDir: d.specsDir,
     rangeDiff: (cwd, base, head, o) => readRangeDiff(cwd, base, head, o),
+    // Whether the folder moved past the head a review judges, and the paths that range changes (universal agents Task 13)
+    headOf: (cwd) => folderHead(cwd),
+    rangeFiles: (cwd, base, head) => readRangeFiles(cwd, base, head),
     // The agent is this process's own child, never one of the registry's (design 3.5): nodeProcFactory, which the runner's
     // "pid 0 means not found" reading depends on.
     ...(d.handle
@@ -277,12 +291,17 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
             settings: () => readReviewerSettings(settingsPath),
             handle: d.handle,
             spawn: nodeProcFactory,
+            launch: d.launch,
             // What the checks in that folder start from: the Host's environment without what the Credentials list hides there
             env: (cwd: string) => (d.checkEnv ? d.checkEnv(hostWorkerBaseEnv(d.env), cwd).env : hostWorkerBaseEnv(d.env)),
             platform: process.platform,
             clientVersion: 'host',
             ...externalReviewIo(log),
-            treeState: trackedTreeState
+            treeState: trackedTreeState,
+            // The Host's model profiles (model profiles design 3.7), the port sessions start on, read at each review start
+            get modelProfiles() {
+              return d.deps().modelProfiles
+            }
           }
         }
       : {})
@@ -300,12 +319,17 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
           settings: () => readReviewerSettings(settingsPath),
           handle: d.handle,
           spawn: nodeProcFactory,
+          launch: d.launch,
           env: (cwd: string) => (d.checkEnv ? d.checkEnv(hostWorkerBaseEnv(d.env), cwd).env : hostWorkerBaseEnv(d.env)),
           platform: process.platform,
           clientVersion: 'host',
           ...externalReviewIo(log),
           treeState: trackedTreeState,
-          permissionMode: () => readAgentPermissionMode(settingsPath)
+          permissionMode: () => readAgentPermissionMode(settingsPath),
+          // The Host's model profiles (model profiles design 3.7), read at each attempt's start that names one
+          get modelProfiles() {
+            return d.deps().modelProfiles
+          }
         }
       })
     : undefined

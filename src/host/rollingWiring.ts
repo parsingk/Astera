@@ -26,6 +26,7 @@ import { buildResumeNote, buildResumePacket } from '../core/orchestration/exec/r
 import { absorbBlocks, blocksOfChange, parseBlocks } from '../core/rolling/blockWire'
 import { bindNativeSession } from '../core/orchestration/state'
 import type { Lang } from '../core/i18n'
+import type { RollStateEvent } from '../core/types'
 import { createAppGoneWatch } from './appGone'
 import { createHostChats, type HostChats, type HostChatsDeps } from './hostChats'
 import type { HostExits } from './exits'
@@ -72,6 +73,9 @@ export interface HostRollingWiring {
   /** A `blocks` message from a greeted app: absorbed, never broadcast back (no echo; D3). A malformed
    *  one is ignored (R3). Never throws. */
   blocksFromApp(m: unknown): void
+  /** A roll state no coordinator holds (release step 9: an Antigravity session's limit wait), through the rolling's own
+   *  fan-out: the roll tap, the Slack tap, then the apps (and the journal while no app reads it). Never throws. */
+  publishRollState(e: RollStateEvent): void
   dispose(): void
 }
 
@@ -450,6 +454,7 @@ export function composeHostRolling(a: {
         log(`an app's block records could not be absorbed: ${String(err)}`)
       }
     },
+    publishRollState: (e) => rolling.publishRollState(e),
     dispose: () => {
       if (disposed) return
       disposed = true

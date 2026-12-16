@@ -14,6 +14,7 @@ import {
   ROW_H,
   EDIT_H,
   EDIT_REASON_H,
+  ROOT_READING_H,
   OVERSCAN
 } from './explorerRows'
 import type { DirState } from '../hooks/useFileTree'
@@ -76,7 +77,22 @@ describe('buildTreeRows — 펼친 트리를 행 목록으로 편다', () => {
     expect(buildTreeRows(ROOT, {}, new Set(), null, { rootSlow: true }).map((r) => r.kind)).toEqual(['rootReading'])
   })
 
-  // 느리다고 판정되기 전에는 RootReading 이 아무것도 그리지 않으므로, 빈 22px 행도 두지 않는다
+  // 가운데 점 셋과 문구는 한 줄(ROW_H)에 들어가지 않는다 — 그 행만 제 높이를 갖고, 앞에 선 편집 행은 그대로다
+  it('루트 읽는 중 행은 가운데 점 셋이 들어갈 높이를 갖는다', () => {
+    expect(rowOffsets(buildTreeRows(ROOT, {}, new Set(), null, { rootSlow: true }), false)).toEqual([0, ROOT_READING_H])
+    const withCreate = buildTreeRows(ROOT, {}, new Set(), { kind: 'create', parentDir: ROOT, isDir: false }, { rootSlow: true })
+    expect(withCreate.map((r) => r.kind)).toEqual(['edit', 'rootReading'])
+    expect(rowOffsets(withCreate, false)).toEqual([0, EDIT_H, EDIT_H + ROOT_READING_H])
+  })
+
+  // 느린 읽기가 실패로 끝난 직후의 한 번(rootSlow 가 아직 참)도 실패 안내 한 줄만 둔다 — 점 셋의 높이가 빈 채로 남지 않는다
+  it('느린 루트 읽기가 실패하면 읽는 중 행 대신 실패 안내 한 줄이다', () => {
+    const rows = buildTreeRows(ROOT, { [ROOT]: { error: 'EACCES' } }, new Set(), null, { rootSlow: true })
+    expect(rows.map((r) => r.kind)).toEqual(['note'])
+    expect(rowOffsets(rows, false)).toEqual([0, ROW_H])
+  })
+
+  // 느리다고 판정되기 전에는 RootReading 이 아무것도 그리지 않으므로, 빈 행도 두지 않는다
   it('루트 읽기가 아직 느리지 않으면 행이 없다', () => {
     expect(buildTreeRows(ROOT, {}, new Set(), null)).toEqual([])
     expect(

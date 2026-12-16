@@ -3,6 +3,7 @@ import { parentDir } from '../../../core/files/paths'
 import { validateName, isSubPath, canMove, canCopy } from '../../../core/files/ops'
 import { resolveFileIcon, resolveFolderIcon } from '../../../core/files/icons'
 import { FileIcon } from './FileIcon'
+import { ExplorerFolderMenu, ExplorerFolderPicker, type ExplorerPicker } from './ExplorerFolderPicker'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { LocalHistoryDialog } from './LocalHistoryDialog'
 import { RootReading, FileOpStatusLine, ROOT_SLOW_MS } from './ExplorerLoading'
@@ -42,6 +43,7 @@ import { runnableKindForFile } from '../../../core/run/runFile'
 import { CloudUpload, GitCompare, RefreshCw, Trash2, X } from 'lucide-react'
 import { deleteKey, isMac, modKey } from '../lib/platformKeys'
 import { isWindowsPath, revealFor, treeKeysTo, type FolderReveal } from '../lib/folderLink'
+import { projectToWatch } from '../lib/explorerPin'
 
 /** Tree snapshot the App holds on to, so that even when the explorer toggle unmounts FileExplorer the tree can be handed back on remount */
 export interface ExplorerTreeState {
@@ -163,9 +165,11 @@ export function kubeMenuItems(args: {
   }
 }
 
-/** File explorer. Root = the active session's cwd, lazy loading — files.list is called only when a folder is expanded. */
+/** File explorer. Root = the folder the App gives (the pinned folder, else the current tab's project), lazy loading —
+ *  files.list is called only when a folder is expanded. */
 export function FileExplorer({
   root,
+  project,
   onOpenFile,
   onClose,
   stateRef,
@@ -179,9 +183,13 @@ export function FileExplorer({
   resolveKube,
   kubeFailed,
   revealFolder,
-  onRevealDone
+  onRevealDone,
+  picker
 }: {
   root: string | null
+  /** The current tab's project. It differs from `root` while a folder is pinned; the explorer then watches it too, for
+   *  as long as it watches its own root, unless the root already holds it. */
+  project: string | null
   onOpenFile: (path: string) => void
   onClose: () => void
   /** Per-root tree snapshots, keyed by root so each project's expansion survives both an explorer
@@ -217,6 +225,9 @@ export function FileExplorer({
   /** The request with this seq is handled (or was for another root): the App clears it, so a remount does not run it
    *  again (final review I2). */
   onRevealDone?: (seq: number) => void
+  /** The header's folder picker: what the explorer could show besides `root`, and what choosing does. The App holds
+   *  the pin; the explorer only shows the choice. */
+  picker: ExplorerPicker
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry | null } | null>(null)
@@ -262,6 +273,19 @@ export function FileExplorer({
   // Destructured to keep the existing identifiers, so extracting useFileTree touched the rest of the code as little as possible
   const { dirs, expanded, dirsRef, toggleDir, findEntry, entriesOf } = tree
 
+  // main's explorer watcher follows the root, and its change stream also keeps the project's open tabs, run seeds and
+  // Git panel up to date. While the root is a pinned folder that does not hold the current project, the project is
+  // watched as well, by main's second watcher; it lives as useFileTree's watch of the root does (final review I1).
+  const watchedProject = projectToWatch(root, project)
+  useEffect(() => {
+    if (!watchedProject) return
+    // A refused or failed watch leaves the project without live updates, as the root's own watch does: logged
+    window.api.files.watchProject(watchedProject).catch((err: unknown) => console.warn('Project file watch failed', err))
+    return () => {
+      void window.api.files.unwatchProject()
+    }
+  }, [watchedProject])
+
   // The root's first read on a big folder or a shared drive can take seconds. Past ROOT_SLOW_MS the tree
   // says it is still reading, instead of sitting blank; below that nothing shows, so a fast folder does
   // not flash a message for one frame.
@@ -269,12 +293,25 @@ export function FileExplorer({
   // A refresh keeps the tree on screen, so this is the one sign it is working: the icon turns while the root is
   // read again. tree.loading lags a read by ROW_SPINNER_DELAY_MS, so a quick refresh does not flicker it.
   const refreshing = root !== null && tree.loading.has(root)
+  // A tab's project chosen in the picker is checked before it is pinned (App's onChoose), which on a share can take as
+  // long as the OS timeout. Past ROOT_SLOW_MS the explorer shows the same reading indicator, until the check answers.
+  const [checkingSlow, setCheckingSlow] = useState(false)
+  useEffect(() => {
+    setCheckingSlow(false)
+    if (!picker.checking) return
+    const timer = setTimeout(() => setCheckingSlow(true), ROOT_SLOW_MS)
+    return () => clearTimeout(timer)
+  }, [picker.checking])
   const [rootSlow, setRootSlow] = useState(false)
   useEffect(() => {
-    setRootSlow(false)
+    // A slow check that has just pinned this root (or, refused, sent the explorer back to a root not read yet) hands its
+    // indicator straight over: this read continues the same wait, so the dots do not go blank for ROOT_SLOW_MS between
+    setRootSlow(rootPending && checkingSlow)
     if (!rootPending) return
     const timer = setTimeout(() => setRootSlow(true), ROOT_SLOW_MS)
     return () => clearTimeout(timer)
+    // checkingSlow is this render's value, read when the root changes: following it would restart the wait as it clears
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rootPending, root])
 
   // git status for the tree rows — the hook re-queries on its own when root changes
@@ -1019,12 +1056,20 @@ export function FileExplorer({
             </button>
           </div>
         </header>
-        <p className="empty">{t('explorer.noActiveSession')}</p>
+        <div className="fx-empty">
+          {checkingSlow && <RootReading slow />}
+          <p className="empty">{t('explorer.empty.note')}</p>
+          {/* The heading names the folders opened before, so it is left off a list that also holds open tabs' projects */}
+          {picker.opened.length > 0 && picker.tabProjects.length === 0 && <span className="fx-empty-sub">{t('explorer.empty.recent')}</span>}
+          {(picker.opened.length > 0 || picker.tabProjects.length > 0) && <ExplorerFolderMenu picker={picker} follow={false} openOther={false} />}
+          <button type="button" className="primary" onClick={picker.onOpenOther}>
+            {t('explorer.empty.open')}
+          </button>
+        </div>
       </section>
     )
   }
 
-  const rootName = root.split(/[\\/]/).filter(Boolean).pop() ?? root
   return (
     <section
       className="file-explorer"
@@ -1082,11 +1127,7 @@ export function FileExplorer({
       }}
     >
       <header className="panel-header">
-        {/* The root gets the same folder icon as the tree rows — CSS shrinks it to 12px to match the header type scale (10.5px) */}
-        <h2 title={root}>
-          <FileIcon {...resolveFolderIcon(rootName, true)} />
-          <span className="fx-root-name">{rootName}</span>
-        </h2>
+        <ExplorerFolderPicker root={root} picker={picker} />
         <div className="panel-actions">
           <button
             className="icon-btn"
@@ -1114,8 +1155,12 @@ export function FileExplorer({
       )}
       {/* A delete or paste past OP_STATUS_DELAY_MS: what it is doing and how many entries so far */}
       <FileOpStatusLine status={ops.opStatus} />
+      {/* A chosen folder still being checked: the reading indicator in place of the tree. The tree stays mounted, hidden, so
+          its size observer and keys are there when the check ends */}
+      {checkingSlow && <RootReading slow />}
       <div
         className={`fx-tree${gitStatus.stale ? ' git-stale' : ''}`}
+        hidden={checkingSlow}
         ref={treeRef}
         tabIndex={0}
         onScroll={syncViewport}

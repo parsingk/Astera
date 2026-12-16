@@ -21,7 +21,10 @@
  *  by side. Moved here from `rollTap.ts` so the Host reads the same number. */
 export const EXIT_DEFER_MS = 3_000
 
-/** Whether the Host handles this pty's exit: an agent session that no app socket holds. */
+/** Whether the Host handles this pty's exit: an agent session that no app socket holds, or an agent terminal
+ *  (`agent`, an `agt_` session) whether an app holds its tab or not. No app handles the orchestration exit of an
+ *  agent terminal, and a second release by an app is a no-op, so the Host's is the one that frees a coordinator slot. */
 export function hostOwnsExit(a: { kind: string | null; heldByApp: boolean }): boolean {
+  if (a.kind === 'agent') return true
   return a.kind === 'session' && !a.heldByApp
 }

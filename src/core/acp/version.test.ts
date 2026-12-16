@@ -38,6 +38,13 @@ describe('agentVersion', () => {
     await agentVersion('opencode', ['--version'], r.deps)
     expect(r.runs).toEqual([{ file: 'opencode', args: ['--version'] }])
   })
+  it('gives the run the timeout asked for, 5 s when none is', async () => {
+    const seen: number[] = []
+    const exec = async (_c: unknown, _e: unknown, timeoutMs: number): Promise<string | null> => (seen.push(timeoutMs), '1.0.0')
+    await agentVersion('opencode', ['--version'], { ...rig(['1.0.0']).deps, exec, fresh: true })
+    await agentVersion('opencode', ['--version'], { ...rig(['1.0.0']).deps, exec, fresh: true, timeoutMs: 15_000 })
+    expect(seen).toEqual([5_000, 15_000])
+  })
   it('asks once for the same file at the same modified time', async () => {
     const r = rig(['1.2.3'])
     await agentVersion('opencode', ['--version'], r.deps)

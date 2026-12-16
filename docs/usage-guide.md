@@ -100,6 +100,170 @@ plugins and each Codex account's state.
 resume strategy** to give a new session a compact checkpoint when rolling moves work to another
 account. If checkpoint creation fails, Astera falls back to ordinary resume.
 
+## Use Antigravity and OpenCode
+
+Besides Claude Code and Codex, Astera can run Google Antigravity and OpenCode, with their own
+sign-ins and their own installed programs. To register one, open **Settings → Agents**, find
+**Reviewer**, choose the agent in the preset list next to **Add reviewer**, and click **Add
+reviewer**. Use **Test** to check that Astera can reach it. Astera may also find an installed
+Antigravity or OpenCode by itself and list it in **New session**. A registered agent shows there as
+"{name} account".
+
+In **New session**, pick the agent as the **Account**, then choose **Chat** or **Terminal**. Chat is
+a conversation window; Terminal opens the agent's own interface in a tab. Both can start with
+**Start in a separate worktree**, as for Claude Code and Codex.
+
+A Run or Job can be managed by one of these agents. In **Coordinator account**, pick the agent,
+then choose the **Claude/Codex worker account** its work runs on. The agent works through its
+terminal tab, where you can follow it. A coordinator can hand work only to that account and to
+your registered agents. Antigravity as a coordinator is not yet verified with a real run; the
+table below says so.
+
+History also lists their past conversations. Open the project, click the conversation to preview
+it, then use **Resume session** to continue it. Resume is Supported for Antigravity in the table
+below and Unverified for OpenCode, so expect OpenCode to be the less certain of the two. You can
+also pick another agent there: it starts fresh with a summary of the task, the changed files, the
+unfinished work and the recent conversation, not with the whole transcript. That hand-over has not
+been checked with a real run for Antigravity or OpenCode yet.
+
+The chat window searches project files when you type `@`, lists the agent's commands when you type
+`/`, and shows the thought level and mode the agent offers, and the model for OpenCode. A row the
+agent does not offer is not shown. Choosing a model for Antigravity is Unverified in the table. You can also attach files or paste an image; the table below still lists
+attachments as Unverified for both agents, and an agent that does not take images says so instead
+of sending them.
+
+For an Antigravity terminal, **Wait for the limit to reset, then resume automatically** appears
+at the start, marked **Preview**, when you resume an Antigravity terminal from History, and on an
+Antigravity coordinator's row in the Run and Job forms. It is off unless you tick it. When it is ticked, Astera waits for the reset and then sends
+one message to continue, only when the agent is idle and shows no prompt. No resume through a real
+reset has been observed yet, so treat it as a preview.
+
+### Start OpenCode on a model profile
+
+A model profile names a model on Ollama, so that an OpenCode session can start on it. Make one in
+**Settings → Model profiles** with **New profile**: give it a name, the address of the Ollama to use
+and the model. The address is this computer's Ollama unless you add another under **Allowed
+addresses**. **Load models** lists the models that Ollama has, and **Try it** checks the profile
+against it.
+
+Pick the profile under **Model profile** when you start an OpenCode session, add a Task or create a
+Job, and for the reviewer under **Settings → Agents → Reviewer**. **OpenCode settings as they are**,
+the default, starts OpenCode with no profile, as before. A profile that cannot be used, because it
+was archived or deleted or its address does not answer, is refused with the reason: Astera never
+moves the work to another model by itself. When you reopen a conversation whose profile has changed
+since it started, Astera asks you first.
+
+A model on Ollama does not keep all of OpenCode's traffic on this computer. The profile's address
+may be another computer, and OpenCode's own connections go on whatever the profile says. Only
+OpenCode takes a model profile so far; the table below lists it as **Model profiles**.
+
+### Check your agents in the agent list
+
+**Settings → Agent list** shows every agent Astera knows: Claude Code, Codex, the ACP agents that
+come with Astera, and the agents you added yourself. Each row shows what kind of agent it is and
+where it stands: for example **2 accounts** or **No account** for Claude Code and Codex, and
+**Not installed**, **Installed** (found on this computer but not registered yet), **Needs
+confirmation**, **Not tested yet**, **Sign in needed**, **Ready** or **Error** with the time of its
+last test for the others. Agents you can use come first, then the ones that need a step from you,
+then installed agents that are not registered, then the ones that are not installed.
+
+Use **All**, **Installed**, **Available** and **Added by you** to narrow the list, and **Search** to
+find an agent by its name or its publisher. Click an agent's name to see what Astera knows about it,
+such as its path, the version its last test read, its confirmation and the result of its last test.
+Anything Astera does not know is left out rather than shown as unknown.
+
+Each row offers its next step:
+
+- **Install guide** shows the official install command for this computer with **Copy**, and
+  **Official docs**. Astera only shows and copies the command; it never runs it. Run it yourself,
+  then click **Search again**.
+- **Search again** looks again for the agent programs installed on this computer. It only asks
+  where they are and starts none of them. An Antigravity or OpenCode it finds is registered.
+- **Register** registers an installed agent. Astera first shows what it will run, and saves the
+  registration only when you click **Allow to run**.
+- **Confirm**, **Details** and **Test** work as they do under **Settings → Agents → Reviewer**.
+  **Test** connects to the agent and keeps the result for its row. Opening the list starts no agent.
+- **Open terminal** opens **New session** on that agent in a terminal, for an Antigravity or
+  OpenCode that asks you to sign in.
+- For Claude Code and Codex, **Install** uses Astera's installer and **Accounts** opens **Settings →
+  Accounts**. **+ Add your own** opens the form to register an agent of your own.
+
+The **Account** list in **New session** ends with **Agent list…**, which opens this list over the
+dialog. When you close Settings, the dialog reads the agents again. `astera agents list` gives the
+same states.
+
+### First start with Antigravity or OpenCode
+
+If neither Claude Code nor Codex is installed, Astera opens on a screen that offers to install them.
+Below them it shows Antigravity and OpenCode, each with **Show how to install**, which shows the
+official install command and docs. Astera does not install these two for you. After you install
+one, click **Search again**. A computer with only Antigravity or OpenCode now gets past this screen:
+once Astera finds one of them registered and ready to pick in **New session**, it opens the
+workbench.
+
+On a new install, until your first session opens, the empty workbench shows three steps above
+**+ Start a new session**: **Installed agents** lists the agents you can start, with **No account**
+next to Claude Code or Codex while it has no account, and a link to the agent list. **Sign in** says
+that an agent you use for the first time asks you to sign in during its first session. **First
+chat** points to the button below. The steps go away once a session opens, and an install that was
+in use before this version does not show them.
+
+### Coordinating from a chat
+
+Every chat with a registered agent gets the Astera tools when it starts, so from the chat you can ask the agent to
+delegate work, read what it came to, and ask for revisions and reviews. An agent that does not accept the tools still
+gives you its chat, without them.
+
+To have an agent manage a whole Run from a chat, set MCP access to "Read and control" in Settings. The **Create a job** window
+(the **New job** button) and the **Make a job from a source** window then list the chat agents as coordinators, and for Antigravity and OpenCode you choose **Terminal** or
+**Chat** under **Coordinator session type** (Terminal unless you change it). A hidden agent is not offered, and a paired
+computer cannot be asked to use a chat coordinator.
+
+The job window's **Run** stays locked while a Job has no Task, so a Job made with a coordinator and no Task starts with
+`astera jobs run --id <jobId>`, or after you add one Task and press **Run** in the job window.
+
+While the coordinator is free, Astera sends it the Run's news as a message in the chat, so it does not need to check
+for it. If its first turn ends without using any Astera tool, the Run shows "The coordinator did not use the Astera
+tools" in its details, since the chat is then not coordinating anything. Closing the chat frees the Run's coordinator;
+a chat that only disconnected keeps it until you resume the chat.
+
+Chat coordinators are Unverified in the **Chat coordinator** column below, as no real-account run has been recorded yet.
+
+### What each agent supports
+
+<!-- agent-support-table:start -->
+| Agent | Integration | Interactive | Coordinator | Chat coordinator | Worker | Reviewer | Streaming | Tool approval | Resume | Models | Model profiles | Usage | Account selection | Account rolling | Limit resume | MCP | Attachments | Cancel | Remote | Isolation | Tested |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | native | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
+| Codex | native | Supported | Supported | Unsupported | Supported | Supported | Supported | Supported | Supported | Supported | Unsupported | Unsupported | Supported | Supported | Supported | Supported | Unsupported | Supported | Supported | Supported | 2026-12-09 |
+| Google Antigravity | acp | Supported | Unverified | Unverified | Supported | Unverified | Supported | Supported | Supported | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unverified (preview) | Unverified | Unverified | Unverified | Unsupported | Unverified | 2026-12-12 |
+| DeepSeek Harness (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| OpenCode | acp | Supported | Supported | Unverified | Supported | Supported | Supported | Unverified | Unverified | Supported | Supported | Supported | Unsupported | Unsupported | Unsupported | Supported | Unverified | Supported | Unsupported | Unverified | 2026-12-15 |
+| Gemini CLI (legacy) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| GitHub Copilot CLI (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+
+Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 7 agents listed, 4 with a real-account record.
+
+Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antigravity 1.5.27–1.5.29 on Windows; OpenCode 1.19.6 and 2.5.1 on Windows.
+<!-- agent-support-table:end -->
+
+Unverified means Astera has no record of the capability running with a real account. Some have
+contract tests only and some have no test at all, so Astera does not claim any of them works.
+
+For a chat agent, the MCP column covers only the Astera tools it is handed, not your own MCP servers.
+
+In the Agent column, (preview) or (legacy) after a name is the agent's own stage. Integration
+`native` is Astera's own Claude Code and Codex integration, and `acp` is the Agent Client Protocol.
+Isolation is the agent's own sandbox, not the separate worktree you can start a session in.
+Attachments is the agent session's own attachment capability: files and images sent through the agent
+protocol, which is why it reads Unsupported for Claude Code and Codex even though you can drop a file or paste
+an image into their chats. Account selection is choosing among several accounts of the same agent, so
+Antigravity and OpenCode read Unsupported although you pick the agent itself as the Account. Remote is
+running the agent's sessions on a paired Runtime.
+
+Usage here is what a session reports while it runs, which Antigravity does not. Its remaining
+allowance shows beside its account in **Settings → Accounts** and in the **New session** account list.
+
 ## Schedule work and receive updates
 
 In **New session**, enable **Scheduler**, choose an interval or a daily, weekly, or monthly rule,

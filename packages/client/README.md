@@ -70,20 +70,21 @@ for await (const item of astera.runs.follow(run.id)) {
 | `projects` | `list`, `get` |
 | `jobs` | `list({ status, projectId })`, `get`, `create`, `run`, `wait` |
 | `runs` | `list({ jobId })`, `get`, `wait`, `follow`, `stop`, `resume` |
-| `tasks` | `list({ runId, status, ready, brief })`, `get`, `create` |
+| `tasks` | `list({ runId, status, ready, brief })`, `get`, `create`, `delegate` (to any eligible agent, placed by Astera; `key` makes a retry safe), `result` (what a Task came to: the worker's untrusted report apart from what Astera observed), `revise` (a finished Task back to its agent as a bounded new revision; `key` makes a retry safe), `review` (a Task's current revision before a chosen eligible reviewer, kept as its reviewer), `cancel` (a Task's work stopped; `confirmed` says whether the stop was seen) |
 | `questions` | `list({ runId, taskId, status })`, `get`, `answer` |
 | `completion` | `get` (read only: whether work is done stays Astera's call) |
 | `agentProfiles` | `list`, `get` (by id or name; profiles change only in Astera and with `astera agent-profiles`) |
+| `agents` | `list`, `inspect` (by agent id or `ext_` id), `eligible` (who may take which role in a Run; read only, nothing is started) |
 
 - Lists come back as `{ items }`. The Host answers whole lists today; `nextCursor` will appear when it pages.
 - A wait or a follow ends with data, not an error: `completed`, `failed`, `waiting` (a question for a person),
   `paused`, `limited` (every worker waits for a usage limit) or `timeout`.
 - Words follow the Host: a question's status is `open` or `resolved`, and a Run is stopped (paused, `resume`
-  takes it back); there is no cancel.
+  takes it back); a Run has no cancel, a Task does (`tasks.cancel`).
 - `jobs.create` takes a `projectId` (its folder is looked up) or an absolute `cwd`; a relative one is refused, since
   the Host would resolve it against its own folder. With no `coordinator`, the Job runs only the Tasks added to it, as
   with the CLI. `tasks.create` without `accountIds` runs on its agent profile's accounts (its own `agentProfileId`, or
-  its Job's), else on the Job's coordinator account, and is refused when the Job has neither.
+  its Job's), else on the Job's coordinator account, and is refused when the Job has neither; on an agent-coordinated Job (an Antigravity or OpenCode coordinator), a Task created without an account defaults to the Job's worker account.
 - `runs.follow` throws when the Run is deleted (`NOT_FOUND`) or the Host goes away (`HOST_NOT_RUNNING`); it does not
   pick up where it left off. Leaving the loop (`break`, `return()`) or aborting its signal ends the call it is waiting
   on.
@@ -148,7 +149,7 @@ for await (const e of astera.events.subscribe({ types: ['run.completed', 'run.fa
 - A subscription outlives a Host restart: a call that fails because the Host went away or did not answer is sent
   again from the same cursor after 250 ms, 1 s, then every 5 s. It ends only on `break`/`return()`, its `signal`, or
   an error waiting cannot mend (a Host too old for events answers `VERSION_MISMATCH`).
-- Not produced yet: `run.cancelled` (there is no cancel; a stop pauses), `runtime.*`. Local Host only for
+- Not produced yet: `run.cancelled` (a Run has no cancel; a stop pauses), `runtime.*`. Local Host only for
   now.
 
 It is versioned apart from the Astera app, and 0.x, so a minor version may still change names:

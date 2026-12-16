@@ -13,12 +13,34 @@ describe('mcpRefusal', () => {
     for (const cmd of ['agent-profiles-create', 'agent-profiles-update', 'agent-profiles-archive', 'agent-profiles-restore', 'agent-profiles-delete', 'agent-profiles-touch'])
       for (const access of ['read', 'control'] as const) expect(mcpRefusal(cmd, access, true, true)?.status, cmd).toBe(403)
   })
+  // Universal agents Task 6: list_agents reads the agents; agents doctor starts a program, so no MCP setting opens it
+  it('admits agents-list and agents-inspect as reads and refuses agents-doctor at every access level', () => {
+    for (const access of ['read', 'control'] as const) {
+      for (const cmd of ['agents-list', 'agents-inspect', 'agents-eligible', 'agents-matrix']) expect(mcpRefusal(cmd, access, false, false), cmd).toBeNull()
+      expect(mcpRefusal('agents-doctor', access, true, true)?.status).toBe(403)
+    }
+    expect(mcpRefusal('agents-list', 'off', true, true)?.status).toBe(403)
+  })
   // Observe mode design §3, §12: the audit log stays away from agents, and the rules change from the app and the CLI only
   it('never lists an audit or policies command, and refuses each at every access level', () => {
     const listed = [...MCP_READ_COMMANDS, ...MCP_CONTROL_COMMANDS, ...MCP_SESSION_READ_COMMANDS, ...MCP_SESSION_WRITE_COMMANDS, ...MCP_GITHUB_WRITE_COMMANDS]
     for (const cmd of listed) expect(cmd).not.toMatch(/^(?:audit|policies)-/)
     for (const cmd of ['audit-list', 'audit-summary', 'policies-show', 'policies-set-mode', 'policies-set-otherwise', 'policies-rules-add', 'policies-rules-edit', 'policies-rules-remove', 'policies-rules-move', 'policies-rules-reset'])
       for (const access of ['read', 'control'] as const) expect(mcpRefusal(cmd, access, true, true)?.status, cmd).toBe(403)
+  })
+  it('opens the four chat coordinator commands at Read and control only', () => {
+    for (const cmd of ['run-create', 'reply', 'gate-create', 'worker-start']) {
+      expect(mcpRefusal(cmd, 'control', false, false, {}), cmd).toBeNull()
+      const r = mcpRefusal(cmd, 'read', false, false, {})
+      expect(r?.status, cmd).toBe(403)
+      expect(r?.body.error, cmd).toContain('needs MCP access "Read and control"')
+    }
+  })
+  it('refuses run-create with auto from an MCP client', () => {
+    expect(mcpRefusal('run-create', 'control', true, true, { auto: true })).toEqual({
+      status: 403,
+      body: { error: 'run-create with auto is create_job; use create_job' }
+    })
   })
   it('off refuses every command and names the setting', () => {
     const r = mcpRefusal('jobs-list', 'off', false, false)
@@ -69,7 +91,13 @@ describe('mcpRefusal', () => {
   })
   it('refuses everything else whatever the setting', () => {
     for (const sessions of [false, true])
-      for (const cmd of ['worker-start', 'chats-answer', 'state-put', 'run-delete', 'task-create', 'run-configs', 'run-resume'])
+      for (const cmd of ['chats-answer', 'state-put', 'run-delete', 'task-create', 'run-configs', 'run-resume'])
+        expect(mcpRefusal(cmd, 'control', sessions, false)?.status).toBe(403)
+  })
+
+  it('an ACP agent session’s cancel, option and stop are not MCP’s (S5 Task 9: MCP is unchanged)', () => {
+    for (const sessions of [false, true])
+      for (const cmd of ['sessions-cancel', 'sessions-option', 'sessions-stop', 'sessions-resume'])
         expect(mcpRefusal(cmd, 'control', sessions, false)?.status).toBe(403)
   })
 
@@ -106,7 +134,7 @@ describe('mcpRefusal', () => {
         expect(mcpRefusal(cmd, 'control', true, false)).toBeNull()
     })
     it('mcpSessions on does not open the other commands', () => {
-      for (const cmd of ['worker-start', 'jobs-list-x', 'sessions-delete'])
+      for (const cmd of ['jobs-list-x', 'sessions-delete'])
         expect(mcpRefusal(cmd, 'control', true, false)?.status).toBe(403)
       expect(mcpRefusal('jobs-list', 'read', false, false)).toBeNull()
     })

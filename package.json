@@ -1,6 +1,6 @@
 {
   "name": "astera",
-  "version": "1.5.9",
+  "version": "1.5.10",
   "private": true,
   "description": "Desktop app for running and orchestrating many Claude Code and Codex sessions — account rolling on usage limits, git worktree isolation, and Slack remote control.",
   "homepage": "https://github.com/parsingk/Astera",
@@ -28,7 +28,7 @@
     "dist:win": "electron-vite build && npm run host-runtime && electron-builder --win --publish never",
     "dist:mac": "electron-vite build && electron-builder --mac --publish never",
     "dist:linux": "electron-vite build && electron-builder --linux --publish never",
-    "postinstall": "patch-package && electron-builder install-app-deps",
+    "postinstall": "patch-package && electron-builder install-app-deps && install-electron",
     "host-runtime": "node scripts/host-runtime.mjs"
   },
   "dependencies": {
@@ -88,7 +88,7 @@
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.2.0",
-    "electron": "^41.7.1",
+    "electron": "^45.7.0",
     "electron-builder": "^26.15.3",
     "electron-vite": "^5.0.0",
     "patch-package": "^8.0.1",
@@ -98,11 +98,22 @@
     "typescript": "^7.0.2",
     "vite": "^7.3.6",
     "vitest": "^4.1.10",
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "overrides": {
     "extract-zip": {
       "yauzl": "^3.4.0"
+    },
+    "@anthropic-ai/sandbox-runtime": {
+      "zod": "$zod"
+    },
+    "@electron/asar": "^4.3.4",
+    "@electron/universal": "^3.0.6",
+    "minimatch@^10": "^11.0.13",
+    "node-gyp": "^13.2.0",
+    "tar": "^8.1.8",
+    "temp": {
+      "rimraf": "^6.1.5"
     }
   }
 }

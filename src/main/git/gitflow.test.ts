@@ -48,7 +48,11 @@ async function released(): Promise<string> {
   return r
 }
 
-describe('setupFlow', () => {
+// Real git on temp repositories, merges included: about 9 s for the longest case alone, 27 s on the full local suite and
+// past 30 s under more load (2026-12-12). The other Git panel suites give theirs 60 to 90 s too
+const REAL_GIT = { timeout: 60_000 }
+
+describe('setupFlow', REAL_GIT, () => {
   it('writes the settings, bugfix and support too, and creates develop at production without switching', async () => {
     const r = await repo()
     expect(await setupFlow(r, CFG)).toEqual({ ok: true })
@@ -114,7 +118,7 @@ describe('setupFlow', () => {
   })
 })
 
-describe('startFlow', () => {
+describe('startFlow', REAL_GIT, () => {
   it('makes a feature from develop and a hotfix from production, switching to each', async () => {
     const r = await repo()
     await setupFlow(r, CFG)
@@ -134,7 +138,7 @@ describe('startFlow', () => {
   })
 })
 
-describe('finishFlow', () => {
+describe('finishFlow', REAL_GIT, () => {
   it('merges a release into production with a merge commit, tags it there, merges develop, ends on develop and deletes the branch', async () => {
     const r = await released()
     const tip = gitSync(r, ['rev-parse', 'HEAD'])
@@ -233,7 +237,7 @@ describe('finishFlow', () => {
   })
 })
 
-describe('readFlow and forgetFlow', () => {
+describe('readFlow and forgetFlow', REAL_GIT, () => {
   it('reads no setup as config null, ignores a marker whose branch is gone, and forgets a marker', async () => {
     const r = await repo()
     expect(await readFlow(r)).toEqual({ config: null, pending: null, found: {} })
@@ -248,7 +252,7 @@ describe('readFlow and forgetFlow', () => {
   })
 })
 
-describe('readFlow settings git holds twice or in part', () => {
+describe('readFlow settings git holds twice or in part', REAL_GIT, () => {
   it('takes the last value of a key, as git config --get does (a global prefix under a local one)', async () => {
     const r = await repo()
     await setupFlow(r, CFG)

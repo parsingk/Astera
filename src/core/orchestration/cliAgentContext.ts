@@ -80,6 +80,21 @@ const SESSION = {
         about: 'the account the coordinator session runs on (one, not a list)'
       },
       {
+        name: 'coordinator-agent',
+        value: '<agentId>',
+        about: 'a registered Antigravity or OpenCode agent that coordinates instead of an account (its ext_ id, one, not a list)'
+      },
+      {
+        name: 'coordinator-kind',
+        value: '<chat|terminal>',
+        about: 'how the --coordinator-agent agent runs: terminal (the default) or chat, which needs MCP access "Read and control"'
+      },
+      {
+        name: 'worker-account',
+        value: '<accountId>',
+        about: "the Claude or Codex account the agent coordinator's workers run on (one, not a list); needs --coordinator-agent"
+      },
+      {
         name: 'convergence',
         about: 'repair failing Tasks for you instead of the coordinator retrying them'
       },
@@ -207,6 +222,16 @@ const SESSION = {
     summary: "start a GitHub lifecycle Task's checks in its run's root",
     detail: 'The dispatch loop starts it itself, once every Task worktree is folded into the run root (GitHub lifecycle); anyone else is refused.',
     flags: [req('task', '<taskId>', 'the lifecycle Task')]
+  },
+  'agents-check-record': {
+    summary: "keep or clear an agent registration's last Test result",
+    detail: 'The Astera app sends it itself, after its Test; the Host keeps the result beside the registration. Anyone else is refused.',
+    flags: [
+      { name: 'id', value: '<extId>', about: 'the registration' },
+      { name: 'contentHash', value: '<hash>', about: 'the hash of the registration content that was tested; the app passes it in-process' },
+      { name: 'probe', value: '<object>', about: 'what the Test said; the app passes it in-process' },
+      { name: 'clear', value: '<true>', about: 'drop the registration\'s result instead' }
+    ]
   },
   'lifecycle-ci-begin': {
     summary: "hand a GitHub lifecycle Task's round to the Host at github:ci",
@@ -373,11 +398,12 @@ const SESSION = {
     ]
   },
   'tasks-output': {
-    summary: "the latest worker's terminal tail for a Task, paged from the end (the MCP server's get_task_output)",
+    summary: "the latest worker's terminal tail for a Task, paged from the end (the MCP server's get_task_output); an external agent's attempt is its turn log, read with no app",
     flags: [
       req('id', '<taskId>', 'the Task to read'),
       { name: 'skip-lines', value: '<n>', about: 'lines to skip back from the end (default 0)' },
-      { name: 'lines', value: '<n>', about: 'lines to return, 1 to 500 (default 200)' }
+      { name: 'lines', value: '<n>', about: 'lines to return, 1 to 500 (default 200)' },
+      { name: 'revision', value: '<n>', about: "read that revision's latest attempt (default the Task's latest)" }
     ]
   },
   'github-pr': {
@@ -704,6 +730,10 @@ const NOT_SWITCHED = [
   'agent-profiles-archive',
   'agent-profiles-restore',
   'agent-profiles-delete',
+  // Answered by the Host's model profiles (src/host/modelProfiles/commands.ts) through cli/modelProfiles.ts: an agent's
+  // shell may read them
+  'model-profiles-list',
+  'model-profiles-show',
   // Answered by the Host's observe mode (src/host/audit/auditCommands.ts, policyCommands.ts) through cli/audit.ts, beside
   // the agent profiles: an agent's shell may read the rules and changes none, and is refused the records altogether.
   'audit-list',
@@ -724,7 +754,14 @@ const NOT_SWITCHED = [
   // an agent's shell may read them and changes no ignore
   'agent-profiles-audit',
   'agent-profiles-audit-ignore',
-  'agent-profiles-audit-unignore'
+  'agent-profiles-audit-unignore',
+  // S5 Task 9: an ACP agent session's turn cancelled, an option set and the session stopped, answered by the Host's
+  // remote session changes (src/host/remoteSessions.ts) before the switch, as a controller's are
+  'sessions-cancel',
+  'sessions-option',
+  'sessions-stop',
+  // S5 Task 10: an ACP agent session resumed or restarted from its record, a remote session change too
+  'sessions-resume'
 ] as const satisfies readonly AgentCommand[]
 
 /**

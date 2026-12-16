@@ -4,10 +4,11 @@
 import type { JobOutcome, RunOutcome as RunOutcomePublic } from '../publicContract'
 import type { RunOutcome, TokenTotals } from '../types'
 import type { OrchState } from './state'
-import type { Job, JobRun, Task } from './types'
+import type { Dispatch, ExternalUsageTotal, Job, JobRun, Task } from './types'
 import { outcomeOf, progressOf } from './view'
 import { githubLifecycleOf } from '../github/view'
 import { lifecycleFactsOf } from './lifecycleTask'
+import { addModelUsage, addModelUsageTotal, modelUsageKeyOf, modelUsageRowsOf } from '../modelProfiles/usage'
 
 /**
  * 계획과 회차에 붙는 파생값 — 공개 읽기 표면이 상태를 말하는 방식(공개 CLI 설계 §6).
@@ -61,7 +62,7 @@ export const runView = (s: OrchState, run: JobRun): Record<string, unknown> => {
   const policy = s.jobs.find((j) => j.id === run.jobId)?.github
   const github = policy ? githubLifecycleOf(policy, run.githubState, lifecycleFactsOf(s, run.id)) : undefined
   // The report is the Host's snapshot for the app, never public output (run report design C9)
-  const { report: _report, ...body } = run
+  const { report: _report, externalUsageCarried: _carried, ...body } = run
   return {
     ...body,
     ...derivedFor(s, run.id, [run.id]),
@@ -113,6 +114,46 @@ export const runTokensOf = (
   const tokens = ofDispatches(s, new Set(s.tasks.filter((t) => t.runId === runId).map((t) => t.id)), spent)
   const coordinatorTokens = totalOf(spent.filter((e) => e.coordinatorOf === runId))
   return { ...(tokens ? { tokens } : {}), ...(coordinatorTokens ? { coordinatorTokens } : {}) }
+}
+
+export type { ExternalUsageTotal }
+
+/** Adds one attempt's reported usage to the row of its agent and of the model it ran on: the profile its Dispatch was bound
+ *  to, else the unknown provider (model profiles design 3.9). */
+const addAttempt = (totals: ExternalUsageTotal[], d: Dispatch): ExternalUsageTotal[] => {
+  const { agentId, ...usage } = d.externalUsage!
+  return addModelUsage(totals, modelUsageKeyOf(agentId, d.modelBinding), usage)
+}
+/** A Run's carry as rows to add to: one stored before model profiles reads as the unknown key. */
+const carriedOf = (s: OrchState, runId: string): ExternalUsageTotal[] =>
+  modelUsageRowsOf(s.runs.find((x) => x.id === runId)?.externalUsageCarried).reduce<ExternalUsageTotal[]>((t, r) => addModelUsageTotal(t, r), [])
+
+/** `runs get`'s `externalUsage`: what the external agents of the Run's attempts reported, per agent and model (provider,
+ *  model, model profile and runtime), apart from `tokens` (accounts' sessions) and `coordinatorTokens`; never added to
+ *  either. The live attempts' usage plus the Run's carry (attempts whose Dispatch was removed). Undefined when no attempt
+ *  reported any. `attempts` counts those that reported; what an agent reported as context occupancy is a level, not an
+ *  amount spent, so it is read per attempt (`worker-show`) and not added. */
+export const externalUsageOf = (s: OrchState, runId: string): ExternalUsageTotal[] | undefined => {
+  const taskIds = new Set(s.tasks.filter((t) => t.runId === runId).map((t) => t.id))
+  let totals = carriedOf(s, runId)
+  for (const d of s.dispatches) if (d.externalUsage && taskIds.has(d.taskId)) totals = addAttempt(totals, d)
+  return totals.length > 0 ? totals : undefined
+}
+
+/** The state with the usage the `removed` Dispatches reported folded into their Runs' carry, to be written in the commit that
+ *  removes them (a review that failed into a question has its Dispatch deleted). Unchanged when none reported any. */
+export const carryExternalUsage = (s: OrchState, removed: readonly Dispatch[]): OrchState => {
+  const used = removed.filter((d) => d.externalUsage !== undefined)
+  if (used.length === 0) return s
+  const runOf = new Map(s.tasks.map((t) => [t.id, t.runId]))
+  const byRun = new Map<string, ExternalUsageTotal[]>()
+  for (const d of used) {
+    const runId = runOf.get(d.taskId)
+    if (runId === undefined) continue
+    byRun.set(runId, addAttempt(byRun.get(runId) ?? carriedOf(s, runId), d))
+  }
+  if (byRun.size === 0) return s
+  return { ...s, runs: s.runs.map((r) => (byRun.has(r.id) ? { ...r, externalUsageCarried: byRun.get(r.id)! } : r)) }
 }
 
 /** A spec longer than this is cut in a brief Task (`tasks list --brief`, and every Task an event carries). */

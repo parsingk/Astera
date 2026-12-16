@@ -207,7 +207,8 @@ describe('LocalHistoryStore.load', () => {
 
 // 크기 상한만으로는 5만 개의 작은 파일(50MB 미만)이 한 개씩 복사된 뒤에야 지워진다 — 파일 수에도
 // 상한을 두고, 넘으면 too-large 와 똑같이 스냅샷 없이 null 을 돌려준다(호출자가 알린다).
-describe('LocalHistoryStore.snapshot — 파일 수 상한', () => {
+// Writes past 5000 real files in one case: 26 s on the full local suite (2026-12-12), near the 30 s default
+describe('LocalHistoryStore.snapshot — 파일 수 상한', { timeout: 60_000 }, () => {
   it(
     `하위 항목이 TOO_MANY_ENTRIES(${TOO_MANY_ENTRIES})개를 넘으면 아무것도 복사하지 않고 null 을 돌려준다`,
     async () => {

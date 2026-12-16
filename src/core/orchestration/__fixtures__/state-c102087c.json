@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "projects": [],
+  "jobs": [],
+  "runs": [
+    { "id": "run_1", "title": "old run", "status": "running", "createdAt": "2026-11-01T00:00:00.000Z", "updatedAt": "2026-11-01T00:00:00.000Z" }
+  ],
+  "tasks": [
+    {
+      "id": "tsk_a", "runId": "run_1", "title": "coordinated", "spec": "do it", "deps": [], "status": "completed",
+      "result": "done", "filesModified": ["a.ts"], "externalAgentId": "ext_0a1b2c3d",
+      "validateConfigIds": ["lint", "test"],
+      "checks": [{ "configId": "lint", "status": "passed", "summary": "ok" }],
+      "reviewIssues": [{ "severity": "minor", "message": "nit", "blocking": false }],
+      "reviewRequested": true, "consecutiveFailures": 0,
+      "createdAt": "2026-11-01T00:00:00.000Z", "updatedAt": "2026-11-01T00:05:00.000Z"
+    }
+  ],
+  "dispatches": [
+    { "id": "dsp_1", "taskId": "tsk_a", "runId": "run_1", "provider": "claude", "accountId": "", "sessionId": "acp:0a1b2c3d",
+      "review": true, "externalReviewer": { "id": "ext_0a1b2c3d", "name": "Reviewer" },
+      "startedAt": "2026-11-01T00:01:00.000Z", "endedAt": "2026-11-01T00:04:00.000Z", "retained": false }
+  ],
+  "messages": [],
+  "deliveries": [],
+  "gates": []
+}

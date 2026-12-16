@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ScheduleConfig, ScheduleRule } from '../../../core/types'
 import { scheduleConfigOf } from '../../../core/scheduler/rule'
+import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
 import { ScheduleRuleFields } from './ScheduleRuleFields'
 
@@ -14,7 +15,8 @@ import { ScheduleRuleFields } from './ScheduleRuleFields'
 export function ScheduleFields({
   initial,
   onChange,
-  chat = false
+  chat = false,
+  hintKey
 }: {
   initial?: ScheduleConfig | null
   onChange: (v: ScheduleConfig | null) => void
@@ -23,6 +25,9 @@ export function ScheduleFields({
    *  command lands as a command on Claude but as plain prompt text on codex, so both dialogs offer this
    *  worded as a prompt). */
   chat?: boolean
+  /** The hint line's words, where the form's own say something else than the Claude form's (an Antigravity or OpenCode
+   *  session: its command is sent to the session). Left out, the hint is the one `chat` picks. */
+  hintKey?: MessageKey
 }): React.JSX.Element {
   const { t } = useI18n()
   const [rule, setRule] = useState<ScheduleRule | null>(initial?.rule ?? null)
@@ -47,7 +52,7 @@ export function ScheduleFields({
         placeholder={t(chat ? 'session.new.schedCommandPlaceholderChat' : 'session.new.schedCommandPlaceholder')}
         onChange={(e) => setCommand(e.target.value)}
       />
-      <span className="roll-prompt-hint">{t(chat ? 'session.new.schedHintChat' : 'session.new.schedHint')}</span>
+      <span className="roll-prompt-hint">{t(hintKey ?? (chat ? 'session.new.schedHintChat' : 'session.new.schedHint'))}</span>
     </div>
   )
 }

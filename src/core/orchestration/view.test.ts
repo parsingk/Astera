@@ -240,6 +240,14 @@ describe('snapshotFor', () => {
     expect(snapshotFor(s, absPath('p'), anySession, noWorktrees, noFires, allExist).runs[0]).not.toHaveProperty('agentProfileId')
   })
 
+  // Model profiles design 3.7: the Job row carries the Job's model profile id, which the New Task form follows by its name
+  it("a row carries its Job's model profile id, and only when there is one", () => {
+    const s = withRuns([run('r1', absPath('p'))], [task('t1', 'r1', 'ready')])
+    const profiled: OrchState = { ...s, jobs: s.jobs.map((j) => ({ ...j, modelProfileId: 'mp_j' })) }
+    expect(snapshotFor(profiled, absPath('p'), anySession, noWorktrees, noFires, allExist).runs[0].modelProfileId).toBe('mp_j')
+    expect(snapshotFor(s, absPath('p'), anySession, noWorktrees, noFires, allExist).runs[0]).not.toHaveProperty('modelProfileId')
+  })
+
   it('그 프로젝트의 Run 을 진행률과 함께 접는다', () => {
     const s = withRuns([run('r1', absPath('p')), run('r2', absPath('other'))], [
       task('t1', 'r1', 'completed'), task('t2', 'r1', 'ready'), task('t3', 'r2', 'ready')
@@ -472,6 +480,21 @@ describe('snapshotFor', () => {
     const s = withRuns([{ ...run('r1', absPath('p')), coordinatorAccountId: 'acc1' }])
     const [r] = snapshotFor(s, absPath('p'), anySession, noWorktrees, noFires, allExist).runs
     expect(r.coordinatorMissing).toBe(true)
+  })
+
+  it('a running Run of a coordinator-agent Job with no coordinator shows coordinatorMissing', () => {
+    const base = withRuns([run('r1', absPath('p'))], [task('t1', 'r1', 'ready')])
+    const s: OrchState = { ...base, jobs: base.jobs.map((j) => ({ ...j, coordinatorAgentId: 'ext_1' })) }
+    const [r] = snapshotFor(s, absPath('p'), anySession, noWorktrees, noFires, allExist).runs
+    expect(r.coordinatorMissing).toBe(true)
+  })
+
+  it('a row says its coordinator did not use the tools', () => {
+    const plain = withRuns([run('r1', absPath('p'))])
+    const attached = { ...plain, runs: plain.runs.map((r) => ({ ...r, coordinatorSessionId: 'acp_00000000000a' })) }
+    const stamped = { ...attached, runs: attached.runs.map((r) => ({ ...r, coordinatorNoToolsAt: '2030-01-01T00:00:00.000Z' })) }
+    expect(snapshotFor(stamped, absPath('p'), anySession, noWorktrees, noFires, allExist).runs[0].coordinatorNoTools).toBe(true)
+    expect(snapshotFor(attached, absPath('p'), anySession, noWorktrees, noFires, allExist).runs[0]).not.toHaveProperty('coordinatorNoTools')
   })
 
   it('세션이 붙어 있으면 그 칸이 없다', () => {

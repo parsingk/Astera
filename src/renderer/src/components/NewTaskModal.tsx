@@ -6,7 +6,10 @@ import { useI18n } from '../i18n/I18nProvider'
 import { formFailure, type OrchDoor } from '../lib/orchDoor'
 import { AccountSelect } from './AccountSelect'
 import { AgentProfileField } from './AgentProfileField'
+import { ModelProfileField, modelProfileFields } from './ModelProfileField'
 import { useAgentProfiles } from '../lib/agentProfiles'
+import { untrustedIds } from '../lib/sessionPick'
+import { presetOf } from '../../../core/settings/externalReviewers'
 import { Select, type SelectOption } from './Select'
 import { X } from 'lucide-react'
 
@@ -32,6 +35,7 @@ export function NewTaskModal({
   accounts,
   runConfigs,
   jobAgentProfileId,
+  jobModelProfileName,
   onClose,
   onCreated
 }: {
@@ -52,6 +56,9 @@ export function NewTaskModal({
   /** 이 Job 의 에이전트 프로필(JobRow.agentProfileId). 있으면 고르지 않은 Task 가 그것을 물려받으므로(task-create),
    *  빈 선택지는 "없음" 이 아니라 그 프로필을 따른다고 말한다. */
   jobAgentProfileId?: string
+  /** The name of this Job's model profile (JobRow.modelProfileId), when it has one: a Task for an OpenCode agent that picks
+   *  none takes it (task-create), so the empty choice says it follows that profile (model profiles design 3.7). */
+  jobModelProfileName?: string
   onClose: () => void
   onCreated: () => void
 }): React.JSX.Element {
@@ -75,15 +82,24 @@ export function NewTaskModal({
   const profiles = useAgentProfiles()
   /** Phase 5 A1: an external agent registered in Settings, Agents, that works the Task instead of accounts. '' is none.
    *  This computer's list, so a paired Runtime's Task has no such field. */
-  const [externalAgentId, setExternalAgentId] = useState('')
-  const [externalAgents, setExternalAgents] = useState<{ id: string; name: string }[]>([])
+  const [externalAgentId, setExternalAgentIdRaw] = useState('')
+  const [externalAgents, setExternalAgents] = useState<{ id: string; name: string; preset: string | undefined; untrusted?: boolean }[]>([])
+  /** The model profile an OpenCode agent works the Task on (model profiles design 3.7); '' is none picked, which follows the
+   *  Job's profile when it has one. Another agent starts with none, so a pick never carries over to it. */
+  const [modelProfileId, setModelProfileId] = useState('')
+  const setExternalAgentId = (id: string): void => {
+    setExternalAgentIdRaw(id)
+    setModelProfileId('')
+  }
   useEffect(() => {
     if (door.runtimeId) return
     let alive = true
     window.api.settings
       .getReviewerSettings()
-      .then((s) => {
-        if (alive) setExternalAgents(s.reviewers.map((r) => ({ id: r.id, name: r.name })))
+      .then(async (s) => {
+        // Only what is known is marked: states that cannot be read, or carry a problem, mark nothing
+        const untrusted = untrustedIds(s.reviewers, await Promise.resolve().then(() => window.api.settings.agentStates()).catch(() => null))
+        if (alive) setExternalAgents(s.reviewers.map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined, ...(untrusted?.has(r.id) ? { untrusted: true } : {}) })))
       })
       .catch(() => {
         // Unreadable settings: no external agent to offer, and the form works on accounts as before
@@ -93,6 +109,7 @@ export function NewTaskModal({
     }
   }, [door.runtimeId])
   const external = externalAgentId !== ''
+  const externalPreset = externalAgents.find((a) => a.id === externalAgentId)?.preset
   /** 완료 검사 — 고른 RunConfig id, **이 순서가 실행 순서다**(Plan 1 설계 D9: 첫 실패에서 멈춘다). 그래서 Set 이
    *  아니라 배열이고, 순서를 바꾸는 손잡이(↑↓)가 있다. */
   const [checks, setChecks] = useState<string[]>([])
@@ -174,6 +191,8 @@ export function NewTaskModal({
         // 빈 목록으로는 눌리지 않으므로 이 자리에 빈 값이 오지 않는다.
         // An external agent works it instead of accounts (Phase 5 A1): task-create takes one or the other
         ...(external ? { externalAgent: externalAgentId } : { account: accountIds.join(',') }),
+        // Only for an OpenCode agent and a picked profile (model profiles design 3.7): any other Task sends what it always sent
+        ...(external ? modelProfileFields(externalPreset, modelProfileId) : {}),
         // 쉼표 목록 — task-create 의 문법이다(server.ts, `--account` 와 같은 규약). 고른 순서가 실행 순서다.
         // 하나도 안 골랐으면 키를 보내지 않는다: 빈 문자열은 서버가 400 으로 거절한다.
         ...(checks.length > 0 ? { validate: checks.join(',') } : {}),
@@ -268,13 +287,22 @@ export function NewTaskModal({
           <div className="field">
             <label>{t('jobs.task.externalAgent')}</label>
             <Select
-              items={[{ value: '', label: t('jobs.task.externalAgentNone') }, ...externalAgents.map((a) => ({ value: a.id, label: a.name }))]}
+              items={[{ value: '', label: t('jobs.task.externalAgentNone') }, ...externalAgents.map((a) => ({ value: a.id, label: a.untrusted === true ? `${a.name} · ${t('agents.trust.needed')}` : a.name }))]}
               value={externalAgentId}
               onChange={setExternalAgentId}
               ariaLabel={t('jobs.task.externalAgent')}
             />
             <p className="modal-hint">{t('jobs.task.externalAgentHint')}</p>
           </div>
+        )}
+        {/* Model profiles design 3.7: an OpenCode agent works the Task on a model profile, picked right under the agent */}
+        {external && externalPreset === 'opencode' && (
+          <ModelProfileField
+            preset={externalPreset}
+            value={modelProfileId}
+            onChange={setModelProfileId}
+            {...(jobModelProfileName !== undefined ? { followName: jobModelProfileName } : {})}
+          />
         )}
         {/* 에이전트 프로필(Agent Profiles design §6): 계정 칸 위에 둔다. 고르면 그 계정 칸을 채운다. An external agent works the Task
             instead of accounts and a profile (Phase 5 A1), so neither field shows once one is picked */}

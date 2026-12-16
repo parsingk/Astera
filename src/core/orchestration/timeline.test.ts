@@ -60,6 +60,26 @@ describe('timelineFor', () => {
     expect(e?.retry).toBeUndefined()
   })
 
+  // Model profiles design 3.7: each external attempt says the model it ran on, from its binding; one with none says nothing
+  it("an attempt on a model profile carries its model, '<Provider> · <model>', and one without a binding none", () => {
+    const binding = {
+      profileId: 'mp_0123456789ab', revision: 3, name: 'GPT OSS', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434',
+      runtimeId: 'local', billingKind: 'local' as const, authKind: 'local-no-auth' as const
+    }
+    const s = state({
+      runs: [run('r1')], tasks: [task('t1', 'r1')],
+      dispatches: [
+        { ...dispatch('d1', 't1'), externalAgent: { id: 'ext_0000c0de', name: 'OpenCode' }, modelBinding: binding },
+        { ...dispatch('d2', 't1', T(3)), externalAgent: { id: 'ext_0000c0de', name: 'OpenCode' } }
+      ]
+    })
+    const started = timelineFor(s, 'r1', anySession).filter((x) => x.kind === 'dispatch-started')
+    expect(started.find((e) => e.sourceId === 'd1')?.model).toBe('Ollama · gpt-oss:20b')
+    expect(started.find((e) => e.sourceId === 'd2')).not.toHaveProperty('model')
+    // Never the revision
+    expect(JSON.stringify(started)).not.toContain('"revision"')
+  })
+
   it('retryOf 가 있는 Dispatch 는 retry 로 표시된다', () => {
     const s = state({
       runs: [run('r1')], tasks: [task('t1', 'r1')],

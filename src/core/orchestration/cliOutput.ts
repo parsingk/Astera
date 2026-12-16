@@ -7,6 +7,8 @@
 // **봉투를 서버가 아니라 CLI 가 씌운다.** 서버의 `{status, body}` 는 렌더러도 그대로 받는다
 // (ipc.ts 의 orch.command) — 서버에서 씌우면 화면 쪽 호출자 전부가 한 겹을 벗겨야 한다. 계약은
 // CLI 가 내보내는 것에 대한 것이므로 그 경계에서 씌우는 것이 맞다.
+import { isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS } from '../agents/launchGate'
+import { launchRefusalNextSteps } from '../agents/trustView'
 import { verbsOf } from './cliArgs'
 import { USAGE, spelledCommand } from './cliUsage'
 import {
@@ -43,7 +45,10 @@ export interface CliError {
  *  later `jobs run` whose coordinator did not start: the run it left behind, host S4+S5 Task 15; and the
  *  Run a `check --ack` of no such batch was checked against, for its `check --run <runId>` step), and
  *  `reason` (a refusal that says why in a word: an agent profile's `agent-profile-bypass-refused`, `in-use`,
- *  `name-taken`, …). Undefined rather than an empty object so a failure that names none prints `details: {}`
+ *  `name-taken`, …), and `agent` with its `code` (an ACP agent that did not start, S5 Task 9), and the `code` and `field`
+ *  of a refused `sessions resume` (BINDING_MISMATCH, UNSUPPORTED_CAPABILITY, S5 Task 10), and the `code`, `reason` and
+ *  `details` of every model profile refusal (`MODEL_PROFILE_*`, Task 5). Undefined rather than an empty
+ *  object so a failure that names none prints `details: {}`
  *  exactly as it did before.
  *  Here rather than in run.ts because `astera mcp serve` builds the same details (cli/mcp/server.ts). */
 export function refusalDetailsOf(body: unknown): Record<string, unknown> | undefined {
@@ -55,6 +60,38 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
   }
   // PE-E part 1: an install a person cancelled, which has no next step to take
   if ((body as Record<string, unknown>).cancelled === true) out.cancelled = true
+  // S5 Task 9: an ACP agent that did not start (`sessions create --agent`, a 424) names the agent and its own code, so a
+  // script tells AUTH_REQUIRED from a crash without reading the sentence. Only a body that names an agent: no other
+  // refusal's `code` becomes a detail
+  const { agent, code } = body as Record<string, unknown>
+  if (typeof agent === 'string' && agent !== '' && typeof code === 'string' && code !== '') {
+    out.agent = agent
+    out.code = code
+  }
+  // S5 Task 10: a refused `sessions resume` names its own code (the envelope's is CONFLICT), and a binding refusal the
+  // part of it that differs (`field`), as the docs and the usage text say. Only these two codes
+  if (code === 'BINDING_MISMATCH' || code === 'UNSUPPORTED_CAPABILITY') {
+    out.code = code
+    const field = (body as Record<string, unknown>).field
+    if (typeof field === 'string' && field !== '') out.field = field
+  }
+  // Model profiles (Task 5): every MODEL_PROFILE_ refusal names its own code (the envelope's is the status's), with the
+  // `reason` above (a runtime, an agent, the Ollama check's failure) and the `details` of a profile that changed
+  if (typeof code === 'string' && code.startsWith('MODEL_PROFILE_')) {
+    out.code = code
+    const details = (body as Record<string, unknown>).details
+    if (details !== null && typeof details === 'object' && !Array.isArray(details)) out.details = details
+  }
+  // The launch gate's refusals name the registration and what is missing or wrong, beside `agent` and `code`
+  if (isLaunchRefusalCode(code)) {
+    const details = (body as Record<string, unknown>).details
+    if (details !== null && typeof details === 'object' && !Array.isArray(details)) {
+      const d = details as Record<string, unknown>
+      if (typeof d.registrationId === 'string') out.registrationId = d.registrationId
+      if (Array.isArray(d.missing)) out.missing = d.missing.filter((x) => typeof x === 'string')
+      if (typeof d.problem === 'string') out.problem = d.problem
+    }
+  }
   return Object.keys(out).length > 0 ? out : undefined
 }
 
@@ -79,6 +116,9 @@ const LIST_FIELD: Record<string, string> = {
   'run-configs-list': 'runConfigs',
   'sessions-list': 'sessions',
   'understanding-list': 'records',
+  'agents-list': 'agents',
+  'model-profiles-list': 'profiles',
+  'agents-eligible': 'eligible',
   // 아래 셋은 공개 표면이 아니지만 코디네이터가 읽는다. "약속 밖" 은 무엇을 돌려줄지
   // 고칠 수 있다는 뜻이지, 읽는 쪽에게 일부러 불친절해도 된다는 뜻이 아니다 — 세을 한 이름으로
   // 묶으면 가이드가 그 자리마다 "어떤 items 인가" 를 다시 설명해야 한다.
@@ -206,6 +246,19 @@ const LISTING: Record<string, readonly string[]> = {
   // `--account` 의 계정. task-create 와 달리 `jobs list` 를 권해도 된다 — 이 명령은 플래그가 종류를
   // 정하므로 `--run` 에 넣은 계획 id 는 정의 Task 가 되지 않고 404 로 돌아온다(command.ts).
   'tasks-add': ['astera jobs list', 'astera runs list', 'astera tasks list', 'astera accounts list'],
+  // `--run` 의 회차, `--deps` 의 Task, `--agent`·`--reviewer` 의 계정이나 외부 에이전트: 그 둘의 id 는 `agents eligible`
+  // 의 `ref` 다 (universal agents Task 10).
+  // The Task `--task` names (universal agents Task 11)
+  'tasks-result': ['astera tasks list'],
+  'tasks-delegate': ['astera runs list', 'astera tasks list', 'astera agents eligible'],
+  // The Task `--task` names (universal agents Task 12)
+  'tasks-revise': ['astera tasks list'],
+  // The Task `--task` names, and the reviewer `--reviewer` names, an `agents eligible` ref (universal agents Task 13)
+  'tasks-review': ['astera tasks list', 'astera agents eligible'],
+  // The Task `--task` names (universal agents Task 14)
+  'tasks-cancel': ['astera tasks list'],
+  // The Run `--run` names (universal agents Task 19); the noun rule would offer `agents list`
+  'agents-matrix': ['astera runs list'],
   // 못 찾는 것은 `--job` 의 계획이다. 명사 규칙은 첫 대시에서 잘라 `run` 을 명사로 읽는다.
   'run-configs-list': ['astera jobs list'],
   'task-update': ['astera tasks list'],
@@ -488,17 +541,24 @@ export function nextStepsFor(a: {
    * 때 치는 줄이 그쪽에 준비돼 있다.
    */
   const lost = typeof details.queryCommand === 'string' ? [details.queryCommand] : []
+  const fill = (step: string): string =>
+    step.replace(/<([A-Za-z]+)>/g, (whole, key: string) => {
+      const v = details[key]
+      return typeof v === 'string' || typeof v === 'number' ? String(v) : whole
+    })
+  // **A launch refusal is fixed only in the app** (ruling R12): an unconfirmed agent, a secret not stored, a trust store
+  // that cannot be read. No command clears it, so its step is the gate's own sentence saying where in the app
+  // (launchRefusalNextSteps), never `astera status`. Read from the fields the refusal carries (refusalDetailsOf), at the
+  // status the gate answers that code with (409, or 424 for AGENT_TRUST_UNAVAILABLE); the agent's name is not a
+  // placeholder to fill
+  if (isLaunchRefusalCode(details.code) && typeof details.agent === 'string' && a.code === codeForStatus(LAUNCH_REFUSAL_STATUS[details.code]))
+    return [...lost.map(fill), ...launchRefusalNextSteps(details.code, details.agent)]
   const own = STEPS[a.code](a.cmd, details)
   // **Except for 3, where the receipt question needs the very thing that is missing.** With no Host
   // reachable, `requests show` exits 3 as well, so an agent working down the list in order would get
   // a second "I do not know" before reaching the line that fixes it. There the line that starts a
   // Host comes first and the receipt question after it, where it can actually answer.
-  return (a.code === 'HOST_NOT_RUNNING' ? [...own, ...lost] : [...lost, ...own]).map((step) =>
-    step.replace(/<([A-Za-z]+)>/g, (whole, key: string) => {
-      const v = details[key]
-      return typeof v === 'string' || typeof v === 'number' ? String(v) : whole
-    })
-  )
+  return (a.code === 'HOST_NOT_RUNNING' ? [...own, ...lost] : [...lost, ...own]).map(fill)
 }
 
 /**

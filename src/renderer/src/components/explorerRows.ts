@@ -6,13 +6,17 @@
 import type { DirState, Entry } from '../hooks/useFileTree'
 import type { Editing } from '../hooks/useFileOps'
 
-/** A tree row's height. Every row (entry, note, root reading) is drawn at exactly this height — the
- *  stylesheet does not decide it, the row's inline style does — so the offsets below are the truth. */
+/** A tree row's height. Every row (entry, note) is drawn at exactly this height — the stylesheet does not
+ *  decide it, the row's inline style does — so the offsets below are the truth. The edit and root-reading
+ *  rows have their own heights below. */
 export const ROW_H = 22
 /** The inline edit row (new file / rename): the input needs a little more than a plain row */
 export const EDIT_H = 26
 /** Extra height of the edit row while its invalid-name reason is shown under the input */
 export const EDIT_REASON_H = 16
+/** The root's slow first read: RootReading's centred dots and line, with the space above them
+ *  (.fx-reading-block's padding in styles.css adds up to this) */
+export const ROOT_READING_H = 160
 /** Rows drawn beyond each edge of the viewport, so a fast scroll does not show blank space first */
 export const OVERSCAN = 8
 /** The viewport height assumed before the tree has been measured (the first render) */
@@ -43,7 +47,7 @@ export function buildTreeRows(
   expanded: ReadonlySet<string>,
   editing: Editing,
   /** Whether the root's first read has been out longer than ROOT_SLOW_MS. Before that RootReading draws
-   *  nothing, so no row is reserved for it either (a blank 22px line at the top would be all it showed). */
+   *  nothing, so no row is reserved for it either (a blank space at the top would be all it showed). */
   opts: { rootSlow?: boolean } = {}
 ): TreeRow[] {
   const rows: TreeRow[] = []
@@ -101,7 +105,8 @@ export function rowOffsets(rows: readonly TreeRow[], editTall: boolean): number[
   let y = 0
   for (let i = 0; i < rows.length; i++) {
     out[i] = y
-    y += rows[i].kind === 'edit' ? EDIT_H + (editTall ? EDIT_REASON_H : 0) : ROW_H
+    const kind = rows[i].kind
+    y += kind === 'edit' ? EDIT_H + (editTall ? EDIT_REASON_H : 0) : kind === 'rootReading' ? ROOT_READING_H : ROW_H
   }
   out[rows.length] = y
   return out

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sandboxSetupAccountOf, sandboxSetupOutcome, spawnErrorMessage } from './spawnErrors'
+import { acpStartRefusalMessage, agentTerminalCodeMessage, sandboxSetupAccountOf, sandboxSetupOutcome, spawnErrorMessage } from './spawnErrors'
 
 describe('spawnErrorMessage', () => {
   // 2026-09-28 화면 검증: 고른 폴더가 시작 전에 사라지면 IPC 원문이 그대로 토스트에 떴다.
@@ -95,6 +95,66 @@ describe('spawnErrorMessage', () => {
     expect(sandboxSetupOutcome({ ok: true, body: { ok: false, out: ' \n ' } })).toEqual({ ok: false, line: null })
   })
 
+  // S5 Task 11: an ACP agent session's start. Enforce and a sandboxed caller never start one (ACP is no OS sandbox), and
+  // an agent that needs a sign-in is named, in the app's words rather than the Host's English sentence
+  it('words ENFORCE_UNAVAILABLE: acp-agent, SANDBOX_UNAVAILABLE: acp-agent and AUTH_REQUIRED with the agent name', () => {
+    expect(spawnErrorMessage('ENFORCE_UNAVAILABLE: acp-agent')).toEqual({ key: 'session.spawn.enforce.acpAgent' })
+    expect(spawnErrorMessage('{"error":"ENFORCE_UNAVAILABLE: acp-agent"}')).toEqual({ key: 'session.spawn.enforce.acpAgent' })
+    expect(spawnErrorMessage('SANDBOX_UNAVAILABLE: acp-agent')).toEqual({ key: 'session.spawn.sandbox.acpAgent' })
+    expect(spawnErrorMessage("Error: 'SANDBOX_UNAVAILABLE: acp-agent'.")).toEqual({ key: 'session.spawn.sandbox.acpAgent' })
+    // The Host's answers to sessions-create --agent and sessions-resume (command.ts acpStartRefusal)
+    expect(acpStartRefusalMessage({ status: 409, body: { error: 'ENFORCE_UNAVAILABLE: acp-agent', code: 'ENFORCE_UNAVAILABLE' } })).toEqual({
+      key: 'session.spawn.enforce.acpAgent'
+    })
+    expect(acpStartRefusalMessage({ status: 409, body: { error: 'SANDBOX_UNAVAILABLE: acp-agent', code: 'SANDBOX_UNAVAILABLE' } })).toEqual({
+      key: 'session.spawn.sandbox.acpAgent'
+    })
+    const signIn = { error: 'Gemini CLI needs you to sign in. Run its command in a terminal, sign in, then try again.', code: 'AUTH_REQUIRED', agent: 'Gemini CLI' }
+    expect(acpStartRefusalMessage({ status: 424, body: signIn })).toEqual({ key: 'session.spawn.signIn', params: { agent: 'Gemini CLI' } })
+    // Another start failure keeps its code and the agent's name; the agent's own words are not shown
+    expect(acpStartRefusalMessage({ status: 424, body: { error: 'spawn agy ENOENT', code: 'NOT_INSTALLED', agent: 'Google Antigravity' } })).toEqual({
+      key: 'session.spawn.agentFailed',
+      params: { agent: 'Google Antigravity', code: 'NOT_INSTALLED' }
+    })
+    expect(acpStartRefusalMessage({ status: 400, body: { error: 'CWD_MISSING: D:\\gone does not exist', code: 'CWD_MISSING' } })).toEqual({
+      key: 'session.spawn.cwdMissing',
+      params: { path: 'D:\\gone' }
+    })
+    // Anything else is not a start's refusal: the caller words it
+    expect(acpStartRefusalMessage({ status: 409, body: { error: 'session acp_x is running' } })).toBeNull()
+    expect(acpStartRefusalMessage({ status: 424, body: { error: 'x' } })).toBeNull()
+  })
+
+  // S5b Task 9, carried from Task 7's review: an agent terminal session (Antigravity, OpenCode) is refused under Enforce and
+  // from a sandboxed caller with codes of its own, and its start and resume have three refusals of their own
+  it('words ENFORCE_UNAVAILABLE: agent-terminal and SANDBOX_UNAVAILABLE: agent-terminal', () => {
+    expect(spawnErrorMessage('ENFORCE_UNAVAILABLE: agent-terminal')).toEqual({ key: 'session.spawn.enforce.agentTerminal' })
+    expect(spawnErrorMessage('SANDBOX_UNAVAILABLE: agent-terminal')).toEqual({ key: 'session.spawn.sandbox.agentTerminal' })
+    expect(spawnErrorMessage("Error: 'SANDBOX_UNAVAILABLE: agent-terminal'.")).toEqual({ key: 'session.spawn.sandbox.agentTerminal' })
+    expect(acpStartRefusalMessage({ status: 409, body: { error: 'ENFORCE_UNAVAILABLE: agent-terminal', code: 'ENFORCE_UNAVAILABLE' } })).toEqual({
+      key: 'session.spawn.enforce.agentTerminal'
+    })
+    expect(acpStartRefusalMessage({ status: 409, body: { error: 'SANDBOX_UNAVAILABLE: agent-terminal', code: 'SANDBOX_UNAVAILABLE' } })).toEqual({
+      key: 'session.spawn.sandbox.agentTerminal'
+    })
+    // The ACP agent's own words are unchanged
+    expect(spawnErrorMessage('SANDBOX_UNAVAILABLE: acp-agent')).toEqual({ key: 'session.spawn.sandbox.acpAgent' })
+  })
+
+  it('words UNSUPPORTED_AGENT, NO_CONVERSATION and BUSY with the agent’s name, and nothing else', () => {
+    expect(agentTerminalCodeMessage({ status: 400, body: { error: 'Copilot does not open in a terminal', code: 'UNSUPPORTED_AGENT' } }, 'Copilot')).toEqual({
+      key: 'agentTerminal.unsupportedAgent',
+      params: { agent: 'Copilot' }
+    })
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'NO_CONVERSATION' } }, 'OpenCode')).toEqual({ key: 'agentTerminal.noConversation', params: { agent: 'OpenCode' } })
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'BUSY' } }, 'OpenCode')).toEqual({ key: 'agentTerminal.busy' })
+    // The name the Host gave wins over the one the tab knows
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'NO_CONVERSATION', agent: 'Antigravity' } }, 'x')).toEqual({ key: 'agentTerminal.noConversation', params: { agent: 'Antigravity' } })
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'ENFORCE_UNAVAILABLE' } }, 'x')).toBeNull()
+    expect(agentTerminalCodeMessage({ status: 409, body: { error: 'x' } }, 'x')).toBeNull()
+    expect(agentTerminalCodeMessage({ status: 409, body: null }, 'x')).toBeNull()
+  })
+
   it('응답하지 않는 폴더(CWD_UNREACHABLE)도 경로와 함께 말한다', () => {
     expect(spawnErrorMessage('Error: CWD_UNREACHABLE: folder not reachable: \\\\nas\\share')).toEqual({
       key: 'session.spawn.cwdUnreachable',
@@ -114,5 +174,37 @@ describe('spawnErrorMessage', () => {
     expect(spawnErrorMessage("Error invoking remote method 'worktrees.create': Error: NO_BASE: x")).toEqual({
       key: 'worktree.error.noBase'
     })
+  })
+})
+
+// Release step 7, Task 6: a continue in another Claude or Codex account from History (main's continueSpawn, Task 5) that
+// started nothing says why in the toast every failed start uses
+describe('spawnErrorMessage for a continue from History', () => {
+  const raw = (rest: string): string => `Error invoking remote method 'sessions.spawn': Error: ${rest}`
+  it('says there was nothing of the conversation to carry, the row is gone, or the memo could not be handed to Codex', () => {
+    expect(spawnErrorMessage(raw('NO_CONVERSATION: nothing of that conversation could be read, so nothing was started'))).toEqual({ key: 'session.resume.nothingToCarry' })
+    expect(spawnErrorMessage(raw('NOT_FOUND: that conversation is no longer in the history, so nothing was started'))).toEqual({ key: 'session.resume.entryGone' })
+    expect(
+      spawnErrorMessage(raw('POINTER_MANGLED: refused, the briefing pointer would be mangled by the argv sanitizer (the tab-resume folder path contains " & | < > ^ % or a double space), so nothing was started'))
+    ).toEqual({ key: 'session.resume.pointerMangled', params: { agent: 'Codex' } })
+  })
+  // Task 5 fix round 2: a row whose account is neither registered nor left on disk, so whether it is Claude's or Codex's
+  // is not known; never said as a row the history no longer has
+  it('says a conversation whose kind is not known in words of its own', () => {
+    expect(
+      spawnErrorMessage(raw("PROVIDER_UNKNOWN: it is not known whether that conversation is Claude's or Codex's, so nothing was started"))
+    ).toEqual({ key: 'session.resume.providerUnknown' })
+  })
+  it('leaves another code that ends in the same words to its own reader', () => {
+    expect(spawnErrorMessage(raw('LOCAL_HISTORY_NOT_FOUND: history entry not found')).key).not.toBe('session.resume.entryGone')
+    expect(spawnErrorMessage(raw('WORKTREE_NO_CONVERSATION: x')).key).not.toBe('session.resume.nothingToCarry')
+  })
+})
+
+describe('agentTerminalCodeMessage agent launch refusals', () => {
+  it('words the three refusals of the agent confirmation in a terminal', () => {
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'AGENT_UNTRUSTED' } }, 'Mine')).toEqual({ key: 'agents.refusal.untrusted', params: { agent: 'Mine' } })
+    expect(agentTerminalCodeMessage({ status: 409, body: { code: 'AGENT_SECRET_MISSING', agent: 'A', details: { missing: ['K'] } } }, 'Mine')).toEqual({ key: 'agents.refusal.secretMissing', params: { agent: 'A', names: 'K' } })
+    expect(agentTerminalCodeMessage({ status: 424, body: { code: 'AGENT_TRUST_UNAVAILABLE' } }, 'Mine')).toEqual({ key: 'agents.refusal.unavailable', params: { agent: 'Mine' } })
   })
 })

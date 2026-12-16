@@ -47,11 +47,14 @@ import type {
   TaskCompletion as TaskCompletionDto,
   Task as TaskDto,
   GitHubLifecycle as GitHubLifecycleDto,
-  TokenTotals as TokenTotalsDto
+  TokenTotals as TokenTotalsDto,
+  ExternalAgentUsage as ExternalAgentUsageDto
 } from '../publicContract'
 import type { GitHubLifecycleView } from '../github/view'
 import type { TokenTotals } from '../types'
-import type { runTokensOf, taskTokensOf } from './publicViews'
+import type { ExternalUsageTotal, externalUsageOf, runTokensOf, taskTokensOf } from './publicViews'
+import type { HostSession } from './command'
+import type { HostSession as HostSessionDto, SESSION_FIELDS } from '../publicContract'
 
 type Check<T extends true> = T
 /** The app's value is accepted where the DTO is promised. */
@@ -75,7 +78,7 @@ type _job = Check<Fits<Pick<Job, Fields<typeof JOB_FIELDS>>, Omit<JobDto, Derive
 type _jobKeys = Check<SameKeys<Omit<JobDto, Derived | JobReadOnly>, Fields<typeof JOB_FIELDS>>>
 type _jobArchived = Check<Fits<string[], NonNullable<JobDto['archivedProfiles']>>>
 /** What `runs get` adds beside the view (command.ts): how many Tasks wait on an approval, and the token totals. */
-type RunGetOnly = 'waitingForApproval' | 'tokens' | 'coordinatorTokens'
+type RunGetOnly = 'waitingForApproval' | 'tokens' | 'coordinatorTokens' | 'externalUsage'
 type _run = Check<Fits<Pick<JobRun, Fields<typeof RUN_FIELDS>>, Omit<RunDto, Derived | RunGetOnly | 'github'>>>
 type _runKeys = Check<SameKeys<Omit<RunDto, Derived | RunGetOnly | 'github'>, Fields<typeof RUN_FIELDS>>>
 /** The derived github field (GitHub lifecycle) is the DTO the package promises. */
@@ -84,6 +87,9 @@ type _githubLifecycle = Check<Fits<GitHubLifecycleView, GitHubLifecycleDto>>
 type _tokenTotals = Check<Fits<TokenTotals, TokenTotalsDto>>
 type _tokenTotalsKeys = Check<SameKeys<TokenTotalsDto, keyof TokenTotals>>
 type _runTokens = Check<Fits<ReturnType<typeof runTokensOf>, Pick<RunDto, 'tokens' | 'coordinatorTokens'>>>
+// `runs get`'s external usage, one entry per agent and model (model profiles design 3.9)
+type _externalUsage = Check<Fits<ExternalUsageTotal, ExternalAgentUsageDto>>
+type _runExternalUsage = Check<Fits<ReturnType<typeof externalUsageOf>, RunDto['externalUsage']>>
 type _taskTokens = Check<Fits<ReturnType<typeof taskTokensOf>, TaskDetailDto['tokens']>>
 type _task = Check<Fits<Pick<Task, Fields<typeof TASK_FIELDS>>, Omit<TaskDto, 'spec_truncated'>>>
 type _taskKeys = Check<SameKeys<Omit<TaskDto, 'spec_truncated'>, Fields<typeof TASK_FIELDS>>>
@@ -110,6 +116,10 @@ type _convergencePolicyKeys = Check<SameKeys<ConvergencePolicyDto, keyof Converg
 type _gitRange = Check<Fits<GitRange, GitRangeDto>>
 type _gitRangeKeys = Check<SameKeys<GitRangeDto, keyof GitRange>>
 type _scheduleRule = Check<Fits<ScheduleRule, ScheduleRuleDto>>
+// A session as `sessions list` and `sessions create` answer it, an ACP agent session's agent and lifecycle included (S5
+// Task 9)
+type _session = Check<Fits<Pick<HostSession, Fields<typeof SESSION_FIELDS>>, HostSessionDto>>
+type _sessionKeys = Check<SameKeys<HostSessionDto, Fields<typeof SESSION_FIELDS>>>
 // A Job's source (plugin Phase 4 J15; the 4a review's M10): the field the Job carries, both ways
 type _jobSource = Check<Fits<JobSourceRef, JobSourceDto>>
 type _jobSourceKeys = Check<SameKeys<JobSourceDto, keyof JobSourceRef>>

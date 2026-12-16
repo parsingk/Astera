@@ -210,6 +210,22 @@ describe('deriveEvents — dispatches', () => {
     expect(types(requested, withDispatch(dispatch({ sessionId: 'sess-1' })))).toEqual(['ATTEMPT_STARTED'])
   })
 
+  // PoC-A finding 4: the journal must not record an external agent's attempt as a Claude account's
+  it('an external agent’s start request names the agent and no provider or account', () => {
+    const ext = withDispatch(dispatch({ provider: 'claude', accountId: '', sessionId: 'acp:work-1', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }))
+    const ev = deriveEvents(withDispatch(null, task({ status: 'ready' })), ext, NOW).find((e) => e.type === 'ATTEMPT_START_REQUESTED')
+    expect(ev?.payload).toEqual({ externalAgent: 'ext_0a1b2c3d', retryOf: null, review: false, repair: null })
+  })
+
+  // Universal agents Task 21c: an external reviewer's attempt stores the implementer's provider and no account
+  it('an external reviewer’s start request names the reviewer and no provider or account', () => {
+    const rev = withDispatch(dispatch({ provider: 'codex', accountId: '', review: true, sessionId: 'acp:review-1', externalReviewer: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }))
+    const ev = deriveEvents(withDispatch(null, task({ status: 'ready' })), rev, NOW).find((e) => e.type === 'ATTEMPT_START_REQUESTED')
+    expect(ev?.payload).toEqual({ externalReviewer: 'ext_0a1b2c3d', retryOf: null, review: true, repair: null })
+    const bound = deriveEvents(rev, withDispatch(dispatch({ provider: 'codex', accountId: '', review: true, sessionId: 'acp:review-1', externalReviewer: { id: 'ext_0a1b2c3d', name: 'Antigravity' }, nativeSessionId: 'n1' })), NOW).find((e) => e.type === 'AGENT_NATIVE_SESSION_BOUND')
+    expect(bound?.payload).toEqual({ nativeSessionId: 'n1', externalReviewer: 'ext_0a1b2c3d' })
+  })
+
   // Final review M12: who asked is the commit's actor; which findings is the attempt's own record, by reference
   it('names the findings a person asked a repair for, by reference only', () => {
     const asked = withDispatch(dispatch({ repair: 'check-failure', askedFindings: [{ ref: 'check:tsk_1:aaaaaaaaaaaa', text: 'error a.ts:3 x' }] }))
@@ -296,6 +312,52 @@ describe('deriveEvents — dispatches', () => {
       expect(
         types(live, withDispatch(dispatch({ sessionId: 'sess-1', endedAt: NOW, workerState: 'stopped', closedBy })))
       ).toEqual(['ATTEMPT_EXITED'])
+  })
+})
+
+// Universal agents Task 14, rulings round C2: `tasks cancel` is journaled as a cancel. Out of validating that is not a
+// check verdict, so no TASK_CHECK_FAILED and none of the round's checks; a move to failed without a new record is as before.
+describe('deriveEvents — a cancel', () => {
+  const checks = [{ configId: 'c1', name: 'T', status: 'failed' as const, exitCode: 1, outputTail: 'x' }]
+  const record = { by: 'coord_1', at: NOW, reason: 'not needed', confirmed: false }
+  const cancel = (from: Task['status'], over: Partial<Task> = {}) =>
+    deriveEvents(withRun(run(), [task({ status: from, ...over })]), withRun(run(), [task({ status: 'failed', ...over, cancelled: record, updatedAt: NOW })]), NOW).filter((e) =>
+      e.type.startsWith('TASK_')
+    )
+
+  it('a cancel is TASK_CANCELLED alone, with who, why and whether its stop was seen, from any status', () => {
+    for (const from of ['pending', 'ready', 'dispatched', 'reviewing', 'blocked'] as const) {
+      const ev = cancel(from)
+      expect(ev.map((e) => e.type), from).toEqual(['TASK_CANCELLED'])
+      expect(ev[0]).toMatchObject({ runId: 'run_1', taskId: 'tsk_1', at: NOW, payload: { from, to: 'failed', by: 'coord_1', reason: 'not needed', confirmed: false } })
+    }
+  })
+
+  it('out of validating it is no check verdict: no TASK_CHECK_FAILED, and the round’s checks are not carried', () => {
+    const ev = cancel('validating', { checks })
+    expect(ev.map((e) => e.type)).toEqual(['TASK_CANCELLED'])
+    expect(ev[0].payload).not.toHaveProperty('checks')
+  })
+
+  it('a move to failed without a new record is journaled as before, task-update’s included', () => {
+    const plain = deriveEvents(withRun(run(), [task({ status: 'validating' })]), withRun(run(), [task({ status: 'failed', checks })]), NOW)
+    expect(plain.map((e) => e.type)).toEqual(['TASK_CHECK_FAILED', 'TASK_FAILED'])
+    // A record the Task already carried before this write is not this move's
+    const stale = deriveEvents(
+      withRun(run(), [task({ status: 'blocked', cancelled: record })]),
+      withRun(run(), [task({ status: 'failed', cancelled: record })]),
+      NOW
+    )
+    expect(stale.map((e) => e.type)).toEqual(['TASK_FAILED'])
+  })
+
+  it('the confirmation coming later is no new row', () => {
+    const ev = deriveEvents(
+      withRun(run(), [task({ status: 'failed', cancelled: record })]),
+      withRun(run(), [task({ status: 'failed', cancelled: { ...record, confirmed: true } })]),
+      NOW
+    )
+    expect(ev).toEqual([])
   })
 })
 
@@ -494,6 +556,7 @@ describe('deriveEvents — keys (Host journal J6, P2)', () => {
 
   it('knows every event type by name, and nothing else', () => {
     expect(isContinuityEventType('GATE_RESOLVED')).toBe(true)
+    expect(isContinuityEventType('TASK_CANCELLED')).toBe(true)
     expect(isContinuityEventType('GITHUB_MERGE_READY')).toBe(true)
     expect(isContinuityEventType('GITHUB_MERGE_READY_INVALIDATED')).toBe(true)
     expect(isContinuityEventType('RECOVERY_FAILED')).toBe(true)
@@ -552,5 +615,40 @@ describe('GITHUB_* rows', () => {
   it('writes nothing for a record that did not change', () => {
     const same = lifecycle([bound])
     expect(deriveEvents(same, { ...same, tasks: [...same.tasks] }, NOW).filter((e) => e.type.startsWith('GITHUB_'))).toEqual([])
+  })
+})
+
+// Universal agents Task 21c: `tasks revise` is journaled as a revision, beside the state move it makes
+describe('deriveEvents — a revision request', () => {
+  const asked = { revision: 2, instruction: 'use the other name', by: 'coord_1', at: NOW }
+  const revise = (instruction = asked.instruction) =>
+    deriveEvents(
+      withRun(run(), [task({ status: 'completed' })]),
+      withRun(run(), [task({ status: 'ready', revision: 2, revisionRequests: [{ ...asked, instruction }], updatedAt: NOW })]),
+      NOW
+    ).filter((e) => e.type.startsWith('TASK_'))
+
+  it('is TASK_REVISION_REQUESTED with the revision, who asked and the instruction, then the state move', () => {
+    const ev = revise()
+    expect(ev.map((e) => e.type)).toEqual(['TASK_REVISION_REQUESTED', 'TASK_STATE_CHANGED'])
+    expect(ev[0]).toMatchObject({
+      runId: 'run_1',
+      taskId: 'tsk_1',
+      idempotencyKey: 'TASK_REVISION_REQUESTED:tsk_1:2',
+      payload: { revision: 2, by: 'coord_1', instruction: 'use the other name', instructionLength: 18 }
+    })
+    expect(isContinuityEventType('TASK_REVISION_REQUESTED')).toBe(true)
+  })
+
+  it('bounds a long instruction to an excerpt and says its full length', () => {
+    const p = revise('x'.repeat(5000))[0].payload
+    expect((p.instruction as string).length).toBeLessThanOrEqual(500)
+    expect(p.instructionLength).toBe(5000)
+  })
+
+  it('a request the Task already carried is not journaled again', () => {
+    const was = task({ status: 'completed', revision: 2, revisionRequests: [asked] })
+    const ev = deriveEvents(withRun(run(), [was]), withRun(run(), [{ ...was, status: 'dispatched' }]), NOW)
+    expect(ev.map((e) => e.type)).not.toContain('TASK_REVISION_REQUESTED')
   })
 })

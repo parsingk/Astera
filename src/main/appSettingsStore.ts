@@ -24,7 +24,7 @@ import { agentPermissionModeOf } from '../core/settings/agentPermissionMode'
 import { mcpAccessOf } from '../core/settings/mcpAccess'
 import { mcpSessionsOf } from '../core/settings/mcpSessions'
 import { mcpGithubWriteOf } from '../core/settings/mcpGithubWrite'
-import { EMPTY_REVIEWER_SETTINGS, reviewerSettingsOf, type ReviewerSettings } from '../core/settings/externalReviewers'
+import { EMPTY_REVIEWER_SETTINGS, narrowedReviewerSettings, reviewerSettingsOf, type ReviewerSettings } from '../core/settings/externalReviewers'
 import { githubLifecycleDefaultsOf, type GitHubLifecycleDefaults } from '../core/github/lifecycleDefaults'
 import { GITHUB_LIFECYCLE_DEFAULTS } from '../core/github/lifecycle'
 import { MCP_HTTP_DEFAULT_PORT, mcpHttpOf, type McpHttpSettings } from '../core/settings/mcpHttp'
@@ -176,6 +176,10 @@ export class AppSettingsStore {
    * means a first run.
    */
   private firstRunAsked = true
+  /** Whether a session has ever been made here: the empty screen's first-session guide shows until it has. Same rule as
+   *  firstRunAsked and for the same reason: no settings file means a new install, a file without the key means an
+   *  existing one that must never see the guide, and the file says so only while it is false. */
+  private firstSessionMade = true
   /** Desktop notifications, one flag per event. Written and read as one object, so the four move
    *  together and there is one place that knows what a missing file means. */
   private desktopNotify: DesktopNotifySettings = { ...DESKTOP_NOTIFY_DEFAULTS }
@@ -281,6 +285,7 @@ export class AppSettingsStore {
       // question is still open, which is what a first run that wrote settings before answering leaves
       // behind. See the field's own note for why the absence means the opposite here.
       this.firstRunAsked = (parsed as { firstRunAsked?: unknown }).firstRunAsked !== false
+      this.firstSessionMade = (parsed as { firstSessionMade?: unknown }).firstSessionMade !== false
       return { recovered: false }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -317,6 +322,7 @@ export class AppSettingsStore {
         // No settings file at all: nobody has used this app on this machine yet. The one state the
         // first-run question is for.
         this.firstRunAsked = false
+        this.firstSessionMade = false
         return { recovered: false }
       }
       await fs.copyFile(this.filePath, this.filePath + '.bak').catch(() => {})
@@ -364,6 +370,7 @@ export class AppSettingsStore {
       // A file that could not be read is still a file: this person has used the app before, and a
       // corrupt settings file is not a reason to put a first-run question in front of them.
       this.firstRunAsked = true
+      this.firstSessionMade = true
       this.recoveryNotice = true
       // Written back now rather than at the next setting change: the CLI and the Host refuse a
       // damaged file and tell the person to open Astera to repair it, so opening Astera has to leave a
@@ -494,13 +501,23 @@ export class AppSettingsStore {
   }
 
   getReviewerSettings(): ReviewerSettings {
-    return { reviewers: this.reviewerSettings.reviewers.map((r) => ({ ...r, args: [...r.args] })), reviewBy: this.reviewerSettings.reviewBy }
+    const { reviewers, reviewBy, reviewByModelProfile, reviewRequireDifferentModel } = this.reviewerSettings
+    return {
+      reviewers: reviewers.map((r) => ({ ...r, args: [...r.args] })),
+      reviewBy,
+      ...(reviewByModelProfile !== undefined ? { reviewByModelProfile } : {}),
+      ...(reviewRequireDifferentModel === true ? { reviewRequireDifferentModel } : {})
+    }
   }
 
   /** The Host reads the file when a Task is reviewed (readReviewerSettings), so saving it is the whole effect.
-   *  Narrowed here too, and the narrowed value is returned: the file holds only what the Host would read back. */
+   *  Narrowed here too, and the narrowed value is returned: the file holds only what the Host would read back. The
+   *  reviewer's model profile (reviewByModelProfile) goes with the reviewer it was picked for: a save that changes or
+   *  unsets `reviewBy` drops it. 다른 모델 요구 (reviewRequireDifferentModel, model profiles design 3.11) is for every
+   *  reviewer, so it is kept as the save says whatever `reviewBy` becomes. */
   async setReviewerSettings(v: ReviewerSettings): Promise<ReviewerSettings> {
-    this.reviewerSettings = reviewerSettingsOf({ externalReviewers: v?.reviewers, reviewBy: v?.reviewBy })
+    const sameReviewer = v?.reviewBy === this.reviewerSettings.reviewBy
+    this.reviewerSettings = narrowedReviewerSettings(sameReviewer ? v : { ...v, reviewByModelProfile: undefined })
     await this.persist()
     return this.getReviewerSettings()
   }
@@ -702,6 +719,17 @@ export class AppSettingsStore {
     await this.persist()
   }
 
+  /** Whether this installation has ever had a session in the workbench. */
+  getFirstSessionMade(): boolean {
+    return this.firstSessionMade
+  }
+
+  /** The first session tab appeared: the guide is not shown again. */
+  async markFirstSessionMade(): Promise<void> {
+    this.firstSessionMade = true
+    await this.persist()
+  }
+
   async setDefaultSessionKind(kind: SessionKind): Promise<void> {
     this.defaultSessionKind = kind
     await this.persist()
@@ -753,10 +781,13 @@ export class AppSettingsStore {
       languageServers?: LanguageServerSettings
       externalReviewers?: ReviewerSettings['reviewers']
       reviewBy?: string
+      reviewByModelProfile?: string
+      reviewRequireDifferentModel?: true
       terminalFont?: TerminalFont
       theme?: string
       defaultSessionKind?: SessionKind
       firstRunAsked?: false
+      firstSessionMade?: false
     } = {}
     if (this.lang) data.lang = this.lang
     if (this.dismissedCampaignId) data.dismissedCampaignId = this.dismissedCampaignId
@@ -786,6 +817,8 @@ export class AppSettingsStore {
     // below — and here it carries the difference between a new install and an old one, so an absent
     // key has to keep meaning "asked". See the field's own note.
     if (this.firstRunAsked === false) data.firstRunAsked = false
+    // Same one-sided rule: an absent key means an existing installation, so a new one has to say so.
+    if (this.firstSessionMade === false) data.firstSessionMade = false
     // Written only when it is off, for the same reason githubPolling is: the default belongs in one
     // place, and that place is load's narrowing.
     if (this.agentPermissionMode === 'manual') data.agentPermissionMode = 'manual'
@@ -800,6 +833,8 @@ export class AppSettingsStore {
     if (JSON.stringify(this.languageServers) !== JSON.stringify(languageServersOf(undefined))) data.languageServers = languageServersOf(this.languageServers)
     if (this.reviewerSettings.reviewers.length > 0) data.externalReviewers = this.reviewerSettings.reviewers
     if (this.reviewerSettings.reviewBy !== null) data.reviewBy = this.reviewerSettings.reviewBy
+    if (this.reviewerSettings.reviewByModelProfile !== undefined) data.reviewByModelProfile = this.reviewerSettings.reviewByModelProfile
+    if (this.reviewerSettings.reviewRequireDifferentModel === true) data.reviewRequireDifferentModel = true
     // Every flag at its default leaves the key out of the file entirely; load reconstructs those
     // defaults from an absent key, so nothing is lost.
     const desktopNotify = writableDesktopNotify(this.desktopNotify)

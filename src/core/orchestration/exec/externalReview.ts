@@ -11,9 +11,20 @@
 // - A Dispatch closed under the run, and a dispose, end it silently: the process is killed and nothing is recorded.
 // - A Task moved out of `reviewing` ends it too, and the run closes its own Dispatch as unproven (`closeMoved`) and nothing
 //   else: no Gate, no settle, the Task untouched. Left open, that Dispatch would refuse the Task's next start.
+// - A Dispatch a cancel closed (`tasks cancel`, universal agents Task 14) is reported back once the run is over: the
+//   reviewer's exit, when it is seen, or at once when no process was started, confirms the cancel (cancelTask.ts
+//   observeStopEnd). An exit never reported confirms nothing.
+// - `closeMoved` records whether the reviewer's end was seen (`exitObserved`, fix round 2), as the external agent's
+//   failure does (externalWork.ts): true when its exit was seen or no process was started, false otherwise, and the exit
+//   seen later marks it true the same way.
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { AcpFailure, killOnce, openAcpSession, type AcpSession } from '../../acp/client'
+import { codeSuffix } from '../../agents/errors'
+import { launchRefusalWords } from '../../agents/launchGate'
+import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpSession } from '../../acp/client'
+import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
+import { redactAgentText } from '../../acp/shared'
+import { applyRegistrationEnv } from '../../agents/registrationEnv'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
@@ -21,7 +32,12 @@ import type { ProcLike } from '../../sessions/proc'
 import type { ExternalReviewer } from '../../settings/externalReviewers'
 import { policyOf } from '../convergence'
 import { endedUnproven, openReviewDispatch, workSandboxed, type OrchState } from '../state'
-import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch } from '../types'
+import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch, type ReviewIndependence, type Task } from '../types'
+import { differentModelAdvice, modelIndependenceOf, modelRefusal, sameTaskReviewer, type ModelIdentity } from '../reviewer'
+import { mergeUsage, recordExternalUsage } from './externalUsage'
+import { attemptEnv, attemptProfile, withModelBinding } from './externalProfile'
+import type { AcpUsage } from '../../acp/client'
+import { observeStopEnd } from '../cancelTask'
 import type { Provider } from '../../providers/meta'
 import { specFileName } from './coordinator'
 import { workRanSandboxed } from './checkSandbox'
@@ -52,6 +68,23 @@ export interface ExternalReviewStart {
   buildPrompt(a: { dispatchId: string; resultPath?: string }): Promise<string>
   /** A failure before any review Dispatch exists (reviewGate.gate). */
   gate(reason: string): Promise<void>
+  /** The Task chose this reviewer itself (Task.reviewer, universal agents Task 13), not Settings' reviewBy: a refusal then
+   *  says how to choose another for the Task rather than in Settings. */
+  chosenForTask?: true
+  /** What the review Dispatch records beside its reviewer (state.ts openReviewDispatch): how it stands to the implementer
+   *  when the Task chose it, and the head the review judges when it has one. */
+  record?: { independence?: ReviewIndependence; reviewHead?: string }
+  /** The Task's own reviewer this start was made for (Task.reviewer, unset for Settings' choice) and how to begin again
+   *  (universal agents Task 13, fix round 1): read once more just before the review opens, and a reviewer changed since
+   *  begins the start again instead of this one opening. */
+  madeFor?: { reviewer: Task['reviewer']; again(): Promise<void> }
+  /** The model profile the reviewer reviews on (model profiles design 3.7), its id: the Task's own reviewer's, else
+   *  Settings' (reviewByModelProfile) for Settings' reviewer. Read as it is at the start and checked before the spawn. */
+  modelProfileId?: string
+  /** The model of the work under review and whether the review must be by another (model profiles design 3.11, review.ts):
+   *  compared with the reviewer's own binding once it is written, recorded on the Dispatch (modelIndependence), and a
+   *  same or unknown model fails the review before the spawn when `required`. Absent: nothing is compared. */
+  model?: { worker: ModelIdentity | null; required?: true }
 }
 
 export interface ExternalReviews {
@@ -87,11 +120,13 @@ const BODY_ISSUES_MAX = 20
 
 const oneLine = (text: string): string => text.replace(/\s*[\r\n]+\s*/g, ' ').trim()
 /** Text the agent controls, as a Gate reason may carry it. */
-const agentWords = (text: string): string => oneLine(text).slice(0, AGENT_TEXT_IN_REASON)
+const agentWords = (text: string): string => oneLine(redactAgentText(text, Number.MAX_SAFE_INTEGER)).slice(0, AGENT_TEXT_IN_REASON)
 
 /** The folder of the review transcripts: beside the specs folder, not in it, since the spec sweep removes every file of an
  *  ended Dispatch there within one Host tick and the transcript is read after the review ends (final fix wave C1). */
 export const reviewLogsDir = (specsDir: string): string => path.join(path.dirname(specsDir), 'review-logs')
+/** The transcript of one external attempt or review: written by its driver, read back by `tasks-output`. One place names it. */
+export const transcriptFileOf = (specsDir: string, taskId: string, dispatchId: string): string => path.join(reviewLogsDir(specsDir), `${taskId}-${dispatchId}.log`)
 
 /** The summary, then one line per finding: `- [severity] title (file:line): description`, each part only when present. */
 function bodyWithIssues(summary: string, issues: ExternalVerdict['issues']): string {
@@ -142,16 +177,21 @@ export function createExternalReviews(c: {
     const { reviewer, taskId, cwd } = a
     const name = reviewer.name
     const specPath = path.join(c.specsDir, specFileName(taskId, d.id))
-    const logFile = path.join(reviewLogsDir(c.specsDir), `${taskId}-${d.id}.log`)
+    const logFile = transcriptFileOf(c.specsDir, taskId, d.id)
     const log = (line: string): void => {
       try {
-        ext.appendLog(logFile, `${new Date().toISOString()} ${line}`)
+        // Redacted once, here, for every line: a tool title or a message of the agent may carry a secret (S5 Task 12 follow-up)
+        ext.appendLog(logFile, `${new Date().toISOString()} ${redactAgentText(line, Number.MAX_SAFE_INTEGER)}`)
       } catch {
         // a transcript that cannot be written is not a reason to end the review
       }
     }
     const timeoutMs = ext.timeoutMs ?? EXTERNAL_REVIEW_TIMEOUT_MS
     let proc: ProcLike | undefined
+    /** Settles when the reviewer's process is seen to end; absent while none was started. */
+    let exited: Promise<void> | undefined
+    /** Whether that end was seen yet, read with no await before a record; absent while no process was started. */
+    let hasExited: (() => boolean) | undefined
     let session: AcpSession | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let poll: ReturnType<typeof setInterval> | undefined
@@ -161,6 +201,10 @@ export function createExternalReviews(c: {
     let movedAway = false
 
     /** The agent's message is kept in the transcript: once the Dispatch is gone nothing else shows what it said. */
+    /** What the reviewer reported about its usage over its turns (a retry for the verdict is a second one). */
+    let usage: AcpUsage | undefined
+    /** A turn is in flight (not yet merged into `usage`): its usage so far is the session's `lastTurnUsage`. */
+    let turnOpen = false
     const logTurn = (turn: { stopReason: string; text: string }): void => {
       const cut = turn.text.length > TRANSCRIPT_MESSAGE_MAX
       log(`turn ended: ${turn.stopReason}`)
@@ -197,7 +241,8 @@ export function createExternalReviews(c: {
       const s = c.getState()
       const x = s.dispatches.find((y) => y.id === d.id)
       if (!x || x.outcome || x.endedAt || s.tasks.find((t) => t.id === taskId)?.status === 'reviewing') return
-      await c.setState({ ...s, dispatches: s.dispatches.map((y) => (y.id === d.id ? endedUnproven(y, c.now()) : y)) })
+      const ended = hasExited === undefined || hasExited()
+      await c.setState({ ...s, dispatches: s.dispatches.map((y) => (y.id === d.id ? { ...endedUnproven(y, c.now()), exitObserved: ended } : y)) })
       log(`the Task left reviewing (${why}); this review's Dispatch is closed as unproven`)
       c.log(`external review of task=${taskId} dispatch=${d.id}: the Task left reviewing (${why}); its Dispatch is closed as unproven`)
     }
@@ -205,7 +250,8 @@ export function createExternalReviews(c: {
     const endSilently = async (): Promise<void> => {
       if (movedAway) await closeMoved('seen by the poll')
     }
-    const fail = async (reason: string): Promise<void> => {
+    /** `chosenReviewer`: the Task's own reviewer cannot run, so the Gate is marked for `tasks review` to choose again. */
+    const fail = async (reason: string, chosenReviewer?: string): Promise<void> => {
       stop()
       if (self.silent) return await endSilently()
       // A failure that lands before the poll saw a moved Task is not put to the person who moved it (follow-up R3)
@@ -215,29 +261,43 @@ export function createExternalReviews(c: {
       }
       log(`failed: ${reason}`)
       // The Dispatch and its spec go; the transcript stays, and the Gate says where (final fix wave C1)
-      const gated = await c.reviewGate.gateDispatch({ taskId, dispatchId: d.id, reason: `${reason} Transcript: ${logFile}` })
+      // Whether the reviewer's end was seen, or none was started: removed unseen, its end is kept on the Task (fix round 3)
+      const endSeen = hasExited === undefined || hasExited()
+      // Its Dispatch is removed with the Gate: what the reviewer reported so far goes onto it first, and the removal carries it to the Run
+      await recordExternalUsage(c, d.id, reviewer.id, turnOpen ? mergeUsage(usage, session?.lastTurnUsage()) : usage)
+      const gated = await c.reviewGate.gateDispatch({
+        taskId,
+        dispatchId: d.id,
+        reason: `${reason} Transcript: ${logFile}`,
+        endSeen,
+        ...(chosenReviewer !== undefined ? { chosenReviewer } : {})
+      })
       if (!gated) c.log(`external review of task=${taskId} dispatch=${d.id} failed after its Dispatch was closed: ${reason}`)
     }
     const reasonOf = (e: unknown): string => {
       if (timedOut) return `the external reviewer ${name} did not finish in ${Math.max(1, Math.round(timeoutMs / 60_000))} minutes.`
       if (e instanceof AcpFailure) {
-        switch (e.kind) {
-          case 'sign-in':
-            // Not "then review again": answering a review Gate sends the Task back to be worked on, and the Gate's own
-            // closing line says how to close the Task without that (final fix wave C3)
-            return `the external reviewer ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. Sign in with that agent's own CLI in a terminal first.`
-          case 'exited':
-            // A process that never had a pid was not started at all
-            if (proc !== undefined && proc.pid === 0)
-              return `the external reviewer ${name} could not be started: ${reviewer.command} was not found. Install it or correct the command in Settings.`
-            return `the external reviewer ${name} stopped before giving a verdict (exit ${/exited with code (-?\d+)/.exec(e.message)?.[1] ?? '?'}): ${(e.stderrTail ?? '').slice(-STDERR_IN_REASON)}`
-          case 'violation':
-            return `the external reviewer ${name} changed a file without asking (${agentWords(e.message)}). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.`
-          default:
-            return `the external reviewer ${name} could not be used: ${agentWords(e.message)}`
-        }
+        return acpReason(e) + codeSuffix(e.kind === 'exited' && proc !== undefined && proc.pid === 0 ? { kind: 'not-found' } : e)
       }
       return `the external reviewer ${name} could not be used: ${agentWords(e instanceof Error ? e.message : String(e))}`
+    }
+    const acpReason = (e: AcpFailure): string => {
+      switch (e.kind) {
+        case 'sign-in':
+          // Not "then review again": answering a review Gate sends the Task back to be worked on, and the Gate's own
+          // closing line says how to close the Task without that (final fix wave C3)
+          return `the external reviewer ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. Sign in with that agent's own CLI in a terminal first.`
+        case 'exited':
+          // A process that never had a pid was not started at all
+          if (proc !== undefined && proc.pid === 0)
+            return `the external reviewer ${name} could not be started: ${reviewer.command} was not found. Install it or correct the command in Settings.`
+          return `the external reviewer ${name} stopped before giving a verdict (exit ${/exited with code (-?\d+)/.exec(e.message)?.[1] ?? '?'}): ${(e.stderrTail ?? '').slice(-STDERR_IN_REASON)}`
+        case 'violation':
+          // The title is the agent's: a secret in it never reaches a Gate (S5 Task 12 follow-up)
+          return `the external reviewer ${name} changed a file without asking (${agentWords(e.message)}). Its verdict is not used. Check the folder, and set the agent so that it asks before editing.`
+        default:
+          return `the external reviewer ${name} could not be used: ${agentWords(e.message)}`
+      }
     }
     /** This review still has something to answer: its Dispatch is open and its Task is still `reviewing`. */
     const live = (s: OrchState): boolean => isOpenIn(s, d.id) && s.tasks.find((t) => t.id === taskId)?.status === 'reviewing'
@@ -270,6 +330,24 @@ export function createExternalReviews(c: {
 
       const before = await ext.treeState(cwd)
       if (dropped()) return
+      // The launch gate, before the program is even looked for: a refusal or a throw fails the review as a version refusal does
+      let registrationEnv: Record<string, string>
+      try {
+        const s = c.getState()
+        const task = s.tasks.find((x) => x.id === taskId)
+        const run = task ? s.runs.find((x) => x.id === task.runId) : undefined
+        const verdict = await ext.launch.check(reviewer, {
+          taskId,
+          ...(task ? { runId: task.runId } : {}),
+          ...(run ? { jobId: run.jobId } : {})
+        })
+        if (dropped()) return
+        // With the refusal's first next step, which says where in the app the person fixes it (ruling R12)
+        if (!verdict.ok) return await fail(`the external reviewer ${name} could not be started: ${launchRefusalWords(verdict.refusal)}`)
+        registrationEnv = verdict.env
+      } catch (e) {
+        return await fail(`the external reviewer ${name} could not be started: ${agentWords(e instanceof Error ? e.message : String(e))}`)
+      }
       const resolved = await (ext.resolve ?? resolveAgentCommand)(reviewer, ext.platform)
       if (dropped()) return
       if (!resolved.ok) return await fail(`the external reviewer ${name} could not be started: ${resolved.error}`)
@@ -277,15 +355,50 @@ export function createExternalReviews(c: {
       if (dropped()) return
       // Every start, so a reviewer downgraded since its Test is caught before it runs; asked with the environment the
       // reviewer gets in that folder
-      const gate = await (ext.versionCheck ?? checkAgentVersion)(reviewer, { platform: ext.platform, env: baseEnv })
+      const gate = await (ext.versionCheck ?? checkAgentVersion)(reviewer, { platform: ext.platform, env: applyRegistrationEnv({ ...baseEnv }, registrationEnv, ext.platform) })
       if (dropped()) return
-      if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}`)
+      if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
+      let env = applyRegistrationEnv(agentChildEnv(baseEnv, ext.platform), registrationEnv, ext.platform)
+      // The review's model profile (model profiles design 3.7), as for a worker's attempt (externalProfile.ts): read as
+      // it is now and checked after the version gate, recorded before the spawn, and a refusal fails the review
+      let binding: ModelIdentity | null = null
+      if (a.modelProfileId !== undefined) {
+        const model = await attemptProfile(ext.modelProfiles, a.modelProfileId, reviewer)
+        if (dropped()) return
+        if (!model.ok) return await fail(`the external reviewer ${name} could not be started: ${model.reason}`)
+        await c.setState(withModelBinding(c.getState(), d.id, model.binding))
+        if (dropped()) return
+        env = attemptEnv(env, baseEnv.OPENCODE_CONFIG_CONTENT, model.config)
+        log(`model profile: ${model.binding.name} (${model.binding.modelProviderId}/${model.binding.modelId})`)
+        binding = { modelProviderId: model.binding.modelProviderId, modelId: model.binding.modelId }
+      }
+      // Whether the reviewer runs another model than the work (model profiles design 3.11): its binding, just written, or
+      // none (OpenCode's own settings, an agent no profile drives), against the work's. Recorded before the spawn; when
+      // a different model is required, a same or unknown one fails the review here and the reviewer is never spawned
+      if (a.model !== undefined) {
+        const m = modelIndependenceOf(a.model.worker, binding)
+        const latest = c.getState()
+        await c.setState({ ...latest, dispatches: latest.dispatches.map((x) => (x.id === d.id ? { ...x, modelIndependence: m } : x)) })
+        if (dropped()) return
+        log(`model independence: ${m}`)
+        const refused = modelRefusal(a.model.required === true, m)
+        if (refused !== null) {
+          const advice = differentModelAdvice(a.model.worker, a.chosenForTask === true)
+          return await fail(`the external reviewer ${name} was not started: ${refused} ${advice}`, a.chosenForTask ? reviewer.id : undefined)
+        }
+      }
 
       // The budget and the poll start with the process; both are cleared by `stop`, which every end calls
       try {
         // Killed once, however many ends call `stop` and whatever the session's close did before (final fix wave D2)
-        proc = killOnce(ext.spawn(resolved.file, resolved.args, { cwd, env: agentChildEnv(baseEnv, ext.platform), group: true }))
+        const watched = watchExit(
+          // The protocol line cap on the process too: a line that never ends is cut at it, not held (S5 Task 12 follow-up)
+          ext.spawn(resolved.file, resolved.args, { cwd, env, group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS })
+        )
+        exited = watched.exited
+        hasExited = watched.hasExited
+        proc = killOnce(watched.proc)
       } catch (e) {
         return await fail(`the external reviewer ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`)
       }
@@ -307,9 +420,13 @@ export function createExternalReviews(c: {
       checkpoint()
       log(`agent: ${session.agent.title ?? session.agent.name ?? 'unknown'} ${session.agent.version ?? ''}`.trimEnd())
 
+      turnOpen = true
       let turn = await session.prompt(prompt)
+      turnOpen = false
       checkpoint()
       logTurn(turn)
+      usage = mergeUsage(usage, turn.usage)
+      await recordExternalUsage(c, d.id, reviewer.id, usage)
       let verdict: ExternalVerdict | undefined
       for (let attempt = 0; verdict === undefined; attempt++) {
         if (turn.stopReason !== 'end_turn') return await fail(`the external reviewer ${name} ended its turn with ${agentWords(turn.stopReason)}.`)
@@ -318,9 +435,13 @@ export function createExternalReviews(c: {
         else if (attempt === 1) return await fail(`the external reviewer ${name} ended without a readable verdict: ${agentWords(parsed.error)}`)
         else {
           log(`no readable verdict (${parsed.error}); asking once more`)
+          turnOpen = true
           turn = await session.prompt(VERDICT_RETRY_PROMPT)
+          turnOpen = false
           checkpoint()
           logTurn(turn)
+          usage = mergeUsage(usage, turn.usage)
+          await recordExternalUsage(c, d.id, reviewer.id, usage)
         }
       }
 
@@ -339,11 +460,14 @@ export function createExternalReviews(c: {
         else return await fail(`files in ${cwd} changed while the external reviewer ${name} ran. Its verdict is not used.`)
       }
 
+      // Redacted before anything is stored: the verdict lands in the orchestration state and in review.json, and is shown (S5 Ruling)
+      const hide = (t: string): string => redactAgentText(t, Number.MAX_SAFE_INTEGER)
+      const issues = verdict.issues.map((i) => ({ ...i, title: hide(i.title), ...(i.description !== undefined ? { description: hide(i.description) } : {}), ...(i.suggestedFix !== undefined ? { suggestedFix: hide(i.suggestedFix) } : {}) }))
       if (convergence) {
-        await ext.writeFile(resultPath, JSON.stringify({ issues: verdict.issues }))
+        await ext.writeFile(resultPath, JSON.stringify({ issues }))
         if (dropped()) return
       }
-      const summary = verdict.summary
+      const summary = hide(verdict.summary)
       let reply: { status: number; body: unknown }
       try {
         reply = await ext.handle('send', {
@@ -353,7 +477,7 @@ export function createExternalReviews(c: {
           outcome: verdict.outcome === 'approved' ? 'succeeded' : 'failed',
           subject: summary.trim() === '' ? verdict.outcome : firstLine(summary.trim()).slice(0, 120),
           // Outside a convergence Run no review.json is read, so the findings travel in the body (final fix wave B4)
-          body: convergence ? summary : bodyWithIssues(summary, verdict.issues)
+          body: convergence ? summary : bodyWithIssues(summary, issues)
         })
       } catch (e) {
         reply = { status: 500, body: { error: e instanceof Error ? e.message : String(e) } }
@@ -380,6 +504,28 @@ export function createExternalReviews(c: {
       await fail(reasonOf(e))
     } finally {
       stop()
+      // A turn that never answered (a timeout, a crash, a cancel that closed the Dispatch first) still used what it reported.
+      // Written onto the record when one is left: a review that failed into a question has its Dispatch removed.
+      if (!disposed) {
+        const used = turnOpen ? mergeUsage(usage, session?.lastTurnUsage()) : usage
+        await recordExternalUsage(c, d.id, reviewer.id, used, { closed: true }).catch((e) => c.log(`external review dispatch=${d.id}: its usage could not be recorded: ${String(e)}`))
+      }
+      void endSeen(d.id, exited)
+    }
+  }
+
+  /** Reports the end of a run back to a cancel that closed its Dispatch (universal agents Task 14), or to `closeMoved`
+   *  when it did not see it yet (fix round 2), as the external agent's run does (externalWork.ts): once the process is
+   *  seen to end, or at once when none was started. An exit never reported records nothing; a Dispatch neither marked is
+   *  left as it is, and a disposed driver records nothing. */
+  async function endSeen(dispatchId: string, exit: Promise<void> | undefined): Promise<void> {
+    try {
+      if (exit !== undefined) await exit
+      if (disposed) return
+      const next = observeStopEnd(c.getState(), (x) => x.id === dispatchId)
+      if (next !== null) await c.setState(next)
+    } catch (e) {
+      c.log(`external review dispatch=${dispatchId}: the end of its stop could not be recorded: ${String(e)}`)
     }
   }
 
@@ -392,12 +538,17 @@ export function createExternalReviews(c: {
       if (task?.status !== 'reviewing') return
       if (workRanSandboxed(st, task) || workSandboxed(st, task))
         return void (await a.gate(
-          `this task's work ran in a sandbox, and the external reviewer ${a.reviewer.name} cannot be sandboxed. Set the reviewer to Automatic in Settings, or complete the task by hand.`
+          `this task's work ran in a sandbox, and the external reviewer ${a.reviewer.name} cannot be sandboxed. ${
+            a.chosenForTask ? 'Choose another reviewer for it with `tasks review`' : 'Set the reviewer to Automatic in Settings'
+          }, or complete the task by hand.`
         ))
       await c.assertAllowedPath(a.cwd)
       if (disposed) return void c.log(`external review of task=${a.taskId} not started: this driver was disposed while it began`)
       const fresh = c.getState()
-      if (fresh.tasks.find((t) => t.id === a.taskId)?.status !== 'reviewing') return
+      const now = fresh.tasks.find((t) => t.id === a.taskId)
+      if (now?.status !== 'reviewing') return
+      // A reviewer chosen, or chosen again, while this one was starting takes the review: begin again, open nothing here
+      if (a.madeFor !== undefined && !sameTaskReviewer(now.reviewer, a.madeFor.reviewer)) return void (await a.madeFor.again())
       const opened = openReviewDispatch(
         fresh,
         {
@@ -407,7 +558,9 @@ export function createExternalReviews(c: {
           sessionId: `${EXTERNAL_REVIEW_SESSION_PREFIX}${randomBytes(4).toString('hex')}`,
           cwd: a.cwd,
           specPath: '',
-          externalReviewer: { id: a.reviewer.id, name: a.reviewer.name }
+          externalReviewer: { id: a.reviewer.id, name: a.reviewer.name },
+          ...(a.record?.reviewHead !== undefined ? { reviewHead: a.record.reviewHead } : {}),
+          ...(a.record?.independence !== undefined ? { independence: a.record.independence } : {})
         },
         c.now()
       )

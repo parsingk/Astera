@@ -49,7 +49,10 @@ const worked = async (name: string, file = `${name}.txt`, body = name): Promise<
 }
 const status = (): string => gitSync(repo, ['status', '--porcelain', '--untracked-files=no'])
 
-describe('forkWorktree', () => {
+// Real git merges on temp repositories: up to 23 s for one case on the full local suite (2026-12-12), near the 30 s default
+const SLOW_IO = { timeout: 60_000 }
+
+describe('forkWorktree', SLOW_IO, () => {
   it('forks from the branch the project stands on, not the default branch, and registers it', async () => {
     gitSync(repo, ['checkout', '-b', 'feature'])
     await fs.writeFile(path.join(repo, 'only-on-feature.txt'), 'f'); gitSync(repo, ['add', '.']); gitSync(repo, ['commit', '-m', 'f'])
@@ -84,7 +87,7 @@ describe('forkWorktree', () => {
   })
 })
 
-describe('integrateWorktrees — the rules of the one automatic writer into a repository (§3.2)', () => {
+describe('integrateWorktrees — the rules of the one automatic writer into a repository (§3.2)', SLOW_IO, () => {
   it('merges each worktree into the folder, announces each merge, and reaps by default', async () => {
     const a = await worked('a'); const b = await worked('b')
     const r = await integrateWorktrees(repo, [a, b], {}, ctx())
@@ -359,7 +362,7 @@ describe('integrateWorktrees — the rules of the one automatic writer into a re
   })
 })
 
-describe('reapWorktree (rule 11)', () => {
+describe('reapWorktree (rule 11)', SLOW_IO, () => {
   /** `exitAfterMs` makes a kill land later, as pty.kill does: the session is gone only on its exit event. */
   const sessions = (live: Array<{ id: string; cwd: string }>, exitAfterMs = 0) => ({
     live,
@@ -428,7 +431,7 @@ const cleanGit = (async () => ({ ok: true, stdout: '', stderr: '' })) as unknown
 // G5c final review C1: a dependency worktree the first lifecycle Task's start merged and reaped is gone when a reconverged
 // one starts with the same deps; handing its path to integrateWorktrees made an agent integration Task that can never
 // merge it. The loop's integrate skips a folder that is gone, as mergeWorktrees does.
-describe('integrateLive', () => {
+describe('integrateLive', SLOW_IO, () => {
   const answers = (by: Record<string, 'present' | 'missing' | 'unknown'>) => async (p: string) => by[p] as never
   it('skips the folders that are gone and integrates the rest', async () => {
     const calls: string[][] = []
@@ -450,7 +453,7 @@ describe('integrateLive', () => {
   })
 })
 
-describe('worktreeDeps', () => {
+describe('worktreeDeps', SLOW_IO, () => {
   it('mergeWorktrees skips folders already gone, and nothing left is success', async () => {
     const calls: unknown[] = []
     const d = worktreeDeps({ integrate: async (...a) => { calls.push(a); return { kind: 'merged', uncommitted: 0 } }, reap: async () => true, log: logTo(), presence: async () => 'missing' })

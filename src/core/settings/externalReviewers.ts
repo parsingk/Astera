@@ -3,17 +3,42 @@
 // which one is chosen (`reviewBy`); the app's store and the Host's read narrow them with the same function.
 // Node-free (the renderer's settings pane and AppApi in types.ts use it): the Host's file read is in
 // externalReviewersFile.ts.
+import { MODEL_PROFILE_ID } from '../modelProfiles/types'
+import { cleanEnv } from '../agents/registrationEnv'
 
-export type PresetKey = 'gemini' | 'copilot' | 'opencode'
+export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness'
+/** One environment variable of a registration: a plain one keeps its value in the settings file; a secret keeps none here
+ *  (its value is in the secret store). */
+export type AgentEnvVar = { name: string; secret: false; value: string } | { name: string; secret: true }
 /** `preset`: the preset the agent was added from (batch C 9), absent on a custom agent and on one saved before the key was
  *  kept; presetOf reads it. */
-export interface ExternalReviewer { id: string; name: string; command: string; args: string[]; preset?: PresetKey }
-export interface ReviewerSettings { reviewers: ExternalReviewer[]; reviewBy: string | null }
+export interface ExternalReviewer {
+  id: string; name: string; command: string; args: string[]; preset?: PresetKey
+  /** `detected`: Astera found the program and registered it; `manual`: the person registered it or set its path. Absent on
+   *  a registration saved before the key existed. */
+  source?: 'detected' | 'manual'
+  /** True: out of the account list (only the list reads it). Only true is kept; false reads as absent. */
+  hidden?: boolean
+  /** The variables this agent starts with, in the order the person set them. Absent when there are none. */
+  env?: AgentEnvVar[]
+}
+/** `reviewByModelProfile`: the model profile Settings' reviewer reviews on when it is OpenCode (model profiles design 3.7,
+ *  Settings › Reviewer), its id. Kept only beside a `reviewBy` that is an OpenCode registration (final review M6), and
+ *  dropped when `reviewBy` changes; absent: OpenCode's own settings. An older build ignores the key. */
+export interface ReviewerSettings {
+  reviewers: ExternalReviewer[]
+  reviewBy: string | null
+  reviewByModelProfile?: string
+  /** Settings › 검토자's 다른 모델 요구 (model profiles design 3.11, controller ruling 19): every review must be by another
+   *  model than the work, whoever reviews it, so it is kept whatever reviewBy is. Absent means off, as in an older file. */
+  reviewRequireDifferentModel?: true
+}
 
 export const MAX_EXTERNAL_REVIEWERS = 10
 const MAX_NAME_LENGTH = 40
 const MAX_ARGS = 20
-const ID_PATTERN = /^ext_[0-9a-f]{8}$/
+/** An external agent's id as Settings, Agents makes it: `ext_` and 8 hex. What reads one from a caller checks it with this. */
+export const EXTERNAL_AGENT_ID = /^ext_[0-9a-f]{8}$/
 const LINE_BREAK = /[\r\n]/
 
 export const EMPTY_REVIEWER_SETTINGS: ReviewerSettings = { reviewers: [], reviewBy: null }
@@ -28,7 +53,10 @@ export interface ReviewerPreset { key: PresetKey; name: string; command: string;
 export const REVIEWER_PRESETS: readonly ReviewerPreset[] = [
   { key: 'gemini', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
   { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'] },
-  { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } }
+  { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
+  // No minimum version for either: not measured yet (agy --version prints the bare version, 1.5.27 measured).
+  { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
+  { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } }
 ]
 
 const PRESET_KEYS: ReadonlySet<string> = new Set(REVIEWER_PRESETS.map((p) => p.key))
@@ -38,12 +66,12 @@ const programOf = (command: string): string =>
   (command.split(/[\\/]/).pop() ?? '').replace(/\.(exe|cmd|bat|com|ps1)$/i, '').toLowerCase()
 
 /** The preset an agent is: the stored key while its command is still that preset's program, else the preset whose program
- *  and first argument its command line starts with (a record saved before the key was kept), else null. */
+ *  and arguments its command line starts with (a record saved before the key was kept), else null. */
 export function presetOf(r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): PresetKey | null {
   const program = programOf(r.command)
   const stored = REVIEWER_PRESETS.find((p) => p.key === r.preset)
   if (stored !== undefined && stored.command === program) return stored.key
-  return REVIEWER_PRESETS.find((p) => p.command === program && r.args[0] === p.args[0])?.key ?? null
+  return REVIEWER_PRESETS.find((p) => p.command === program && p.args.every((a, i) => r.args[i] === a))?.key ?? null
 }
 
 /** A command that names a path relative to where it runs (`./agent`, `bin\agent`): the agent runs in the reviewed folder,
@@ -57,7 +85,7 @@ export function isRelativeCommandPath(command: string): boolean {
 function reviewerOf(raw: unknown): ExternalReviewer | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
   const o = raw as Record<string, unknown>
-  if (typeof o.id !== 'string' || !ID_PATTERN.test(o.id)) return null
+  if (typeof o.id !== 'string' || !EXTERNAL_AGENT_ID.test(o.id)) return null
   if (typeof o.name !== 'string' || typeof o.command !== 'string') return null
   const name = o.name.trim()
   const command = o.command.trim()
@@ -65,11 +93,15 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
   if (!command || LINE_BREAK.test(command) || isRelativeCommandPath(command)) return null
   if (!Array.isArray(o.args) || o.args.length > MAX_ARGS || !o.args.every((a) => typeof a === 'string')) return null
   const preset = typeof o.preset === 'string' && PRESET_KEYS.has(o.preset) ? { preset: o.preset as PresetKey } : {}
-  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset }
+  const source = o.source === 'detected' || o.source === 'manual' ? { source: o.source as 'detected' | 'manual' } : {}
+  const hidden = o.hidden === true ? { hidden: true } : {}
+  const env = cleanEnv(o.env)
+  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset, ...source, ...hidden, ...(env.length > 0 ? { env } : {}) }
 }
 
 /** Narrowing over the parsed app-settings.json object (fields `externalReviewers`, `reviewBy`). Never
- *  throws: a hand-edited file that does not fit reads as fewer reviewers, down to none (automatic). */
+ *  throws: a hand-edited file that does not fit reads as fewer reviewers, down to none (automatic).
+ *  `reviewByModelProfile` is read only beside a chosen reviewer that is OpenCode (presetOf). */
 export function reviewerSettingsOf(obj: Record<string, unknown> | null): ReviewerSettings {
   if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return { reviewers: [], reviewBy: null }
   const raw = obj.externalReviewers
@@ -85,7 +117,31 @@ export function reviewerSettingsOf(obj: Record<string, unknown> | null): Reviewe
     }
   }
   const by = obj.reviewBy
-  return { reviewers, reviewBy: typeof by === 'string' && reviewers.some((r) => r.id === by) ? by : null }
+  const chosen = typeof by === 'string' ? reviewers.find((r) => r.id === by) : undefined
+  const reviewBy = chosen?.id ?? null
+  const model = obj.reviewByModelProfile
+  // Only an OpenCode reviewer reviews on a model profile (final review M6): beside any other, Settings hides the field, so a
+  // profile left from before its registration changed could never be cleared and would refuse every review UNSUPPORTED
+  const onProfile = chosen !== undefined && presetOf(chosen) === 'opencode' && typeof model === 'string' && MODEL_PROFILE_ID.test(model)
+  return {
+    reviewers,
+    reviewBy,
+    ...(onProfile ? { reviewByModelProfile: model } : {}),
+    ...(obj.reviewRequireDifferentModel === true ? { reviewRequireDifferentModel: true as const } : {})
+  }
+}
+
+/** What a save of `v` keeps: the value as reviewerSettingsOf reads it back from the file. AppSettingsStore saves it, and the
+ *  app signs a registration's confirmation from it (src/main/agentRegistrations.ts), so the two cannot differ. Never throws,
+ *  whatever a caller sends. */
+export function narrowedReviewerSettings(v: ReviewerSettings): ReviewerSettings {
+  const o: Partial<ReviewerSettings> = v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {}
+  return reviewerSettingsOf({
+    externalReviewers: o.reviewers,
+    reviewBy: o.reviewBy,
+    reviewByModelProfile: o.reviewByModelProfile,
+    reviewRequireDifferentModel: o.reviewRequireDifferentModel
+  })
 }
 
 export function newExternalReviewerId(): string {

@@ -57,3 +57,8 @@ function safe(name: string): string {
     .replace(/^[-.]+|[-.]+$/g, '')
     .slice(0, 60)
 }
+
+/** A session id that may name an attachments folder: every id this app makes for a chat is a uuid or an `acp_` id, and
+ *  nothing else may name a directory (the id comes from the renderer). */
+export const isAttachmentSessionId = (id: unknown): boolean =>
+  typeof id === 'string' && (/^[0-9a-fA-F-]{36}$/.test(id) || /^acp_[0-9a-f]{12}$/.test(id))

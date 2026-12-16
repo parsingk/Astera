@@ -36,6 +36,11 @@ describe('worktreeErrorMessage', () => {
     })
   })
 
+  it('the Host not answering is its own text, not "in use"', () => {
+    expect(worktreeErrorMessage('IN_USE: UNKNOWN')).toEqual({ key: 'worktree.error.inUseUnknown' })
+    expect(worktreeErrorMessage('Error invoking remote method: Error: IN_USE: UNKNOWN')).toEqual({ key: 'worktree.error.inUseUnknown' })
+  })
+
   it('태그 없는 IN_USE는 폴백 문구', () => {
     expect(worktreeErrorMessage('IN_USE:')).toEqual({ key: 'worktree.inUse.unknown' })
   })

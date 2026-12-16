@@ -157,6 +157,43 @@ describe('createHostRolling (S6 Task 9)', () => {
     r.rolling.dispose()
   })
 
+  // Release step 9: an Antigravity session's limit wait (agentLimitResume.ts) is told as a coordinator's roll state is
+  it('publishRollState runs what a coordinator’s roll state runs: the roll tap, the Slack tap, then the apps', () => {
+    const order: unknown[] = []
+    const logs: string[] = []
+    const rolling = createHostRolling({
+      profileDir: path.join(os.tmpdir(), 'astera-hr-publish-never-created'),
+      platform: process.platform,
+      registry: new PtyRegistry({ spawn: () => fakePty(), log: () => {} }),
+      spawner: { prepareRollSpawn: async () => {}, rollSpawn: () => { throw new Error('no roll here') }, statusLinePayload: async () => null },
+      mayAct: () => true,
+      tap: { onRolled: async () => {}, onRollState: (e) => void order.push(['tap', e]) },
+      resumeText: async () => null,
+      onNativeSession: () => {},
+      onRollHeard: (e) => { order.push(['slack', e]); throw new Error('slack boom') },
+      onEvent: (e) => void order.push(['apps', e]),
+      lang: () => 'en',
+      readAccounts: async () => accounts,
+      readStrategy: async () => 'original',
+      isLoggedIn: async () => true,
+      fetchUsage: async () => null,
+      copy: async () => {},
+      log: (m) => void logs.push(m),
+      logCodex: () => {},
+      watchHooks: false
+    })
+    const event = { sessionId: 'agt_0123456789ab', state: 'waiting' as const, nextRetryAt: '2026-12-17T01:35:40.000Z', scope: 'weekly' as const }
+    rolling.publishRollState(event)
+    expect(order).toEqual([
+      ['tap', event],
+      ['slack', { t: 'roll-state', event }],
+      // The Slack tap's throw costs the apps nothing
+      ['apps', { t: 'roll-state', event }]
+    ])
+    expect(logs.some((m) => m.includes('the Slack roll tap failed'))).toBe(true)
+    rolling.dispose()
+  })
+
   it('rolls a Host session at its limit: kills the old pty, respawns marked and with rolledFrom, taps and tells', async () => {
     const r = await rig()
     await r.rolling.refresh()

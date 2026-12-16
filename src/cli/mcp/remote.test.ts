@@ -110,6 +110,26 @@ describe('MCP tools with runtimeId (remote runtime design §2.8, X1-07)', () => 
     expect(rts.opened).toEqual([])
   })
 
+  it('the four chat coordinator tools refuse runtimeId and send nothing', async () => {
+    const remote = recording()
+    const rts = runtimes(remote.link)
+    const client = await connected(recording().link, rts)
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ['start_run', { projectId: 'p1', objective: 'o' }],
+      ['reply_to_worker', { id: 'msg_1', body: 'b' }],
+      ['ask_person', { task: 'tsk_1', question: 'q' }],
+      ['start_worker', { task: 'tsk_1', agent: 'claude', account: 'acc_1' }]
+    ]
+    for (const [name, args] of calls) {
+      const r = await client.callTool({ name, arguments: { runtimeId: 'rt_a', ...args } })
+      expect(r.isError, name).toBe(true)
+      expect(textOf(r), name).toMatch(/RUNTIME_CAPABILITY_MISSING/)
+      expect(textOf(r), name).toContain(`${name} works on this computer only: it needs the chat that coordinates the Run`)
+    }
+    expect(rts.opened).toEqual([])
+    expect(remote.calls).toEqual([])
+  })
+
   // Phase 4 review M2: the two Runtime tools are reads, under this machine's MCP access like any other.
   it('list_runtimes and get_runtime are refused when this machine refuses reads', async () => {
     const client = await connected(recording().link, runtimes(recording().link, 'MCP access is off in this machine’s Astera settings'))
@@ -129,7 +149,8 @@ describe('MCP tools with runtimeId (remote runtime design §2.8, X1-07)', () => 
     const names = (await client.listTools()).tools.map((t) => t.name)
     expect(names).not.toContain('list_runtimes')
     expect(names).not.toContain('get_runtime')
-    expect(names).toHaveLength(42)
+    expect(names).toContain('list_model_profiles')
+    expect(names).toHaveLength(54)
     const r = await client.callTool({ name: 'list_jobs', arguments: { runtimeId: 'rt_a' } })
     expect(textOf(r)).toMatch(/RUNTIME_CAPABILITY_MISSING/)
   })

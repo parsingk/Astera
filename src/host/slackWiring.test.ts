@@ -11,6 +11,12 @@ import type { SlackConfig } from '../core/slack/config'
 import type { Account } from '../core/types'
 import type { CodexRolloutDeps } from '../core/sessions/codexRolloutWatcher'
 import { rolloutOwnerReader } from '../core/rolling/rolloutOwner'
+import type { AgentTerminalSignal, HostSession } from '../core/orchestration/command'
+import type { AcpSessionSignal } from './acpSessions'
+import type { AcpSessionRecord } from '../core/acpSessions/registry'
+import type { NotedThread } from '../core/slack/threadNote'
+import type { ChatTurn } from '../core/sessions/chatRead'
+import type { AgentInput, AgentInputResult } from '../core/sessions/agentInput'
 
 // The deps composeHostSlack hands its codex rollout watcher; the class itself stays the real one
 const captured = vi.hoisted(() => ({ watcherDeps: [] as unknown[] }))
@@ -66,7 +72,79 @@ function fakePty(): RegistryPty & { emit(d: string): void; sent: string[] } {
   return { pid: 1, sent, onData: (cb) => { onData = cb }, onExit: () => {}, write: (d) => { sent.push(d) }, resize: () => {}, kill: () => {}, pause: () => {}, resume: () => {}, emit: (d) => onData(d) }
 }
 
-async function rig(o: { keep?: boolean; sdk?: boolean; delay?: number; profileDir?: string; readConfig?: (() => Promise<SlackConfig>) | null; statusLinePayload?: () => Promise<unknown>; hostChains?: string[]; manualGrace?: boolean } = {}) {
+/** An agent terminal manager (S5b) over fixed rows: `tell` is one of its signals. */
+function fakeAgentTerminals(rows: HostSession[] = [], answer: string | null = null) {
+  const listeners = new Set<(id: string, s: AgentTerminalSignal) => void>()
+  const threads: Array<[string, NotedThread | null]> = []
+  return {
+    rows,
+    threads,
+    subscribe: (cb: (id: string, s: AgentTerminalSignal) => void) => {
+      listeners.add(cb)
+      return () => {
+        listeners.delete(cb)
+      }
+    },
+    list: () => rows.map((r) => ({ ...r })),
+    lastAnswer: async () => answer,
+    setSlackThread: (id: string, t: NotedThread | null) => {
+      threads.push([id, t])
+    },
+    tell: (id: string, s: Partial<AgentTerminalSignal>) => {
+      for (const cb of [...listeners]) cb(id, { state: 'waiting', prompt: null, alive: true, notify: false, ...s })
+    }
+  }
+}
+const agentRow = (id: string, o: Partial<HostSession> = {}): HostSession => ({
+  id,
+  kind: 'terminal',
+  title: null,
+  accountId: null,
+  cwd: 'D:/a',
+  alive: true,
+  state: 'unknown',
+  agent: { id: 'opencode', instanceId: 'ext_1', name: 'OpenCode', adapter: 'pty' },
+  slack: true,
+  ...o
+})
+/** An ACP session manager (S5) over fixed records, `live` the ids whose agent runs; `tell` is one of its signals. */
+function fakeAcp(records: AcpSessionRecord[] = [], live: string[] = [], turns: ChatTurn[] = []) {
+  const listeners = new Set<(id: string, s: AcpSessionSignal) => void>()
+  const threads: Array<[string, NotedThread | null]> = []
+  return {
+    records,
+    liveIds: live,
+    threads,
+    subscribe: (cb: (id: string, s: AcpSessionSignal) => void) => {
+      listeners.add(cb)
+      return () => {
+        listeners.delete(cb)
+      }
+    },
+    live: () => live.map((id) => ({ id, cwd: 'D:/c', title: id })),
+    chatTurns: vi.fn(async (_id: string, _last: number) => turns),
+    setSlackThread: (id: string, t: NotedThread | null) => {
+      threads.push([id, t])
+    },
+    recordOf: (id: string) => records.find((r) => r.id === id) ?? null,
+    tell: (id: string, s: AcpSessionSignal) => {
+      for (const cb of [...listeners]) cb(id, s)
+    }
+  }
+}
+const acpRecord = (id: string, o: Partial<AcpSessionRecord> = {}): AcpSessionRecord =>
+  ({
+    schemaVersion: 1,
+    id,
+    title: null,
+    cwd: 'D:/c',
+    agent: { id: 'antigravity', instanceId: 'ext_2', name: 'Antigravity', adapter: 'acp' },
+    lifecycle: 'ready',
+    slack: true,
+    ...o
+  }) as AcpSessionRecord
+
+async function rig(o: { keep?: boolean; sdk?: boolean; delay?: number; profileDir?: string; readConfig?: (() => Promise<SlackConfig>) | null; statusLinePayload?: () => Promise<unknown>; hostChains?: string[]; manualGrace?: boolean; agentTerminals?: ReturnType<typeof fakeAgentTerminals>; acp?: ReturnType<typeof fakeAcp>; agentInput?: AgentInput } = {}) {
   const slack = fakeSlack({ delay: o.delay })
   const ptys = new Map<string, ReturnType<typeof fakePty>>()
   let next = ''
@@ -85,6 +163,8 @@ async function rig(o: { keep?: boolean; sdk?: boolean; delay?: number; profileDi
       }
     : (_ms: number, fn: () => void) => { queueMicrotask(fn); return () => {} }
   const logs: string[] = []
+  /** The app's acts (a chat send, a card answer through slackChatAnswer). */
+  const act = vi.fn(async () => null)
   const wiring = composeHostSlack({
     profileDir: o.profileDir ?? mkdtempSync(path.join(os.tmpdir(), 'astera-host-slack-')),
     sdk: o.sdk === false ? null : slack.sdk,
@@ -93,18 +173,26 @@ async function rig(o: { keep?: boolean; sdk?: boolean; delay?: number; profileDi
     statusLinePayload: o.statusLinePayload ?? (async () => null),
     chats: null,
     rolling: { has: (id: string) => (o.hostChains ?? []).includes(id), account: (id: string) => (id === account.id ? account : null) },
-    server: () => ({ appsKeep: () => state.keep, hasApp: () => state.keep || state.app, act: vi.fn(async () => null) }),
+    server: () => ({ appsKeep: () => state.keep, hasApp: () => state.keep || state.app, act }),
     lang: () => 'en',
     log: (m) => logs.push(m),
     ...(o.readConfig === null ? {} : { readConfig: o.readConfig ?? (async () => ({ ...CFG })) }),
     every: () => () => {},
-    after
+    after,
+    agentTerminals: () => o.agentTerminals ?? null,
+    acp: () => o.acp ?? null,
+    agentInput: () => o.agentInput ?? null
   })
+  /** An agent terminal session's own pty (S5b), as the agent terminal manager opens it. */
+  const openAgentPty = (id: string) => {
+    next = `p-${id}`
+    registry.open({ id: next, file: 'x', args: [], opts: { cwd: 'D:/a', cols: 80, rows: 24, env: {} }, meta: { kind: 'agent', id, restore: { agentId: 'ext_1', cwd: 'D:/a', title: null } } })
+  }
   const openSession = (id: string, restore: Record<string, unknown> = {}) => {
     next = `p-${id}`
     registry.open({ id: next, file: 'x', args: [], opts: { cwd: 'D:/p', cols: 80, rows: 24, env: {} }, meta: { kind: 'session', id, restore: { accountId: 'a1', cwd: 'D:/p', title: id, slackNotify: true, ...restore } } })
   }
-  return { wiring, slack, registry, ptys, state, logs, openSession, grace, active: () => vi.waitFor(() => expect(wiring.active()).toBe(true)) }
+  return { wiring, slack, registry, ptys, state, logs, act, openSession, openAgentPty, grace, active: () => vi.waitFor(() => expect(wiring.active()).toBe(true)) }
 }
 
 describe('composeHostSlack (Slack in the Host Task 5, S1, S2, S4)', () => {
@@ -517,5 +605,236 @@ describe('composeHostSlack (Slack in the Host Task 5, S1, S2, S4)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+// Release step 5 (Task 5): the Host's Slack follows the Antigravity and OpenCode sessions whose record says `slack: true`,
+// an agent terminal (`agt_`) and an agent chat (`acp_`) alike: one thread each, with needs-you, turn done and ended, and a
+// thread reply typed only through agentInput.
+describe('composeHostSlack follows agent sessions (release step 5)', () => {
+  const reply = (h: Awaited<ReturnType<typeof rig>>, thread: string, text: string, ts: string) =>
+    h.slack.clients[0].emit('message', { ack: async () => {}, event: { ts, thread_ts: thread, channel: 'C1', user: 'U1', text } })
+  const inThread = (h: Awaited<ReturnType<typeof rig>>, ts: string) => h.slack.posts.filter((p) => p.thread_ts === ts).map((p) => p.text)
+
+  it('an agent session with slack posts a root and follows its thread; one without posts nothing', async () => {
+    const terms = fakeAgentTerminals()
+    const acp = fakeAcp()
+    const h = await rig({ agentTerminals: terms, acp })
+    h.wiring.start()
+    await h.active()
+    // Made after the Host took Slack: the first word from each follows it
+    terms.rows.push(agentRow('agt_1'), agentRow('agt_2', { slack: false }))
+    terms.tell('agt_1', { state: 'working' })
+    terms.tell('agt_2', { state: 'working' })
+    await vi.waitFor(() => expect(h.slack.posts).toHaveLength(1))
+    expect(h.slack.posts[0]).toEqual({ channel: 'C1', text: '🖥 OpenCode\nD:/a' })
+    await vi.waitFor(() => expect(terms.threads).toEqual([['agt_1', { ts: 't1', channel: 'C1' }]]))
+    acp.records.push(acpRecord('acp_1', { title: 'Fix login' }))
+    acp.tell('acp_1', { type: 'status', status: 'idle' })
+    await vi.waitFor(() => expect(h.slack.posts).toHaveLength(2))
+    expect(h.slack.posts[1]).toEqual({ channel: 'C1', text: '🖥 Fix login\nD:/c' })
+    await vi.waitFor(() => expect(acp.threads).toEqual([['acp_1', { ts: 't2', channel: 'C1' }]]))
+    terms.tell('agt_1', { state: 'waiting', notify: true })
+    acp.tell('acp_1', { type: 'status', status: 'waiting', prompt: 'permission' })
+    await vi.waitFor(() => expect(h.slack.posts).toHaveLength(4), { timeout: 4000 })
+    // The prefix is the title, or the agent's name, and no account
+    expect(inThread(h, 't1')).toEqual(['[OpenCode] ✅ Response complete'])
+    expect(inThread(h, 't2')).toEqual(['[Fix login] 🙋 Input needed'])
+    expect(h.wiring.notifier.isAgent('agt_2')).toBe(false)
+    await h.wiring.dispose()
+  })
+
+  it('needs-you: a terminal permission prompt and a chat permission card post one line each', async () => {
+    const terms = fakeAgentTerminals([agentRow('agt_1')])
+    const acp = fakeAcp([acpRecord('acp_1')], ['acp_1'])
+    const h = await rig({ agentTerminals: terms, acp })
+    h.wiring.start()
+    await h.active()
+    terms.tell('agt_1', { state: 'waiting', prompt: 'permission', notify: true })
+    acp.tell('acp_1', { type: 'status', status: 'waiting', prompt: 'permission' })
+    await vi.waitFor(() => expect(h.slack.posts).toHaveLength(4))
+    const roots = h.slack.posts.filter((p) => p.thread_ts === undefined)
+    expect(roots.map((p) => p.text)).toEqual(['🖥 OpenCode\nD:/a', '🖥 Antigravity\nD:/c'])
+    expect(h.slack.posts.filter((p) => p.thread_ts !== undefined).map((p) => p.text).sort()).toEqual(['[Antigravity] 🙋 Input needed', '[OpenCode] 🙋 Input needed'])
+    await h.wiring.dispose()
+  })
+
+  it("turn done: a terminal turn end quotes its last answer from its agent's history, a chat turn end from chatTurns", async () => {
+    const terms = fakeAgentTerminals([agentRow('agt_1', { slackThread: { ts: 'a.1', channel: 'C1' } })], 'Built it.')
+    const acp = fakeAcp([acpRecord('acp_1', { slackThread: { ts: 'c.1', channel: 'C1' } })], ['acp_1'], [{ role: 'assistant', text: 'All green.\n3 files changed', tools: [] }])
+    const h = await rig({ agentTerminals: terms, acp })
+    h.wiring.start()
+    await h.active()
+    terms.tell('agt_1', { state: 'waiting', notify: true })
+    acp.tell('acp_1', { type: 'status', status: 'working' })
+    acp.tell('acp_1', { type: 'status', status: 'idle' })
+    await vi.waitFor(() => expect(h.slack.posts).toHaveLength(2), { timeout: 4000 })
+    expect(inThread(h, 'a.1')).toEqual(['[OpenCode] ✅ Response complete\n> Built it.'])
+    expect(inThread(h, 'c.1')).toEqual(['[Antigravity] ✅ Response complete\n> All green.\n> 3 files changed'])
+    expect(acp.chatTurns).toHaveBeenCalledWith('acp_1', 1)
+    await h.wiring.dispose()
+  })
+
+  // Review Focus 4: with no answer to quote, two turn ends of an agent terminal are the same text.
+  it('agent turn ends are not deduplicated: two turn ends a minute apart post twice', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-12T10:00:00Z'))
+      const terms = fakeAgentTerminals([agentRow('agt_1', { slackThread: { ts: 'a.1', channel: 'C1' } })])
+      const h = await rig({ agentTerminals: terms })
+      h.wiring.start()
+      await h.active()
+      terms.tell('agt_1', { state: 'waiting', notify: true })
+      await vi.waitFor(() => expect(h.slack.posts).toHaveLength(1), { timeout: 4000 })
+      vi.setSystemTime(new Date('2026-12-12T10:01:00Z'))
+      terms.tell('agt_1', { state: 'working' })
+      terms.tell('agt_1', { state: 'waiting', notify: true })
+      await vi.waitFor(() => expect(h.slack.posts).toHaveLength(2), { timeout: 4000 })
+      expect(inThread(h, 'a.1')).toEqual(['[OpenCode] ✅ Response complete', '[OpenCode] ✅ Response complete'])
+      await h.wiring.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ended: an agent terminal end and an agent chat end post one line each after the exit delay', async () => {
+    const terms = fakeAgentTerminals([agentRow('agt_1', { slackThread: { ts: 'a.1', channel: 'C1' } })])
+    const acp = fakeAcp([acpRecord('acp_1', { slackThread: { ts: 'c.1', channel: 'C1' } })], ['acp_1'])
+    const h = await rig({ agentTerminals: terms, acp })
+    h.wiring.start()
+    await h.active()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      terms.tell('agt_1', { alive: false, state: 'unknown' })
+      acp.tell('acp_1', { type: 'ended' })
+      acp.tell('acp_1', { type: 'ended' })
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(h.slack.posts).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+    } finally {
+      vi.useRealTimers()
+    }
+    await vi.waitFor(() => expect(h.slack.posts).toHaveLength(2))
+    expect(inThread(h, 'a.1')).toEqual(['[OpenCode] ⏹ Session ended'])
+    expect(inThread(h, 'c.1')).toEqual(['[Antigravity] ⏹ Session ended'])
+    expect(h.wiring.notifier.resolveSessionByThread('a.1')).toBeNull()
+    await h.wiring.dispose()
+  })
+
+  // The Task 4 carry: after a checkpoint restart the old, closed record keeps `slack` and the same thread as the new one.
+  it('after a Host restart the thread is reused, and only the live session of a restart is followed: posts land once', async () => {
+    const T = { ts: 'c.1', channel: 'C1' }
+    const terms = fakeAgentTerminals([agentRow('agt_1', { slackThread: { ts: 'a.1', channel: 'C1' } }), agentRow('agt_0', { alive: false, slackThread: { ts: 'a.0', channel: 'C1' } })])
+    const acp = fakeAcp([acpRecord('acp_old', { lifecycle: 'closed', slackThread: T }), acpRecord('acp_new', { restartOf: 'acp_old', slackThread: T })], ['acp_new'], [{ role: 'assistant', text: 'ok', tools: [] }])
+    const h = await rig({ agentTerminals: terms, acp })
+    h.wiring.start()
+    await h.active()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(h.slack.posts).toEqual([])
+    expect(h.wiring.notifier.resolveSessionByThread('c.1')).toBe('acp_new')
+    expect(h.wiring.notifier.isAgent('acp_old')).toBe(false)
+    expect(h.wiring.notifier.isAgent('agt_0')).toBe(false)
+    acp.tell('acp_old', { type: 'ended' })
+    terms.tell('agt_1', { state: 'waiting', notify: true })
+    acp.tell('acp_new', { type: 'status', status: 'working' })
+    acp.tell('acp_new', { type: 'status', status: 'idle' })
+    await vi.waitFor(() => expect(h.slack.posts).toHaveLength(2), { timeout: 4000 })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(inThread(h, 'a.1')).toEqual(['[OpenCode] ✅ Response complete'])
+    expect(inThread(h, 'c.1')).toEqual(['[Antigravity] ✅ Response complete\n> ok'])
+    expect(h.slack.posts).toHaveLength(2)
+    expect(terms.threads).toEqual([])
+    expect(acp.threads).toEqual([])
+    await h.wiring.dispose()
+  })
+
+  it('a reply is typed through agentInput: once, as a Slack reply, nothing written to the pty, the thread kept in the record', async () => {
+    const deliver = vi.fn(async (): Promise<AgentInputResult> => ({ ok: true }))
+    const terms = fakeAgentTerminals()
+    const h = await rig({ agentTerminals: terms, agentInput: { deliver } })
+    h.wiring.start()
+    await h.active()
+    h.openAgentPty('agt_1')
+    terms.rows.push(agentRow('agt_1'))
+    terms.tell('agt_1', { state: 'waiting' })
+    await vi.waitFor(() => expect(terms.threads).toEqual([['agt_1', { ts: 't1', channel: 'C1' }]]))
+    reply(h, 't1', 'run the tests', '9.1')
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1))
+    await new Promise((r) => setTimeout(r, 300))
+    expect(deliver).toHaveBeenCalledWith('agt_1', 'run the tests', 'slack')
+    expect(h.ptys.get('p-agt_1')?.sent).toEqual([])
+    expect(h.slack.posts).toHaveLength(1)
+    // The thread is the record's, not the agent pty's note
+    expect(h.registry.metaOf('p-agt_1')?.restore).not.toHaveProperty('slackThreadTs')
+    await h.wiring.dispose()
+  })
+
+  // While an app keeps Slack the Host posts nothing; a session it follows meanwhile opens its root with its first post once
+  // the Host holds Slack, not all at once at the handover (the notifier's lazy reopen).
+  it('a session followed while an app keeps Slack posts nothing then, and opens its root with its first post after', async () => {
+    const terms = fakeAgentTerminals()
+    const h = await rig({ keep: true, agentTerminals: terms })
+    h.wiring.start()
+    terms.rows.push(agentRow('agt_1'))
+    terms.tell('agt_1', { state: 'waiting', prompt: 'permission', notify: true })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(h.slack.posts).toEqual([])
+    h.state.keep = false
+    h.wiring.onAppsChanged()
+    await h.active()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(h.slack.posts).toEqual([])
+    terms.tell('agt_1', { state: 'waiting', prompt: null, notify: true })
+    await vi.waitFor(() => expect(h.slack.posts).toHaveLength(2), { timeout: 4000 })
+    expect(h.slack.posts).toEqual([
+      { channel: 'C1', text: '🖥 OpenCode\nD:/a' },
+      { channel: 'C1', text: '[OpenCode] ✅ Response complete', thread_ts: 't1' }
+    ])
+    await vi.waitFor(() => expect(terms.threads).toEqual([['agt_1', { ts: 't1', channel: 'C1' }]]))
+    await h.wiring.dispose()
+  })
+
+  // Review Focus 3.
+  it('a reply at a prompt is not typed: the thread is told, and 1, y, allow or an empty line never answer a card', async () => {
+    const deliver = vi.fn(async (): Promise<AgentInputResult> => ({ ok: false, code: 'BUSY', reason: 'prompt' }))
+    const terms = fakeAgentTerminals([agentRow('agt_1', { slackThread: { ts: 'a.1', channel: 'C1' } })])
+    const acp = fakeAcp([acpRecord('acp_1', { slackThread: { ts: 'c.1', channel: 'C1' } })], ['acp_1'])
+    const h = await rig({ agentTerminals: terms, acp, agentInput: { deliver } })
+    h.openAgentPty('agt_1')
+    h.wiring.start()
+    await h.active()
+    // The chat's card is open
+    acp.tell('acp_1', { type: 'status', status: 'waiting', prompt: 'permission' })
+    reply(h, 'a.1', 'go on', '9.0')
+    for (const [i, text] of ['1', 'y', 'allow', ''].entries()) reply(h, 'c.1', text, `9.${i + 1}`)
+    const NOT_TYPED = 'Not typed: the session is working or waiting for a confirmation. Answer confirmations in the app.'
+    await vi.waitFor(() => expect(inThread(h, 'c.1').filter((t) => t === NOT_TYPED)).toHaveLength(3))
+    await vi.waitFor(() => expect(inThread(h, 'a.1')).toEqual([NOT_TYPED]))
+    expect(deliver.mock.calls).toEqual([['agt_1', 'go on', 'slack'], ['acp_1', '1', 'slack'], ['acp_1', 'y', 'slack'], ['acp_1', 'allow', 'slack']])
+    expect(h.ptys.get('p-agt_1')?.sent).toEqual([])
+    // No card answer and no chat turn through the app (slackChatAnswer, chatSend)
+    expect(h.act).not.toHaveBeenCalled()
+    await h.wiring.dispose()
+  })
+
+  it('a reply to an ended agent session gets the session-ended note; one typed but not sent says so', async () => {
+    const answers: AgentInputResult[] = [{ ok: false, code: 'ENDED' }, { ok: false, code: 'NOT_FOUND' }, { ok: false, code: 'BUSY', reason: 'prompt', typed: true }]
+    const deliver = vi.fn(async (): Promise<AgentInputResult> => answers.shift()!)
+    const terms = fakeAgentTerminals([agentRow('agt_1', { slackThread: { ts: 'a.1', channel: 'C1' } })])
+    const h = await rig({ agentTerminals: terms, agentInput: { deliver } })
+    h.wiring.start()
+    await h.active()
+    reply(h, 'a.1', 'one', '9.1')
+    await vi.waitFor(() => expect(inThread(h, 'a.1')).toHaveLength(1))
+    reply(h, 'a.1', 'two', '9.2')
+    await vi.waitFor(() => expect(inThread(h, 'a.1')).toHaveLength(2))
+    reply(h, 'a.1', 'three', '9.3')
+    await vi.waitFor(() => expect(inThread(h, 'a.1')).toHaveLength(3))
+    expect(inThread(h, 'a.1')).toEqual([
+      '⚠️ This session has ended, so the input could not be delivered',
+      '⚠️ This session has ended, so the input could not be delivered',
+      'Typed but not sent: a confirmation opened or the session became busy. Check it in the app.'
+    ])
+    await h.wiring.dispose()
   })
 })

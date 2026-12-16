@@ -389,6 +389,15 @@ jobs:
             exit 1
           fi
 
+      # A copy installed on a macOS this release no longer opens on (Electron 44 dropped macOS 12) still reads
+      # latest-mac.yml. Without a minimum there, it would install the update and then fail to open. The minimum is read
+      # from the app just built, so an Electron that raises it raises the feed's with it (scripts/feed-minimum-os.mjs).
+      - name: Keep the update off older macOS
+        run: |
+          app=$(find dist-installer -maxdepth 2 -name 'Astera.app' -print -quit)
+          if [ -z "$app" ]; then echo "Astera.app not found in dist-installer" >&2; exit 1; fi
+          node scripts/feed-minimum-os.mjs dist-installer/latest-mac.yml "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
+
       - name: Upload release assets
         uses: actions/upload-artifact@v7
         with:

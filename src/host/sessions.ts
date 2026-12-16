@@ -6,9 +6,13 @@
 // note, as `meta.id` — that is `ASTERA_SESSION` inside the session and a Dispatch's `sessionId`, the
 // id a person or an agent already has. So every lookup goes through the note.
 //
-// **Which notes are sessions.** Four kinds reach the Host (core/host/protocol.ts `PtyMeta`):
+// **Which notes are sessions.** Five kinds reach the Host (core/host/protocol.ts `PtyMeta`):
 // - `session` — an agent CLI in a pty (core/sessions/manager.ts). Listed, as `terminal`.
 // - `chat` — a chat session's line process, in the other registry (core/chat/manager.ts). Listed.
+// - `agent` — an Antigravity or OpenCode terminal session the Host started (host/agentTerminals.ts). Listed as `terminal`,
+//   from that manager's own rows (`agentTerminals`), which know its agent and its sources; never from the note. Read and
+//   typed into through its note, as a `session` pty is; its screen is read redacted (redactedScreen), since its agent
+//   was handed its registration's secret values and can print them.
 // - `terminal` — a plain shell tab (main/terminalManager.ts): no account, no agent. Not listed.
 // - `run` — a run configuration's process (main/runManager.ts), a build or a server. Not listed.
 //
@@ -19,7 +23,9 @@
 //
 // **`state` comes from the hook event files** the capture script appends under the profile
 // (core/hooks/sessionState.ts says what each event means). Read only: the agent CLI writes them and
-// the app drains them; the Host opens each for reading and never writes, moves or deletes one.
+// the app drains them; the Host opens each for reading and never writes, moves or deletes one. An agent
+// terminal session's state and turn are its manager's (agy's OSC 7501 records, OpenCode's status plugin):
+// its rows carry the state, and `sessionTurn` asks it.
 //
 // **A chat session is read from the file its agent CLI writes and typed into in the app's own bytes**
 // (CLI phase D4). The file is the conversation view's source (core/sessions/chatRead.ts), found the way
@@ -28,7 +34,9 @@
 // `turn/start`). Whether the Host writes it at all, or the app does, is orchDeps' decision (`chatSend`).
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
-import type { HostSession, SessionScreen, SessionSources } from '../core/orchestration/command'
+import type { AgentTerminalsPort, HostSession, SessionScreen, SessionSources } from '../core/orchestration/command'
+import type { TerminalLaunch } from '../core/agentTerminals/launch'
+import type { PresetKey } from '../core/settings/externalReviewers'
 import { hookEventPrompt, hookEventsFileIn, latestEventLine, sessionStateOf, type SessionState } from '../core/hooks/sessionState'
 import { hookEventAt } from '../core/hooks/eventTime'
 import type { PtyEntry } from '../core/host/protocol'
@@ -39,6 +47,7 @@ import { readChatTurns, type ChatTurn } from '../core/sessions/chatRead'
 import { findClaudeTranscript } from '../core/history/strategies/claude'
 import { encodeUserTurn } from '../core/chat/claudeProtocol'
 import { encodeRequest, turnStartParams } from '../core/chat/codexProtocol'
+import { redactSecrets } from '../core/remote/redact'
 import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 
@@ -83,9 +92,29 @@ export interface SessionTurn {
 /** A note key as the app wrote it, or `null` — the note is the app's, and nothing checks its keys. */
 const text = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
-/** X1-06's matrix: where the Host reads each fact, by provider and kind. An unknown provider has no source. */
-export function sourcesOf(kind: HostSession['kind'], provider: 'claude' | 'codex' | undefined): SessionSources {
-  if (provider === undefined) return { status: 'none', prompt: 'none', usage: 'none', conversation: 'none' }
+const NO_SOURCES: SessionSources = { status: 'none', prompt: 'none', usage: 'none', conversation: 'none' }
+
+/** X1-06's matrix: where the Host reads each fact, by provider and kind. An unknown provider has no source. An agent
+ *  terminal session (S5b, `agent`) has no provider: its status and prompt come from agy's OSC 7501 records or OpenCode's
+ *  status plugin, unless its launch could not wire them (`status: 'none'`), and agy's usage from its statusLine. No
+ *  conversation is read from either. */
+export function sourcesOf(
+  kind: HostSession['kind'],
+  provider: 'claude' | 'codex' | undefined,
+  agent?: { preset: PresetKey; status: TerminalLaunch['status'] }
+): SessionSources {
+  if (agent !== undefined) {
+    const wired = agent.status !== 'none'
+    if (agent.preset === 'antigravity')
+      return { status: wired ? 'osc7501' : 'none', prompt: wired ? 'osc7501' : 'none', usage: 'agent-statusline', conversation: 'none' }
+    if (agent.preset === 'opencode') {
+      // 2.x says its state in OSC 7501 itself; 1.x through Astera's plugin
+      const source = agent.status === 'osc7501' ? 'osc7501' : 'plugin'
+      return { status: wired ? source : 'none', prompt: wired ? source : 'none', usage: 'none', conversation: 'none' }
+    }
+    return { ...NO_SOURCES }
+  }
+  if (provider === undefined) return { ...NO_SOURCES }
   if (kind === 'chat') return { status: 'chat', prompt: 'chat', usage: provider === 'claude' ? 'chat' : 'none', conversation: 'chat' }
   return provider === 'claude'
     ? { status: 'hooks', prompt: 'hooks', usage: 'statusline', conversation: 'transcript' }
@@ -166,6 +195,38 @@ function emptyScreen(size: { cols: number; rows: number }): SessionScreen {
   return { ...size, screen: [], scrollback: [], screenWrapped: [], scrollbackWrapped: [] }
 }
 
+/** An agent terminal's screen as `sessions read` answers it, with what redactSecrets takes out gone, every secret value
+ *  this Host handed to an agent (launchGate.ts) first: the agent's own output can print one. A line wider than the tab sits
+ *  on several rows, so the rows its wrap marks join are redacted as one line and laid back over them at their own lengths
+ *  (the last takes what is left), the row count and order kept; each row is redacted on its own as well. Not caught: a
+ *  value a TUI wraps itself (no mark), one with a space where the line wrapped (a row's trailing spaces are trimmed), and
+ *  the tail of one that starts above the rows read. */
+export function redactedScreen(s: SessionScreen): SessionScreen {
+  const rows = [...s.scrollback, ...s.screen]
+  const marks = s.scrollbackWrapped !== undefined && s.screenWrapped !== undefined ? [...s.scrollbackWrapped, ...s.screenWrapped] : []
+  const joins = marks.length === rows.length
+  const out: string[] = []
+  for (let i = 0; i < rows.length; ) {
+    let end = i + 1
+    while (joins && end < rows.length && marks[end]) end++
+    const parts = rows.slice(i, end)
+    const line = parts.join('')
+    const clean = redactSecrets(line)
+    if (clean === line) out.push(...parts)
+    else {
+      let at = 0
+      parts.forEach((p, k) => {
+        const take = k === parts.length - 1 ? Math.max(0, clean.length - at) : p.length
+        out.push(clean.slice(at, at + take).trimEnd())
+        at += take
+      })
+    }
+    i = end
+  }
+  const kept = out.map(redactSecrets)
+  return { ...s, scrollback: kept.slice(0, s.scrollback.length), screen: kept.slice(s.scrollback.length) }
+}
+
 export function registrySessions(a: {
   ptys: Pick<PtyRegistry, 'list' | 'buffer' | 'write' | 'size' | 'lastWrite' | 'lastOutput' | 'readScreen'>
   procs: Pick<ProcRegistry, 'list' | 'write'>
@@ -176,15 +237,21 @@ export function registrySessions(a: {
   accounts(): Promise<Account[]>
   /** The JSON-RPC id of a Codex turn the Host writes. Test injection; the wiring leaves it out. */
   mintId?: () => string
+  /** The Host's agent terminal sessions (S5b): their rows are listed after the registries', and found by id; their turn
+   *  is the manager's. */
+  agentTerminals?: Pick<AgentTerminalsPort, 'list' | 'turnOf'>
 }): HostSessions & Required<Pick<HostSessions, 'sessionTurn'>> {
   const mintId = a.mintId ?? (() => `astera-host-${randomUUID()}`)
-  /** The pty behind an agent session's id — only an agent session's, so a shell tab's id is nobody. */
-  /** The session's pty: the live one, else the one opened last. A roll keeps the session id and opens a new pty,
-   *  and an ended pty is now readable for a while (Phase 8), so the first match could be the old one. */
-  const ptyOf = (id: string): string | null => {
-    const all = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
-    return ([...all].reverse().find((e) => e.alive) ?? all[all.length - 1])?.id ?? null
+  /** The pty behind an agent session's id — only an agent session's, so a shell tab's id is nobody: an agent CLI's on an
+   *  account (`session`), or an agent terminal session's (`agent`, S5b), read and typed into the same way. */
+  /** The session's pty: the live one, else the one opened last. A roll keeps the session id and opens a new pty, and so
+   *  does an agent terminal's resume, and an ended pty is now readable for a while (Phase 8), so the first match could be
+   *  the old one. */
+  const ptyEntryOf = (id: string): PtyEntry | null => {
+    const all = a.ptys.list().filter((e) => (e.meta?.kind === 'session' || e.meta?.kind === 'agent') && e.meta.id === id)
+    return [...all].reverse().find((e) => e.alive) ?? all[all.length - 1] ?? null
   }
+  const ptyOf = (id: string): string | null => ptyEntryOf(id)?.id ?? null
 
   /** A chat session's line process by the app's id: the live one when an ended process and its
    *  replacement share the id (`respawnWithBypass`), as `listSessions` picks. */
@@ -232,7 +299,7 @@ export function registrySessions(a: {
     sessionById: async (id) => {
       const terminals = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
       const chats = a.procs.list().filter((e) => e.meta?.kind === 'chat' && e.meta.id === id)
-      if (terminals.length === 0 && chats.length === 0) return null
+      if (terminals.length === 0 && chats.length === 0) return a.agentTerminals?.list().find((r) => r.id === id) ?? null
       const [states, accounts] = await Promise.all([Promise.all(terminals.map(stateOf)), a.accounts().catch(() => [] as Account[])])
       const providers = new Map(accounts.map((x) => [x.id, x.provider ?? 'claude'] as const))
       const rows = [...terminals.map((e, i) => rowOf(e, 'terminal', states[i], providers)), ...chats.map((e) => rowOf(e, 'chat', 'unknown', providers))]
@@ -255,23 +322,28 @@ export function registrySessions(a: {
         const had = byId.get(r.id)
         if (!had || (!had.alive && r.alive)) byId.set(r.id, r)
       }
-      return [...byId.values()]
+      return [...byId.values(), ...(a.agentTerminals?.list() ?? [])]
     },
     readSession: (id, lines) => {
-      const pty = ptyOf(id)
+      const entry = ptyEntryOf(id)
+      const pty = entry?.id ?? null
       const size = (pty === null ? null : a.ptys.size(pty)) ?? { cols: 80, rows: 24 }
       // The pty's live terminal (remote runtime design §3.7): it has seen every byte at every size, so a header
       // painted long ago and rows painted before a resize read as they were. A pty never here or whose exited
-      // retention ended reads as an empty screen.
+      // retention ended reads as an empty screen. An agent terminal's is read redacted: its agent holds secret values
       return pty === null
         ? Promise.resolve(emptyScreen(size))
-        : a.ptys.readScreen(pty, lines).then((s) => s ?? emptyScreen(size))
+        : a.ptys.readScreen(pty, lines).then((s) => {
+            const screen = s ?? emptyScreen(size)
+            return entry?.meta?.kind === 'agent' ? redactedScreen(screen) : screen
+          })
     },
     sendSession: (id, value, enter, by) => serial(id, () => deliver(id, value, enter, by)),
     sessionTurn: async (id, since) => {
       const all = a.ptys.list().filter((e) => e.meta?.kind === 'session' && e.meta.id === id)
       const e = all.find((x) => x.alive) ?? all[0]
-      if (!e) return null
+      // Not a hook session: an agent terminal's, read from its manager by the same rule for `since`, or nobody's
+      if (!e) return a.agentTerminals?.turnOf(id, since) ?? null
       if (!e.alive) return { alive: false, state: 'unknown', prompt: null }
       const last = await latestEvent(hookEventsFileIn(a.hookEventsDir, id))
       let state = sessionStateOf({ lastLine: last?.line ?? null, eventAt: last?.at ?? null, lastInputAt: a.ptys.lastWrite(e.id) })

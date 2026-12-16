@@ -9,19 +9,45 @@ export interface LineSplitter {
   flush(): void
 }
 
-export function createLineSplitter(onLine: (line: string) => void): LineSplitter {
+export interface LineSplitterOptions {
+  /** A line longer than this is dropped up to its newline instead of held; unset means no limit. */
+  maxChars?: number
+  /** Called once per dropped line, with the characters held when the limit was passed. */
+  onOversize?(chars: number): void
+}
+
+export function createLineSplitter(onLine: (line: string) => void, o: LineSplitterOptions = {}): LineSplitter {
   let partial = ''
+  /** True while the rest of an oversize line is being thrown away, up to its newline. */
+  let skipping = false
+  const max = o.maxChars
+  const over = (chars: number): void => {
+    skipping = true
+    partial = ''
+    o.onOversize?.(chars)
+  }
   return {
     push(chunk) {
+      if (skipping) {
+        const nl = chunk.indexOf('\n')
+        if (nl === -1) return
+        skipping = false
+        chunk = chunk.slice(nl + 1)
+      }
       partial += chunk
       let at = partial.indexOf('\n')
       while (at !== -1) {
         let line = partial.slice(0, at)
-        if (line.endsWith('\r')) line = line.slice(0, -1)
         partial = partial.slice(at + 1)
-        onLine(line)
+        if (max !== undefined && line.length > max) {
+          o.onOversize?.(line.length)
+        } else {
+          if (line.endsWith('\r')) line = line.slice(0, -1)
+          onLine(line)
+        }
         at = partial.indexOf('\n')
       }
+      if (max !== undefined && partial.length > max) over(partial.length)
     },
     flush() {
       if (partial === '') return

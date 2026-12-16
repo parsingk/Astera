@@ -3,6 +3,7 @@
 // (`remoteCall`), and its output arrives on the session bus under the key (main/remote/remoteStreams.ts).
 import { SESSION_INPUT_MAX } from '../../../core/remote/sessions'
 import type { ConvTurn } from '../../../core/history/convTypes'
+import type { Message } from '../../../core/i18n'
 
 // The ref and the roll it follows live in core, where main's acceptance test reaches them too.
 export { refOf, followRolls, type RemoteSessionRef, type RemoteSessionRow } from '../../../core/remote/sessions'
@@ -245,6 +246,18 @@ export function remoteChatState(o: { facts: RemoteFacts | null; sessionAlive: bo
   }
 }
 
+/** What a call that failed before any Host answered says (main's IPC throwing): its own words, without Electron's
+ *  `Error invoking remote method '…': Error:` around them. */
+export function callErrorText(err: unknown): string {
+  return (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '')
+}
+
+/** A card's answer that was not taken (S5 fix round 1): said as a refused answer, with what refused it, never as a failed
+ *  turn, since the turn goes on. */
+export function answerFailedMessage(err: unknown): Message {
+  return { key: 'chat.answer.failed', params: { message: callErrorText(err) } }
+}
+
 /** A remote chat card's answer, as the Runtime's `sessions-answer`; a refusal is thrown with its message, which the
  *  card shows (review M7). */
 export function createRemoteAnswer(call: Call, runtimeId: string, sessionId: string): (request: string, answer: unknown) => Promise<void> {
@@ -254,8 +267,9 @@ export function createRemoteAnswer(call: Call, runtimeId: string, sessionId: str
   }
 }
 
-/** Whether a new session can be started from here at all: with an agent CLI on this machine, or a paired Runtime to
- *  start it on (a controller needs no CLI of its own). The dialog says the rest. */
-export function canStartSession(o: { cliInstalled: boolean; pairedRuntimes: number }): boolean {
-  return o.cliInstalled || o.pairedRuntimes > 0
+/** Whether a new session can be started from here at all: with an agent CLI on this machine, a paired Runtime to start
+ *  it on (a controller needs no CLI of its own), or a registered agent New Session can pick (`agents`, agents screen design
+ *  4.4: a person whose only agents are Antigravity or OpenCode). The dialog says the rest. */
+export function canStartSession(o: { cliInstalled: boolean; pairedRuntimes: number; agents?: boolean }): boolean {
+  return o.cliInstalled || o.pairedRuntimes > 0 || o.agents === true
 }

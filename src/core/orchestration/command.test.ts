@@ -3,7 +3,11 @@ import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { handleCommand, handleExit, PENDING_START_WINDOW_MS, type HostSession, type OrchServerDeps, type SessionScreen } from './command'
+import { acpStartRefusal, handleCommand, handleExit, PENDING_START_WINDOW_MS, type HostSession, type OrchServerDeps, type SessionScreen } from './command'
+import type { McpAccess } from '../types'
+import { launchRefusalError, type LaunchRefusal, type LaunchRefusalCode } from '../agents/launchGate'
+import { observeStopEnd } from './cancelTask'
+import type { ChangedFile } from '../git/changes'
 import { SPAWN_DEADLINE_MS } from '../host/unresponsive'
 import { APP_CALLER, HOST_CALLER } from '../host/driver'
 import { ensureProject } from './projects'
@@ -18,21 +22,25 @@ import {
   blockForValidation,
   createGate,
   emptyState,
+  openDispatch,
   openReviewDispatch,
   rekeyDispatch,
   type OrchState
 } from './state'
 import { TaskValidator } from './exec/validator'
 import { TAIL_EMPTY, TAIL_UNTRACKED } from './exec/tail'
-import { FAILURE_LIMIT, MAX_REVIEW_ROUNDS, type CheckResult, type Dispatch, type JobRun, type Project, type Task } from './types'
+import { FAILURE_LIMIT, MAX_REVIEW_ROUNDS, type CheckResult, type Dispatch, type Job, type JobRun, type Project, type Task } from './types'
 import { parseArgs } from './cliArgs'
+import { publicFor } from './cliPublic'
 import { lifecycleToStart, slotsToFill } from './schedule'
-import { stateWord } from './cliHuman'
+import { humanFor, stateWord } from './cliHuman'
+import { DIFFERENT_MODEL_REFUSAL } from './reviewer'
 import { outcomeOf, runningRunCount } from './running'
 import { isQueueableReport } from './pendingReports'
 import { DEFAULT_BLOCKING_SEVERITY, checkConfigIdsOf } from './convergence'
 import { createCheckWaits } from './checkWaits'
 import { coordinatorReleaseOf } from './exec/releaseDefer'
+import { deriveEvents } from '../continuity/events'
 import type { ChatAnswerResult, ChatPrompt, ChatPromptList } from '../sessions/chatRead'
 import type { GhResult } from '../github/gh'
 import type { CommitSummary } from '../github/fill'
@@ -43,6 +51,16 @@ import { issueContext } from '../github/issueSource'
 import { sourcedObjective } from '../sources/objective'
 import type { AgentProfile } from '../agentProfiles/types'
 import { readAgentProfiles, writeAgentProfiles } from '../agentProfiles/store'
+import { createHostAgents } from '../../host/agents'
+import type { ExternalReviewer } from '../settings/externalReviewers'
+import type { ProcFactory } from '../sessions/proc'
+import type { checkAgentVersion } from '../acp/version'
+import type { probeReviewer } from '../acp/probe'
+import { createReviewStarter } from './exec/review'
+import type { LaunchGate } from '../agents/launchGate'
+
+/** The launch gate these tests start through: each registration confirmed, nothing to add to its environment. */
+const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
 
 const NOW = '2026-08-04T00:00:00.000Z'
 
@@ -2359,6 +2377,26 @@ describe('handleCommand — worker-start × OrchCoordinator 통합 배선', () =
     expect(writes).toHaveLength(0)
     expect(deps.getState().dispatches.filter((x) => x.taskId === mine)).toHaveLength(0)
     expect(deps.getState().tasks.find((t) => t.id === mine)!.status).toBe(before)
+  })
+
+  // Universal agents Task 21c: an external agent's attempt has no terminal to type into
+  it('--terminal naming an external agent’s session is refused early, saying so, and types nothing', async () => {
+    const writes: string[] = []
+    const deps = makeWiredDeps({ writeToSession: (id) => void writes.push(id) })
+    const first = await seedTask(deps)
+    await finishOnce(deps, first)
+    const s2 = deps.getState()
+    const template = s2.dispatches.find((d) => d.taskId === first)!
+    await deps.setState({ ...s2, dispatches: [...s2.dispatches, { ...template, id: 'dsp_ext1', sessionId: 'acp:work-1', provider: 'claude', accountId: '', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }] })
+    const next = await call(deps, 'task-create', { account: 'acc1', runId: runOf(deps, first), title: 'n', spec: 's' })
+    writes.length = 0
+    const r = await call(deps, 'worker-start', { taskId: (next.body as { id: string }).id, agent: 'codex', account: 'acc1', worktree: 'current', terminal: 'acp:work-1' })
+    expect(r.status).toBe(409)
+    const msg = JSON.stringify(r.body)
+    expect(msg).toContain('external agent')
+    expect(msg).toContain('Antigravity')
+    expect(msg).not.toContain('terminal is claude')
+    expect(writes).toHaveLength(0)
   })
 
   it('어느 Dispatch 도 쓰지 않은 세션은 지금처럼 404 다', async () => {
@@ -4917,6 +4955,40 @@ describe('run-merge', () => {
     const { deps, runId } = await withFinishedWorktree()
     const r = await call(deps, 'run-merge', { run: runId })
     expect((r.body as { uncommittedUnchecked?: string[] }).uncommittedUnchecked).toBeUndefined()
+  })
+
+  // Universal agents Task 12 (the controller's rulings round, C3): a merge is what a revision cannot undo
+  it('stamps the Run merged, so a completed Task of it is not revised; a merge that merged nothing stamps nothing', async () => {
+    const { deps, runId } = await withFinishedWorktree()
+    const r = await call(deps, 'run-merge', { run: runId })
+    expect(r.body).toMatchObject({ merged: ['D:/wt/a'] })
+    expect(deps.getState().runs[0].mergedAt).toBe(NOW)
+    expect(await handleCommand(deps, { sessionId: '', role: 'cli' }, 'tasks-revise', { task: 'tsk_w', instruction: 'x' })).toEqual({
+      status: 409,
+      body: { error: `run ${runId} was merged into its project folder at ${NOW}: its work has moved on, so a completed Task of it is not revised` }
+    })
+    const none = await withFinishedWorktree()
+    Object.assign(none.deps, { mergeWorktrees: async () => ({ ok: true as const, merged: [] as string[], uncommitted: 0, notMerged: ['D:/wt/a'] }) })
+    expect((await call(none.deps, 'run-merge', { run: none.runId })).status).toBe(200)
+    expect(none.deps.getState().runs[0]).not.toHaveProperty('mergedAt')
+  })
+
+  // Fix round 1, Minor 4: the merge is done in git, so a stamp that cannot be committed does not turn it into an error
+  it('answers the merge when its stamp cannot be committed, and logs it', async () => {
+    const { deps, runId } = await withFinishedWorktree()
+    const before = await call(deps, 'run-merge', { run: runId })
+    const again = await withFinishedWorktree()
+    const logs: string[] = []
+    Object.assign(again.deps, {
+      setState: async () => {
+        throw new Error('disk full')
+      },
+      log: (m: string) => logs.push(m)
+    })
+    const r = await call(again.deps, 'run-merge', { run: again.runId })
+    expect(r).toEqual(before)
+    expect(again.deps.getState().runs[0]).not.toHaveProperty('mergedAt')
+    expect(logs).toContainEqual(`run-merge: run ${again.runId} was merged, but its merge could not be recorded: disk full`)
   })
 
   it('합쳐도 Run 은 남는다 — 이 명령은 지우지 않는다', async () => {
@@ -8164,6 +8236,59 @@ describe('fix round 1: what counts as running, and one coordinator per Run', () 
     expect(deps.logs.join('\n')).toMatch(/coord-mine/)
   })
 
+  it('a start that hands back afterAttach runs it once the slot holds its session, and only then', async () => {
+    const deps = coordDeps()
+    const jobId = await scheduledJob(deps)
+    const seen: Array<string | undefined> = []
+    const afterAttach = vi.fn(async () => {
+      seen.push(deps.getState().runs.find((r) => r.jobId === jobId)?.coordinatorSessionId)
+    })
+    deps.startCoordinator.mockImplementationOnce(async (a: { runId: string }) => {
+      expect(afterAttach).not.toHaveBeenCalled()
+      return { sessionId: `coord-${a.runId}`, afterAttach }
+    })
+    const run = (await fire(deps, jobId)).body as JobRun
+    expect(afterAttach).toHaveBeenCalledTimes(1)
+    expect(seen).toEqual([`coord-${run.id}`])
+  })
+
+  it('a start with no afterAttach (the terminal and account path) is committed as before', async () => {
+    const deps = coordDeps()
+    const jobId = await scheduledJob(deps)
+    const r = await fire(deps, jobId)
+    expect(r.status).toBe(200)
+    expect(deps.getState().runs.find((x) => x.jobId === jobId)?.coordinatorSessionId).toBeDefined()
+  })
+
+  it('afterAttach is not run when another coordinator already holds the slot', async () => {
+    const deps = coordDeps()
+    const jobId = await scheduledJob(deps)
+    const afterAttach = vi.fn(async () => {})
+    deps.startCoordinator.mockImplementationOnce(async (a: { runId: string }) => {
+      await patchRun(deps, a.runId, (r) => ({ ...r, coordinatorSessionId: 'coord-other' }))
+      return { sessionId: 'coord-mine', afterAttach }
+    })
+    expect((await fire(deps, jobId)).status).toBe(200)
+    expect(deps.stopped).toEqual(['coord-mine'])
+    expect(afterAttach).not.toHaveBeenCalled()
+  })
+
+  it('an afterAttach that fails is logged and leaves the committed slot and the 200', async () => {
+    const deps = coordDeps()
+    const jobId = await scheduledJob(deps)
+    deps.startCoordinator.mockImplementationOnce(async (a: { runId: string }) => ({
+      sessionId: `coord-${a.runId}`,
+      afterAttach: async () => {
+        throw new Error('brief refused')
+      }
+    }))
+    const r = await fire(deps, jobId)
+    expect(r.status).toBe(200)
+    const run = deps.getState().runs.find((x) => x.jobId === jobId)!
+    expect(run.coordinatorSessionId).toBe(`coord-${run.id}`)
+    expect(deps.logs.join('\n')).toContain('brief refused')
+  })
+
   it('I3: ▶ on a finished Run answers 200 and starts nothing', async () => {
     const deps = coordDeps()
     const jobId = await scheduledJob(deps)
@@ -8659,6 +8784,17 @@ describe('handleCommand — tokens on runs-get and tasks-get', () => {
     expect(r.body).toMatchObject({ id: 'r1', tokens: { input: 120, output: 12, total: 132 }, coordinatorTokens: { input: 5, output: 1, total: 6 } })
   })
 
+  it('runs get and dispatch-show carry what an external agent reported, apart from every account’s tokens (Task 21c)', async () => {
+    const st = seeded()
+    st.dispatches.push({ ...dispatch('d2', 't2', 'acp:aaaa1111'), provider: 'claude', accountId: '', externalAgent: { id: 'ext_a', name: 'A' }, externalUsage: { agentId: 'ext_a', tokens: { input: 7, output: 3 }, cost: { amount: 0.5, currency: 'USD' } } })
+    const deps = Object.assign(makeDeps(st), { spentTokens: () => [{ sessionId: 'sess_b', dispatchId: 'd1', input: 20, output: 2 }] })
+    const run = (await call(deps, 'runs-get', { id: 'r1' })).body as Record<string, unknown>
+    expect(run.tokens).toEqual({ input: 20, output: 2, total: 22 })
+    expect(run.externalUsage).toEqual([{ agentId: 'ext_a', modelProviderId: 'unknown', modelId: null, modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1, tokens: { input: 7, output: 3 }, costs: [{ currency: 'USD', amount: 0.5 }] }])
+    expect((await call(deps, 'worker-show', { dispatch: 'd2' })).body).toMatchObject({ externalUsage: { agentId: 'ext_a', tokens: { input: 7, output: 3 } } })
+    expect((await call(makeDeps(seeded()), 'runs-get', { id: 'r1' })).body).not.toHaveProperty('externalUsage')
+  })
+
   it('tasks-get totals the Task’s attempts, and leaves the field out for a Task nothing was read for', async () => {
     expect((await call(withTokens(), 'tasks-get', { id: 't1' }, '')).body).toMatchObject({ id: 't1', tokens: { input: 120, output: 12, total: 132 } })
     expect((await call(withTokens(), 'tasks-get', { id: 't2' }, '')).body).not.toHaveProperty('tokens')
@@ -8758,6 +8894,48 @@ describe('handleCommand — tasks-check-output and tasks-output', () => {
     expect(older.body).toMatchObject({ lines: ['l1', 'l2'], more: false })
   })
 
+  // PoC-A finding 4: the raw Dispatch an external attempt left must not read as a Claude account's
+  it('dispatch-show and worker-show give an external attempt its agent and no provider or account, an account worker\'s as before', async () => {
+    const ext = { ...dispatch('d2', '2026-01-02'), provider: 'claude' as const, accountId: '', sessionId: 'acp:work-1', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }
+    const mine = { ...dispatch('d1', '2026-01-01'), provider: 'codex' as const }
+    const deps = makeDeps(seeded({ dispatches: [mine, ext] }))
+    const shown = (await call(deps, 'dispatch-show', { task: 't1' }, '')).body as Array<Record<string, unknown>>
+    expect(shown.find((d) => d.id === 'd2')).toMatchObject({ id: 'd2', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } })
+    expect(shown.find((d) => d.id === 'd2')).not.toHaveProperty('provider')
+    expect(shown.find((d) => d.id === 'd2')).not.toHaveProperty('accountId')
+    expect(shown.find((d) => d.id === 'd1')).toMatchObject({ provider: 'codex', accountId: 'acc1' })
+    const one = (await call(deps, 'worker-show', { dispatch: 'd2' }, '')).body as Record<string, unknown>
+    expect(one).toMatchObject({ id: 'd2', externalAgent: { id: 'ext_0a1b2c3d' } })
+    expect(one).not.toHaveProperty('provider')
+    expect(one).not.toHaveProperty('accountId')
+    expect(((await call(deps, 'worker-show', { dispatch: 'd1' }, '')).body as Record<string, unknown>).provider).toBe('codex')
+  })
+
+  // Universal agents Task 21c: `tasks result --revision n` names this call, so it answers for revision n's attempt
+  it('tasks-output --revision reads the latest attempt of that revision, not the Task’s latest', async () => {
+    const r2 = { ...dispatch('d3', '2026-01-03'), revision: 2 }
+    const deps = makeDeps(seeded({ dispatches: [dispatch('d1', '2026-01-01'), dispatch('d2', '2026-01-02'), r2] }, { revision: 2 }))
+    const asked: unknown[] = []
+    deps.readWorker = async (a) => {
+      asked.push(a)
+      return 'x'
+    }
+    expect(((await call(deps, 'tasks-output', { id: 't1', revision: 1 }, '')).body as { dispatchId: string }).dispatchId).toBe('d2')
+    expect(((await call(deps, 'tasks-output', { id: 't1', revision: 2 }, '')).body as { dispatchId: string }).dispatchId).toBe('d3')
+    expect(((await call(deps, 'tasks-output', { id: 't1' }, '')).body as { dispatchId: string }).dispatchId).toBe('d3')
+    expect((await call(deps, 'tasks-output', { id: 't1', revision: 3 }, '')).status).toBe(409)
+    expect((await call(deps, 'tasks-output', { id: 't1', revision: 0 }, '')).status).toBe(400)
+  })
+
+  it('worker-show gives an external reviewer’s attempt its reviewer and no provider or account (Task 21c)', async () => {
+    const rev = { ...dispatch('d3', '2026-01-03'), provider: 'codex' as const, accountId: '', review: true, sessionId: 'acp:review-1', externalReviewer: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }
+    const deps = makeDeps(seeded({ dispatches: [rev] }))
+    const one = (await call(deps, 'worker-show', { dispatch: 'd3' }, '')).body as Record<string, unknown>
+    expect(one).toMatchObject({ id: 'd3', externalReviewer: { id: 'ext_0a1b2c3d' } })
+    expect(one).not.toHaveProperty('provider')
+    expect(one).not.toHaveProperty('accountId')
+  })
+
   it('tasks-output: a later review Dispatch is not the worker', async () => {
     const rev = { ...dispatch('d3', '2026-01-03'), review: true }
     const deps = makeDeps(seeded({ dispatches: [dispatch('d1', '2026-01-01'), rev] }))
@@ -8770,6 +8948,44 @@ describe('handleCommand — tasks-check-output and tasks-output', () => {
     expect(asked).toEqual([{ dispatchId: 'd1', limit: 100000 }])
     const onlyReview = makeDeps(seeded({ dispatches: [rev] }))
     expect((await call(onlyReview, 'tasks-output', { id: 't1' }, '')).status).toBe(409)
+  })
+
+  // PoC-A finding 1: an external agent's turn log is a file the Host writes itself, so it is read with no app and no tail
+  it('tasks-output: an external attempt is read from its log, paged as a terminal tail is, and never asks the app', async () => {
+    const ext = { ...dispatch('d2', '2026-01-02'), provider: 'claude' as const, accountId: '', sessionId: 'acp:work-1', externalAgent: { id: 'ext_0a1b2c3d', name: 'Antigravity' } }
+    const deps = makeDeps(seeded({ dispatches: [dispatch('d1', '2026-01-01'), ext] }))
+    const readWorker = vi.fn(async () => {
+      throw new Error('APP_REQUIRED: readWorker needs the Astera app running')
+    })
+    deps.readWorker = readWorker
+    const asked: unknown[] = []
+    deps.readExternalLog = async (a) => {
+      asked.push(a)
+      return ['t1 start', 't2 agent message', 't3 turn ended', 't4 reported'].join('\n') + '\n'
+    }
+    const r = await call(deps, 'tasks-output', { id: 't1', lines: 2 }, '')
+    expect(asked).toEqual([{ taskId: 't1', dispatchId: 'd2' }])
+    expect(readWorker).not.toHaveBeenCalled()
+    expect(r).toEqual({ status: 200, body: { taskId: 't1', dispatchId: 'd2', recorded: true, totalLines: 4, more: true, lines: ['t3 turn ended', 't4 reported'] } })
+    expect((await call(deps, 'tasks-output', { id: 't1', lines: 2, skipLines: 2 }, '')).body).toMatchObject({ lines: ['t1 start', 't2 agent message'], more: false })
+  })
+
+  it('tasks-output: an external attempt whose log is not there says it recorded nothing, and an empty one says it is empty', async () => {
+    const ext = { ...dispatch('d2', '2026-01-02'), externalAgent: { id: 'ext_0a1b2c3d', name: '' } }
+    const deps = makeDeps(seeded({ dispatches: [ext] }))
+    deps.readExternalLog = async () => null
+    expect((await call(deps, 'tasks-output', { id: 't1' }, '')).body).toEqual({ taskId: 't1', dispatchId: 'd2', recorded: false, totalLines: 0, more: false, lines: [] })
+    deps.readExternalLog = async () => ''
+    expect((await call(deps, 'tasks-output', { id: 't1' }, '')).body).toMatchObject({ recorded: true, totalLines: 0, lines: [] })
+  })
+
+  it('tasks-output: an account worker still reads its tail, with the external log reader there', async () => {
+    const deps = makeDeps(seeded({ dispatches: [dispatch('d1', '2026-01-01')] }))
+    deps.readExternalLog = async () => {
+      throw new Error('an account worker has no such log')
+    }
+    deps.readWorker = async () => 'a\nb'
+    expect((await call(deps, 'tasks-output', { id: 't1' }, '')).body).toMatchObject({ recorded: true, lines: ['a', 'b'] })
   })
 
   it('tasks-check-output: a named check that is unknown or has no output is 409', async () => {
@@ -10846,7 +11062,7 @@ describe('agent profiles: a profile that runs without permission checks, by who 
       await patch(own.deps, (s) => ({ ...s, runs: s.runs.map((r) => (r.id === mine.runId ? { ...r, coordinatorSessionId: 'sess_coord' } : r)) }))
       const coordinated = await own.as({ sessionId: 'sess_coord', role: 'cli' }, 'worker-start', start(mine.taskId))
       expect(coordinated.status, JSON.stringify(coordinated.body)).toBe(200)
-      for (const caller of AGENTS) {
+      for (const caller of AGENTS.filter((c) => c.role !== 'mcp')) {
         const { deps, as } = setup(true)
         const { taskId } = await readyTask(deps)
         expect((await as(caller, 'worker-start', start(taskId))).status, JSON.stringify(caller)).toBe(200)
@@ -11498,5 +11714,2667 @@ describe('external-work-start', () => {
     await call(deps, 'runs-stop', { id: runId }, APP_CALLER)
     expect(released).toEqual([])
     expect(deps.getState().dispatches.every((d) => d.endedAt !== undefined)).toBe(true)
+  })
+})
+
+// Universal agents Task 6: `agents list`, `agents inspect` and `agents doctor`, answered by the Host's agents
+// (host/agents.ts) over the catalog. list and inspect start nothing; doctor asks a version; --probe is a person's.
+describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6)', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const AGY: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+  const CUSTOM: ExternalReviewer = { id: 'ext_00c0ffee', name: 'My agent', command: '/opt/x', args: ['--acp'] }
+  const setup = (o: { registrations?: ExternalReviewer[]; installed?: boolean; settings?: () => Promise<ExternalReviewer[]> } = {}) => {
+    const spawn = vi.fn<ProcFactory>(() => {
+      throw new Error('nothing may be started')
+    })
+    const version = vi.fn(async (_a: { command: string; args: string[] }, _o: { fresh?: boolean }) => ({ version: '1.5.27', min: null, refusal: null }))
+    const locate = vi.fn(async () => o.installed ?? true)
+    const probe = vi.fn(async (_a: { reviewer: { command: string } }) => ({ ok: true as const, agent: { name: 'agy' }, cliVersion: '1.5.27' }))
+    const agents = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: o.settings ?? (async () => o.registrations ?? []),
+      platform: 'win32',
+      env: () => ({}),
+      spawn,
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id)),
+      locate,
+      version: version as unknown as typeof checkAgentVersion,
+      probe: probe as unknown as typeof probeReviewer,
+      tempDir: async () => ({ path: 'D:/tmp/probe', remove: async () => {} })
+    })
+    const deps = Object.assign(makeDeps(), { agents })
+    const as = (caller: Caller, cmd: string, args: Record<string, unknown> = {}) => handleCommand(deps, caller, cmd, args)
+    const person: Caller = { sessionId: '', role: 'cli' }
+    return { deps, spawn, version, locate, probe, as, person }
+  }
+  // `locates`: the list and inspect only look for each registration's program (it runs nothing), so the lookup is allowed there
+  const noneStarted = (s: ReturnType<typeof setup>, o: { locates?: boolean } = {}): void => {
+    expect(s.spawn).not.toHaveBeenCalled()
+    expect(s.version).not.toHaveBeenCalled()
+    expect(s.probe).not.toHaveBeenCalled()
+    if (o.locates !== true) expect(s.locate).not.toHaveBeenCalled()
+  }
+
+  it('agents-list answers every row and starts no process, for an agent session too', async () => {
+    const s = setup({ registrations: [AGY, CUSTOM] })
+    for (const caller of [s.person, { sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'mcp' as const }]) {
+      const r = await s.as(caller, 'agents-list')
+      expect(r.status).toBe(200)
+      const rows = r.body as Array<{ agentId: string; instances: unknown[] }>
+      expect(rows.map((x) => x.agentId)).toEqual([
+        'claude', 'codex', 'google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli', 'custom.ext_00c0ffee'
+      ])
+      // makeDeps' one account is a Codex account
+      expect(rows[1].instances).toEqual([{ kind: 'account', provider: 'codex', accountIds: ['acc1'] }])
+      expect(rows[0].instances).toEqual([])
+    }
+    noneStarted(s, { locates: true })
+  })
+
+  it('agents-inspect answers one row with its capabilities and evidence, starting nothing', async () => {
+    const s = setup({ registrations: [AGY] })
+    const r = await s.as(s.person, 'agents-inspect', { agent: 'google-antigravity' })
+    expect(r.status).toBe(200)
+    const body = r.body as { agentId: string; instances: unknown[]; capabilities: { roles: { worker: { status: string } } }; evidence: unknown[] }
+    expect(body.agentId).toBe('google-antigravity')
+    expect(body.instances).toHaveLength(1)
+    expect(body.capabilities.roles.worker.status).toBe('supported')
+    expect(body.evidence.length).toBeGreaterThan(0)
+    expect((await s.as(s.person, 'agents-inspect', { agent: 'ext_0a1b2c3d' })).body).toMatchObject({ agentId: 'google-antigravity' })
+    noneStarted(s, { locates: true })
+  })
+
+  it('agents-inspect without --agent is 400, and an id nothing has is 404', async () => {
+    const s = setup()
+    expect((await s.as(s.person, 'agents-inspect')).status).toBe(400)
+    expect((await s.as(s.person, 'agents-inspect', { agent: 'nope' })).status).toBe(404)
+    expect((await s.as(s.person, 'agents-inspect', { agent: 'custom.ext_00c0ffee' })).status).toBe(404)
+    noneStarted(s)
+  })
+
+  it('agents-doctor of a native agent is 400 and says it is checked in Settings › Accounts', async () => {
+    const s = setup()
+    for (const agent of ['claude', 'codex']) {
+      const r = await s.as(s.person, 'agents-doctor', { agent })
+      expect(r.status).toBe(400)
+      expect(JSON.stringify(r.body)).toContain('Settings › Accounts')
+    }
+    noneStarted(s)
+  })
+
+  it("agents-doctor checks each registration's command afresh and starts no session", async () => {
+    const second = { ...AGY, id: 'ext_11111111', command: 'C:/tools/agy.exe' }
+    const s = setup({ registrations: [AGY, second, CUSTOM] })
+    const r = await s.as({ sessionId: 'sess_agent', role: 'cli' }, 'agents-doctor', { agent: 'google-antigravity' })
+    expect(r.status).toBe(200)
+    expect(r.body).toEqual({
+      agentId: 'google-antigravity',
+      checks: [
+        { registrationId: 'ext_0a1b2c3d', command: 'agy', installed: true, version: '1.5.27', min: null, refusal: null },
+        { registrationId: 'ext_11111111', command: 'C:/tools/agy.exe', installed: true, version: '1.5.27', min: null, refusal: null }
+      ]
+    })
+    expect(s.version).toHaveBeenCalledTimes(2)
+    for (const c of s.version.mock.calls) expect(c[1]).toMatchObject({ fresh: true, platform: 'win32' })
+    expect(s.spawn).not.toHaveBeenCalled()
+    expect(s.probe).not.toHaveBeenCalled()
+  })
+
+  it("agents-doctor with nothing registered checks the catalog's launch command, and takes a bare ext id", async () => {
+    const s = setup({ registrations: [CUSTOM] })
+    const r = await s.as(s.person, 'agents-doctor', { agent: 'opencode' })
+    expect(r.body).toEqual({ agentId: 'opencode', checks: [{ command: 'opencode', installed: true, version: '1.5.27', min: null, refusal: null }] })
+    expect(s.version.mock.calls[0][0]).toMatchObject({ command: 'opencode', args: ['acp'] })
+    const custom = await s.as(s.person, 'agents-doctor', { agent: 'ext_00c0ffee' })
+    expect(custom.body).toMatchObject({ agentId: 'custom.ext_00c0ffee', checks: [{ registrationId: 'ext_00c0ffee', command: '/opt/x', installed: true }] })
+    expect((await s.as(s.person, 'agents-doctor', { agent: 'ext_99999999' })).status).toBe(404)
+  })
+
+  it('agents-doctor of a program not found says NOT_INSTALLED and asks it nothing', async () => {
+    const s = setup({ registrations: [AGY], installed: false })
+    const r = await s.as(s.person, 'agents-doctor', { agent: 'google-antigravity' })
+    const check = (r.body as { checks: Array<Record<string, unknown>> }).checks[0]
+    expect(check).toMatchObject({ registrationId: 'ext_0a1b2c3d', command: 'agy', installed: false, version: null, min: null })
+    expect(String(check.refusal)).toContain('NOT_INSTALLED')
+    expect(s.version).not.toHaveBeenCalled()
+  })
+
+  it('agents-doctor --probe from an agent session, an MCP client or a plugin is 403, and nothing is started', async () => {
+    const s = setup({ registrations: [AGY] })
+    for (const caller of [{ sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'mcp' as const }, { sessionId: '', role: 'plugin' as const }]) {
+      const r = await s.as(caller, 'agents-doctor', { agent: 'google-antigravity', probe: true })
+      expect(r.status, JSON.stringify(caller)).toBe(403)
+      expect(JSON.stringify(r.body)).toContain('is for a person')
+    }
+    noneStarted(s)
+  })
+
+  it("agents-doctor --probe from a person's shell or the app probes each registration in a folder of its own", async () => {
+    const s = setup({ registrations: [AGY] })
+    for (const caller of [s.person, { sessionId: APP_CALLER }]) {
+      const r = await s.as(caller, 'agents-doctor', { agent: 'google-antigravity', probe: true })
+      expect(r.status).toBe(200)
+      expect((r.body as { checks: Array<Record<string, unknown>> }).checks[0]).toMatchObject({
+        registrationId: 'ext_0a1b2c3d',
+        probe: { ok: true, agent: { name: 'agy' }, cliVersion: '1.5.27' }
+      })
+    }
+    expect(s.probe).toHaveBeenCalledTimes(2)
+    expect(s.probe.mock.calls[0][0]).toMatchObject({ reviewer: { command: 'agy', args: ['acp'], preset: 'antigravity' }, cwd: 'D:/tmp/probe', platform: 'win32' })
+  })
+
+  it('agents-check-record is the app’s own step: a shell, an agent session, an MCP client, a plugin and an app session are all 403', async () => {
+    const s = setup({ registrations: [AGY] })
+    const args = { id: 'ext_0a1b2c3d', clear: true }
+    for (const caller of [s.person, { sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'mcp' as const }, { sessionId: '', role: 'plugin' as const }, { sessionId: 'sess_app', role: 'app' as const }]) {
+      expect((await s.as(caller, 'agents-check-record', args)).status, JSON.stringify(caller)).toBe(403)
+    }
+    expect((await s.as({ sessionId: '', role: 'app' }, 'agents-check-record', args)).status).toBe(200)
+    noneStarted(s)
+  })
+
+  it('a registration list that cannot be read answers 409 naming the file', async () => {
+    const s = setup({
+      settings: async () => {
+        throw new RepairNeeded('app-settings.json is not a valid settings file; open Astera to repair it', 'app-settings.json')
+      }
+    })
+    const r = await s.as(s.person, 'agents-list')
+    expect(r.status).toBe(409)
+    expect(r.body).toMatchObject({ repair: 'app-settings.json' })
+  })
+
+  it('without the Host’s agents, the three answer 409', async () => {
+    const deps = makeDeps()
+    for (const cmd of ['agents-list', 'agents-inspect', 'agents-doctor', 'agents-eligible', 'agents-matrix']) expect((await handleCommand(deps, { sessionId: '', role: 'cli' }, cmd, { agent: 'opencode' })).status, cmd).toBe(409)
+  })
+
+  // A Job and two Runs of it, the first one coordinated by coordE (agents-eligible and agents-matrix)
+  const withRuns = (s: ReturnType<typeof setup>, boxed: boolean, extra: Partial<OrchState> = {}) =>
+    s.deps.setState({
+      ...s.deps.getState(),
+      jobs: [{ id: 'jE', objective: 'o', cwd: 'D:/p', createdAt: NOW, ...(boxed ? { sandboxed: true } : {}) } as never],
+      runs: [
+        { id: 'rE', jobId: 'jE', ordinal: 1, createdAt: NOW, coordinatorSessionId: 'coordE' } as never,
+        { id: 'rOther', jobId: 'jE', ordinal: 2, createdAt: NOW } as never
+      ],
+      ...extra
+    })
+
+  // Universal agents Task 9: agents-eligible, who may take which role in a Run
+  describe('agents-eligible', () => {
+    type Row = { agentId: string; role: string; ref: string; eligible: boolean; status: string; reason?: string; kind?: string }
+
+    it('lists worker, reviewer and coordinator per account and registration, starting nothing, for any reader', async () => {
+      const s = setup({ registrations: [AGY, CUSTOM] })
+      for (const caller of [s.person, { sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'mcp' as const }]) {
+        const r = await s.as(caller, 'agents-eligible')
+        expect(r.status).toBe(200)
+        const rows = r.body as Row[]
+        expect(new Set(rows.map((x) => x.role))).toEqual(new Set(['worker', 'reviewer', 'coordinator']))
+        expect(rows.find((x) => x.agentId === 'codex' && x.role === 'worker')).toMatchObject({ ref: 'acc1', eligible: true, status: 'supported' })
+        expect(rows.find((x) => x.ref === 'ext_00c0ffee' && x.role === 'reviewer')).toMatchObject({ agentId: 'custom.ext_00c0ffee', eligible: true, status: 'unverified' })
+        // An internal reader of agents-list gets the plain rows: no state, found or lastCheck rides into the entries
+        expect(JSON.stringify(rows)).not.toMatch(/"(state|found|foundAt|lastCheck)"/)
+      }
+      noneStarted(s)
+    })
+
+    // Universal agents Task 18 ruling: the answer says why a status is short of supported
+    it('an unverified reviewer carries the catalog reason for its status, a supported one none', async () => {
+      const s = setup({ registrations: [CUSTOM] })
+      const rows = (await s.as(s.person, 'agents-eligible', { role: 'reviewer' })).body as (Row & { statusReason?: string })[]
+      const custom = rows.find((x) => x.ref === 'ext_00c0ffee')!
+      expect(custom).toMatchObject({ eligible: true, status: 'unverified', statusReason: 'contract tests only' })
+      expect(custom.reason).toBeUndefined()
+      const codex = rows.find((x) => x.ref === 'acc1')!
+      expect(codex).toMatchObject({ eligible: true, status: 'supported' })
+      expect('statusReason' in codex).toBe(false)
+    })
+
+    it('--role narrows to one role and an unknown or interactive role is 400', async () => {
+      const s = setup({ registrations: [AGY] })
+      const r = await s.as(s.person, 'agents-eligible', { role: 'coordinator' })
+      expect((r.body as Row[]).every((x) => x.role === 'coordinator')).toBe(true)
+      expect((r.body as Row[]).filter((x) => x.eligible && x.kind !== 'chat').map((x) => x.agentId)).toEqual(['codex', 'google-antigravity'])
+      for (const role of ['interactive', 'nope']) expect((await s.as(s.person, 'agents-eligible', { role })).status, role).toBe(400)
+    })
+
+    it('a Run of a sandboxed Job rules every external instance out with the sandbox reason, and an unknown Run is 404', async () => {
+      const s = setup({ registrations: [AGY, CUSTOM] })
+      await withRuns(s, true)
+      const r = await s.as(s.person, 'agents-eligible', { run: 'rE', role: 'worker' })
+      const rows = r.body as Row[]
+      const ext = rows.filter((x) => x.ref.startsWith('ext_'))
+      expect(ext).toHaveLength(2)
+      for (const x of ext) expect(x).toMatchObject({ eligible: false, reason: expect.stringMatching(/sandbox/) })
+      expect(rows[0].eligible).toBe(true)
+      expect((await s.as(s.person, 'agents-eligible', { run: 'rNope' })).status).toBe(404)
+      // Without --run the Job's sandbox is not in question
+      expect((await s.as(s.person, 'agents-eligible', { role: 'worker' })).body as Row[]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ ref: 'ext_00c0ffee', eligible: true })])
+      )
+    })
+
+    it('a sandboxed caller session cannot delegate work to an external agent', async () => {
+      const s = setup({ registrations: [CUSTOM] })
+      Object.assign(s.deps, { sessionSandboxed: (id: string) => id === 'boxed' })
+      const worker = async (sessionId: string) =>
+        ((await s.as({ sessionId, role: 'cli' }, 'agents-eligible', { role: 'worker' })).body as Row[]).find((x) => x.ref === 'ext_00c0ffee')
+      expect(await worker('boxed')).toMatchObject({ eligible: false, reason: expect.stringMatching(/sandbox/) })
+      expect(await worker('free')).toMatchObject({ eligible: true })
+    })
+
+    it("a worker session reads only a Run it works on; its own Run, a coordinator and a person are not refused", async () => {
+      const s = setup({ registrations: [CUSTOM] })
+      await withRuns(s, false, {
+        tasks: [{ id: 'tE', runId: 'rE', title: 't', spec: 's', deps: [], status: 'running', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW } as never],
+        dispatches: [{ id: 'dE', taskId: 'tE', sessionId: 'workE', cwd: 'D:/p', startedAt: NOW } as never]
+      })
+      const refused = await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-eligible', { run: 'rOther' })
+      expect(refused.status).toBe(403)
+      expect(JSON.stringify(refused.body)).toContain('run rOther is not a Run this session works on')
+      expect((await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-eligible', { run: 'rE' })).status).toBe(200)
+      expect((await s.as({ sessionId: 'coordE', role: 'cli' }, 'agents-eligible', { run: 'rOther' })).status).toBe(200)
+      expect((await s.as(s.person, 'agents-eligible', { run: 'rOther' })).status).toBe(200)
+    })
+
+    // A Job with no Run yet is no Run id: a worker naming it is out of scope, as for a Run it does not work on
+    it('a worker session naming a Job with no Run yet is refused PERMISSION_DENIED', async () => {
+      const s = setup({ registrations: [CUSTOM] })
+      await withRuns(s, false, {
+        jobs: [
+          { id: 'jE', objective: 'o', cwd: 'D:/p', createdAt: NOW } as never,
+          { id: 'jUnrun', objective: 'o', cwd: 'D:/p', createdAt: NOW } as never
+        ],
+        tasks: [{ id: 'tE', runId: 'rE', title: 't', spec: 's', deps: [], status: 'running', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW } as never],
+        dispatches: [{ id: 'dE', taskId: 'tE', sessionId: 'workE', cwd: 'D:/p', startedAt: NOW } as never]
+      })
+      const refused = await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-eligible', { run: 'jUnrun' })
+      expect(refused.status).toBe(403)
+      expect(JSON.stringify(refused.body)).toContain('run jUnrun is not a Run this session works on')
+      expect((await s.as(s.person, 'agents-eligible', { run: 'jUnrun' })).status).toBe(200)
+    })
+  })
+
+  // Universal agents Task 19: agents-matrix, every coordinator and worker as a directed pair, with what shows each ran
+  describe('agents-matrix', () => {
+    type Pair = { coordinator: string; worker: string; status: string; reason?: string; verified: string }
+    type Matrix = { pairs: Pair[]; triples: Array<{ reviewer: string }>; counts: Record<string, number>; roles: Record<string, Record<string, number>> }
+    const pair = (m: Matrix, c: string, w: string) => m.pairs.find((p) => p.coordinator === c && p.worker === w)
+
+    it('answers every pair of the agents, starting nothing, for any reader', async () => {
+      const s = setup({ registrations: [AGY, CUSTOM] })
+      for (const caller of [s.person, { sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'mcp' as const }]) {
+        const r = await s.as(caller, 'agents-matrix')
+        expect(r.status).toBe(200)
+        const m = r.body as Matrix
+        // Every row of agents-list is a coordinator and a worker, none left out
+        expect(m.pairs).toHaveLength(8 * 8)
+        // makeDeps' one account is a Codex account: claude has none, and its pairs say so
+        expect(pair(m, 'claude', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: AUTH_REQUIRED/) })
+        // Antigravity coordinates from its terminal session: its pair follows the worker side, and release step 3's real
+        // run run_b1bad5c82ad2c7ef (Antigravity coordinating, Codex working, OpenCode reviewing) is recorded for it
+        expect(pair(m, 'google-antigravity', 'codex')).toMatchObject({ status: 'eligible', verified: 'real-account' })
+        expect(pair(m, 'custom.ext_00c0ffee', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: /) })
+        expect(pair(m, 'codex', 'custom.ext_00c0ffee')).toMatchObject({ status: 'eligible', verified: 'contract' })
+        // codex coordinates codex, google-antigravity and the custom agent; the contract suite drove all three (the ACP
+        // ones with the fake ACP agent, recorded as the class `acp`); the claude-coordinated real-account runs (PoC-A and
+        // release step 3's) need a claude account this setup has none of. Antigravity coordinates the same three: its run
+        // with Codex is recorded, the other two are not
+        expect(m.counts).toEqual({ eligiblePairs: 6, contractPassed: 3, realPassed: 1, unverified: 2 })
+        expect(m.triples).toHaveLength(6 * 3)
+        // Each role over the eligible agents, from their role evidence
+        expect(m.roles).toEqual({
+          coordinator: { eligible: 2, realAccount: 1, contract: 1, unverified: 0 },
+          worker: { eligible: 3, realAccount: 2, contract: 2, unverified: 0 },
+          reviewer: { eligible: 3, realAccount: 1, contract: 2, unverified: 0 }
+        })
+      }
+      noneStarted(s)
+    })
+
+    it('--run reads the Run’s sandbox, an unknown Run is 404, and a worker session reads only a Run it works on', async () => {
+      const s = setup({ registrations: [AGY] })
+      await withRuns(s, true, {
+        tasks: [{ id: 'tE', runId: 'rE', title: 't', spec: 's', deps: [], status: 'running', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW } as never],
+        dispatches: [{ id: 'dE', taskId: 'tE', sessionId: 'workE', cwd: 'D:/p', startedAt: NOW } as never]
+      })
+      const m = (await s.as(s.person, 'agents-matrix', { run: 'rE' })).body as Matrix
+      expect(pair(m, 'codex', 'google-antigravity')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^worker: .*sandbox/) })
+      // codex and Antigravity (a terminal coordinator) each coordinate codex
+      expect(m.counts.eligiblePairs).toBe(2)
+      expect(pair((await s.as(s.person, 'agents-matrix')).body as Matrix, 'codex', 'google-antigravity')).toMatchObject({ status: 'eligible' })
+      expect((await s.as(s.person, 'agents-matrix', { run: 'rNope' })).status).toBe(404)
+      const refused = await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-matrix', { run: 'rOther' })
+      expect(refused.status).toBe(403)
+      expect((await s.as({ sessionId: 'workE', role: 'cli' }, 'agents-matrix', { run: 'rE' })).status).toBe(200)
+      noneStarted(s)
+    })
+  })
+})
+
+describe('handleCommand — caller scope on collaboration reads', () => {
+  const seeded = (): OrchState =>
+    ({
+      ...emptyState(),
+      jobs: [
+        { id: 'jA', objective: 'o', cwd: 'D:/p', createdAt: NOW },
+        { id: 'jB', objective: 'o', cwd: 'D:/p', createdAt: NOW }
+      ],
+      runs: [
+        { id: 'rA', jobId: 'jA', ordinal: 1, createdAt: NOW, coordinatorSessionId: 'coordA' },
+        { id: 'rB', jobId: 'jB', ordinal: 1, createdAt: NOW }
+      ],
+      tasks: [
+        { id: 'tA', runId: 'rA', title: 'Task A', spec: 's', deps: [], status: 'running', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW },
+        { id: 'tB', runId: 'rB', title: 'Secret B', spec: 's', deps: [], status: 'running', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+      ],
+      dispatches: [
+        { id: 'dA', taskId: 'tA', sessionId: 'workA', cwd: 'D:/p', startedAt: NOW },
+        { id: 'dB', taskId: 'tB', sessionId: 'workB', cwd: 'D:/p', startedAt: NOW }
+      ]
+    }) as unknown as OrchState
+  const as = (sessionId: string, role: 'cli' | 'mcp' | 'app' | undefined, cmd: string, args: Record<string, unknown>) =>
+    handleCommand(makeDeps(seeded()), role ? { sessionId, role } : { sessionId }, cmd, args)
+  const taskMsg = (id: string) => `task ${id} is not in a Run this session works on`
+  const runMsg = (id: string) => `run ${id} is not a Run this session works on`
+
+  it('a coordinator of run A reads its own Task', async () => {
+    expect((await as('coordA', 'cli', 'tasks-get', { id: 'tA' })).status).toBe(200)
+  })
+  it("a worker of run A asking for run B's Task is refused 403 with no Task fields", async () => {
+    for (const [cmd, args] of [['tasks-get', { id: 'tB' }], ['tasks-output', { id: 'tB' }], ['dispatch-show', { task: 'tB' }], ['worker-read', { dispatch: 'dB' }]] as const) {
+      const r = await as('workA', 'cli', cmd, args)
+      expect(r.status, cmd).toBe(403)
+      expect(r.body, cmd).toEqual({ error: taskMsg('tB') })
+    }
+  })
+  it("a worker is refused another Run's changed files and diff", async () => {
+    for (const [cmd, args] of [['runs-changed-files', { id: 'rB' }], ['runs-diff', { id: 'rB', file: 'x' }]] as const) {
+      const r = await as('workA', 'cli', cmd, args)
+      expect(r.status, cmd).toBe(403)
+      expect(r.body, cmd).toEqual({ error: runMsg('rB') })
+    }
+  })
+  it('a worker still reads its own Run, and an unknown id keeps its not-found answer', async () => {
+    expect((await as('workA', 'cli', 'tasks-get', { id: 'tA' })).status).toBe(200)
+    expect((await as('workA', 'cli', 'dispatch-show', { task: 'tA' })).status).toBe(200)
+    expect((await as('workA', 'cli', 'tasks-get', { id: 'nope' })).status).toBe(404)
+    expect((await as('workA', 'cli', 'tasks-output', { id: 'nope' })).status).toBe(404)
+    expect((await as('workA', 'cli', 'runs-changed-files', { id: 'nope' })).status).not.toBe(403)
+  })
+  it('a person, a coordinator, a plain agent session and MCP read any Run as before (ADR-UA-11)', async () => {
+    for (const [sid, role] of [['', 'cli'], ['', 'app'], ['coordA', 'cli'], ['plain', 'cli'], ['', 'mcp'], ['plain', undefined]] as const) {
+      expect((await as(sid, role, 'tasks-get', { id: 'tB' })).status, `${sid}/${role}`).toBe(200)
+      expect((await as(sid, role, 'dispatch-show', { task: 'tB' })).status, `${sid}/${role}`).toBe(200)
+      expect((await as(sid, role, 'runs-changed-files', { id: 'rB' })).status, `${sid}/${role}`).not.toBe(403)
+    }
+  })
+})
+
+// Release step 2, Task 2: a Job coordinated by a registered Antigravity or OpenCode agent instead of an account, its Claude
+// or Codex work on one worker account. Nothing is started here: the start is the Host's, once the Job runs.
+describe('run-create --coordinator-agent and --worker-account', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const AGY: ExternalReviewer = { id: 'ext_agy', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+  const ACP: ExternalReviewer = { id: 'ext_acp', name: 'My agent', command: '/opt/x', args: ['--acp'] }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  const base = { objective: 'o', cwd: 'D:/p' }
+  const setup = (o: { agents?: false; terminals?: false; cannotStart?: true; sandboxed?: string; chat?: { mcp?: McpAccess; canStart?: boolean }; chatIneligible?: true } = {}) => {
+    const create = vi.fn(async () => {
+      throw new Error('nothing may be started')
+    })
+    const deps = Object.assign(makeDeps(), {
+      // Task 8: the Host's chat sessions, a Host that can start a chat coordinator, and the MCP access setting
+      acpSessions: { create, rows: () => [], has: () => false, record: () => undefined, gate: {} },
+      canStartChatCoordinator: o.chat?.canStart ?? true,
+      mcpAccess: async () => o.chat?.mcp ?? ('control' as McpAccess),
+      listAccounts: () => [
+        { id: 'acc_c', label: 'c', provider: 'claude' as const },
+        { id: 'acc_x', label: 'x', provider: 'codex' as const }
+      ],
+      ...(o.agents === false
+        ? {}
+        : {
+            agents: ((real) =>
+              o.chatIneligible !== true
+                ? real
+                : {
+                    ...real,
+                    // The list reads ext_acp as an agent with no chat coordinator path (a catalog row whose entry says so)
+                    command: async (c: Parameters<typeof real.command>[0]) => {
+                      const r = await real.command(c)
+                      if (c.cmd !== 'agents-list' || r.status !== 200) return r
+                      const rows = (r.body as { agentId: string; instances: { kind: string; id?: string }[] }[]).map((row) =>
+                        row.instances.some((i) => i.kind === 'external' && i.id === 'ext_acp') ? { ...row, agentId: 'claude' } : row
+                      )
+                      return { ...r, body: rows }
+                    }
+                  })(createHostAgents({
+              checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+              registrations: async () => [AGY, ACP],
+              platform: 'win32',
+              env: () => ({}),
+              spawn: () => {
+                throw new Error('nothing may be started')
+              },
+              clientVersion: 'test',
+              launch: OPEN_GATE,
+              trusted: async (all) => new Set(all.map((r) => r.id))
+            }))
+          }),
+      ...(o.terminals === false ? {} : { agentTerminals: { create, list: () => [] } }),
+      ...(o.cannotStart === true ? { canStartAgentCoordinator: false } : {}),
+      ...(o.sandboxed !== undefined ? { sessionSandboxed: (id: string) => id === o.sandboxed } : {})
+    })
+    const as = (caller: Caller, args: Record<string, unknown>, cmd = 'run-create') => handleCommand(deps, caller, cmd, args)
+    return { deps, as, create }
+  }
+  const said = (r: { status: number; body: unknown }) => [r.status, (r.body as { error?: string }).error]
+
+  it('run-create with --coordinator-agent makes a Job with that agent and worker account', async () => {
+    const { deps, as, create } = setup()
+    const r = await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    const job = deps.getState().jobs[0]
+    expect(job).toMatchObject({ coordinatorAgentId: 'ext_agy', workerAccountId: 'acc_c' })
+    expect(job.coordinatorAccountId).toBeUndefined()
+    // A Codex worker account, and none at all (the agent then hands work only to registered agents)
+    expect((await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_x' })).status).toBe(200)
+    expect((await as(person, { ...base, coordinatorAgent: 'ext_agy' })).status).toBe(200)
+    expect(deps.getState().jobs.slice(1).map((j) => [j.coordinatorAgentId, j.workerAccountId])).toEqual([
+      ['ext_agy', 'acc_x'],
+      ['ext_agy', undefined]
+    ])
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  // R2-a: the two fields are public, so `jobs create` answers them and a script reads them through jobs-get
+  it('jobs create takes the two flags and answers them in the public Job', async () => {
+    const { as } = setup()
+    const r = await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' }, 'jobs-create')
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(publicFor('jobs-create', r.body)).toMatchObject({ coordinatorAgentId: 'ext_agy', workerAccountId: 'acc_c', pendingStart: true })
+    expect(publicFor('jobs-get', r.body)).toMatchObject({ coordinatorAgentId: 'ext_agy', workerAccountId: 'acc_c' })
+  })
+
+  // Fix round 1: jobs create reaches the same checks as run-create (it is run-create with --auto), so it refuses alike
+  it('jobs create with an agent coordinator refuses as run-create does, and makes no Job', async () => {
+    const { deps, as } = setup()
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', coordinatorAccount: 'acc_c' }, 'jobs-create'))).toEqual([
+      400,
+      '--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider'
+    ])
+    expect(said(await as(person, { ...base, workerAccount: 'acc_c' }, 'jobs-create'))).toEqual([400, '--worker-account goes with --coordinator-agent'])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_acp' }, 'jobs-create'))).toEqual([
+      409,
+      'ext_acp cannot coordinate: no terminal session: this agent coordinates from a chat session'
+    ])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_nope' }, 'jobs-create'))).toEqual([
+      400,
+      'acc_nope is not a Claude or Codex account'
+    ])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('jobs-create from the app carries coordinatorLimitResume to the Job, hides it from the public Job, and refuses any other caller', async () => {
+    const { deps, as } = setup()
+    const app = { sessionId: '', role: 'app' as const }
+    const r = await as(app, { ...base, coordinatorAgent: 'ext_agy', coordinatorLimitResume: { prompt: 'go on' } }, 'jobs-create')
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(deps.getState().jobs[0].coordinatorLimitResume).toEqual({ prompt: 'go on' })
+    // The Job as a script reads it (jobs create, jobs get, run-create) does not carry the app's own choice
+    expect(publicFor('jobs-create', r.body)).not.toHaveProperty('coordinatorLimitResume')
+    expect(publicFor('jobs-get', deps.getState().jobs[0])).not.toHaveProperty('coordinatorLimitResume')
+    expect(publicFor('jobs-get', deps.getState().jobs[0])).toMatchObject({ coordinatorAgentId: 'ext_agy' })
+    for (const caller of [person, { sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: '', role: 'controller' as const }]) {
+      const refused = await as(caller, { ...base, coordinatorAgent: 'ext_agy', coordinatorLimitResume: {} }, 'jobs-create')
+      expect(refused.status).toBe(403)
+    }
+    expect(deps.getState().jobs).toHaveLength(1)
+  })
+
+  it('refuses --worker-account without --coordinator-agent (1)', async () => {
+    const { deps, as } = setup()
+    expect(said(await as(person, { ...base, workerAccount: 'acc_c' }))).toEqual([400, '--worker-account goes with --coordinator-agent'])
+    expect(said(await as(person, { ...base, coordinatorAccount: 'acc_c', workerAccount: 'acc_c' }))).toEqual([400, '--worker-account goes with --coordinator-agent'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses --coordinator-agent beside --coordinator-account or --coordinator-provider (2)', async () => {
+    const { deps, as } = setup()
+    const message = '--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider'
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', coordinatorAccount: 'acc_c' }))).toEqual([400, message])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', coordinatorProvider: 'claude' }))).toEqual([400, message])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses --coordinator-agent beside --agent-profile (3)', async () => {
+    const { deps, as } = setup()
+    const message = 'an Antigravity or OpenCode coordinator takes --worker-account, not --agent-profile'
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', agentProfileId: 'Reviewer' }))).toEqual([400, message])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', agentProfile: 'Reviewer' }, 'jobs-create'))).toEqual([400, message])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses --coordinator-agent where no Host starts agent terminals (4)', async () => {
+    const { deps, as } = setup({ terminals: false })
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'an Antigravity or OpenCode coordinator is started by the Astera Host'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses --coordinator-agent where the Host has terminals but cannot start an agent coordinator (final review M2)', async () => {
+    const { deps, as } = setup({ cannotStart: true })
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'an Antigravity or OpenCode coordinator is started by the Astera Host'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses an id that is no registered agent able to coordinate, and one that cannot coordinate (5)', async () => {
+    const { deps, as } = setup()
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_nope' }))).toEqual([400, 'ext_nope is not a registered agent that can coordinate'])
+    // An account coordinates as --coordinator-account, not as an agent
+    expect(said(await as(person, { ...base, coordinatorAgent: 'acc_c' }))).toEqual([400, 'acc_c is not a registered agent that can coordinate'])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_acp' }))).toEqual([
+      409,
+      'ext_acp cannot coordinate: no terminal session: this agent coordinates from a chat session'
+    ])
+    expect(deps.getState().jobs).toEqual([])
+    // Without the Host's agents, nothing can be checked
+    const bare = setup({ agents: false })
+    expect(said(await bare.as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'the agents are answered by the Astera Host'])
+  })
+
+  it('makes a Job whose agent coordinates from a chat (chat kind)', async () => {
+    const { deps, as, create } = setup()
+    const r = await as(person, { ...base, coordinatorAgent: 'ext_acp', coordinatorKind: 'chat', workerAccount: 'acc_c' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(deps.getState().jobs[0]).toMatchObject({ coordinatorAgentId: 'ext_acp', coordinatorAgentKind: 'chat', workerAccountId: 'acc_c' })
+    // Antigravity too
+    expect((await as(person, { ...base, coordinatorAgent: 'ext_agy', coordinatorKind: 'chat' })).status).toBe(200)
+    expect(deps.getState().jobs[1]).toMatchObject({ coordinatorAgentId: 'ext_agy', coordinatorAgentKind: 'chat' })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('a chat coordinator that is not eligible is refused with the chat wording', async () => {
+    const { deps, as } = setup({ chatIneligible: true })
+    const chat = { ...base, coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' }
+    expect(said(await as(person, chat))).toEqual([409, 'ext_acp cannot coordinate from a chat: Claude and Codex coordinate from their own sessions'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('a chat Job is refused as MCP access not control when the setting cannot be read', async () => {
+    const { deps, as } = setup()
+    deps.mcpAccess = async () => {
+      throw new Error('app-settings.json is unreadable')
+    }
+    const r = await as(person, { ...base, coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' })
+    expect([r.status, (r.body as { error: string }).error]).toEqual([
+      409,
+      'a chat coordinator uses the Astera tools, which need MCP access "Read and control" in Astera Settings (CLI tab)'
+    ])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('terminal kind is the default and is stored as nothing', async () => {
+    const { deps, as } = setup()
+    const r = await as(person, { ...base, coordinatorAgent: 'ext_agy', coordinatorKind: 'terminal' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(deps.getState().jobs[0].coordinatorAgentId).toBe('ext_agy')
+    expect(deps.getState().jobs[0]).not.toHaveProperty('coordinatorAgentKind')
+  })
+
+  it('refuses chat kind without MCP control, from a paired computer, on a Host that cannot start it, and for a bad value', async () => {
+    const chat = { ...base, coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' }
+    const mcp = 'a chat coordinator uses the Astera tools, which need MCP access "Read and control" in Astera Settings (CLI tab)'
+    const read = setup({ chat: { mcp: 'read' } })
+    expect(said(await read.as(person, chat))).toEqual([409, mcp])
+    expect(said(await setup({ chat: { mcp: 'off' } }).as(person, chat))).toEqual([409, mcp])
+    expect(read.deps.getState().jobs).toEqual([])
+    const ok = setup()
+    expect(said(await ok.as({ sessionId: '', role: 'controller' }, chat))).toEqual([
+      403,
+      'a chat coordinator is chosen on the computer that runs it, not from a paired computer'
+    ])
+    const cannot = setup({ chat: { canStart: false } })
+    expect(said(await cannot.as(person, chat))).toEqual([409, 'a chat coordinator is started by the Astera Host'])
+    expect(said(await ok.as(person, { ...chat, coordinatorKind: 'x' }))).toEqual([400, '--coordinator-kind is chat or terminal'])
+    expect(said(await ok.as(person, { ...base, coordinatorKind: 'chat' }))).toEqual([400, '--coordinator-kind goes with --coordinator-agent'])
+    expect(
+      said(await ok.as({ sessionId: '', role: 'app' }, { ...chat, coordinatorLimitResume: {} }))
+    ).toEqual([400, 'coordinatorLimitResume is for an Antigravity terminal coordinator'])
+    for (const t of [read, cannot, ok]) expect(t.deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses a worker account that is not a Claude or Codex account (6)', async () => {
+    const { deps, as } = setup()
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_nope' }))).toEqual([400, 'acc_nope is not a Claude or Codex account'])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c,acc_x' }))).toEqual([400, 'acc_c,acc_x is not a Claude or Codex account'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('refuses either flag given with no value, rather than making a Job without it', async () => {
+    const { deps, as } = setup()
+    expect(said(await as(person, { ...base, coordinatorAgent: true }))).toEqual([400, "--coordinator-agent needs a value: a registered agent's ext_ id (from `agents list`)"])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', workerAccount: '' }))).toEqual([400, '--worker-account needs a value: an account id (from `accounts list`)'])
+    expect(deps.getState().jobs).toEqual([])
+  })
+
+  it('run-create with --coordinator-agent from an agent session records no external coordinator', async () => {
+    const { deps, as } = setup()
+    const agent: Caller = { sessionId: 'sess_agent', role: 'cli' }
+    const r = await as(agent, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    const run = deps.getState().runs[0]
+    expect(run).toBeDefined()
+    expect(run.externalCoordinatorSessionId).toBeUndefined()
+    // Without one, the calling session drives its Run, as before
+    await as(agent, base)
+    expect(deps.getState().runs[1].externalCoordinatorSessionId).toBe('sess_agent')
+  })
+
+  it('run-create from a sandboxed caller refuses --coordinator-agent', async () => {
+    const { deps, as } = setup({ sandboxed: 'boxed' })
+    const r = await as({ sessionId: 'boxed', role: 'cli' }, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' })
+    expect(said(r)).toEqual([409, 'a sandboxed session cannot start an Antigravity or OpenCode coordinator'])
+    expect(deps.getState().jobs).toEqual([])
+    // A session outside the sandbox is not refused
+    expect((await as({ sessionId: 'free', role: 'cli' }, { ...base, coordinatorAgent: 'ext_agy' })).status).toBe(200)
+  })
+})
+
+// Release step 2, Task 3: a Job coordinated by an Antigravity or OpenCode agent hands each Run to that agent wherever an
+// account coordinator's Job hands it to the account: '실행' and the ▶ (run-start), a fire (run-spawn) and runs resume.
+// The Host opens it as an agent terminal session, so the slot holds an agt_ id; the command layer only sends `agentId`.
+describe('an agent coordinator is started where an account coordinator is', () => {
+  const AGY: ExternalReviewer = { id: 'ext_agy', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
+  const ACP: ExternalReviewer = { id: 'ext_acp', name: 'My agent', command: '/opt/x', args: ['--acp'] }
+  const AGT = 'agt_0123456789ab'
+  const person = { sessionId: '', role: 'cli' as const }
+  const setup = () => {
+    const made: string[] = []
+    const discarded: string[] = []
+    const stopped: string[] = []
+    const startCoordinator = vi.fn(async (_a: Parameters<NonNullable<OrchServerDeps['startCoordinator']>>[0]) => ({ sessionId: AGT }))
+    const mcp = { access: 'control' as McpAccess }
+    const deps = Object.assign(makeDeps(), {
+      listAccounts: () => [{ id: 'acc_c', label: 'c', provider: 'claude' as const }],
+      acpSessions: { create: vi.fn(), rows: () => [], has: () => false, record: () => undefined, gate: {} },
+      canStartChatCoordinator: true,
+      mcpAccess: async () => mcp.access,
+      agents: createHostAgents({
+        checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+        registrations: async () => [AGY, ACP],
+        platform: 'win32',
+        env: () => ({}),
+        spawn: () => {
+          throw new Error('nothing may be started')
+        },
+        clientVersion: 'test',
+        launch: OPEN_GATE,
+        trusted: async (all) => new Set(all.map((r) => r.id))
+      }),
+      // The Host's agent terminals: the command layer reaches them only through startCoordinator and stopCoordinator
+      agentTerminals: {
+        create: vi.fn(async (): Promise<HostSession> => {
+          throw new Error('the command layer opens no terminal itself')
+        }),
+        list: () => [],
+        stop: vi.fn(async () => ({ via: 'killed' as const }))
+      },
+      makeRunWorktree: async (a: { repoPath: string; name: string }) => {
+        made.push(a.name)
+        return `D:/wt/${a.name}`
+      },
+      discardRunWorktree: async (p: string) => {
+        discarded.push(p)
+        return { removed: true, inUse: false }
+      },
+      startCoordinator,
+      stopCoordinator: async (sessionId: string) => {
+        stopped.push(sessionId)
+      }
+    })
+    return Object.assign(deps, { startCoordinator, made, discarded, stopped, mcp })
+  }
+  const as = (deps: OrchServerDeps, cmd: string, args: Record<string, unknown>) => handleCommand(deps, person, cmd, args)
+  /** A Job as New Run makes one for an agent: `auto`, waiting for '실행'. */
+  const agentJob = async (deps: OrchServerDeps, extra: Record<string, unknown> = {}): Promise<string> => {
+    const r = await as(deps, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c', ...extra })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    return (r.body as { id: string }).id
+  }
+  const exited = async (deps: OrchServerDeps, sessionId: string): Promise<void> => {
+    const released = coordinatorReleaseOf(deps.getState(), sessionId, 0)
+    if (released) await deps.setState(released.state)
+  }
+  const app = { sessionId: '', role: 'app' as const }
+  /** A Job as the app's New Run makes one: the person's own caller, the only one that may send coordinatorLimitResume. */
+  const appJob = async (deps: OrchServerDeps, extra: Record<string, unknown> = {}): Promise<string> => {
+    const r = await handleCommand(deps, app, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c', ...extra })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    return (r.body as { id: string }).id
+  }
+  /** What the n-th start sent, and that it sent no account and no sandbox. */
+  const sent = (deps: ReturnType<typeof setup>, n = 0) => {
+    const a = deps.startCoordinator.mock.calls[n][0] as Record<string, unknown>
+    expect(a).not.toHaveProperty('accountId')
+    expect(a).not.toHaveProperty('sandbox')
+    return a
+  }
+
+  it('run-create with coordinatorAgent and auto, as New Run sends it, starts the agent coordinator', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps)
+    // Nothing runs until '실행', as for an account
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    expect((await as(deps, 'run-start', { run: jobId })).status).toBe(200)
+    expect(deps.startCoordinator).toHaveBeenCalledTimes(1)
+    const a = sent(deps)
+    expect(a).toMatchObject({ runId: deps.getState().runs[0].id, cwd: 'D:/p', agentId: 'ext_agy' })
+    // The planning brief names the worker account as the only one
+    expect(a.brief).toContain('- Account: `--account acc_c`, the only Claude or Codex account you may use;')
+    expect(a.brief).not.toContain('accounts list --json')
+  })
+
+  it('starts a chat Job\'s coordinator with the chat brief and kind chat', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps, { coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' })
+    expect((await as(deps, 'run-start', { run: jobId })).status).toBe(200)
+    expect(deps.startCoordinator).toHaveBeenCalledTimes(1)
+    const a = sent(deps)
+    expect(a).toMatchObject({ runId: deps.getState().runs[0].id, cwd: 'D:/p', agentId: 'ext_acp', kind: 'chat' })
+    expect(a).not.toHaveProperty('limitResume')
+    expect(a.brief).toContain('delegate_task')
+    expect(a.brief).not.toContain('astera check')
+    expect(deps.getState().runs[0].coordinatorSessionId).toBe(AGT)
+  })
+
+  it('a chat Job\'s Run start is refused when MCP control was turned off since', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps, { coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' })
+    deps.mcp.access = 'read'
+    const r = await as(deps, 'run-start', { run: jobId })
+    expect([r.status, (r.body as { error: string }).error]).toEqual([
+      409,
+      'a chat coordinator uses the Astera tools, which need MCP access "Read and control" in Astera Settings (CLI tab)'
+    ])
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    expect(deps.made).toEqual([])
+    expect(deps.getState().jobs[0].pendingStart).toBe(true)
+  })
+
+  it('a chat Job\'s Run start with an unreadable MCP access setting is refused and drops its start mark', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps, { coordinatorAgent: 'ext_acp', coordinatorKind: 'chat' })
+    const ok = deps.mcpAccess
+    deps.mcpAccess = async () => {
+      throw new Error('app-settings.json is unreadable')
+    }
+    const r = await as(deps, 'run-start', { run: jobId })
+    expect(r.status).toBe(409)
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    expect(deps.getState().runs[0]?.coordinatorStartingAt).toBeUndefined()
+    // The ▶ is not blocked: once the setting reads again the start goes through
+    deps.mcpAccess = ok
+    expect((await as(deps, 'run-start', { run: deps.getState().runs[0]?.id ?? jobId })).status).toBe(200)
+    expect(deps.startCoordinator).toHaveBeenCalledTimes(1)
+  })
+
+  it('run-create from the app passes the choice to the agent coordinator start, and a scheduled Job\'s Run starts with it too', async () => {
+    const deps = setup()
+    const jobId = await appJob(deps, { coordinatorLimitResume: { prompt: '  go on  ' } })
+    expect(deps.getState().jobs[0].coordinatorLimitResume).toEqual({ prompt: 'go on' })
+    expect((await handleCommand(deps, app, 'run-start', { run: jobId })).status).toBe(200)
+    expect(sent(deps)).toMatchObject({ agentId: 'ext_agy', limitResume: { prompt: 'go on' } })
+    // Without a choice nothing is sent
+    const plain = setup()
+    await as(plain, 'run-start', { run: await agentJob(plain) })
+    expect(sent(plain)).not.toHaveProperty('limitResume')
+    // A scheduled Job's fire
+    const fired = setup()
+    const scheduled = await appJob(fired, { schedule: { kind: 'daily', time: '09:00' }, coordinatorLimitResume: {} })
+    await as(fired, 'run-start', { run: scheduled })
+    const f = await as(fired, 'run-spawn', { run: scheduled, unlessRunning: true })
+    expect(f.status, JSON.stringify(f.body)).toBe(200)
+    expect(fired.startCoordinator.mock.calls.length).toBeGreaterThan(0)
+    for (const [call] of fired.startCoordinator.mock.calls) expect(call).toMatchObject({ agentId: 'ext_agy', limitResume: {} })
+  })
+
+  it('run-create from an agent caller, or without a coordinator agent, with coordinatorLimitResume is refused', async () => {
+    const deps = setup()
+    for (const caller of [{ sessionId: 'sess_agent', role: 'cli' as const }, { sessionId: 'sess_x', role: 'app' as const }, { sessionId: '', role: 'controller' as const }, person]) {
+      const r = await handleCommand(deps, caller, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', coordinatorLimitResume: {} })
+      expect(r.status).toBe(403)
+    }
+    expect(deps.getState().jobs).toEqual([])
+    const noAgent = await handleCommand(deps, app, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorLimitResume: {} })
+    expect([noAgent.status, (noAgent.body as { error: string }).error]).toEqual([400, 'coordinatorLimitResume goes with a coordinator agent'])
+    const text = await handleCommand(deps, app, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', coordinatorLimitResume: { prompt: 5 } })
+    expect([text.status, (text.body as { error: string }).error]).toEqual([400, 'coordinatorLimitResume.prompt is text'])
+  })
+
+  it('run-start of a coordinator-agent Job starts the agent and attaches its agt_ session', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps)
+    expect((await as(deps, 'run-start', { run: jobId })).status).toBe(200)
+    const run = deps.getState().runs[0]
+    expect(run.coordinatorSessionId).toBe(AGT)
+    expect(run.coordinatorStartingAt).toBeUndefined()
+    expect(run.worktree).toBe(`D:/wt/${deps.made[0]}`)
+    const job = deps.getState().jobs[0]
+    expect(job).not.toHaveProperty('autoDispatch')
+    expect(job).not.toHaveProperty('pendingStart')
+    expect(sent(deps)).toMatchObject({ agentId: 'ext_agy' })
+    // The ▶ on the Run row once that session has gone: the agent again, on the same Run
+    await exited(deps, AGT)
+    deps.startCoordinator.mockResolvedValueOnce({ sessionId: 'agt_00000000000b' })
+    expect((await as(deps, 'run-start', { run: run.id })).status).toBe(200)
+    expect(sent(deps, 1)).toMatchObject({ runId: run.id, agentId: 'ext_agy' })
+    expect(deps.getState().runs[0].coordinatorSessionId).toBe('agt_00000000000b')
+    // A worker account Job without one: the brief says to delegate only
+    const bare = setup()
+    const bareJob = await agentJob(bare, { workerAccount: undefined })
+    await as(bare, 'run-start', { run: bareJob })
+    const bareRun = bare.getState().runs[0].id
+    expect(sent(bare).brief).toContain(`- Create each one with \`astera tasks delegate --run ${bareRun} --objective - --agent <ext_id>\``)
+    expect(sent(bare).brief).toContain('- Agent: a registered agent, never an account (accounts are refused).')
+    expect(sent(bare).brief).not.toContain('task-create')
+    // A hand-edited empty worker account is none, as an empty coordinator id is
+    const empty = setup()
+    const emptyJob = await agentJob(empty)
+    const es = empty.getState()
+    await empty.setState({ ...es, jobs: es.jobs.map((j) => ({ ...j, workerAccountId: '' })) })
+    await as(empty, 'run-start', { run: emptyJob })
+    expect(sent(empty).brief).toContain('- Agent: a registered agent, never an account (accounts are refused).')
+    expect(sent(empty).brief).not.toContain('--account')
+  })
+
+  it('a scheduled fire of a coordinator-agent Job hands the Run to the agent', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps, { schedule: { kind: 'daily', time: '09:00' } })
+    // '실행' on a schedule only arms it
+    expect((await as(deps, 'run-start', { run: jobId })).status).toBe(200)
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    const r = await as(deps, 'run-spawn', { run: jobId, unlessRunning: true })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    const run = deps.getState().runs.find((x) => x.jobId === jobId)!
+    expect(sent(deps)).toMatchObject({ runId: run.id, agentId: 'ext_agy' })
+    expect(run.coordinatorSessionId).toBe(AGT)
+    expect(run.coordinatorStartingAt).toBeUndefined()
+    // Driven by the agent, not by the app's placing
+    expect(run.autoDispatch).toBeUndefined()
+  })
+
+  it('runs resume of a paused coordinator-agent Run starts the agent again', async () => {
+    const deps = Object.assign(setup(), { resumeStopWaitMs: 60 })
+    const jobId = await agentJob(deps)
+    await as(deps, 'run-start', { run: jobId })
+    const runId = deps.getState().runs[0].id
+    expect((await as(deps, 'runs-stop', { id: runId })).body).toMatchObject({ paused: true, coordinatorStopped: true })
+    expect(deps.stopped).toEqual([AGT])
+    // While the stopped agent is still in its slot, a resume waits for it, then refuses and changes nothing
+    const before = deps.getState().runs[0]
+    expect((await as(deps, 'runs-resume', { id: runId })).status).toBe(409)
+    expect(deps.getState().runs[0]).toEqual(before)
+    await exited(deps, AGT)
+    deps.startCoordinator.mockResolvedValueOnce({ sessionId: 'agt_00000000000b' })
+    const r = await as(deps, 'runs-resume', { id: runId })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(deps.startCoordinator).toHaveBeenCalledTimes(2)
+    expect(sent(deps, 1)).toMatchObject({ runId, agentId: 'ext_agy' })
+    expect(sent(deps, 1).brief).toContain('TAKE STOCK BEFORE YOU START ANYTHING')
+    const run = deps.getState().runs[0]
+    expect(run.paused).toBeUndefined()
+    expect(run.coordinatorSessionId).toBe('agt_00000000000b')
+  })
+
+  // Review Focus 2: the registration was deleted, hidden or made a non-terminal one after the Job was made. The Host's
+  // agent terminals refuse the start (NOT_FOUND, UNSUPPORTED_AGENT), and the start fails as an account's does.
+  it('a coordinator-agent Job whose registration is gone refuses the start, says why and removes the fresh Run worktree', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps)
+    deps.startCoordinator.mockRejectedValueOnce(Object.assign(new Error('no agent is registered as ext_agy'), { code: 'NOT_FOUND' }))
+    const r = await as(deps, 'run-start', { run: jobId })
+    expect(r.status).toBe(400)
+    expect((r.body as { error: string }).error).toBe('could not start the coordinator: Error: no agent is registered as ext_agy')
+    expect(deps.made).toHaveLength(1)
+    expect(deps.discarded).toEqual([`D:/wt/${deps.made[0]}`])
+    // Nothing else changed: no Run, and '실행' is still there to press
+    expect(deps.getState().runs).toEqual([])
+    expect(deps.getState().jobs[0].pendingStart).toBe(true)
+
+    // A fire: its Run stays, with no coordinator and no start mark, and the reply names it with the reason
+    const fired = setup()
+    const scheduled = await agentJob(fired, { schedule: { kind: 'daily', time: '09:00' } })
+    await as(fired, 'run-start', { run: scheduled })
+    const why = 'Antigravity does not open in a terminal: only Antigravity and OpenCode do'
+    fired.startCoordinator.mockRejectedValueOnce(Object.assign(new Error(why), { code: 'UNSUPPORTED_AGENT' }))
+    const f = await as(fired, 'run-spawn', { run: scheduled, unlessRunning: true })
+    expect(f.status).toBe(400)
+    const run = fired.getState().runs.find((x) => x.jobId === scheduled)!
+    expect(f.body).toMatchObject({ error: `could not start the coordinator: Error: ${why}`, jobId: scheduled, runId: run.id })
+    expect(fired.discarded).toEqual([`D:/wt/${fired.made[0]}`])
+    expect(run.coordinatorSessionId).toBeUndefined()
+    expect(run.coordinatorStartingAt).toBeUndefined()
+    expect(run.worktree).toBeUndefined()
+  })
+
+  // Review Focus 2: hidden after the Job was made is refused as deleted is, by the Host's agent terminals (NOT_FOUND)
+  it('a coordinator-agent Job whose registration was hidden refuses a fire and a ▶ the same way, starting nothing', async () => {
+    const deps = setup()
+    const scheduled = await agentJob(deps, { schedule: { kind: 'daily', time: '09:00' } })
+    await as(deps, 'run-start', { run: scheduled })
+    const why = 'Antigravity is hidden, so it cannot coordinate a Run'
+    const hidden = () => Object.assign(new Error(why), { code: 'NOT_FOUND' })
+    deps.startCoordinator.mockRejectedValueOnce(hidden())
+    const f = await as(deps, 'run-spawn', { run: scheduled, unlessRunning: true })
+    expect(f.status).toBe(400)
+    const run = deps.getState().runs.find((x) => x.jobId === scheduled)!
+    expect(f.body).toMatchObject({ error: `could not start the coordinator: Error: ${why}`, jobId: scheduled, runId: run.id })
+    expect(deps.discarded).toEqual([`D:/wt/${deps.made[0]}`])
+    // The ▶ on that Run row asks again, and is refused the same way: its fresh worktree goes too
+    deps.startCoordinator.mockRejectedValueOnce(hidden())
+    const again = await as(deps, 'run-start', { run: run.id })
+    expect(again.status).toBe(400)
+    expect((again.body as { error: string }).error).toBe(`could not start the coordinator: Error: ${why}`)
+    expect(deps.made).toHaveLength(2)
+    expect(deps.discarded).toEqual(deps.made.map((n) => `D:/wt/${n}`))
+    const after = deps.getState().runs.find((x) => x.id === run.id)!
+    expect(after.coordinatorSessionId).toBeUndefined()
+    expect(after.coordinatorStartingAt).toBeUndefined()
+    expect(after.worktree).toBeUndefined()
+  })
+
+  // Review fix round 1: a hidden registration is refused when the Job is made too, as an unknown id is, so no Job is made
+  // with an agent that could never start
+  it('run-create refuses a hidden registration as the coordinator agent, as it refuses an unknown one', async () => {
+    const deps = setup()
+    deps.agents = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: async () => [{ ...AGY, hidden: true }],
+      platform: 'win32',
+      env: () => ({}),
+      spawn: () => {
+        throw new Error('nothing may be started')
+      },
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
+    })
+    const r = await as(deps, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' })
+    expect(r.status).toBe(400)
+    expect((r.body as { error: string }).error).toBe('ext_agy is not a registered agent that can coordinate')
+    expect(deps.getState().jobs).toEqual([])
+    expect(deps.getState().runs).toEqual([])
+  })
+
+  // A hand-edited "" names no coordinator, as it did before an agent could coordinate (truthy checks at the start sites)
+  it('a hand-edited empty coordinator id starts no coordinator', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps)
+    const s = deps.getState()
+    await deps.setState({ ...s, jobs: s.jobs.map(({ workerAccountId: _w, ...j }) => ({ ...j, coordinatorAgentId: '', coordinatorAccountId: '' })) })
+    const r = await as(deps, 'run-start', { run: jobId })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    expect(deps.getState().runs.every((x) => x.coordinatorSessionId === undefined)).toBe(true)
+  })
+
+  // Global constraint: an agent coordinator is never started for a sandboxed Job (only a hand-edited file holds one)
+  it('a sandboxed Job never starts its agent coordinator', async () => {
+    const deps = setup()
+    const jobId = await agentJob(deps)
+    const s = deps.getState()
+    await deps.setState({ ...s, jobs: s.jobs.map((j) => ({ ...j, sandboxed: true as const })) })
+    const r = await as(deps, 'run-start', { run: jobId })
+    expect(r.status).toBe(409)
+    expect((r.body as { error: string }).error).toBe('a sandboxed Job cannot be coordinated by an Antigravity or OpenCode agent')
+    expect(deps.startCoordinator).not.toHaveBeenCalled()
+    expect(deps.made).toEqual([])
+    expect(deps.getState().runs).toEqual([])
+  })
+})
+
+// Universal agents Task 10: `tasks delegate` (the plan's task-delegate) hands a Task to any eligible agent with acceptance
+// criteria and a durable key, and Astera places it (hostPlaced), whoever drives the Run.
+describe('tasks-delegate (task-delegate)', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const EXT: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'My agent', command: '/opt/x', args: ['--acp'] }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  const agentsFor = () =>
+    createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: async () => [EXT],
+      platform: 'win32',
+      env: () => ({}),
+      spawn: () => {
+        throw new Error('nothing may be started')
+      },
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
+    })
+  /** A Job and its Run: driven by `drive` (an Astera-started coordinator, a session from outside, or the app). */
+  const runState = (drive: { coordinator?: string; external?: string; app?: true }, job: Partial<Job> = {}): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'jD', objective: 'o', cwd: 'D:/p', createdAt: NOW, ...(drive.coordinator ? { coordinatorAccountId: 'acc1' } : {}), ...(drive.app ? { autoDispatch: true } : {}), ...job }],
+    runs: [
+      {
+        id: 'rD',
+        jobId: 'jD',
+        ordinal: 1,
+        createdAt: NOW,
+        ...(drive.coordinator ? { coordinatorSessionId: drive.coordinator } : {}),
+        ...(drive.external ? { externalCoordinatorSessionId: drive.external } : {})
+      },
+      { id: 'rOther', jobId: 'jD', ordinal: 2, createdAt: NOW }
+    ]
+  })
+  const setup = (initial: OrchState = emptyState()) => {
+    const deps = Object.assign(makeDeps(initial), { agents: agentsFor() })
+    const as = (caller: Caller, args: Record<string, unknown>, cmd = 'tasks-delegate') => handleCommand(deps, caller, cmd, args)
+    return { deps, as }
+  }
+  const body = (r: { body: unknown }) => r.body as { task: Task; placedBy?: string; deduplicated?: boolean }
+
+  it('(a) the session that made its Run with run-create delegates to an external agent, and the next slots hold it', async () => {
+    const { deps, as } = setup()
+    const made = await as({ sessionId: 'sess-drv', role: 'cli' }, { objective: 'o', cwd: 'D:/p' }, 'run-create')
+    const runId = (made.body as { id: string }).id
+    expect(deps.getState().runs[0].externalCoordinatorSessionId).toBe('sess-drv')
+    const r = await as({ sessionId: 'sess-drv', role: 'cli' }, {
+      run: runId,
+      objective: 'Fix the parser\nIt drops the last line.',
+      acceptance: ['the parser test passes', 'no new lint error'],
+      agent: EXT.id,
+      key: 'k-1'
+    })
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    expect(body(r).placedBy).toBe('astera')
+    const task = body(r).task
+    expect(task).toMatchObject({
+      runId,
+      title: 'Fix the parser',
+      spec: 'Fix the parser\nIt drops the last line.\n\n## Acceptance criteria\n- the parser test passes\n- no new lint error',
+      acceptanceCriteria: ['the parser test passes', 'no new lint error'],
+      externalAgentId: EXT.id,
+      hostPlaced: true,
+      delegation: { by: 'sess-drv', key: 'k-1', at: NOW },
+      status: 'ready'
+    })
+    expect(task.accountIds).toBeUndefined()
+    expect(slotsToFill(deps.getState())).toEqual([{ runId, taskId: task.id, accountIds: [], externalAgentId: EXT.id }])
+  })
+
+  it('(b) a Run with an Astera-started coordinator takes the delegated Task and Astera places it; a plain task-create is still refused', async () => {
+    const { deps, as } = setup(runState({ coordinator: 'coordC' }))
+    const coordinator: Caller = { sessionId: 'coordC', role: 'cli' }
+    const plain = await as(coordinator, { runId: 'rD', spec: 's', externalAgent: EXT.id }, 'task-create')
+    expect(plain.status).toBe(409)
+    expect(JSON.stringify(plain.body)).toContain('only Astera itself starts an external agent')
+    const r = await as(coordinator, { run: 'rD', objective: 'Do the thing', agent: EXT.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    const task = body(r).task
+    // No acceptance criteria: no section, and none stored
+    expect(task.spec).toBe('Do the thing')
+    expect(task.acceptanceCriteria).toBeUndefined()
+    expect(task.delegation).toEqual({ by: 'coordC', at: NOW })
+    expect(slotsToFill(deps.getState())).toEqual([{ runId: 'rD', taskId: task.id, accountIds: [], externalAgentId: EXT.id }])
+  })
+
+  it('delegates to accounts too, validated as task-create validates them, and stores the reviewer it names', async () => {
+    const { deps, as } = setup(runState({ coordinator: 'coordC' }))
+    const coordinator: Caller = { sessionId: 'coordC', role: 'cli' }
+    const r = await as(coordinator, { run: 'rD', objective: 'o', agent: 'acc1', reviewer: EXT.id, review: true, title: 'Mine' })
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    expect(body(r).task).toMatchObject({ title: 'Mine', accountIds: ['acc1'], reviewer: { agentId: EXT.id }, reviewRequested: true, hostPlaced: true })
+    expect(slotsToFill(deps.getState())).toEqual([{ runId: 'rD', taskId: body(r).task.id, accountIds: ['acc1'] }])
+    const byAccount = await as(coordinator, { run: 'rD', objective: 'o2', agent: EXT.id, reviewer: 'acc1' })
+    expect(body(byAccount).task.reviewer).toEqual({ accountIds: ['acc1'] })
+    // An unknown account is task-create's 404, an unknown external agent a 404 too, and a bad shape a 400
+    const unknownAccount = await as(coordinator, { run: 'rD', objective: 'o', agent: 'nope' })
+    expect(unknownAccount).toEqual({ status: 404, body: { error: 'unknown account: nope' } })
+    expect(await as(coordinator, { run: 'rD', objective: 'o', agent: 'ext_99999999' })).toEqual({ status: 404, body: { error: 'unknown agent: ext_99999999' } })
+    expect((await as(coordinator, { run: 'rD', objective: 'o', agent: 'ext_nothex!' })).status).toBe(400)
+    expect((await as(coordinator, { run: 'rD', objective: 'o', agent: EXT.id, reviewer: 'nope' })).status).toBe(404)
+    expect(deps.getState().tasks).toHaveLength(2)
+  })
+
+  it('(c) the same key and arguments answer the first Task and start nothing, before and after the state is read from disk', async () => {
+    const file = path.join(dir, 'orchestration.json')
+    const first = new OrchestrationStore(file)
+    await first.load()
+    await first.save(runState({ external: 'sess-drv' }))
+    const agents = agentsFor()
+    const over = (store: OrchestrationStore) => Object.assign(makeDeps(), { agents, getState: () => store.get(), setState: (n: OrchState) => store.save(n) })
+    const caller: Caller = { sessionId: 'sess-drv', role: 'cli' }
+    const args = { run: 'rD', objective: 'Fix it', acceptance: ['tests pass'], agent: EXT.id, deps: [], key: 'k-same' }
+    const made = await handleCommand(over(first), caller, 'tasks-delegate', args)
+    expect(made.status).toBe(201)
+    const id = body(made).task.id
+    const again = await handleCommand(over(first), caller, 'tasks-delegate', { ...args, title: 'Fix it' })
+    expect(again.status).toBe(200)
+    expect(body(again)).toMatchObject({ deduplicated: true, task: { id } })
+    expect(first.get().tasks).toHaveLength(1)
+    const reread = new OrchestrationStore(file)
+    await reread.load()
+    expect(reread.get().tasks[0]).toMatchObject({ id, hostPlaced: true, delegation: { key: 'k-same' }, acceptanceCriteria: ['tests pass'] })
+    const afterRestart = await handleCommand(over(reread), caller, 'tasks-delegate', args)
+    expect(afterRestart.status).toBe(200)
+    expect(body(afterRestart)).toMatchObject({ deduplicated: true, task: { id } })
+    expect(reread.get().tasks).toHaveLength(1)
+    // The same key in another Run is another delegation
+    expect((await handleCommand(over(reread), person, 'tasks-delegate', { ...args, run: 'rOther' })).status).toBe(201)
+  })
+
+  it('(d) the same key with different arguments is 409, and nothing is made', async () => {
+    const { deps, as } = setup(runState({ external: 'sess-drv' }))
+    const caller: Caller = { sessionId: 'sess-drv', role: 'cli' }
+    const args = { run: 'rD', objective: 'Fix it', agent: EXT.id, key: 'k-9' }
+    expect((await as(caller, args)).status).toBe(201)
+    for (const changed of [{ objective: 'Fix it differently' }, { agent: 'acc1' }, { acceptance: ['more'] }, { review: true }, { reviewer: 'acc1' }, { title: 'Other' }]) {
+      const r = await as(caller, { ...args, ...changed })
+      expect(r, JSON.stringify(changed)).toEqual({ status: 409, body: { error: 'the key k-9 was used for a different delegation in this Run' } })
+    }
+    expect(deps.getState().tasks).toHaveLength(1)
+  })
+
+  it('(e) a worker session is refused 403, and so is an agent session that does not coordinate the Run; a person may delegate anywhere', async () => {
+    const s0 = runState({ coordinator: 'coordC' })
+    const { deps, as } = setup({
+      ...s0,
+      tasks: [{ id: 'tW', runId: 'rD', title: 't', spec: 's', deps: [], status: 'dispatched', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }],
+      dispatches: [{ id: 'dW', taskId: 'tW', provider: 'codex', accountId: 'acc1', sessionId: 'workW', cwd: 'D:/p', specPath: 'x', startedAt: NOW, workerState: 'ready', retained: false }]
+    })
+    const args = { run: 'rD', objective: 'nested', agent: EXT.id }
+    const worker = await as({ sessionId: 'workW', role: 'cli' }, args)
+    expect(worker).toEqual({ status: 403, body: { error: 'worker sessions cannot call tasks-delegate' } })
+    const stranger = await as({ sessionId: 'sess-other', role: 'cli' }, args)
+    expect(stranger).toEqual({ status: 403, body: { error: 'run rD is not a Run this session coordinates' } })
+    // The Astera coordinator of one Run does not coordinate its other Run, and an MCP client that passed no session
+    // coordinates none
+    expect((await as({ sessionId: 'coordC', role: 'cli' }, { ...args, run: 'rOther' })).status).toBe(403)
+    expect((await as({ sessionId: '', role: 'mcp' }, args)).status).toBe(403)
+    expect((await as({ sessionId: 'coordC', role: 'mcp' }, args)).status).toBe(201)
+    expect(deps.getState().tasks).toHaveLength(2)
+    for (const caller of [person, { sessionId: APP_CALLER }]) expect((await as(caller, { ...args, run: 'rOther' })).status).toBe(201)
+    expect((await as(person, { ...args, run: 'rNope' })).status).toBe(404)
+  })
+
+  // Universal agents Task 20 (a gap the contract suite found): a delegated Task names the checks its result must pass, as
+  // tasks add does, so its success is the Host's own check and not its worker's word alone
+  it('--validate names the checks the result must pass, refused as tasks add refuses them, and is part of the keyed request', async () => {
+    const { deps, as } = setup(runState({ coordinator: 'coordC' }))
+    const asked: string[] = []
+    deps.listRunConfigs = async (p) => {
+      asked.push(p)
+      return [{ id: 'unit', name: 'unit tests', type: 'npm' }, { id: 'lint', name: 'lint', type: 'npm' }]
+    }
+    const coordinator: Caller = { sessionId: 'coordC', role: 'cli' }
+    const args = { run: 'rD', objective: 'o', agent: EXT.id, key: 'k-v' }
+    const r = await as(coordinator, { ...args, validate: 'unit, lint' })
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    expect(body(r).task.validateConfigIds).toEqual(['unit', 'lint'])
+    // The Run's Job's project folder is where the configurations are read
+    expect(asked).toEqual(['D:/p'])
+    // The same key and checks answer it again; other checks, or none, are another request
+    expect(body(await as(coordinator, { ...args, validate: 'unit,lint' }))).toMatchObject({ deduplicated: true })
+    for (const validate of ['unit', 'lint,unit', undefined])
+      expect((await as(coordinator, { ...args, validate })).status, String(validate)).toBe(409)
+    // Refused as tasks add refuses them: an unknown configuration is 404 naming the Job, a bad list or github:ci 400
+    expect(await as(coordinator, { ...args, key: 'k-x', validate: 'unit,nope' })).toEqual({
+      status: 404,
+      body: { error: "unknown run configuration: nope (not one of job jD's)", jobId: 'jD' }
+    })
+    for (const validate of ['unit,', '', 'github:ci', 'unit,github:ci']) expect((await as(coordinator, { ...args, key: 'k-x', validate })).status, validate).toBe(400)
+    expect(deps.getState().tasks).toHaveLength(1)
+    // Without it the Task has no checks, as before
+    expect(body(await as(coordinator, { run: 'rD', objective: 'o2', agent: EXT.id })).task.validateConfigIds).toBeUndefined()
+    expect(parseArgs(['tasks', 'delegate', '--run', 'rD', '--objective', 'o', '--agent', EXT.id, '--validate', 'unit,lint'])).toMatchObject({
+      cmd: 'tasks-delegate',
+      args: { validate: 'unit,lint' }
+    })
+  })
+
+  it('(f) acceptance criteria are 1 to 20, each non-empty and at most 500 characters', async () => {
+    const { deps, as } = setup(runState({ app: true }))
+    const args = { run: 'rD', objective: 'o', agent: EXT.id }
+    const many = Array.from({ length: 21 }, (_, i) => `criterion ${i}`)
+    for (const acceptance of [many, [], ['ok', ' '], ['x'.repeat(501)], [3]]) {
+      const r = await as(person, { ...args, acceptance })
+      expect(r.status, JSON.stringify(acceptance).slice(0, 60)).toBe(400)
+    }
+    expect((await as(person, { ...args, acceptance: many.slice(0, 20) })).status).toBe(201)
+    expect(deps.getState().tasks).toHaveLength(1)
+    // The other required arguments
+    for (const missing of [{ run: undefined }, { objective: ' ' }, { agent: undefined }, { key: '' }]) expect((await as(person, { ...args, ...missing })).status, JSON.stringify(missing)).toBe(400)
+  })
+
+  it('(g) a sandboxed Job refuses an external agent with task-create’s words, and a sandboxed session cannot hand one work', async () => {
+    const { as } = setup(runState({ external: 'boxed' }, { sandboxed: true }))
+    const r = await as(person, { run: 'rD', objective: 'o', agent: EXT.id })
+    expect(r).toEqual({ status: 409, body: { error: 'this Job runs its work in a sandbox, and an external agent cannot be sandboxed: give the Task an account' } })
+    // An external reviewer is ruled out there too, by the eligibility's reason
+    const reviewer = await as(person, { run: 'rD', objective: 'o', agent: 'acc1', reviewer: EXT.id })
+    expect(reviewer.status).toBe(400)
+    expect(JSON.stringify(reviewer.body)).toContain('this Job runs in a sandbox, and an external agent cannot be sandboxed')
+    const boxed = setup(runState({ external: 'boxed' }))
+    Object.assign(boxed.deps, { sessionSandboxed: (id: string) => id === 'boxed' })
+    const fromBox = await boxed.as({ sessionId: 'boxed', role: 'cli' }, { run: 'rD', objective: 'o', agent: EXT.id })
+    expect(fromBox).toEqual({ status: 403, body: { error: 'a sandboxed session cannot hand a Task to an external agent: the agent runs outside any sandbox' } })
+    // Work on an account it may hand on, and it starts in the sandbox
+    const onAccount = await boxed.as({ sessionId: 'boxed', role: 'cli' }, { run: 'rD', objective: 'o', agent: 'acc1' })
+    expect(onAccount.status).toBe(201)
+    expect(body(onAccount).task.sandboxed).toBe(true)
+  })
+
+  it('answers through the public shape without the key or the Host’s placement mark, and the CLI parses its line', async () => {
+    const { as } = setup(runState({ app: true }))
+    const r = await as(person, { run: 'rD', objective: 'o', agent: EXT.id, key: 'secret-key' })
+    const shaped = publicFor('tasks-delegate', r.body) as { task: Record<string, unknown>; placedBy: string }
+    expect(shaped.placedBy).toBe('astera')
+    expect(shaped.task.delegation).toEqual({ by: 'person', at: NOW })
+    expect(shaped.task).not.toHaveProperty('hostPlaced')
+    expect(JSON.stringify(shaped)).not.toContain('secret-key')
+    const again = publicFor('tasks-delegate', (await as(person, { run: 'rD', objective: 'o', agent: EXT.id, key: 'secret-key' })).body)
+    expect(again).toMatchObject({ deduplicated: true })
+    expect(JSON.stringify(again)).not.toContain('secret-key')
+    const parsed = parseArgs(['tasks', 'delegate', '--run', 'rD', '--objective', 'o', '--agent', EXT.id, '--acceptance', 'a', '--acceptance', 'b', '--review'])
+    expect(parsed).toMatchObject({ cmd: 'tasks-delegate', args: { run: 'rD', objective: 'o', agent: EXT.id, acceptance: ['a', 'b'], review: true } })
+  })
+
+  // Fix round 1, Important 2: worker-start already refuses a lifecycle Task and an external agent's; a delegated Task is
+  // Astera's to start too, so only the dispatch loop's own call (the app's or the Host's) may start its worker
+  it('a delegated Task takes no worker-start from its coordinator or a person; the dispatch loop’s own call starts it', async () => {
+    const { deps, as } = setup(runState({ external: 'sess-drv' }))
+    const made = await as({ sessionId: 'sess-drv', role: 'cli' }, { run: 'rD', objective: 'o', agent: 'acc1' })
+    const taskId = body(made).task.id
+    const start = { task: taskId, agent: 'claude', account: 'acc1' }
+    for (const caller of [{ sessionId: 'sess-drv', role: 'cli' as const }, person]) {
+      const r = await as(caller, start, 'worker-start')
+      expect(r, JSON.stringify(caller)).toEqual({
+        status: 409,
+        body: { error: `task ${taskId} was delegated, and Astera starts its worker itself; it takes no worker-start` }
+      })
+    }
+    expect(deps.getState().dispatches).toEqual([])
+    for (const loop of [HOST_CALLER, APP_CALLER]) {
+      const r = await as({ sessionId: loop }, start, 'worker-start')
+      expect(r.status, `${loop}: ${JSON.stringify(r.body)}`).toBe(200)
+      const latest = deps.getState()
+      await deps.setState({ ...latest, dispatches: [], tasks: latest.tasks.map((t) => (t.id === taskId ? { ...t, status: 'ready' as const } : t)) })
+    }
+  })
+
+  it('without the Host’s agents it is 409, and a Job id is no Run', async () => {
+    const bare = makeDeps(runState({ app: true }))
+    expect((await handleCommand(bare, person, 'tasks-delegate', { run: 'rD', objective: 'o', agent: EXT.id })).status).toBe(409)
+    expect(bare.getState().tasks).toEqual([])
+    const { as } = setup(runState({ app: true }))
+    expect(await as(person, { run: 'jD', objective: 'o', agent: EXT.id })).toEqual({ status: 404, body: { error: 'unknown run: jD' } })
+  })
+})
+
+describe('tasks-result (task-result)', () => {
+  const person = { sessionId: '', role: 'cli' as const }
+  const state = (): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'jR', objective: 'o', cwd: 'D:/p', createdAt: NOW }],
+    runs: [
+      { id: 'rA', jobId: 'jR', ordinal: 1, createdAt: NOW },
+      { id: 'rB', jobId: 'jR', ordinal: 2, createdAt: NOW }
+    ],
+    tasks: [
+      { id: 'tA', runId: 'rA', title: 't', spec: 's', deps: [], status: 'completed', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW, revision: 2 },
+      { id: 'tB', runId: 'rB', title: 't', spec: 's', deps: [], status: 'completed', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+    ],
+    dispatches: [
+      { id: 'dA1', taskId: 'tA', provider: 'claude', accountId: 'acc1', sessionId: 'sA1', cwd: 'D:/p', specPath: 'x', startedAt: NOW, workerState: 'stopped', retained: false, outcome: 'succeeded', endedAt: NOW, report: 'first' },
+      { id: 'dA2', taskId: 'tA', provider: 'claude', accountId: 'acc1', sessionId: 'sA2', cwd: 'D:/p', specPath: 'x', startedAt: NOW, workerState: 'stopped', retained: false, outcome: 'succeeded', endedAt: NOW, revision: 2, report: 'second' },
+      { id: 'dB1', taskId: 'tB', provider: 'codex', accountId: 'acc1', sessionId: 'workB', cwd: 'D:/p', specPath: 'x', startedAt: NOW, workerState: 'ready', retained: false, outcome: 'succeeded', endedAt: NOW }
+    ]
+  })
+  const read = (caller: { sessionId: string; role?: 'cli' }, args: Record<string, unknown>) => handleCommand(makeDeps(state()), caller, 'tasks-result', args)
+
+  it('answers the current revision, an earlier one marked superseded, and refuses what is not there', async () => {
+    const now = await read(person, { task: 'tA' })
+    expect(now.status).toBe(200)
+    expect(now.body).toMatchObject({ taskId: 'tA', revision: 2, attempt: 1, status: 'succeeded', report: { text: 'second', untrusted: true } })
+    const old = await read(person, { task: 'tA', revision: '1' })
+    expect(old.body).toMatchObject({ revision: 1, report: { text: 'first' }, limitations: expect.arrayContaining(['superseded by revision 2']) })
+    expect((await read(person, { task: 'tA', revision: 3 })).status).toBe(400)
+    expect((await read(person, { task: 'tA', revision: 'x' })).status).toBe(400)
+    expect((await read(person, { task: 'tB', revision: 1 })).body).toMatchObject({ revision: 1, report: null })
+    expect(await read(person, { task: 'nope' })).toEqual({ status: 404, body: { error: 'unknown task: nope' } })
+    expect((await read(person, {})).status).toBe(400)
+    const none = await handleCommand(makeDeps({ ...state(), dispatches: [] }), person, 'tasks-result', { task: 'tA' })
+    expect(none).toEqual({ status: 404, body: { error: 'task tA has no attempt for revision 2' } })
+  })
+
+  // PoC-A finding 3: `observed.changedPaths` is the Host's own git read of the attempt's base..head, never the worker's list
+  describe('observed.changedPaths', () => {
+    const NOT_RECORDED = 'changed paths are not recorded here; see refs.diff'
+    const withRange = (s: OrchState, id: string, git?: { base: string; head: string }): OrchState => ({
+      ...s,
+      tasks: s.tasks.map((t) => (t.id === 'tA' ? { ...t, filesModified: ['claimed-by-the-worker.ts'] } : t)),
+      dispatches: s.dispatches.map((d) => (d.id === id && git ? { ...d, git } : d))
+    })
+    const readOver = async (s: OrchState, read: ((repo: string, base: string, head: string | null) => Promise<ChangedFile[] | null>) | undefined, args: Record<string, unknown> = { task: 'tA' }) => {
+      const deps = makeDeps(s)
+      if (read) deps.changes = { read, diff: async () => null }
+      return (await handleCommand(deps, person, 'tasks-result', args)).body as { observed: { changedPaths: string[] }; limitations: string[] }
+    }
+    const file = (p: string): ChangedFile => ({ id: p, path: p, status: 'modified', additions: 1, deletions: 0 })
+
+    it('lists what git says base..head changed in the attempt’s folder, and drops the not-recorded limitation', async () => {
+      const asked: string[] = []
+      const body = await readOver(withRange(state(), 'dA2', { base: 'b2', head: 'h2' }), async (repo, base, head) => {
+        asked.push(`${repo} ${base}..${head}`)
+        return [file('src/a.ts'), file('src/b.ts')]
+      })
+      expect(body.observed.changedPaths).toEqual(['src/a.ts', 'src/b.ts'])
+      expect(body.limitations).not.toContain(NOT_RECORDED)
+      expect(asked).toEqual(['D:/p b2..h2'])
+    })
+
+    it('reads the revision asked for, over that revision’s own attempt', async () => {
+      const s = withRange(withRange(state(), 'dA2', { base: 'b2', head: 'h2' }), 'dA1', { base: 'b1', head: 'h1' })
+      const asked: string[] = []
+      const body = await readOver(s, async (repo, base, head) => (asked.push(`${base}..${head}`), [file(base === 'b1' ? 'one.ts' : 'two.ts')]), { task: 'tA', revision: 1 })
+      expect(body.observed.changedPaths).toEqual(['one.ts'])
+      expect(asked).toEqual(['b1..h1'])
+    })
+
+    it('keeps [] and says why when git cannot read the range, or this caller cannot read git, or no range was recorded', async () => {
+      const ranged = withRange(state(), 'dA2', { base: 'b2', head: 'h2' })
+      const failed = await readOver(ranged, async () => null)
+      expect(failed.observed.changedPaths).toEqual([])
+      expect(failed.limitations).toContain('changed paths could not be read: git could not read b2..h2; see refs.diff')
+      expect(failed.limitations).not.toContain(NOT_RECORDED)
+      const noGit = await readOver(ranged, undefined)
+      expect(noGit.observed.changedPaths).toEqual([])
+      expect(noGit.limitations).toContain('changed paths could not be read: this caller cannot read git where the run lives; see refs.diff')
+      const unrecorded = await readOver(state(), async () => [file('never.ts')])
+      expect(unrecorded.observed.changedPaths).toEqual([])
+      expect(unrecorded.limitations).toContain('changed paths are unknown: the attempt recorded no commit range; see refs.diff')
+    })
+
+    it('says the attempt has not ended yet when it is still running, not that it recorded no range (Task 21c)', async () => {
+      const running = { ...state(), dispatches: state().dispatches.map((d) => (d.id === 'dA2' ? { ...d, outcome: undefined, endedAt: undefined, git: { base: 'b2', head: 'h2' } } : d)) } as OrchState
+      const body = await readOver(running, async () => [file('never.ts')])
+      expect(body.observed.changedPaths).toEqual([])
+      expect(body.limitations).toContain('changed paths are unknown: the attempt has not ended yet; see refs.diff')
+      expect(body.limitations.join(' ')).not.toContain('recorded no commit range')
+    })
+
+    it('says when git listed more paths than are shown', async () => {
+      const many = Object.assign([file('a.ts')], { total: 400 })
+      const body = await readOver(withRange(state(), 'dA2', { base: 'b2', head: 'h2' }), async () => many)
+      expect(body.observed.changedPaths).toEqual(['a.ts'])
+      expect(body.limitations).toContain('only 1 of 400 changed paths are listed; see refs.diff')
+    })
+  })
+
+  it('a worker session reads its own Run and is refused 403 for another, naming the id and nothing of it', async () => {
+    const worker = { sessionId: 'workB', role: 'cli' as const }
+    expect((await read(worker, { task: 'tB' })).status).toBe(200)
+    const refused = await read(worker, { task: 'tA' })
+    expect(refused).toEqual({ status: 403, body: { error: 'task tA is not in a Run this session works on' } })
+  })
+})
+
+// Universal agents Task 12: `tasks revise` (the plan's task-revise) sends a finished Task back to its agent with an
+// instruction, as a new revision of the same Task, at most five times.
+describe('tasks-revise (task-revise)', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  /** A Run driven as `drive` says, with Task A completed after one attempt on session `wA`, and Task B built on it. Its
+   *  Job's folder is the test's own, so the next attempt has a folder to work in. With no driver named, Astera drives
+   *  the Run (autoDispatch), so someone places the next attempt. */
+  const seeded = (drive: { coordinator?: string; external?: string } = {}, a: Partial<Task> = {}): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'jV', objective: 'o', cwd: dir, createdAt: NOW, ...(drive.coordinator || drive.external ? {} : { autoDispatch: true }) }],
+    runs: [
+      {
+        id: 'rV',
+        jobId: 'jV',
+        ordinal: 1,
+        createdAt: NOW,
+        ...(drive.coordinator ? { coordinatorSessionId: drive.coordinator } : {}),
+        ...(drive.external ? { externalCoordinatorSessionId: drive.external } : {})
+      },
+      { id: 'rOther', jobId: 'jV', ordinal: 2, createdAt: NOW }
+    ],
+    tasks: [
+      { id: 'tA', runId: 'rV', title: 'A', spec: 'do A', deps: [], accountIds: ['acc1'], status: 'completed', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW, checks: [{ configId: 'c1', name: 'Tests', status: 'passed', exitCode: 0 }], ...a },
+      { id: 'tB', runId: 'rV', title: 'B', spec: 'do B', deps: ['tA'], accountIds: ['acc1'], status: 'ready', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+    ],
+    dispatches: [
+      { id: 'dA1', taskId: 'tA', provider: 'codex', accountId: 'acc1', sessionId: 'wA', cwd: 'D:/p', specPath: 'x', startedAt: NOW, workerState: 'stopped', retained: false, outcome: 'succeeded', endedAt: NOW, report: 'I did A.' }
+    ]
+  })
+  const setup = (initial: OrchState) => {
+    const deps = makeDeps(initial)
+    const as = (caller: Caller, args: Record<string, unknown>, cmd = 'tasks-revise') => handleCommand(deps, caller, cmd, args)
+    return { deps, as, task: (id = 'tA') => deps.getState().tasks.find((t) => t.id === id)! }
+  }
+  const body = (r: { body: unknown }) => r.body as { task: Task; revision: number; deduplicated?: boolean }
+
+  it('a person sends a completed Task back: 200 with the Task on revision 2, ready, its round cleared and B pending again', async () => {
+    const { as, task } = setup(seeded())
+    const r = await as(person, { task: 'tA', instruction: 'Rename the flag to --verbose.' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).revision).toBe(2)
+    expect(body(r).task).toMatchObject({ id: 'tA', status: 'ready', revision: 2, revisionRequests: [{ revision: 2, instruction: 'Rename the flag to --verbose.', by: 'person', at: NOW }] })
+    expect(task()).not.toHaveProperty('checks')
+    expect(task('tB').status).toBe('pending')
+    // The public shape is tasks list's
+    const shaped = publicFor('tasks-revise', r.body) as { task: Record<string, unknown>; revision: number }
+    expect(shaped.revision).toBe(2)
+    expect(shaped.task.id).toBe('tA')
+  })
+
+  it('a worker is refused, and an agent that does not coordinate the Run; its coordinator, its driver from outside, a person and the app may', async () => {
+    const s = seeded({ coordinator: 'coordV' })
+    const args = { task: 'tA', instruction: 'x' }
+    const { as, task } = setup(s)
+    expect(await as({ sessionId: 'wA', role: 'cli' }, args)).toEqual({ status: 403, body: { error: 'worker sessions cannot call tasks-revise' } })
+    expect(await as({ sessionId: 'stranger', role: 'cli' }, args)).toEqual({ status: 403, body: { error: 'run rV is not a Run this session coordinates' } })
+    // An MCP client that passed no session coordinates nothing
+    expect((await as({ sessionId: '', role: 'mcp' }, args)).status).toBe(403)
+    expect(task().revision).toBeUndefined()
+    const byCoordinator = await as({ sessionId: 'coordV', role: 'mcp' }, args)
+    expect(byCoordinator.status, JSON.stringify(byCoordinator.body)).toBe(200)
+    expect(task().revisionRequests?.[0].by).toBe('coordV')
+    const outside = setup(seeded({ external: 'sess-drv' }))
+    expect((await outside.as({ sessionId: 'sess-drv', role: 'cli' }, args)).status).toBe(200)
+    for (const caller of [person, { sessionId: APP_CALLER }, { sessionId: '', role: 'app' as const }]) {
+      const x = setup(seeded())
+      expect((await x.as(caller, args)).status, JSON.stringify(caller)).toBe(200)
+    }
+  })
+
+  it('the same key and instruction answer the revision it made and change nothing, after a reload too; another instruction is 409', async () => {
+    const file = path.join(dir, 'orchestration.json')
+    const first = new OrchestrationStore(file)
+    await first.load()
+    await first.save(seeded())
+    const over = (store: OrchestrationStore) => Object.assign(makeDeps(), { getState: () => store.get(), setState: (n: OrchState) => store.save(n) })
+    const args = { task: 'tA', instruction: 'Do it smaller.', key: 'k-rev' }
+    expect((await handleCommand(over(first), person, 'tasks-revise', args)).status).toBe(200)
+    // The retry lands after the new attempt began: nothing moves
+    await first.save({ ...first.get(), tasks: first.get().tasks.map((t) => (t.id === 'tA' ? { ...t, status: 'dispatched' as const } : t)) })
+    const before = JSON.stringify(first.get())
+    const again = await handleCommand(over(first), person, 'tasks-revise', args)
+    expect(again.status).toBe(200)
+    expect(body(again)).toMatchObject({ deduplicated: true, revision: 2, task: { id: 'tA', revision: 2 } })
+    expect(JSON.stringify(first.get())).toBe(before)
+    const reread = new OrchestrationStore(file)
+    await reread.load()
+    expect(reread.get().tasks[0].revisionRequests).toEqual([{ revision: 2, instruction: 'Do it smaller.', by: 'person', at: NOW, key: 'k-rev' }])
+    expect(body(await handleCommand(over(reread), person, 'tasks-revise', args))).toMatchObject({ deduplicated: true, revision: 2 })
+    expect(await handleCommand(over(reread), person, 'tasks-revise', { ...args, instruction: 'Something else.' })).toEqual({
+      status: 409,
+      body: { error: 'the key k-rev was used for a different revision of this Task' }
+    })
+    // The key stays on the Host: no publish carries it
+    expect(JSON.stringify(publicFor('tasks-revise', again.body))).not.toContain('k-rev')
+    expect(JSON.stringify(publicFor('tasks-list', reread.get().tasks))).not.toContain('k-rev')
+  })
+
+  it('refuses while a Task built on it has started, and the sixth revision', async () => {
+    const started = setup({ ...seeded(), tasks: seeded().tasks.map((t) => (t.id === 'tB' ? { ...t, status: 'dispatched' as const } : t)) })
+    expect(await started.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: 'task tB (B) already started on its result' } })
+    const five = Array.from({ length: 5 }, (_, i) => ({ revision: i + 2, instruction: `change ${i + 2}`, by: 'person', at: NOW }))
+    const capped = setup(seeded({}, { revision: 6, revisionRequests: five }))
+    expect(await capped.as(person, { task: 'tA', instruction: 'once more' })).toEqual({ status: 409, body: { error: 'this Task has had 5 revisions' } })
+  })
+
+  // Fix round 1, Important 1: a revision nobody would place is refused; the Host's session registry says who runs
+  describe('who places the next attempt', () => {
+    const session = (id: string, alive: boolean): HostSession => ({ id, kind: 'terminal', title: null, accountId: null, cwd: null, alive, state: 'unknown' })
+    const withSessions = (initial: OrchState, sessions: HostSession[] | (() => Promise<HostSession[]>)) => {
+      const x = setup(initial)
+      const logs: string[] = []
+      Object.assign(x.deps, { listSessions: typeof sessions === 'function' ? sessions : async () => sessions, log: (m: string) => logs.push(m) })
+      return { ...x, logs }
+    }
+    const waits = 'task tA would wait for a driver: run rV\'s coordinator is not running; restart it from the Jobs list, or, for a run-create run whose session is gone, run `astera check --run rV` from a live session, then revise'
+    /** seeded() driven by the coordinator Astera started on account accC, in slot `coordinator` (none: its exit emptied it). */
+    const coordinated = (coordinator?: string): OrchState => {
+      const s = seeded(coordinator ? { coordinator } : { external: 'unused' })
+      return {
+        ...s,
+        jobs: s.jobs.map((j) => ({ ...j, coordinatorAccountId: 'accC' })),
+        runs: s.runs.map((r) => {
+          const { externalCoordinatorSessionId: _no, ...rest } = r
+          return rest
+        })
+      }
+    }
+
+    it('refuses a Task its coordinator places once that coordinator ended, and while its stop is pending', async () => {
+      const ended = withSessions(coordinated(), [])
+      expect(await ended.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      expect(ended.task().revision).toBeUndefined()
+      const exited = withSessions(coordinated('coordV'), [session('coordV', false)])
+      expect(await exited.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+      const stopping = coordinated('coordV')
+      const pending = withSessions({ ...stopping, runs: stopping.runs.map((r) => (r.id === 'rV' ? { ...r, coordinatorStopPending: NOW } : r)) }, [session('coordV', true)])
+      expect(await pending.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+    })
+
+    it('refuses in a run-create Run whose outside session is gone, a failed Task too', async () => {
+      const gone = withSessions(seeded({ external: 'sess-drv' }, { status: 'failed' }), [session('sess-drv', false)])
+      expect(await gone.as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: waits } })
+    })
+
+    it('takes it while the coordinator runs, for a delegated Task whatever the driver, and in a Run Astera drives', async () => {
+      const alive = withSessions(coordinated('coordV'), [session('coordV', true)])
+      expect((await alive.as(person, { task: 'tA', instruction: 'x' })).status).toBe(200)
+      // Its coordinator asks itself
+      const own = withSessions(coordinated('coordV'), [session('coordV', true)])
+      expect((await own.as({ sessionId: 'coordV', role: 'mcp' }, { task: 'tA', instruction: 'x' })).status).toBe(200)
+      const delegated = withSessions(coordinated(), [])
+      await delegated.deps.setState({ ...delegated.deps.getState(), tasks: delegated.deps.getState().tasks.map((t) => (t.id === 'tA' ? { ...t, hostPlaced: true as const } : t)) })
+      expect((await delegated.as(person, { task: 'tA', instruction: 'x' })).status).toBe(200)
+      expect((await withSessions(seeded(), []).as(person, { task: 'tA', instruction: 'x' })).status).toBe(200)
+    })
+
+    // The controller's ruling on the fix round's concern: a Run that never had a driver is the person's
+    it('takes a Task of a Run a person made from their own shell, and says its next attempt waits for a hand placement', async () => {
+      const own = seeded()
+      const handRun: OrchState = { ...own, jobs: own.jobs.map(({ autoDispatch: _no, ...j }) => j) }
+      const { as, task } = withSessions(handRun, [])
+      const r = await as(person, { task: 'tA', instruction: 'x' })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(r.body).toMatchObject({
+        revision: 2,
+        placedBy: 'hand',
+        note: "nothing places this task's next attempt: start it by hand with worker-start --task tA, as its first was"
+      })
+      expect(task()).toMatchObject({ status: 'ready', revision: 2 })
+      // The SDK's and MCP's shape carries it, and the human answer says it
+      expect(publicFor('tasks-revise', r.body)).toMatchObject({ placedBy: 'hand', note: expect.stringContaining('worker-start --task tA') })
+      // Where someone else places it, the answer says nothing of a hand
+      const auto = await withSessions(seeded(), []).as(person, { task: 'tA', instruction: 'x' })
+      expect(auto.body).not.toHaveProperty('placedBy')
+      expect(auto.body).not.toHaveProperty('note')
+    })
+
+    it('a session list that cannot be read takes nobody to be gone, and says so in the log', async () => {
+      const blind = withSessions(coordinated('coordV'), async () => {
+        throw new Error('registry down')
+      })
+      expect((await blind.as(person, { task: 'tA', instruction: 'x' })).status).toBe(200)
+      expect(blind.logs.some((m) => m.includes('registry down'))).toBe(true)
+    })
+  })
+
+  // The controller's rulings round, C3: tasks-repair's folder-gone check, for the folder the next attempt works in
+  it('refuses when the folder its next attempt works in is gone', async () => {
+    const gone = path.join(dir, 'gone')
+    const { as, task } = setup({ ...seeded(), jobs: seeded().jobs.map((j) => ({ ...j, cwd: gone })) })
+    expect(await as(person, { task: 'tA', instruction: 'x' })).toEqual({ status: 409, body: { error: `the folder its next attempt works in is gone: ${gone}` } })
+    expect(task().revision).toBeUndefined()
+  })
+
+  it('answers 404 for an unknown Task and 400 for what it lacks', async () => {
+    const { as } = setup(seeded())
+    expect(await as(person, { task: 'nope', instruction: 'x' })).toEqual({ status: 404, body: { error: 'unknown task: nope' } })
+    for (const args of [{ instruction: 'x' }, { task: 'tA' }, { task: 'tA', instruction: '  ' }, { task: 'tA', instruction: 'x', key: '' }, { task: 'tA', instruction: 'x', key: 'k'.repeat(201) }])
+      expect((await as(person, args)).status, JSON.stringify(args)).toBe(400)
+  })
+
+  it('a sandboxed session cannot set going a Task outside its sandbox', async () => {
+    const { deps, as, task } = setup(seeded({ coordinator: 'boxed' }))
+    Object.assign(deps, { sessionSandboxed: (id: string) => id === 'boxed' })
+    const r = await as({ sessionId: 'boxed', role: 'cli' }, { task: 'tA', instruction: 'x' })
+    expect(r).toEqual({ status: 403, body: { error: 'SANDBOX_UNAVAILABLE: outside-sandbox task tA' } })
+    expect(task().revision).toBeUndefined()
+  })
+
+  it('the next attempt is revision 2, and its brief has the revision request with the instruction and the last report', async () => {
+    const box = { state: seeded() }
+    const coordinator = new OrchCoordinator({
+      spawnSession: async () => ({ id: 'w2' }),
+      writeToSession: () => {},
+      isBusy: () => null,
+      isAlive: () => true,
+      killSession: () => {},
+      createWorktree: async (a) => ({ path: path.join(dir, 'wt-' + a.name) }),
+      accountProvider: () => 'codex',
+      specsDir,
+      log: () => {}
+    })
+    const deps = Object.assign(makeDeps(), {
+      getState: () => box.state,
+      setState: async (n: OrchState) => void (box.state = n),
+      startWorker: (a: Parameters<OrchServerDeps['startWorker']>[0]) => coordinator.startWorker({ ...a, rollAccountIds: [a.accountId] })
+    })
+    box.state = { ...box.state, jobs: box.state.jobs.map((j) => ({ ...j, cwd: dir })) }
+    expect((await handleCommand(deps, person, 'tasks-revise', { task: 'tA', instruction: 'Rename the flag to --verbose.' })).status).toBe(200)
+    const started = await handleCommand(deps, { sessionId: APP_CALLER }, 'worker-start', { taskId: 'tA', agent: 'codex', account: 'acc1', worktree: 'current' })
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+    const d = box.state.dispatches.find((x) => x.id === (started.body as { dispatchId: string }).dispatchId)!
+    expect(d.revision).toBe(2)
+    const brief = await fs.readFile(d.specPath, 'utf8')
+    expect(brief).toContain('## Revision request')
+    expect(brief).toContain('Rename the flag to --verbose.')
+    expect(brief).toContain('> I did A.')
+  })
+
+  it('the CLI reads `tasks revise` and its flags', () => {
+    expect(parseArgs(['tasks', 'revise', '--task', 'tA', '--instruction', 'x', '--key', 'k'])).toMatchObject({ cmd: 'tasks-revise', args: { task: 'tA', instruction: 'x', key: 'k' } })
+    expect(parseArgs(['tasks', 'revise', '--task', 'tA', '--instruction', '-'])).toMatchObject({ cmd: 'tasks-revise', wantsStdin: ['instruction'] })
+  })
+})
+
+// Universal agents Task 18: a Task names its own reviewer when it is made (the New Task form, `tasks add --reviewer`, MCP
+// create_task, SDK tasks.create), checked as `tasks review --reviewer` checks one, and kept as Task.reviewer, which every
+// review of the Task reads (exec/review.ts; exec/externalReview.test.ts "a Task's own reviewer" for the automatic one).
+describe('task-create --reviewer (universal agents Task 18)', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  const EXT: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'My agent', command: '/opt/x', args: ['--acp'] }
+  /** A Job Astera places, and its one Run. */
+  const planned = (job: Partial<Job> = {}, withRun = true): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'jT', objective: 'o', cwd: 'D:/p', createdAt: NOW, autoDispatch: true, ...job }],
+    runs: withRun ? [{ id: 'rT', jobId: 'jT', ordinal: 1, createdAt: NOW }] : []
+  })
+  const setup = (initial: OrchState) => {
+    const agents = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: async () => [EXT],
+      platform: 'win32',
+      env: () => ({}),
+      spawn: () => {
+        throw new Error('nothing may be started')
+      },
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
+    })
+    const read = vi.spyOn(agents, 'command')
+    const deps = Object.assign(makeDeps(initial), {
+      agents,
+      listAccounts: () => [{ id: 'c1', label: 'c1', provider: 'claude' }, { id: 'x1', label: 'x1', provider: 'codex' }]
+    })
+    const as = (caller: Caller, args: Record<string, unknown>, cmd = 'task-create') => handleCommand(deps, caller, cmd, args)
+    return { deps, as, read, tasks: () => deps.getState().tasks }
+  }
+
+  it('an eligible external agent is kept as the Task’s reviewer', async () => {
+    const x = setup(planned())
+    const r = await x.as(person, { runId: 'rT', spec: 's', account: 'x1', review: true, reviewer: EXT.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(r.body).toMatchObject({ runId: 'rT', accountIds: ['x1'], reviewRequested: true, reviewer: { agentId: EXT.id } })
+    expect(x.tasks()[0].reviewer).toEqual({ agentId: EXT.id })
+  })
+
+  it('an eligible account is kept as that one account, and `tasks add --reviewer` sends it the same way', async () => {
+    const x = setup(planned())
+    const r = await x.as(person, { runId: 'rT', spec: 's', externalAgent: EXT.id, reviewer: 'c1' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect((r.body as Task).reviewer).toEqual({ accountIds: ['c1'] })
+    const added = await x.as(person, { run: 'rT', spec: 's2', account: 'c1', reviewer: 'x1' }, 'tasks-add')
+    expect(added.status, JSON.stringify(added.body)).toBe(200)
+    expect(x.tasks().find((t) => t.spec === 's2')?.reviewer).toEqual({ accountIds: ['x1'] })
+  })
+
+  it('without a reviewer the Task is made as before: no reviewer, and the agents are not asked', async () => {
+    const x = setup(planned())
+    const r = await x.as(person, { runId: 'rT', spec: 's', account: 'x1', review: true })
+    expect(r.status).toBe(200)
+    expect(Object.keys(r.body as Task)).not.toContain('reviewer')
+    expect(x.read).not.toHaveBeenCalled()
+    // A process with no agents at all (the app's own copy of the command layer) makes it as it always did
+    const bare = makeDeps(planned())
+    Object.assign(bare, { listAccounts: () => [{ id: 'x1', label: 'x1', provider: 'codex' }] })
+    expect((await handleCommand(bare, person, 'task-create', { runId: 'rT', spec: 's', account: 'x1' })).status).toBe(200)
+  })
+
+  it('an agent that may not review here is 400 with its reason, and nothing is made', async () => {
+    const x = setup(planned({ sandboxed: true }))
+    const r = await x.as(person, { runId: 'rT', spec: 's', account: 'x1', reviewer: EXT.id })
+    expect(r).toEqual({
+      status: 400,
+      body: { error: `${EXT.id} cannot be the reviewer here: this Job runs in a sandbox, and an external agent cannot be sandboxed` }
+    })
+    expect(x.tasks()).toEqual([])
+  })
+
+  it('an id nothing has is 404, and one that is not one account or one ext_ id is 400, as tasks review answers', async () => {
+    const x = setup(planned())
+    expect(await x.as(person, { runId: 'rT', spec: 's', account: 'x1', reviewer: 'nope' })).toEqual({ status: 404, body: { error: 'unknown agent: nope' } })
+    expect(await x.as(person, { runId: 'rT', spec: 's', account: 'x1', reviewer: 'ext_99999999' })).toEqual({
+      status: 404,
+      body: { error: 'unknown agent: ext_99999999' }
+    })
+    const shape = '--reviewer must be one account id or one external agent id (ext_ and 8 hex, from Settings, Agents)'
+    for (const reviewer of ['x1,c1', 'ext_nothex!'])
+      expect(await x.as(person, { runId: 'rT', spec: 's', account: 'x1', reviewer }), reviewer).toEqual({ status: 400, body: { error: shape } })
+    expect((await x.as(person, { runId: 'rT', spec: 's', account: 'x1', reviewer: '' })).status).toBe(400)
+    // The same words `tasks review` gives
+    const reviewed = await x.as(person, { task: 'tNope', reviewer: 'x1,c1' }, 'tasks-review')
+    expect(reviewed).toEqual({ status: 400, body: { error: shape } })
+    expect(x.tasks()).toEqual([])
+  })
+
+  it('a sandboxed session’s Task takes no external reviewer, since its work runs in the sandbox', async () => {
+    const x = setup(planned())
+    Object.assign(x.deps, { sessionSandboxed: (id: string) => id === 'boxed' })
+    const r = await x.as({ sessionId: 'boxed', role: 'cli' }, { runId: 'rT', spec: 's', account: 'x1', reviewer: EXT.id })
+    expect(r).toEqual({
+      status: 400,
+      body: { error: `${EXT.id} cannot be the reviewer here: this task's work runs in a sandbox, and an external agent cannot be sandboxed` }
+    })
+    const byAccount = await x.as({ sessionId: 'boxed', role: 'cli' }, { runId: 'rT', spec: 's', account: 'x1', reviewer: 'c1' })
+    expect(byAccount.status, JSON.stringify(byAccount.body)).toBe(200)
+    expect(byAccount.body).toMatchObject({ sandboxed: true, reviewer: { accountIds: ['c1'] } })
+  })
+
+  // The Runs started from it copy it (state.test.ts, startJobRun)
+  it('a Job’s planned Task keeps its reviewer, checked by its Job’s sandbox before any Run', async () => {
+    const x = setup(planned({}, false))
+    const r = await x.as(person, { runId: 'jT', spec: 's', account: 'x1', review: true, reviewer: EXT.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(r.body).toMatchObject({ jobId: 'jT', reviewer: { agentId: EXT.id } })
+
+    const boxed = setup(planned({ sandboxed: true }, false))
+    expect((await boxed.as(person, { runId: 'jT', spec: 's', account: 'x1', reviewer: EXT.id })).status).toBe(400)
+  })
+
+  it('agents-eligible answers a Job not run yet by its own sandbox, so the New Task form can list its reviewers', async () => {
+    type Row = { ref: string; role: string; eligible: boolean; reason?: string }
+    const free = setup(planned({}, false))
+    const r = await free.as(person, { run: 'jT', role: 'reviewer' }, 'agents-eligible')
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect((r.body as Row[]).find((e) => e.ref === EXT.id)).toMatchObject({ role: 'reviewer', eligible: true })
+    const boxed = setup(planned({ sandboxed: true }, false))
+    const b = await boxed.as(person, { run: 'jT', role: 'reviewer' }, 'agents-eligible')
+    expect((b.body as Row[]).find((e) => e.ref === EXT.id)).toMatchObject({ eligible: false, reason: expect.stringMatching(/sandbox/) })
+    // An id that is neither a Run nor a Job is still 404
+    expect((await free.as(person, { run: 'jNope' }, 'agents-eligible')).status).toBe(404)
+  })
+})
+
+// Universal agents Task 13: `tasks review` (the plan's task-review) puts a Task's current revision before a reviewer the
+// caller chose, one `agents eligible --role reviewer` lists as eligible, and keeps it as the Task's reviewer.
+describe('tasks-review (task-review)', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  const EXT_A: ExternalReviewer = { id: 'ext_0000000a', name: 'Agent A', command: '/opt/a', args: ['--acp'] }
+  const EXT_B: ExternalReviewer = { id: 'ext_0000000b', name: 'Agent B', command: '/opt/b', args: ['--acp'] }
+  const agentsFor = () =>
+    createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: async () => [EXT_A, EXT_B],
+      platform: 'win32',
+      env: () => ({}),
+      spawn: () => {
+        throw new Error('nothing may be started')
+      },
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
+    })
+  /** A Run Astera drives (or `drive` says who does), with Task A completed after one attempt by external agent A, its
+   *  recorded head h1, and Task B built on it, ready. Its folder is the test's own. */
+  const seeded = (drive: { coordinator?: string } = {}, a: Partial<Task> = {}, job: Partial<Job> = {}): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'jR', objective: 'o', cwd: dir, createdAt: NOW, ...(drive.coordinator ? { coordinatorAccountId: 'c1' } : { autoDispatch: true }), ...job }],
+    runs: [{ id: 'rR', jobId: 'jR', ordinal: 1, createdAt: NOW, ...(drive.coordinator ? { coordinatorSessionId: drive.coordinator } : {}) }],
+    tasks: [
+      { id: 'tA', runId: 'rR', title: 'A', spec: 'do A', deps: [], externalAgentId: EXT_A.id, status: 'completed', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW, ...a },
+      { id: 'tB', runId: 'rR', title: 'B', spec: 'do B', deps: ['tA'], accountIds: ['x1'], status: 'ready', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+    ],
+    dispatches: [
+      {
+        id: 'dA1', taskId: 'tA', provider: 'claude', accountId: '', sessionId: 'acp:0a0a0a0a', externalAgent: { id: EXT_A.id, name: EXT_A.name }, cwd: dir, specPath: 'x',
+        startedAt: NOW, workerState: 'stopped', retained: false, outcome: 'succeeded', endedAt: NOW, report: 'I did A.', git: { base: 'b0', head: 'h1' }
+      }
+    ]
+  })
+  const setup = (initial: OrchState) => {
+    const started: string[] = []
+    const deps = Object.assign(makeDeps(initial), {
+      agents: agentsFor(),
+      listAccounts: () => [{ id: 'c1', label: 'c1', provider: 'claude' }, { id: 'x1', label: 'x1', provider: 'codex' }],
+      startReview: (a: { taskId: string }) => void started.push(a.taskId)
+    })
+    const as = (caller: Caller, args: Record<string, unknown>, cmd = 'tasks-review') => handleCommand(deps, caller, cmd, args)
+    return { deps, as, started, task: (id = 'tA') => deps.getState().tasks.find((t) => t.id === id)! }
+  }
+  type Answer = { task: Task; review: { dispatchId?: string; reviewer: string; independence: { sameAgent: boolean; sameProvider: boolean; label: string; model: string }; queued?: true } }
+  const body = (r: { body: unknown }) => r.body as Answer
+
+  it('a Task done by ext_a reviewed by a Codex account: the Task goes to reviewing and its review Dispatch opens on that account', async () => {
+    const x = setup(seeded())
+    // The Host's review start, the one every automatic review takes
+    let reviewing: Promise<void> = Promise.resolve()
+    const startWorker = vi.fn(async (a: { runCwd: string }) => ({ sessionId: 's-review', cwd: a.runCwd, specPath: path.join(specsDir, 'r.md') }))
+    const starter = createReviewStarter({
+      getState: () => x.deps.getState(),
+      setState: (n) => x.deps.setState(n),
+      now: () => NOW,
+      log: () => {},
+      accounts: () => [
+        { id: 'c1', label: 'c1', configDir: '/cfg/c1', color: '#000', createdAt: NOW, provider: 'claude' },
+        { id: 'x1', label: 'x1', configDir: '/cfg/x1', color: '#000', createdAt: NOW, provider: 'codex' }
+      ],
+      loginStatus: async () => true,
+      assertAllowedPath: async (p) => p,
+      startWorker: startWorker as unknown as OrchServerDeps['startWorker'],
+      specsDir
+    })
+    Object.assign(x.deps, { startReview: (a: { taskId: string }) => void (reviewing = starter(a)) })
+    const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'model-unknown' } })
+    expect(body(r).task).toMatchObject({ id: 'tA', status: 'reviewing', reviewer: { accountIds: ['x1'] }, reviewRequested: true })
+    // Nothing is placed on a result under review
+    expect(x.task('tB').status).toBe('pending')
+    await reviewing
+    const review = x.deps.getState().dispatches.find((d) => d.review)!
+    expect(review).toMatchObject({ taskId: 'tA', provider: 'codex', accountId: 'x1', reviewHead: 'h1', independence: 'cross-agent' })
+    expect(startWorker).toHaveBeenCalledTimes(1)
+    // tasks-result shows the label beside the review
+    const result = await x.as(person, { task: 'tA' }, 'tasks-result')
+    expect((result.body as { observed: { review?: unknown } }).observed.review).toMatchObject({ reviewer: 'x1', independence: 'cross-agent', sameAgent: false })
+  })
+
+  it('a Task reviewed by ext_b keeps it as its reviewer and its review is started', async () => {
+    const x = setup(seeded())
+    const r = await x.as(person, { task: 'tA', reviewer: EXT_B.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).review).toEqual({ reviewer: EXT_B.id, independence: { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'model-unknown' } })
+    expect(x.task().reviewer).toEqual({ agentId: EXT_B.id })
+    expect(x.started).toEqual(['tA'])
+  })
+
+  it('--require-independent refuses the implementer’s own agent with 409 and changes nothing; without it the label says so', async () => {
+    const x = setup(seeded())
+    const before = JSON.stringify(x.deps.getState())
+    expect(await x.as(person, { task: 'tA', reviewer: EXT_A.id, requireIndependent: true })).toEqual({
+      status: 409,
+      body: { error: 'the reviewer is the same agent that did the work' }
+    })
+    expect(JSON.stringify(x.deps.getState())).toBe(before)
+    expect(x.started).toEqual([])
+    const same = await x.as(person, { task: 'tA', reviewer: EXT_A.id })
+    expect(same.status).toBe(200)
+    expect(body(same).review.independence).toEqual({ sameAgent: true, sameProvider: true, label: 'same-agent-separate-session', model: 'model-unknown' })
+  })
+
+  it('a review of revision 1 after revision 2 exists is 409 superseded; a revision above the Task’s is 400', async () => {
+    const s = seeded({}, { revision: 2, revisionRequests: [{ revision: 2, instruction: 'smaller', by: 'person', at: NOW }] })
+    const second = { ...s.dispatches[0], id: 'dA2', revision: 2, git: { base: 'b0', head: 'h2' } }
+    const x = setup({ ...s, dispatches: [...s.dispatches, second] })
+    expect(await x.as(person, { task: 'tA', reviewer: 'x1', revision: '1' })).toEqual({ status: 409, body: { error: 'revision 1 is superseded' } })
+    expect((await x.as(person, { task: 'tA', reviewer: 'x1', revision: 3 })).status).toBe(400)
+    expect((await x.as(person, { task: 'tA', reviewer: 'x1', revision: 'x' })).status).toBe(400)
+    expect(x.task().status).toBe('completed')
+    expect((await x.as(person, { task: 'tA', reviewer: 'x1', revision: 2 })).status).toBe(200)
+  })
+
+  it('a Task whose review is still to come keeps the reviewer for it: 200 queued, and nothing is started', async () => {
+    const x = setup(seeded({}, { status: 'validating' }))
+    const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'model-unknown' }, queued: true })
+    expect(x.task()).toMatchObject({ status: 'validating', reviewer: { accountIds: ['x1'] }, reviewRequested: true })
+    expect(x.started).toEqual([])
+    // Reviewing, with no review Dispatch yet: queued too
+    const waiting = setup(seeded({}, { status: 'reviewing', reviewRequested: true }))
+    expect(body(await waiting.as(person, { task: 'tA', reviewer: EXT_B.id })).review.queued).toBe(true)
+    expect(waiting.task().reviewer).toEqual({ agentId: EXT_B.id })
+  })
+
+  it('refuses a review already running, and every other status', async () => {
+    const s = seeded({}, { status: 'reviewing', reviewRequested: true })
+    const open = { ...s.dispatches[0], id: 'dR', review: true, provider: 'codex' as const, accountId: 'x1', sessionId: 's-r', outcome: undefined, endedAt: undefined, workerState: 'ready' as const }
+    const running = setup({ ...s, dispatches: [...s.dispatches, open] })
+    expect(await running.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({
+      status: 409,
+      body: { error: 'a review of task tA is running now (dispatch dR); ask again once it has given its verdict' }
+    })
+    for (const status of ['ready', 'pending', 'dispatched', 'failed', 'blocked'] as const) {
+      const x = setup(seeded({}, { status }))
+      const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
+      expect(r, status).toEqual({
+        status: 409,
+        body: { error: `task tA is ${status}; only a completed Task, one whose review is still to come, or one blocked because its chosen reviewer could not start takes a review` }
+      })
+    }
+  })
+
+  it('only while nothing has moved on from it: refuses a started dependent, a merged Run, a paused Run and a gone folder', async () => {
+    const started = setup({ ...seeded(), tasks: seeded().tasks.map((t) => (t.id === 'tB' ? { ...t, status: 'dispatched' as const } : t)) })
+    expect(await started.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({ status: 409, body: { error: 'task tB (B) already started on its result' } })
+    const merged = setup({ ...seeded(), runs: seeded().runs.map((r) => ({ ...r, mergedAt: NOW })) })
+    expect(await merged.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({
+      status: 409,
+      body: { error: `run rR was merged into its project folder at ${NOW}: its work has moved on, so a completed Task of it is not reviewed again` }
+    })
+    const paused = setup({ ...seeded(), runs: seeded().runs.map((r) => ({ ...r, paused: true })) })
+    expect((await paused.as(person, { task: 'tA', reviewer: 'x1' })).status).toBe(409)
+    const gone = path.join(dir, 'gone')
+    const moved = setup({ ...seeded(), dispatches: seeded().dispatches.map((d) => ({ ...d, cwd: gone })) })
+    expect(await moved.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({ status: 409, body: { error: `the folder its work was done in is gone: ${gone}` } })
+    for (const x of [started, merged, paused, moved]) {
+      expect(x.task().status).toBe('completed')
+      expect(x.started).toEqual([])
+    }
+  })
+
+  it('a worker is refused, and an agent that does not coordinate the Run; its coordinator, a person and the app may', async () => {
+    const s = seeded({ coordinator: 'coordR' })
+    const args = { task: 'tA', reviewer: 'x1' }
+    const x = setup({ ...s, dispatches: [...s.dispatches, { ...s.dispatches[0], id: 'dB1', taskId: 'tB', sessionId: 'wB', outcome: undefined, endedAt: undefined, workerState: 'ready' as const }] })
+    expect(await x.as({ sessionId: 'wB', role: 'cli' }, args)).toEqual({ status: 403, body: { error: 'worker sessions cannot call tasks-review' } })
+    expect(await x.as({ sessionId: 'stranger', role: 'cli' }, args)).toEqual({ status: 403, body: { error: 'run rR is not a Run this session coordinates' } })
+    expect((await x.as({ sessionId: '', role: 'mcp' }, args)).status).toBe(403)
+    const own = setup(seeded({ coordinator: 'coordR' }))
+    expect((await own.as({ sessionId: 'coordR', role: 'mcp' }, args)).status).toBe(200)
+    for (const caller of [person, { sessionId: APP_CALLER }, { sessionId: '', role: 'app' as const }]) expect((await setup(seeded()).as(caller, args)).status, JSON.stringify(caller)).toBe(200)
+  })
+
+  it('the reviewer must be eligible: an unknown one is 404, an external one in a sandboxed Job 400 with its reason', async () => {
+    const x = setup(seeded())
+    expect(await x.as(person, { task: 'tA', reviewer: 'ext_0000000f' })).toEqual({ status: 404, body: { error: 'unknown agent: ext_0000000f' } })
+    const boxed = setup(seeded({}, {}, { sandboxed: true }))
+    expect(await boxed.as(person, { task: 'tA', reviewer: EXT_B.id })).toEqual({
+      status: 400,
+      body: { error: `${EXT_B.id} cannot be the reviewer here: this Job runs in a sandbox, and an external agent cannot be sandboxed` }
+    })
+    for (const args of [{ task: 'tA' }, { reviewer: 'x1' }, { task: 'tA', reviewer: 'ext_zz' }, { task: 'tA', reviewer: 'x1,c1' }])
+      expect((await x.as(person, args)).status, JSON.stringify(args)).toBe(400)
+    expect(await x.as(person, { task: 'nope', reviewer: 'x1' })).toEqual({ status: 404, body: { error: 'unknown task: nope' } })
+    expect(x.task().status).toBe('completed')
+  })
+
+  // Fix round 1, minor 2: a Task blocked because its chosen reviewer could not start is pointed at another, not left there
+  it('a Task blocked because its chosen reviewer could not start takes another: its question is closed and the review starts', async () => {
+    const s = seeded({}, { status: 'blocked', reviewer: { agentId: EXT_B.id }, reviewRequested: true })
+    const gate = { id: 'gat_r', runId: 'rR', taskId: 'tA', question: 'the chosen reviewer ext_0000000b is not registered any more', status: 'open' as const, createdAt: NOW, chosenReviewer: EXT_B.id }
+    const x = setup({ ...s, gates: [gate] })
+    const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).review).toEqual({ reviewer: 'x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'model-unknown' } })
+    expect(x.task()).toMatchObject({ status: 'reviewing', reviewer: { accountIds: ['x1'] } })
+    expect(x.deps.getState().gates[0]).toMatchObject({ status: 'resolved', resolvedAt: NOW })
+    expect(x.deps.getState().gates[0].resolution).toContain('superseded')
+    expect(x.started).toEqual(['tA'])
+    // Blocked for anything else stays a 409, and so does a question about a reviewer it was not chosen for
+    const other = setup({ ...s, gates: [{ ...gate, chosenReviewer: undefined, question: 'pick one' }] })
+    expect((await other.as(person, { task: 'tA', reviewer: 'x1' })).status).toBe(409)
+    expect(other.task().status).toBe('blocked')
+    expect(other.deps.getState().gates[0].status).toBe('open')
+  })
+
+  // Fix round 1, minor 3: nothing places the repair a verdict asks for in a Run a person drives from their own shell
+  it('in a Run nobody places, the answer says the verdict’s next attempt is started by hand', async () => {
+    const x = setup(seeded({}, {}, { autoDispatch: undefined }))
+    const r = await x.as(person, { task: 'tA', reviewer: 'x1' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(r.body).toMatchObject({ placedBy: 'hand' })
+    expect((r.body as { note: string }).note).toContain('worker-start --task tA')
+    // A Run Astera places says nothing of it
+    const placed = await setup(seeded()).as(person, { task: 'tA', reviewer: 'x1' })
+    expect(placed.body).not.toHaveProperty('placedBy')
+    // The public shape keeps both
+    expect(publicFor('tasks-review', r.body)).toMatchObject({ placedBy: 'hand', note: (r.body as { note: string }).note })
+  })
+
+  it('a process that runs no reviews refuses', async () => {
+    const x = setup(seeded())
+    delete (x.deps as Partial<OrchServerDeps>).startReview
+    expect(await x.as(person, { task: 'tA', reviewer: 'x1' })).toEqual({ status: 409, body: { error: 'reviews are run by the Astera Host, and this caller is not one' } })
+  })
+
+  it('the CLI reads `tasks review` and its flags, and the public shape is tasks list’s Task with the review', async () => {
+    expect(parseArgs(['tasks', 'review', '--task', 'tA', '--reviewer', 'x1', '--revision', '2', '--require-independent'])).toMatchObject({
+      cmd: 'tasks-review',
+      args: { task: 'tA', reviewer: 'x1', revision: '2', requireIndependent: true }
+    })
+    const r = await setup(seeded({}, { hostPlaced: true, delegation: { by: 'person', key: 'k-secret', at: NOW } })).as(person, { task: 'tA', reviewer: 'x1' })
+    const shaped = publicFor('tasks-review', r.body) as { task: Record<string, unknown>; review: Record<string, unknown> }
+    expect(shaped.task.id).toBe('tA')
+    expect(shaped.review).toEqual(body(r).review)
+    // The Task is shaped as tasks list shapes one: what stays on the Host does not leave it
+    expect(shaped.task).not.toHaveProperty('hostPlaced')
+    expect(JSON.stringify(shaped)).not.toContain('k-secret')
+  })
+
+  // Model profiles design 3.11: the answer says whether the reviewer runs a different model than the work, from the work's
+  // recorded binding and the reviewer's model: an account's provider, or the model profile the review will run on
+  it('says whether the reviewer runs a different model: from the work’s binding, an account’s provider, and the profile it keeps', async () => {
+    const OLLAMA = { profileId: 'mp_cccccccccccc', revision: 1, name: 'W', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local' as const, authKind: 'local-no-auth' as const }
+    const onModel = (s: OrchState): OrchState => ({ ...s, dispatches: s.dispatches.map((d) => (d.id === 'dA1' ? { ...d, modelBinding: OLLAMA } : d)) })
+    const profile = (id: string, modelId: string) => ({ id, modelProviderId: 'ollama', modelId })
+    const withProfiles = (x: ReturnType<typeof setup>, profiles: Array<{ id: string; modelProviderId: string; modelId: string }>) =>
+      Object.assign(x.deps, { modelProfiles: { read: async () => ({ version: 1, profiles, allowedEndpoints: [] }), check: async () => ({ ok: true }) } })
+    // An account reviewer: openai against ollama
+    const byAccount = setup(onModel(seeded()))
+    expect(body(await byAccount.as(person, { task: 'tA', reviewer: 'x1' })).review.independence.model).toBe('different-model')
+    // An external reviewer on the profile the Task keeps for it: the same model, then another
+    const same = setup(onModel(seeded({}, { reviewer: { agentId: EXT_B.id, modelProfileId: 'mp_aaaaaaaaaaaa' } })))
+    withProfiles(same, [profile('mp_aaaaaaaaaaaa', 'gpt-oss:20b')])
+    expect(body(await same.as(person, { task: 'tA', reviewer: EXT_B.id })).review.independence.model).toBe('same-model')
+    const other = setup(onModel(seeded({}, { reviewer: { agentId: EXT_B.id, modelProfileId: 'mp_aaaaaaaaaaaa' } })))
+    withProfiles(other, [profile('mp_aaaaaaaaaaaa', 'qwen3:4b')])
+    expect(body(await other.as(person, { task: 'tA', reviewer: EXT_B.id })).review.independence.model).toBe('different-model')
+    // An external reviewer on no profile, or one the store does not have: its model is unknown
+    const none = setup(onModel(seeded()))
+    withProfiles(none, [profile('mp_aaaaaaaaaaaa', 'qwen3:4b')])
+    expect(body(await none.as(person, { task: 'tA', reviewer: EXT_B.id })).review.independence.model).toBe('model-unknown')
+    const gone = setup(onModel(seeded({}, { reviewer: { agentId: EXT_B.id, modelProfileId: 'mp_aaaaaaaaaaaa' } })))
+    withProfiles(gone, [])
+    expect(body(await gone.as(person, { task: 'tA', reviewer: EXT_B.id })).review.independence.model).toBe('model-unknown')
+    // Fix round 1, ruling 6: an archived profile starts no review, so its model is unknown too
+    const archived = setup(onModel(seeded({}, { reviewer: { agentId: EXT_B.id, modelProfileId: 'mp_aaaaaaaaaaaa' } })))
+    withProfiles(archived, [{ ...profile('mp_aaaaaaaaaaaa', 'qwen3:4b'), status: 'archived' } as never])
+    expect(body(await archived.as(person, { task: 'tA', reviewer: EXT_B.id })).review.independence.model).toBe('model-unknown')
+  })
+
+  // Fix round 1, ruling 6: when the Task or Settings requires a different model and the reviewer's is not known to differ,
+  // the answer says the review will be refused when it starts; nothing else of the answer changes
+  it('says the review will be refused when a different model is required and the reviewer’s is not known to differ', async () => {
+    type WithRefusal = { review: { modelRefusal?: string; independence: { model: string } } }
+    const settings = (x: ReturnType<typeof setup>, on: boolean) =>
+      Object.assign(x.deps, { reviewerSettings: async () => ({ reviewers: [], reviewBy: null, ...(on ? { reviewRequireDifferentModel: true } : {}) }) })
+    // The Task asks: ext_B on no profile has an unknown model
+    const byTask = setup(seeded({}, { requireDifferentModel: true }))
+    const r = await byTask.as(person, { task: 'tA', reviewer: EXT_B.id })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect((r.body as WithRefusal).review.modelRefusal).toContain(DIFFERENT_MODEL_REFUSAL)
+    expect(byTask.task().status).toBe('reviewing')
+    expect(humanFor('tasks-review', r.body as Record<string, unknown>)).toContain('the review will be refused when it starts')
+    expect((publicFor('tasks-review', r.body) as WithRefusal).review.modelRefusal).toBe((r.body as WithRefusal).review.modelRefusal)
+    // Settings ask: the same
+    const bySettings = setup(seeded())
+    settings(bySettings, true)
+    expect((body(await bySettings.as(person, { task: 'tA', reviewer: EXT_B.id })) as unknown as WithRefusal).review.modelRefusal).toContain(DIFFERENT_MODEL_REFUSAL)
+    // Neither asks, or the models are known to differ: nothing is said
+    const neither = setup(seeded())
+    settings(neither, false)
+    expect(body(await neither.as(person, { task: 'tA', reviewer: EXT_B.id })).review).not.toHaveProperty('modelRefusal')
+    const OLLAMA = { profileId: 'mp_cccccccccccc', revision: 1, name: 'W', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', baseUrl: 'http://127.0.0.1:11434', runtimeId: 'local', billingKind: 'local' as const, authKind: 'local-no-auth' as const }
+    const differs = setup({ ...seeded({}, { requireDifferentModel: true }), dispatches: seeded().dispatches.map((d) => (d.id === 'dA1' ? { ...d, modelBinding: OLLAMA } : d)) })
+    const ok = await differs.as(person, { task: 'tA', reviewer: 'x1' })
+    expect(body(ok).review.independence.model).toBe('different-model')
+    expect(body(ok).review).not.toHaveProperty('modelRefusal')
+  })
+})
+
+
+// Model profiles design 3.11: a Task may require that its reviews be by a different model than its work
+// (`--require-different-model` on task-create, tasks add and tasks delegate; MCP's requireDifferentModel), kept as
+// Task.requireDifferentModel and read at each review's start (exec/review.ts). Without it the Task is made as before.
+describe('--require-different-model on task-create, tasks add and tasks delegate', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  const EXT: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'My agent', command: '/opt/x', args: ['--acp'] }
+  const setup = () => {
+    const initial: OrchState = {
+      ...emptyState(),
+      jobs: [{ id: 'jD', objective: 'o', cwd: 'D:/p', createdAt: NOW, autoDispatch: true }],
+      runs: [{ id: 'rD', jobId: 'jD', ordinal: 1, createdAt: NOW }]
+    }
+    const agents = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: async () => [EXT],
+      platform: 'win32',
+      env: () => ({}),
+      spawn: () => {
+        throw new Error('nothing may be started')
+      },
+      clientVersion: 'test',
+      launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id))
+    })
+    const deps = Object.assign(makeDeps(initial), { agents })
+    return { deps, as: (cmd: string, args: Record<string, unknown>) => handleCommand(deps, person, cmd, args) }
+  }
+
+  it('task-create and tasks add keep it on the Task; a Task made without it has none', async () => {
+    const { as } = setup()
+    const created = await as('task-create', { runId: 'rD', spec: 's', account: 'acc1', review: true, requireDifferentModel: true })
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    expect(created.body).toMatchObject({ requireDifferentModel: true, reviewRequested: true })
+    const added = await as('tasks-add', { run: 'rD', spec: 's', account: 'acc1', requireDifferentModel: true })
+    expect(added.status, JSON.stringify(added.body)).toBe(200)
+    expect(added.body).toMatchObject({ requireDifferentModel: true })
+    const plain = await as('tasks-add', { run: 'rD', spec: 's', account: 'acc1', review: true })
+    expect(plain.body).not.toHaveProperty('requireDifferentModel')
+    // Only the bare flag turns it on: a value is not the flag
+    const valued = await as('task-create', { runId: 'rD', spec: 's', account: 'acc1', requireDifferentModel: 'yes' })
+    expect(valued.body).not.toHaveProperty('requireDifferentModel')
+  })
+
+  it('tasks delegate keeps it, and the same key without it is another delegation', async () => {
+    const { as, deps } = setup()
+    const args = { run: 'rD', objective: 'o', agent: EXT.id, review: true, key: 'k1', requireDifferentModel: true }
+    const made = await as('tasks-delegate', args)
+    expect(made.status, JSON.stringify(made.body)).toBe(201)
+    expect((made.body as { task: Task }).task.requireDifferentModel).toBe(true)
+    const again = await as('tasks-delegate', args)
+    expect(again.status).toBe(200)
+    expect(again.body).toMatchObject({ deduplicated: true })
+    const { requireDifferentModel: _on, ...without } = args
+    expect((await as('tasks-delegate', without)).status).toBe(409)
+    expect(deps.getState().tasks).toHaveLength(1)
+    const plain = await as('tasks-delegate', { ...without, key: 'k2' })
+    expect((plain.body as { task: Task }).task).not.toHaveProperty('requireDifferentModel')
+  })
+
+  // Fix round 1, ruling 1: a Task added to a Job's plan keeps the ask in the copy each Run of the Job makes
+  it('a Task in a Job’s plan keeps it in the copy the Job’s Run makes', async () => {
+    const initial: OrchState = { ...emptyState(), jobs: [{ id: 'jP', objective: 'o', cwd: 'D:/p', createdAt: NOW }] }
+    const deps = makeDeps(initial)
+    const planned = await handleCommand(deps, person, 'tasks-add', { job: 'jP', spec: 's', account: 'acc1', review: true, requireDifferentModel: true })
+    expect(planned.status, JSON.stringify(planned.body)).toBe(200)
+    expect(planned.body).toMatchObject({ jobId: 'jP', requireDifferentModel: true })
+    const ran = await handleCommand(deps, person, 'jobs-run', { id: 'jP' })
+    expect(ran.status, JSON.stringify(ran.body)).toBe(200)
+    const copy = deps.getState().tasks.find((t) => t.runId !== undefined)
+    expect(copy).toMatchObject({ requireDifferentModel: true, reviewRequested: true })
+  })
+
+  it('the CLI reads the bare flag on tasks add and tasks delegate, and the public Task shows it', async () => {
+    expect(parseArgs(['tasks', 'add', '--run', 'rD', '--spec', 's', '--review', '--require-different-model'])).toMatchObject({
+      cmd: 'tasks-add',
+      args: { run: 'rD', spec: 's', review: true, requireDifferentModel: true }
+    })
+    expect(parseArgs(['tasks', 'delegate', '--run', 'rD', '--objective', 'o', '--agent', EXT.id, '--require-different-model'])).toMatchObject({
+      cmd: 'tasks-delegate',
+      args: { requireDifferentModel: true }
+    })
+    const { as } = setup()
+    const added = await as('tasks-add', { run: 'rD', spec: 's', account: 'acc1', requireDifferentModel: true })
+    expect(publicFor('tasks-add', added.body)).toMatchObject({ requireDifferentModel: true })
+  })
+})
+
+// Universal agents Task 14: `tasks cancel` (the plan's task-cancel) stops a Task's work and says whether the stop was seen.
+// `confirmed` is true only once the end of every process it stopped was observed (spec §3.5 OUTCOME_UNKNOWN): an account
+// worker's session exit reaching handleExit, here. An end seen after the answer still confirms it.
+describe('tasks-cancel (task-cancel)', () => {
+  type Caller = { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin' }
+  const person: Caller = { sessionId: '', role: 'cli' }
+  /** A Run its coordinator `coordC` drives: Task A as `a` says (dispatched by default), B built on A and C on B, pending. */
+  const seeded = (a: Partial<Task> = {}, dispatches: Dispatch[] = []): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'jC', objective: 'o', cwd: dir, createdAt: NOW, coordinatorAccountId: 'acc1' }],
+    runs: [{ id: 'rC', jobId: 'jC', ordinal: 1, createdAt: NOW, coordinatorSessionId: 'coordC' }],
+    tasks: [
+      { id: 'tA', runId: 'rC', title: 'A', spec: 'do A', deps: [], accountIds: ['acc1'], status: 'dispatched', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW, ...a },
+      { id: 'tB', runId: 'rC', title: 'B', spec: 'do B', deps: ['tA'], accountIds: ['acc1'], status: 'pending', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW },
+      { id: 'tC', runId: 'rC', title: 'C', spec: 'do C', deps: ['tB'], accountIds: ['acc1'], status: 'pending', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+    ],
+    dispatches
+  })
+  /** Task A's attempt on account session `wA`, open unless `x` closes it. */
+  const attempt = (x: Partial<Dispatch> = {}): Dispatch => ({
+    id: 'dA1', taskId: 'tA', provider: 'codex', accountId: 'acc1', sessionId: 'wA', cwd: dir, specPath: 'x', startedAt: NOW, workerState: 'ready', retained: false, ...x
+  })
+  const working = (): OrchState => seeded({}, [attempt()])
+  /** `wait` is how long the answer waits for the stop to be seen; `onRelease` runs as each session is killed. */
+  const setup = (initial: OrchState, o: { wait?: number; onRelease?: (dispatchId: string, deps: OrchServerDeps) => void } = {}) => {
+    const released: string[] = []
+    const deps: OrchServerDeps & { state: OrchState } = Object.assign(makeDeps(initial), {
+      cancelWaitMs: o.wait ?? 150,
+      releaseWorker: async (a: { dispatchId: string }) => {
+        released.push(a.dispatchId)
+        o.onRelease?.(a.dispatchId, deps)
+      }
+    })
+    const as = (caller: Caller, args: Record<string, unknown>, cmd = 'tasks-cancel') => handleCommand(deps, caller, cmd, args)
+    return {
+      deps,
+      as,
+      released,
+      task: (id = 'tA') => deps.getState().tasks.find((t) => t.id === id)!,
+      dispatch: (id = 'dA1') => deps.getState().dispatches.find((d) => d.id === id)!
+    }
+  }
+  type Answer = { task: Task; cancelled: NonNullable<Task['cancelled']>; dependents: string[]; repeated?: true }
+  const body = (r: { body: unknown }) => r.body as Answer
+
+  it('a completed Task is 409, and so is one that already failed; nothing changes', async () => {
+    for (const [status, error] of [
+      ['completed', 'task tA is completed: its work is done, and a completed Task is not cancelled'],
+      ['failed', 'task tA has already failed: there is no work of it to stop']
+    ] as const) {
+      const x = setup(seeded({ status }))
+      const before = JSON.stringify(x.deps.getState())
+      expect(await x.as(person, { task: 'tA' })).toEqual({ status: 409, body: { error } })
+      expect(JSON.stringify(x.deps.getState())).toBe(before)
+      expect(x.released).toEqual([])
+    }
+  })
+
+  it('a pending or ready Task fails at once, confirmed since nothing ran; the Tasks built on it stay pending and are listed', async () => {
+    for (const status of ['pending', 'ready'] as const) {
+      const x = setup(seeded({ status }))
+      const r = await x.as(person, { task: 'tA', reason: '  not needed any more  ' })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(body(r)).toEqual({
+        task: expect.objectContaining({ id: 'tA', status: 'failed' }),
+        cancelled: { by: 'person', at: NOW, reason: 'not needed any more', confirmed: true },
+        dependents: ['tB', 'tC']
+      })
+      expect(x.task()).toMatchObject({ status: 'failed', cancelled: { by: 'person', at: NOW, reason: 'not needed any more', confirmed: true } })
+      expect([x.task('tB').status, x.task('tC').status]).toEqual(['pending', 'pending'])
+      // The Run's outcome follows the rules every failed Task's does: its pending Tasks keep it running
+      expect(outcomeOf(x.deps.getState(), 'rC')).toBe('running')
+    }
+  })
+
+  // Task 15 fix round 1 (the controller's ruling): a Task cancelled before its first attempt has a result, read from the
+  // cancel, where it used to be a 404; one blocked before any attempt still has none
+  it('tasks-result answers a Task cancelled before its first attempt from the cancel, and a blocked one with no attempt is still 404', async () => {
+    const x = setup(seeded({ status: 'pending' }))
+    expect(await x.as(person, { task: 'tA' }, 'tasks-result')).toEqual({ status: 404, body: { error: 'task tA has no attempt for revision 1' } })
+    expect((await x.as(person, { task: 'tA' })).status).toBe(200)
+    const r = await x.as(person, { task: 'tA', revision: 1 }, 'tasks-result')
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(r.body).toMatchObject({ taskId: 'tA', runId: 'rC', revision: 1, status: 'cancelled', taskStatus: 'failed', observed: { changedPaths: [], checks: [] } })
+    expect(r.body).not.toHaveProperty('attempt')
+    expect((r.body as { refs: object }).refs).not.toHaveProperty('diff')
+    const blocked = setup(seeded({ status: 'blocked' }))
+    expect(await blocked.as(person, { task: 'tA' }, 'tasks-result')).toEqual({ status: 404, body: { error: 'task tA has no attempt for revision 1' } })
+  })
+
+  it('a working account worker is stopped as worker-stop stops it, and the cancel is confirmed once its session end is seen', async () => {
+    // The session's exit reaches handleExit within the wait: the answer is confirmed
+    const seen = setup(working(), { wait: 2_000, onRelease: (_id, deps) => void setTimeout(() => void handleExit(deps, { sessionId: 'wA', exitCode: 0 }), 30) })
+    const r = await seen.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(seen.released).toEqual(['dA1'])
+    expect(body(r).cancelled).toEqual({ by: 'person', at: NOW, confirmed: true })
+    expect(seen.dispatch()).toMatchObject({ endedAt: NOW, workerState: 'stopped', closedBy: 'stop', exitObserved: true })
+    expect(seen.dispatch().outcome).toBeUndefined()
+    expect(seen.task()).toMatchObject({ status: 'failed', cancelled: { confirmed: true } })
+    const result = await seen.as(person, { task: 'tA' }, 'tasks-result')
+    expect(result.body).toMatchObject({ status: 'cancelled', taskStatus: 'failed' })
+  })
+
+  it('a session end not seen within the wait leaves the cancel unconfirmed, and tasks result says unknown; seen later, it confirms it', async () => {
+    const x = setup(working(), { wait: 100 })
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).cancelled).toEqual({ by: 'person', at: NOW, confirmed: false })
+    expect(x.dispatch()).toMatchObject({ closedBy: 'stop', exitObserved: false })
+    const unknown = await x.as(person, { task: 'tA' }, 'tasks-result')
+    expect(unknown.body).toMatchObject({ status: 'unknown', limitations: expect.arrayContaining(['the cancel is not confirmed']) })
+    // An exit of another session confirms nothing
+    await handleExit(x.deps, { sessionId: 'elsewhere', exitCode: 0 })
+    expect(x.task().cancelled?.confirmed).toBe(false)
+    // A session lost sight of is not an end
+    await handleExit(x.deps, { sessionId: 'wA', exitCode: PTY_LOST_SIGHT_EXIT_CODE })
+    expect(x.task().cancelled?.confirmed).toBe(false)
+    // The Host sees the session end after the answer: the record says so through the normal commit
+    await handleExit(x.deps, { sessionId: 'wA', exitCode: 1 })
+    expect(x.task().cancelled).toEqual({ by: 'person', at: NOW, confirmed: true })
+    expect(x.dispatch().exitObserved).toBe(true)
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'cancelled' })
+  })
+
+  it('a reviewing Task’s open review is stopped too, and confirmed by its session’s end', async () => {
+    const review = attempt({ id: 'dR1', sessionId: 'rev1', review: true })
+    const done = attempt({ outcome: 'succeeded', endedAt: NOW, workerState: 'stopped' })
+    const x = setup(seeded({ status: 'reviewing', reviewRequested: true }, [done, review]), { wait: 2_000, onRelease: (_id, deps) => void setTimeout(() => void handleExit(deps, { sessionId: 'rev1', exitCode: 0 }), 30) })
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(x.released).toEqual(['dR1'])
+    expect(body(r).cancelled.confirmed).toBe(true)
+    expect(x.dispatch('dR1')).toMatchObject({ closedBy: 'stop', exitObserved: true })
+    // The attempt that had already ended is not the cancel's
+    expect(x.dispatch('dA1')).not.toHaveProperty('exitObserved')
+    expect(x.dispatch('dA1')).not.toHaveProperty('closedBy')
+  })
+
+  it('a report after the cancel is refused by the closed Dispatch: answered alreadyReported, and nothing changes', async () => {
+    const x = setup(working(), { wait: 50 })
+    expect((await x.as(person, { task: 'tA' })).status).toBe(200)
+    const before = JSON.stringify(x.deps.getState())
+    const late = await x.as({ sessionId: 'wA', role: 'cli' }, { type: 'worker_done', taskId: 'tA', dispatchId: 'dA1', outcome: 'succeeded', subject: 'done', body: 'I finished.' }, 'send')
+    expect(late).toEqual({ status: 200, body: 'alreadyReported' })
+    expect(JSON.stringify(x.deps.getState())).toBe(before)
+    expect(x.task()).toMatchObject({ status: 'failed', cancelled: { by: 'person' } })
+    expect(x.task().result).toBeUndefined()
+  })
+
+  // Rulings round C2: a cancel journals a cancel, never a check verdict nobody gave, even out of validating
+  it('a cancel journals TASK_CANCELLED, and no check-failed, also when the Task was validating', async () => {
+    for (const status of ['validating', 'dispatched', 'pending'] as const) {
+      const checks: CheckResult[] = [{ configId: 'c1', name: 'build', status: 'failed', exitCode: 1, outputTail: 'x' }]
+      // A dispatched Task's worker is stopped and its end not seen within the wait: the row says unconfirmed
+      const x = setup(seeded({ status, ...(status === 'validating' ? { checks } : {}) }, status === 'dispatched' ? [attempt()] : []), { wait: 50 })
+      const before = x.deps.getState()
+      expect((await x.as(person, { task: 'tA', reason: 'not needed' })).status).toBe(200)
+      const rows = deriveEvents(before, x.deps.getState(), NOW).filter((e) => e.taskId === 'tA' && e.type.startsWith('TASK_'))
+      expect(rows.map((e) => e.type), status).toEqual(['TASK_CANCELLED'])
+      expect(rows[0].payload).toEqual({ from: status, to: 'failed', by: 'person', reason: 'not needed', confirmed: status !== 'dispatched' })
+    }
+  })
+
+  // Rulings round C5: the record is the failure's; a Task that leaves failed is no longer cancelled
+  it('a cancelled Task reopened with worker-start drops its record, and once it completes tasks result reads succeeded', async () => {
+    const x = setup(seeded({ status: 'ready' }))
+    expect((await x.as(person, { task: 'tA' })).status).toBe(200)
+    expect(x.task().cancelled?.confirmed).toBe(true)
+    const started = await x.as(person, { taskId: 'tA', agent: 'codex', account: 'acc1', worktree: 'current' }, 'worker-start')
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+    expect(x.task().status).toBe('dispatched')
+    expect(x.task()).not.toHaveProperty('cancelled')
+    const d = x.deps.getState().dispatches.find((y) => y.taskId === 'tA' && !y.endedAt)!
+    const done = await x.as({ sessionId: d.sessionId, role: 'cli' }, { type: 'worker_done', taskId: 'tA', dispatchId: d.id, outcome: 'succeeded', subject: 'done', body: 'did A' }, 'send')
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    expect(x.task().status).toBe('completed')
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'succeeded' })
+  })
+
+  it('a cancelled Task set going again with task-update drops its record, and a start that rolls back keeps it', async () => {
+    const x = setup(seeded({ status: 'ready' }))
+    expect((await x.as(person, { task: 'tA' })).status).toBe(200)
+    expect((await x.as(person, { id: 'tA', status: 'ready' }, 'task-update')).status).toBe(200)
+    expect(x.task()).toMatchObject({ status: 'ready' })
+    expect(x.task()).not.toHaveProperty('cancelled')
+    expect((await x.as(person, { id: 'tA', status: 'completed' }, 'task-update')).status).toBe(200)
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).not.toMatchObject({ status: 'cancelled' })
+    // A worker-start that fails and leaves nothing behind puts the Task back as it was, its record with it
+    const y = setup(seeded({ status: 'ready' }))
+    expect((await y.as(person, { task: 'tA' })).status).toBe(200)
+    const record = y.task().cancelled
+    y.deps.startWorker = async () => {
+      throw new Error('no app to start it')
+    }
+    const refused = await y.as(person, { taskId: 'tA', agent: 'codex', account: 'acc1', worktree: 'current' }, 'worker-start')
+    expect(refused.status).not.toBe(200)
+    expect(y.task()).toMatchObject({ status: 'failed', cancelled: record })
+  })
+
+  // Fix round 1, Important 1: a repair sets the Task going again past the table, and drops the record as every reopen does
+  it('a cancelled Task repaired drops its record, and once the repair completes it tasks result reads succeeded', async () => {
+    const checks: CheckResult[] = [{ configId: 'c1', name: 'build', status: 'failed', exitCode: 1, outputTail: 'x' }]
+    const done = attempt({ outcome: 'succeeded', endedAt: NOW, workerState: 'stopped' })
+    const x = setup(seeded({ status: 'validating', checks }, [done]))
+    expect((await x.as(person, { task: 'tA' })).status).toBe(200)
+    expect(x.task().cancelled?.confirmed).toBe(true)
+    // What the real repairOnce does (exec/repair.ts): a repair Dispatch opened on the state the command hands it
+    Object.assign(x.deps, {
+      repairOnce: async (a: { taskId: string; from?: OrchState }) => {
+        const opened = openDispatch(a.from!, { taskId: a.taskId, provider: 'codex', accountId: 'acc1', sessionId: 'wR', cwd: dir, specPath: '', retryOf: 'dA1', repair: 'check-failure', ignoreCircuit: true }, NOW)
+        if (!opened.ok) return { ok: false, error: opened.error }
+        await x.deps.setState(opened.state)
+        return { ok: true }
+      }
+    })
+    const repaired = await x.as(person, { task: 'tA' }, 'tasks-repair')
+    expect(repaired.status, JSON.stringify(repaired.body)).toBe(200)
+    expect(x.task().status).toBe('dispatched')
+    expect(x.task()).not.toHaveProperty('cancelled')
+    const d = x.deps.getState().dispatches.find((y) => y.sessionId === 'wR')!
+    const reported = await x.as({ sessionId: 'wR', role: 'cli' }, { type: 'worker_done', taskId: 'tA', dispatchId: d.id, outcome: 'succeeded', subject: 'fixed', body: 'fixed the build' }, 'send')
+    expect(reported.status, JSON.stringify(reported.body)).toBe(200)
+    expect(x.task().status).toBe('completed')
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'succeeded' })
+  })
+
+  // Fix round 1, Important 2 (the controller's ruling): an attempt whose end was never seen is not a seen stop
+  it('a Task whose latest attempt was abandoned or lost is cancelled unconfirmed, until that attempt’s end is observed', async () => {
+    for (const lost of [
+      { closedBy: 'abandon' as const, workerState: 'outcome_unknown' as const },
+      { workerState: 'outcome_unknown' as const }
+    ]) {
+      const gone = attempt({ endedAt: '2026-01-01T00:00:00.000Z', ...lost })
+      const x = setup(seeded({}, [gone]), { wait: 50 })
+      const r = await x.as(person, { task: 'tA' })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(body(r).cancelled.confirmed).toBe(false)
+      // Nothing is open to stop; the attempt is left as it was closed, and the cancel waits on it
+      expect(x.released).toEqual([])
+      expect(x.dispatch()).toEqual({ ...gone, exitObserved: false })
+      expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'unknown' })
+      await handleExit(x.deps, { sessionId: 'elsewhere', exitCode: 0 })
+      expect(x.task().cancelled?.confirmed).toBe(false)
+      // Its session is seen to end: now the cancel is confirmed
+      await handleExit(x.deps, { sessionId: 'wA', exitCode: 0 })
+      expect(x.task().cancelled?.confirmed).toBe(true)
+      expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'cancelled' })
+    }
+    // Only the latest attempt: one abandoned before an attempt that ended on its own leaves nothing unseen
+    const old = attempt({ id: 'dA0', sessionId: 'w0', startedAt: '2026-01-01T00:00:00.000Z', endedAt: '2026-01-01T00:00:00.000Z', closedBy: 'abandon', workerState: 'outcome_unknown' })
+    const ended = attempt({ outcome: 'failed', endedAt: NOW, workerState: 'stopped' })
+    const y = setup(seeded({ status: 'ready' }, [old, ended]))
+    expect(body(await y.as(person, { task: 'tA' })).cancelled.confirmed).toBe(true)
+    expect(y.dispatch('dA0')).not.toHaveProperty('exitObserved')
+  })
+
+  // Fix round 2, I-1: a run that closed its own attempt records whether it saw the end, and the cancel reads that mark
+  it('a lost latest attempt whose end its run saw is no unseen end; one it did not see is waited on until that end is seen', async () => {
+    const seen = attempt({ endedAt: '2026-01-01T00:00:00.000Z', workerState: 'outcome_unknown', exitObserved: true })
+    const x = setup(seeded({ status: 'blocked' }, [seen]))
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).cancelled.confirmed).toBe(true)
+    expect(x.dispatch()).toEqual(seen)
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'cancelled' })
+    const unseen = attempt({ endedAt: '2026-01-01T00:00:00.000Z', workerState: 'outcome_unknown', exitObserved: false })
+    const y = setup(seeded({ status: 'blocked' }, [unseen]), { wait: 50 })
+    expect(body(await y.as(person, { task: 'tA' })).cancelled.confirmed).toBe(false)
+    expect(y.dispatch()).toEqual(unseen)
+    expect((await y.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'unknown' })
+    // The run sees the end after the cancel (externalWork.ts endSeen)
+    await y.deps.setState(observeStopEnd(y.deps.getState(), (d) => d.id === 'dA1')!)
+    expect(y.task().cancelled?.confirmed).toBe(true)
+  })
+
+  // Fix round 3: a review Dispatch removed with its process end unseen (Task.reviewEndsUnseen) holds the cancel unconfirmed
+  it('a removed review whose end was not seen holds the cancel unconfirmed until its session ends, and no answer shows the record', async () => {
+    const x = setup(seeded({ status: 'blocked', reviewEndsUnseen: [{ dispatchId: 'dR1', sessionId: 'wR' }] }, [attempt({ endedAt: NOW, outcome: 'succeeded', workerState: 'stopped' })]), { wait: 50 })
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).cancelled.confirmed).toBe(false)
+    expect(body(r).task.reviewEndsUnseen).toEqual([{ dispatchId: 'dR1', sessionId: 'wR' }])
+    expect(publicFor('tasks-cancel', r.body)).not.toHaveProperty('task.reviewEndsUnseen')
+    expect((publicFor('tasks-list', [x.task()]) as Record<string, unknown>[])[0]).not.toHaveProperty('reviewEndsUnseen')
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'unknown' })
+    await handleExit(x.deps, { sessionId: 'elsewhere', exitCode: 0 })
+    expect(x.task().cancelled?.confirmed).toBe(false)
+    await handleExit(x.deps, { sessionId: 'wR', exitCode: 0 })
+    expect(x.task()).not.toHaveProperty('reviewEndsUnseen')
+    expect(x.task().cancelled?.confirmed).toBe(true)
+    expect((await x.as(person, { task: 'tA' }, 'tasks-result')).body).toMatchObject({ status: 'cancelled' })
+  })
+
+  // Fix round 1, minor 3: an attempt that opens while the last ones are being released is released too, or refused
+  it('an attempt opened while the cancel releases the last one is released too; one opening every time is refused', async () => {
+    const second = attempt({ id: 'dA2', sessionId: 'wA2', startedAt: '2026-12-31T00:00:00.000Z' })
+    const opensOnce = (_id: string, deps: OrchServerDeps): void => {
+      const st = deps.getState()
+      if (!st.dispatches.some((d) => d.id === 'dA2')) void deps.setState({ ...st, dispatches: [...st.dispatches, second] })
+    }
+    const x = setup(working(), { wait: 50, onRelease: opensOnce })
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(x.released).toEqual(['dA1', 'dA2'])
+    expect([x.dispatch('dA1'), x.dispatch('dA2')]).toMatchObject([{ closedBy: 'stop', exitObserved: false }, { closedBy: 'stop', exitObserved: false }])
+    // A new attempt every round: past the bound the cancel is refused, and nothing is marked stopped
+    let n = 0
+    const opensEvery = (_id: string, deps: OrchServerDeps): void => {
+      const st = deps.getState()
+      n++
+      void deps.setState({ ...st, dispatches: [...st.dispatches, attempt({ id: `dX${n}`, sessionId: `wX${n}` })] })
+    }
+    const y = setup(working(), { wait: 50, onRelease: opensEvery })
+    const refused = await y.as(person, { task: 'tA' })
+    expect(refused.status).toBe(409)
+    expect((refused.body as { error: string }).error).toMatch(/^task tA opened attempt dX\d+ while it was being cancelled; cancel it again$/)
+    expect(y.task().status).toBe('dispatched')
+    expect(y.task()).not.toHaveProperty('cancelled')
+    expect(y.deps.getState().dispatches.some((d) => d.closedBy === 'stop')).toBe(false)
+  })
+
+  // Fix round 1, minor 4: a start that rolls back restores the record confirmed as its stops read now
+  it('a rolled-back start restores the record with an end seen meanwhile counted', async () => {
+    const x = setup(working(), { wait: 50 })
+    expect(body(await x.as(person, { task: 'tA' })).cancelled.confirmed).toBe(false)
+    const record = x.task().cancelled!
+    x.deps.startWorker = async () => {
+      // The stopped session's end arrives while the Task, set going again, carries no record
+      await handleExit(x.deps, { sessionId: 'wA', exitCode: 0 })
+      throw new Error('no app to start it')
+    }
+    const refused = await x.as(person, { taskId: 'tA', agent: 'codex', account: 'acc1', worktree: 'current' }, 'worker-start')
+    expect(refused.status).not.toBe(200)
+    expect(x.dispatch().exitObserved).toBe(true)
+    expect(x.task()).toMatchObject({ status: 'failed', cancelled: { ...record, confirmed: true } })
+  })
+
+  it('a blocked Task is cancelled and its open question closed as superseded; one already answered stays as it was', async () => {
+    const s = seeded({ status: 'blocked' })
+    const gates = [
+      { id: 'g1', runId: 'rC', taskId: 'tA', question: 'retry?', status: 'open' as const, createdAt: NOW },
+      { id: 'g0', runId: 'rC', taskId: 'tA', question: 'old?', status: 'resolved' as const, resolution: 'retry', resolvedAt: NOW, createdAt: NOW }
+    ]
+    const x = setup({ ...s, gates })
+    const r = await x.as(person, { task: 'tA' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(body(r).cancelled.confirmed).toBe(true)
+    expect(x.deps.getState().gates).toEqual([
+      { ...gates[0], status: 'resolved', resolution: 'superseded by the cancel', resolvedAt: NOW },
+      gates[1]
+    ])
+    // Answering the closed question does not bring the Task back: it was answered already
+    await x.as(person, { id: 'g1', resolution: 'retry' }, 'gate-resolve')
+    expect(x.task().status).toBe('failed')
+    expect(x.deps.getState().gates[0].resolution).toBe('superseded by the cancel')
+  })
+
+  it('a second cancel answers the first record as it is, repeated, and changes nothing', async () => {
+    const x = setup(seeded({ status: 'ready' }))
+    expect((await x.as(person, { task: 'tA', reason: 'first' })).status).toBe(200)
+    const before = JSON.stringify(x.deps.getState())
+    const again = await x.as({ sessionId: 'coordC', role: 'mcp' }, { task: 'tA', reason: 'second' })
+    expect(again.status).toBe(200)
+    expect(body(again)).toEqual({
+      task: expect.objectContaining({ id: 'tA', status: 'failed' }),
+      cancelled: { by: 'person', at: NOW, reason: 'first', confirmed: true },
+      dependents: ['tB', 'tC'],
+      repeated: true
+    })
+    expect(JSON.stringify(x.deps.getState())).toBe(before)
+  })
+
+  it('a worker is refused, and an agent that does not coordinate the Run; its coordinator, a person and the app may', async () => {
+    const x = setup(working())
+    expect(await x.as({ sessionId: 'wA', role: 'cli' }, { task: 'tA' })).toEqual({ status: 403, body: { error: 'worker sessions cannot call tasks-cancel' } })
+    expect(await x.as({ sessionId: 'stranger', role: 'cli' }, { task: 'tA' })).toEqual({ status: 403, body: { error: 'run rC is not a Run this session coordinates' } })
+    expect((await x.as({ sessionId: '', role: 'mcp' }, { task: 'tA' })).status).toBe(403)
+    expect(x.task().status).toBe('dispatched')
+    expect(x.released).toEqual([])
+    const byCoordinator = await setup(working(), { wait: 0 }).as({ sessionId: 'coordC', role: 'mcp' }, { task: 'tA' })
+    expect(byCoordinator.status, JSON.stringify(byCoordinator.body)).toBe(200)
+    expect(body(byCoordinator).cancelled.by).toBe('coordC')
+    for (const caller of [person, { sessionId: APP_CALLER }, { sessionId: '', role: 'app' as const }]) {
+      const y = setup(working(), { wait: 0 })
+      const r = await y.as(caller, { task: 'tA' })
+      expect(r.status, JSON.stringify(caller)).toBe(200)
+      expect(body(r).cancelled.by).toBe('person')
+    }
+  })
+
+  it('refuses what it cannot stop or name: a retained session, a start still in flight, a lifecycle Task, a plan’s Task, bad input', async () => {
+    const retained = setup(seeded({}, [attempt({ retained: true })]))
+    expect(await retained.as(person, { task: 'tA' })).toEqual({
+      status: 409,
+      body: { error: 'dispatch is retained: dA1 (a session held by worker-retain is not stopped); release it with worker-release first' }
+    })
+    const starting = setup(seeded({}, [attempt({ sessionId: 'pending:abc', startedAt: NOW })]))
+    const refused = await starting.as(person, { task: 'tA' })
+    expect(refused).toMatchObject({ status: 409, body: { reason: 'still-starting' } })
+    for (const x of [retained, starting]) {
+      expect(x.task().status).toBe('dispatched')
+      expect(x.released).toEqual([])
+    }
+    const lifecycle = setup(seeded({ kind: 'lifecycle' }))
+    expect(await lifecycle.as(person, { task: 'tA' })).toEqual({ status: 409, body: { error: 'task tA carries its Run to GitHub; stop the Run instead' } })
+    const plan: OrchState = { ...seeded(), tasks: [{ id: 'tP', jobId: 'jC', title: 'P', spec: 's', deps: [], status: 'pending', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }] }
+    expect(await setup(plan).as(person, { task: 'tP' })).toEqual({ status: 409, body: { error: 'task tP belongs to no Run: a Job’s plan is not cancelled, a Task of its Run is' } })
+    const x = setup(working())
+    expect(await x.as(person, { task: 'nope' })).toEqual({ status: 404, body: { error: 'unknown task: nope' } })
+    expect((await x.as(person, {})).status).toBe(400)
+    expect(await x.as(person, { task: 'tA', reason: 'x'.repeat(2_001) })).toEqual({ status: 400, body: { error: '--reason is at most 2000 characters' } })
+    expect((await x.as(person, { task: 'tA', reason: 7 })).status).toBe(400)
+    expect(x.task().status).toBe('dispatched')
+  })
+
+  it('the CLI reads `tasks cancel` and its flags, and the public shape is tasks list’s Task with the record and the dependents', async () => {
+    expect(parseArgs(['tasks', 'cancel', '--task', 'tA', '--reason', 'not needed'])).toMatchObject({ cmd: 'tasks-cancel', args: { task: 'tA', reason: 'not needed' } })
+    const r = await setup(seeded({ status: 'ready', hostPlaced: true, delegation: { by: 'person', key: 'k-secret', at: NOW } })).as(person, { task: 'tA' })
+    const shaped = publicFor('tasks-cancel', r.body) as Answer
+    expect(shaped.task.id).toBe('tA')
+    expect(shaped.cancelled).toEqual(body(r).cancelled)
+    expect(shaped.dependents).toEqual(['tB', 'tC'])
+    expect(shaped.task).not.toHaveProperty('hostPlaced')
+    expect(JSON.stringify(shaped)).not.toContain('k-secret')
+    const again = await setup(seeded({ status: 'failed', cancelled: body(r).cancelled })).as(person, { task: 'tA' })
+    expect(publicFor('tasks-cancel', again.body)).toMatchObject({ repeated: true })
+  })
+})
+
+describe('acpStartRefusal: launch refusals', () => {
+  const refusal = (code: LaunchRefusalCode, details: LaunchRefusal['details']): LaunchRefusal => ({ code, message: `m ${code}`, nextSteps: ['n'], details })
+  it('maps launch refusals to 409 and 424 with code, agent and details', () => {
+    expect(acpStartRefusal(launchRefusalError(refusal('AGENT_UNTRUSTED', { registrationId: 'ext_0000000a', name: 'My Agent' }))))
+      .toMatchObject({ status: 409, body: { code: 'AGENT_UNTRUSTED', agent: 'My Agent', details: { registrationId: 'ext_0000000a' }, nextSteps: ['n'] } })
+    expect(acpStartRefusal(launchRefusalError(refusal('AGENT_SECRET_MISSING', { registrationId: 'ext_0000000a', name: 'A', missing: ['K'] }))).status).toBe(409)
+    expect(acpStartRefusal(launchRefusalError(refusal('AGENT_TRUST_UNAVAILABLE', { registrationId: 'ext_0000000a', name: 'A', problem: 'busy' }))).status).toBe(424)
+  })
+})
+
+describe('chat coordinator tools', () => {
+  const CHAT = 'acp_00000000000c'
+  const OTHER = 'acp_00000000000d'
+  const task = { id: 'tA', runId: 'rC', title: 'A', spec: 'do A', deps: [], accountIds: ['acc1'], status: 'ready', consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW }
+  const seeded = (): OrchState =>
+    ({
+      ...emptyState(),
+      jobs: [{ id: 'jC', objective: 'o', cwd: 'D:/p', createdAt: NOW, coordinatorAccountId: 'acc1' }],
+      runs: [{ id: 'rC', jobId: 'jC', ordinal: 1, createdAt: NOW, externalCoordinatorSessionId: CHAT }],
+      tasks: [task],
+      messages: [{ id: 'msg_q', runId: 'rC', taskId: 'tA', type: 'question', body: 'q?', createdAt: NOW }]
+    }) as unknown as OrchState
+  const proven = (sessionId: string) => ({ sessionId, role: 'mcp' as const, byToken: true as const })
+
+  it('a proven non-coordinator chat’s reply is refused and the state is unchanged', async () => {
+    const deps = makeDeps(seeded())
+    const before = deps.getState()
+    const r = await handleCommand(deps, proven(OTHER), 'reply', { id: 'msg_q', body: 'x' })
+    expect(r.status).toBe(403)
+    expect(r.body).toEqual({ error: 'run rC is not a Run this session coordinates' })
+    expect(deps.getState()).toBe(before)
+  })
+
+  it('a worker session’s worker-start is the existing COORDINATOR_ONLY refusal', async () => {
+    const s = { ...seeded(), dispatches: [{ id: 'dA1', taskId: 'tA', provider: 'codex', accountId: 'acc1', sessionId: CHAT, cwd: 'D:/p', specPath: 'x', startedAt: NOW, workerState: 'ready', retained: false }] } as unknown as OrchState
+    const r = await handleCommand(makeDeps(s), proven(CHAT), 'worker-start', { taskId: 'tA', agent: 'claude', account: 'acc1' })
+    expect(r.status).toBe(403)
+    expect(r.body).toEqual({ error: 'worker sessions cannot call worker-start' })
+  })
+
+  it('a proven chat’s run-create is the chat’s Run to coordinate', async () => {
+    const deps = makeDeps()
+    const r = await handleCommand(deps, proven('acp_00000000000c'), 'run-create', { objective: 'o', cwd: 'D:/p' })
+    expect(r.status).toBe(200)
+    expect(deps.getState().runs[0].externalCoordinatorSessionId).toBe('acp_00000000000c')
   })
 })

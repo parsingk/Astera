@@ -41,3 +41,20 @@ describe('CompletionMenu — indexing line', () => {
     expect(html).not.toContain('loading-spinner')
   })
 })
+
+// A command row of an agent chat: the name, its description, and no right-hand tag
+describe('CompletionMenu — a command row', () => {
+  it('draws the slash name and the description, with no right-hand tag', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CompletionMenu, {
+        rows: [{ key: 'review', label: '/review', hint: 'Review the diff' }],
+        active: 0,
+        onPick: noop,
+        onHover: noop
+      })
+    )
+    expect(html).toContain('/review')
+    expect(html).toContain('Review the diff')
+    expect(html).not.toContain('opacity-60')
+  })
+})

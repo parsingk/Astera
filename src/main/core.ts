@@ -3,6 +3,8 @@ import os from 'node:os'
 import { execFile } from 'node:child_process'
 import { existsSync, promises as fsp } from 'node:fs'
 import { lineLog } from '../core/log/logWriter'
+import { agentHistorySources } from '../core/agentHistory/sources'
+import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
 import { app, net } from 'electron'
 import { AccountRegistry } from '../core/accounts/registry'
 import { PROVIDERS, providerOf } from '../core/providers/meta'
@@ -45,7 +47,9 @@ import type { Account, DetectCandidate, Provider, SessionUsage } from '../core/t
 import type { PtyFactory } from '../core/sessions/pty'
 import type { ProcFactory } from '../core/sessions/proc'
 import type { BypassSignal } from '../core/sessions/retryBypass'
-import { detectBypassableManager } from './cliLocate'
+import { detectBypassableManager, locateCli, locateProgram } from './cliLocate'
+import { createAgentDetection, type AgentAccountsPort } from './agentDetect'
+import { createAgentRegistrations, hostAgentCheckRecorder, hostAgentUseRecorder, type AgentRegistrations, type HostCall } from './agentRegistrations'
 import { shellLine } from './shellLine'
 import { createCapabilityCache, type CapabilityCache } from '../core/extensions/capabilityCache'
 import { readPolicyMode } from '../core/audit/policy'
@@ -68,7 +72,8 @@ import { codexNoDaemonProbe } from '../core/sessions/codexNoDaemon'
 import { findInstalledHostExe } from '../core/host/installedRuntime'
 import { settingsImportCopiesCapabilities } from '../core/extensions/registry'
 import { claudePluginsShared } from '../core/extensions/claudePlugins/store'
-import { extensionPaths } from '../core/profile/paths'
+import { extensionPaths, profilePaths } from '../core/profile/paths'
+import { writeAgentSearch } from '../core/agents/agentSearchFile'
 import { withFileLock } from '../core/fileLock'
 import { hidingLog } from '../core/extensions/secrets'
 import { createHidingSource, projectOfWorktrees } from '../core/credentials/hiding'
@@ -144,6 +149,7 @@ export interface Core {
   runConfig: RunConfigStore // User run config persistence
   kubeTargets: KubeTargetStore // Remembered kube target per folder, overlay per kustomize file
   gitOpenedRepos: OpenedReposStore // Repositories opened in the Git panel without a session (main's folder dialog only)
+  explorerFolders: OpenedReposStore // Folders opened in the explorer without a session (main's folder dialog only)
   run: RunManager // Project run management
   terminal: TerminalManager // Project terminal management
   worktrees: WorktreeRegistry // git worktree registry for sessions
@@ -184,6 +190,16 @@ export interface Core {
    *  spawn, same as a machine with no manager at all — never wrong in a way that shows a false Volta
    *  story, only in a way that can, for a moment, decline to offer a true one. */
   bypassSignalFor: (cli: Provider) => BypassSignal
+  /** S5c: where agy and opencode are, and the registrations made for them. `state` never searches. */
+  agentAccounts: AgentAccountsPort
+  /** Registered agents (custom agents design): saving them with their secret values, a person's confirmation of each,
+   *  signing what the agent search registers, and the launch gate every start in this process passes. */
+  agentRegistrations: AgentRegistrations
+  /** Sends each Test answer to the Host's record and clears one (hostAgentCheckRecorder), over the same Host call. */
+  agentCheckRecorder: ReturnType<typeof hostAgentCheckRecorder>
+  /** The Host call the gate's credential uses go to (hostAgentUseRecorder): registerIpc attaches its orch-call once, as it
+   *  attaches procRouter's factory; until then a use is logged, not recorded. */
+  credentialUseCall: { use(call: HostCall | null): void }
 }
 
 // An alias narrowed to just the shape accountLogout actually uses — node:child_process's execFile has so many
@@ -471,12 +487,19 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   // Ghosts join the sources so an unregistered account's transcripts stay in the sidebar.
   // The cwd memo is what keeps codex — whose folder is a date, so its project list can only be built by
   // opening every rollout file — off that startup path from the second run on
+  // Its own line log by the same convention: an agent store that cannot be read is told here, not on a console.
+  const historyLog = lineLog(path.join(userDataDir, 'history.log'))
+  // Store copies an earlier run left in the temp folder (it ended between a copy and its removal) hold an agent's whole
+  // store, its credential tables included: swept once here, in the background. It never rejects; what fails is logged
+  void sweepSnapshotCopies({ log: historyLog })
   const sessionCwd = new SessionCwdCache(path.join(userDataDir, 'session-cwd.json'))
   await sessionCwd.load()
   const history = new HistoryIndex(
     () => [...accounts.list(), ...ghostAccountList()],
     descriptors,
-    sessionCwd
+    sessionCwd,
+    {},
+    agentHistorySources({ env: process.env, homedir: os.homedir(), platform: process.platform, log: historyLog })
   )
   const projects = new ProjectSettings(path.join(userDataDir, 'projects.json'))
   await projects.load()
@@ -495,6 +518,8 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   await kubeTargets.load()
   const gitOpenedRepos = new OpenedReposStore(path.join(userDataDir, 'git-opened-repos.json'))
   await gitOpenedRepos.load()
+  const explorerFolders = new OpenedReposStore(path.join(userDataDir, 'explorer-opened-folders.json'))
+  await explorerFolders.load()
   const worktrees = new WorktreeRegistry(
     path.join(userDataDir, 'worktrees.json'),
     // The default root carries the app name. It only steers new worktrees — a root saved in
@@ -645,6 +670,36 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
       )
     )
   )
+  // Registered agents' saves, confirmations and launch gate, in the profile's agent store. The credential uses of the secret
+  // values its gate hands out go to the Host, the one writer of them, through the call registerIpc attaches
+  let hostUseCall: HostCall | null = null
+  const agentCheckRecorder = hostAgentCheckRecorder({ call: () => hostUseCall, log: (m) => sessionsLog(m) })
+  const agentRegistrations = createAgentRegistrations({
+    profileDir: userDataDir,
+    appSettings,
+    recordUse: hostAgentUseRecorder({ call: () => hostUseCall, log: (m) => sessionsLog(m) }),
+    // New secret values make a recorded Test say nothing about them. The save answers once the Host cleared them, so the
+    // agent list read after it no longer shows the old result
+    onSecretsSaved: async (ids) => {
+      await Promise.all(ids.map((id) => agentCheckRecorder.clear(id)))
+    },
+    log: (m) => sessionsLog(m)
+  })
+  const agentAccounts = createAgentDetection({
+    platform: process.platform,
+    env: process.env,
+    locate: locateProgram,
+    locateNative: locateCli,
+    writeSearch: (r) => writeAgentSearch(profilePaths(userDataDir).agentSearch, r),
+    exists: existsSync,
+    // What the search registers or moves is signed before the file holds it (ruling R3: the list before the change first)
+    settings: {
+      get: () => appSettings.getReviewerSettings(),
+      set: async (n) => { await agentRegistrations.signDetected(appSettings.getReviewerSettings(), n); return agentRegistrations.setSettings(n) }
+    },
+    log: (m) => sessionsLog(m)
+  })
+  void agentAccounts.refresh()
   return {
     accounts,
     sessions,
@@ -673,6 +728,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     runConfig,
     kubeTargets,
     gitOpenedRepos,
+    explorerFolders,
     run,
     terminal,
     worktrees,
@@ -685,6 +741,10 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     lang: appSettings.getLang() ?? pickInitialLang(osLocale),
     ptyRouter,
     procRouter,
-    bypassSignalFor: (cli: Provider) => bypassSignalCache[cli] ?? null
+    bypassSignalFor: (cli: Provider) => bypassSignalCache[cli] ?? null,
+    agentAccounts,
+    agentRegistrations,
+    agentCheckRecorder,
+    credentialUseCall: { use: (call) => { hostUseCall = call } }
   }
 }

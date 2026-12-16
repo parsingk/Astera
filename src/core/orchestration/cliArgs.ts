@@ -51,22 +51,27 @@ export function leadingGlobals(
   let runtime: string | undefined
   let i = 0
   while (i < argv.length && argv[i].startsWith('-')) {
-    const key = camel(argv[i].replace(/^--?/, ''))
-    if (argv[i] === '--runtime') {
-      const value = argv[i + 1]
-      if (value === undefined || value.startsWith('--') || value === '') return { error: '--runtime needs a runtime id or name' }
+    // `--name=value` is the flag `--name` with its value inline (the first `=` splits it).
+    const eq = argv[i].startsWith('--') ? argv[i].indexOf('=') : -1
+    const name = eq > 2 ? argv[i].slice(0, eq) : argv[i]
+    const inline = eq > 2 ? argv[i].slice(eq + 1) : undefined
+    const key = camel(name.replace(/^--?/, ''))
+    if (name === '--runtime') {
+      const value = inline ?? argv[i + 1]
+      if (value === undefined || (inline === undefined && value.startsWith('--')) || value === '') return { error: '--runtime needs a runtime id or name' }
       runtime = value
-      i += 2
+      i += inline === undefined ? 2 : 1
       continue
     }
-    if (argv[i] === '--project') {
-      const value = argv[i + 1]
-      if (value === undefined || value.startsWith('--') || value === '') return { error: '--project needs a path' }
+    if (name === '--project') {
+      const value = inline ?? argv[i + 1]
+      if (value === undefined || (inline === undefined && value.startsWith('--')) || value === '') return { error: '--project needs a path' }
       project = value
-      i += 2
+      i += inline === undefined ? 2 : 1
       continue
     }
-    if (!argv[i].startsWith('--') || !LEADING_MODES.has(key)) return { error: `expected a command, got flag: ${argv[i]}` }
+    if (!name.startsWith('--') || !LEADING_MODES.has(key)) return { error: `expected a command, got flag: ${argv[i]}` }
+    if (inline !== undefined) return { error: `${name} takes no value` }
     modes.add(key)
     i++
   }
@@ -78,11 +83,18 @@ export const camel = (flag: string): string =>
 
 /** Flags to interpret as numbers */
 const NUMERIC = new Set(['timeoutMs', 'limit'])
+/** Flags that are numbers for one command only. command.ts's boundedInt takes nothing but a number, so the CLI's string
+ *  for these was always refused (PoC-A finding 2). Not global: `lines` of `sessions read` and `plugins logs` goes on as the
+ *  string those handlers already accept and their callers already see. */
+const NUMERIC_OF: Readonly<Record<string, ReadonlySet<string>>> = {
+  'tasks-output': new Set(['lines', 'skipLines', 'revision']),
+  'tasks-check-output': new Set(['offset'])
+}
 /** Flags to interpret as JSON arrays. ask's --options is CSV, so it is not here */
 const JSON_ARRAY = new Set(['deps'])
 /** Flags that may appear more than once and always arrive as an array. Everything else keeps the
  *  last value, which is what every existing caller expects. */
-const REPEATABLE = new Set(['check', 'set', 'unset', 'finding'])
+const REPEATABLE = new Set(['check', 'set', 'unset', 'finding', 'acceptance'])
 
 /** `astera browser <sub>`. Exported because cliUsage.ts prints usage for both of them, and a second
  *  copy of the list would drift from this one. */
@@ -123,7 +135,7 @@ export const NOUNS = {
   // `create-from-source` (plugin Phase 4 J21) is answered before handleCommand's switch, with the `sources` commands.
   jobs: ['list', 'get', 'wait', 'run', 'create', 'create-from-source'],
   runs: ['list', 'get', 'wait', 'follow', 'stop', 'resume', 'checks', 'reconverge'],
-  tasks: ['list', 'add', 'dispatch', 'repair', 'findings', 'dismiss', 'undismiss'],
+  tasks: ['list', 'add', 'delegate', 'result', 'revise', 'review', 'cancel', 'dispatch', 'repair', 'findings', 'dismiss', 'undismiss'],
   questions: ['list', 'get', 'answer'],
   // `jobs create --coordinator-account` 와 `tasks add --account` 에 넣을 id 가 여기서 나온다.
   // 동사 없는 `accounts` 는 가이드가 가르치는 세션 명령 그대로다(BARE_NOUNS).
@@ -139,15 +151,21 @@ export const NOUNS = {
   // **Answered in the CLI process** (Agent Control Plane release 1 design §4.6): reads the profile's shared extension
   // registry and puts its skills, commands and agents into every account itself (cli/extensions.ts), no Host.
   ext: ['list', 'sync'],
-  // **Answered in the CLI process** (Phase 5 A1): what each kind of worker can do, from the provider contract
-  // (core/providers/capabilities.ts), no Host.
-  agents: ['capabilities'],
+  // `capabilities` is **answered in the CLI process** (Phase 5 A1): what each kind of worker can do, from the provider
+  // contract (core/providers/capabilities.ts), no Host. `list`, `inspect` and `doctor` are **answered by the Host**
+  // (universal agents Task 6, host/agents.ts): the catalog's agents with their accounts and registrations; doctor asks an
+  // agent's program its version, and its `--probe` is a person's. `eligible` (Task 9) is the same Host's read of who may
+  // take which role in a Run, and `matrix` (Task 19) every coordinator and worker pair over those entries.
+  agents: ['capabilities', 'list', 'inspect', 'doctor', 'eligible', 'matrix'],
   // **Answered by the Host** (Agent Profiles design §6), like `sessions`: its `agent-profiles-*` commands, which the CLI
   // reaches through cli/agentProfiles.ts (a name resolved to the id first, MCP server names to their ids). Changes are
   // refused to an agent's shell, as `ext sync` and the extension changes are. `audit` is the findings (lifecycle design
   // §7, host/findings/commands.ts), and its ignore edits are verbs of their own, as the rule edits of `policies` are
   // (planning ruling 1); the finding's key is the word after them (OPERANDS).
   'agent-profiles': ['list', 'show', 'create', 'update', 'archive', 'restore', 'delete', 'audit', 'audit-ignore', 'audit-unignore'],
+  // **Answered by the Host**, like `agent-profiles`: the model profiles an OpenCode session can run on, read through
+  // cli/modelProfiles.ts. They are changed in the app only.
+  'model-profiles': ['list', 'show'],
   // **Answered by the Host** (observe mode design §12), like `agent-profiles`: the records observe mode kept, read with the
   // decision the rules in force give each (host/audit/auditCommands.ts), through cli/audit.ts. An agent's shell is
   // refused even these reads.
@@ -161,7 +179,10 @@ export const NOUNS = {
   credentials: ['list', 'show', 'doctor'],
   // **Host 가 제 레지스트리로 답한다 — 앱이 닫혀 있어도**(host/sessions.ts). pty 를 쥔 것이 Host 다.
   // id 는 앱의 세션 id(`ASTERA_SESSION`)이다. 대화 세션도 읽고 친다(phase D) — 치기는 앱이 열려 있으면 앱이 한다.
-  sessions: ['list', 'read', 'send', 'create'],
+  // S5 Task 9: an ACP agent session (`create --agent`) is the Host's too; its turn is cancelled, an option set and the
+  // session stopped by `--id`, answered by the Host's remote session changes (host/remoteSessions.ts). S5 Task 10: one
+  // that lost its agent is resumed there too, or restarted from its record with --checkpoint.
+  sessions: ['list', 'read', 'send', 'create', 'cancel', 'option', 'stop', 'resume'],
   // **Host 가 답한다 — 앱이 닫혀 있어도**(chat takeover §3.5). 대화 세션이 기다리는 권한 질문을 보고
   // 답한다. 답은 그 세션의 쓰는 쪽(Host 또는 앱)이 한다(host/orchDeps.ts 의 HOST_CHATS).
   chats: ['pending', 'answer'],
@@ -345,9 +366,15 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
       word = tok
       continue
     }
-    const key = camel(tok.slice(2))
-    const next = argv[i + 1]
-    const hasValue = next !== undefined && !next.startsWith('--')
+    // `--name=value`: split at the first `=`; the value is taken as given and the next token is left alone.
+    const eq = tok.indexOf('=')
+    if (eq === 2) return { error: `unexpected argument: ${tok}` }
+    const flag = eq === -1 ? tok.slice(2) : tok.slice(2, eq)
+    const inline = eq === -1 ? undefined : tok.slice(eq + 1)
+    const key = camel(flag)
+    const next = inline ?? argv[i + 1]
+    const hasValue = next !== undefined && (inline !== undefined || !next.startsWith('--'))
+    if (inline !== undefined && (LEADING_MODES.has(key) || key === 'help')) return { error: `--${flag} takes no value` }
     if (key === 'json') {
       json = true
       continue
@@ -374,15 +401,15 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
       args[key] = true
       continue
     }
-    i++
+    if (inline === undefined) i++
     if (next === '-') {
       wantsStdin.push(key)
       continue
     }
-    if (NUMERIC.has(key)) {
+    if (NUMERIC.has(key) || NUMERIC_OF[cmd]?.has(key)) {
       // ECMAScript ToNumber turns an empty or whitespace string into 0, so check for that explicitly
       if (next.trim() === '' || !Number.isFinite(Number(next)))
-        return { error: `--${tok.slice(2)} must be a number` }
+        return { error: `--${flag} must be a number` }
       args[key] = Number(next)
       continue
     }
@@ -393,7 +420,7 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
         if (!Array.isArray(parsed)) throw new Error('not an array')
         args[key] = parsed
       } catch {
-        return { error: `--${tok.slice(2)} must be a JSON array` }
+        return { error: `--${flag} must be a JSON array` }
       }
       continue
     }

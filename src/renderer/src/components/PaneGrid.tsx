@@ -40,7 +40,12 @@ import { SandboxWarningLine } from './SandboxWarningLine'
 import { ConversationPane } from './conversation/ConversationPane'
 import { RemoteTerminalView } from './RemoteTerminalView'
 import { RemoteConversationPane } from './conversation/RemoteConversationPane'
+import { AcpConversationPane } from './conversation/AcpConversationPane'
 import type { RemoteFacts, RemoteSessionRef } from '../lib/remoteSessions'
+import { acpTabEnded, acpTabNeedsYou, acpTabTitle, localAcpCall, remoteAcpCall, type AcpSessionRow, type AcpTabRef } from '../lib/acpSessions'
+import { isAcpSessionId } from '../../../core/acpSessions/ids'
+import { agentRenameValue, agentTabDraw, agentTabLabel, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
+import { AgentTerminalPane } from './AgentTerminalPane'
 import { RECORD_GLYPH, RECORD_GLYPH_COLOR } from './UnderstandingIcons'
 import {
   WorkbenchTabs,
@@ -115,8 +120,37 @@ export function PaneGrid({
   remoteSessions = [],
   remoteStatus = {},
   remoteReadOnly = () => false,
-  runtimeName = (id) => id
+  runtimeName = (id) => id,
+  acpSessions = [],
+  acpStatus = {},
+  onOpenAcp,
+  onAcpRow,
+  agentTerminals = [],
+  agentBodies = {},
+  onAgentRow,
+  agentEndErrors = {},
+  onAgentEnd
 }: {
+  /** This computer's Host's agent terminal sessions open in tabs (S5b Task 9), each in the tab `tab.key`. */
+  agentTerminals?: AgentTerminalTab[]
+  /** Each one's replay and which pty main holds for it, by session id; absent until read, and nothing is mounted until
+   *  then. */
+  agentBodies?: Record<string, { buffer: string; gen: number }>
+  /** A session's row after a resume from its tab. */
+  onAgentRow?: (row: AgentTerminalRow) => void
+  /** What a session's end was refused for, by session id, said in its head row while it runs (final review, Important 1). */
+  agentEndErrors?: Record<string, string>
+  /** End session pressed in a session's head row, after its end was refused. */
+  onAgentEnd?: (tab: AgentTerminalTab) => void
+  /** This computer's Host's ACP agent sessions open in tabs (S5 Task 11), each in the tab `sessionTab(ref.id)`. */
+  acpSessions?: AcpTabRef[]
+  /** An ACP session's status by id, from its facts; absent is unknown. */
+  acpStatus?: Record<string, RemoteFacts['status']>
+  /** A session restarted from an ACP session's record, to open: on this computer's Host (null), through the folder the
+   *  first one's calls go through, or on a Runtime. */
+  onOpenAcp?: (row: AcpSessionRow, runtimeId: string | null, route: string) => void
+  /** A session's row after a resume from its tab, on this computer's Host. */
+  onAcpRow?: (row: AcpSessionRow) => void
   /** Sessions on paired Runtimes (Phase 9b), each in the tab `sessionTab(ref.key)`. */
   remoteSessions?: RemoteSessionRef[]
   /** A remote session's status by key, from its Runtime's facts; absent is unknown. */
@@ -271,6 +305,8 @@ export function PaneGrid({
   // A session started from an agent profile names it in its tab's tooltip (Agent Profiles design §8)
   const profiles = useAgentProfilesNaming(sessions.flatMap((s) => (s.agentProfileId !== undefined ? [s.agentProfileId] : [])))
   const remoteOf = new Map(remoteSessions.map((r) => [r.key, r]))
+  const acpOf = new Map(acpSessions.map((a) => [a.id, a]))
+  const agentOf = new Map(agentTerminals.map((a) => [a.sessionId, a]))
   const fileTabOf = new Map(fileTabs.map((f) => [f.id, f]))
   // Record tab id → that tab's record. Same shape as fileTabOf
   const recordTabOf = new Map(recordTabs.map((r) => [r.id, r]))
@@ -423,11 +459,103 @@ export function PaneGrid({
             onMouseDown={() => pane && onFocusPane(pane.id)}
           >
             <div className="session-slot-view" style={{ display: 'flex' }}>
-              {r.kind === 'chat' ? (
+              {r.kind === 'chat' && isAcpSessionId(r.sessionId) ? (
+                // A Runtime's ACP agent session: the same pane and header as one of this computer's, on its route
+                visible && (
+                  <AcpConversationPane
+                    sessionId={r.sessionId}
+                    sessionKey={r.key}
+                    call={remoteAcpCall(r.runtimeId)}
+                    readOnly={readOnly}
+                    remote
+                    onOpen={(row) => onOpenAcp?.(row, r.runtimeId, '')}
+                  />
+                )
+              ) : r.kind === 'chat' ? (
                 visible && <RemoteConversationPane session={r} readOnly={readOnly} />
               ) : (
                 <RemoteTerminalView session={r} readOnly={readOnly} active={visible && pane != null && pane.id === activePaneId} />
               )}
+            </div>
+          </div>
+        )
+      })}
+      {/* This computer's Host's ACP agent sessions (S5 Task 11): a chat's slot rule, mounted only while it shows. Its
+          commands go to the Host through main's router, checked against the folder the tab was opened through. */}
+      {acpSessions.map((a) => {
+        const pane = paneOfSession.get(a.id)
+        const visible = pane != null && pane.activeTabId === sessionTab(a.id)
+        const rect = pane ? rects.get(pane.id) : undefined
+        return (
+          <div
+            key={a.id}
+            className="terminal-slot"
+            style={
+              visible && rect
+                ? {
+                    display: 'flex',
+                    left: `${rect.x}%`,
+                    width: `${rect.w}%`,
+                    top: `calc(${rect.y}% + var(--pane-tabbar-h))`,
+                    height: `calc(${rect.h}% - var(--pane-tabbar-h))`
+                  }
+                : { display: 'none' }
+            }
+            onMouseDown={() => pane && onFocusPane(pane.id)}
+          >
+            <div className="session-slot-view" style={{ display: 'flex' }}>
+              {visible && (
+                <AcpConversationPane
+                  sessionId={a.id}
+                  call={localAcpCall(a.route)}
+                  route={a.route}
+                  agentName={a.agentName}
+                  schedState={schedStates[a.id] ?? null}
+                  onOpen={(row) => onOpenAcp?.(row, null, a.route)}
+                  onRow={onAcpRow}
+                />
+              )}
+            </div>
+          </div>
+        )
+      })}
+      {/* This computer's Host's agent terminal sessions (S5b Task 9): a terminal's slot rule, mounted for the tab's whole
+          life (its xterm holds what the agent drew) once its replay was read. */}
+      {agentTerminals.map((a) => {
+        const pane = paneOfSession.get(a.sessionId)
+        const visible = pane != null && pane.activeTabId === a.key
+        const rect = pane ? rects.get(pane.id) : undefined
+        return (
+          <div
+            key={a.key}
+            className="terminal-slot"
+            style={
+              visible && rect
+                ? {
+                    display: 'flex',
+                    left: `${rect.x}%`,
+                    width: `${rect.w}%`,
+                    top: `calc(${rect.y}% + var(--pane-tabbar-h))`,
+                    height: `calc(${rect.h}% - var(--pane-tabbar-h))`
+                  }
+                : { display: 'none' }
+            }
+            onMouseDown={() => pane && onFocusPane(pane.id)}
+          >
+            <div className="session-slot-view" style={{ display: 'flex' }}>
+              <AgentTerminalPane
+                tab={a}
+                body={agentBodies[a.sessionId]}
+                active={visible && pane != null && pane.id === activePaneId}
+                onOpenUrl={onOpenUrl}
+                onOpenFile={onOpenPath}
+                onOpenFolder={onOpenFolder}
+                onRow={onAgentRow}
+                endError={agentEndErrors[a.sessionId] ?? null}
+                schedState={schedStates[a.sessionId] ?? null}
+                rollState={rollStates[a.sessionId] ?? null}
+                onEnd={onAgentEnd ? () => onAgentEnd(a) : undefined}
+              />
             </div>
           </div>
         )
@@ -759,6 +887,49 @@ export function PaneGrid({
             const ref = parseTab(tabId)
             if (ref?.kind === 'session') {
               const s = sessionOf.get(ref.id)
+              const g = s ? undefined : agentOf.get(ref.id)
+              if (g)
+                return {
+                  tabId,
+                  kind: 'session',
+                  sessionId: g.sessionId,
+                  // Its spinner, and a mark while it waits on the person
+                  ...agentTabDraw(g),
+                  // Its label is the label of its item in New Session's account list (R16) with the session's title after
+                  // it, or the name the person gave it alone (release step 7)
+                  ...agentTabLabel(g, t),
+                  color: REMOTE_TAB_COLOR,
+                  profileTooltip: null,
+                  sandboxKind: undefined,
+                  rollTooltip: null,
+                  // Renamed as a Claude tab is (release step 7): the Host keeps the name, and the editor starts from the
+                  // session's own name, never the agent's label
+                  renamable: true,
+                  renameValue: agentRenameValue(g)
+                }
+              const a = s ? undefined : acpOf.get(ref.id)
+              if (a)
+                return {
+                  tabId,
+                  kind: 'session',
+                  sessionId: a.id,
+                  // Its agent part is the label of the agent's item in New Session's account list (R16); a name the person
+                  // gave it is its name alone (release step 7)
+                  title: acpTabTitle({ ...a, agentName: a.agentName === null ? null : t('session.pick.agentAccount', { name: a.agentName }) }),
+                  color: REMOTE_TAB_COLOR,
+                  busy: acpStatus[a.id] === 'working',
+                  // Struck through only once ended: a starting session has no live agent yet
+                  exited: acpTabEnded(a.lifecycle, a.alive),
+                  // A card waiting on the person marks it, as an agent terminal's prompt does (release step 7)
+                  needsYou: acpTabNeedsYou(a, acpStatus[a.id]),
+                  profileTooltip: null,
+                  sandboxKind: undefined,
+                  rollTooltip: null,
+                  // Renamed as a Claude tab is (release step 7): the Host keeps the name, and the editor starts from the
+                  // session's own name, never the agent's label
+                  renamable: true,
+                  renameValue: agentRenameValue(a)
+                }
               const r = s ? undefined : remoteOf.get(ref.id)
               if (r)
                 return {
@@ -768,7 +939,7 @@ export function PaneGrid({
                   title: `${r.title ?? r.sessionId} · ${runtimeName(r.runtimeId)}`,
                   color: REMOTE_TAB_COLOR,
                   busy: remoteStatus[r.key] === 'working',
-                  exited: !r.alive,
+                  exited: isAcpSessionId(r.sessionId) ? acpTabEnded(r.lifecycle, r.alive) : !r.alive,
                   profileTooltip: null,
                   // The marker a local tab draws, from what the session's Runtime says of it (its row, refOf)
                   sandboxKind: r.sandboxed === true ? r.sandboxKind : undefined,
@@ -781,6 +952,7 @@ export function PaneGrid({
                 kind: 'session',
                 sessionId: s.id,
                 title: s.title,
+                renamable: true,
                 color: colorOf(s.accountId),
                 busy: busy[s.id] === true,
                 exited: s.status === 'exited',
@@ -886,7 +1058,13 @@ export function PaneGrid({
         const activeSessionRef = parseTab(l.activeTabId)
         const activeSession =
           activeSessionRef?.kind === 'session'
-            ? { kind: remoteOf.get(activeSessionRef.id)?.kind ?? sessionKindOf(sessionOf.get(activeSessionRef.id) ?? {}) }
+            ? {
+                kind: acpOf.has(activeSessionRef.id)
+                  ? ('chat' as const)
+                  : agentOf.has(activeSessionRef.id)
+                    ? ('terminal' as const)
+                    : (remoteOf.get(activeSessionRef.id)?.kind ?? sessionKindOf(sessionOf.get(activeSessionRef.id) ?? {}))
+              }
             : null
         return (
           <div

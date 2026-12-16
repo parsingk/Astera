@@ -189,13 +189,11 @@ describe('kubectl path setting and recheck', () => {
 // registerIpc cannot run without Electron, so the explorer watch's wiring is guarded by its text, as
 // agentSessions.wiring.test.ts guards its own.
 describe('files.watch in ipc.ts', () => {
+  // The slot calls its third argument after the path check and before the watch (main/watchSlot.test.ts)
   it('forgets the Kustomize graph of the root it starts watching, after the path check', () => {
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ipc.ts'), 'utf8')
-    const start = src.indexOf("ipcMain.handle('files.watch'")
-    const handler = src.slice(start, src.indexOf('})', start))
-    expect(start).toBeGreaterThan(0)
-    expect(handler.indexOf('await assertAllowedPath(root)')).toBeGreaterThan(0)
-    expect(handler.indexOf('kubeService.forgetGraph(root)')).toBeGreaterThan(handler.indexOf('await assertAllowedPath(root)'))
+    expect(src).toContain('const explorerWatch = createWatchSlot(fileWatcher, allowedToWatch, (root) => kubeService.forgetGraph(root))')
+    expect(src).toContain("ipcMain.handle('files.watch', (_e, root: string) => explorerWatch.watch(root))")
   })
 })
 

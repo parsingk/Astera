@@ -205,6 +205,7 @@ async function boot(p: { profileDir: string; home: string; repo: string }, gh: F
     createSession: async () => { throw new Error('not in this rig') }
   } as unknown as HostSpawner
   const wiring: HostDrivingWiring = composeHostDriving({
+    launch: { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
     profileDir: p.profileDir, platform: process.platform, env: { PATH: process.env.PATH }, registry, spawner, worktrees, orch: orchOf,
     server: () => srv, log, now: () => new Date().toISOString(), nowMs: () => Date.now(), every: () => () => {},
     after: (_ms: number, fn: () => void) => { const h = setTimeout(fn, 0); return () => clearTimeout(h) },

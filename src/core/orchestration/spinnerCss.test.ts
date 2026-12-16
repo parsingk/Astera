@@ -77,6 +77,9 @@ describe('"일하는 중" 회전 ↔ CSS', () => {
   // 위 셋과 정책을 갈라 놓을 이유가 없으니 같은 계약 안에 둔다.
   it('.loading-dots 의 튐도 reduced-motion 으로 끄지 않는다', () => {
     expect(css).toMatch(/\.loading-dots i\s*\{[^}]*animation:\s*cm-bounce/)
+    // 탐색기가 폴더를 읽는 중에 쓰는 큰 점 셋도 같은 정책이다 — 더 높이 튀는 제 키프레임을 쓴다
+    expect(css).toMatch(/\.loading-dots\.large i\s*\{[^}]*animation-name:\s*cm-bounce-lg/)
+    expect(css).toMatch(/@keyframes cm-bounce-lg\s*\{/)
     for (const b of reducedMotionBlocks()) {
       expect(b).not.toMatch(/cm-bounce/)
       expect(b).not.toMatch(/\.loading-dots/)

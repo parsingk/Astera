@@ -104,3 +104,9 @@ describe('the completion check plugin words', () => {
     }
   })
 })
+
+describe('the first-turn warning', () => {
+  it('says it in the existing screen word 코디네이터', () => {
+    expect(CATALOGS.ko.messages['jobs.run.coordinatorNoTools']).toBe('코디네이터가 Astera 도구를 쓰지 않았습니다')
+  })
+})

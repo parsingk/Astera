@@ -22,6 +22,20 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
       expect(controllerRefusal(cmd, p('read-only'))).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
     }
   })
+  // S5 Task 10: a paired person resumes an ACP agent session (or restarts it from its record) with control
+  it('lets sessions-resume through at full-control only', () => {
+    expect(CONTROLLER_CONTROL_COMMANDS).toContain('sessions-resume')
+    expect(controllerRefusal('sessions-resume', p('full-control'))).toBeNull()
+    expect(controllerRefusal('sessions-resume', p('read-only'))).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
+  })
+  // S5 Task 9: a paired person stops an ACP agent session's turn and sets its options with control, as they stop it
+  it('lets sessions-cancel and sessions-option through at full-control only', () => {
+    for (const cmd of ['sessions-cancel', 'sessions-option']) {
+      expect(CONTROLLER_CONTROL_COMMANDS).toContain(cmd)
+      expect(controllerRefusal(cmd, p('full-control'))).toBeNull()
+      expect(controllerRefusal(cmd, p('read-only'))).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
+    }
+  })
   // GitHub lifecycle §6.4 (G5c): a controller carries a Runtime's Run through GitHub again with control; the raw writes stay off
   it('lets runs-reconverge through at full-control only', () => {
     expect(controllerRefusal('runs-reconverge', p('full-control'))).toBeNull()

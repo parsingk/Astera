@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { sendPending, unsettledSends, dropPending, isAwaitingReply, isWorkingNow } from './pendingSends'
+import { sendPending, unsettledSends, dropPending, isAwaitingReply, isWorkingNow, leavesNoUserTurn } from './pendingSends'
+import { CODEX_CHAT_COMMANDS } from '../chat/codexAdapter'
 import type { ConvTurn } from './convTypes'
 
 const said = (id: string, role: 'user' | 'assistant', text: string): ConvTurn =>
@@ -119,5 +120,32 @@ describe('isAwaitingReply', () => {
 
   it('is false for a conversation that has not started', () => {
     expect(isAwaitingReply([], 0, true)).toBe(false)
+  })
+})
+
+describe('trailing whitespace and turn-less commands', () => {
+  it('settles `/compact ` (picked from the list) against a `/compact` turn', () => {
+    const p = sendPending([], [], '/compact ', 'p1', 1000)
+    expect(unsettledSends(p, [], 1100, MAX)).toHaveLength(1)
+    expect(unsettledSends(p, [said('t1', 'user', '/compact')], 1200, MAX)).toEqual([])
+  })
+
+  it('still counts an identical earlier turn as seen, ignoring trailing space', () => {
+    const before = [said('t1', 'user', '/compact')]
+    const p = sendPending([], before, '/compact ', 'p1', 1000)
+    expect(unsettledSends(p, before, 1100, MAX)).toHaveLength(1)
+  })
+
+  it('knows the Codex built-ins that write no user turn, and only them', () => {
+    expect(leavesNoUserTurn('codex', '/compact ')).toBe(true)
+    expect(leavesNoUserTurn('codex', '/review')).toBe(true)
+    expect(leavesNoUserTurn('codex', '/review the diff')).toBe(false)
+    expect(leavesNoUserTurn('claude', '/compact')).toBe(false)
+    expect(leavesNoUserTurn(null, '/compact')).toBe(false)
+  })
+
+  it('keeps its list in step with the adapter', () => {
+    for (const row of CODEX_CHAT_COMMANDS) expect(leavesNoUserTurn('codex', `/${row.name}`)).toBe(true)
+    expect(CODEX_CHAT_COMMANDS).toHaveLength(2)
   })
 })

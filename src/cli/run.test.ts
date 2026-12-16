@@ -3,7 +3,13 @@ import { GIT_WRITE_TIMEOUT_MS } from '../core/worktrees/git'
 import { MERGE_CLIENT_TIMEOUT_MS } from '../core/orchestration/cliKeepalive'
 import { SCRIPT_TIMEOUT_MS } from '../core/agentBrowser/script'
 import { LAUNCH_WAIT_MAX_MS } from '../core/workspace/script'
-import { exitCodeFor, nextStepsFor, refusalDetailsOf, type CliErrorCode } from '../core/orchestration/cliOutput'
+import { exitCodeFor, nextStepsFor, refusalDetailsOf, type CliError, type CliErrorCode } from '../core/orchestration/cliOutput'
+import { acpStartRefusal } from '../core/orchestration/command'
+import { createLaunchGate, launchRefusalError } from '../core/agents/launchGate'
+import { AgentTrustUnavailable, type AgentTrust } from '../core/agents/trust'
+import type { AgentSecrets } from '../core/agents/agentSecrets'
+import { launchRefusalNextSteps } from '../core/agents/trustView'
+import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import { promises as fs, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import os from 'node:os'
@@ -34,6 +40,7 @@ import {
   outputMode,
   renderErr,
   renderOk,
+  hostRefusalOf,
   startKeepalive,
   keepaliveDuring,
   writePendingReport
@@ -514,6 +521,71 @@ describe('refusalDetailsOf — 요청을 이름 댄 거절만 그 id 를 싣는�
   it('사람이 취소한 설치는 cancelled 를 올린다', () => {
     expect(refusalDetailsOf({ error: 'a: cancelled', cancelled: true })).toEqual({ cancelled: true })
     expect(refusalDetailsOf({ error: 'x', cancelled: 'yes' })).toBeUndefined()
+  })
+
+  // S5 Task 9 fix round 1: an ACP agent that did not start (424) names the agent and its code, so a script tells
+  // AUTH_REQUIRED from a crash without reading the sentence; a body without `agent` gains nothing
+  it('carries an ACP start failure’s agent and its code, and nothing else’s code', () => {
+    expect(refusalDetailsOf({ error: 'Gemini needs you to sign in.', code: 'AUTH_REQUIRED', agent: 'Gemini' })).toEqual({
+      agent: 'Gemini',
+      code: 'AUTH_REQUIRED'
+    })
+    expect(refusalDetailsOf({ error: 'the agent exited', code: 'PROVIDER_CRASH', agent: 'Gemini' })).toEqual({ agent: 'Gemini', code: 'PROVIDER_CRASH' })
+    expect(refusalDetailsOf({ error: 'ENFORCE_UNAVAILABLE: acp-agent', code: 'ENFORCE_UNAVAILABLE' })).toBeUndefined()
+    expect(refusalDetailsOf({ error: 'x', code: 'AUTH_REQUIRED', agent: '' })).toBeUndefined()
+  })
+
+  // S5 Task 10 fix round 1: a resume's refusal keeps its own code, and a binding's the field that differs, as the docs
+  // and the usage text say; no other refusal's code or field becomes a detail
+  it('carries a resume refusal’s code and its field, and only those codes', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'BINDING_MISMATCH', field: 'args' })).toEqual({ code: 'BINDING_MISMATCH', field: 'args' })
+    expect(refusalDetailsOf({ error: 'x', code: 'UNSUPPORTED_CAPABILITY' })).toEqual({ code: 'UNSUPPORTED_CAPABILITY' })
+    expect(refusalDetailsOf({ error: 'x', code: 'UNSUPPORTED_CAPABILITY', agent: 'Gemini' })).toEqual({ agent: 'Gemini', code: 'UNSUPPORTED_CAPABILITY' })
+    expect(refusalDetailsOf({ error: 'x', code: 'BINDING_MISMATCH', field: 7 })).toEqual({ code: 'BINDING_MISMATCH' })
+    expect(refusalDetailsOf({ error: 'x', code: 'CANCELED', field: 'args' })).toBeUndefined()
+  })
+
+  it('sessions resume --json prints CONFLICT with BINDING_MISMATCH and the field in details, exit 6', () => {
+    const message = "the session was started with another args; native resume is refused. Use sessions resume --checkpoint for a new session from this one's record"
+    const e = hostRefusalOf({ status: 409, body: { error: message, code: 'BINDING_MISMATCH', field: 'args' } })
+    const out = JSON.parse(renderErr(e, 'json', 'sessions-resume'))
+    expect(out.ok).toBe(false)
+    expect(out.error).toMatchObject({ code: 'CONFLICT', message, details: { code: 'BINDING_MISMATCH', field: 'args' } })
+    expect(exitCodeFor(e.code)).toBe(6)
+    const unsupported = hostRefusalOf({ status: 409, body: { error: 'the agent offers neither', code: 'UNSUPPORTED_CAPABILITY' } })
+    expect(JSON.parse(renderErr(unsupported, 'json', 'sessions-resume')).error.details).toEqual({ code: 'UNSUPPORTED_CAPABILITY' })
+  })
+
+  // Ruling R12: an unconfirmed agent's `sessions create --agent`, from the gate's refusal to what the CLI prints. The
+  // command layer's answer (acpStartRefusal) is read as the CLI reads every Host refusal (hostRefusalOf), and both
+  // modes say where in the app the person confirms, never `astera status`
+  it('sessions create of an unconfirmed agent prints CONFLICT, exit 6, with where the person confirms it', async () => {
+    const r: ExternalReviewer = { id: 'ext_0000000a', name: 'My Agent', command: 'C:\\a.exe', args: ['acp'], env: [{ name: 'K', secret: true }] }
+    const trust = (answer: boolean | Error): AgentTrust => ({
+      trusted: async () => new Set(),
+      isTrusted: async () => { if (answer instanceof Error) throw answer; return answer },
+      confirm: async () => {}, carry: async () => true, tidy: async () => {}
+    })
+    const secrets: AgentSecrets = { put: async () => {}, stored: async () => ({}), tidy: async () => {}, values: async () => ({ ok: false, missing: ['K'] }) }
+    const refusedBy = async (t: AgentTrust): Promise<CliError> => {
+      const c = await createLaunchGate({ actor: 'host', registrations: async () => [r], trust: t, secrets }).check(r)
+      if (c.ok) throw new Error('expected a refusal')
+      return hostRefusalOf(acpStartRefusal(launchRefusalError(c.refusal)))
+    }
+    const untrusted = await refusedBy(trust(false))
+    const out = JSON.parse(renderErr(untrusted, 'json', 'sessions-create'))
+    expect(out.error).toMatchObject({ code: 'CONFLICT', details: { agent: 'My Agent', code: 'AGENT_UNTRUSTED', registrationId: r.id } })
+    expect(out.error.nextSteps).toEqual(['Ask the person to confirm My Agent in the Astera app (Settings › Agents › Reviewers), then try again.'])
+    expect(exitCodeFor(untrusted.code)).toBe(6)
+    expect(renderErr(untrusted, 'human', 'sessions-create')).toContain(
+      'try:\n  Ask the person to confirm My Agent in the Astera app (Settings › Agents › Reviewers), then try again.'
+    )
+    expect(renderErr(untrusted, 'human', 'sessions-create')).not.toContain('astera status')
+    const missing = await refusedBy(trust(true))
+    expect(JSON.parse(renderErr(missing, 'json', 'sessions-create')).error.nextSteps).toEqual(launchRefusalNextSteps('AGENT_SECRET_MISSING', 'My Agent'))
+    const unavailable = await refusedBy(trust(new AgentTrustUnavailable('busy')))
+    expect(unavailable.code).toBe('FAILED')
+    expect(JSON.parse(renderErr(unavailable, 'json', 'sessions-create')).error.nextSteps).toEqual(launchRefusalNextSteps('AGENT_TRUST_UNAVAILABLE', 'My Agent'))
   })
 
   it('없거나 모양이 아니면 아무것도 올리지 않는다 — 없던 details 를 만들지 않는다', () => {
@@ -1074,6 +1146,12 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
     ).toBe('astera jobs get --id job_1 --request-id rq-9')
   })
 
+  it('--request-id=<id> written inline is taken off too', () => {
+    expect(
+      retryCommandLine({ argv: ['jobs', 'get', '--request-id=old', '--id', 'job_1'], request: 'rq-9' })
+    ).toBe('astera jobs get --id job_1 --request-id rq-9')
+  })
+
   /** 빈칸이 든 값은 따옴표로 묶는다. 묶지 않으면 그 줄은 다른 명령이 된다 — `--objective 두 낱말` 은
    *  두 번째 낱말에서 `unexpected argument` 로 죽는다. */
   it('빈칸과 따옴표가 든 값은 묶여 나가고, 묶인 채로 도로 파싱된다', () => {
@@ -1085,6 +1163,12 @@ describe('lostAnswerDetails — 잃은 답의 회복 줄', () => {
     expect(parseArgs(splitCommandLine(line).slice(1))).toMatchObject({
       args: { objective: '두 낱말과 "따옴표"', requestId: 'rq-1' }
     })
+  })
+
+  it('an inline value with spaces is rebuilt quoted and parses back to the same objective', () => {
+    const line = retryCommandLine({ argv: ['run-create', '--objective=Fix sum test'], request: 'rq-1' })
+    expect(line).toContain(`'--objective=Fix sum test'`)
+    expect(parseArgs(splitCommandLine(line).slice(1))).toMatchObject({ args: { objective: 'Fix sum test' } })
   })
 
   /**

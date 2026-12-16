@@ -6,6 +6,8 @@ import { RepairNeeded } from '../../core/settings/repairNeeded'
 import type { OrchCaller } from '../../core/host/orchProtocol'
 import { readExtensionRegistry } from '../../core/extensions/registry'
 import { mcpSecretEntries } from '../../core/credentials/mcpEntries'
+import { agentSecretEntries } from '../../core/credentials/agentEntries'
+import { EXTERNAL_AGENT_ID, type ExternalReviewer } from '../../core/settings/externalReviewers'
 import { PRESETS, PRESET_IDS } from '../../core/credentials/presets'
 import { CredentialsDamaged, isEnvName, newHideOnlyId, readCredentials, validateHideOnly, writeCredentials } from '../../core/credentials/store'
 import { lastUses, queryCredentialUses } from '../../core/credentials/uses'
@@ -40,6 +42,8 @@ export const CREDENTIAL_CHANGES: ReadonlySet<string> = new Set([
 
 /** What the app may record of its own: GitHub uses with its login (final review I2). */
 const APP_USE_ACTIONS: ReadonlySet<string> = new Set(['github.read', 'github.pr.create', 'github.ci.rerun', 'github.write', 'git.remote.write'])
+/** The one use of an agent the app records: Astera handed its secret variables to it. */
+const AGENT_USE_ACTION = 'agent.env'
 const APP_USES_MAX = 20
 const RESOURCE_MAX = 200
 
@@ -150,6 +154,8 @@ export function createHostCredentials(d: {
   projects?: () => Promise<readonly { path: string; name: string }[]>
   /** Keeps a credential use (the Host's recorder): the app's own GitHub writes come here. */
   record?: (u: UseFields) => void
+  /** The registered ACP agents (Settings › Reviewer), whose secret variables the list shows by name. */
+  registrations?: () => Promise<ExternalReviewer[]>
 }): HostCredentials {
   const platform = d.platform ?? process.platform
   const now = d.now ?? Date.now
@@ -183,6 +189,17 @@ export function createHostCredentials(d: {
       return at !== undefined ? { ...listed, lastUsedAt: at } : listed
     })
     return [...f.entries.map((e) => ({ ...e, present: inEnv(e.envNames) })), ...mcp]
+  }
+
+  /** The agent entries beside the others, with when each was last handed its values. */
+  const agentsOf = async () => {
+    const entries = agentSecretEntries((await d.registrations?.().catch(() => [])) ?? [])
+    if (entries.length === 0) return entries
+    const last = await lastUses(d.profileDir, entries.map((e) => e.id), { now }).catch(() => new Map<string, string>())
+    return entries.map((e) => {
+      const at = last.get(e.id)
+      return at !== undefined ? { ...e, lastUsedAt: at } : e
+    })
   }
 
   /** Whether another registered entry has this name, whatever its case: show finds an entry by it (final review M7). */
@@ -221,7 +238,7 @@ export function createHostCredentials(d: {
         const projects = ((await d.projects?.().catch(() => [])) ?? []).map((p) => ({ path: p.path, name: p.name }))
         return {
           status: 200,
-          body: { entries: await entriesOf(file), presets: PRESETS.map((p) => ({ id: p.id, label: p.label, measuredOn: p.measuredOn })), projects }
+          body: { entries: await entriesOf(file), presets: PRESETS.map((p) => ({ id: p.id, label: p.label, measuredOn: p.measuredOn })), projects, agents: await agentsOf() }
         }
       }
       case 'credentials-show': {
@@ -244,7 +261,7 @@ export function createHostCredentials(d: {
         if (!Number.isInteger(limit) || limit < 1 || limit > 2000) return bad('--limit is from 1 to 2000')
         const str = (k: string): string | undefined => (typeof args[k] === 'string' ? (args[k] as string) : undefined)
         const provider = str('provider')
-        if (provider !== undefined && provider !== 'mcp' && provider !== 'github') return bad('--provider is mcp or github')
+        if (provider !== undefined && provider !== 'mcp' && provider !== 'github' && provider !== 'agent') return bad('--provider is mcp, github or agent')
         const uses = await queryCredentialUses(
           d.profileDir,
           {
@@ -358,6 +375,20 @@ export function createHostCredentials(d: {
         for (const u of uses) {
           const o = typeof u === 'object' && u !== null ? (u as Record<string, unknown>) : {}
           const { action, resource, outcome } = o
+          if (action === AGENT_USE_ACTION) {
+            const { entryId, taskId, runId, jobId } = o
+            if (typeof entryId !== 'string' || !entryId.startsWith('agent:') || !EXTERNAL_AGENT_ID.test(entryId.slice('agent:'.length))) return bad('an agent use names its entry as agent:<ext id>')
+            if (typeof resource !== 'string' || resource === '' || resource.length > RESOURCE_MAX) return bad(`an agent use names the agent in 1 to ${RESOURCE_MAX} characters`)
+            if (outcome !== 'ok' && outcome !== 'failed') return bad('an agent use ends ok or failed')
+            for (const id of [taskId, runId, jobId]) if (id !== undefined && (typeof id !== 'string' || id === '' || id.length > RESOURCE_MAX)) return bad('taskId, runId and jobId are strings')
+            fields.push({
+              actor: 'app', provider: 'agent', action: AGENT_USE_ACTION, entryId, resource, outcome, evidence: 'managed',
+              ...(taskId !== undefined ? { taskId: taskId as string } : {}),
+              ...(runId !== undefined ? { runId: runId as string } : {}),
+              ...(jobId !== undefined ? { jobId: jobId as string } : {})
+            })
+            continue
+          }
           if (typeof action !== 'string' || !APP_USE_ACTIONS.has(action)) return bad(`an app use is one of ${[...APP_USE_ACTIONS].join(', ')}`)
           if (typeof resource !== 'string' || resource === '' || resource.length > RESOURCE_MAX) return bad(`an app use names its repository in 1 to ${RESOURCE_MAX} characters`)
           if (outcome !== 'ok' && outcome !== 'failed') return bad('an app use ends ok or failed')

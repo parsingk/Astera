@@ -2,7 +2,7 @@
 
 <img src="assets/banner.jpg" width="640" alt="Astera: build beyond the stars" />
 
-**Keep Claude Code and Codex working while you are away.**
+**Keep your coding agents working while you are away.**
 
 **Guide: [astera.run](https://astera.run)**
 
@@ -19,81 +19,25 @@
 
 </div>
 
-Astera is a desktop app for Claude Code and Codex. It puts many sessions on many accounts side by side, moves a
-session to your next account when it hits a usage limit, runs multi-step Jobs across both vendors and checks them until
-they pass, and keeps the work going after you close the window.
-
-## What it does
-
-Each item links to its part of the [guide](https://astera.run/guide.html), which covers it step by step.
-
-**Sessions and accounts**
-- `claude` and `codex` sessions in split panes, each opened as a terminal or as a chat
-  ([Sessions](https://astera.run/guide.html#sessions))
-- Several accounts per vendor, each isolated in its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. When a session hits a
-  usage limit, Astera reads the reset time and carries the conversation on to the next account
-  ([Accounts](https://astera.run/guide.html#accounts))
-- Smart Resume, off by default, starts that next session from a compact checkpoint instead of replaying the whole
-  conversation ([Smart Resume](https://astera.run/guide.html#smart-resume))
+## Supported agents
 
 <div align="center">
-<img src="assets/conversation.jpg" width="820" alt="The same four sessions read as chat threads in a 2x2 grid: three Claude Code and one Codex, on two Claude accounts and a Codex one, each pane with its own composer, model and reasoning effort, and the accounts and project history in the sidebar" />
-<img src="assets/rolling-demo.gif" width="820" alt="Screen recording: a session hits a usage limit, Astera switches to the next account with the same conversation restored, and when there is nowhere left to go it says when it will resume" />
-<p><a href="https://github.com/parsingk/Astera/blob/main/assets/astera-demo-rolling.mp4">▶ Full recording (28s)</a></p>
+<table>
+<tr>
+<td align="center" valign="top" width="160"><img src="assets/agents/claude-code.svg" width="48" height="48" alt="" /><br /><b>Claude Code</b></td>
+<td align="center" valign="top" width="160"><img src="assets/agents/codex.svg" width="48" height="48" alt="" /><br /><b>Codex</b></td>
+<td align="center" valign="top" width="160"><img src="assets/agents/antigravity.svg" width="48" height="48" alt="" /><br /><b>Antigravity</b></td>
+<td align="center" valign="top" width="160"><img src="assets/agents/opencode.svg" width="48" height="48" alt="" /><br /><b>OpenCode</b></td>
+</tr>
+</table>
+
+<sub><a href="docs/usage-guide.md#what-each-agent-supports">What each agent supports</a></sub>
+
 </div>
 
-**Jobs**
-- A Job is a graph of dependent tasks that run under either vendor, with builds, tests and cross-vendor reviews as
-  completion checks. With **Auto-fix until the checks pass** on, a failed check goes back to the worker for repair until
-  it passes or the retry limit is reached
-  ([Jobs](https://astera.run/guide.html#jobs))
-- Start one from a GitHub issue and Astera carries it to a pull request whose CI is green and whose review found
-  nothing blocking. Merging stays your call ([GitHub](https://astera.run/guide.html#github-lifecycle))
-- Or hand an agent the goal with the `astera-orchestration` skill and let it coordinate the workers
-  ([Orchestration](https://astera.run/guide.html#orchestration))
-
-<div align="center">
-<img src="assets/jobs-demo.gif" width="820" alt="Screen recording: a job advancing through its dependency graph: a worker hits a usage limit and resumes by itself, both dependencies report, and the last task passes a validation and a cross-vendor review" />
-<p><a href="https://github.com/parsingk/Astera/blob/main/assets/astera-killer-demo.mp4">▶ Full recording (30s)</a></p>
-</div>
-
-**While you are away**
-- Schedule a session to start at a given time, and follow it from Slack: a notice when a turn finishes or a limit is
-  hit, and your replies go back into the session ([Scheduling](https://astera.run/guide.html#scheduling),
-  [Slack](https://astera.run/guide.html#slack), [▶ recording](https://github.com/parsingk/Astera/blob/main/assets/astera-demo-schedule.mp4))
-- The Astera Host, a background process, owns the sessions and Jobs, so they keep running after you close the window
-  ([Host](https://astera.run/guide.html#host))
-- The `astera` command, MCP and a TypeScript SDK drive the same Jobs from a terminal, CI, an agent or your own code
-  ([CLI](https://astera.run/guide.html#headless-cli), [MCP](https://astera.run/guide.html#mcp),
-  [SDK](https://astera.run/guide.html#sdk))
-- Sessions and Jobs can run on another computer over your own LAN, VPN or Tailscale, with no Astera cloud in between
-  ([Remote Runtime](https://astera.run/guide.html#remote-runtime))
-
-**How It Works**
-- Understand a finished change without reading every file: what it does, what users will notice, its flow and the
-  files behind each step. Start the work with `/astera-task`. Off by default
-  ([How It Works](https://astera.run/guide.html#how-it-works))
-
-<div align="center">
-<img src="assets/how-it-works-demo.gif" width="820" alt="How It Works walkthrough: follow a task in progress, read its completed explanation and flow diagram, then select a step to see its reasoning and implementation files" />
-</div>
-
-**Workspace**
-- An editor, a file tree with git state, markdown preview, local history for deleted files, run configurations read
-  from your build files, worktrees and pull requests, and Design Mode for pointing the agent at parts of your web page
-  ([Workspace](https://astera.run/guide.html#workspace))
-- A command palette, go to file and find in files, opened from the search box in the title bar; problems from checks,
-  reviews and language servers, and test results, in the bottom panel
-  ([What's new](https://astera.run/guide.html#development-preview))
-- An agent browser, in which the agent opens your dev server's pages and checks them itself
-  ([Agent browser](https://astera.run/guide.html#optional))
-- A Kubernetes panel: the live cluster beside your manifests, pod logs, a shell in a container and port forwarding
-  ([Kubernetes](https://astera.run/guide.html#kubernetes))
-- Plugins that connect Astera to your tools through notifications, events, Job sources and completion checks
-  ([Plugins](https://astera.run/guide.html#plugins)), and add panels, sidebar views, status bar items and themes
-  ([What's new](https://astera.run/guide.html#development-preview))
-- Seven themes, a UI in Korean, English, Japanese and Spanish, shortcuts you can remap, and updates from GitHub
-  Releases ([Preferences](https://astera.run/guide.html#preferences))
+Astera is a desktop app for your coding agents: Claude Code, Codex, Google Antigravity and OpenCode. It puts many
+sessions side by side, moves a Claude Code or Codex session to your next account when it hits a usage limit, runs
+multi-step Jobs across agents and checks them until they pass, and keeps the work going after you close the window.
 
 ## Install
 
@@ -102,11 +46,14 @@ Download the latest release from **[Releases](https://github.com/parsingk/Astera
 | System | File |
 |---|---|
 | Windows 10 or 11 | `astera-<version>-setup.exe` |
-| macOS 12 (Monterey) or later | `astera-<version>-universal.dmg` |
+| macOS 13 (Ventura) or later | `astera-<version>-universal.dmg` |
 | Ubuntu 22.04 / Debian 12 or later | `astera-<version>-x86_64.AppImage` or `astera-<version>-amd64.deb` |
 
-Astera runs [Claude Code](https://claude.com/claude-code) and the Codex CLI rather than replacing them, so put either
-or both on your `PATH`. Once installed, the app updates itself on Windows, and on macOS from 1.5.6.
+Astera runs your coding agents rather than replacing them, so put at least one of them on your `PATH`:
+[Claude Code](https://claude.com/claude-code), the Codex CLI, Google Antigravity or OpenCode. Several accounts and the
+move to the next account at a usage limit are for Claude Code and Codex; the
+[usage guide](docs/usage-guide.md#what-each-agent-supports) says what each agent supports. Once installed, the app
+updates itself on Windows, and on macOS from 1.5.6.
 
 - **macOS:** signed and notarized from 1.5.6. A Mac on 1.5.5 or earlier moves to 1.5.6 by hand once: the app offers
   the manual install when its update is refused, or download the dmg again.
@@ -114,6 +61,99 @@ or both on your `PATH`. Once installed, the app updates itself on Windows, and o
   [code signing policy](docs/code-signing.md).
 - **Linux:** give the AppImage the executable bit with `chmod +x astera-<version>-x86_64.AppImage`, or install the deb
   with `sudo apt install ./astera-<version>-amd64.deb` so its dependencies come with it.
+
+## What it does
+
+Each name links to the page that covers it step by step, most of them in the [guide](https://astera.run/guide.html).
+
+### Sessions and accounts
+
+| | |
+|---|---|
+| [Terminal or chat](https://astera.run/guide.html#sessions) | Sessions in split panes, each opened as the agent's own terminal or as a chat |
+| [Several accounts](https://astera.run/guide.html#accounts) | Claude Code and Codex accounts, each isolated in its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. When a session hits a usage limit, Astera reads the reset time and carries the conversation on to the next account |
+| [Smart Resume](https://astera.run/guide.html#smart-resume) | Starts that next session from a compact checkpoint instead of replaying the whole conversation. Off by default |
+| [Antigravity and OpenCode](docs/usage-guide.md#use-antigravity-and-opencode) | Their sessions open the same way, on their own sign-ins, and History lists their past conversations. The [agent list](docs/usage-guide.md#check-your-agents-in-the-agent-list) shows which agents are installed and ready |
+| [Model profiles](docs/usage-guide.md#start-opencode-on-a-model-profile) | Start OpenCode on a model from Ollama |
+| [MCP & Skills](https://astera.run/guide.html#mcp-skills) | Set up MCP servers and skills once and share them across your accounts |
+| [Agent profiles](https://astera.run/guide.html#agent-profiles) | Name a way of working: the accounts to roll through, the shared MCP servers to leave out, and how permissions are checked |
+
+<div align="center">
+<img src="assets/conversation.jpg" width="820" alt="The same four sessions read as chat threads in a 2x2 grid: three Claude Code and one Codex, on two Claude accounts and a Codex one, each pane with its own composer, model and reasoning effort, and the accounts and project history in the sidebar" />
+<img src="assets/rolling-demo.gif" width="820" alt="Screen recording: a session hits a usage limit, Astera switches to the next account with the same conversation restored, and when there is nowhere left to go it says when it will resume" />
+<p><a href="https://github.com/parsingk/Astera/blob/main/assets/astera-demo-rolling.mp4">▶ Full recording (28s)</a></p>
+</div>
+
+### Jobs
+
+| | |
+|---|---|
+| [Jobs](https://astera.run/guide.html#jobs) | A graph of dependent tasks that run on Claude Code or Codex, with builds, tests and cross-vendor reviews as completion checks. With **Auto-fix until the checks pass** on, a failed check goes back to the worker for repair until it passes or the retry limit is reached |
+| [Issue to pull request](https://astera.run/guide.html#github-lifecycle) | Start a Job from a GitHub issue and Astera carries it to a pull request whose CI is green and whose review found nothing blocking. Merging stays your call |
+| [Orchestration](https://astera.run/guide.html#orchestration) | Hand an agent the goal with the `astera-orchestration` skill and let it coordinate the workers |
+| [Reviewers and other agents](https://astera.run/guide.html#reviewers) | Choose, for the whole app, which agent reviews the work, and hand a Task to an agent you registered, such as OpenCode ([external workers](https://astera.run/guide.html#acp-workers)) |
+| [Checks from plugins](https://astera.run/guide.html#completion-plugins) | A plugin checks a Task's changes by your own rules and reports what it found |
+
+<div align="center">
+<img src="assets/jobs-demo.gif" width="820" alt="Screen recording: a job advancing through its dependency graph: a worker hits a usage limit and resumes by itself, both dependencies report, and the last task passes a validation and a cross-vendor review" />
+<p><a href="https://github.com/parsingk/Astera/blob/main/assets/astera-killer-demo.mp4">▶ Full recording (30s)</a></p>
+</div>
+
+### While you are away
+
+| | |
+|---|---|
+| [Scheduling](https://astera.run/guide.html#scheduling) | Run a session on a schedule: an interval, or a daily, weekly or monthly rule ([▶ recording](https://github.com/parsingk/Astera/blob/main/assets/astera-demo-schedule.mp4)) |
+| [Slack](https://astera.run/guide.html#slack) | A notice when a turn finishes, a limit is hit or your input is needed, and your replies go back into the session |
+| [Host](https://astera.run/guide.html#host) | A background process owns the sessions and Jobs, so they keep running after you close the window |
+| [CLI](https://astera.run/guide.html#headless-cli), [MCP](https://astera.run/guide.html#mcp), [SDK](https://astera.run/guide.html#sdk) | The `astera` command, MCP and a TypeScript SDK drive the same Jobs from a terminal, CI, an agent or your own code |
+| [Remote Runtime](https://astera.run/guide.html#remote-runtime) | Sessions and Jobs run on another computer over your own LAN, VPN or Tailscale, with no Astera cloud in between |
+
+### Workspace
+
+| | |
+|---|---|
+| [Editor and files](https://astera.run/guide.html#workspace) | An editor, a file tree with git state, markdown preview, local history for deleted files, run configurations read from your build files, worktrees and pull requests, and Design Mode for pointing the agent at parts of your web page |
+| [Git](https://astera.run/guide.html#git) | Your repository beside the agents working in it: the commit graph, staging by file, hunk or line, branches and tags, merge and rebase, stashes, blame and Git-flow. The panel follows an agent's edits and commits as they happen |
+| [Search, problems and tests](https://astera.run/guide.html#workspace-search) | A command palette, go to file and find in files, opened from the search box in the title bar; problems from checks, reviews and language servers, and test results, in the bottom panel ([What's new](https://astera.run/guide.html#development-preview)) |
+| [Agent browser](https://astera.run/guide.html#optional) and [agent app workspace](https://astera.run/guide.html#agent-app) | The agent opens your dev server's pages, or runs your desktop app out of your sight, and checks them itself |
+| [Kubernetes](https://astera.run/guide.html#kubernetes) | The live cluster beside your manifests, pod logs, a shell in a container and port forwarding |
+| [Plugins](https://astera.run/guide.html#plugins) | Connect Astera to your tools through notifications, events, Job sources and completion checks, and add panels, sidebar views, status bar items and themes |
+| [Creative Hub](https://astera.run/guide.html#creative-hub) | Accounts for the creative platforms your agents use, Higgsfield first, kept apart from your Claude Code and Codex accounts |
+| [Security & Access](https://astera.run/guide.html#security-access) | A record of what agents' tool calls did, a [sandbox](https://astera.run/guide.html#sandbox) that keeps a session's work within its folder, and [findings](https://astera.run/guide.html#findings) on what needs your attention. The record and the sandbox are off by default |
+| [Preferences](https://astera.run/guide.html#preferences) | Seven themes, a UI in Korean, English, Japanese and Spanish, shortcuts you can remap, and updates from GitHub Releases |
+
+### How It Works
+
+Understand a finished change without reading every file: what it does, what users will notice, its flow and the files
+behind each step. Start the work with `/astera-task`. Off by default
+([How It Works](https://astera.run/guide.html#how-it-works)).
+
+<div align="center">
+<img src="assets/how-it-works-demo.gif" width="820" alt="How It Works walkthrough: follow a task in progress, read its completed explanation and flow diagram, then select a step to see its reasoning and implementation files" />
+</div>
+
+## Documentation
+
+**Using Astera**
+- [Guide on astera.run](https://astera.run/guide.html): every feature, step by step
+- [Everyday usage guide](docs/usage-guide.md): sessions, accounts, the other agents and what each supports, scheduling,
+  files, previews, recovery and settings
+- [How It Works](docs/how-it-works.md): record a task, read its explanation, follow the implementation
+- [Job lifecycle](docs/jobs.md): tasks, worktrees, completion, merging and scheduled runs
+- [Remote Runtime](docs/remote-runtime.md): running sessions and Jobs on another computer
+- [Slack bot setup](docs/slack-bot-setup.md): creating the app, tokens and permissions
+
+**Automating it**
+- [The `astera` command](docs/cli.md): driving Jobs from a shell or CI
+- [MCP](docs/mcp.md): letting an MCP client create, run and monitor Jobs
+- [The SDK](docs/sdk.md): the TypeScript client for building on the Host
+
+**Extending it**
+- [Plugins](docs/plugins.md) and the [plugin registry](docs/plugin-registry.md): writing, installing and publishing plugins
+
+**The project**
+- [Releasing](docs/releasing.md) and the [code signing policy](docs/code-signing.md)
 
 ## Build from source
 
@@ -126,20 +166,6 @@ npm run dev    # run in development
 npm test       # Vitest
 npm run dist   # package for this platform into dist-installer/
 ```
-
-## Documentation
-
-- [Guide on astera.run](https://astera.run/guide.html): every feature, step by step
-- [Everyday usage guide](docs/usage-guide.md): sessions, accounts, scheduling, files, previews, recovery and settings
-- [How It Works](docs/how-it-works.md): record a task, read its explanation, follow the implementation
-- [Job lifecycle](docs/jobs.md): tasks, worktrees, completion, merging and scheduled runs
-- [The `astera` command](docs/cli.md): driving Jobs from a shell or CI
-- [MCP](docs/mcp.md): letting an MCP client create, run and monitor Jobs
-- [The SDK](docs/sdk.md): the TypeScript client for building on the Host
-- [Remote Runtime](docs/remote-runtime.md): running sessions and Jobs on another computer
-- [Plugins](docs/plugins.md) and the [plugin registry](docs/plugin-registry.md): writing, installing and publishing plugins
-- [Slack bot setup](docs/slack-bot-setup.md): creating the app, tokens and permissions
-- [Releasing](docs/releasing.md) and the [code signing policy](docs/code-signing.md)
 
 ## Contributing
 

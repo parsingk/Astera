@@ -1,7 +1,7 @@
 // The Host's answer to the pty-* messages (slice 2 design §5). Everything it knows about sessions is
 // in the registry; everything it knows about the wire is the two functions it is handed. Nothing here
 // touches `net`, so it is tested with a fake pty and no socket at all.
-import { HOST_FEATURE_PTY_SEQ, type ClientMessage, type HostMessage } from '../core/host/protocol'
+import { HOST_FEATURE_PTY_SEQ, HOST_YIELD_AGENT_TERMINALS, type ClientMessage, type HostMessage } from '../core/host/protocol'
 import type { PtyRegistry } from './registry'
 import { ENDED_WITHOUT_A_CODE } from './exits'
 
@@ -58,6 +58,9 @@ export function attachPtyHost(a: {
   platform?: NodeJS.Platform
   /** `to` filters by the client's hello: its yields and its features. */
   broadcast(m: HostMessage, to?: (yields: ReadonlySet<string>, features: ReadonlySet<string>) => boolean): void
+  /** What a socket's hello yielded (server.ts `yieldsOf`), or null for one gone or never greeted: an agent terminal's pty
+   *  is listed only to an app that yields HOST_YIELD_AGENT_TERMINALS. Absent, no socket is shown one. */
+  yieldsOf?(socket: number): ReadonlySet<string> | null
 }): PtyHandler {
   // Each chunk as today to a client without `pty-seq`; each ring event with its seq to one with it (a chunk over the
   // ring's piece size is several events there).
@@ -72,6 +75,17 @@ export function attachPtyHost(a: {
     return { t: 'pty-size', id, ...(session !== undefined ? { session } : {}), cols: size.cols, rows: size.rows, owned: a.registry.localOwns(id) }
   }
   a.registry.onSize((id, size) => a.broadcast(sizeMessage(id, size)))
+  // **An agent terminal is for an app that can hold one** (S5b Task 8). Its pty is opened on this registry by the agent
+  // terminals' manager, not through a spawner, so it is announced here, at its opening (a start, or a resume on the same
+  // session id), and only to the apps that yield `agent-terminals`: an older app's sweep kills every live pty whose note
+  // it cannot read, and it is not told these exist (`pty-list` below). A note merged later (the conversation id) is no
+  // opening. A throw from one socket is the server's to contain; the registry isolates its listeners besides.
+  const holdsAgents = (y: ReadonlySet<string>): boolean => y.has(HOST_YIELD_AGENT_TERMINALS)
+  a.registry.onMeta((id, meta, why) => {
+    if (why !== 'open' || meta.kind !== 'agent') return
+    const entry = a.registry.list().find((e) => e.id === id)
+    if (entry) a.broadcast({ t: 'pty-opened', entry }, holdsAgents)
+  })
   /** Which sockets hold each pty paused. An exited pty's go with it (review M7). */
   const pausedBy = new Map<string, Set<number>>()
   a.registry.onExit((id) => void pausedBy.delete(id))
@@ -139,9 +153,14 @@ export function attachPtyHost(a: {
         // registry decides what a patch for an id it does not have, or for one that has exited, means.
         a.registry.note(m.id, m.patch)
         return true
-      case 'pty-list':
-        send({ t: 'pty-listed', entries: a.registry.list() })
+      case 'pty-list': {
+        // An app that does not yield `agent-terminals` is not told of the agent terminals' ptys (above): its sweep would
+        // kill each one it found alive.
+        const entries = a.registry.list()
+        const yields = from ? a.yieldsOf?.(from.socket) : null
+        send({ t: 'pty-listed', entries: yields && holdsAgents(yields) ? entries : entries.filter((e) => e.meta?.kind !== 'agent') })
         return true
+      }
       case 'pty-attach': {
         // The scrollback goes only to the client that asked, and only if there is any: an empty
         // replay would be an empty data message the app has to think about for nothing.

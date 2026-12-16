@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { escapeCloses, keepStops, otherDialogOpen, restoreTarget, tabTarget } from './dialogFocus'
+import { escapeCloses, holdsOrUnder, keepStops, otherDialogOpen, restoreTarget, tabTarget } from './dialogFocus'
 
 // Test matrix T17, a plugin installed by keys alone (2026-11-28 screen check): Settings opened from the rail by Enter left
 // the focus on the rail, Tab went through the sidebar, the history list and the bottom panel behind it before reaching
@@ -104,5 +104,56 @@ describe('restoreTarget', () => {
     expect(restoreTarget({ isConnected: false, focus: () => {} }, body, body)).toBeNull()
     expect(restoreTarget(body, body, body)).toBeNull()
     expect(restoreTarget(null, body, body)).toBeNull()
+  })
+})
+
+describe('holdsOrUnder', () => {
+  const node = (contains: boolean, position: number) => ({ contains: () => contains, compareDocumentPosition: () => position }) as never
+  it('is true for a backdrop that holds the dialog, or that is drawn before it (it is under it)', () => {
+    expect(holdsOrUnder(node(true, 0), {} as Node)).toBe(true)
+    // DOCUMENT_POSITION_FOLLOWING: the dialog follows the backdrop in the page
+    expect(holdsOrUnder(node(false, 4), {} as Node)).toBe(true)
+  })
+  it('is false for a backdrop drawn after the dialog, which is above it', () => {
+    // DOCUMENT_POSITION_PRECEDING
+    expect(holdsOrUnder(node(false, 2), {} as Node)).toBe(false)
+  })
+})
+
+// Final fix F18: New Session's picker opens Settings › 에이전트 목록 over it (agents screen design 4.2), so two backdrops are
+// open, and Settings draws dialogs of its own inside it. The keys (Escape and Tab) are the topmost dialog's only, as
+// useDialogFocus asks: otherDialogOpen over every backdrop with holdsOrUnder.
+describe('holdsOrUnder with nested backdrops', () => {
+  // A node of the page as the DOM orders it: its path of child indexes from the root
+  interface PageNode {
+    path: number[]
+    contains(o: PageNode): boolean
+    compareDocumentPosition(o: PageNode): number
+  }
+  const under = (a: number[], b: number[]): boolean => a.length < b.length && a.every((x, i) => b[i] === x)
+  const at = (...path: number[]): PageNode => ({
+    path,
+    contains: (o) => o.path.length === path.length ? o.path.every((x, i) => path[i] === x) : under(path, o.path),
+    compareDocumentPosition: (o) => {
+      if (under(path, o.path)) return 16 | 4 // CONTAINED_BY | FOLLOWING
+      if (under(o.path, path)) return 8 | 2 // CONTAINS | PRECEDING
+      const i = path.findIndex((x, k) => o.path[k] !== x)
+      return (o.path[i] ?? -1) > path[i] ? 4 : 2
+    }
+  })
+  const newSession = at(1)
+  const settings = at(2)
+  const removal = at(2, 0, 3)
+  const keysOf = (open: PageNode[]): PageNode[] =>
+    open.filter((own) => !otherDialogOpen(open, own, (outer, inner) => holdsOrUnder(outer as never, inner as never)))
+
+  it('gives the keys to Settings opened over New Session, and none to New Session under it', () => {
+    expect(keysOf([newSession, settings])).toEqual([settings])
+  })
+  it('gives them to a dialog Settings draws inside it, over both', () => {
+    expect(keysOf([newSession, settings, removal])).toEqual([removal])
+  })
+  it('gives them back to New Session once Settings closes', () => {
+    expect(keysOf([newSession])).toEqual([newSession])
   })
 })

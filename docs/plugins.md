@@ -127,8 +127,9 @@ job source, and a `runCheck` for a completion check). A CommonJS entry sets `mod
 
 Each permission opens these methods of `ctx.astera` to the plugin. A call without its permission is refused with
 `PERMISSION_DENIED` (an `AsteraError`, exit code 5 in the SDK's terms), and a command the table does not list is
-refused to every plugin, `call()` included, as `agentProfiles.list` and `agentProfiles.get` are: no permission opens
-the agent profiles to a plugin. `call('requests-show', ...)` needs no permission: it reads only the plugin's own request
+refused to every plugin, `call()` included, as `agentProfiles.list`, `agentProfiles.get`, `agents.list`,
+`agents.inspect`, `agents.eligible`, `tasks.delegate`, `tasks.result`, `tasks.revise`, `tasks.review` and `tasks.cancel` are: no permission opens the agent profiles or the agents to a
+plugin, or lets it hand a Task to an agent, send one back, choose its reviewer or cancel it. `call('requests-show', ...)` needs no permission: it reads only the plugin's own request
 receipts.
 
 | Permission | Lets the plugin call |
@@ -727,9 +728,9 @@ its own.
 
 ## The Node a plugin runs on
 
-A plugin runs on the Node its Host runs on, so the computer needs no Node install. On Windows that is a Node Astera
-ships for its Host, `astera-host.exe`; on macOS and Linux it is Astera's own executable run as Node, from Electron 41.
-Both are Node 24.15, with Node's own modules and globals (`fetch`, `WebSocket`, `AbortSignal.any` and the rest). The
+A plugin runs on the Node its Host runs on, so the computer needs no Node install. On Windows that is Node 24.15, which
+Astera ships for its Host as `astera-host.exe`; on macOS and Linux it is Astera's own executable run as Node: Electron 45,
+with Node 24.23. Both have Node's own modules and globals (`fetch`, `WebSocket`, `AbortSignal.any` and the rest). The
 plugin starts in its installed copy, with the Host's environment less Astera's own variables.
 
 **`process.execPath` is not a `node` to count on.** On macOS and Linux it is Astera itself: a child started from it

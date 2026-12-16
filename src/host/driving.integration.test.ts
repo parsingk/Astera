@@ -309,6 +309,7 @@ async function rig(o: RigOpts) {
 
   const wiring = composeHostDriving({
     profileDir,
+    launch: { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
     platform: process.platform,
     env: { PATH: process.env.PATH },
     registry,
@@ -885,7 +886,8 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
   it('announces dispatch and rolling exactly when it announces spawn, and index.ts builds the driving and the rolling through their compositions (R7, N11, S6 R17)', () => {
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8')
     // One expression for what the hello announces, also handed to a plugin's client (plugin runtime design P10).
-    expect(src).toMatch(/const announcedFeatures = \(\): string\[\] =>\s*hostFeatures\(\{\s*spawns:\s*spawner !== null,\s*slack:\s*slackSdk !== null,\s*workspace:\s*workspaceSupported\(process\.platform\)\s*\}\)/)
+    // agent-coordinator rides the spawner too (release step 2): the specs folder comes with it; the chat coordinator rides it too
+    expect(src).toMatch(/const announcedFeatures = \(\): string\[\] =>\s*hostFeatures\(\{\s*spawns:\s*spawner !== null,\s*slack:\s*slackSdk !== null,\s*workspace:\s*workspaceSupported\(process\.platform\),\s*(?:\/\/[^\n]*\n\s*)*agentCoordinator:\s*spawner !== null,\s*(?:\/\/[^\n]*\n\s*)*chatCoordinator:\s*spawner !== null\s*\}\)/)
     expect(src).toMatch(/features:\s*announcedFeatures\(\),/)
     // Slack in the Host Task 3 (P1): the SDK is loaded before the server fixes its features, and
     // slack-owner rides its outcome. Mutation: announce `slack: true`, or load after startHostServer.
@@ -968,7 +970,7 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
     expect(src).toMatch(/journal:\s*hostJournal/)
     expect(src).toMatch(/hostJournal\.close\(\)/)
     // Final review I1: every app greeting re-reads the setting, with the state only once it is loaded.
-    const greeted = src.slice(src.indexOf('onAppGreeted: (send) => {'))
+    const greeted = src.slice(src.indexOf('onAppGreeted: (send, yields) => {'))
     expect(greeted.slice(0, greeted.indexOf('},'))).toMatch(/void hostJournal\.appGreeted\(\(\) => \(orch\.loaded\(\) \? orch\.state\(\) : null\)\)/)
   })
 })

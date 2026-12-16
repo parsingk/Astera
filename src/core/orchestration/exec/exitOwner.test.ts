@@ -8,6 +8,10 @@ describe('hostOwnsExit', () => {
   it('leaves the exit of an agent session an app holds to that app', () => {
     expect(hostOwnsExit({ kind: 'session', heldByApp: true })).toBe(false)
   })
+  it("the Host owns an agent terminal's exit, held by an app or not", () => {
+    expect(hostOwnsExit({ kind: 'agent', heldByApp: false })).toBe(true)
+    expect(hostOwnsExit({ kind: 'agent', heldByApp: true })).toBe(true)
+  })
   it('never owns the exit of a pty that is not an agent session', () => {
     expect(hostOwnsExit({ kind: 'terminal', heldByApp: false })).toBe(false)
     expect(hostOwnsExit({ kind: 'terminal', heldByApp: true })).toBe(false)

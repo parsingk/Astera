@@ -8,8 +8,11 @@ const ipc = readFileSync(path.resolve(__dirname, 'ipc.ts'), 'utf8')
 const preload = readFileSync(path.resolve(__dirname, '../preload/index.ts'), 'utf8')
 
 describe('Quick Open wiring', () => {
-  it('tells the file index what the explorer watcher saw', () => {
-    expect(ipc).toMatch(/new FileWatcher\(\(batch\) => \{[^}]*fileIndex\.noteChanges\(batch\.changes\)/)
+  // Both file watchers (the explorer's root and, beside a pinned folder, the current project) share one batch callback
+  it('tells the file index what the file watchers saw', () => {
+    expect(ipc).toMatch(/const onFileBatch = \(batch: FileChangeBatch\): void => \{[^}]*fileIndex\.noteChanges\(batch\.changes\)/)
+    expect(ipc).toContain('const fileWatcher = new FileWatcher(onFileBatch)')
+    expect(ipc).toContain('const projectWatcher = new FileWatcher(onFileBatch)')
   })
 
   it('answers files.quickOpen from the shared index, behind the files path guard', () => {

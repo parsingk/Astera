@@ -27,14 +27,15 @@ describe('the folder link is wired', () => {
     expect(explorer).toMatch(/revealFor\(revealFolder, root\)/)
     expect(explorer.match(/onRevealDone\?\.\(revealFolder\.seq\)/g)?.length).toBeGreaterThanOrEqual(2)
     expect(app).toMatch(/onRevealDone=\{\(seq\) => setExplorerReveal\(\(r\) => \(r !== null && r\.seq === seq \? null : r\)\)\}/)
-    expect(app).toMatch(/root: currentProjectRef\.current/)
+    expect(app).toMatch(/setExplorerReveal\(\{ root, segments: action\.segments/)
   })
 
-  it('the App reveals a folder of its project in the explorer, and opens any other in the file manager', () => {
+  // Which root the reveal is made for (the pin or the current project) is App.explorerPin.test.ts's to pin
+  it("the App reveals a folder of the explorer's folder in the explorer, and opens any other in the file manager", () => {
     expect(app.match(/onOpenFolder=\{openLinkedFolder\}/g)).toHaveLength(2)
     expect(app).toMatch(/revealFolder=\{explorerReveal\}/)
     const handler = app.slice(app.indexOf('const openLinkedFolder = '), app.indexOf('const openLinkedFolder = ') + 600)
-    expect(handler).toMatch(/folderLinkAction\(folder, currentProjectRef\.current\)/)
+    expect(handler).toMatch(/folderLinkAction\(folder, /)
     expect(handler).toMatch(/showExplorer\(\)/)
     expect(handler).toMatch(/window\.api\.files\.openFolder\(folder\)/)
   })

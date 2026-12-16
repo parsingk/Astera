@@ -96,15 +96,6 @@ export function resumeAsLine(profile: AgentProfile | null, t: T): string | null 
   return profile === null ? null : t('agentProfiles.resumeAs', { name: profile.name })
 }
 
-/** Whether a new chat session will hold a permission prompt, so the dialog offers what to do with one nobody answers:
- *  the profile's choice when one is picked (inherit is the app-wide mode), else the dialog's checkbox. */
-export function chatHoldsPrompts(profile: AgentProfile | undefined, appWideYolo: boolean, checkbox: boolean): boolean {
-  if (profile === undefined) return !checkbox
-  if (profile.permission === 'bypass') return false
-  if (profile.permission === 'ask') return true
-  return !appWideYolo
-}
-
 /** A profile's name for the screens that show only its id (Job card, Run detail, a session tab): the id itself when
  *  this computer's list does not have it, a profile deleted since or one on a paired Runtime. */
 export const profileNameOf = (profiles: readonly AgentProfile[], id: string): string => profiles.find((p) => p.id === id)?.name ?? id

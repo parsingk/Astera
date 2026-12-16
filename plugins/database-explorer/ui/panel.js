@@ -33,6 +33,9 @@
   let list = []
   /** The profile picked, whether it is connected, and the one in the form (a copy, saved on Save). */
   let current = null
+  /** Counts the picks (and the deletion of the picked one): an answer that was on its way is dropped when it changed.
+   *  `current` itself is swapped for a fresh object whenever the profiles are read again, so objects cannot be compared. */
+  let picks = 0
   let connected = false
   let editing = null
   let formKind = 'mysql'
@@ -267,6 +270,8 @@
     renderAgentsBox()
     $('f-error').hidden = true
     $('password').value = ''
+    $('saved-note').hidden = true
+    $('forget-password').hidden = true
     renderFormChoices()
     renderFormNotes()
     $('form').hidden = false
@@ -336,20 +341,33 @@
     }
     editing = JSON.parse(JSON.stringify(draft))
     renderPicker()
-    if (current !== null && current.id === draft.id) await pick(draft)
+    if (!(await savePassword())) return
+    $('form').hidden = true
+    const reconnect = profiles.reconnectsAfterSave(current, connected, draft.id)
+    // The Host's pool ignores the password: close the connection first, so the reconnect tries what was just saved
+    if (reconnect) await call({ type: 'disconnect', profileId: draft.id })
+    await pick(draft, reconnect)
+    if (reconnect) $(connected ? 'disconnect' : 'connect').focus()
+    else {
+      $('saved-note-text').textContent = t('profileSaved', { name: draft.name })
+      $('saved-note').hidden = false
+      $('connect').focus()
+    }
   }
   async function refreshPasswordState() {
     if (editing === null) return
     const a = await call({ type: 'secret.has', profileId: editing.id })
     $('password-state').textContent = a.ok && a.has ? t('passwordSet') : t('passwordNone')
+    $('forget-password').hidden = !(a.ok && a.has)
   }
   async function savePassword() {
-    if (editing === null || $('password').value === '') return
+    if (editing === null || $('password').value === '') return true
     const a = await call({ type: 'secret.set', profileId: editing.id, password: $('password').value })
     // The password never stays in the page
     $('password').value = ''
     if (!a.ok) showAlert(problem(a))
     await refreshPasswordState()
+    return a.ok
   }
   async function forgetPassword() {
     if (editing === null) return
@@ -386,6 +404,7 @@
       await call({ type: 'disconnect', profileId: p.id })
       await bridge.storage.delete(K.history(p.id))
       if (current !== null && current.id === p.id) {
+        picks++
         current = null
         connected = false
         renderCurrent()
@@ -400,7 +419,8 @@
 
   // ---- The connection picked
 
-  async function pick(p) {
+  async function pick(p, connectNow = true) {
+    picks++
     current = p
     connected = false
     clearAlert()
@@ -408,10 +428,11 @@
     renderCurrent()
     history = (await bridge.storage.get(K.history(p.id))) ?? []
     if (!Array.isArray(history)) history = []
-    await connect()
+    if (connectNow) await connect()
   }
   function renderCurrent() {
     const p = current
+    $('saved-note').hidden = true
     $('conn-state').hidden = p === null
     $('conn-server').textContent = p === null ? '' : t('notConnected')
     $('connect').hidden = p === null
@@ -444,9 +465,12 @@
   }
   async function connect() {
     if (current === null) return
+    const seq = picks
     showStatus(t('loading'))
     const a = await call({ type: 'connect', profile: current })
     showStatus('')
+    // The person picked another connection while this one's answer was on its way
+    if (seq !== picks || current === null) return
     if (!a.ok) {
       showAlert(problem(a))
       return
@@ -458,6 +482,19 @@
     renderPicker()
     // An import of this connection running or ended while no view was open
     void refreshImportStatus()
+    if (editing !== null && editing.id === current.id) {
+      $('form').hidden = true
+      $('password').value = ''
+    }
+    $('saved-note').hidden = true
+    if (current.kind === 'redis') return
+    // Connecting opens the schema it is about to fill, in the narrow view too
+    $('schema-body').hidden = false
+    $('schema-fold').setAttribute('aria-expanded', 'true')
+    const names = await loadSchema()
+    if (seq !== picks || current === null) return
+    const open = names === null ? null : profiles.databaseToOpen(current.kind, current.database, names)
+    if (open !== null) await loadTables(open)
   }
   async function disconnect() {
     if (current === null) return
@@ -501,12 +538,14 @@
     return { rows: a.rows, cut: a.cut === true }
   }
   /** A row of the list: a database (a button that says whether its tables are open under it) or a table. Right-click,
-   *  the context-menu key or Shift+F10 opens its menu (Export, of `ctx`). */
+   *  the context-menu key or Shift+F10 opens its menu (the rows, the SELECT of `ctx.rows`, Export), and a double-click on a
+   *  table or view reads its first rows. */
   function treeRow(kind, name, onclick, title, ctx) {
     const b = el('button', { type: 'button', title: title ?? name, onclick })
     if (kind === 'db') b.append(icon('down', 'chev'))
     b.append(icon(kind, 'ico'), el('span', { className: 'label', text: name }))
     if (kind === 'db') b.setAttribute('aria-expanded', 'false')
+    if (ctx?.rows) b.addEventListener('dblclick', () => showRows(ctx.rows, true))
     if (ctx) {
       b.addEventListener('contextmenu', (e) => {
         e.preventDefault()
@@ -527,7 +566,7 @@
     const at = button.getBoundingClientRect()
     menu.style.top = `${at.bottom - box.top + 2}px`
     menu.style.left = `${Math.max(4, Math.min(at.left - box.left + 16, box.width - 224))}px`
-    menu.replaceChildren(
+    const item = (iconName, text, act) =>
       el('li', { role: 'none' }, [
         el(
           'button',
@@ -536,12 +575,15 @@
             role: 'menuitem',
             onclick: () => {
               closeTreeMenu()
-              void openExport(ctx)
+              act()
             }
           },
-          [icon('export'), el('span', { className: 'name', text: t('menuExport') })]
+          [icon(iconName), el('span', { className: 'name', text })]
         )
       ])
+    menu.replaceChildren(
+      ...(ctx.rows ? [item('play', t('menuRows'), () => showRows(ctx.rows, true)), item('edit', t('menuSelect'), () => showRows(ctx.rows, false))] : []),
+      item('export', t('menuExport'), () => void openExport(ctx))
     )
     menu.hidden = false
     treeMenuFor = button
@@ -557,13 +599,17 @@
   }
   async function loadSchema() {
     clearAlert()
+    const seq = picks
     const r = await schemaLevel('databases')
-    if (r === null) return
+    // The person picked another connection while the list was on its way
+    if (seq !== picks || current === null) return null
+    if (r === null) return null
     // PostgreSQL's first level is the connected database's schemas (Task 5's ruling)
     $('schema-tree').setAttribute('aria-label', t(current.kind === 'postgres' ? 'schemas' : 'databases'))
     $('schema-tree').replaceChildren(...r.rows.map(([name]) => treeRow('db', name, () => void loadTables(name), undefined, { database: name })))
     $('schema-cut').hidden = !r.cut
     $('schema-table').hidden = true
+    return r.rows.map(([name]) => String(name))
   }
   /** Marks the row of `list` named `name` as the one picked (and only it). */
   function markPicked(list, name) {
@@ -584,7 +630,9 @@
       return
     }
     schemaState = { database, table: null, columns: null, indexes: null }
+    const seq = picks
     const r = await schemaLevel('tables', database)
+    if (seq !== picks || current === null) return
     if (r === null) return
     for (const li of tree.children) {
       li.querySelector('ul')?.remove()
@@ -594,10 +642,18 @@
     if (!row) return
     row.querySelector('button').setAttribute('aria-expanded', 'true')
     // A table's menu exports it alone; a view's, its database (a view goes with the tables it reads)
-    const tables = el('ul', {}, r.rows.map(([name, type]) => treeRow('table', name, () => void loadTable(database, name), type, /BASE TABLE/i.test(String(type)) ? { database, table: name } : { database })))
+    const tables = el('ul', {}, r.rows.map(([name, type]) => treeRow('table', name, () => void loadTable(database, name), type, /BASE TABLE/i.test(String(type)) ? { database, table: name, rows: { database, table: name } } : { database, rows: { database, table: name } })))
     if (r.cut) tables.append(el('li', { className: 'note small', text: t('schemaCut') }))
     row.append(tables)
     $('schema-table').hidden = true
+  }
+  /** Puts the first rows of a table in the statement box; `runNow` runs it, as a read whatever the mode. */
+  function showRows(at, runNow) {
+    if (current === null) return
+    if (runNow && statementJob !== null) return
+    $('sql-text').value = copy.rowsStatement(current.kind, at.database, at.table)
+    if (runNow) void run(undefined, true)
+    else $('sql-text').focus()
   }
   async function loadTable(database, table) {
     const cols = await schemaLevel('columns', database, table)
@@ -642,17 +698,19 @@
     history = profiles.historyAfterAdd(history, sql)
     await bridge.storage.set(K.history(current.id), history).catch(() => {})
   }
-  async function run(explain) {
+  async function run(explain, asRead = false) {
     if (current === null || statementJob !== null) return
     clearAlert()
     const sql = $('sql-text').value
     const timeoutS = Number($('timeout').value) || 30
     // One transaction at a time: a second write would take over the open one's Commit and Roll back
-    if (mode === 'write' && explain === undefined && tx !== null) {
+    if (mode === 'write' && explain === undefined && !asRead && tx !== null) {
       showAlert(t('txFirst'))
       return
     }
-    if (mode === 'write' && explain === undefined) return planWrite(sql, timeoutS)
+    if (mode === 'write' && explain === undefined && !asRead) return planWrite(sql, timeoutS)
+    // A read beside the person's open transaction runs on another connection: it holds committed rows only
+    const outsideTx = asRead && tx !== null
     const a = await call({ type: 'query', view: viewId, profile: current, sql, timeoutS, ...(explain ? { explain } : {}) })
     if (!a.ok) {
       showAlert(problem(a))
@@ -672,20 +730,21 @@
           showAlert(problem(m))
           return
         }
-        void showResult(m, explain !== undefined)
+        void showResult(m, explain !== undefined, outsideTx)
       }
     })
   }
 
-  async function showResult(m, isPlan) {
+  async function showResult(m, isPlan, outsideTx = false) {
     result = { id: m.resultId, columns: m.columns, rows: [], rowCount: m.rowCount, ms: m.ms, offset: 0, starts: [0], next: null, cut: m.cut, truncatedBytes: m.truncatedBytes }
     const notes = []
+    if (outsideTx) notes.push(t('readOutsideTx'))
     if (m.cut) notes.push(t('resultCut'))
     if (m.truncatedBytes) notes.push(t('resultBytes'))
     if (typeof m.affectedRows === 'number') notes.push(t('affected', { n: m.affectedRows }))
     if (m.rowCount === 0 && m.columns.length > 0) notes.push(t('noRows'))
     $('result-note').textContent = notes.join(' ')
-    $('result-note').className = m.cut || m.truncatedBytes ? 'warn' : ''
+    $('result-note').className = outsideTx || m.cut || m.truncatedBytes ? 'warn' : ''
     $('result').hidden = false
     $('copy-pick').hidden = current === null || current.kind === 'redis'
     await loadPage(0)
@@ -1774,7 +1833,6 @@
       delete editing.ca
       renderFormNotes()
     })
-    $('save-password').addEventListener('click', () => void savePassword())
     $('forget-password').addEventListener('click', () => void forgetPassword())
     $('confirm-yes').addEventListener('click', () => {
       const act = confirmAction

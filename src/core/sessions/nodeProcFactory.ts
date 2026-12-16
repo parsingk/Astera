@@ -26,12 +26,18 @@ export const nodeProcFactory: ProcFactory = (file, args, opts): ProcLike => {
   const child = spawn(file, args, { cwd: opts.cwd, env: opts.env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: group })
   let groupKilled = false
   let onLine: (line: string) => void = () => {}
-  let onExit: (e: { exitCode: number; stderrTail?: string }) => void = () => {}
+  let onExit: (e: { exitCode: number; stderrTail?: string; endNotSeen?: true }) => void = () => {}
   let ended = false
   let exitTimer: NodeJS.Timeout | null = null
-  const splitter = createLineSplitter((line) => onLine(line))
+  /** Whether the child started: an `error` before it is a spawn that failed, where nothing ran */
+  let spawned = false
+  let onOversize: (chars: number) => void = () => {}
+  const splitter = createLineSplitter((line) => onLine(line), {
+    ...(opts.maxLineChars !== undefined ? { maxChars: opts.maxLineChars } : {}),
+    onOversize: (chars) => onOversize(chars)
+  })
   const tail = createStderrTail()
-  const end = (code: number): void => {
+  const end = (code: number, notSeen = false): void => {
     if (ended) return
     ended = true
     if (exitTimer) {
@@ -39,7 +45,7 @@ export const nodeProcFactory: ProcFactory = (file, args, opts): ProcLike => {
       exitTimer = null
     }
     splitter.flush()
-    onExit({ exitCode: code, ...(tail.value() !== undefined ? { stderrTail: tail.value() } : {}) })
+    onExit({ exitCode: code, ...(tail.value() !== undefined ? { stderrTail: tail.value() } : {}), ...(notSeen ? { endNotSeen: true as const } : {}) })
   }
   child.stdout?.setEncoding('utf8')
   child.stdout?.on('data', (c: string) => splitter.push(c))
@@ -60,7 +66,12 @@ export const nodeProcFactory: ProcFactory = (file, args, opts): ProcLike => {
     if (ended) return
     exitTimer = setTimeout(() => end(code ?? (signal ? 1 : 0)), 150)
   })
-  child.on('error', () => end(1))
+  child.on('spawn', () => {
+    spawned = true
+  })
+  // Node emits `error` for a spawn that failed and for a kill it could not deliver. The second still ends the handle, as
+  // before, but the child may be running: the end is marked as not seen (universal agents Task 14, fix round 1)
+  child.on('error', () => end(1, spawned))
   // A stream failing under a write or read is the child going away; `exit`/`error` on the child
   // already report that — these must not throw.
   child.stdin?.on('error', () => {})
@@ -75,6 +86,9 @@ export const nodeProcFactory: ProcFactory = (file, args, opts): ProcLike => {
     },
     onExit: (cb) => {
       onExit = cb
+    },
+    onOversize: (cb) => {
+      onOversize = cb
     },
     write: (line) => {
       if (!ended) child.stdin?.write(`${line}\n`)

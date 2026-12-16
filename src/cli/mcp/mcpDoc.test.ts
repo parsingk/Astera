@@ -10,8 +10,8 @@ import { USAGE } from '../../core/orchestration/cliUsage'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const mcpDoc = readFileSync(path.join(root, 'docs/mcp.md'), 'utf8')
 const cliDoc = readFileSync(path.join(root, 'docs/cli.md'), 'utf8')
-const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen']
-const TENS: Record<number, string> = { 30: 'thirty', 40: 'forty', 50: 'fifty' }
+const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
+const TENS: Record<number, string> = { 20: 'twenty', 30: 'thirty', 40: 'forty', 50: 'fifty' }
 const inWords = (n: number): string => (n < WORDS.length ? WORDS[n] : `${TENS[n - (n % 10)]}${n % 10 === 0 ? '' : `-${WORDS[n % 10]}`}`)
 const withRequestId = TOOLS.filter((t) => 'requestId' in t.inputSchema).map((t) => t.name).sort()
 const named = (text: string): string[] => [...new Set([...text.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]))].sort()
@@ -21,7 +21,7 @@ describe('docs/mcp.md', () => {
     expect(mcpDoc).toContain(`The server offers ${TOOLS.length} tools`)
   })
   it('names every tool that takes a requestId, and counts them', () => {
-    const m = /The (\w+) tools that change something \(([^)]*)\) accept an optional `requestId`/.exec(mcpDoc.replace(/\s+/g, ' '))
+    const m = /The ([\w-]+) tools that change something \(([^)]*)\) accept an optional `requestId`/.exec(mcpDoc.replace(/\s+/g, ' '))
     expect(m).not.toBeNull()
     expect(m![1]).toBe(inWords(withRequestId.length))
     expect(named(m![2])).toEqual(withRequestId)
@@ -32,6 +32,30 @@ describe('docs/mcp.md', () => {
     expect(tool.description).toMatch(/GitHub evidence \(`github`/)
     const row = mcpDoc.split('\n').find((l) => l.startsWith('| `get_work_record` |'))!
     expect(row).toMatch(/GitHub evidence \(`github`/)
+  })
+  // Task 12 real run: get_session, as `sessions read`, carries an OpenCode session's model profile and its usage by model
+  it('says get_session carries an OpenCode session’s model profile and usage by model', () => {
+    const tool = TOOLS.find((t) => t.name === 'get_session')!
+    const row = mcpDoc.split('\n').find((l) => l.startsWith('| `get_session` |'))!
+    for (const text of [tool.description, row]) {
+      expect(text).toContain('`model`')
+      expect(text).toContain('`modelUsage`')
+    }
+    expect(row).toContain('[cli.md](cli.md)')
+  })
+  // Final review M7: get_task_result names the model profile the attempt ran on, from its Dispatch's binding, as `tasks
+  // result` does (collabResult.ts), and the unknown provider without one
+  it('says get_task_result names the attempt’s model and model profile, and unknown without one', () => {
+    const tool = TOOLS.find((t) => t.name === 'get_task_result')!
+    const row = mcpDoc.split('\n').find((l) => l.startsWith('| `get_task_result` |'))!
+    for (const field of ['modelId', 'modelProfileId', 'modelProfileName']) {
+      expect(row, field).toContain(`\`${field}\``)
+      expect(tool.description, field).toContain(field)
+    }
+    expect(row).toContain('an attempt on no model profile has `modelProviderId` `unknown` and none of the other three')
+    expect(tool.description).toContain('modelProviderId unknown')
+    // What only an attempt has is left out of a Task cancelled before its first attempt, the model fields among them
+    expect(row).toMatch(/is left out[^|]*`modelProfileName`|`modelProfileName`[^|]*is left out/)
   })
   it('says which list tools do not take a limit or a cursor of MCP’s own', () => {
     const at = mcpDoc.indexOf('Every list tool takes a `limit`')

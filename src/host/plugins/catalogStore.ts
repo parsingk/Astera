@@ -11,6 +11,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { renameRetrying } from '../../core/renameRetry'
 import { CATALOG_INDEX_MAX_BYTES, generatedAtProblem, isBesideIndex, isExpired, officialProblems, parseCatalog, type Catalog, type CatalogVersion } from '../../core/plugins/catalog'
 import { KEY_LIST_MAX_BYTES, parseKeyList, type KeyList } from '../../core/plugins/keyList'
 import { acceptIndex, acceptKeyList, isEd25519PublicKey, verifyIndex, type CatalogKey } from './catalogVerify'
@@ -130,11 +131,18 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
       return null
     }
   }
+  /** Through a temp file and a rename, retried while Windows holds the target open for a moment (a scanner, another
+   *  reader of the copy): a refused rename otherwise failed the whole check until the next one. */
   const writeJson = async (file: string, v: unknown): Promise<void> => {
     await fs.mkdir(path.dirname(file), { recursive: true })
     const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
     await fs.writeFile(tmp, JSON.stringify(v, null, 2))
-    await fs.rename(tmp, file)
+    try {
+      await renameRetrying(tmp, file)
+    } catch (e) {
+      await fs.rm(tmp, { force: true })
+      throw e
+    }
   }
 
   async function ownSource(): Promise<CatalogSource | null> {
@@ -413,7 +421,13 @@ export function createCatalogStore(d: { root: string; now: () => number; fetch?:
       // Its own temporary name: two downloads of one package at once must not write into one file
       const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
       await fs.writeFile(tmp, bytes)
-      await fs.rename(tmp, file)
+      // A package just written is what a scanner opens first: a busy rename is tried again, as writeJson's is
+      try {
+        await renameRetrying(tmp, file)
+      } catch (e) {
+        await fs.rm(tmp, { force: true })
+        throw e
+      }
       return file
     },
     async prune(keep) {

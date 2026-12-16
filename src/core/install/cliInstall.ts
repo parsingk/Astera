@@ -96,18 +96,27 @@ export function locateCommandFor(
   platform: string,
   loginShell: string
 ): InstallCommand | null {
+  const line = locateLineFor(cli, platform, loginShell)
+  return line === null ? null : { ...line, source: SOURCES[cli] }
+}
+
+/**
+ * The same locate command for any program name. The name goes into a shell line, so only a plain lower-case
+ * name is taken (a throw otherwise): callers pass fixed names, never a person's text.
+ */
+export function locateLineFor(program: string, platform: string, loginShell: string): Omit<InstallCommand, 'source'> | null {
+  if (!/^[a-z][a-z0-9-]*$/.test(program)) throw new Error(`not a program name: ${program}`)
   if (platform === 'win32') {
     // Machine first, then User: the same order Windows composes PATH in, so a per-user install is
     // found even when a machine-wide one of the same name exists.
     const line =
       "$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + " +
       "[Environment]::GetEnvironmentVariable('Path','User'); " +
-      `(Get-Command ${cli} -ErrorAction SilentlyContinue).Source`
+      `(Get-Command ${program} -ErrorAction SilentlyContinue).Source`
     return {
       command: 'powershell.exe',
       args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', line],
-      display: line,
-      source: SOURCES[cli]
+      display: line
     }
   }
   if (platform === 'darwin' || platform === 'linux') {
@@ -115,8 +124,8 @@ export function locateCommandFor(
     // Claude Code's note asks for goes in ~/.zshrc or ~/.bashrc, which a non-interactive shell never
     // reads. Its aliases and functions are dropped first, since `command -v` names those before a file.
     // The answer is marked, since an rc file may print before it (parseLocated).
-    const line = `unalias ${cli} 2>/dev/null; unset -f ${cli} 2>/dev/null; printf '${LOCATED}%s\\n' "$(command -v ${cli})"`
-    return { command: loginShell, args: ['-ilc', line], display: line, source: SOURCES[cli] }
+    const line = `unalias ${program} 2>/dev/null; unset -f ${program} 2>/dev/null; printf '${LOCATED}%s\\n' "$(command -v ${program})"`
+    return { command: loginShell, args: ['-ilc', line], display: line }
   }
   return null
 }

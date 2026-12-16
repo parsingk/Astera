@@ -32,6 +32,10 @@ export interface DesktopNotifierDeps {
    *  BrowserWindow, so win.isFocused() is the whole of it and no listener is needed (§7). */
   isFocused: () => boolean
   getSession: (sessionId: string) => SessionInfo | null
+  /** The title of a session that is no SessionInfo, asked when `getSession` has none: an agent terminal session the Host
+   *  started (S5b) is told by its agent's registered name (main/agentTerminals.ts `agentTerminalNameOf`), since it has no
+   *  account and no SessionInfo. Null, or absent, falls back to the app's name. */
+  titleOf?: (sessionId: string) => string | null
   /** A getter rather than a value, so the latest language is used even after setLang — the same
    *  convention SlackDeps and RollingDeps follow. */
   lang: () => Lang
@@ -174,7 +178,7 @@ export class DesktopNotifier {
     this.deps.show({
       event,
       sessionId,
-      title: title ?? this.deps.getSession(sessionId)?.title ?? t(lang, 'notify.fallbackTitle'),
+      title: title ?? this.deps.getSession(sessionId)?.title ?? this.deps.titleOf?.(sessionId) ?? t(lang, 'notify.fallbackTitle'),
       body:
         event === 'accountSwitched'
           ? t(lang, BODY_KEY[event], { label: accountLabel ?? '' })

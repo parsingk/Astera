@@ -57,6 +57,20 @@ const untilGone = async (pids: number[], ms: number): Promise<number[]> => {
 }
 
 /**
+ * Kills a process the test started, if it is still there. One that ended since the test last looked (ESRCH) is what the
+ * kill was for, so it is not an error: a check-then-kill lost that race on Windows CI and failed a passing test. Any other
+ * refusal still throws. Pids of 0 or below are ignored: signalling 0 would signal this test's whole process group.
+ */
+export function killIfAlive(pid: number, signal?: NodeJS.Signals): void {
+  if (!Number.isInteger(pid) || pid <= 0) return
+  try {
+    process.kill(pid, signal)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e
+  }
+}
+
+/**
  * Waits (bounded, 10 s) for processes the test spawned to be gone, before their folder is removed: on Windows a kill is
  * asynchronous, and a still-dying process whose working directory is inside the folder makes the removal fail with
  * EPERM. One still alive after the wait is killed (it is a process this test started) and waited for once more. Pids

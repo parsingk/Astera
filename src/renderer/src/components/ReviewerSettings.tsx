@@ -1,30 +1,50 @@
 import { useEffect, useRef, useState } from 'react'
-import { MAX_EXTERNAL_REVIEWERS, OPENCODE_MIN_VERSION, REVIEWER_PRESETS, type PresetKey, type ReviewerSettings as Settings } from '../../../core/settings/externalReviewers'
+import {
+  chosenReviewer,
+  MAX_EXTERNAL_REVIEWERS,
+  OPENCODE_MIN_VERSION,
+  presetOf,
+  REVIEWER_PRESETS,
+  type ReviewerSettings as Settings
+} from '../../../core/settings/externalReviewers'
+import { canonicalOf } from '../../../core/agents/trustView'
 import { capabilityGaps, EXTERNAL_AGENT_CAPABILITIES } from '../../../core/providers/capabilities'
 import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
 import {
   fieldsOfLine,
   lineOfReviewer,
-  probeText,
   showsOpencodeHint,
+  withRequireDifferentModel,
+  withReviewByModel,
   withReviewerAdded,
   withReviewerEdited,
-  withReviewerRemoved,
-  withoutKey
+  withReviewerRemoved
 } from '../lib/reviewerSettingsView'
-import { toast } from '../lib/toast'
+import { useAgentRegistrations } from '../hooks/useAgentRegistrations'
 import { Select } from './Select'
+import { ModelProfileField } from './ModelProfileField'
+import { AgentDetailsDialog } from './AgentDetailsDialog'
 
 const CUSTOM = 'custom'
 type FieldError = 'limit' | 'name' | 'command'
 
+/** The preset of the reviewer chosen in the 검토자 select, undefined for automatic or a custom agent. */
+const presetOfChoice = (s: Settings): string | undefined => {
+  const chosen = chosenReviewer(s)
+  return chosen === null ? undefined : (presetOf(chosen) ?? undefined)
+}
+
 /** The Reviewer group of Settings > Agent: who reviews a Task that asks for a review (automatic, or one registered
- *  external reviewer), and the registered reviewers with add, edit, remove and Test. Loads and saves the settings
- *  itself; every decision (limits, trimming, the command line) is in lib/reviewerSettingsView.ts. */
-export function ReviewerSettings(): React.JSX.Element {
+ *  external reviewer), and the registered reviewers with add, edit, details, remove and Test. The registrations and what is
+ *  done to them (save, confirm, 자세히 save, Test, register) are useAgentRegistrations's; every decision (limits, trimming, the command line) is in lib/reviewerSettingsView.ts. No registered agent's
+ *  program runs until a person allowed its command and variables here (custom agents design 4.1): an add, a command line
+ *  edited, a 자세히 save that changes what a confirm covers and a Test of an unconfirmed row ask first (trustPromptOf).
+ *  `focusAdd`: a nonce; when it changes, the add form is scrolled into view with its name field focused, as a custom add. */
+export function ReviewerSettings({ focusAdd }: { focusAdd?: number } = {}): React.JSX.Element {
   const { t } = useI18n()
-  const [settings, setSettings] = useState<Settings | null>(null)
+  const { settings, states, unconfirmed, save, allows, confirmRow, saveDetails, test, testing, results, dropResult, register, searchEnded } =
+    useAgentRegistrations()
   const [editing, setEditing] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [editLine, setEditLine] = useState('')
@@ -32,42 +52,17 @@ export function ReviewerSettings(): React.JSX.Element {
   const [addName, setAddName] = useState('')
   const [addLine, setAddLine] = useState('')
   const [error, setError] = useState<FieldError | null>(null)
-  const [testing, setTesting] = useState<Record<string, true>>({})
-  const [results, setResults] = useState<Record<string, { ok: boolean; text: string }>>({})
-  // An answer that arrives after the screen is gone sets nothing
-  const alive = useRef(true)
+  // The registration whose 자세히 dialog is open
+  const [details, setDetails] = useState<string | null>(null)
+  const addForm = useRef<HTMLDivElement | null>(null)
+  const addNameField = useRef<HTMLInputElement | null>(null)
+  // 0 and absent ask nothing: only a nonce that changed does
   useEffect(() => {
-    alive.current = true
-    window.api.settings
-      .getReviewerSettings()
-      .then((s) => {
-        if (alive.current) setSettings(s)
-      })
-      .catch(() => {
-        // Unreadable settings: show the group as it would be with none registered, so it can still be used
-        if (alive.current) setSettings({ reviewers: [], reviewBy: null })
-      })
-    return () => {
-      alive.current = false
-    }
-  }, [])
-
-  /** Optimistic: shown at once, put back with a toast when the save fails */
-  const save = (next: Settings): void => {
-    const prev = settings
-    setSettings(next)
-    window.api.settings
-      .setReviewerSettings(next)
-      .then((saved) => {
-        if (alive.current) setSettings(saved)
-      })
-      .catch(() => {
-        if (!alive.current) return
-        setSettings(prev)
-        toast.error(t('settings.reviewer.saveFailed'))
-      })
-  }
-
+    if (focusAdd === undefined || focusAdd === 0) return
+    setPreset(CUSTOM)
+    addForm.current?.scrollIntoView?.({ block: 'nearest' })
+    addNameField.current?.focus()
+  }, [focusAdd])
   const errorText = (e: FieldError): string =>
     e === 'limit'
       ? t('settings.reviewer.limit', { max: MAX_EXTERNAL_REVIEWERS })
@@ -83,56 +78,41 @@ export function ReviewerSettings(): React.JSX.Element {
     setError(null)
   }
 
-  const add = (): void => {
+  // An add asks for the confirm of what it registers first; a cancel saves nothing and keeps what was typed
+  const add = async (): Promise<void> => {
     if (!settings) return
     // Added from a preset: the record keeps its key, so its version gate applies (acp/version.ts)
     const key = REVIEWER_PRESETS.find((p) => p.key === preset)?.key
-    const next = withReviewerAdded(settings, { ...fieldsOfLine(addName, addLine), ...(key ? { preset: key } : {}) })
+    const fields = { ...fieldsOfLine(addName, addLine), ...(key ? { preset: key } : {}) }
+    const next = withReviewerAdded(settings, fields)
     if ('error' in next) return setError(next.error)
     setError(null)
-    setAddName('')
-    setAddLine('')
-    setPreset(CUSTOM)
-    save(next)
+    void register(fields, () => {
+      setAddName('')
+      setAddLine('')
+      setPreset(CUSTOM)
+    })
   }
 
-  const saveEdit = (id: string): void => {
+  // An edit that changes the command line asks for the confirm first, and a cancel keeps the row in edit; a name edit
+  // saves as before
+  const saveEdit = async (id: string): Promise<void> => {
     if (!settings) return
     const next = withReviewerEdited(settings, { id, ...fieldsOfLine(editName, editLine) })
     if ('error' in next) return setError(next.error)
     setError(null)
+    const ended = searchEnded()
+    const was = settings.reviewers.find((r) => r.id === id)
+    const now = next.reviewers.find((r) => r.id === id)
+    const asks = was !== undefined && now !== undefined && canonicalOf(was) !== canonicalOf(now)
+    if (asks && !(await allows(now))) return
     setEditing(null)
     // The Test result shown described the command before this edit
-    setResults((r) => withoutKey(r, id))
-    save(next)
+    dropResult(id)
+    void save(next, asks ? { confirm: [id], secrets: [] } : undefined, ended)
   }
 
-  const test = (id: string, command: string, args: string[], presetKey?: PresetKey): void => {
-    setTesting((s) => ({ ...s, [id]: true }))
-    setResults((r) => {
-      const { [id]: _gone, ...rest } = r
-      return rest
-    })
-    window.api.settings
-      .testExternalReviewer({ command, args, ...(presetKey ? { preset: presetKey } : {}) })
-      .then((p) => {
-        if (alive.current) setResults((r) => ({ ...r, [id]: { ok: p.ok, text: probeText(p, t) } }))
-      })
-      .catch((err) => {
-        if (alive.current)
-          setResults((r) => ({
-            ...r,
-            [id]: { ok: false, text: t('settings.reviewer.test.failed', { message: err instanceof Error ? err.message : String(err) }) }
-          }))
-      })
-      .finally(() => {
-        if (!alive.current) return
-        setTesting((s) => {
-          const { [id]: _done, ...rest } = s
-          return rest
-        })
-      })
-  }
+  const detailsOf = details === null ? undefined : settings?.reviewers.find((r) => r.id === details)
 
   const items = [
     { value: '', label: t('settings.reviewer.auto') },
@@ -152,6 +132,28 @@ export function ReviewerSettings(): React.JSX.Element {
           onChange={(v) => settings && save({ ...settings, reviewBy: v === '' ? null : v })}
         />
       </div>
+      {/* The model profile an OpenCode reviewer reviews on (model profiles design 3.7): the field draws itself only for an
+          OpenCode choice with a profile to pick or one stored, so every other choice shows this group as before */}
+      {settings !== null && (
+        <ModelProfileField
+          preset={presetOfChoice(settings)}
+          value={settings.reviewByModelProfile ?? ''}
+          onChange={(id) => save(withReviewByModel(settings, id))}
+          // A stored profile archived or deleted since stays shown, so the person sees why the reviews fail (fix round 1)
+          keepUnusable
+        />
+      )}
+      {/* 다른 모델 요구 (model profiles design 3.11, controller ruling 19): every review must be by another model than the
+          work, whoever reviews it, so it is shown for every choice; a reviewer on the same or an unknown model is refused */}
+      <label className="check-small">
+        <input
+          type="checkbox"
+          checked={settings?.reviewRequireDifferentModel === true}
+          disabled={settings === null}
+          onChange={(e) => settings && save(withRequireDifferentModel(settings, e.target.checked))}
+        />
+        <span>{t('modelProfiles.review.requireDifferent')}</span>
+      </label>
       <span className="settings-hint">{t('settings.reviewer.hint')}</span>
       <span className="settings-hint">{t('settings.reviewer.externalHint')}</span>
       {/* Phase 5 A1: the same agents can work a Task, and what such a worker does not have is said from the contract,
@@ -201,10 +203,12 @@ export function ReviewerSettings(): React.JSX.Element {
               <span className="settings-reviewer-name" title={r.name}>
                 {r.name}
               </span>
+              {unconfirmed(r) && <span className="settings-hint is-warning">{t('agents.trust.needed')}</span>}
               <code className="settings-reviewer-line" title={lineOfReviewer(r)}>
                 {lineOfReviewer(r)}
               </code>
               <span className="settings-reviewer-actions">
+                {unconfirmed(r) && <button onClick={() => void confirmRow(r)}>{t('agents.trust.confirm')}</button>}
                 <button
                   onClick={() => {
                     setEditing(r.id)
@@ -215,7 +219,8 @@ export function ReviewerSettings(): React.JSX.Element {
                 >
                   {t('settings.reviewer.edit')}
                 </button>
-                <button disabled={testing[r.id] === true} onClick={() => test(r.id, r.command, r.args, r.preset)}>
+                <button onClick={() => setDetails(r.id)}>{t('agents.details.open')}</button>
+                <button disabled={testing[r.id] === true} onClick={() => test(r.id, r.name)}>
                   {t('settings.reviewer.test')}
                 </button>
                 <button
@@ -239,7 +244,9 @@ export function ReviewerSettings(): React.JSX.Element {
           )
         )}
       </div>
-      <div className="settings-reviewer-row">
+      {/* The confirmations cannot be read: every start of a registered agent is refused, and this line says why */}
+      {states?.problem !== undefined && <span className="settings-hint is-warning">{t('agents.trust.problem')}</span>}
+      <div className="settings-reviewer-row" ref={addForm}>
         <Select
           className="settings-gen-select"
           ariaLabel={t('settings.reviewer.add')}
@@ -251,6 +258,7 @@ export function ReviewerSettings(): React.JSX.Element {
           onChange={pickPreset}
         />
         <input
+          ref={addNameField}
           className="settings-gen-input"
           aria-label={t('settings.reviewer.name')}
           placeholder={t('settings.reviewer.name')}
@@ -269,6 +277,14 @@ export function ReviewerSettings(): React.JSX.Element {
         </button>
       </div>
       {error && <span className="settings-hint is-warning">{errorText(error)}</span>}
+      {detailsOf !== undefined && (
+        <AgentDetailsDialog
+          registration={detailsOf}
+          stored={states?.stored[detailsOf.id] ?? []}
+          onClose={() => setDetails(null)}
+          onSave={saveDetails}
+        />
+      )}
     </div>
   )
 }

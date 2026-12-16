@@ -94,6 +94,14 @@ describe('derivePublicEvents', () => {
     expect(derivePublicEvents(before, withTask(before, task('t4', 'blocked')))).toEqual([])
   })
 
+  it('a revision shows in events.jsonl as the second task.started, carrying the revision and its request (Task 21c)', () => {
+    const done = task('t1', 'completed', { revision: 2, revisionRequests: [{ revision: 2, instruction: 'rename it', by: 'coord_1', at: NOW }] })
+    const before = state({ tasks: [done], dispatches: [dispatch('d1', 't1', { endedAt: NOW })] })
+    const after = state({ tasks: [{ ...done, status: 'dispatched' }], dispatches: [dispatch('d1', 't1', { endedAt: NOW }), dispatch('d2', 't1', {})] })
+    const started = derivePublicEvents(before, after).find((e) => e.type === 'task.started')!
+    expect(started.payload).toMatchObject({ revision: 2, revisionRequests: [{ revision: 2, instruction: 'rename it', by: 'coord_1' }] })
+  })
+
   it('nothing for a Job definition Task', () => {
     const definition = task('t1', 'ready', { runId: undefined, jobId: 'job_1' })
     const before = state({ tasks: [definition] })

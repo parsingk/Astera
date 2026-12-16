@@ -426,3 +426,62 @@ describe('a chat session takes a paste from the session bus', () => {
     expect(paneSrc).toMatch(/if \(document\.activeElement !== input\) return false;\s*return document\.execCommand\("insertText", false, text\);/)
   })
 })
+
+// The `@` list moved into useComposerCompletion; what it asks and what it puts on the line did not change.
+describe('the @ list of a Claude chat is unchanged', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const pane = readFileSync(path.join(here, 'ConversationPane.tsx'), 'utf8')
+  const hook = readFileSync(path.join(here, 'useComposerCompletion.ts'), 'utf8')
+
+  it('asks conversation.files for this session with the typed query', () => {
+    expect(pane).toContain('window.api.conversation.files(sessionId, query)')
+  })
+
+  it('puts @relPath and a space in place of the token, and a command over the whole line', () => {
+    expect(hook).toContain('`@${row.label} `')
+    expect(hook).toContain('fileTokenAt(')
+    expect(hook).toContain('input.setSelectionRange(token.start')
+  })
+
+  it('keeps Up, Down, Enter, Tab and Escape for the open menu', () => {
+    for (const key of ['"ArrowDown"', '"ArrowUp"', '"Enter"', '"Tab"', '"Escape"']) expect(hook).toContain(key)
+  })
+
+  it('a chat asks main for its own `/` rows, once per open list', () => {
+    expect(pane).toContain('slashRows: () => window.api.chat.listCommands(sessionId)')
+    expect(pane).not.toContain('slashRows: async () => []')
+  })
+})
+
+describe('the + button', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const attach = readFileSync(path.join(here, '../assistant-ui/elements/attachment.aui.tsx'), 'utf8')
+  const thread = readFileSync(path.join(here, '../assistant-ui/elements/thread.aui.tsx'), 'utf8')
+  const pane = readFileSync(path.join(here, 'ConversationPane.tsx'), 'utf8')
+
+  it('the + button hands its files to the same handler as a drop', () => {
+    expect(attach).toContain('type="file"')
+    expect(attach).toContain('multiple')
+    expect(attach).toContain('aui-composer-add-attachment')
+    expect(attach).toContain('ComposerAttachContext')
+    expect(thread).toContain('ComposerAttachContext.Provider')
+    expect(pane).toMatch(/onComposerFiles\(files\)[\s\S]*onAttachFiles=\{onComposerFiles\}/)
+  })
+
+  it('the Claude pane shuts nothing; the optional attachDisabled is an agent chat\'s', () => {
+    expect(pane).not.toContain('attachDisabled')
+    expect(thread).toContain('attachDisabled?: boolean | undefined')
+    expect(attach).toContain('disabled={disabled}')
+  })
+
+  it('with no handler the button is not drawn', () => {
+    expect(attach).toMatch(/onPick === null\) return null/)
+  })
+})
+
+describe('a Codex built-in sent from the pane', () => {
+  it('drops its pending echo once the send succeeds, since Codex writes no user record for it', () => {
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ConversationPane.tsx'), 'utf8')
+    expect(src).toMatch(/await window\.api\.chat\.send\(sessionId, text\);\s*[\s\S]{0,400}leavesNoUserTurn\(chat === null \? null : chat\.provider, text\)\) \{\s*setPending\(\(prev\) => dropPending\(prev, echoId\)\)/)
+  })
+})

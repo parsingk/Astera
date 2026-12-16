@@ -77,8 +77,21 @@ export function policyOfJob(job: Job | undefined): ResolvedPolicy | null {
  *
  *  **아직 도는 수리는 판정이 없어도 센다.** 빼면 앱이 그 옆에 두 번째 수리를 연다 — 이 수가 "지금
  *  열어도 되는가" 를 정하는 데 쓰이기 때문이다(`routeFailure`). */
-export const repairCountOf = (s: OrchState, taskId: string): number =>
-  repairCountIn(s.dispatches.filter((d) => d.taskId === taskId))
+export const repairCountOf = (s: OrchState, taskId: string): number => repairCountIn(currentRevisionDispatches(s, taskId))
+
+/** A Task's Dispatches of its current revision (universal agents Task 12): a revision starts a fresh convergence budget,
+ *  as a new Task would, so its repairs and review rounds are counted from it alone. A Dispatch with no revision is on
+ *  revision 1. */
+export function ofCurrentRevision<D extends Pick<Dispatch, 'revision'>>(ds: readonly D[], task: Pick<Task, 'revision'> | undefined): D[] {
+  const revision = task?.revision ?? 1
+  return ds.filter((d) => (d.revision ?? 1) === revision)
+}
+
+const currentRevisionDispatches = (s: OrchState, taskId: string): Dispatch[] =>
+  ofCurrentRevision(
+    s.dispatches.filter((d) => d.taskId === taskId),
+    s.tasks.find((t) => t.id === taskId)
+  )
 
 /** repairCountOf over one Task's Dispatches already gathered (performance audit M1) */
 export const repairCountIn = (ds: readonly Dispatch[]): number =>
@@ -86,8 +99,7 @@ export const repairCountIn = (ds: readonly Dispatch[]): number =>
   ds.filter((d) => d.repair !== undefined && d.askedFindings === undefined && (d.outcome !== undefined || d.endedAt === undefined)).length
 
 /** 보고를 낸(outcome 있는) 검토 Dispatch 수. 유실된 검토는 라운드를 먹지 않는다 */
-export const reviewRoundOf = (s: OrchState, taskId: string): number =>
-  reviewRoundIn(s.dispatches.filter((d) => d.taskId === taskId))
+export const reviewRoundOf = (s: OrchState, taskId: string): number => reviewRoundIn(currentRevisionDispatches(s, taskId))
 
 /** reviewRoundOf over one Task's Dispatches already gathered (performance audit M1) */
 export const reviewRoundIn = (ds: readonly Dispatch[]): number =>

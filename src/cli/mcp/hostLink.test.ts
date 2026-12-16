@@ -78,6 +78,90 @@ describe('openHostLink', () => {
     expect(bare.sent[0]).toMatchObject({ cmd: 'plugins-call', session: '' })
   })
 
+  // Universal agents Task 10: delegate_task says whose call it is, so the Host can tell the Run's coordinator
+  it('sends the session and the workload token with tasks-delegate', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'ses-a', token: 'tok-1' } })
+    void link.call('tasks-delegate', { run: 'run_1', objective: 'o', agent: 'acc_1' }, 'req-1')
+    void link.call('tasks-add', { run: 'run_1', spec: 's' })
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'tasks-delegate', session: 'ses-a', token: 'tok-1', request: 'req-1' })
+    expect(f.sent[1]).toMatchObject({ cmd: 'tasks-add', session: '' })
+    expect(f.sent[1]).not.toHaveProperty('token')
+  })
+
+  // Universal agents Task 12: request_revision says whose call it is, as delegate_task does
+  it('sends the session and the workload token with tasks-revise', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'ses-a', token: 'tok-1' } })
+    void link.call('tasks-revise', { task: 'tsk_1', instruction: 'x' }, 'req-1')
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'tasks-revise', session: 'ses-a', token: 'tok-1', request: 'req-1' })
+  })
+
+  // Universal agents Task 13: request_review says whose call it is, as request_revision does
+  it('sends the session and the workload token with tasks-review', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'ses-a', token: 'tok-1' } })
+    void link.call('tasks-review', { task: 'tsk_1', reviewer: 'acc_x1' }, 'req-1')
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'tasks-review', session: 'ses-a', token: 'tok-1', request: 'req-1' })
+  })
+
+  // Universal agents Task 14: cancel_task says whose call it is, as request_review does
+  it('sends the session and the workload token with tasks-cancel', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'ses-a', token: 'tok-1' } })
+    void link.call('tasks-cancel', { task: 'tsk_1' }, 'req-1')
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'tasks-cancel', session: 'ses-a', token: 'tok-1', request: 'req-1' })
+  })
+
+  // ACP chat coordinator Task 3: the four commands a chat sends as the coordinator, and every call of an acp_ identity
+  it('sends the session and token with the four chat coordinator commands', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'ses-a', token: 'tok-1' } })
+    for (const cmd of ['run-create', 'reply', 'gate-create', 'worker-start']) void link.call(cmd, {}, 'req-1')
+    await new Promise((r) => setImmediate(r))
+    for (const [i, cmd] of ['run-create', 'reply', 'gate-create', 'worker-start'].entries())
+      expect(f.sent[i]).toMatchObject({ cmd, session: 'ses-a', token: 'tok-1', request: 'req-1' })
+  })
+
+  it('an acp_ identity sends them with every call, any other identity with SESSION_COMMANDS only', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'acp_00000000000a', token: 't' } })
+    void link.call('tasks-list', {})
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'tasks-list', session: 'acp_00000000000a', token: 't' })
+    const g = fakeConn()
+    const other = openHostLink({ connect: async () => g.conn, startHost: async () => false, log: () => {}, identity: { session: 'ses-a', token: 't' } })
+    void other.call('tasks-list', {})
+    await new Promise((r) => setImmediate(r))
+    expect(g.sent[0]).toMatchObject({ cmd: 'tasks-list', session: '' })
+    expect(g.sent[0]).not.toHaveProperty('token')
+  })
+
+  // The first-turn warning: only a tools/call counts as using a tool, so the link marks the calls that come from one
+  it('marks a call that comes from a tools/call, and never one that does not', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: 'acp_00000000000a', token: 't' } })
+    void link.call('tasks-list', {}, undefined, { tool: true })
+    void link.call('jobs-list', {})
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'tasks-list', token: 't', tool: true })
+    expect(f.sent[1]).toMatchObject({ cmd: 'jobs-list', token: 't' })
+    expect(f.sent[1]).not.toHaveProperty('tool')
+  })
+
+  it('an identity whose env was dropped sends no session', async () => {
+    const f = fakeConn()
+    const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {}, identity: { session: '' } })
+    void link.call('reply', { id: 'msg_1' })
+    await new Promise((r) => setImmediate(r))
+    expect(f.sent[0]).toMatchObject({ cmd: 'reply', session: '' })
+    expect(f.sent[0]).not.toHaveProperty('token')
+  })
+
   it('refuses a Host without the mcp feature', async () => {
     const f = fakeConn(['orch'])
     const link = openHostLink({ connect: async () => f.conn, startHost: async () => false, log: () => {} })

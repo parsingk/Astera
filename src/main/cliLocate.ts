@@ -14,6 +14,7 @@ import {
   PROFILE_PATH_LINE,
   addUserPathCommand,
   locateCommandFor,
+  locateLineFor,
   parseLocated,
   profileFileFor,
   unpathedInstallDir,
@@ -21,6 +22,7 @@ import {
 } from '../core/install/cliInstall'
 import { isVoltaManagedPath, type BypassSignal } from '../core/sessions/retryBypass'
 import type { Provider } from '../core/providers/meta'
+import type { SearchProgram } from '../core/agents/agentSearch'
 
 /**
  * Read-only on purpose — no PATH mutation here. `ipc.ts`'s `adoptInstalledCli` is the same probe plus
@@ -28,7 +30,16 @@ import type { Provider } from '../core/providers/meta'
  */
 export async function locateCli(cli: 'claude' | 'codex'): Promise<string | null> {
   const plan = locateCommandFor(cli, process.platform, process.env.SHELL ?? '/bin/sh')
-  if (plan === null) return null
+  return plan === null ? null : runLocate(plan)
+}
+
+/** The same search for a program Astera does not install (an agent it only registers). */
+export async function locateProgram(name: Exclude<SearchProgram, 'claude' | 'codex'>): Promise<string | null> {
+  const plan = locateLineFor(name, process.platform, process.env.SHELL ?? '/bin/sh')
+  return plan === null ? null : runLocate(plan)
+}
+
+async function runLocate(plan: { command: string; args: string[] }): Promise<string | null> {
   const found = await new Promise<string | null>((resolve) => {
     execFile(plan.command, plan.args, { timeout: 15_000, windowsHide: true }, (err, stdout) => {
       // An interactive shell whose rc file's last command failed exits non-zero with the answer printed

@@ -248,6 +248,24 @@ describe('the window, after its review', () => {
     })
   })
 
+  // Universal agents (app agent coordinator Task 6)
+  it('picking an agent shows the worker account field; with agents not offered the picker lists accounts only', () => {
+    const agent = render({ source: 'github', agentsOffered: true, agent: 'ext_0000000a' })
+    expect(agent).toContain('jobs.new.workerAccount')
+    expect(agent).toContain('jobs.new.coordinatorAgentsHint')
+    const account = render({ source: 'github', agentsOffered: true, account: 'acc_1' })
+    expect(account).not.toContain('jobs.new.workerAccount')
+    const plain = render({ source: 'github' })
+    expect(plain).toContain('jobs.new.coordinatorHint')
+    expect(plain).not.toContain('jobs.new.coordinatorAgentsHint')
+    expect(plain).not.toContain('jobs.new.workerAccount')
+  })
+  it('an agent pick can make the Job without an account', () => {
+    const item = { id: 'a', selectable: true } as never
+    expect(canMake({ item, account: '', agent: 'ext_0000000a', busy: false, locked: false })).toBe(true)
+    expect(canMake({ item, account: '', busy: false, locked: false })).toBe(false)
+  })
+
   // M16: what the new-Job window says about the coordinator, the repairs and git, said here too
   it('says what the new-Job window says about the coordinator, the repairs and git', () => {
     const html = render()
@@ -272,5 +290,19 @@ describe('startSource', () => {
     expect(startSource([], start)).toBeNull()
     expect(startSource([{ ...rows[0], ready: false }], start)).toBeNull()
     expect(startSource(rows, undefined)).toBeNull()
+  })
+})
+
+describe('the convergence defaults line', () => {
+  it('is the defaults text alone, with no parenthesised note, and the note key is in no locale', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url))
+    const source = readFileSync(path.join(here, 'SourceJobModal.tsx'), 'utf8')
+    const start = source.indexOf("t('jobs.new.convergenceDefaults'")
+    expect(start).toBeGreaterThan(-1)
+    const paragraph = source.slice(start, source.indexOf('</p>', start))
+    expect(paragraph).not.toContain('convergenceCliOnly')
+    expect(paragraph).not.toContain("' ('")
+    expect(paragraph).not.toContain("')'")
+    for (const lang of LANGS) expect(Object.keys(CATALOGS[lang].messages), lang).not.toContain('jobs.new.convergenceCliOnly')
   })
 })

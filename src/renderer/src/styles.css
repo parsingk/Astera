@@ -671,6 +671,7 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 /* provider badge — shared by account rows, the detection list, and history entries */
 .provider-badge { flex: none; display: inline-flex; align-items: center; line-height: 1; opacity: 0.85; }
 .provider-badge.claude { color: var(--brand-claude); font-size: 11px; }
+.provider-badge.antigravity, .provider-badge.opencode, .provider-badge.custom { color: var(--text); }
 .provider-badge.codex { color: var(--brand-codex); } /* the OpenAI mark — its size is set by the svg attributes */
 /* 확인 창 안의 곁가지 선택들. 본문과 버튼 줄 사이에 서므로 위아래 여백을 스스로 갖는다 */
 .confirm-choices { display: flex; flex-direction: column; gap: 8px; margin: 2px 0; }
@@ -846,6 +847,9 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
    arc turning, so it reads clearly. The colour is set inline (a faint track plus full colour on
    top/right = a bright 180° arc). */
 .tab-dot.busy { width: 10px; height: 10px; box-sizing: border-box; border-width: 2px; border-style: solid; background: transparent; animation: cm-spin .6s linear infinite; }
+/* An agent terminal session waiting on the person for a permission or an answer (S5b Task 9): the warning colour in the
+   dot's place, a little larger with a soft ring, so it reads among the tabs; still, as the waiting it marks is. */
+.tab-dot.needs-you { width: 9px; height: 9px; background: var(--warn); box-shadow: 0 0 0 2px var(--warn-bg); }
 /* tab drag reordering */
 .tab { position: relative; }
 .tab.dragging { opacity: 0.4; }
@@ -968,6 +972,11 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .remote-session-meta { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .remote-sessions-new { margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 13px; font-weight: 600; color: var(--text); }
 .remote-chat-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--text-dim); }
+/* An ACP or agent terminal session's head row: in a narrow pane it wraps onto more lines, as the other pane bars do, and
+   never grows wider than its pane (S5 app check D2, an ACP session's buttons over the next pane's header at about 175 px). */
+.remote-chat-head.acp-chat-head, .remote-chat-head.agent-terminal-head { flex: none; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.remote-chat-head.acp-chat-head > *, .remote-chat-head.agent-terminal-head > * { min-width: 0; overflow-wrap: anywhere; }
+.remote-chat-head.acp-chat-head .remote-chat-button, .remote-chat-head.agent-terminal-head .remote-chat-button { max-width: 100%; }
 .remote-chat-spacer { flex: 1; }
 .remote-chat-status.is-waiting { color: var(--warn); }
 .remote-chat-status.is-working { color: var(--accent); }
@@ -1076,6 +1085,8 @@ label.field > span:first-child { display: block; font-size: 12px; color: var(--t
 }
 .kind-segmented .segmented.active { color: var(--text); border-color: var(--accent); background: var(--elevated); }
 .kind-segmented .segmented:disabled { opacity: 0.5; cursor: not-allowed; }
+/* An agent terminal tab's head row (an ended session, a refused resume): its refusal in the danger colour */
+.agent-terminal-error { color: var(--danger); }
 /* The kind toggle's own hint and disabled-reason note. Scoped to its own class rather than written as
    `.field > .check-note`: that shape also matched spans this branch never touched (ResumeDialog's
    "로그인 상태 확인 중", RunConfigForm's four loading notes), restyling them as a side effect of adding
@@ -1293,6 +1304,19 @@ input.settings-reviewer-line { color: var(--text); }
 .settings-reviewer-actions { display: inline-flex; align-items: center; gap: 6px; }
 .settings-reviewer-result { flex-basis: 100%; }
 .settings-reviewer-result .loading-spinner { display: inline-block; vertical-align: middle; }
+/* 에이전트 목록(AgentListSettings): 검토자 행 모양 그대로, 이름과 종류 칸 너비만 정해 상태가 한 줄로 맞는다. 새 색은 없다.
+   한 프리셋을 둘 등록한 행 밑의 등록 줄은 들여 쓰고(들여쓰기 + 이름 칸 = 행의 이름 + 틈 + 종류 칸, 그래서 상태가 같은 자리에
+   선다. .settings-reviewer-name 의 max-width 를 그 너비로 푼다), 행이 펼치는 설치 방법과 자세히는 행 밑 한 줄을 다 쓴다 */
+.agent-list-name { flex: 0 0 160px; cursor: pointer; }
+.agent-list-name:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.agent-list-kind { flex: 0 0 72px; }
+.agent-list-sub { padding-left: 16px; }
+.agent-list-sub .agent-list-name { flex-basis: 224px; max-width: 224px; }
+.agent-list-more { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; padding-left: 16px; }
+/* 머리 줄: 필터 단추는 줄지 않고 글자도 꺾이지 않는다. 검색 칸이 남는 너비를 받고, 모자라면 다음 줄로 내려간다 */
+.agent-list-filters { flex: 0 0 auto; }
+.agent-list-filters .segmented { flex: 0 0 auto; white-space: nowrap; }
+.agent-list-search { flex: 1 1 200px; }
 .settings-gen-refresh { align-self: flex-start; padding: 5px 10px; border: 1px solid var(--line);
   border-radius: var(--radius); background: var(--bg); color: var(--text); cursor: pointer; font-size: 12px; }
 .settings-gen-refresh:disabled { opacity: 0.5; cursor: default; }
@@ -1601,6 +1625,9 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
   font-size: 11px;
   opacity: 0.75;
 }
+.account-slot.single .slot-label {
+  flex: 0 0 56px;
+}
 .account-slot .sel-trigger {
   flex: 1;
 }
@@ -1615,6 +1642,8 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
    **.field 안으로 한정한다**: 이름만 보고 쓸 수 있는 전역 클래스가 앱 전체에 형제 여백 규칙을 들고
    있으면, 다른 화면에서 같은 이름을 쓰는 순간 이유를 모르는 여백이 생긴다. */
 .field .stack-item + .stack-item { margin-top: 6px; }
+/* The coordinator kind toggle sits right under the coordinator picker in its field: the same 6px as two stacked boxes. */
+.field .coordinator-kind { margin-top: 6px; }
 /* A custom dropdown for account selection — it replaces the native select so an SVG badge can go inside
    an option. The trigger uses the same border and background as .sel-trigger. */
 /* ---------- Select: the app's one dropdown ----------
@@ -1653,6 +1682,9 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
 .sel-trigger:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
 .sel-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sel-value.empty { color: var(--text-faint); }
+/* The selected item's triggerMeta: right-aligned inside the closed box, before the caret; the label shrinks first. */
+.sel-trigger.has-meta .sel-value { flex: 0 1 auto; }
+.sel-trigger-meta { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: auto; white-space: nowrap; font-size: 12px; color: var(--text-faint); }
 /* Fixed width so labels line up even when a row has no icon (the 'All accounts' row) */
 .sel-icon { flex: none; display: grid; place-items: center; width: 14px; height: 14px; color: var(--text-dim); }
 .sel-caret { flex: none; color: var(--text-dim); display: grid; place-items: center; transition: transform var(--ease); }
@@ -1699,9 +1731,16 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
   .sel-caret, .sel-trigger, button, .tab, .bottom-tab, .fx-row, .sel-option, .context-menu-item,
   .run-global-row, .account-row, .worktree-row, .session-row, .project-row, .lh-row { transition: none; }
 }
+.session-pick { display: flex; align-items: center; gap: 8px; }
+.session-pick .sel { flex: 1; min-width: 0; }
+/* In New Session's slot 0 the picker is the account row's flex item: it grows as the roll slots' AccountSelect does */
+.account-slot > .session-pick { flex: 1; min-width: 0; }
 .sel-group { padding: 7px 8px 3px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-faint); }
+.session-pick-select .sel-group { text-transform: none; letter-spacing: 0; }
 .sel-option { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--radius); cursor: pointer; transition: background var(--ease); }
 .sel-option.cursor { background: var(--surface-hover); }
+/* Select's footer (New Session's 에이전트 목록…): an action after the groups, ruled off so it is not read as the last group's item */
+.sel-footer { margin-top: 4px; border-top: 1px solid var(--line-soft); border-radius: 0 0 var(--radius) var(--radius); padding-top: 7px; }
 .sel-option[aria-disabled='true'] { opacity: .5; cursor: default; }
 .sel-option[aria-selected='true'] .sel-value { color: var(--accent); }
 .sel-check { flex: none; width: 14px; height: 14px; display: grid; place-items: center; color: var(--accent); opacity: 0; }
@@ -1756,6 +1795,8 @@ button.plugin-rail-grip:hover { background: none; color: var(--text); }
 .roll-prompt-field { display: flex; flex-direction: column; gap: 3px; margin-top: -2px; }
 .roll-prompt-input { width: 100%; font-size: 12px; }
 .roll-prompt-hint { font-size: 10.5px; color: var(--text-faint); }
+/* the Slack line under the agent forms' box: a line of its own, left-aligned with the scheduler hint above it, as in the mockup */
+.roll-prompt-hint.slack-agent-hint { display: block; margin: -4px 0 6px 0; }
 /* 체크박스와 글자 사이의 간격을 **이 한 규칙이 정한다.** 지금까지는 자리마다 달랐다: 이 라벨들
    중 여럿이 `.field` 안에 있어 `.field label { display: block }`(0,1,1)이 `.row`(0,1,0)의 flex 를
    이기고, 그러면 `.row` 의 gap 은 적용되지 않아 네이티브 체크박스가 주는 3px 만 남는다 —
@@ -1846,7 +1887,8 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 /* The first page of a list still loading — the dots on their own row, centred. Text-align does not
    centre them (the indicator is a flex box, not an inline glyph), hence the flex row. */
 .history-loading { display: flex; justify-content: center; padding: 14px 12px; }
-/* Three dots taking turns, for the two lists in the history panel (HistoryBrowser's LoadingDots).
+/* Three dots taking turns, for the two lists in the history panel (HistoryBrowser's LoadingDots), and
+   larger (.large) in the explorer while a folder's first read is slow (ExplorerLoading.tsx's RootReading).
    **Not the shared .loading-spinner**: a 14px ring is what the app puts in an overlay or on a button,
    and what is missing here is a row — a short line of dots sits in the gap the list is about to fill.
    **A new keyframe is right here** even though cm-spin exists: this is not a rotation, so there is
@@ -1858,6 +1900,10 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 .loading-dots i:nth-child(2) { animation-delay: .15s; }
 .loading-dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes cm-bounce { 0%, 70%, 100% { transform: none; opacity: .35; } 35% { transform: translateY(-5px); opacity: 1; } }
+/* The explorer's: the same rhythm and turns, bigger dots and a higher hop, so it reads on its own in an empty panel */
+.loading-dots.large { gap: 7px; height: 24px; }
+.loading-dots.large i { width: 8px; height: 8px; animation-name: cm-bounce-lg; }
+@keyframes cm-bounce-lg { 0%, 70%, 100% { transform: none; opacity: .35; } 35% { transform: translateY(-9px); opacity: 1; } }
 /* the per-project list */
 .project-group { border-bottom: 1px solid var(--line-soft); }
 /* 그룹 헤더라 .worktree-row/.session-row 와 같은 종류의 행이 아니다 — --row-pad-y 를 걸지 않은 게 빠뜨린 게 아니다 */
@@ -2734,11 +2780,16 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 }
 .fx-note { padding: 2px 8px; font-size: 12px; color: var(--text-faint); white-space: nowrap; }
 /* Loading states (ExplorerLoading.tsx): the small shared spinner after a folder's name while its children
-   are read, and the "Reading folder…" line when the root's first read is slow */
+   are read, the spinner line of a slow delete or paste (.fx-reading), and the large bouncing dots with
+   "Reading folder…" under them when the root's first read is slow (.fx-reading-block) */
 .fx-row-loading { flex-shrink: 0; margin-left: 4px; }
 /* The refresh icon turns while the root is read again (a refresh keeps the tree on screen, so nothing else moves) */
 .fx-refreshing { transform-origin: 50% 50%; animation: cm-spin .8s linear infinite; }
 .fx-reading { display: flex; align-items: center; gap: 6px; padding-left: 12px; }
+/* In the tree this is the rootReading row: padding, dots, gap and the 16px line add up to explorerRows.ts's
+   ROOT_READING_H (160), so change them together. A sidebar dragged to its narrowest can wrap a longer translation
+   to two lines; the block then runs 16px past its row, which overlaps nothing, since that row is always the tree's last */
+.fx-reading-block { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 96px 12px 12px; font-size: 12px; line-height: 16px; color: var(--text-faint); text-align: center; }
 /* git status could not be checked — the kept badges are the last answer, so they are dimmed */
 .fx-git-stale { flex: none; overflow: hidden; text-overflow: ellipsis; }
 .fx-tree.git-stale .fx-git-mark,
@@ -2748,6 +2799,29 @@ input[type="checkbox"]:not(.md-task input):focus-visible {
 .file-explorer .panel-header h2 { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .file-explorer .panel-header h2 .fi { width: 12px; height: 12px; }
 .fx-root-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The folder picker in the header (ExplorerFolderPicker.tsx): the root's name as a button with the h2's look, a pin while
+   the explorer stays on a picked folder, and the Git picker's menu hung under the whole header, beside the h2 (not in
+   it, so the heading holds only the name). The row takes the header's width (flex: 1), which is what keeps the name
+   from being cut. The menu's height keeps inside a short window (the pop's top ~68px, the status bar ~32px and a
+   margin), so a long list scrolls and 다른 폴더 열기… stays in view; the main window has no minimum height. */
+.file-explorer .panel-header { position: relative; }
+.fx-head-row { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.file-explorer .panel-header > .git-picker-pop { top: 34px; left: 8px; right: 8px; }
+.file-explorer .panel-header > .git-picker-pop .git-picker-menu { min-width: 0; width: 100%; max-height: min(320px, calc(100vh - 112px)); }
+.fx-root-btn { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 2px 4px; margin: -2px -4px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.fx-root-btn:hover, .fx-root-btn[aria-expanded='true'] { background: var(--elevated); color: var(--text); }
+.fx-root-btn .fi { width: 12px; height: 12px; }
+.fx-root-caret { color: var(--text-faint); font-size: 9px; }
+.fx-pin { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent); cursor: pointer; flex: none; }
+.fx-pin:hover { background: var(--elevated); }
+/* No root: the note, the folders opened before as the picker's list laid flat, and 폴더 열기…. .file-explorer clips, so in
+   a short window this scrolls (and the list, which scrolls itself, gives up height first): 폴더 열기… stays reachable */
+.fx-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 6px 12px 12px; flex: 1; min-height: 0; overflow-y: auto; }
+.fx-empty .empty { padding: 0; }
+.fx-empty .git-picker-menu { position: static; box-shadow: none; min-width: 0; width: 100%; }
+.fx-empty-sub { font-size: 11px; color: var(--text-faint); }
+/* A tab's project being checked from the empty explorer: the dots over the note and the list, not far down the panel */
+.fx-empty .fx-reading-block { align-self: stretch; padding: 12px 0; }
 
 /* tree selection and inline editing */
 /* Tree selection — a background alone overlaps :hover in luminance and multi-selection does not read.
@@ -4568,3 +4642,4 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-commit-amend { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-size: 12px; cursor: pointer; }
 .git-commit-hint { color: var(--text-faint); font-size: 11px; }
 .git-hint { flex: none; padding: 6px 12px; border-top: 1px solid var(--line-soft); font-size: 11px; color: var(--text-faint); }
+

@@ -645,6 +645,24 @@ describe('hostHoldings — what the Info tab says the Host is holding', () => {
     expect(hostHoldings([], [])).toEqual({ sessions: 0, terminals: 0, runs: 0, chats: 0 })
   })
 
+  // S5b Task 8: an Antigravity or OpenCode session the Host started is a session to the person, and it outlives the app.
+  // Left out, an outdated Host holding only these would read as holding nothing and be replaced (hostReplaceDue), which
+  // ends them.
+  it('counts a live agent terminal session as a session', () => {
+    expect(hostHoldings([entry({ meta: { kind: 'agent', id: 'agt_0123456789ab', restore: {} } })], [])).toEqual({
+      sessions: 1,
+      terminals: 0,
+      runs: 0,
+      chats: 0
+    })
+    expect(hostHoldings([entry({ meta: { kind: 'agent', id: 'agt_0123456789ab', restore: {} }, alive: false })], [])).toEqual({
+      sessions: 0,
+      terminals: 0,
+      runs: 0,
+      chats: 0
+    })
+  })
+
   // Chats are line processes, listed separately from ptys — the second argument, not the first.
   it('counts a live chat process from the proc list', () => {
     expect(hostHoldings([], [entry({ meta: note('chat', 'c1') })])).toEqual({

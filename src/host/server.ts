@@ -21,6 +21,7 @@ import {
 import { encodeLine, createLineReader } from './framing'
 import type { HostLog } from './log'
 import { sessionOfPresentedToken } from './gateway/tokens'
+import { isAcpSessionId } from '../core/acpSessions/ids'
 import { AppUnreachable, type OrchCall, type OrchCaller } from '../core/host/orchProtocol'
 import { HOST_UNRESPONSIVE_MS } from '../core/host/unresponsive'
 import { pidLives } from '../core/host/pidFile'
@@ -77,8 +78,9 @@ export interface HostServerDeps {
   /** A socket has just proved it is the app (`app-proof`, sandbox follow-ups item 1), or a proved app said hello
    *  again (S6 D4). `send` reaches that socket alone, after the hello reply and the `app-proven` one, so what it sends is
    *  read with the features already known. Never called for a socket that has not proved it, a CLI, or a hello with
-   *  no role. A throw is caught and logged, as `onAppsChanged`'s is. */
-  onAppGreeted?(send: (h: HostMessage) => void): void
+   *  no role. A throw is caught and logged, as `onAppsChanged`'s is. `yields` is what that app's latest hello yielded,
+   *  for a push only an app that yields a duty reads (S5b Task 8: the agent terminals' states). */
+  onAppGreeted?(send: (h: HostMessage) => void, yields: ReadonlySet<string>): void
   /** Feature names announced in `hello` after the built-in ones. Given only by a caller that serves
    *  them: advertising a feature and being able to serve it are the same fact, as the `orch`
    *  condition below says. */
@@ -108,6 +110,9 @@ export interface HostServerDeps {
   /** The app session id of a live workload token (sandbox design §7), or null. An `orch-call` that carries a token is
    *  that session; one whose token this does not know is refused. */
   sessionOfToken?(token: string): string | null
+  /** Called with the owner of every recognised token on an orch-call that an MCP `tools/call` made (`tool: true`), never with the
+   *  token (the first-turn warning, Task 9). */
+  onTokenCall?(sessionId: string): void
   /** Whether a pid names a live process; defaults to `pidLives` (core/host/pidFile.ts). What
    *  `lastAppPid` probes with, injectable so a test's made-up pid is not judged by this machine. */
   pidLives?(pid: number): boolean
@@ -158,6 +163,8 @@ const HOST_MESSAGE_AUDIENCE: Record<HostMessage['t'], 'app' | 'any'> = {
   'pty-exit': 'app',
   'pty-size': 'app',
   'pty-opened': 'app',
+  'agent-terminal-state': 'app',
+  'acp-session-state': 'app',
   'proc-line': 'app',
   'proc-opened': 'app',
   'proc-exit': 'app',
@@ -667,7 +674,7 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
       tellAppsChanged()
       send({ t: 'app-proven', ok: true })
       try {
-        deps.onAppGreeted?.(send)
+        deps.onAppGreeted?.(send, yields.get(socket) ?? new Set<string>())
       } catch (err) {
         deps.log.write(`onAppGreeted failed: ${String(err)}`)
       }
@@ -727,7 +734,7 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           send({ t: 'hello', ...helloBody(m.nonce), ...(challenge !== null ? { challenge } : {}) })
           if (isApp(socket)) {
             try {
-              deps.onAppGreeted?.(send)
+              deps.onAppGreeted?.(send, yields.get(socket) ?? new Set<string>())
             } catch (err) {
               deps.log.write(`onAppGreeted failed: ${String(err)}`)
             }
@@ -778,6 +785,7 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           // A token names the session, not the `session` field, which any process on the pipe can write. A Host with no
           // token table cannot vouch for one, so it refuses it too.
           let sessionId = m.session ?? ''
+          let byToken = false
           if (m.token !== undefined) {
             // A token that is no string, or longer than any this Host made, is refused outright (sessionOfPresentedToken).
             const owner = sessionOfPresentedToken(deps.sessionOfToken, m.token)
@@ -786,9 +794,19 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
               return
             }
             sessionId = owner
+            byToken = true
+            try {
+              // Only a call an MCP `tools/call` made counts as using a tool (m.tool): the reads a client's resources listing makes do not
+              if ((m as { tool?: unknown }).tool === true) deps.onTokenCall?.(owner)
+            } catch {
+              // A watcher that threw must not cost the call its answer
+            }
+          } else if (from.role === 'mcp' && isAcpSessionId(sessionId)) {
+            // A chat's id is proven by its token alone: an MCP client that names one without it is sessionless.
+            sessionId = ''
           }
           void deps.orch
-            .call({ cmd: m.cmd, args: m.args, sessionId, from, request: m.request })
+            .call({ cmd: m.cmd, args: m.args, sessionId, from: byToken ? { ...from, byToken: true } : from, request: m.request })
             .then((r) =>
               send({
                 t: 'orch-result',

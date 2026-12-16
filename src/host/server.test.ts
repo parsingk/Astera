@@ -51,6 +51,7 @@ const server = async (
     bootId?: HostServerDeps['bootId']
     maxQueuedBytes?: HostServerDeps['maxQueuedBytes']
     maxAppQueuedBytes?: HostServerDeps['maxAppQueuedBytes']
+    onTokenCall?: HostServerDeps['onTokenCall']
   } = {}
 ): Promise<{
   s: HostServer
@@ -77,6 +78,7 @@ const server = async (
     liveCounts: over.liveCounts,
     orch: over.orch ?? versionOnlyOrchCall({ version }),
     ...(over.sessionOfToken ? { sessionOfToken: over.sessionOfToken } : {}),
+    ...(over.onTokenCall ? { onTokenCall: over.onTokenCall } : {}),
     features: over.features,
     onClientGone: over.onClientGone,
     onAppsChanged: over.onAppsChanged,
@@ -199,6 +201,7 @@ const start = async (
      *  by the one test that has to talk to the real command layer over a real socket. */
     orch?: HostServerDeps['orch']
     sessionOfToken?: HostServerDeps['sessionOfToken']
+    onTokenCall?: HostServerDeps['onTokenCall']
     onMessage?: HostServerDeps['onMessage']
     onClientGone?: HostServerDeps['onClientGone']
     onAppsChanged?: HostServerDeps['onAppsChanged']
@@ -1016,9 +1019,9 @@ describe('startHostServer', () => {
 
   describe('orch-call', () => {
     // The workload token (sandbox design §7): a call that carries one is that token's session, whatever `session` it claims.
-    const recordingOrch = (seen: Array<{ sessionId: string }>): HostServerDeps['orch'] => ({
+    const recordingOrch = (seen: Array<{ sessionId: string; byToken?: true }>): HostServerDeps['orch'] => ({
       call: async (a) => {
-        seen.push({ sessionId: a.sessionId })
+        seen.push({ sessionId: a.sessionId, ...(a.from?.byToken === true ? { byToken: true as const } : {}) })
         return { status: 200, body: { sessionId: a.sessionId } }
       }
     })
@@ -1030,7 +1033,62 @@ describe('startHostServer', () => {
       const client = await h.connect()
       client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token' })
       expect(await client.next()).toMatchObject({ t: 'orch-result', call: 'c1', status: 200, body: { sessionId: 'sess-real' } })
-      expect(seen).toEqual([{ sessionId: 'sess-real' }])
+      expect(seen).toEqual([{ sessionId: 'sess-real', byToken: true }])
+    })
+
+    it('tells who made a recognised token call, and never the token', async () => {
+      const told: string[] = []
+      const h = await start({ orch: recordingOrch([]), sessionOfToken, onTokenCall: (id: string) => void told.push(id) })
+      const client = await h.connect('mcp')
+      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token', tool: true } as never)
+      await client.next()
+      client.send({ t: 'orch-call', call: 'c2', cmd: 'status', args: {}, session: 'sess-claimed', token: 'dead-token', tool: true } as never)
+      await client.next()
+      client.send({ t: 'orch-call', call: 'c3', cmd: 'status', args: {}, session: 'sess-claimed', tool: true } as never)
+      await client.next()
+      expect(told).toEqual(['sess-real'])
+      expect(JSON.stringify(told)).not.toContain('live-token')
+    })
+
+    it('does not tell of a token call that is not a tools/call (a resources listing)', async () => {
+      const told: string[] = []
+      const h = await start({ orch: recordingOrch([]), sessionOfToken, onTokenCall: (id: string) => void told.push(id) })
+      const client = await h.connect('mcp')
+      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token' })
+      await client.next()
+      client.send({ t: 'orch-call', call: 'c2', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token', tool: false } as never)
+      await client.next()
+      expect(told).toEqual([])
+    })
+
+    it('a call with a live token is marked byToken', async () => {
+      const seen: Array<{ sessionId: string; byToken?: true }> = []
+      const h = await start({ orch: recordingOrch(seen), sessionOfToken })
+      const client = await h.connect('mcp')
+      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'sess-claimed', token: 'live-token' })
+      await client.next()
+      client.send({ t: 'orch-call', call: 'c2', cmd: 'status', args: {}, session: 'sess-claimed' })
+      await client.next()
+      expect(seen).toEqual([{ sessionId: 'sess-real', byToken: true }, { sessionId: 'sess-claimed' }])
+    })
+
+    it('an MCP call naming an acp_ session without a token is sessionless', async () => {
+      const seen: Array<{ sessionId: string; byToken?: true }> = []
+      const h = await start({ orch: recordingOrch(seen), sessionOfToken })
+      const client = await h.connect('mcp')
+      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'acp_00000000000a' })
+      await client.next()
+      expect(seen).toEqual([{ sessionId: '' }])
+      expect(seen[0].byToken).toBeUndefined()
+    })
+
+    it('an MCP call naming any other session without a token keeps it, as before', async () => {
+      const seen: Array<{ sessionId: string; byToken?: true }> = []
+      const h = await start({ orch: recordingOrch(seen), sessionOfToken })
+      const client = await h.connect('mcp')
+      client.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: 'agt_x' })
+      await client.next()
+      expect(seen).toEqual([{ sessionId: 'agt_x' }])
     })
 
     it('a call with a dead token is refused', async () => {
@@ -1821,6 +1879,20 @@ describe('onAppGreeted', () => {
       c.sock.end()
     }
     expect(onAppGreeted).not.toHaveBeenCalled()
+  })
+
+  // S5b Task 8: what the Host tells a greeted app can depend on what its hello yielded (the agent terminals' states go only
+  // to an app that yields `agent-terminals`), so the hook is handed that app's yields.
+  it("is handed the yields of the app's own hello", async () => {
+    const seen: string[][] = []
+    const h = await server({ onAppGreeted: (_send, yields) => void seen.push([...yields].sort()) })
+    const sock = net.connect(h.address)
+    await new Promise((r) => sock.once('connect', r))
+    const ch = messageChannel(sock)
+    ch.send({ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0', role: 'app', yields: ['rolling', 'agent-terminals', 7] } as unknown as ClientMessage)
+    expect(await ch.next()).toMatchObject({ t: 'hello' })
+    expect(seen).toEqual([['agent-terminals', 'rolling']])
+    sock.end()
   })
 
   it('a throwing onAppGreeted is logged and costs the handshake nothing', async () => {

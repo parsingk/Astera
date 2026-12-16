@@ -6,6 +6,8 @@ import { EXIT_DEFER_MS } from '../../core/orchestration/exec/exitOwner'
 import type { PtyEntry } from '../../core/host/protocol'
 import type { PtyLike } from '../../core/sessions/pty'
 import type { ProcLike } from '../../core/sessions/proc'
+import { TerminalManager } from '../terminalManager'
+import { adoptAgentTerminal } from '../agentTerminals'
 
 const pty = (): PtyLike => ({ pid: 1, onData: () => {}, onExit: () => {}, write: () => {}, resize: () => {}, kill: () => {}, pause: () => {}, resume: () => {} })
 const proc = (): ProcLike => ({ pid: 1, onLine: () => {}, onExit: () => {}, write: () => {}, kill: () => {} })
@@ -297,6 +299,62 @@ describe('reattachSessions — line processes', () => {
 })
 
 // Host S2 design §2.3: a `pty-opened` names one entry, and the sweep it starts takes back that one.
+// S5b Task 8: an Antigravity or OpenCode session the Host started. Before this build no adopter read its note, so the
+// sweep killed it; now ipc.ts's `agent` adopter (adoptAgentTerminal) puts it in the TerminalManager under its session id
+// and tells the renderer `agentTerminal:created`, never `terminal:created`, which is the bottom panel's.
+describe('reattachSessions — agent terminals', () => {
+  const ID = 'agt_0123456789ab'
+  const restore = { agentId: 'ext_1', cwd: 'D:/p', title: 'fix the build', conversationId: 'conv-1' }
+  const agentEntry = (over: Partial<PtyEntry> = {}): PtyEntry => entry({ id: 'p7', meta: { kind: 'agent', id: ID, restore }, ...over })
+  /** ipc.ts's wiring over a real TerminalManager: the agent adopter, the terminal adopter it must never reach, and heldLive. */
+  const app = () => {
+    let replay: (d: string) => void = () => {}
+    const mgr = new TerminalManager(() => pty(), 'win32', async () => null)
+    const events: Array<[string, unknown]> = []
+    const terminal = vi.fn(() => true)
+    const handles: string[] = []
+    const h = deps({
+      list: async () => [agentEntry()],
+      attach: (x: { id: string }) => (handles.push(x.id), { ...pty(), onData: (cb: (d: string) => void) => void (replay = cb) }),
+      adopters: {
+        ...deps().d.adopters,
+        terminal,
+        agent: (a: Parameters<typeof adoptAgentTerminal>[0]) => adoptAgentTerminal(a, { terminals: mgr, send: (channel, payload) => events.push([channel, payload]), log: () => {} })
+      },
+      heldLive: (a: { kind: string; id: string }) => (a.kind === 'agent' || a.kind === 'terminal') && mgr.holds(a.id)
+    })
+    return { h, mgr, events, terminal, handles, replay: (d: string) => replay(d) }
+  }
+
+  it('reattach adopts an agent pty through the agent adopter and never the bottom panel', async () => {
+    const a = app()
+    expect(await reattachSessions(a.h.d as never)).toEqual({ adopted: 1, refused: 0, sessions: [], chats: [] })
+    expect(a.h.killed).toEqual([])
+    expect(a.handles).toEqual(['p7'])
+    expect(a.h.attached).toEqual(['sent:p7'])
+    expect(a.terminal).not.toHaveBeenCalled()
+    expect(a.events).toEqual([['agentTerminal:created', { id: ID, ...restore }]])
+    // Held under the session id, so the tab's terminal id is the agt_ id (R6), and in no project's terminal list
+    expect(a.mgr.holds(ID)).toBe(true)
+    expect(a.mgr.list('D:/p')).toEqual([])
+    // The replay the attach asked for lands in its own buffer
+    a.replay('agy> ')
+    expect(a.mgr.agentList()).toEqual([{ id: ID, ...restore, buffer: 'agy> ' }])
+    // A second sweep (a reconnect, or the pty-opened push behind the startup sweep) finds it held and leaves it
+    expect(await reattachSessions(a.h.d as never)).toEqual({ adopted: 0, refused: 0, sessions: [], chats: [] })
+    expect(a.events).toHaveLength(1)
+  })
+
+  it('an agent note this build cannot read is refused and killed, as any other', async () => {
+    const a = app()
+    a.h.d.list = async () => [agentEntry({ meta: { kind: 'agent', id: ID, restore: { cwd: 'D:/p' } } })]
+    expect(await reattachSessions(a.h.d as never)).toEqual({ adopted: 0, refused: 1, sessions: [], chats: [] })
+    expect(a.h.killed).toEqual(['p7'])
+    expect(a.events).toEqual([])
+    expect(a.terminal).not.toHaveBeenCalled()
+  })
+})
+
 describe('reattachSessions — only the entry a pty-opened named', () => {
   const sessionEntry = (id: string, sessionId: string, over: Partial<PtyEntry> = {}): PtyEntry =>
     entry({ id, meta: { kind: 'session', id: sessionId, restore: { accountId: 'a', cwd: 'D:/p', title: 't' } }, ...over })

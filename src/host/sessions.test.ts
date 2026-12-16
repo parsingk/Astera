@@ -4,7 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { PtyRegistry, type RegistryPty } from './registry'
 import { ProcRegistry, type RegistryProc } from './procRegistry'
-import { registrySessions } from './sessions'
+import { redactedScreen, registrySessions, sourcesOf } from './sessions'
+import { rememberSecretValues } from '../core/remote/redact'
+import type { HostSession } from '../core/orchestration/command'
 import { ENTER_MAX_WAIT_MS, ENTER_QUIET_MS } from '../core/sessions/sessionDriver'
 import { encodeUserTurn } from '../core/chat/claudeProtocol'
 import { encodeRequest, turnStartParams } from '../core/chat/codexProtocol'
@@ -223,6 +225,148 @@ describe('registrySessions — list', () => {
     expect(await registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [] }).listSessions()).toEqual([
       { id: 's', kind: 'terminal', title: null, accountId: null, cwd: null, alive: true, state: 'unknown', ptyId: 'p', sources: { status: 'none', prompt: 'none', usage: 'none', conversation: 'none' } }
     ])
+  })
+})
+
+// S5b Task 4: an Antigravity or OpenCode terminal session is held by the Host's agent terminal manager, which knows its
+// agent and where its facts come from; its pty's `agent` note is not a row of the registries'.
+describe('registrySessions — agent terminals', () => {
+  const agentRow: HostSession = {
+    id: 'agt_0123456789ab',
+    kind: 'terminal',
+    title: null,
+    accountId: null,
+    cwd: 'D:/repo',
+    alive: true,
+    state: 'unknown',
+    ptyId: 'pty-agt',
+    agent: { id: 'google-antigravity', instanceId: 'ext_0000a9a9', name: 'Google Antigravity', adapter: 'pty' },
+    sources: sourcesOf('terminal', undefined, { preset: 'antigravity', status: 'osc7501' })
+  }
+
+  it("lists the manager's rows after the registries' and finds one by id; its pty's note is not listed twice", async () => {
+    const ptys = new PtyRegistry({ spawn: fakePty, log: () => {} })
+    const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
+    ptys.open({ id: 'pty-s', file: 'claude', args: [], opts, meta: { kind: 'session', id: 'ses-s', restore: { cwd: 'D:/repo' } } })
+    ptys.open({ id: 'pty-agt', file: 'agy', args: [], opts, meta: { kind: 'agent', id: 'agt_0123456789ab', restore: { agentId: 'ext_0000a9a9', cwd: 'D:/repo', title: null } } })
+    const sessions = registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [], agentTerminals: { list: () => [agentRow], turnOf: () => null } })
+    expect((await sessions.listSessions()).map((r) => r.id)).toEqual(['ses-s', 'agt_0123456789ab'])
+    expect((await sessions.listSessions())[1]).toEqual(agentRow)
+    expect(await sessions.sessionById!('agt_0123456789ab')).toEqual(agentRow)
+    expect(await sessions.sessionById!('agt_ba9876543210')).toBeNull()
+  })
+
+  // S5b Task 5: an agent terminal's turn is its manager's, from OSC 7501 or the status plugin; never a hook file
+  it("sessionTurn reads an agent terminal's turn from its manager, with the send's start", async () => {
+    const ptys = new PtyRegistry({ spawn: fakePty, log: () => {} })
+    const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
+    ptys.open({ id: 'pty-s', file: 'claude', args: [], opts, meta: { kind: 'session', id: 'ses-s', restore: { cwd: 'D:/repo' } } })
+    const asked: Array<[string, number | undefined]> = []
+    const turnOf = (id: string, since?: number) => {
+      asked.push([id, since])
+      return id === agentRow.id ? { alive: true, state: 'waiting' as const, prompt: 'question' as const } : null
+    }
+    const sessions = registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [], agentTerminals: { list: () => [agentRow], turnOf } })
+    expect(await sessions.sessionTurn(agentRow.id)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    expect(await sessions.sessionTurn(agentRow.id, 1_000)).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    expect(await sessions.sessionTurn('agt_ba9876543210')).toBeNull()
+    // A Claude terminal's turn is still its hooks'
+    expect(await sessions.sessionTurn('ses-s')).toMatchObject({ alive: true })
+    expect(asked).toEqual([
+      [agentRow.id, undefined],
+      [agentRow.id, 1_000],
+      ['agt_ba9876543210', undefined]
+    ])
+  })
+
+  // S5b Task 7: read and send find an agent terminal's pty by its session id in its `agent` note, as a Claude terminal's
+  // in its `session` note: the screen it shows, and text typed into it
+  it("reads an agent terminal's screen and types into its pty by its session id, the live pty once it was resumed", async () => {
+    const made: ReturnType<typeof fakePty>[] = []
+    const ptys = new PtyRegistry({
+      spawn: () => {
+        const p = fakePty()
+        made.push(p)
+        return p
+      },
+      log: () => {}
+    })
+    const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
+    const note = { kind: 'agent' as const, id: agentRow.id, restore: { agentId: 'ext_0000a9a9', cwd: 'D:/repo', title: null } }
+    ptys.open({ id: 'pty-agt', file: 'agy', args: [], opts, meta: note })
+    const sessions = registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [], agentTerminals: { list: () => [agentRow], turnOf: () => null } })
+    made[0].emit('agy is ready')
+    expect((await sessions.readSession(agentRow.id, 200)).screen).toEqual(['agy is ready'])
+    await sessions.sendSession(agentRow.id, 'hello', false)
+    expect(made[0].sent).toEqual(['hello'])
+    // A resume opens a new pty under the same session id: the live one is read and typed into
+    made[0].exit(0)
+    ptys.open({ id: 'pty-agt-2', file: 'agy', args: [], opts, meta: note })
+    made[1].emit('resumed')
+    expect((await sessions.readSession(agentRow.id, 200)).screen).toEqual(['resumed'])
+    await sessions.sendSession(agentRow.id, 'again', false)
+    expect([made[0].sent, made[1].sent]).toEqual([['hello'], ['again']])
+  })
+
+  // Custom agents Task 6: an agent terminal's agent holds its registration's secret values (launchGate.ts remembers each
+  // one it hands over), so its screen is read redacted, a value a wrap split over rows too; a Claude terminal's is not
+  it("reads an agent terminal's screen with a handed secret value redacted, and a Claude terminal's as it is", async () => {
+    const SECRET = 'sk-test-sessions-read-1'
+    rememberSecretValues([SECRET])
+    const made: ReturnType<typeof fakePty>[] = []
+    const ptys = new PtyRegistry({
+      spawn: () => {
+        const p = fakePty()
+        made.push(p)
+        return p
+      },
+      log: () => {}
+    })
+    const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
+    const narrow = { ...opts, cols: 20, rows: 6 }
+    ptys.open({ id: 'pty-agt', file: 'agy', args: [], opts: narrow, meta: { kind: 'agent', id: agentRow.id, restore: { agentId: 'ext_0000a9a9', cwd: 'D:/repo', title: null } } })
+    ptys.open({ id: 'pty-s', file: 'claude', args: [], opts: narrow, meta: { kind: 'session', id: 'ses-s', restore: { cwd: 'D:/repo' } } })
+    const sessions = registrySessions({ ptys, procs, hookEventsDir: NO_HOOK_DIR, accounts: async () => [], agentTerminals: { list: () => [agentRow], turnOf: () => null } })
+    // Two lines wider than the 20-column tab, the value across each wrap, then a prompt
+    made[0].emit(`${SECRET}\r\nkey: ${SECRET}!\r\n>`)
+    const read = await sessions.readSession(agentRow.id, 200)
+    const rows = [...read.scrollback, ...read.screen]
+    expect(rows.join('')).not.toContain(SECRET)
+    // Each line laid back over its own rows, which stay as many, with their marks
+    expect(rows).toEqual(['[redacted]', '', 'key: [redacted]!', '', '>'])
+    expect([...(read.scrollbackWrapped ?? []), ...(read.screenWrapped ?? [])]).toEqual([false, true, false, true, false])
+    // A Claude terminal is read as it is: it was handed nothing
+    made[1].emit('--token abc')
+    expect((await sessions.readSession('ses-s', 200)).screen).toEqual(['--token abc'])
+  })
+
+  it('redactedScreen lays a redacted line back over its rows, and without marks that fit redacts each row alone', () => {
+    const SECRET = 'sk-test-sessions-read-2'
+    rememberSecretValues([SECRET])
+    // 'key: sk-test-sessions-read-2 ok' at 12 columns: three rows, the value over all of them
+    const line = `key: ${SECRET} ok`
+    const rows = [line.slice(0, 12), line.slice(12, 24), line.slice(24)]
+    const wrapped = redactedScreen({ cols: 12, rows: 4, scrollback: ['before'], screen: rows, scrollbackWrapped: [false], screenWrapped: [false, true, true] })
+    expect(wrapped.scrollback).toEqual(['before'])
+    expect(wrapped.screen).toHaveLength(3)
+    expect(wrapped.screen.join('')).toBe('key: [redacted] ok')
+    // Marks that do not fit the rows: row by row, which catches a value on one row
+    const alone = redactedScreen({ cols: 40, rows: 4, scrollback: [], screen: [`a ${SECRET}`, 'b'], screenWrapped: [false] })
+    expect(alone.screen).toEqual(['a [redacted]', 'b'])
+  })
+
+  it('sourcesOf gives osc7501 for antigravity and plugin for opencode', () => {
+    expect(sourcesOf('terminal', undefined, { preset: 'antigravity', status: 'osc7501' })).toEqual({
+      status: 'osc7501',
+      prompt: 'osc7501',
+      usage: 'agent-statusline',
+      conversation: 'none'
+    })
+    expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'plugin' })).toEqual({ status: 'plugin', prompt: 'plugin', usage: 'none', conversation: 'none' })
+    // An OpenCode session started without the plugin (a user's own OPENCODE_CONFIG_DIR) has no status source
+    expect(sourcesOf('terminal', undefined, { preset: 'opencode', status: 'none' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
+    // A preset that opens no terminal has no source at all
+    expect(sourcesOf('terminal', undefined, { preset: 'copilot', status: 'osc7501' })).toEqual({ status: 'none', prompt: 'none', usage: 'none', conversation: 'none' })
   })
 })
 

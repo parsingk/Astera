@@ -18,6 +18,7 @@ import { coordinatorReleaseOf } from './releaseDefer'
 import { handleCommand, type OrchServerDeps } from '../command'
 import { APP_CALLER } from '../../host/driver'
 import { COORDINATOR_START_WINDOW_MS, emptyState, type OrchState } from '../state'
+import { stampResultMessages } from '../inbox'
 import type { Dispatch, Job, Message, Task } from '../types'
 import type { Account } from '../../types'
 import type { AgentProfile } from '../../agentProfiles/types'
@@ -526,6 +527,43 @@ describe('createDispatchLoop', () => {
     h.ctx.sessionBusy = () => false
     await h.loop.nudge()
     expect(h.typed[0]).toMatch(/unread message/)
+    expect(h.typed[1]).toBe('\r')
+  })
+
+  // Universal agents Task 15: other mail keeps its nudge, word for word
+  it('nudges about other mail with the words it always had', async () => {
+    const h = rig({ coordinatorMail: true })
+    await h.loop.nudge()
+    expect(h.typed[0]).toBe(
+      'Your Run has 1 unread message(s). Run `astera check --json`, handle them, ack the batch, then go back to `astera check --wait`.'
+    )
+  })
+
+  // Universal agents Task 15: a delegated Task's result in the unread mail is said, with the command that reads it
+  it('a nudge for a delegated Task’s result says a delegated task has a result and names tasks result', async () => {
+    const h = rig({ coordinatorMail: true })
+    const s = h.state()
+    const at = new Date(NOW_MS - 120_000).toISOString()
+    const delegated = (status: Task['status']): Task[] =>
+      s.tasks.map((t) => (t.id === 'tsk_1' ? { ...t, status, delegation: { by: 'coord-1', at }, hostPlaced: true as const } : t))
+    const attempt: Dispatch = {
+      id: 'dsp_d',
+      taskId: 'tsk_1',
+      provider: 'claude',
+      accountId: 'accA',
+      sessionId: 'sess_d',
+      cwd: '/wt1',
+      specPath: '/specs/d.md',
+      startedAt: at,
+      workerState: 'ready',
+      retained: false
+    }
+    const before: OrchState = { ...s, messages: [], tasks: delegated('dispatched'), dispatches: [attempt] }
+    const after: OrchState = { ...before, tasks: delegated('completed'), dispatches: [{ ...attempt, outcome: 'succeeded', endedAt: at, workerState: 'stopped' }] }
+    h.setState(stampResultMessages(before, after, at))
+    await h.loop.nudge()
+    expect(h.typed[0]).toContain('A delegated task has a result')
+    expect(h.typed[0]).toContain('`astera tasks result`')
     expect(h.typed[1]).toBe('\r')
   })
 
@@ -1130,6 +1168,16 @@ describe('idleWorkersOf', () => {
     }
     expect(idleWorkersOf(s).map((x) => `${x.runId}:${x.dispatch.id}`)).toEqual(['run_done:d_new'])
   })
+  // PoC-A finding 8: a review session that outlives its Dispatch is the worker's rule, not a gap: neither is closed when its
+  // Dispatch ends (the agent waits for a follow-up), and both are released once the Run has finished and the grace has passed
+  it('treats a review Dispatch of a finished Run as an idle worker as it does an implementer’s', () => {
+    const s: OrchState = {
+      ...base(['run_done']),
+      tasks: [task('t1', 'run_done', 'completed')],
+      dispatches: [disp('d_work', 't1', 'sess_work'), disp('d_review', 't1', 'sess_review', { review: true })]
+    }
+    expect(idleWorkersOf(s).map((x) => x.dispatch.id)).toEqual(['d_work', 'd_review'])
+  })
   it('is one pass: a month of history is read in well under a second', () => {
     const runs = Array.from({ length: 200 }, (_, i) => `run_${i}`)
     const tasks = runs.flatMap((r) => Array.from({ length: 5 }, (_, j) => task(`${r}_t${j}`, r, 'completed')))
@@ -1634,6 +1682,65 @@ describe('a stale coordinator start mark is cleared by the pass (L2)', () => {
   })
 })
 
+// Release step 2, Task 3b: an Antigravity or OpenCode coordinator is an agent terminal session (`agt_`) the Host holds.
+// The app's loop can neither tell whether it is busy nor type into it nor stop it (its session list, its typing and its
+// stop reach account sessions only), so while the app drives it leaves one alone and says so once. The Host's own loop
+// gives no `coordinatorOutOfReach`, and nudges and stops it as before.
+describe('a coordinator out of this process’s reach is left alone', () => {
+  const AGT = 'agt_0123456789ab'
+  const withCoordinator = (h: ReturnType<typeof rig>, runId: string, sessionId: string, over: Record<string, unknown> = {}): void => {
+    const s = h.state()
+    h.setState({ ...s, runs: s.runs.map((r) => (r.id === runId ? { ...r, coordinatorSessionId: sessionId, ...over } : r)) })
+  }
+  const said = (h: ReturnType<typeof rig>, sessionId: string): string[] => h.logs.filter((l) => l.includes(sessionId) && l.includes('this app does not nudge or stop'))
+
+  it('is never nudged, and that is said once', async () => {
+    const h = rig({ coordinatorMail: true })
+    withCoordinator(h, 'run_1', AGT)
+    h.ctx.coordinatorOutOfReach = (id) => id === AGT
+    await h.loop.nudge()
+    h.clock += 10 * 60_000
+    await h.loop.nudge()
+    expect(h.typed).toEqual([])
+    expect(said(h, AGT)).toHaveLength(1)
+    // The same Run, once its coordinator is one this process can reach, is nudged as before
+    h.ctx.coordinatorOutOfReach = () => false
+    h.clock += 10 * 60_000
+    await h.loop.nudge()
+    expect(h.typed[0]).toMatch(/unread message/)
+  })
+
+  it('a finished Run’s is never stopped, nor a pending one sent again, and that is said once', async () => {
+    const h = rig({ reapableChild: true })
+    withCoordinator(h, 'run_rc', AGT)
+    h.ctx.coordinatorOutOfReach = (id) => id === AGT
+    await h.loop.run()
+    await h.settle()
+    h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+    await h.loop.run()
+    await h.loop.nudge()
+    await h.settle()
+    // A stop another process decided (its pending mark) is not sent from here either
+    withCoordinator(h, 'run_rc', AGT, { coordinatorStopPending: NOW, paused: true })
+    h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+    await h.loop.run()
+    await h.settle()
+    expect(h.handled()).not.toContain('run-coordinator-stop')
+    expect(h.stopCoordinator).not.toHaveBeenCalled()
+    expect(h.state().runs.find((r) => r.id === 'run_rc')?.coordinatorSessionId).toBe(AGT)
+    expect(said(h, AGT)).toHaveLength(1)
+  })
+
+  it('without it, the Host’s loop stops the same coordinator as before', async () => {
+    const h = rig({ reapableChild: true })
+    withCoordinator(h, 'run_rc', AGT)
+    await h.loop.run()
+    await h.settle()
+    expect(h.stopCoordinator.mock.calls).toEqual([[AGT, 'the run has nothing left for it to do']])
+    expect(said(h, AGT)).toEqual([])
+  })
+})
+
 describe('dispatchOne — one ready Task placed on request (tasks dispatch)', () => {
   /** The Run is placed by nobody: its Job has no autoDispatch and the Run no coordinator, as a Run is
    *  once its coordinator has gone. The loop's own pass leaves it alone. */
@@ -1983,5 +2090,150 @@ describe('a conflict ahead of a Task an external agent works', () => {
     const q = h.state().gates.find((g) => g.taskId === 'tsk_x')?.question ?? ''
     expect(q).toContain('conflict in a.ts')
     expect(q).toContain('계정이 없습니다')
+  })
+})
+
+// task-delegate fix round 1, Important 1: a Run its coordinator made with run-create and drives from outside, with no
+// worktree, works where that coordinator's own worker-start lands ('current', the project folder). A delegated Task on
+// it is placed there too, through worker-start's own default, and the loop forks no Run worktree under the coordinator.
+describe('a delegated Task on a Run driven from outside with no worktree', () => {
+  const outside = (o: RigOpts = {}, job: Partial<Job> = {}) => {
+    const h = rig({ runWithoutWorktree: true, ...o })
+    const s = h.state()
+    h.setState({
+      ...s,
+      jobs: s.jobs.map((j) => ({ ...j, autoDispatch: undefined, ...job })),
+      runs: s.runs.map((r) => ({ ...r, externalCoordinatorSessionId: 'ext-coord' })),
+      tasks: s.tasks.map((t) => ({ ...t, hostPlaced: true }))
+    })
+    return h
+  }
+
+  it('starts in the current root through worker-start’s default, forks nothing, and a second waits for that folder', async () => {
+    const h = outside({ concurrency: 3 })
+    await h.loop.run()
+    await h.settle()
+    expect(h.forked).toEqual([])
+    expect(h.handled()).toEqual(['worker-start'])
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ taskId: 'tsk_1', worktree: 'current', runCwd: '/p' })
+    expect(h.state().runs[0].worktree).toBeUndefined()
+    // Two workers in one folder overwrite each other: the second waits for the first, as an external agent's Task does
+    expect(h.logs.some((l) => l.includes('task=tsk_2 waits') && l.includes('/p'))).toBe(true)
+  })
+
+  it('merges no dependency worktree into the project folder: the Run’s coordinator merges its own', async () => {
+    const h = outside()
+    const integrate = vi.fn(async () => ({ kind: 'clean' }) as never)
+    h.ctx.integrate = integrate
+    const s = h.state()
+    h.setState({
+      ...s,
+      tasks: [
+        task({ id: 'tsk_0', status: 'completed' }),
+        ...s.tasks.filter((t) => t.id !== 'tsk_1').map((t) => ({ ...t, deps: ['tsk_0'] }))
+      ],
+      dispatches: [
+        { id: 'dsp_0', taskId: 'tsk_0', provider: 'claude', accountId: 'accA', sessionId: 's-old', cwd: '/wt-coord', specPath: 'x', startedAt: NOW, endedAt: NOW, outcome: 'succeeded', workerState: 'ready', retained: false }
+      ]
+    })
+    await h.loop.run()
+    await h.settle()
+    expect(integrate).not.toHaveBeenCalled()
+    expect(h.forked).toEqual([])
+    expect(h.startWorker.mock.calls[0][0]).toMatchObject({ taskId: 'tsk_2', worktree: 'current' })
+  })
+
+  it('a Run Astera hands a coordinator, or one the app drives, still gets its Run worktree first', async () => {
+    const handed = outside({}, { coordinatorAccountId: 'accA' })
+    await handed.loop.run()
+    await handed.settle()
+    expect(handed.forked).toHaveLength(1)
+    expect(handed.handled().slice(0, 2)).toEqual(['run-worktree-set', 'worker-start'])
+    const app = outside({}, { autoDispatch: true })
+    await app.loop.run()
+    await app.settle()
+    expect(app.forked).toHaveLength(1)
+    expect(app.startWorker.mock.calls[0][0].worktree).toBe('/wt-forked')
+  })
+})
+
+// ACP chat coordinator Task 5: a chat coordinator is sent its Run's news as one turn while the chat is free
+describe('news to a chat coordinator', () => {
+  const CHAT = 'acp_00000000000a'
+  const chatRig = (answers: ('sent' | 'busy' | 'ended' | 'gone')[] = [], carried = false) => {
+    const h = rig({ coordinatorMail: true })
+    const s = h.state()
+    h.setState({ ...s, runs: s.runs.map((r) => ({ ...r, coordinatorSessionId: CHAT })) })
+    const sends: string[] = []
+    const queue = [...answers]
+    h.ctx.chat = {
+      isChat: (id) => id === CHAT,
+      send: async (_id, text) => {
+        sends.push(text)
+        return queue.shift() ?? 'sent'
+      },
+      carried: async () => carried
+    }
+    return { h, sends }
+  }
+
+  it('sends the batch as one turn when the chat is ready, then acks it', async () => {
+    const { h, sends } = chatRig()
+    await h.loop.nudge()
+    expect(sends).toHaveLength(1)
+    expect(sends[0]).toMatch(/^Astera: 1 new message for Run run_1/)
+    expect(h.state().deliveries[0].ackedAt).toBeDefined()
+    await h.loop.nudge()
+    expect(sends).toHaveLength(1)
+    expect(h.typed).toEqual([])
+  })
+
+  it('sends nothing while the chat works or shows a permission card, and sends it once when it is free', async () => {
+    const { h, sends } = chatRig()
+    h.ctx.sessionBusy = () => true
+    await h.loop.nudge()
+    await h.loop.nudge()
+    await h.loop.nudge()
+    expect(sends).toEqual([])
+    expect(h.state().deliveries).toEqual([])
+    h.ctx.sessionBusy = () => false
+    await h.loop.nudge()
+    expect(sends).toHaveLength(1)
+    expect(h.state().deliveries[0].ackedAt).toBeDefined()
+  })
+
+  it('a send refused because a person’s turn started first keeps the Delivery for the next pass', async () => {
+    const { h, sends } = chatRig(['busy', 'sent'])
+    await h.loop.nudge()
+    expect(h.state().deliveries[0].ackedAt).toBeUndefined()
+    await h.loop.nudge()
+    expect(h.state().deliveries[0].ackedAt).toBeDefined()
+    expect(sends).toHaveLength(2)
+    expect(sends[1]).toBe(sends[0])
+  })
+
+  it('a disconnected or closed chat keeps its news', async () => {
+    const { h } = chatRig(['ended'])
+    await h.loop.nudge()
+    const s = h.state()
+    expect(s.deliveries[0].ackedAt).toBeUndefined()
+    expect(s.messages.find((m) => m.id === 'msg_up')?.deliveryId).toBe(s.deliveries[0].id)
+  })
+
+  it('a batch already carried before a restart is acked without a second send', async () => {
+    const { h, sends } = chatRig([], true)
+    await h.loop.nudge()
+    expect(sends).toEqual([])
+    expect(h.state().deliveries[0].ackedAt).toBeDefined()
+  })
+
+  it('a terminal coordinator’s nudge is unchanged', async () => {
+    const { h, sends } = chatRig()
+    const s = h.state()
+    h.setState({ ...s, runs: s.runs.map((r) => ({ ...r, coordinatorSessionId: 'agt_0123456789ab' })) })
+    await h.loop.nudge()
+    expect(sends).toEqual([])
+    expect(h.typed[0]).toMatch(/unread message/)
   })
 })

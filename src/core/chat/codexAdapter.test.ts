@@ -536,3 +536,48 @@ describe('createCodexAdapter — a turn started elsewhere', () => {
     expect(a.state().error).toBeNull()
   })
 })
+
+describe('createCodexAdapter — /compact and /review', () => {
+  const THREAD = '01a0a6cb-43a2-7d71-994f-72e53764fbc1'
+  it('listCommands answers the two rows', async () => {
+    const { a } = await started()
+    expect(await a.listCommands?.()).toEqual([
+      { name: 'compact', description: 'summarize conversation to prevent hitting the context limit' },
+      { name: 'review', description: 'review my current changes and find issues' }
+    ])
+  })
+  it('exactly /compact starts a compaction, not a turn', async () => {
+    const { p, a } = await started()
+    const sending = a.send('  /compact ')
+    await tick()
+    const req = lastReq(p)
+    expect(req.method).toBe('thread/compact/start')
+    expect(req.params).toEqual({ threadId: THREAD })
+    p.feed(JSON.stringify({ id: req.id, result: {} }))
+    await sending
+    // nothing says a turn began, so the chat is not left "working"
+    expect(a.state().status).toBe('idle')
+  })
+  it('exactly /review starts a review of uncommitted changes and takes its turn id', async () => {
+    const { p, a } = await started()
+    const sending = a.send('/review')
+    await tick()
+    const req = lastReq(p)
+    expect(req.method).toBe('review/start')
+    expect(req.params).toEqual({ threadId: THREAD, target: { type: 'uncommittedChanges' } })
+    p.feed(JSON.stringify({ id: req.id, result: { turn: { id: 'rt1' }, reviewThreadId: THREAD } }))
+    await sending
+    expect(a.state().status).toBe('working')
+    void a.interrupt()
+    await tick()
+    expect(lastReq(p)).toMatchObject({ method: 'turn/interrupt', params: { threadId: THREAD, turnId: 'rt1' } })
+  })
+  it('/compact with more words is sent as text', async () => {
+    const { p, a } = await started()
+    void a.send('/compact please')
+    await tick()
+    const req = lastReq(p)
+    expect(req.method).toBe('turn/start')
+    expect(req.params.input).toEqual([{ type: 'text', text: '/compact please' }])
+  })
+})

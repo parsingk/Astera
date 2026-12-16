@@ -24,6 +24,7 @@ import { openMcpRuntimes, type McpRuntimes } from './remoteLink'
 import { hostSaysSandboxed, inAgentSession, rememberedSandboxed } from '../callerSandboxed'
 import { remoteTarget } from '../../core/remote/targets'
 import { resolveRuntime } from '../runtimes'
+import { MCP_COORDINATOR_COMMANDS } from '../../core/orchestration/mcpCoordinator'
 import { LIST_LIMIT, cursorOffset, orderAndCut } from './lists'
 import { registerPrompts, registerResources } from './resources'
 import { SESSION_TEXT_CAP, capSession, redactRows } from './sessionText'
@@ -112,6 +113,30 @@ const OUTPUT_TEXT: Record<string, readonly string[]> = {
   get_check_output: ['text'],
   get_task_output: ['lines']
 }
+
+/** The fields list_model_profiles answers of each profile, and its endpoint's address as `baseUrl` (model profiles design
+ *  3.7, fix round 1): named one by one, so a field the store gains later (a credential's reference) never reaches an MCP
+ *  client. The allowed endpoints are addresses alone. */
+const MODEL_PROFILE_FIELDS = ['id', 'name', 'agentProviderId', 'modelProviderId', 'modelId', 'status', 'allowInCollaboration'] as const
+
+export function mcpModelProfiles(body: unknown): { profiles: Array<Record<string, unknown>>; allowedEndpoints: string[] } {
+  const o = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {}
+  const profiles = (Array.isArray(o.profiles) ? o.profiles : [])
+    .filter((p): p is Record<string, unknown> => p !== null && typeof p === 'object' && !Array.isArray(p))
+    .map((p) => {
+      const out: Record<string, unknown> = {}
+      for (const k of MODEL_PROFILE_FIELDS) if (Object.hasOwn(p, k)) out[k] = p[k]
+      const baseUrl = (p.endpoint as { baseUrl?: unknown } | null | undefined)?.baseUrl
+      if (typeof baseUrl === 'string') out.baseUrl = baseUrl
+      return out
+    })
+  const allowedEndpoints = (Array.isArray(o.allowedEndpoints) ? o.allowedEndpoints : []).filter((e): e is string => typeof e === 'string')
+  return { profiles, allowedEndpoints }
+}
+
+/** A tool whose answer MCP names field by field itself, after the public allowlist (publicFor), which passes this one whole. */
+const TOOL_SHAPE: Record<string, (v: unknown) => unknown> = { list_model_profiles: mcpModelProfiles }
+const shapeForTool = (tool: string, v: unknown): unknown => (Object.hasOwn(TOOL_SHAPE, tool) ? TOOL_SHAPE[tool](v) : v)
 
 const redactOutput = (tool: string, v: unknown): unknown => {
   const keys = OUTPUT_TEXT[tool]
@@ -262,6 +287,10 @@ async function sessionKind(link: HostLink, t: ToolDef, id: unknown): Promise<str
   return typeof session?.kind === 'string' ? session.kind : undefined
 }
 
+/** A link whose every call is marked as made for a `tools/call`, so the Host can tell a tool's use from the reads a resources
+ *  listing makes when a client connects (the first-turn warning of a chat coordinator). */
+const asToolCalls = (l: HostLink): HostLink => ({ call: (cmd, args, request) => l.call(cmd, args, request, { tool: true }), close: () => l.close() })
+
 /** The one read path under a tool and a resource (MCP P2-A), so they cannot drift: the Host call, the
  *  refusal mapped to its CLI code, then the public allowlist, the check-output drop and the redaction.
  *  `tool` names the tool whose result this is, for the output redaction that is per tool. */
@@ -274,7 +303,7 @@ export async function hostRead(link: HostLink, cmd: string, tool: string, args: 
   if ('code' in r) return { ok: false, code: r.code, message: r.message }
   if (r.status < 200 || r.status >= 300)
     return { ok: false, code: bodyCodeOf(r.body) ?? codeForStatus(r.status), message: refusalMessage(r.status, r.body), body: r.body }
-  return { ok: true, shaped: redactOutput(tool, redact(dropCheckOutput(publicFor(cmd, r.body)))), replayed: r.replayed === true }
+  return { ok: true, shaped: redactOutput(tool, redact(dropCheckOutput(shapeForTool(tool, publicFor(cmd, r.body))))), replayed: r.replayed === true }
 }
 
 async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown>, memory: WaitMemory): Promise<CallToolResult> {
@@ -300,14 +329,20 @@ async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown
   // create_task without an accountId runs on the Job's coordinator account, the default the
   // coordinator's own planning brief uses. jobs-get takes a Job id or a Run id. An agent profile, the Task's own or
   // its Job's, gives the accounts instead, and the Host copies them (Agent Profiles design §6). An external agent (Phase 5
-  // A1) works the Task instead of accounts, so none is defaulted.
+  // A1) works the Task instead of accounts, so none is defaulted. A Job an agent coordinates (release step 2) has no
+  // coordinator account: its worker account is the default.
   if (t.name === 'create_task' && input.accountId === undefined && input.agentProfileId === undefined && input.externalAgentId === undefined) {
     const job = await link.call('jobs-get', { id: input.jobId ?? input.runId })
     if ('code' in job) return errorResult(job.code, job.message, 'jobs-get')
     if (job.status !== 200)
       return errorResult(codeForStatus(job.status), refusalMessage(job.status, job.body), 'jobs-get', job.body)
-    const { coordinatorAccountId: account, agentProfileId: profile } = job.body as { coordinatorAccountId?: unknown; agentProfileId?: unknown }
+    const { coordinatorAccountId, workerAccountId, agentProfileId: profile } = job.body as {
+      coordinatorAccountId?: unknown
+      workerAccountId?: unknown
+      agentProfileId?: unknown
+    }
     if (typeof profile !== 'string') {
+      const account = typeof coordinatorAccountId === 'string' ? coordinatorAccountId : workerAccountId
       if (typeof account !== 'string')
         return errorResult('INVALID_ARGUMENTS', 'accountId is required: this Job has no coordinator account to default to')
       args = { ...input, accountId: account }
@@ -319,6 +354,7 @@ async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown
   // MCP session starts in a registered project's root.
   if (
     t.name === 'create_job' ||
+    t.name === 'start_run' ||
     t.name === 'create_session' ||
     ((t.name === 'list_jobs' || t.name === 'list_sessions') && input.projectId !== undefined)
   ) {
@@ -376,8 +412,10 @@ async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown
         )
     }
   }
-  const read = await hostRead(link, t.cmd, t.name, t.args(args), typeof input.requestId === 'string' ? input.requestId : undefined)
-  if (!read.ok) return errorResult(read.code, read.message, t.cmd, read.body)
+  // The command this input reads: list_agents given an agent reads that one agent (ToolDef.cmdFor)
+  const cmd = t.cmdFor?.(args) ?? t.cmd
+  const read = await hostRead(link, cmd, t.name, t.args(args), typeof input.requestId === 'string' ? input.requestId : undefined)
+  if (!read.ok) return errorResult(read.code, read.message, cmd, read.body)
   const { shaped, replayed } = read
   // A list tool orders its rows and cuts the page the cursor names (lists.ts); `truncated`, `total`
   // and `nextCursor` sit beside the list.
@@ -388,9 +426,9 @@ async function runTool(link: HostLink, t: ToolDef, input: Record<string, unknown
   // MCP structured content is an object: a list goes under its name, as in the CLI's `data`.
   let data =
     cut === null
-      ? dataFor(t.cmd, shaped)
+      ? dataFor(cmd, shaped)
       : {
-          ...dataFor(t.cmd, cut.list),
+          ...dataFor(cmd, cut.list),
           ...(cut.truncated ? { truncated: true, total: cut.total } : {}),
           ...(cut.nextCursor !== undefined ? { nextCursor: cut.nextCursor } : {})
         }
@@ -460,10 +498,14 @@ async function runtimeTool(runtimes: McpRuntimes | undefined, t: ToolDef, input:
  *  is the third check, there. */
 async function linkForCall(a: { link: HostLink; runtimes?: McpRuntimes }, t: ToolDef, input: Record<string, unknown>): Promise<HostLink | CallToolResult> {
   if (typeof input.runtimeId !== 'string') return a.link
-  if (remoteTarget(t.cmd) === 'no')
+  const cmd = t.cmdFor?.(input) ?? t.cmd
+  // The chat that coordinates a Run is on this computer: a Runtime's Host cannot tell which chat calls it
+  if (MCP_COORDINATOR_COMMANDS.has(cmd))
+    return errorResult('RUNTIME_CAPABILITY_MISSING', `${t.name} works on this computer only: it needs the chat that coordinates the Run`)
+  if (remoteTarget(cmd) === 'no')
     return errorResult('RUNTIME_CAPABILITY_MISSING', `${t.name} works on this machine only; leave runtimeId out`)
   if (!a.runtimes) return errorResult('RUNTIME_CAPABILITY_MISSING', 'this MCP server reaches no paired Runtime')
-  const refused = await a.runtimes.refusal(t.cmd, input)
+  const refused = await a.runtimes.refusal(cmd, input)
   if (refused !== null) return errorResult('PERMISSION_DENIED', refused)
   const link = await a.runtimes.linkFor(input.runtimeId)
   if ('code' in link) return errorResult(link.code, link.message)
@@ -497,7 +539,7 @@ export function createMcpServer(a: { link: HostLink; version: string; log(m: str
           chosen === null
             ? await runtimeTool(a.runtimes, t, input)
             : isLink(chosen)
-              ? await runTool(chosen, t, input, memory)
+              ? await runTool(asToolCalls(chosen), t, input, memory)
               : chosen
         if (a.debug) a.log(`${t.name}: ${result.isError ? errorCodeOf(result) : 'ok'}`)
         return result
@@ -573,10 +615,10 @@ export async function serveMcp(a: {
   let idle: () => void = () => {}
   /** A link whose calls count toward the drain: this machine's Host's, and each paired Runtime's (review M8). */
   const counted = (l: HostLink): HostLink => ({
-    async call(cmd, args, request) {
+    async call(cmd, args, request, opts) {
       inFlight++
       try {
-        return await l.call(cmd, args, request)
+        return await l.call(cmd, args, request, opts)
       } finally {
         inFlight--
         if (inFlight === 0) idle()

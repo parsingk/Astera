@@ -68,6 +68,8 @@ export function extensionPaths(profileDir: string): ExtensionPaths {
 export interface ProfilePaths {
   /** The Agent Profiles: `{ version, profiles }`. */
   agentProfiles: string
+  /** The model profiles (OpenCode + Ollama): `{ version, profiles, allowedEndpoints }`. */
+  modelProfiles: string
   /** The agent profile each conversation ran as, by the provider's conversation id: `{ version, conversations }`. */
   agentProfileConversations: string
   /** Observe mode's rules and the mode itself: `{ version, mode, rules, otherwise }`. Not `policy.json`, which is the
@@ -95,11 +97,23 @@ export interface ProfilePaths {
   /** When this release first ran on the profile (lifecycle plan ruling 2): `{ version, since }`, the start of every
    *  history it began recording. */
   findingsHistory: string
+  /** The ACP conversation sessions' folder: `registry.json`, the local `runtime-id` and one journal per session. */
+  acpSessions: string
+  /** The agent terminal sessions' folder (S5b): `registry.json`, the agy status capture script and one folder per session
+   *  (its agy settings or OpenCode config folder, and its `status.json`). */
+  agentTerminals: string
+  /** The owner-only secret store of registered agents: trust key and fingerprints, secret environment values. */
+  agentSecrets: string
+  /** What main's startup search found for each agent program: `{ version, searchedAt, programs }`, written by main alone. */
+  agentSearch: string
+  /** What the Host's checks of each registered agent found: `{ version, checks }`, written by the Host alone. */
+  agentChecks: string
 }
 
 export function profilePaths(profileDir: string): ProfilePaths {
   return {
     agentProfiles: path.join(profileDir, 'agent-profiles.json'),
+    modelProfiles: path.join(profileDir, 'model-profiles.json'),
     agentProfileConversations: path.join(profileDir, 'agent-profile-conversations.json'),
     auditPolicy: path.join(profileDir, 'audit-policy.json'),
     auditRecords: path.join(profileDir, 'audit'),
@@ -110,6 +124,11 @@ export function profilePaths(profileDir: string): ProfilePaths {
     extensionUses: path.join(profileDir, 'extension-uses'),
     enforceEvents: path.join(profileDir, 'enforce'),
     findingsIgnored: path.join(profileDir, 'findings-ignored.json'),
-    findingsHistory: path.join(profileDir, 'findings-history.json')
+    findingsHistory: path.join(profileDir, 'findings-history.json'),
+    acpSessions: path.join(profileDir, 'acp-sessions'),
+    agentTerminals: path.join(profileDir, 'agent-terminals'),
+    agentSecrets: path.join(profileDir, 'agent-secrets'),
+    agentSearch: path.join(profileDir, 'agent-search.json'),
+    agentChecks: path.join(profileDir, 'agent-checks.json')
   }
 }

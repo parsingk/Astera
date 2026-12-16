@@ -29,7 +29,9 @@ export const RUN_ID_ARG: Record<string, string> = {
   'runs-changed-files': 'runId',
   'runs-diff': 'runId',
   // G7a final review M3: carrying a Run through GitHub again pushes its branch
-  'runs-reconverge': 'id'
+  'runs-reconverge': 'id',
+  // Universal agents Task 18: the New Task form reads who may review a Task of its Run
+  'agents-eligible': 'run'
 }
 export const TASK_ID_ARG: Record<string, string[]> = {
   'task-update': ['id'],
@@ -78,7 +80,8 @@ export function ownerMismatchOf(
   const named = runKey ? strArg(runKey) : null
   const runId = named ? (resolveRunId(state, named) ?? named) : null
   if (runId) {
-    if (!state.runs.some((r) => r.id === runId)) return null
+    // Neither a Run nor a Job (a Job with no Run yet is a project's too): the command's own not-found answer
+    if (!state.runs.some((r) => r.id === runId) && !state.jobs.some((j) => j.id === runId)) return null
     return runBelongs(runId) ? null : `run ${runId} does not belong to ${project}`
   }
 

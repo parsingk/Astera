@@ -6,7 +6,7 @@ import { ownerMismatchOf } from './ownerCheck'
 import type { OrchState } from './state'
 
 const state = {
-  jobs: [{ id: 'job_mine' }, { id: 'job_theirs' }],
+  jobs: [{ id: 'job_mine' }, { id: 'job_theirs' }, { id: 'job_unrun_mine' }, { id: 'job_unrun_theirs' }],
   runs: [
     { id: 'run_mine', jobId: 'job_mine', ordinal: 1 },
     { id: 'run_theirs', jobId: 'job_theirs', ordinal: 1 }
@@ -21,7 +21,7 @@ const state = {
     { id: 'gat_theirs', taskId: 'tsk_theirs', kind: 'github-ci-outside' }
   ]
 } as unknown as OrchState
-const owned = new Set(['run_mine'])
+const owned = new Set(['run_mine', 'job_unrun_mine'])
 const check = (cmd: string, args: Record<string, unknown>): string | null => ownerMismatchOf(state, 'D:/mine', owned, cmd, args)
 
 describe('ownerMismatchOf', () => {
@@ -54,5 +54,22 @@ describe('ownerMismatchOf', () => {
     expect(check('gate-resolve', { id: 'gat_none', resolution: 'wait' })).toBe(null)
     expect(check('runs-reconverge', { id: 'run_theirs' })).toBe('run run_theirs does not belong to D:/mine')
     expect(check('runs-reconverge', { id: 'run_mine' })).toBe(null)
+  })
+
+  // Universal agents Task 18: the New Task form reads who may review a Task of the Run it shows
+  it('refuses reading who may review in another project’s Run', () => {
+    expect(check('agents-eligible', { run: 'run_theirs', role: 'reviewer' })).toBe('run run_theirs does not belong to D:/mine')
+    expect(check('agents-eligible', { run: 'job_theirs', role: 'reviewer' })).toBe('run run_theirs does not belong to D:/mine')
+    expect(check('agents-eligible', { run: 'run_mine', role: 'reviewer' })).toBe(null)
+  })
+
+  // A Job with no Run yet is no Run id, but it is still a project's: another project's is refused, the caller's allowed
+  it('refuses another project’s unrun Job and allows the caller’s own, for task-create and agents-eligible', () => {
+    expect(check('task-create', { runId: 'job_unrun_theirs' })).toBe('run job_unrun_theirs does not belong to D:/mine')
+    expect(check('task-create', { runId: 'job_unrun_mine' })).toBe(null)
+    expect(check('agents-eligible', { run: 'job_unrun_theirs' })).toBe('run job_unrun_theirs does not belong to D:/mine')
+    expect(check('agents-eligible', { run: 'job_unrun_mine' })).toBe(null)
+    // an id that is neither a Run nor a Job stays the command's own error
+    expect(check('task-create', { runId: 'job_none' })).toBe(null)
   })
 })

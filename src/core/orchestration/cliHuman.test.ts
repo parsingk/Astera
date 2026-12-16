@@ -183,6 +183,13 @@ describe('humanFor', () => {
     expect(humanFor('agent-profiles-delete', { id: 'ap_1', name: 'Reviewer', deleted: true })).toContain('ap_1')
   })
 
+  it('prints one line a model profile, with archived ones marked', () => {
+    const p = (name: string, status: string) => ({ name, status, modelProviderId: 'ollama', modelId: 'qwen3:4b', endpoint: { baseUrl: 'http://127.0.0.1:11434' } })
+    expect(humanFor('model-profiles-list', { profiles: [p('Qwen', 'active'), p('Old', 'archived')], allowedEndpoints: [] })).toBe(
+      ['Qwen  ollama · qwen3:4b · http://127.0.0.1:11434', 'Old  ollama · qwen3:4b · http://127.0.0.1:11434  [archived]'].join(String.fromCharCode(10))
+    )
+  })
+
   // Phase 3 Part 1: what a repair request did, or would do
   it('tasks repair says the attempt it opened, or how the Task would take one', () => {
     expect(humanFor('tasks-repair', { taskId: 't1', via: 'reopen', repairDispatchId: 'dsp_2', asked: 3 })).toBe('asked task t1 to fix 3 findings (attempt dsp_2)')
@@ -371,6 +378,29 @@ describe('humanFor', () => {
     expect(out).toBe(['id        run_1', 'ordinal   2', 'progress  1/4'].join('\n'))
   })
 
+  // Model profiles Task 9 (design 3.9): a Run's external usage, one line per agent, model, profile and runtime; a run on
+  // no profile says unknown, never another model
+  it('runs get prints the external usage under the fields, one line per agent and model', () => {
+    const out = humanFor('runs-get', {
+      id: 'run_1',
+      ordinal: 2,
+      externalUsage: [
+        { agentId: 'ext_a', modelProviderId: 'ollama', modelId: 'gpt-oss:20b', modelProfileId: 'mp_0123456789ab', runtimeId: 'local', billingKind: 'local', attempts: 2, tokens: { input: 10, output: 2, total: 12 }, costs: [{ currency: 'USD', amount: 0.75 }] },
+        { agentId: 'ext_b', modelProviderId: 'unknown', modelId: null, modelProfileId: null, runtimeId: 'local', billingKind: 'unknown', attempts: 1 }
+      ]
+    })
+    expect(out).toBe(
+      [
+        'id       run_1',
+        'ordinal  2',
+        '',
+        'external usage:',
+        '  ext_a  ollama · gpt-oss:20b  mp_0123456789ab  local  2 attempts  input 10, output 2, total 12  USD 0.75',
+        '  ext_b  unknown               -                local  1 attempt'
+      ].join('\n')
+    )
+  })
+
   // features 는 배열이다 — fields() 가 객체를 다루는 자리(단건 칸)를 그대로 타므로 [object
   // Object] 가 아니라 읽을 수 있는 모양으로 나와야 한다.
   it('host status 는 배열 칸(features)도 읽을 수 있게 편다', () => {
@@ -499,6 +529,139 @@ describe('humanFor', () => {
       ['id            job_1', 'pendingStart  true'].join('\n')
     )
     expect(humanFor('tasks-add', { id: 't1', status: 'ready' })).toBe(['id      t1', 'status  ready'].join('\n'))
+  })
+
+  // Universal agents Task 10: the Task as tasks add prints it, then who places it
+  it('tasks delegate prints its Task, then who places it or that its key made it before', () => {
+    expect(humanFor('tasks-delegate', { task: { id: 't1', status: 'ready' }, placedBy: 'astera' })).toBe(['id      t1', 'status  ready', 'Astera places it'].join('\n'))
+    expect(humanFor('tasks-delegate', { task: { id: 't1' }, deduplicated: true })).toBe(['id  t1', 'delegated before with this key: nothing was started'].join('\n'))
+    expect(quietFor({ task: { id: 't1' }, placedBy: 'astera' }, 'tasks-delegate')).toBe('t1')
+  })
+
+  // Universal agents Task 12: the Task, then the revision it is on now or that its key made it before
+  it('tasks revise prints its Task, then the revision it was sent back as or that its key made it before', () => {
+    expect(humanFor('tasks-revise', { task: { id: 't1', status: 'ready' }, revision: 2 })).toBe(['id      t1', 'status  ready', 'sent back as revision 2'].join('\n'))
+    expect(humanFor('tasks-revise', { task: { id: 't1' }, revision: 2, deduplicated: true })).toBe(['id  t1', 'revised before with this key: still revision 2, nothing changed'].join('\n'))
+    // A Run a person drives by hand: the note says the next attempt is theirs to start
+    expect(humanFor('tasks-revise', { task: { id: 't1' }, revision: 2, placedBy: 'hand', note: 'start it by hand' })).toBe(['id  t1', 'sent back as revision 2', 'start it by hand'].join('\n'))
+    expect(quietFor({ task: { id: 't1' }, revision: 2 }, 'tasks-revise')).toBe('t1')
+  })
+
+  // Universal agents Task 13: the Task, then who reviews it, how it stands to the worker, and whether it starts now
+  it('tasks review prints its Task, then the reviewer with its independence label and whether the review starts now', () => {
+    const independence = { sameAgent: false, sameProvider: false, label: 'cross-agent' }
+    expect(humanFor('tasks-review', { task: { id: 't1', status: 'reviewing' }, review: { reviewer: 'acc_x1', independence } })).toBe(
+      ['id      t1', 'status  reviewing', 'reviewer acc_x1 (cross-agent): the review starts now'].join('\n')
+    )
+    expect(humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'ext_0000000b', independence, queued: true } })).toBe(
+      ['id  t1', 'reviewer ext_0000000b (cross-agent): it takes the review still to come'].join('\n')
+    )
+    expect(humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'acc_x1', independence }, placedBy: 'hand', note: 'start it by hand' })).toBe(
+      ['id  t1', 'reviewer acc_x1 (cross-agent): the review starts now', 'start it by hand'].join('\n')
+    )
+    expect(quietFor({ task: { id: 't1' }, review: { reviewer: 'acc_x1', independence } }, 'tasks-review')).toBe('t1')
+  })
+
+  // Model profiles design 3.11 and the person's ruling 26: the model word beside the label only when a model profile is in
+  // the review, the work's (the Task's `modelProfileId`, which each attempt's Dispatch records its binding from) or the
+  // reviewer's (its `reviewer.modelProfileId`). A review where neither side runs on one prints the line from before the
+  // feature, and a Host from before it prints the label alone; the JSON keeps `independence.model` on every review
+  it('tasks review says whether the reviewer runs a different model beside the label, when a model profile is in the review', () => {
+    const independence = { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'different-model' }
+    const work = { id: 't1', modelProfileId: 'mp_0123456789ab' }
+    expect(humanFor('tasks-review', { task: work, review: { reviewer: 'ext_0000000b', independence } })).toBe(
+      ['id              t1', 'modelProfileId  mp_0123456789ab', 'reviewer ext_0000000b (cross-agent, different-model): the review starts now'].join('\n')
+    )
+    const unknown = { ...independence, model: 'model-unknown' }
+    const byProfile = { id: 't1', reviewer: { agentId: 'ext_0000000b', modelProfileId: 'mp_0123456789ab' } }
+    expect(humanFor('tasks-review', { task: byProfile, review: { reviewer: 'ext_0000000b', independence: unknown, queued: true } })).toContain(
+      'reviewer ext_0000000b (cross-agent, model-unknown): it takes the review still to come'
+    )
+    const same = { ...independence, model: 'same-model' }
+    expect(humanFor('tasks-review', { task: work, review: { reviewer: 'ext_0000000b', independence: same } })).toContain('reviewer ext_0000000b (cross-agent, same-model): the review starts now')
+  })
+
+  it('a review with no model profile on either side (Claude to Codex) prints the line from before model profiles', () => {
+    const independence = { sameAgent: false, sameProvider: false, label: 'cross-agent', model: 'different-model' }
+    const task = { id: 't1', status: 'reviewing', reviewer: { accountIds: ['acc_x1'] } }
+    const before = humanFor('tasks-review', { task, review: { reviewer: 'acc_x1', independence: { sameAgent: false, sameProvider: false, label: 'cross-agent' } } })
+    expect(humanFor('tasks-review', { task, review: { reviewer: 'acc_x1', independence } })).toBe(before)
+    expect(before).toContain('reviewer acc_x1 (cross-agent): the review starts now')
+    // An external agent on no model profile, reviewed by one on none: no word either
+    expect(humanFor('tasks-review', { task: { id: 't1', reviewer: { agentId: 'ext_0000000b' } }, review: { reviewer: 'ext_0000000b', independence: { ...independence, model: 'model-unknown' } } })).toContain(
+      'reviewer ext_0000000b (cross-agent): the review starts now'
+    )
+    // A refusal for a different model still says its reason
+    const refused = humanFor('tasks-review', { task: { id: 't1' }, review: { reviewer: 'acc_x2', independence: { ...independence, model: 'model-unknown' }, modelRefusal: 'the reviewer runs the same model as the work, or its model is unknown (model-unknown), and this review requires a different model.' } })
+    expect(refused).toBe(
+      [
+        'id  t1',
+        'reviewer acc_x2 (cross-agent): the review starts now',
+        'the review will be refused when it starts: the reviewer runs the same model as the work, or its model is unknown (model-unknown), and this review requires a different model.'
+      ].join('\n')
+    )
+  })
+
+  // Universal agents Task 14: the Task, whether its stop was seen, and the Tasks it leaves waiting
+  it('tasks cancel prints the Task, whether the stop was seen, and the Tasks left pending; quiet prints its id', () => {
+    const at = '2026-12-10T00:00:00.000Z'
+    expect(humanFor('tasks-cancel', { task: { id: 't1', status: 'failed' }, cancelled: { by: 'person', at, confirmed: true }, dependents: ['t2', 't3'] })).toBe(
+      ['id      t1', 'status  failed', 'cancelled: the stop was seen', 'left pending: t2, t3'].join('\n')
+    )
+    expect(humanFor('tasks-cancel', { task: { id: 't1' }, cancelled: { by: 'person', at, confirmed: false }, dependents: [] })).toBe(
+      ['id  t1', 'cancelled: the stop is not confirmed yet, so its work may still be running (tasks result says unknown until it is)'].join('\n')
+    )
+    expect(humanFor('tasks-cancel', { task: { id: 't1' }, cancelled: { by: 'sess_c', at, confirmed: true }, dependents: [], repeated: true })).toBe(
+      ['id  t1', `cancelled before, by sess_c at ${at}; cancelled: the stop was seen`].join('\n')
+    )
+    expect(quietFor({ task: { id: 't1' }, cancelled: { by: 'person', at, confirmed: true }, dependents: ['t2'] }, 'tasks-cancel')).toBe('t1')
+  })
+
+  // Universal agents Task 19: a header, a row per pair with its status, the kinds of record that show it ran and why it is
+  // blocked, then the pair tallies (a pair may count as both kinds) and each role's. A pair with no record reads
+  // unverified: nothing is called verified or supported without one
+  it('agents matrix prints a row per pair under a header, then the tallies of the pairs and of each role', () => {
+    const roles = {
+      coordinator: { eligible: 2, realAccount: 2, contract: 0, unverified: 0 },
+      worker: { eligible: 3, realAccount: 2, contract: 1, unverified: 0 },
+      reviewer: { eligible: 3, realAccount: 2, contract: 0, unverified: 1 }
+    }
+    const data = {
+      pairs: [
+        { coordinator: 'claude', worker: 'codex', status: 'eligible', reasons: {}, verified: 'real-account', records: ['contract', 'real-account'] },
+        { coordinator: 'claude', worker: 'opencode', status: 'eligible', reasons: {}, verified: 'contract', records: ['contract'] },
+        { coordinator: 'codex', worker: 'claude', status: 'eligible', reasons: {}, verified: 'none', records: [] },
+        { coordinator: 'opencode', worker: 'claude', status: 'blocked', reason: 'coordinator: no tools', reasons: { coordinator: 'no tools' }, verified: 'none', records: [] }
+      ],
+      triples: [{ coordinator: 'claude', worker: 'codex', reviewer: 'claude', independence: 'cross-agent', verified: 'none', records: [] }],
+      counts: { eligiblePairs: 3, contractPassed: 2, realPassed: 1, unverified: 1 },
+      roles
+    }
+    const tallies = [
+      'eligible coordinators: 2 (real-account 2, contract 0, unverified 0)',
+      'eligible workers: 3 (real-account 2, contract 1, unverified 0)',
+      'eligible reviewers: 3 (real-account 2, contract 0, unverified 1)'
+    ]
+    expect(humanFor('agents-matrix', data)).toBe(
+      [
+        'coordinator  worker    status    ran                     reason',
+        'claude       codex     eligible  contract, real-account',
+        'claude       opencode  eligible  contract',
+        'codex        claude    eligible  unverified',
+        'opencode     claude    blocked   unverified              coordinator: no tools',
+        '',
+        'eligible pairs: 3 (real-account 1, contract 2, unverified 1; a pair may count as both kinds); blocked: 1',
+        ...tallies,
+        'triples with a reviewer: 1 (in the JSON output)'
+      ].join('\n')
+    )
+    const unrecorded = humanFor('agents-matrix', { ...data, pairs: data.pairs.slice(2), counts: { eligiblePairs: 1, contractPassed: 0, realPassed: 0, unverified: 1 } })!
+    expect(unrecorded).not.toMatch(/\bverified\b|supported/)
+    // The rows claim no run; only the tallies name the kinds
+    expect(unrecorded.split('\n\n')[0]).not.toMatch(/real-account|contract/)
+    expect(humanFor('agents-matrix', { pairs: [], triples: [], counts: { eligiblePairs: 0, contractPassed: 0, realPassed: 0, unverified: 0 }, roles })).toBe(
+      ['(no agents)', '', 'eligible pairs: 0 (real-account 0, contract 0, unverified 0; a pair may count as both kinds); blocked: 0', ...tallies, 'triples with a reviewer: 0 (in the JSON output)'].join('\n')
+    )
   })
 
   // One row per Task, and the failure under it: the summary is what a person reads the command for.
@@ -677,6 +840,50 @@ describe('humanFor', () => {
     )
   })
 
+  // Model profiles (Task 5): an OpenCode session started on a model profile says its model after its title, and a read of
+  // one says it on its first line; every other row and read prints as before
+  describe('a session on a model profile', () => {
+    const model = {
+      profileId: 'mp_0123456789ab',
+      revision: 2,
+      name: 'GPT OSS',
+      modelProviderId: 'ollama',
+      modelId: 'gpt-oss:20b',
+      baseUrl: 'http://127.0.0.1:11434',
+      runtimeId: 'local',
+      billingKind: 'local',
+      authKind: 'local-no-auth'
+    }
+
+    it('sessions list puts the model after the title, and a Claude row is as it was', () => {
+      expect(
+        humanFor('sessions-list', {
+          sessions: [
+            { id: 'agt_1', kind: 'terminal', title: 'build', alive: true, state: 'working', model },
+            { id: 's1', kind: 'terminal', title: 'repo', alive: true, state: 'working' }
+          ]
+        })
+      ).toBe(['ALIVE  working  agt_1  terminal  -  build [ollama · gpt-oss:20b]', 'ALIVE  working  s1     terminal  -  repo'].join('\n'))
+    })
+
+    it('sessions list gives a row with no title the model alone, with no space before it', () => {
+      for (const title of [null, '', undefined])
+        expect(humanFor('sessions-list', { sessions: [{ id: 'agt_1', kind: 'terminal', title, alive: true, state: 'working', model }] }), String(title)).toBe(
+          'ALIVE  working  agt_1  terminal  -  [ollama · gpt-oss:20b]'
+        )
+    })
+
+    it('sessions read starts with the model line, for a terminal and a chat', () => {
+      expect(humanFor('sessions-read', { id: 'agt_1', kind: 'terminal', alive: true, model, screen: ['c'], scrollback: ['a'] })).toBe(
+        'model: GPT OSS (ollama · gpt-oss:20b)\na\nc'
+      )
+      expect(humanFor('sessions-read', { id: 'acp_1', kind: 'chat', alive: true, model, turns: [{ role: 'user', text: 'hi', tools: [] }] })).toBe(
+        'model: GPT OSS (ollama · gpt-oss:20b)\nuser:\n  hi'
+      )
+      expect(humanFor('sessions-read', { id: 'acp_1', kind: 'chat', alive: true, model, turns: [] })).toBe('model: GPT OSS (ollama · gpt-oss:20b)\n(no turns yet)')
+    })
+  })
+
   // 읽으라고 부른 것이므로 화면 그대로다 — 표로 싸면 사람이 읽으려던 것을 가린다.
   it('sessions read 는 화면 글 그대로, sessions send 는 단건이다', () => {
     // 위의 줄들이 먼저, 그 아래 화면 — 터미널에서 보던 순서다.
@@ -751,6 +958,13 @@ describe('quietFor', () => {
   it('id 가 없으면 아무것도 내지 않는다', () => {
     expect(quietFor({ running: true, jobs: 3 })).toBe('')
     expect(quietFor({ cli: '1.0.0', app: null })).toBe('')
+  })
+
+  // Universal agents Task 6: an agent's id is its agentId, the value `agents inspect --agent` takes
+  it('agents list prints each agentId', () => {
+    expect(quietFor({ agents: [{ agentId: 'claude', instances: [{ kind: 'account' }] }, { agentId: 'custom.ext_00c0ffee', instances: [{ kind: 'external', id: 'ext_00c0ffee' }] }] }, 'agents-list')).toBe(
+      'claude\ncustom.ext_00c0ffee'
+    )
   })
 })
 

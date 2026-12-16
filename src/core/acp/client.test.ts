@@ -5,7 +5,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { nodeProcFactory } from '../sessions/nodeProcFactory'
 import type { ProcLike } from '../sessions/proc'
-import { openAcpSession, AcpFailure, CANCEL_WAIT_MS, SET_MODE_TIMEOUT_MS, TURN_TEXT_MAX, type AcpSession } from './client'
+import { openAcpSession, AcpFailure, CANCEL_WAIT_MS, SET_MODE_TIMEOUT_MS, TURN_TEXT_MAX, watchExit, type AcpSession } from './client'
+import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
+import { fakeAgent } from './__fixtures__/fakeAcpV1.js'
 
 const FAKE = fileURLToPath(new URL('./__fixtures__/fakeAgent.mjs', import.meta.url))
 
@@ -195,6 +197,62 @@ describe('openAcpSession over a scripted process', () => {
     s.close()
   })
 
+  // Universal agents Task 21c: what an external agent reports about its own usage, as it reports it
+  describe('usage', () => {
+    const turnWith = async (updates: Array<Record<string, unknown>>, result: Record<string, unknown> = { stopReason: 'end_turn' }) => {
+      let cb: (line: string) => void = () => {}
+      const say = (msg: Record<string, unknown>): void => cb(JSON.stringify({ jsonrpc: '2.0', ...msg }))
+      const proc: ProcLike = {
+        pid: 1,
+        onLine: (c) => {
+          cb = c
+        },
+        onExit: () => {},
+        write: (line) => {
+          const m = JSON.parse(line) as { id?: number; method: string }
+          if (m.id === undefined) return
+          setImmediate(() => {
+            if (m.method === 'initialize') return say({ id: m.id, result: INIT })
+            if (m.method === 'session/new') return say({ id: m.id, result: { sessionId: 's9' } })
+            for (const update of updates) say({ method: 'session/update', params: { sessionId: 's9', update } })
+            say({ id: m.id, result: result })
+          })
+        },
+        kill: () => {}
+      }
+      const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {} })
+      const turn = await bounded(s.prompt('x'))
+      s.close()
+      return turn
+    }
+
+    it('keeps the last usage_update of the turn: context used and size, and the cost with its currency', async () => {
+      const turn = await turnWith([
+        { sessionUpdate: 'usage_update', used: 100, size: 1000 },
+        { sessionUpdate: 'usage_update', used: 250, size: 1000, cost: { amount: 0.0123, currency: 'USD' } }
+      ])
+      expect(turn.usage).toEqual({ context: { used: 250, size: 1000 }, cost: { amount: 0.0123, currency: 'USD' } })
+    })
+
+    it('reads the token counts a prompt response carries', async () => {
+      const turn = await turnWith([], { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14, thoughtTokens: 2, cachedReadTokens: 6 } })
+      expect(turn.usage).toEqual({ tokens: { input: 10, output: 4, total: 14, thought: 2, cachedRead: 6 } })
+    })
+
+    it('lastTurnUsage keeps what a turn reported when it never answered (the process exits mid-turn)', async () => {
+      const { s } = await open('exit-mid-turn', ['--usage-update'])
+      expect(s.lastTurnUsage()).toBeUndefined()
+      await failureOf(s.prompt('x'))
+      expect(s.lastTurnUsage()).toEqual({ context: { used: 500, size: 1000 }, cost: { amount: 0.42, currency: 'USD' } })
+    })
+
+    it('records nothing, not zeros, when the agent reported no usage or a malformed one', async () => {
+      expect(await turnWith([])).not.toHaveProperty('usage')
+      const bad = await turnWith([{ sessionUpdate: 'usage_update', used: 'many', size: -1, cost: { amount: 'x' } }], { stopReason: 'end_turn', usage: { inputTokens: -3 } })
+      expect(bad).not.toHaveProperty('usage')
+    })
+  })
+
   it('cancel with no turn in flight sends nothing and resolves at once', async () => {
     const { proc, written } = scripted((m) => (m.method === 'initialize' ? INIT : { sessionId: 's9' }))
     const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {} })
@@ -225,7 +283,7 @@ describe('openAcpSession over the fake agent', () => {
   it('runs a turn: agent info from initialize, the chunks joined, the stop reason', async () => {
     const { s } = await open('approve')
     expect(s.agent).toEqual({ name: 'fake-agent', title: 'Fake Agent', version: '0.0.1' })
-    await expect(bounded(s.prompt('review this'))).resolves.toEqual({ stopReason: 'end_turn', text: 'APPROVE', finalText: 'APPROVE' })
+    await expect(bounded(s.prompt('review this'))).resolves.toEqual({ stopReason: 'end_turn', text: 'APPROVE', finalText: 'APPROVE', usage: { tokens: { input: 1, output: 1 } } })
   })
 
   it('prints the --message text as the final message', async () => {
@@ -373,6 +431,31 @@ describe('openAcpSession over the fake agent', () => {
     const f = await failureOf(openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {}, timeouts: { newSessionMs: 200 } }))
     expect(f.kind).toBe('timeout')
   })
+
+  // S5 Task 12: the one-turn session rides the multi-turn connection, so the connection's line cap holds for a review too
+  it('rides the shared connection: an oversize frame fails a review as protocol', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-acp-oversize-'))
+    try {
+      // Spawned as the drivers spawn an agent, with no line cap on the process: the connection's own cap is the one that holds
+      const f = fakeAgent({ turns: [[{ oversizeChars: JSONRPC_LINE_MAX_CHARS + 1 }, { stop: 'end_turn' }]] }, dir)
+      const proc = nodeProcFactory(f.command, f.args, { cwd: dir, env: process.env })
+      spawned.push(proc)
+      const s = await bounded(openAcpSession({ proc, cwd: dir, clientVersion: '9.9.9', log: () => {} }))
+      sessions.push(s)
+      const failure = await failureOf(s.prompt('review this'))
+      expect(failure.kind).toBe('protocol')
+      expect(failure.message).toContain(String(JSONRPC_LINE_MAX_CHARS))
+      // Nothing after the lost frame is read (the turn's stop is not taken), and the agent is ended, not left running
+      await until(() => (alive(proc.pid) ? undefined : true))
+      expect((await failureOf(s.prompt('again'))).kind).toBe('protocol')
+    } finally {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+      } catch {
+        // a fake still closing holds its record file a moment longer
+      }
+    }
+  })
 })
 
 // Phase 5 A1: the same client works a Task when the caller says how permissions are answered, and writes are allowed
@@ -395,6 +478,24 @@ describe('openAcpSession as a worker', () => {
     await expect(bounded(s.prompt('x'))).resolves.toMatchObject({ stopReason: 'end_turn', text: 'outcome:allow-once' })
     expect(asked).toEqual(['edit Edit a.txt'])
     expect(logs).toContain('permission edit Edit a.txt: allow-once')
+  })
+
+  // S5 Task 12 follow-up: a cancel answers an open request cancelled; a decision that comes after is not written as its answer
+  it('does not write a decision that came after a cancel answered the request', async () => {
+    let asked = false
+    let decided: (optionId: string | null) => void = () => {}
+    const { s, logs } = await openWorker('asks-edit', () => {
+      asked = true
+      return new Promise((r) => (decided = r))
+    })
+    const turn = s.prompt('x')
+    await until(() => (asked ? true : undefined))
+    await bounded(s.cancel())
+    await expect(bounded(turn)).resolves.toMatchObject({ text: 'outcome:cancelled' })
+    decided('allow-once')
+    await until(() => (logs.some((l) => l.startsWith('dropped a late answer to permission')) ? true : undefined))
+    expect(logs).toContain('permission edit Edit a.txt: cancelled (cancelled)')
+    expect(logs.filter((l) => l.startsWith('permission edit Edit a.txt: allow-once'))).toEqual([])
   })
 
   it('cancels the request when the caller picks nothing', async () => {
@@ -420,5 +521,62 @@ describe('openAcpSession as a worker', () => {
   it('says whether the agent can resume a session (loadSession)', async () => {
     const { s } = await openWorker('approve', async () => null)
     expect(s.capabilities).toEqual({ loadSession: false })
+  })
+
+  it('exposes the handshake facts of the initialize answer', async () => {
+    const { proc } = scripted((m) =>
+      m.method === 'initialize'
+        ? { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { fork: {} }, mcpCapabilities: { http: true } }, agentInfo: { name: 'a' }, authMethods: [{ id: 'k' }] }
+        : { sessionId: 's9' }
+    )
+    const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {} })
+    expect(s.capabilities).toEqual({ loadSession: true })
+    expect(s.handshake.sessionCapabilities.fork).toBe(true)
+    expect(s.handshake.mcp).toEqual({ stdio: true, http: true, sse: false })
+    expect(s.handshake.authMethods).toEqual([{ id: 'k' }])
+    s.close()
+  })
+})
+
+// Universal agents Task 14: what a cancel reads as an observed end of an external agent's process
+describe('watchExit', () => {
+  /** A proc whose exit the test reports by hand. */
+  const fake = (): { proc: ProcLike; report: (e: { exitCode: number; endNotSeen?: true }) => void } => {
+    let cb: (e: { exitCode: number; endNotSeen?: true }) => void = () => {}
+    return {
+      proc: { pid: 7, onLine: () => {}, onExit: (f) => void (cb = f), write: () => {}, kill: () => {} },
+      report: (e) => cb(e)
+    }
+  }
+  const settled = async (p: Promise<void>): Promise<boolean> => {
+    let done = false
+    void p.then(() => (done = true))
+    await new Promise((r) => setImmediate(r))
+    return done
+  }
+
+  it('settles on a reported exit, and hands it on to the one listener', async () => {
+    const f = fake()
+    const w = watchExit(f.proc)
+    const heard: unknown[] = []
+    w.proc.onExit((e) => heard.push(e))
+    expect(await settled(w.exited)).toBe(false)
+    expect(w.hasExited()).toBe(false)
+    f.report({ exitCode: 0 })
+    // At once, for a record made with no await before it (fix round 2)
+    expect(w.hasExited()).toBe(true)
+    expect(await settled(w.exited)).toBe(true)
+    expect(heard).toEqual([{ exitCode: 0 }])
+  })
+
+  it('an end marked endNotSeen (a kill that could not be delivered) is handed on but is no observed end', async () => {
+    const f = fake()
+    const w = watchExit(f.proc)
+    const heard: unknown[] = []
+    w.proc.onExit((e) => heard.push(e))
+    f.report({ exitCode: 1, endNotSeen: true })
+    expect(heard).toEqual([{ exitCode: 1, endNotSeen: true }])
+    expect(w.hasExited()).toBe(false)
+    expect(await settled(w.exited)).toBe(false)
   })
 })

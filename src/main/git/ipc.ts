@@ -49,6 +49,7 @@ import type * as Rebase from './interactiveRebase'
 import type * as Submodules from './submodules'
 import type * as Flow from './gitflow'
 import { createWriteQueue } from './writeQueue'
+import { createWatchSlot } from '../watchSlot'
 
 export interface GitPanelIpcDeps {
   assertAllowedPath(p: string): Promise<string>
@@ -306,7 +307,9 @@ function pushShape(v: unknown): GitPushRequest {
   return { remote: str(r.remote, 'remote'), branches, tags, force: r.force }
 }
 
-export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelIpcDeps): void {
+/** Registers the panel's channels. Answers the unwatch main runs for a new document: through the same slot as
+ *  gitPanel.unwatch, so a watch still waiting on its root check does not land after it. */
+export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelIpcDeps): { unwatch(): Promise<void> } {
   const { assertAllowedPath, opened, reads, watcher } = deps
   // In memory only: empty at each launch, filled as main resolves roots for the renderer. An opened repository is
   // allowed by the list itself, not by a grant, so taking it off the list leaves a grant the project made.
@@ -822,6 +825,11 @@ export function registerGitPanelIpc(ipcMain: { handle: Handle }, deps: GitPanelI
     return queue.run(r, 'checkout', () => stash.stashSwitch(r, { checkout, message }))
   })
 
-  ipcMain.handle('gitPanel.watch', async (_e, root) => watcher.watch(await checkRoot(root)))
-  ipcMain.handle('gitPanel.unwatch', () => watcher.unwatch())
+  // The root check can be slow (an opened repository's presence probe, the path guard), so the watch goes through a slot:
+  // one whose check answers after a later unwatch or watch does nothing (main/watchSlot.ts). The slot watches the root
+  // the check resolves.
+  const watchSlot = createWatchSlot(watcher, checkRoot)
+  ipcMain.handle('gitPanel.watch', (_e, root) => watchSlot.watch(str(root, 'root')))
+  ipcMain.handle('gitPanel.unwatch', () => watchSlot.unwatch())
+  return { unwatch: () => watchSlot.unwatch() }
 }

@@ -728,7 +728,13 @@ function CredentialUses({ sessionTitle }: { sessionTitle: (sessionId: string) =>
       .list()
       .catch(failed)
       .then((r) => {
-        if (r.ok) setEntries(listOf(r.body).entries.flatMap((e) => (e.kind === 'mcp-secret' ? [{ id: e.id, name: entryName(e) }] : [])))
+        if (r.ok) {
+          const l = listOf(r.body)
+          setEntries([
+            ...l.entries.flatMap((e) => (e.kind === 'mcp-secret' ? [{ id: e.id, name: entryName(e) }] : [])),
+            ...l.agents.map((a) => ({ id: a.id, name: a.agentName }))
+          ])
+        }
       })
   }, [])
 
@@ -791,7 +797,8 @@ function CredentialUses({ sessionTitle }: { sessionTitle: (sessionId: string) =>
           items={[
             { value: '', label: t('settings.credentials.filter.allProviders') },
             { value: 'mcp', label: t('settings.credentials.provider.mcp') },
-            { value: 'github', label: t('settings.credentials.provider.github') }
+            { value: 'github', label: t('settings.credentials.provider.github') },
+            { value: 'agent', label: t('settings.credentials.provider.agent') }
           ]}
           value={filters.provider ?? ''}
           onChange={(v) => setFilter('provider', v)}

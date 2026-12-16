@@ -11,6 +11,7 @@ import {
   credentialFailure,
   entryName,
   hidesText,
+  listOf,
   presetNote,
   projectNameOf,
   splitNames,
@@ -179,5 +180,21 @@ describe('credentialsText', () => {
     expect(screen).toContain('window.api.credentials.uses(')
     expect(screen).toMatch(/beforeId/)
     expect(screen).toContain("t('settings.credentials.view.uses')")
+  })
+})
+
+describe('credentialsText agent entries', () => {
+  it('listOf reads the agents field and drops what is not an agent entry', () => {
+    const good = { kind: 'agent-secret', id: 'agent:ext_0000000a', registrationId: 'ext_0000000a', agentName: 'My Agent', envNames: ['MY_API_KEY'], lastUsedAt: '2026-12-14T00:00:00Z' }
+    expect(listOf({ entries: [], agents: [good, { kind: 'x' }, null] }).agents).toEqual([good])
+    expect(listOf({ entries: [] }).agents).toEqual([])
+  })
+  it('the agent.env use and the agent provider have words in every language', () => {
+    for (const l of LANGS) {
+      expect(translate(l, 'settings.credentials.provider.agent')).not.toBe('settings.credentials.provider.agent')
+      expect(translate(l, 'settings.credentials.agent.only', { agent: 'X' })).toContain('X')
+    }
+    expect(translate('ko', 'settings.credentials.provider.agent')).toBe('에이전트')
+    expect(translate('ko', 'settings.credentials.agent.only', { agent: 'My Agent' })).toBe('My Agent 전용')
   })
 })

@@ -31,6 +31,7 @@ import {
   setRunWorktree,
   attachCoordinator,
   rekeyCoordinator,
+  markCoordinatorNoTools,
   detachCoordinator,
   recordCoordinatorStop,
   clearCoordinatorStop,
@@ -50,6 +51,7 @@ import {
   runGatedForTask,
   answerCheckUnavailable,
   liveCheckResume,
+  rootFromAstera,
   type OrchState
 } from './state'
 import { DELIVERY_MAX, FAILURE_LIMIT, canTransition, type Task, type Gate, type Dispatch, type CheckResult } from './types'
@@ -3455,13 +3457,31 @@ describe('applyReviewResult — convergence', () => {
     expect(r.state.messages.at(-1)?.subject).toBe('Review approved (1 non-blocking note)')
   })
 
-  // Phase 5 A1 final review I5: the Gate says why no repair opened for an external agent's work
-  it('puts an external agent’s failed review to a person, saying an automatic repair needs an account worker', () => {
+  // Universal agents Task 17 (it was a Gate saying an automatic repair needs an account worker, Phase 5 A1 final review
+  // I5): an external agent's failed review is repaired by that same agent, with no account
+  it('repairs an external agent’s failed review on that same agent, with no account and no question', () => {
+    const { s, taskId, implId, reviewId } = reviewing()
+    const agent = { id: 'ext_0a1b2c3d', name: 'O' }
+    const ext: OrchState = { ...s, dispatches: s.dispatches.map((d) => (d.id === implId ? { ...d, accountId: '', externalAgent: agent } : d)) }
+    const target: RepairTarget = { kind: 'external', cwd: 'D:/p', provider: 'claude', agent }
+    const r = unwrap(applyReviewResult(ext, { taskId, dispatchId: reviewId, outcome: 'failed', subject: 'race', body: 'b', issues: [high], repair: target }, LATER) as never)
+    expect(r.state.tasks.find((x) => x.id === taskId)?.status).toBe('dispatched')
+    expect(r.state.gates).toHaveLength(0)
+    const repair = r.state.dispatches.find((d) => d.repair)!
+    expect(repair).toMatchObject({ repair: 'review-failure', retryOf: implId, externalAgent: agent, accountId: '', cwd: 'D:/p' })
+    expect(repair.sessionId).toMatch(/^acp:work-[0-9a-f]{8}$/)
+  })
+
+  // Without a target (a caller that cannot say, like a Host whose app answers for it), no account worker is assumed: a person
+  // is asked, with no word about accounts
+  it('puts an external agent’s failed review to a person when no repair target was supplied', () => {
     const { s, taskId, implId, reviewId } = reviewing()
     const ext: OrchState = { ...s, dispatches: s.dispatches.map((d) => (d.id === implId ? { ...d, accountId: '', externalAgent: { id: 'ext_1', name: 'O' } } : d)) }
     const r = unwrap(applyReviewResult(ext, { taskId, dispatchId: reviewId, outcome: 'failed', subject: 'race', body: 'b', issues: [high] }, LATER) as never)
     expect(r.state.tasks.find((x) => x.id === taskId)?.status).toBe('blocked')
-    expect(r.state.gates.find((g) => g.taskId === taskId)?.question).toContain('an automatic repair needs an account worker')
+    expect(r.state.dispatches.some((d) => d.repair)).toBe(false)
+    expect(r.state.gates.find((g) => g.taskId === taskId)?.question).toContain('no repair target was supplied')
+    expect(r.state.gates.find((g) => g.taskId === taskId)?.question).not.toContain('account')
   })
 
   it('names the external reviewer in the blocking-issues message, not the provider', () => {
@@ -4686,6 +4706,21 @@ describe('closeOrphanedExternalReviews and external work', () => {
     expect(run.state.tasks.find((t) => t.runId === run.value.id)?.externalAgentId).toBe('ext_0a1b2c3d')
   })
 
+  // Universal agents Task 18: the reviewer a planned Task names reviews every Run's copy of it; a Task with none gets none
+  it('a Run started from a Job copies the reviewer of each planned Task, and none for a Task without one', () => {
+    const job = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW)
+    if (!job.ok) throw new Error(job.error)
+    const chosen = createTask(job.state, { jobId: job.value.id, title: 'A', spec: 'a', deps: [], reviewRequested: true, reviewer: { agentId: 'ext_0a1b2c3d' } } as never, NOW)
+    if (!chosen.ok) throw new Error(chosen.error)
+    const plain = createTask(chosen.state, { jobId: job.value.id, title: 'B', spec: 'b', deps: [] } as never, NOW)
+    if (!plain.ok) throw new Error(plain.error)
+    const run = startJobRun(plain.state, job.value.id, NOW)
+    if (!run.ok) throw new Error(run.error)
+    const copies = run.state.tasks.filter((t) => t.runId === run.value.id)
+    expect(copies.find((t) => t.title === 'A')).toMatchObject({ reviewRequested: true, reviewer: { agentId: 'ext_0a1b2c3d' } })
+    expect(Object.keys(copies.find((t) => t.title === 'B')!)).not.toContain('reviewer')
+  })
+
   it('puts the Task of a closed external work to a person, who answers to have it worked again', () => {
     const job = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW)
     if (!job.ok) throw new Error(job.error)
@@ -4703,5 +4738,150 @@ describe('closeOrphanedExternalReviews and external work', () => {
     expect(gate.status).toBe('open')
     expect(gate.question).toContain('OpenCode')
     expect(resolveGate(r.state, { gateId: gate.id, resolution: 'retry' }, NOW).ok).toBe(true)
+  })
+})
+
+// Universal agents Task 11: a Dispatch carries the revision its Task is on when it opens, and the worker's report
+describe('Dispatch revision and report (task-result)', () => {
+  const ARGS = { provider: 'codex' as const, accountId: 'acc1', sessionId: 'sessR', cwd: 'D:/p', specPath: 'D:/p/orch/specs/x.md' }
+  /** A ready Task of a Run, on `revision` when given, with `extra` set. */
+  const fresh = (revision?: number, extra: Partial<Task> = {}): { s: OrchState; taskId: string } => {
+    const { state, value: run } = seedRun({ objective: 'o', cwd: 'D:/p' }, NOW)
+    const made = unwrap<{ id: string }>(createTask(state, { runId: run.id, title: 't', spec: 's', deps: [] }, NOW) as never)
+    const s = { ...made.state, tasks: made.state.tasks.map((t) => (t.id === made.value.id ? { ...t, ...(revision !== undefined ? { revision } : {}), ...extra } : t)) }
+    return { s, taskId: made.value.id }
+  }
+  const opened = (s: OrchState, taskId: string, sessionId = 'sessR') => unwrap<Dispatch>(openDispatch(s, { ...ARGS, sessionId, taskId }, NOW) as never)
+
+  it('openDispatch stamps the revision the Task is on, and leaves it unset on a first-revision Task', () => {
+    const { s, taskId } = fresh(2)
+    expect(opened(s, taskId).value.revision).toBe(2)
+    const plain = fresh()
+    expect(opened(plain.s, plain.taskId).value).not.toHaveProperty('revision')
+  })
+
+  it('a repair Dispatch and a review Dispatch carry the revision of their Task too', () => {
+    const { s, taskId } = fresh(2, { validateConfigIds: ['cfg1'] })
+    const first = opened(s, taskId)
+    const done = unwrap(applyWorkerDone(first.state, { taskId, dispatchId: first.value.id, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+    const repair = unwrap<Dispatch>(openRepairDispatch(done.state, { taskId, reason: 'check-failure', target: SAME }, NOW) as never)
+    expect(repair.value.revision).toBe(2)
+
+    const r = fresh(2, { reviewRequested: true })
+    const w = opened(r.s, r.taskId)
+    const reviewing = unwrap(applyWorkerDone(w.state, { taskId: r.taskId, dispatchId: w.value.id, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+    const rev = unwrap<Dispatch>(openReviewDispatch(reviewing.state, { taskId: r.taskId, provider: 'claude', accountId: 'acc2', sessionId: 'rev', cwd: 'D:/p', specPath: '' }, NOW) as never)
+    expect(rev.value.revision).toBe(2)
+
+    const p = fresh(undefined, { reviewRequested: true })
+    const pw = opened(p.s, p.taskId)
+    const pr = unwrap(applyWorkerDone(pw.state, { taskId: p.taskId, dispatchId: pw.value.id, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+    expect(unwrap<Dispatch>(openReviewDispatch(pr.state, { taskId: p.taskId, provider: 'claude', accountId: 'acc2', sessionId: 'rev', cwd: 'D:/p', specPath: '' }, NOW) as never).value).not.toHaveProperty('revision')
+  })
+
+  it('worker_done records the body as the Dispatch report, a failed outcome included, and changes nothing else', () => {
+    for (const outcome of ['succeeded', 'failed'] as const) {
+      const { s, taskId } = fresh()
+      const o = opened(s, taskId)
+      const done = unwrap(applyWorkerDone(o.state, { taskId, dispatchId: o.value.id, outcome, subject: 's', body: 'the words' }, NOW) as never)
+      const d = done.state.dispatches.find((x) => x.id === o.value.id)!
+      expect(d.report).toBe('the words')
+      // Everything but the report is what it was before this change
+      const { report, ...rest } = d
+      expect(report).toBe('the words')
+      expect(rest).toEqual({ ...o.value, outcome, endedAt: NOW, workerState: outcome === 'succeeded' ? 'stopped' : 'failed' })
+      expect(done.state.tasks.find((t) => t.id === taskId)!.result).toBe('the words')
+    }
+  })
+
+  it('a review Dispatch records no report', () => {
+    const { s, taskId } = fresh(undefined, { reviewRequested: true })
+    const w = opened(s, taskId)
+    const reviewing = unwrap(applyWorkerDone(w.state, { taskId, dispatchId: w.value.id, outcome: 'succeeded', subject: 's', body: 'b' }, NOW) as never)
+    const rev = unwrap<Dispatch>(openReviewDispatch(reviewing.state, { taskId, provider: 'claude', accountId: 'acc2', sessionId: 'rev', cwd: 'D:/p', specPath: '' }, NOW) as never)
+    const done = unwrap(applyWorkerDone(rev.state, { taskId, dispatchId: rev.value.id, outcome: 'succeeded', subject: 's', body: 'review verdict text' }, NOW) as never)
+    expect(done.state.dispatches.find((x) => x.id === rev.value.id)).not.toHaveProperty('report')
+  })
+})
+
+describe('a Job with a coordinator agent', () => {
+  const made = (over: Record<string, unknown>) => createJob(emptyState(), { objective: 'o', cwd: 'D:/p', ...over }, NOW)
+
+  it('createJob keeps a coordinator agent and its worker account', () => {
+    const r = made({ coordinatorAgentId: 'ext_1', workerAccountId: 'acc_w' })
+    expect(r.ok && r.value.coordinatorAgentId).toBe('ext_1')
+    expect(r.ok && r.value.workerAccountId).toBe('acc_w')
+  })
+
+  it('createJob keeps coordinatorLimitResume with a coordinator agent and refuses it without one', () => {
+    const r = made({ coordinatorAgentId: 'ext_1', coordinatorLimitResume: { prompt: 'go on' } })
+    expect(r.ok && r.value.coordinatorLimitResume).toEqual({ prompt: 'go on' })
+    const bare = made({ coordinatorAgentId: 'ext_1' })
+    expect(bare.ok && bare.value).not.toHaveProperty('coordinatorLimitResume')
+    const refused = made({ coordinatorAccountId: 'acc_1', coordinatorLimitResume: {} })
+    expect(refused.ok).toBe(false)
+    expect(!refused.ok && refused.error).toBe('a limit resume goes with a coordinator agent')
+    expect(made({ coordinatorLimitResume: {} }).ok).toBe(false)
+  })
+
+  it('createJob refuses a coordinator account and a coordinator agent together', () => {
+    const r = made({ coordinatorAccountId: 'acc_1', coordinatorAgentId: 'ext_1' })
+    expect(!r.ok && r.error).toBe('a Job takes a coordinator account or a coordinator agent, not both')
+  })
+
+  it('createJob refuses a worker account without a coordinator agent', () => {
+    const r = made({ workerAccountId: 'acc_w' })
+    expect(!r.ok && r.error).toBe('a worker account goes with a coordinator agent')
+    const r2 = made({ coordinatorAccountId: 'acc_1', workerAccountId: 'acc_w' })
+    expect(!r2.ok && r2.error).toBe('a worker account goes with a coordinator agent')
+  })
+
+  it('a scheduled Job with a coordinator agent gets no autoDispatch on its Run', () => {
+    const { s, templateId } = template()
+    const withAgent: OrchState = {
+      ...s,
+      jobs: s.jobs.map((j) => (j.id === templateId ? { ...j, coordinatorAgentId: 'ext_1' } : j))
+    }
+    const { state, value: child } = unwrap<{ id: string }>(startJobRun(withAgent, templateId, FIRE) as never)
+    expect(state.runs.find((r) => r.id === child.id)).not.toHaveProperty('autoDispatch')
+  })
+
+  it('rootFromAstera is true for a Run of a Job with a coordinator agent', () => {
+    const job = { id: 'job_1', objective: 'o', cwd: '/w', createdAt: NOW, coordinatorAgentId: 'ext_1' } as never
+    expect(rootFromAstera(job, { id: 'run_1', jobId: 'job_1' } as never)).toBe(true)
+  })
+})
+
+describe('markCoordinatorNoTools', () => {
+  it('stamps the Runs that chat coordinates, once', () => {
+    const planned = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW)
+    if (!planned.ok) throw new Error(planned.error)
+    const started = startJobRun(planned.state, planned.value.id, NOW)
+    if (!started.ok) throw new Error(started.error)
+    const withSlot = attachCoordinator(started.state, { runId: started.value.id, sessionId: 'acp_00000000000a' })
+    if (!withSlot.ok) throw new Error(withSlot.error)
+    const first = markCoordinatorNoTools(withSlot.state, { sessionId: 'acp_00000000000a' }, NOW)
+    expect(first.ok && first.value).toEqual([started.value.id])
+    expect(first.ok && first.state.runs[0].coordinatorNoToolsAt).toBe(NOW)
+    const again = markCoordinatorNoTools(first.ok ? first.state : withSlot.state, { sessionId: 'acp_00000000000a' }, '2030-01-01T00:00:00.000Z')
+    expect(again.ok && again.value).toEqual([])
+    expect(again.ok && again.state.runs[0].coordinatorNoToolsAt).toBe(NOW)
+    const other = markCoordinatorNoTools(withSlot.state, { sessionId: 'acp_00000000000b' }, NOW)
+    expect(other.ok && other.value).toEqual([])
+  })
+
+  it('does not stamp an external coordinator slot, and a new coordinator starts without the stamp', () => {
+    const planned = createJob(emptyState(), { objective: 'o', cwd: 'D:/p' }, NOW)
+    if (!planned.ok) throw new Error(planned.error)
+    const started = startJobRun(planned.state, planned.value.id, NOW)
+    if (!started.ok) throw new Error(started.error)
+    const external = { ...started.state, runs: started.state.runs.map((r) => ({ ...r, externalCoordinatorSessionId: 'acp_00000000000a' })) }
+    const none = markCoordinatorNoTools(external, { sessionId: 'acp_00000000000a' }, NOW)
+    expect(none.ok && none.value).toEqual([])
+    const stamped = { ...started.state, runs: started.state.runs.map((r) => ({ ...r, coordinatorSessionId: 'acp_1', coordinatorNoToolsAt: NOW })) }
+    const re = attachCoordinator(stamped, { runId: started.value.id, sessionId: 'acp_2' })
+    expect(re.ok && re.state.runs[0]).not.toHaveProperty('coordinatorNoToolsAt')
+    const gone = detachCoordinator(stamped, { runId: started.value.id })
+    expect(gone.ok && gone.state.runs[0]).not.toHaveProperty('coordinatorNoToolsAt')
   })
 })

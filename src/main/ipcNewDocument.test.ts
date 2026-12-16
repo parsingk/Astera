@@ -36,6 +36,22 @@ describe('a new document in the window', () => {
     expect(ipc).toContain('onNewDocument.push(() => githubPrs.stop())')
     expect(ipc).toContain('onNewDocument.push(() => accountUsage.stop())')
   })
+
+  // Explorer open folder, final fix round: a reload runs no React cleanup, so the explorer's watchers stayed on the old
+  // document's folders until the new document's explorer mounted and replaced them, or for good when it never did.
+  // They stop with the old document, through their slots so a watch still waiting on its path check does not land
+  // after it; the new one's explorer asks again as it mounts.
+  it("stops the explorer's file watcher, the current project's and the explorer's git watcher", () => {
+    for (const [watcher, declared] of [
+      ['explorerWatch', 'const explorerWatch = createWatchSlot(fileWatcher,'],
+      ['projectWatch', 'const projectWatch = createWatchSlot(projectWatcher,'],
+      ['explorerGitWatch', 'const explorerGitWatch = createWatchSlot(gitWatcher,']
+    ]) {
+      const line = `onNewDocument.push(() => void ${watcher}.unwatch())`
+      expect(ipc).toContain(line)
+      expect(ipc.indexOf(line)).toBeGreaterThan(ipc.indexOf(declared))
+    }
+  })
 })
 
 // Kubernetes cluster view P2 final review: a renderer that dies without a reload starts no new document, so the kubectl
