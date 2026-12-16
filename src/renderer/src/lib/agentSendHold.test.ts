@@ -381,8 +381,8 @@ describe('the targets an agent session offers', () => {
   it('names each by its name, else its title, with its registration label; terminals, then chats', () => {
     const got = agentSendTargets({ terminals: [terminal({ customTitle: 'Mine' })], chats: [chat()], status: {}, t: ko })
     expect(got).toEqual([
-      { id: AGT, title: 'Mine', account: 'OpenCode 계정', agent: 'OpenCode', chat: false, cwd: 'D:/p', route: 'D:/p', now: 'free', busy: false },
-      { id: ACP, title: 'Review', account: 'Antigravity 계정', agent: 'Antigravity', chat: true, cwd: 'D:/p', route: 'D:/p', now: 'free', busy: false }
+      { id: AGT, title: 'Mine', account: 'OpenCode', agent: 'OpenCode', chat: false, cwd: 'D:/p', route: 'D:/p', now: 'free', busy: false },
+      { id: ACP, title: 'Review', account: 'Antigravity', agent: 'Antigravity', chat: true, cwd: 'D:/p', route: 'D:/p', now: 'free', busy: false }
     ])
     expect(agentSendName(got[0])).toBe('Mine')
     expect(agentSendName(got[1])).toBe('Review')

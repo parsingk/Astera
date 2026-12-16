@@ -31,7 +31,12 @@ function harness(o: { reviewers?: ExternalReviewer[]; located?: Partial<Record<A
     exists: (f) => files.has(f),
     settings: {
       get: () => settings,
-      set: async (n) => { if (o.failSave) throw Object.assign(new Error('disk'), { code: 'EIO' }); settings = reviewerSettingsOf({ externalReviewers: n.reviewers, reviewBy: n.reviewBy }); return settings }
+      change: async (fn) => {
+        const n = fn(settings)
+        if (n === settings) return
+        if (o.failSave) throw Object.assign(new Error('disk'), { code: 'EIO' })
+        settings = reviewerSettingsOf({ externalReviewers: n.reviewers, reviewBy: n.reviewBy })
+      }
     },
     newId: seq(),
     now: () => new Date('2026-12-11T00:00:00Z'),
@@ -41,12 +46,10 @@ function harness(o: { reviewers?: ExternalReviewer[]; located?: Partial<Record<A
 }
 
 describe('createAgentDetection', () => {
-  it('refresh registers agy and opencode found on PATH', async () => {
+  it('refresh registers opencode found on PATH, and only says where agy is', async () => {
     const h = harness()
     await h.port.refresh()
-    expect(h.settings.reviewers).toEqual([
-      { id: 'ext_00000001', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' },
-      { id: 'ext_00000002', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode', source: 'detected' }])
+    expect(h.settings.reviewers).toEqual([{ id: 'ext_00000001', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode', source: 'detected' }])
     const st = await h.port.state()
     expect(st.presets.antigravity).toEqual({ found: true, path: AGY })
     expect(typeof st.searchedAt).toBe('string')
@@ -54,15 +57,13 @@ describe('createAgentDetection', () => {
   it('agy not on PATH is found at its default place on Windows', async () => {
     const h = harness({ located: { agy: null, opencode: null }, files: [AGY] })
     await h.port.refresh()
-    expect(h.settings.reviewers).toEqual([{ id: 'ext_00000001', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' }])
+    expect((await h.port.state()).presets.antigravity).toEqual({ found: true, path: AGY })
   })
-  it('a profile that already registers agy by hand gets no second Antigravity', async () => {
-    const hand = { id: 'ext_a9e70001', name: 'agy', command: 'agy', args: ['acp'] }
+  it('a profile that already registers opencode by hand gets no second one', async () => {
+    const hand = { id: 'ext_a9e70001', name: 'oc', command: 'opencode', args: ['acp'] }
     const h = harness({ reviewers: [hand] })
     await h.port.refresh()
-    expect(h.settings.reviewers).toHaveLength(2)
-    expect(h.settings.reviewers[0]).toEqual(hand)
-    expect(h.settings.reviewers[1].preset).toBe('opencode')
+    expect(h.settings.reviewers).toEqual([hand])
   })
   it('a path changed by hand is never rewritten by a later search', async () => {
     const manual: ExternalReviewer = { id: 'ext_0000000a', name: 'Antigravity', command: 'D:\\tools\\agy.exe', args: ['acp'], preset: 'antigravity', source: 'manual' }
@@ -164,7 +165,7 @@ describe('createAgentDetection', () => {
     const h = harness({ located: { gemini: GEM }, files: [AGY, OC, GEM] })
     await h.port.refresh()
     expect(h.written[0].programs.gemini).toBe(GEM)
-    expect(h.settings.reviewers.map((r) => r.preset)).toEqual(['antigravity', 'opencode'])
+    expect(h.settings.reviewers.map((r) => r.preset)).toEqual(['opencode'])
   })
   it('a search file that cannot be written is logged and refresh still answers', async () => {
     const h = harness({ failSearch: true })

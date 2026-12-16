@@ -48,6 +48,14 @@ describe('agentChoices', () => {
   it('keeps none for a row that is not an agent’s', () => {
     expect(agentChoices(claudeRow, regs)).toEqual([])
   })
+  // An Antigravity conversation is in the folder of the account that had it, and no other account's agy sees it
+  it('keeps only the account that holds an Antigravity conversation', () => {
+    const accounts = [regs[0], { id: 'w', name: '회사', preset: 'antigravity', home: '/h/work' }]
+    expect(agentChoices(base, accounts).map((r) => r.id)).toEqual(['a'])
+    const own: HistoryEntry = { ...base, agent: { ...base.agent!, home: '/h/work' } }
+    expect(agentChoices(own, accounts).map((r) => r.id)).toEqual(['w'])
+    expect(agentChoices({ ...base, agent: { ...base.agent!, home: '/h/gone' } }, accounts)).toEqual([])
+  })
   // Round 3, R10: 터미널 and 대화 list the registrations New Session's 터미널 and 대화 kinds list for the agent, one list
   it('is what New Session lists for the agent under 터미널 and under 대화 alike', () => {
     const full: ExternalReviewer[] = [
@@ -320,6 +328,14 @@ describe('continueTargets', () => {
     expect(continueTargets(claudeEntry, [b1], [], a2).other[0]).toEqual({ pick: { kind: 'account', id: 'b1' }, kind: 'codex', name: 'B1', missing: false })
   })
 
+  it('offers the other Antigravity accounts of an Antigravity row before the other kinds, as a new session with the memo', () => {
+    const more = [...regs, { id: 'w', name: '회사', preset: 'antigravity', home: '/h/work', missing: false }]
+    expect(ids(continueTargets(base, [a1], more).same)).toEqual(['antigravity:agent:r1', 'antigravity:agent:r2'])
+    expect(ids(continueTargets(base, [a1], more).other)).toEqual(['antigravity:agent:w', 'claude:account:a1', 'opencode:agent:o1'])
+    const t = continueTargets({ ...base, agent: { ...base.agent!, home: '/h/gone' } }, [], more)
+    expect([ids(t.same), ids(t.other)]).toEqual([[], ['antigravity:agent:r1', 'antigravity:agent:w', 'opencode:agent:o1']])
+  })
+
   // resumeAccountOptions' rule: an owner no detection knows is taken as Claude; a ghost owner by its own provider
   it('takes a Claude or Codex row’s kind from its owner, Claude when the owner is not known', () => {
     expect(ids(continueTargets({ ...claudeRow, accountId: 'gone' }, [a1, b1], []).same)).toEqual(['claude:account:a1'])
@@ -346,6 +362,12 @@ describe('continuePickGroups', () => {
     expect(groups.map((g) => g.kind)).toEqual(['antigravity', 'claude'])
     expect(groups[0].items[0]).toMatchObject({ disabled: true, missing: true })
     expect(groups[1].items[0].name).toBe('Work (원 계정)')
+  })
+
+  it('keeps the other accounts of the entry’s own kind in its group', () => {
+    const own = t('antigravity', { kind: 'agent', id: 'r1' }, 'Mine')
+    const work = t('antigravity', { kind: 'agent', id: 'w' }, 'Work')
+    expect(continuePickGroups({ same: [own], other: [work, same[0]] }).map((g) => [g.kind, g.items.map((i) => i.pick.id)])).toEqual([['antigravity', ['r1', 'w']], ['claude', ['a1']]])
   })
 
   it('has no group for an own kind with nothing to offer', () => {

@@ -99,7 +99,6 @@ describe('New Session › Terminal › an agent', () => {
     expect(grid).toContain('color: agentColorOf(agentRegistrations, g.registration) ?? REMOTE_TAB_COLOR,')
     expect(grid).toContain('color: agentColorOf(agentRegistrations, a.registration) ?? REMOTE_TAB_COLOR,')
     expect(app).toContain('agentRegistrations={agentRegs}')
-    expect(grid).not.toContain('session.pick.agentAccount')
   })
 
   it('takes agent terminals back on mount and follows main’s two events, by id', () => {

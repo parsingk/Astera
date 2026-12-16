@@ -39,21 +39,21 @@ describe('ContextPreview', () => {
   it('offers an Antigravity or OpenCode tab after them in the same form, and not one showing a prompt', () => {
     const rows = [
       { id: 's1', title: 'api', account: 'Work', chat: false, agent: false },
-      { id: 'agt_0123456789ab', title: 'Fix the build', account: 'OpenCode 계정', chat: false, agent: false, agentTab: { prompt: false } },
-      { id: 'acp_0123456789ab', title: 'Review', account: 'OpenCode 계정', chat: true, agent: false, agentTab: { prompt: false } },
+      { id: 'agt_0123456789ab', title: 'Fix the build', account: 'OpenCode', chat: false, agent: false, agentTab: { prompt: false } },
+      { id: 'acp_0123456789ab', title: 'Review', account: 'OpenCode', chat: true, agent: false, agentTab: { prompt: false } },
       // No name and no title: the registration label alone, never with a leading " · "
-      { id: 'agt_ffffffffffff', title: '', account: 'Antigravity 계정', chat: false, agent: false, agentTab: { prompt: false } },
-      { id: 'acp_ffffffffffff', title: '', account: 'OpenCode 계정', chat: true, agent: false, agentTab: { prompt: true } }
+      { id: 'agt_ffffffffffff', title: '', account: 'Antigravity', chat: false, agent: false, agentTab: { prompt: false } },
+      { id: 'acp_ffffffffffff', title: '', account: 'OpenCode', chat: true, agent: false, agentTab: { prompt: true } }
     ]
     expect(contextTargetItems(rows, ko)).toEqual([
       { value: 's1', label: 'api · Work' },
-      { value: 'agt_0123456789ab', label: 'Fix the build · OpenCode 계정' },
-      { value: 'acp_0123456789ab', label: 'Review · OpenCode 계정 · 대화창' },
-      { value: 'agt_ffffffffffff', label: 'Antigravity 계정' },
-      { value: 'acp_ffffffffffff', label: 'OpenCode 계정 · 대화창', disabled: true, meta: '확인 창이 떠 있음' }
+      { value: 'agt_0123456789ab', label: 'Fix the build · OpenCode' },
+      { value: 'acp_0123456789ab', label: 'Review · OpenCode · 대화창' },
+      { value: 'agt_ffffffffffff', label: 'Antigravity' },
+      { value: 'acp_ffffffffffff', label: 'OpenCode · 대화창', disabled: true, meta: '확인 창이 떠 있음' }
     ])
     expect(contextTargetName(rows[1])).toBe('Fix the build')
-    expect(contextTargetName(rows[3])).toBe('Antigravity 계정')
+    expect(contextTargetName(rows[3])).toBe('Antigravity')
   })
 
   it('starts on the first row that can be picked', () => {

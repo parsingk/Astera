@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { pathInUseVerdict, acpSessionsForInUse, acpSessionRoot, reapBeforeRemove, type PathUsers } from './pathInUse'
+import { pathInUseVerdict, acpSessionsForInUse, acpSessionRoot, agentUsers, reapBeforeRemove, type PathUsers } from './pathInUse'
 
 const none: PathUsers = { sessions: [], runs: [], agentTerminals: [], acpSessions: [] }
 const P = process.platform === 'win32' ? 'D:\\w\\a' : '/w/a'
@@ -42,6 +42,22 @@ describe('acpSessionsForInUse', () => {
     expect(await acpSessionsForInUse(async () => ({ status: 504, body: { code: 'TIMEOUT' } }))).toBe('unknown')
     expect(await acpSessionsForInUse(async () => ({ status: 502, body: { code: 'HOST_LOST' } }))).toBe('unknown')
     expect(await acpSessionsForInUse(async () => { throw new Error('x') })).toBe('unknown')
+  })
+})
+
+describe('agentUsers', () => {
+  const rows = [
+    { id: 'agt_1', title: 'astera', cwd: 'D:/p/astera', alive: true, agent: { id: 'google-antigravity', instanceId: 'ext_1' } },
+    { id: 'acp_2', title: '', cwd: 'D:/p/web', alive: true, agent: { id: 'google-antigravity', instanceId: 'ext_1' } },
+    { id: 'acp_3', title: 'ended', cwd: 'D:/p', alive: false, agent: { instanceId: 'ext_1' } },
+    { id: 'acp_4', title: 'no agent', cwd: 'D:/p', alive: true }
+  ]
+  it('names each running session by its tab, with the registration it runs on', async () => {
+    expect(await agentUsers(async () => ({ status: 200, body: rows }))).toEqual([{ agentId: 'ext_1', title: 'astera' }, { agentId: 'ext_1', title: 'web' }])
+  })
+  it('is none with no Host and unknown when it did not answer', async () => {
+    expect(await agentUsers(async () => ({ status: 409, body: { code: 'HOST_NOT_RUNNING' } }))).toEqual([])
+    expect(await agentUsers(async () => ({ status: 504, body: {} }))).toBe('unknown')
   })
 })
 

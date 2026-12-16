@@ -21,10 +21,14 @@ export function assistantLabel(entry: HistoryEntry, provider: Provider | undefin
   return provider === 'codex' ? 'Codex' : 'Claude'
 }
 
-/** The registrations that can continue the entry's conversation: those of its agent, none for a row that is not an agent's. */
-export function agentChoices<T extends { id: string; preset?: string; name: string }>(entry: HistoryEntry, registrations: T[]): T[] {
-  const kind = entry.agent?.kind
-  return kind === undefined ? [] : registrations.filter((r) => r.preset === kind)
+/** A registration as the resume window lists it. `home`: the folder of an Antigravity account of its own (agyAccount.ts). */
+export interface AgentRegistration { id: string; name: string; preset?: string; home?: string; missing?: boolean; hidden?: boolean }
+
+/** The registrations that can continue the entry's conversation: those of its agent, none for a row that is not an agent's.
+ *  An Antigravity conversation is in one account's folder, and only that account's agy finds it. */
+export function agentChoices<T extends { id: string; preset?: string; name: string; home?: string }>(entry: HistoryEntry, registrations: T[]): T[] {
+  const agent = entry.agent
+  return agent === undefined ? [] : registrations.filter((r) => r.preset === agent.kind && r.home === agent.home)
 }
 
 /** `sessions-create` for a history resume of an agent's conversation: a new terminal in the conversation's folder, on the
@@ -184,12 +188,12 @@ export const continueTargetLabel = (kind: ContinueTarget['kind']): string => TAR
  *  registrations of its agent, one whose program is not there included (agentChoices). `other` is the logged-in accounts
  *  and the found registrations (shown, their program there) of the other kinds, in New Session's order: Codex accounts and
  *  both agents for a Claude row, Claude accounts and both agents for a Codex row, Claude and Codex accounts and the other
- *  agent for an agent's row. `accounts` are the logged-in registered accounts; `owner` the row's owner when known, a ghost
+ *  agent for an agent's row. An Antigravity row's `other` starts with the Antigravity accounts that do not hold it. `accounts` are the logged-in registered accounts; `owner` the row's owner when known, a ghost
  *  included, whose provider is a Claude or Codex row's kind (Claude when unknown, as resumeAccountOptions takes it). */
 export function continueTargets(
   entry: HistoryEntry,
   accounts: readonly Account[],
-  regs: readonly { id: string; name: string; preset?: string; missing?: boolean; hidden?: boolean }[],
+  regs: readonly AgentRegistration[],
   owner?: Account
 ): { same: ContinueTarget[]; other: ContinueTarget[] } {
   const own: ContinueTarget['kind'] = entry.agent?.kind ?? (owner ? providerOf(owner) : 'claude')
@@ -204,16 +208,14 @@ export function continueTargets(
   const same = entry.agent
     ? agentChoices(entry, shown).map((r) => ofAgent(r, entry.agent!.kind))
     : resumeAccountOptions([...accounts], new Set(accounts.map((a) => a.id)), owner).map(ofAccount)
-  const other = TARGET_ORDER.filter((k) => k !== own).flatMap((k) =>
-    k === 'claude' || k === 'codex'
-      ? accounts.filter((a) => providerOf(a) === k).map(ofAccount)
-      : shown.filter((r) => r.preset === k && r.missing !== true).map((r) => ofAgent(r, k))
-  )
-  return { same, other }
+  const ofKind = (k: 'antigravity' | 'opencode'): ContinueTarget[] => shown.filter((r) => r.preset === k && r.missing !== true).map((r) => ofAgent(r, k))
+  const other = TARGET_ORDER.filter((k) => k !== own).flatMap((k) => (k === 'claude' || k === 'codex' ? accounts.filter((a) => providerOf(a) === k).map(ofAccount) : ofKind(k)))
+  const otherAccounts = entry.agent ? ofKind(entry.agent.kind).filter((x) => !same.some((s) => s.pick.id === x.pick.id)) : []
+  return { same, other: [...otherAccounts, ...other] }
 }
 
-/** The resume window's list in New Session's group form (sessionPickOptions draws it): the entry's own kind first, then
- *  the other kinds in New Session's order. `nameOf` names a row (the original account's suffix); a registration whose
+/** The resume window's list in New Session's group form (sessionPickOptions draws it): the entry's own kind first, with
+ *  the other accounts of that kind, then the other kinds in New Session's order. `nameOf` names a row (the original account's suffix); a registration whose
  *  program is not there cannot be picked. */
 export function continuePickGroups(
   t: { same: readonly ContinueTarget[]; other: readonly ContinueTarget[] },
@@ -223,7 +225,9 @@ export function continuePickGroups(
   const groups: PickGroup[] = t.same.length > 0 ? [{ kind: t.same[0].kind, items: t.same.map(item) }] : []
   for (const k of TARGET_ORDER) {
     const items = t.other.filter((x) => x.kind === k).map(item)
-    if (items.length > 0) groups.push({ kind: k, items })
+    if (items.length === 0) continue
+    if (groups[0]?.kind === k) groups[0].items.push(...items)
+    else groups.push({ kind: k, items })
   }
   return groups
 }

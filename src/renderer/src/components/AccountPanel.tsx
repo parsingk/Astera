@@ -1,44 +1,67 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Account, Provider } from '../../../core/types'
+import type { Message, MessageKey } from '../../../core/i18n'
+import { MAX_REVIEWER_NAME } from '../../../core/settings/externalReviewers'
 import { PROVIDERS, PROVIDER_META, providerOf } from '../../../core/providers/meta'
 import { toast } from '../lib/toast'
 import { useI18n } from '../i18n/I18nProvider'
 import { useAccountStatus } from '../hooks/useAccountStatus'
 import { useAccountUsage } from '../hooks/useAccountUsage'
 import type { AgentAccounts } from '../hooks/useAgentAccounts'
-import { ProviderBadge } from './ProviderBadge'
+import { AgentBadge, ProviderBadge } from './ProviderBadge'
 import { FolderGlyph } from './FolderGlyph'
 import { AccountRow } from './AccountRow'
 import { AgentAccountRowList } from './AgentAccountRows'
 import { backdropProps } from '../lib/backdrop'
 
-interface DetectItem {
-  configDir: string
-  loggedIn: boolean
-  label: string
-  selected: boolean
-  provider: Provider
+/** Antigravity beside the two providers: its account is a registration, not an `Account` (agyAccount.ts). */
+type AccountKind = Provider | 'antigravity'
+const ACCOUNT_KINDS: readonly AccountKind[] = [...PROVIDERS, 'antigravity']
+const kindName = (k: AccountKind): string => (k === 'antigravity' ? 'Antigravity' : PROVIDER_META[k].displayName)
+const KindBadge = ({ kind }: { kind: AccountKind }): React.JSX.Element =>
+  kind === 'antigravity' ? <AgentBadge kind="antigravity" /> : <ProviderBadge provider={kind} />
+
+/** How a new account signs in. Per-kind prose, so adding one means writing its sentence. */
+const LOGIN_HINT: Record<AccountKind, MessageKey> = {
+  claude: 'account.add.loginHintClaude',
+  codex: 'account.add.loginHintCodex',
+  antigravity: 'account.add.loginHintAntigravity'
 }
 
-/** CLI kind selector for the add and import account modals */
-function ProviderPicker({
+interface DetectItem {
+  /** The folder shown: an account's, or the PC's own agy folder. */
+  path: string
+  /** Null: an agy that could not be asked. */
+  loggedIn: boolean | null
+  label: string
+  selected: boolean
+  kind: AccountKind
+  /** What agentAccounts.add takes for an Antigravity one: its folder, null for the PC's own sign-in. */
+  agyDir?: string | null
+}
+
+/** The kind of the account to add or import: a card for each, with its logo, a real radio inside. Exported for the tests. */
+export function AccountKindPicker<K extends AccountKind>({
   name,
+  kinds,
   value,
   onChange
 }: {
   name: string
-  value: Provider
-  onChange: (p: Provider) => void
+  kinds: readonly K[]
+  value: K
+  onChange: (k: K) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   return (
     <div className="field">
       <label>{t('account.field.kind')}</label>
-      <div className="row">
-        {PROVIDERS.map((p) => (
-          <label key={p} className="check-small">
-            <input type="radio" name={name} checked={value === p} onChange={() => onChange(p)} />
-            {PROVIDER_META[p].displayName}
+      <div className="account-kinds" role="radiogroup" aria-label={t('account.field.kind')}>
+        {kinds.map((k) => (
+          <label key={k} className="account-kind">
+            <input type="radio" className="sr-only" name={name} checked={value === k} onChange={() => onChange(k)} />
+            <KindBadge kind={k} />
+            <span className="account-kind-name">{kindName(k)}</span>
           </label>
         ))}
       </div>
@@ -57,7 +80,7 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
   const [addOpen, setAddOpen] = useState(false)
   const [addLabel, setAddLabel] = useState('')
   const [addCopySettings, setAddCopySettings] = useState(true)
-  const [addProvider, setAddProvider] = useState<Provider>('claude')
+  const [addProvider, setAddProvider] = useState<AccountKind>('claude')
   const [adding, setAdding] = useState(false)
   const [importDir, setImportDir] = useState<string | null>(null)
   const [importLabel, setImportLabel] = useState('')
@@ -66,6 +89,7 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
   // A ref, not only state: two clicks (or Enter and a click) in one frame both see the state still false.
   const importing = useRef(false)
   const [importBusy, setImportBusy] = useState(false)
+  const [detecting, setDetecting] = useState(false)
   const autoDetectDone = useRef(false)
 
   useEffect(() => {
@@ -85,24 +109,23 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
   }, [])
 
   const runDetect = async (isAuto: boolean): Promise<void> => {
+    if (!isAuto) setDetecting(true)
     try {
-      const candidates = await window.api.accounts.detect()
-      if (isAuto && candidates.length === 0) return // the automatic trigger only opens when there are candidates
-      setDetectItems(
-        candidates.map((c) => ({
-          configDir: c.configDir,
-          loggedIn: c.loggedIn,
-          label: c.suggestedLabel,
-          selected: true,
-          provider: c.provider
-        }))
-      )
+      // By itself it never offers an Antigravity account the person took out; asked, it shows one, not picked
+      const [candidates, agy] = await Promise.all([window.api.accounts.detect(), window.api.agentAccounts.candidates(!isAuto).catch(() => [])])
+      if (isAuto && candidates.length + agy.length === 0) return // the automatic trigger only opens when there are candidates
+      setDetectItems([
+        ...candidates.map((c) => ({ path: c.configDir, loggedIn: c.loggedIn, label: c.suggestedLabel, selected: true, kind: c.provider })),
+        ...agy.map((c) => ({ path: c.path, loggedIn: c.loggedIn, label: c.label, selected: !c.removed, kind: 'antigravity' as const, agyDir: c.dir }))
+      ])
     } catch (err) {
       console.warn('Account auto-detection failed', err)
       if (!isAuto)
         toast.error(
           t('account.detect.failed', { detail: err instanceof Error ? err.message : String(err) })
         )
+    } finally {
+      setDetecting(false)
     }
   }
 
@@ -119,21 +142,27 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
     importing.current = true
     setImportBusy(true)
     let failCount = 0
+    let refused: Message | null = null
     for (const item of detectItems.filter((it) => it.selected)) {
       try {
-        await window.api.accounts.import({
-          label: item.label.trim(),
-          configDir: item.configDir,
-          provider: item.provider
-        })
+        if (item.kind === 'antigravity') {
+          const r = await window.api.agentAccounts.add({ label: item.label.trim(), dir: item.agyDir })
+          if (!r.ok) {
+            failCount++
+            refused = r.message
+          }
+        } else {
+          await window.api.accounts.import({ label: item.label.trim(), configDir: item.path, provider: item.kind })
+        }
       } catch {
         failCount++
       }
     }
+    if (detectItems.some((it) => it.selected && it.kind === 'antigravity')) await agents.reload()
     importing.current = false
     setImportBusy(false)
     setDetectItems(null)
-    if (failCount > 0) toast.error(t('account.import.someFailed', { count: failCount }))
+    if (failCount > 0) toast.error([t('account.import.someFailed', { count: failCount }), tm(refused)].filter(Boolean).join(' '))
   }
 
   const openAdd = (): void => {
@@ -149,6 +178,17 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
     if (adding) return
     setAdding(true)
     try {
+      if (addProvider === 'antigravity') {
+        const r = await window.api.agentAccounts.add({ label, copySettings: addCopySettings })
+        if (!r.ok) {
+          toast.error(tm(r.message) ?? '')
+          return
+        }
+        if (r.warning) toast.error(tm(r.warning) ?? '')
+        await agents.reload()
+        setAddOpen(false)
+        return
+      }
       const account = await window.api.accounts.create({ label, provider: addProvider })
       // Both providers import settings now. A brand-new account is never the default (it has no
       // credentials yet), so this always copies from an existing account rather than onto itself. If that
@@ -169,7 +209,7 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
   const startImport = async (): Promise<void> => {
     const dir = await window.api.system.pickFolder()
     if (!dir) return
-    // The provider is guessed from which of the two emails can be read — if it is wrong the user fixes it with the radio buttons
+    // The provider is guessed from which of the two emails can be read — if it is wrong the user fixes it with the cards
     const claudeEmail = await window.api.accounts.emailOfDir(dir)
     const codexEmail = claudeEmail ? null : await window.api.accounts.emailOfDir(dir, 'codex')
     setImportProvider(codexEmail ? 'codex' : 'claude')
@@ -193,6 +233,8 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
   }
   /** The import form's submit in flight (audit UI-10). */
   const [importFormBusy, setImportFormBusy] = useState(false)
+  /** Antigravity picked, and the search found no agy: said in the dialog, and nothing can be added. */
+  const agyMissing = addProvider === 'antigravity' && agents.det !== null && !agents.det.presets.antigravity.found
 
   return (
     <section className="account-panel">
@@ -225,12 +267,15 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
             className="icon-btn"
             aria-label={t('account.detect.button')}
             title={t('account.detect.button')}
+            disabled={detecting}
             onClick={() => void runDetect(false)}
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M13.4 8a5.4 5.4 0 1 1-1.5-3.8" />
-              <path d="M13.6 2.6V5.2H11" />
-            </svg>
+            {detecting ? <span className="loading-spinner" /> : (
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M13.4 8a5.4 5.4 0 1 1-1.5-3.8" />
+                <path d="M13.6 2.6V5.2H11" />
+              </svg>
+            )}
           </button>
         </div>
       </header>
@@ -252,6 +297,7 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
           det={agents.det}
           usage={agents.usage}
           now={Date.now()}
+          signIn={agents.signIn}
           expandedId={expandedId}
           onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))}
         />
@@ -267,18 +313,19 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
                 void submitAdd()
               }}
             >
-              <ProviderPicker name="add-provider" value={addProvider} onChange={setAddProvider} />
+              <AccountKindPicker name="add-provider" kinds={ACCOUNT_KINDS} value={addProvider} onChange={setAddProvider} />
               <div className="field">
                 <label>{t('account.field.label')}</label>
                 <input
                   autoFocus
                   type="text"
                   value={addLabel}
+                  maxLength={addProvider === 'antigravity' ? MAX_REVIEWER_NAME : undefined}
                   placeholder={t('account.add.labelPlaceholder')}
                   onChange={(e) => setAddLabel(e.target.value)}
                 />
               </div>
-              {/* Shown for both providers — claude and codex each import from their own default account */}
+              {/* Shown for every kind: each imports from its own default account */}
               <label className="toggle-row">
                 <input
                   type="checkbox"
@@ -287,18 +334,12 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
                 />
                 <span>{t('account.add.copySettingsLabel')}</span>
               </label>
-              {/* The login-procedure hint is per-CLI prose, so it is not folded behind a capability flag.
-                  Same category as ProviderBadge's icon choice — adding a provider means writing new text. */}
-              <p className="modal-hint">
-                {addProvider === 'claude'
-                  ? t('account.add.loginHintClaude')
-                  : t('account.add.loginHintCodex')}
-              </p>
+              {agyMissing ? <p className="warn-text">{t('account.agy.notInstalled')}</p> : <p className="modal-hint">{t(LOGIN_HINT[addProvider])}</p>}
               <div className="row right">
                 <button type="button" onClick={() => setAddOpen(false)}>
                   {t('common.cancel')}
                 </button>
-                <button className="primary" type="submit" disabled={adding || !addLabel.trim()}>
+                <button className="primary" type="submit" disabled={adding || agyMissing || !addLabel.trim()}>
                   {adding ? t('account.add.adding') : t('account.add.button')}
                 </button>
               </div>
@@ -316,11 +357,7 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
                 void submitImport()
               }}
             >
-              <ProviderPicker
-                name="import-provider"
-                value={importProvider}
-                onChange={setImportProvider}
-              />
+              <AccountKindPicker name="import-provider" kinds={PROVIDERS} value={importProvider} onChange={setImportProvider} />
               <div className="field">
                 <label>{t('account.field.label')}</label>
                 <input
@@ -351,24 +388,27 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
             ) : (
               <ul className="detect-list">
                 {detectItems.map((item, idx) => (
-                  <li key={item.configDir} className="detect-row">
+                  <li key={item.path} className="detect-row">
                     <input
                       type="checkbox"
                       checked={item.selected}
                       onChange={() => toggleDetectItem(idx)}
                     />
-                    <ProviderBadge provider={item.provider} />
+                    <KindBadge kind={item.kind} />
                     <div className="detect-main">
                       <input
                         type="text"
                         value={item.label}
+                        maxLength={item.kind === 'antigravity' ? MAX_REVIEWER_NAME : undefined}
                         onChange={(e) => setDetectLabel(idx, e.target.value)}
                       />
-                      <span className="detect-path">{item.configDir}</span>
+                      <span className="detect-path">{item.path}</span>
                     </div>
-                    <span className={item.loggedIn ? 'badge ok' : 'badge'}>
-                      {item.loggedIn ? t('account.status.loggedIn') : t('account.status.notLoggedIn')}
-                    </span>
+                    {item.loggedIn !== null && (
+                      <span className={item.loggedIn ? 'badge ok' : 'badge'}>
+                        {item.loggedIn ? t('account.status.loggedIn') : t('account.status.notLoggedIn')}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>

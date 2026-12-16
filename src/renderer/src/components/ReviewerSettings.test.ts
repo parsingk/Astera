@@ -65,6 +65,19 @@ describe('ReviewerSettings', () => {
     expect(actions).toContain('onClick={() => test(r.id, r.name)}')
     expect(hook).toContain('.testExternalReviewer({ id })')
     expect(hook).toContain('probeText(p, t, name)')
-    expect(actions).toContain('save(withReviewerRemoved(settings, r.id))')
+    expect(actions).toContain('onClick={() => void remove(r)}')
+    expect(source).toContain('save(withReviewerRemoved(settings, r.id))')
+  })
+
+  // An Antigravity account is the same registration Settings › 계정 lists: main takes it out, and refuses while a session
+  // runs on it
+  it('takes an Antigravity account out through main, saying what still runs on it', () => {
+    const start = source.indexOf('const remove = async (')
+    const body = source.slice(start, source.indexOf('\n  }\n', start))
+    expect(body.indexOf("presetOf(r) !== 'antigravity'")).toBeGreaterThan(-1)
+    expect(body.indexOf("presetOf(r) !== 'antigravity'")).toBeLessThan(body.indexOf('withReviewerRemoved'))
+    expect(body).toContain('await window.api.agentAccounts.remove(r.id, false)')
+    expect(body).toContain('toast.error(agyInUseText(out.titles, t))')
+    expect(body).toContain('reload()')
   })
 })

@@ -103,7 +103,7 @@ import { CliInstallRows } from './components/CliInstallRows'
 import { FirstRunDialog } from './components/FirstRunDialog'
 import { FirstSessionGuide } from './components/FirstSessionGuide'
 import { hasSessionTab, readGuideAgents, type GuideAgent } from './lib/firstSessionGuide'
-import { hasPickableAgent, loadAgentPickData, pickableAtOnce } from './lib/sessionPick'
+import { hasAgentToUse, loadAgentPickData, pickableAtOnce } from './lib/sessionPick'
 import { entryOf, type EntryFacts } from './lib/appEntry'
 import type {
   ExplorerFolder,
@@ -3402,15 +3402,15 @@ export default function App(): React.JSX.Element {
       alive = false
     }
   }, [])
-  // Claude and Codex both missing and nothing to pick at once: wait for the startup search, which registers Antigravity and
-  // OpenCode when it finds them, and read again. loadAgentPickData awaits agentAccounts.state(), which awaits that search,
-  // before it reads the registrations. Meanwhile the gate draws one line, not a screen the answer could take away.
+  // Claude and Codex both missing and nothing to pick at once: wait for the startup search, which finds Antigravity and
+  // registers OpenCode when it finds it, and read again. loadAgentPickData awaits agentAccounts.state(), which awaits that
+  // search, before it reads the registrations. Meanwhile the gate draws one line, not a screen the answer could take away.
   useEffect(() => {
     if (!cliInstalled || cliInstalled.claude || cliInstalled.codex || agentEntry.pickableNow !== false || agentEntry.searchDone) return
     let alive = true
     void loadAgentPickData(window.api).then(
       (d) => {
-        if (alive) setAgentEntry((e) => ({ ...e, searchDone: true, pickableAfter: hasPickableAgent(d.regs, d.detection.commandExists) }))
+        if (alive) setAgentEntry((e) => ({ ...e, searchDone: true, pickableAfter: hasAgentToUse(d.regs, d.detection) }))
       },
       () => {
         if (alive) setAgentEntry((e) => ({ ...e, searchDone: true }))
@@ -6859,7 +6859,7 @@ export default function App(): React.JSX.Element {
   //
   // The agents (agents screen design 4.4): a person whose only agents are Antigravity or OpenCode has
   // something to launch too, so with both CLIs missing the screen covers the app only while New
-  // Session has no agent to pick (hasPickableAgent, the rule its list marks `missing` by, so getting
+  // Session has no agent to pick (hasAgentToUse, by the rule its list marks `missing` by, so getting
   // past this screen never leads to a + with nothing to pick). A registration whose command main
   // already knows is there lets the person in at once. Without one, the startup search may still
   // register one or find its program, so until it answers the title bar and one line are drawn
@@ -6879,7 +6879,7 @@ export default function App(): React.JSX.Element {
       loadAgentPickData(window.api).catch(() => null),
       window.api.system.checkCliInstalled().catch(() => null)
     ])
-    const agents = d !== null && hasPickableAgent(d.regs, d.detection.commandExists)
+    const agents = d !== null && hasAgentToUse(d.regs, d.detection)
     if (agents) setAgentEntry((e) => ({ ...e, searchDone: true, pickableAfter: true }))
     const cliFound = installed !== null && (installed.claude || installed.codex)
     if (cliFound) setCliInstalled(installed)

@@ -15,6 +15,7 @@ const LIFECYCLES = ['created', 'starting', 'ready', 'running', 'awaitingApproval
 const KEYS = [
   'session.spawn.enforce.acpAgent',
   'session.spawn.signIn',
+  'session.spawn.signInSession',
   ...LIFECYCLES.map((l) => `acp.lifecycle.${l}`),
   'acp.session.cancel',
   'acp.session.resume',
@@ -45,6 +46,7 @@ const KEYS = [
 // Each placeholder a key's words must keep, in every language
 const PLACEHOLDERS: Record<string, string[]> = {
   'session.spawn.signIn': ['{agent}'],
+  'session.spawn.signInSession': ['{agent}'],
   'session.spawn.agentFailed': ['{agent}', '{code}'],
   'acp.session.restartOf': ['{id}'],
   'acp.session.bindingMismatch': ['{agent}', '{field}'],

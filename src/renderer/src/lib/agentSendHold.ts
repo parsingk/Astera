@@ -153,7 +153,7 @@ export function agentSendTargetOf(tab: { terminal: AgentTerminalTab } | { chat: 
     return {
       id: a.sessionId,
       title: agentTabTitle(a),
-      account: t('session.pick.agentAccount', { name: a.name }),
+      account: a.name,
       agent: a.name,
       chat: false,
       cwd: a.cwd,
@@ -166,7 +166,7 @@ export function agentSendTargetOf(tab: { terminal: AgentTerminalTab } | { chat: 
   return {
     id: c.id,
     title: agentTabTitle(c),
-    account: c.agentName ? t('session.pick.agentAccount', { name: c.agentName }) : '',
+    account: c.agentName ?? '',
     agent: c.agentName,
     chat: true,
     cwd: c.cwd,

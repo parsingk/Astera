@@ -153,10 +153,10 @@ describe('AgentRegistrationSelect', () => {
   const pick = (o: Partial<Parameters<typeof AgentRegistrationSelect>[0]>): string =>
     renderToStaticMarkup(React.createElement(AgentRegistrationSelect, { kind: 'antigravity', choices, value: 'r1', onChange: () => {}, notice: null, ...o }))
 
-  it('lists the agent’s registrations as New Session does: its logo and "<name> 계정"', () => {
+  it('lists the agent’s registrations as New Session does: its logo and its name', () => {
     const html = pick({})
     expect(html).toContain(renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'antigravity' })))
-    expect(html).toContain('<span class="sel-value">session.pick.agentAccount {&quot;name&quot;:&quot;Antigravity&quot;}</span>')
+    expect(html).toContain('<span class="sel-value">Antigravity</span>')
     expect(pick({ kind: 'opencode', choices: [{ id: 'o1', name: 'OpenCode' }], value: 'o1' })).toContain('provider-badge opencode')
   })
 
@@ -174,8 +174,8 @@ describe('AgentRegistrationSelect', () => {
     const t = (k: string, p?: Record<string, unknown>): string => (p ? `${k} ${JSON.stringify(p)}` : k)
     const items = agentRegistrationItems('antigravity', [{ id: 'r1', name: 'Antigravity', missing: true }, { id: 'r2', name: 'Antigravity (work)' }], t)
     expect(items.map(({ value, label, meta, disabled }) => ({ value, label, meta, disabled }))).toEqual([
-      { value: 'r1', label: 'session.pick.agentAccount {"name":"Antigravity"}', meta: 'session.pick.missing', disabled: true },
-      { value: 'r2', label: 'session.pick.agentAccount {"name":"Antigravity (work)"}', meta: undefined, disabled: false }
+      { value: 'r1', label: 'Antigravity', meta: 'session.pick.missing', disabled: true },
+      { value: 'r2', label: 'Antigravity (work)', meta: undefined, disabled: false }
     ])
   })
 })

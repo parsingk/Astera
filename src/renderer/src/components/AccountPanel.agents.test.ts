@@ -20,7 +20,7 @@ vi.mock('../i18n/I18nProvider', () => ({
 vi.mock('../hooks/useAccountStatus', () => ({ useAccountStatus: () => ({ loginMap: { c1: true }, emailMap: {}, defaultIdByProvider: { claude: 'c1', codex: null } }) }))
 vi.mock('../hooks/useAccountUsage', () => ({ useAccountUsage: () => ({}) }))
 
-const { AccountPanel } = await import('./AccountPanel')
+const { AccountKindPicker, AccountPanel } = await import('./AccountPanel')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
@@ -31,14 +31,14 @@ const C1: Account = { id: 'c1', label: 'Work', configDir: 'D:/c1', color: '#4488
 
 const panel = (accounts: Account[], reviewers: ReviewerSettings['reviewers']): string =>
   renderToStaticMarkup(
-    React.createElement(AccountPanel, { accounts, agents: { settings: { reviewers, reviewBy: null }, det: FOUND, usage: USAGE, count: foundAgentRows(reviewers, FOUND).length } })
+    React.createElement(AccountPanel, { accounts, agents: { settings: { reviewers, reviewBy: null }, det: FOUND, usage: USAGE, count: foundAgentRows(reviewers, FOUND).length, signIn: {}, reload: async () => {} } })
   )
 const labels = (html: string): string[] => [...html.matchAll(/<span class="account-label">([^<]*)<\/span>/g)].map((m) => m[1])
 
 describe('the sidebar’s account list', () => {
   it('lists the found Antigravity and OpenCode after the accounts, with their colour, logo and Antigravity’s usage, and counts them', () => {
     const html = panel([C1], [{ ...AGY, color: '#22c55e' }, { ...OC, color: '#e879f9' }])
-    expect(labels(html)).toEqual(['Work', 'Antigravity 계정', 'OpenCode 계정'])
+    expect(labels(html)).toEqual(['Work', 'Antigravity', 'OpenCode'])
     expect([...html.matchAll(/<span class="color-dot" style="([^"]*)">/g)].map((m) => m[1])).toEqual(['background:#4488ff', 'background:#22c55e', 'background:#e879f9'])
     expect(html).toContain('<span class="count">3</span>')
     expect(html).toContain('<span class="provider-badge antigravity"')
@@ -57,8 +57,55 @@ describe('the sidebar’s account list', () => {
 
   it('leaves out one taken out of the list in Settings', () => {
     const html = panel([C1], [{ ...AGY, hidden: true }, OC])
-    expect(labels(html)).toEqual(['Work', 'OpenCode 계정'])
+    expect(labels(html)).toEqual(['Work', 'OpenCode'])
     expect(html).toContain('<span class="count">2</span>')
+  })
+
+  // The person's words (2026-12-16): "계정 추가에 라디오 버튼이 좀 구리다. 테마에 맞게 이쁘게 해줘"
+  it('picks the kind of a new account by a card with its logo and name, each a real radio', () => {
+    const html = renderToStaticMarkup(React.createElement(AccountKindPicker, { name: 'k', kinds: ['claude', 'codex', 'antigravity'], value: 'codex', onChange: () => {} }))
+    const cards = html.split('<label class="account-kind">').slice(1)
+    expect(cards).toHaveLength(3)
+    cards.forEach((c, i) => {
+      expect(c).toMatch(/^<input type="radio" [^>]*name="k"/)
+      expect(c).toContain(`provider-badge ${['claude', 'codex', 'antigravity'][i]}`)
+      expect(c).toContain(`<span class="account-kind-name">${['Claude', 'Codex', 'Antigravity'][i]}</span>`)
+      expect(c.includes('checked=""')).toBe(i === 1)
+    })
+  })
+
+  it('adds an Antigravity account under the nickname, with the sign-in said to be in its session, and lists it at once', () => {
+    const src = readFileSync(path.join(here, 'AccountPanel.tsx'), 'utf8')
+    const from = src.indexOf('const submitAdd = async (')
+    const body = src.slice(from, src.indexOf('\n  }\n', from))
+    expect(body).toContain("await window.api.agentAccounts.add({ label, copySettings: addCopySettings })")
+    expect(body).toContain('await agents.reload()')
+    expect(src).toContain("antigravity: 'account.add.loginHintAntigravity'")
+    // With no agy on this PC that is said in place of the sign-in hint, and nothing is added
+    expect(src).toContain("t('account.agy.notInstalled')")
+    // The folder import is for Claude and Codex, whose account is a folder a person keeps
+    expect(src).toContain('kinds={PROVIDERS}')
+    // 자동 감지 finds this PC's agy sign-in and account folders taken out of the list before
+    expect(src).toContain('window.api.agentAccounts.candidates(!isAuto)')
+    // One taken out before is shown only to a person who asked, and not picked for them
+    expect(src).toContain('selected: !c.removed')
+    expect(src).toContain('window.api.agentAccounts.add({ label: item.label.trim(), dir: item.agyDir })')
+    // Why one was refused is said with the count: a Host to restart is something to do about it
+    const pick = src.slice(src.indexOf('const importSelected = async ('), src.indexOf('const submitAdd = async ('))
+    expect(pick).toContain('refused = r.message')
+    expect(pick).toMatch(/\[t\('account\.import\.someFailed', \{ count: failCount \}\), tm\(refused\)\]\.filter\(Boolean\)\.join\(' '\)/)
+  })
+
+  // Asking agy who is signed in runs a program per account folder, which takes seconds
+  it('says that 자동 감지 is under way, on its button', () => {
+    const src = readFileSync(path.join(here, 'AccountPanel.tsx'), 'utf8')
+    const from = src.indexOf('const runDetect = async (')
+    const body = src.slice(from, src.indexOf('\n  }\n', from))
+    expect(body).toContain('if (!isAuto) setDetecting(true)')
+    expect(body).toMatch(/finally \{\s*setDetecting\(false\)/)
+    const button = src.slice(src.indexOf("aria-label={t('account.detect.button')}"), src.indexOf('</button>', src.indexOf("aria-label={t('account.detect.button')}")))
+    expect(button).toContain('disabled={detecting}')
+    expect(button).toContain('detecting ? <span className="loading-spinner" /> :')
   })
 
   // An agent is found, added or taken out in Settings, over this panel: App reads the list again once Settings closes. The

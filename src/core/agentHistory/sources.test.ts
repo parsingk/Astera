@@ -25,6 +25,20 @@ describe('agentHistorySources', () => {
     for (const n of ['conversation_summaries.db-shm', 'x_conversation_summaries.db', 'other.db']) expect(w.names.test(n)).toBe(false)
   })
 
+  // Antigravity accounts of their own (agyAccount.ts) keep their conversations in their own folders
+  it('has one more Antigravity source for each account folder, which its rows name', () => {
+    const dir = path.join('/h', 'me', '.antigravity-accounts', 'work')
+    const s = agentHistorySources({ env: {}, homedir: path.join('/h', 'me'), platform: 'linux', agyDirs: [dir] })
+    expect(s.map((x) => [x.kind, x.home])).toEqual([['antigravity', undefined], ['antigravity', dir], ['opencode', undefined]])
+    expect(s[1].watch()[0].dir).toBe(path.join(dir, 'antigravity-cli'))
+    expect(new Set(s.map((x) => x.id)).size).toBe(3)
+    // No source's ids begin as another's do: a row is looked up by its source's id as a prefix
+    for (const a of s) for (const b of s) if (a !== b) expect(a.id.startsWith(`${b.id}:`)).toBe(false)
+    const c = { kind: 'antigravity' as const, store: 'agy' as const, id: 'c1', title: 'T', folder: '/w/a', updatedAt: '2026-01-02T00:00:00Z' }
+    expect(agentEntryOf(s[1], c).agent).toEqual({ kind: 'antigravity', store: 'agy', steps: undefined, home: dir })
+    expect(agentEntryOf(s[0], c).agent).not.toHaveProperty('home')
+  })
+
   it('watches the OpenCode database where opencodeDbPath says, with its -wal', () => {
     const [w] = make()[1].watch()
     const db = opencodeDbPath({}, path.join('/h', 'me'))

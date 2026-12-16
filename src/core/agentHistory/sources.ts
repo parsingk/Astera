@@ -16,8 +16,10 @@ export const AGENT_SOURCE_IDS = { antigravity: 'agent:antigravity', opencode: 'a
 const PREVIEW_MESSAGES = 200
 
 export interface AgentHistorySource {
-  id: (typeof AGENT_SOURCE_IDS)[AgentHistoryKind]
+  id: string
   kind: AgentHistoryKind
+  /** The folder of the Antigravity account whose conversations these are; absent for the PC's own and for OpenCode. */
+  home?: string
   /** Rejects when the store is there but cannot be read: never answered as no conversations. */
   list(): Promise<AgentConversation[]>
   preview(conversationId: string): Promise<AgentTranscript>
@@ -44,22 +46,29 @@ export function agentHistorySources(o: {
   homedir: string
   platform: NodeJS.Platform
   log?: (m: string) => void
+  /** The folders of the Antigravity accounts of their own, each a source beside the PC's. */
+  agyDirs?: readonly string[]
   /** The temporary folder's spellings, for telling a probe's session (acp/probeFolders.ts); os.tmpdir()'s by default. */
   tmpdirs?: readonly string[]
 }): AgentHistorySource[] {
-  const home = agyHome(o.homedir)
   const dbPath = opencodeDbPath(o.env, o.homedir)
   const tmpdirs = o.tmpdirs ?? tmpdirSpellings()
   // A probe's session (Settings' Test, `agents doctor --probe`) is in a folder the probe made and removed: not a project
   const withoutProbes = (list: AgentConversation[]): AgentConversation[] => list.filter((c) => !isProbeFolder(c.folder, tmpdirs, o.platform))
-  return [
-    {
-      id: AGENT_SOURCE_IDS.antigravity,
+  const agySource = (accountDir: string | null): AgentHistorySource => {
+    const home = agyHome(o.homedir, accountDir)
+    return {
+      id: accountDir === null ? AGENT_SOURCE_IDS.antigravity : `${AGENT_SOURCE_IDS.antigravity}@${accountDir}`,
       kind: 'antigravity',
+      ...(accountDir !== null ? { home: accountDir } : {}),
       list: async () => withoutProbes(await listAgyConversations(home, { platform: o.platform, log: o.log })),
       preview: (id) => readAgyTranscript(home, id, PREVIEW_MESSAGES, { log: o.log }),
       watch: () => [{ dir: home, names: /^conversation_summaries\.db(-wal)?$/ }]
-    },
+    }
+  }
+  return [
+    agySource(null),
+    ...(o.agyDirs ?? []).map(agySource),
     {
       id: AGENT_SOURCE_IDS.opencode,
       kind: 'opencode',
@@ -83,7 +92,7 @@ export function agentEntryOf(source: AgentHistorySource, c: AgentConversation): 
     filePath: '',
     awaitingReply: false,
     rootUuid: null,
-    agent: { kind: c.kind, store: c.store, steps: c.steps }
+    agent: { kind: c.kind, store: c.store, steps: c.steps, ...(source.home !== undefined ? { home: source.home } : {}) }
   }
 }
 

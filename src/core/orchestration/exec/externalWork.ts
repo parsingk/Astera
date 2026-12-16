@@ -25,6 +25,7 @@ import { launchRefusalWords } from '../../agents/launchGate'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
+import { signInStep } from '../../agents/agyAccount'
 import { applyRegistrationEnv } from '../../agents/registrationEnv'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
@@ -205,6 +206,7 @@ export function createExternalWorks(c: {
     const agentId = d.externalAgent?.id ?? ''
     let name = agentId
     let command = agentId
+    let signIn = ''
     const specPath = path.join(c.specsDir, specFileName(taskId, d.id))
     const logFile = transcriptFileOf(c.specsDir, taskId, d.id)
     const log = (line: string): void => {
@@ -323,7 +325,7 @@ export function createExternalWorks(c: {
     const acpReason = (e: AcpFailure): string => {
       switch (e.kind) {
         case 'sign-in':
-          return `the external agent ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. Sign in with that agent's own CLI in a terminal first.`
+          return `the external agent ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. ${signIn}`
         case 'exited':
           if (proc !== undefined && proc.pid === 0)
             return `the external agent ${name} could not be started: ${command} was not found. Install it or correct the command in Settings.`
@@ -437,6 +439,7 @@ export function createExternalWorks(c: {
         return await fail(`the external agent ${agentId} is not registered in Settings, Agents any more. Register it again, or mark this Task failed and make a new one.`)
       name = agent.name
       command = agent.command
+      signIn = signInStep(agent)
 
       // The brief, and the agent's name on the Dispatch, in one commit read right before it
       const s0 = c.getState()

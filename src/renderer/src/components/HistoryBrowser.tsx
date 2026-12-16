@@ -406,7 +406,7 @@ export function HistoryBrowser({
 
   const accountOf = (id: string): Account | undefined =>
     accounts.find((a) => a.id === id) ?? ghostAccounts.find((a) => a.id === id)
-  const agentColorOfEntry = (e: HistoryEntry): string | undefined => (e.agent && agentStoreColorOf(agentRegistrations, e.agent.kind)) ?? undefined
+  const agentColorOfEntry = (e: HistoryEntry): string | undefined => (e.agent && agentStoreColorOf(agentRegistrations, e.agent.kind, e.agent.home)) ?? undefined
   const isSeen = (e: HistoryEntry): boolean => seenMap[e.id] === e.updatedAt
 
   const markSeen = (e: HistoryEntry): void => {

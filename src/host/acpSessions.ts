@@ -271,7 +271,7 @@ const LAST_WORDS_MAX = 500
 type EndReport = Parameters<NonNullable<AcpConnectionOptions['onEnd']>>[0]
 type CancelOutcome = { outcome: 'confirmed' | 'unconfirmed' | 'not-running' }
 type StopOutcome = { via: 'session/close' | 'kill' | 'already-closed' }
-type CodedError = Error & { code: string; agent?: string }
+type CodedError = Error & { code: string; agent?: string; agentId?: string }
 
 /** One turn in flight: its id, the messages it carried (each gets its `message.completed`), and when its end is journaled. */
 interface Turn {
@@ -350,8 +350,9 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 /** The name a person gave a session (release step 7), when its record holds one: a record an edit spoiled holds none. */
 const customTitleOf = (r: AcpSessionRecord): string | undefined => (typeof r.customTitle === 'string' && r.customTitle !== '' ? r.customTitle : undefined)
 
-function coded(message: string, code: string, agent?: string): CodedError {
-  return Object.assign(new Error(message), { code, ...(agent !== undefined ? { agent } : {}) })
+/** `agent`: its name; `agentId`: which one it is (catalogIdOf), where the command layer's words depend on it. */
+function coded(message: string, code: string, agent?: string, agentId?: string): CodedError {
+  return Object.assign(new Error(message), { code, ...(agent !== undefined ? { agent } : {}), ...(agentId !== undefined ? { agentId } : {}) })
 }
 
 /** A reopened chat whose agent did not take its profile's model (ruling 29, modelNotSelectable). */
@@ -1075,7 +1076,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     s.lastError = message
     await flushed(s)
     transition(s, 'failed', code === 'AUTH_REQUIRED' ? 'sign-in' : 'open-failed')
-    return coded(message, code, agent)
+    return coded(message, code, agent, s.rec.agent.id)
   }
 
   /** What a start that failed failed of: its code and its words, redacted and cut. */
@@ -1215,7 +1216,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     transition(s, 'unknown', field !== undefined ? 'binding-mismatch' : 'resume-failed', (r) => {
       r.exitObserved = seen
     })
-    return field !== undefined && e instanceof BindingRefused ? e : coded(message, code, agent)
+    return field !== undefined && e instanceof BindingRefused ? e : coded(message, code, agent, s.rec.agent.id)
   }
 
   /** Options the agent confirmed (a set, `sessions option`'s or a reopen's, ruling 29): the record's from now on, written,
@@ -1511,7 +1512,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           const message = failure.message
           await forget(s)
           log(`acp session ${id}: the past conversation ${past.conversationId} did not open (${code}); nothing is kept`)
-          throw coded(message, code, reg.name)
+          throw coded(message, code, reg.name, catalogIdOf(reg))
         }
         const failure = await failStart(s, e, reg.name)
         // Answered once the failed record is on the disk too, for whoever reads it next

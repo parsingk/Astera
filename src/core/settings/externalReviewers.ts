@@ -38,7 +38,7 @@ export interface ReviewerSettings {
 }
 
 export const MAX_EXTERNAL_REVIEWERS = 10
-const MAX_NAME_LENGTH = 40
+export const MAX_REVIEWER_NAME = 40
 const MAX_ARGS = 20
 /** An external agent's id as Settings, Agents makes it: `ext_` and 8 hex. What reads one from a caller checks it with this. */
 export const EXTERNAL_AGENT_ID = /^ext_[0-9a-f]{8}$/
@@ -93,7 +93,7 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
   if (typeof o.name !== 'string' || typeof o.command !== 'string') return null
   const name = o.name.trim()
   const command = o.command.trim()
-  if (!name || name.length > MAX_NAME_LENGTH || LINE_BREAK.test(name)) return null
+  if (!name || name.length > MAX_REVIEWER_NAME || LINE_BREAK.test(name)) return null
   if (!command || LINE_BREAK.test(command) || isRelativeCommandPath(command)) return null
   if (!Array.isArray(o.args) || o.args.length > MAX_ARGS || !o.args.every((a) => typeof a === 'string')) return null
   const preset = typeof o.preset === 'string' && PRESET_KEYS.has(o.preset) ? { preset: o.preset as PresetKey } : {}

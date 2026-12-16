@@ -48,6 +48,24 @@ export async function acpSessionsForInUse(
   }
 }
 
+/** The agent sessions running now, each by its tab's name and the registration it runs on: what keeps an Antigravity
+ *  account in the list (agyAccounts.ts). Read as acpSessionsForInUse reads them. */
+export async function agentUsers(list: () => Promise<{ status: number; body: unknown }>): Promise<Array<{ agentId: string; title: string }> | 'unknown'> {
+  let body: unknown = null
+  const rows = await acpSessionsForInUse(async () => {
+    const r = await list()
+    body = r.body
+    return r
+  })
+  if (rows === 'unknown') return rows
+  if (rows.length === 0) return []
+  return (body as Array<Record<string, unknown>>).flatMap((x) => {
+    const agentId = (x?.agent as { instanceId?: unknown } | undefined)?.instanceId
+    if (x?.alive !== true || typeof agentId !== 'string' || typeof x.cwd !== 'string') return []
+    return [{ agentId, title: typeof x.title === 'string' && x.title !== '' ? x.title : defaultSessionTitle(x.cwd) }]
+  })
+}
+
 /** The folder of the Host's agent session, chat or terminal, live or ended, that `p` is in; null for none, and when the
  *  Host is not there or did not answer. main's folder check allows it as it does a session's of its own (ipc.ts
  *  assertAllowedPath): an agent session lives in the Host, so a session started in a folder nothing in main knows would

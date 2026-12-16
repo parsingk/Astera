@@ -13,12 +13,25 @@ import { renameRetrying } from '../renameRetry'
 
 // Paths compare through comparablePath (core/files/tree.ts): case folded on win32 and darwin, exact on linux.
 
-function slugify(label: string): string {
+/** A folder name from an account's name. The Antigravity accounts' folders are named by it too (main/agyAccounts.ts). */
+export function slugify(label: string): string {
   const s = label
     .toLowerCase()
     .replace(/[^a-z0-9가-힣]+/g, '-')
     .replace(/^-+|-+$/g, '')
   return s || 'account'
+}
+
+/** `<root>/<slug>`, or the first `<root>/<slug>-<n>` that is not there yet. */
+export async function uniqueDir(root: string, slug: string): Promise<string> {
+  for (let n = 0; ; n++) {
+    const dir = path.join(root, n === 0 ? slug : `${slug}-${n + 1}`)
+    try {
+      await fs.access(dir)
+    } catch {
+      return dir
+    }
+  }
 }
 
 /** Exported for accountsFile.ts, the Host's read-only look at this same file — one rule for which
@@ -172,7 +185,7 @@ export class AccountRegistry {
     await this.ensureRead()
     const provider = providerOf(input)
     const root = this.roots[provider]
-    const configDir = await this.uniqueDir(root, slugify(input.label))
+    const configDir = await uniqueDir(root, slugify(input.label))
     await fs.mkdir(configDir, { recursive: true })
     return this.add(input.label, configDir, provider, input.color)
   }
@@ -283,17 +296,6 @@ export class AccountRegistry {
       this.dismissed = this.dismissed.filter((d) => comparablePath(d) !== comparablePath(configDir))
       return account
     })
-  }
-
-  private async uniqueDir(root: string, slug: string): Promise<string> {
-    for (let n = 0; ; n++) {
-      const dir = path.join(root, n === 0 ? slug : `${slug}-${n + 1}`)
-      try {
-        await fs.access(dir)
-      } catch {
-        return dir
-      }
-    }
   }
 
   private saves = 0

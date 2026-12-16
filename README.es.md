@@ -51,8 +51,8 @@ Descarga la última versión desde **[Releases](https://github.com/parsingk/Aste
 | Ubuntu 22.04 / Debian 12 o posterior | `astera-<version>-x86_64.AppImage` o `astera-<version>-amd64.deb` |
 
 Astera ejecuta tus agentes de programación, no los sustituye, así que pon al menos uno en tu `PATH`:
-[Claude Code](https://claude.com/claude-code), la CLI de Codex, Google Antigravity u OpenCode. Usar varias cuentas y el
-paso a la siguiente cuenta al alcanzar un límite de uso son solo para Claude Code y Codex; la
+[Claude Code](https://claude.com/claude-code), la CLI de Codex, Google Antigravity u OpenCode. Puedes usar varias
+cuentas con Claude Code, Codex y Antigravity; el paso a la siguiente cuenta al alcanzar un límite de uso es solo para Claude Code y Codex. La
 [guía de uso](docs/usage-guide.md#what-each-agent-supports) dice qué admite cada agente. Una vez instalada, la
 aplicación se actualiza sola en Windows, y en macOS desde la 1.5.6.
 
@@ -72,7 +72,7 @@ Cada nombre enlaza con la página que lo explica paso a paso; la mayoría están
 | | |
 |---|---|
 | [Terminal o chat](https://astera.run/guide.html#sessions) | Sesiones en paneles divididos, cada una abierta como la terminal del propio agente o como chat |
-| [Varias cuentas](https://astera.run/guide.html#accounts) | Cuentas de Claude Code y de Codex, cada una aislada en su propio `CLAUDE_CONFIG_DIR` o `CODEX_HOME`. Cuando una sesión alcanza un límite de uso, Astera lee la hora de reinicio y continúa la conversación en la siguiente cuenta |
+| [Varias cuentas](https://astera.run/guide.html#accounts) | Cuentas de Claude Code, Codex y Antigravity, cada una aislada en su propia carpeta (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). Cuando una sesión de Claude Code o Codex alcanza un límite de uso, Astera lee la hora de reinicio y continúa la conversación en la siguiente cuenta |
 | [Reanudación inteligente](https://astera.run/guide.html#smart-resume) | Empieza esa siguiente sesión desde un punto de control compacto en lugar de volver a cargar toda la conversación. Desactivada por defecto |
 | [Antigravity y OpenCode](docs/usage-guide.md#use-antigravity-and-opencode) | Sus sesiones se abren igual, con su propio inicio de sesión, y el Historial muestra sus conversaciones anteriores. La [lista de agentes](docs/usage-guide.md#check-your-agents-in-the-agent-list) indica qué agentes están instalados y listos |
 | [Perfiles de modelo](docs/usage-guide.md#start-opencode-on-a-model-profile) | Inicia OpenCode con un modelo de Ollama |

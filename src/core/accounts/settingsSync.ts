@@ -190,3 +190,47 @@ export async function syncCodexSettings(srcConfigDir: string, targetConfigDir: s
 
   return result
 }
+
+/** Antigravity's settings files, below its data folder (~/.gemini). `keep`: the top-level keys the target account keeps. */
+const AGY_JSON: ReadonlyArray<{ file: string; keep: readonly string[] }> = [
+  { file: 'antigravity-cli/settings.json', keep: ['trustedWorkspaces'] }, // the folders an account trusts are its own
+  { file: 'config/config.json', keep: [] },
+  { file: 'config/mcp_config.json', keep: [] },
+  { file: 'config/hooks.json', keep: [] }
+]
+const AGY_TEXT = ['GEMINI.md', 'AGENTS.md'] as const
+const AGY_DIRS = ['skills', 'config/skills', 'config/rules', 'config/plugins'] as const
+
+/** Copies the PC's Antigravity settings into an account's own folder (main/agyAccounts.ts), as the two imports above do:
+ *  JSON by top-level key and MCP servers by name, the source winning; whole files and folders over the same path. Its
+ *  sign-in, conversations and project list are never touched. False when the source had nothing to copy. */
+export async function syncAgySettings(srcDir: string, targetDir: string): Promise<boolean> {
+  let copied = false
+  for (const { file, keep } of AGY_JSON) {
+    const source = await readObjectOrNull(path.join(srcDir, file))
+    if (source === null) continue
+    const targetFile = path.join(targetDir, file)
+    const target = (await readObjectOrNull(targetFile)) ?? {}
+    const incoming = { ...source }
+    for (const key of keep) delete incoming[key]
+    if (Object.keys(incoming).length === 0) continue
+    if (isPlainObject(incoming.mcpServers) && isPlainObject(target.mcpServers)) incoming.mcpServers = { ...target.mcpServers, ...incoming.mcpServers }
+    await fs.mkdir(path.dirname(targetFile), { recursive: true })
+    await writeJsonBackedUp(targetFile, { ...target, ...incoming })
+    copied = true
+  }
+  for (const file of AGY_TEXT) {
+    let text: string
+    try {
+      text = await fs.readFile(path.join(srcDir, file), 'utf8')
+    } catch {
+      continue // the source has none
+    }
+    const targetFile = path.join(targetDir, file)
+    await fs.copyFile(targetFile, targetFile + '.bak').catch(() => {}) // ignored when the target is absent
+    await fs.writeFile(targetFile, text, 'utf8')
+    copied = true
+  }
+  for (const dir of AGY_DIRS) if (await mergeDirTree(path.join(srcDir, dir), path.join(targetDir, dir))) copied = true
+  return copied
+}

@@ -424,6 +424,8 @@ describe('createAcpSessionManager', () => {
     const e = await errorOf(m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false }))
     expect(e.code).toBe('AUTH_REQUIRED')
     expect(e.agent).toBe('Fake Agent')
+    // Which agent it is, for what to do about it: an Antigravity account signs in from its own session
+    expect(e).toMatchObject({ agentId: `custom.${AGENT_ID}` })
     expect(e.message).toContain('Authentication required')
     expect(e.message).not.toContain('sk-abc123')
 

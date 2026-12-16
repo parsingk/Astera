@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { hostIsOutdated, hostSpeaksProcs, hostSpeaksPing, hostSpeaksSpawn, hostSpeaksWorktrees, hostSpeaksDispatch, hostSpeaksRolling, hostSpeaksBlocks, hostSpeaksRollJournal, hostSpeaksChatTakeover, hostSpeaksSlackOwner, hostSpeaksJournal, hostSpeaksUnderstanding, hostSpeaksWorkUnits, hostSpeaksMcpHttp, hostSpeaksRecovery } from './outdated'
+import { hostIsOutdated, hostSpeaksProcs, hostSpeaksPing, hostSpeaksSpawn, hostSpeaksWorktrees, hostSpeaksDispatch, hostSpeaksRolling, hostSpeaksBlocks, hostSpeaksRollJournal, hostSpeaksChatTakeover, hostSpeaksSlackOwner, hostSpeaksJournal, hostSpeaksUnderstanding, hostSpeaksWorkUnits, hostSpeaksMcpHttp, hostSpeaksRecovery, hostIgnoresAgyAccounts } from './outdated'
 import { HOST_FEATURE_CHAT_TAKEOVER, HOST_FEATURE_SLACK_OWNER } from '../../core/host/protocol'
 
 describe('hostIsOutdated', () => {
@@ -181,5 +181,17 @@ describe('hostSpeaksMcpHttp (MCP HTTP design §4)', () => {
     expect(hostSpeaksMcpHttp({ connected: true, features: ['mcp-http'] })).toBe(true)
     expect(hostSpeaksMcpHttp({ connected: false, features: ['mcp-http'] })).toBe(false)
     expect(hostSpeaksMcpHttp({ connected: true, features: ['workspace'] })).toBe(false)
+  })
+})
+
+// A Host from before Antigravity accounts starts an account's terminal without its folder, so on the PC's own sign-in
+describe('hostIgnoresAgyAccounts', () => {
+  it('holds for a Host that is there and did not announce agy-accounts', () => {
+    expect(hostIgnoresAgyAccounts({ connected: true, features: ['acp-sessions'] })).toBe(true)
+    expect(hostIgnoresAgyAccounts({ connected: false, unresponsive: true, features: ['acp-sessions'] })).toBe(true)
+    expect(hostIgnoresAgyAccounts({ connected: true, features: ['acp-sessions', 'agy-accounts'] })).toBe(false)
+  })
+  it('does not hold with no Host: the next one this app starts is its own version', () => {
+    expect(hostIgnoresAgyAccounts({ connected: false, features: [] })).toBe(false)
   })
 })

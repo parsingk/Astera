@@ -267,6 +267,12 @@ describe('catalog reasons and keys', () => {
     }
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.limitResume.status).toBe('unsupported')
   })
+  it('accountSelection is unverified for google-antigravity, whose accounts have no real sign-in on record, and unsupported for the other ACP agents', () => {
+    const agy = catalogEntry('google-antigravity')!.capabilities.accountSelection
+    expect(agy.status).toBe('unverified')
+    expect(agy.evidence?.every(e => e.kind === 'contract')).toBe(true)
+    for (const id of ['opencode', 'gemini-cli', 'github-copilot-cli', 'deepseek-harness']) expect(catalogEntry(id)!.capabilities.accountSelection.status, id).toBe('unsupported')
+  })
   it('limitResume is supported for claude and codex', () => {
     for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.limitResume.status, id).toBe('supported')
   })

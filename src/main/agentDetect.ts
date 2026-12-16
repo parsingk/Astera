@@ -1,6 +1,6 @@
-// Finds the seven agent programs (the answer is left for the Host in agent-search.json); of those only agy and opencode are
-// registered. Points a registration of its own whose program moved at where it is now, and
-// registers each preset that has no registration (S5c). Main's memory of the last
+// Finds the seven agent programs (the answer is left for the Host in agent-search.json); of those only opencode is
+// registered, when nothing registers it yet (S5c): agy is added as an account (agyAccounts.ts). Points a registration of its
+// own whose program moved at where it is now. Main's memory of the last
 // search; `state` never starts one (R4) but waits for one under way, and `peek` does neither. Never runs an agent:
 // `locate` asks the OS where a program is, `exists` checks a file,
 // and the only thing written is Astera's own app settings.
@@ -28,7 +28,8 @@ export interface AgentDetectionDeps {
   /** Leaves the search's answer for the Host (agent-search.json). */
   writeSearch(rec: AgentSearchRecord): Promise<void>
   exists(file: string): boolean
-  settings: { get(): ReviewerSettings; set(next: ReviewerSettings): Promise<ReviewerSettings> }
+  /** `change`: one change of the saved list, read and written with no other between; the same list back saves nothing. */
+  settings: { get(): ReviewerSettings; change(fn: (s: ReviewerSettings) => ReviewerSettings): Promise<void> }
   newId?: () => string
   now?: () => Date
   log(m: string): void
@@ -84,17 +85,17 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
     presets = next
     searchedAt = now().toISOString()
     try {
-      const before = d.settings.get()
-      // A registration of its own whose program moved follows it first; then a preset with none gets one
-      const moved = withRepointedRegistrations(before, found, d.exists, d.platform)
-      const after = withDetectedRegistrations(moved.settings, found, newId)
-      if (after !== before) {
-        await d.settings.set(after)
-        for (const m of moved.repointed) d.log(`agent search: ${m.name} (${m.id}) moved: ${m.from} -> ${m.to}`)
-      }
-      if (after === moved.settings && before.reviewers.length >= MAX_EXTERNAL_REVIEWERS && Object.keys(found).length > 0) {
-        d.log(`agent search: found a program but there are already ${MAX_EXTERNAL_REVIEWERS} registrations, none added`)
-      }
+      const lines: string[] = []
+      await d.settings.change((before) => {
+        // A registration of its own whose program moved follows it first; then a preset with none gets one
+        const moved = withRepointedRegistrations(before, found, d.exists, d.platform)
+        const after = withDetectedRegistrations(moved.settings, found, newId)
+        for (const m of moved.repointed) lines.push(`${m.name} (${m.id}) moved: ${m.from} -> ${m.to}`)
+        if (after === moved.settings && before.reviewers.length >= MAX_EXTERNAL_REVIEWERS && found.opencode !== undefined)
+          lines.push(`found a program but there are already ${MAX_EXTERNAL_REVIEWERS} registrations, none added`)
+        return after
+      })
+      for (const line of lines) d.log(`agent search: ${line}`)
     } catch (e) {
       d.log(`agent search: the registrations could not be saved (${(e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? String(e)})`)
     }

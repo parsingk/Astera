@@ -4,6 +4,7 @@ import type { AgentHistoryKind } from '../../../core/agentHistory/types'
 import type { AgentDetection } from '../../../core/agents/detect'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import { resumeAccountOptions, resumeChatAllowed, resumeRollAccountIds } from '../../../core/resume'
+import { agyAccountDirOf } from '../../../core/agents/agyAccount'
 import { presetOf, type ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { isSlackReady } from '../../../core/slack/ready'
 import { useI18n } from '../i18n/I18nProvider'
@@ -20,7 +21,7 @@ import { useAgentProfilesNaming } from '../lib/agentProfiles'
 import { localAcpCall, type AcpTabRef } from '../lib/acpSessions'
 import {
   agentChoices, agentPickAfterLoad, assistantLabel, continueChatConversation, continueConversation, continueDialogState, continueInAgent, continueOtherCanOpen,
-  continuePickGroups, continueTargetChat, continueTargetLabel, continueTargets, refusalIsFinal, resumeScheduleHintKey, type ContinueTarget
+  continuePickGroups, continueTargetChat, continueTargetLabel, continueTargets, refusalIsFinal, resumeScheduleHintKey, type AgentRegistration, type ContinueTarget
 } from '../lib/agentHistory'
 import { registerAgentScheduleAfterStart } from '../lib/agentSchedule'
 import { limitResumeFields, type AgentTerminalTab } from '../lib/agentTerminals'
@@ -31,7 +32,7 @@ import { toast } from '../lib/toast'
 import { permissionFields, resumeAsLine, resumeProfile } from './agentProfilesText'
 
 /** The items of the account row's list for an Antigravity or OpenCode conversation, each as New Session's picker draws an
- *  agent's (the agent's logo, "<name> 계정"), one whose program is not there with 못 찾음 beside it and not to be picked
+ *  agent's (the agent's logo and its name), one whose program is not there with 못 찾음 beside it and not to be picked
  *  (sessionPick.ts, SessionAccountSelect.tsx). Exported for the tests. */
 export function agentRegistrationItems(
   kind: AgentHistoryKind,
@@ -40,19 +41,19 @@ export function agentRegistrationItems(
 ): SelectOption[] {
   return choices.map((c) => ({
     value: c.id,
-    label: t('session.pick.agentAccount', { name: c.name }),
+    label: c.name,
     icon: <AgentBadge kind={kind} />,
     meta: c.missing === true ? t('session.pick.missing') : undefined,
     disabled: c.missing === true
   }))
 }
 
-/** The registrations as the window lists them: the shown ones, each with its preset and whether its program is there (a
- *  failed detection read, null, marks none). */
-function registrationsOf(det: AgentDetection | null, reviewers: readonly ExternalReviewer[]): { id: string; name: string; preset?: string; missing: boolean }[] {
+/** The registrations as the window lists them: the shown ones, each with its preset, the folder of an Antigravity account of
+ *  its own and whether its program is there (a failed detection read, null, marks none). */
+function registrationsOf(det: AgentDetection | null, reviewers: readonly ExternalReviewer[]): (AgentRegistration & { missing: boolean })[] {
   return reviewers
     .filter((r) => r.hidden !== true)
-    .map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined, missing: det?.commandExists[r.id] === false }))
+    .map((r) => ({ id: r.id, name: r.name, preset: presetOf(r) ?? undefined, home: agyAccountDirOf(r) ?? undefined, missing: det?.commandExists[r.id] === false }))
 }
 
 /** The account row's list for an Antigravity or OpenCode conversation: the registrations of its agent (agentRegistrationItems).
@@ -195,7 +196,7 @@ export function ResumeDialog({
   // The other kinds' rows (release step 7, Task 6): the logged-in accounts and the registrations as read (null while read),
   // and the one picked of another kind (null: the entry's own kind, the window as before)
   const [loggedInAccounts, setLoggedInAccounts] = useState<Account[] | null>(null)
-  const [allRegs, setAllRegs] = useState<{ id: string; name: string; preset?: string; missing: boolean }[] | null>(null)
+  const [allRegs, setAllRegs] = useState<AgentRegistration[] | null>(null)
   const [otherPick, setOtherPick] = useState<ContinueTarget | null>(null)
   // The account row's form, the old picker or the list with the other kinds, is decided once every read it depends on has
   // answered, so the form drawn first stays while the window is open: a list swapped in under an open dropdown took a click
@@ -398,6 +399,8 @@ export function ResumeDialog({
   // else the account row as before
   const targets = continueTargets(entry, loggedInAccounts ?? [], allRegs ?? [], owner)
   const grouped = (entry.agent ? agentRegs !== null : options !== null) && targets.other.length > 0
+  // Other Antigravity accounts beside the one the conversation is in: that one is then marked as the original
+  const sameKindOthers = targets.other.some((x) => x.kind === entry.agent?.kind)
   const samePick: SessionPick | null = entry.agent ? (agentId !== '' ? { kind: 'agent', id: agentId } : null) : selectedId !== '' ? { kind: 'account', id: selectedId } : null
   // Whether the window starts an agent: another kind's agent picked, else the entry's own
   const toAgent = otherPick !== null ? otherPick.pick.kind === 'agent' : entry.agent !== undefined
@@ -631,7 +634,7 @@ export function ResumeDialog({
           <label>{t('session.field.account')}</label>
           {grouped ? (
             <SessionAccountSelect
-              groups={continuePickGroups(targets, (x) => (x.pick.kind === 'account' && x.pick.id === entry.accountId ? x.name + t('session.resume.originalAccountSuffix') : x.name))}
+              groups={continuePickGroups(targets, (x) => ((x.pick.kind === 'account' ? x.pick.id === entry.accountId : sameKindOthers && targets.same.includes(x)) ? x.name + t('session.resume.originalAccountSuffix') : x.name))}
               value={otherPick?.pick ?? samePick}
               onChange={pickTarget}
               disabled={starting}
@@ -662,7 +665,7 @@ export function ResumeDialog({
           )}
           {/* Another kind picked: where the conversation goes, and what of it goes along */}
           {otherPick !== null && (
-            <span className="roll-prompt-hint">{t('session.resume.otherAgent', { agent: continueTargetLabel(otherPick.kind) })}</span>
+            <span className="roll-prompt-hint">{otherPick.kind === entry.agent?.kind ? t('session.resume.otherAgentAccount', { account: otherPick.name }) : t('session.resume.otherAgent', { agent: continueTargetLabel(otherPick.kind) })}</span>
           )}
           {/* The agent's registrations that could not be read, said beside the list the accounts still fill */}
           {grouped && agentLoadError !== null && <span className="warn">{agentState.accountNotice}</span>}

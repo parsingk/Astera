@@ -79,7 +79,7 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
     }
   }, [])
 
-  /** Main looks again where the programs are (it may register Antigravity or OpenCode it found), then the list and the
+  /** Main looks again where the programs are (it may register OpenCode it found), then the list and the
    *  registrations the buttons act on are read again. A failed search still reads: the list says what is known. */
   const searchAgain = async (): Promise<void> => {
     setSearching(true)

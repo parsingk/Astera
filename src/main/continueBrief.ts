@@ -226,6 +226,8 @@ export async function continueBriefOf(
     entry(entryId: string): Promise<HistoryEntry | null>
     /** The history index's accounts: the registered ones and the deleted ones' ghosts. */
     accounts: readonly Account[]
+    /** The Antigravity accounts' folders, which are no Account's (agyAccounts.ts historyDirs), and the PC login's. */
+    agentDirs?: readonly string[]
   }
 ): Promise<ContinueBrief | { error: ContinueBriefError }> {
   let entry: HistoryEntry | null
@@ -245,8 +247,8 @@ export async function continueBriefOf(
     }
     provider = providerOf(account)
   }
-  const { entry: _entry, accounts, ...deps } = d
-  const accountDirs = accounts.map((a) => a.configDir)
+  const { entry: _entry, accounts, agentDirs, ...deps } = d
+  const accountDirs = [...accounts.map((a) => a.configDir), ...(agentDirs ?? [])]
   const brief = await buildContinueBrief(entry, { ...deps, cwd, accountDirs, ...(provider !== undefined ? { provider } : {}) })
   return brief ?? { error: 'NO_CONVERSATION' }
 }

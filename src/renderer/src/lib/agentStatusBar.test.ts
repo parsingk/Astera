@@ -108,11 +108,11 @@ describe('what the bar shows of an agent tab', () => {
       id: 'agt_0123456789ab',
       route: 'D:/work',
       badge: 'opencode',
-      account: 'OpenCode 계정',
+      account: 'OpenCode',
       title: 'Fix the login',
       cwd: 'D:/work/app'
     })
-    expect(agentBarOf({ terminal: { ...term, name: 'Antigravity', preset: 'antigravity' } }, ko)).toMatchObject({ badge: 'antigravity', account: 'Antigravity 계정' })
+    expect(agentBarOf({ terminal: { ...term, name: 'Antigravity', preset: 'antigravity' } }, ko)).toMatchObject({ badge: 'antigravity', account: 'Antigravity' })
   })
 
   it('names the registration whose colour the bar’s dot has, once the tab knows it', () => {
@@ -133,7 +133,7 @@ describe('what the bar shows of an agent tab', () => {
       id: 'acp_0123456789ab',
       route: 'D:/work',
       badge: 'opencode',
-      account: 'OpenCode 계정',
+      account: 'OpenCode',
       title: 'Fix the login',
       cwd: 'D:/work/app'
     })

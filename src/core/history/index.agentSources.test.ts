@@ -179,6 +179,24 @@ describe('HistoryIndex with agent sources', () => {
     expect(await onlyAgent.deletionTargets('/w/q')).toEqual({ files: [], dirs: [], scanRoots: [] })
   })
 
+  // An Antigravity account added or removed (agy accounts design): its folder is a source from the next reload on
+  it('reads its sources afresh at a reload, so an account added since is listed and watched', async () => {
+    const one = fakeSource(async () => [conv('c1', '/w/a', '2099-01-01T00:00:00Z')])
+    const watched: string[] = []
+    const two = fakeSource(async () => [conv('c2', '/w/b', '2098-01-01T00:00:00Z')], { id: 'agent:antigravity@x', home: '/h/x', watch: () => [{ dir: '/h/x', names: /./ }] })
+    let sources: AgentHistorySource[] = [one]
+    const watch = ((dir: string) => {
+      watched.push(dir)
+      return { on: () => undefined, close: () => undefined }
+    }) as unknown as typeof fsWatch
+    index = new HistoryIndex(() => [], undefined, undefined, { watch }, () => sources)
+    expect((await index.page()).entries.map((e) => e.sessionId)).toEqual(['c1'])
+    sources = [one, two]
+    await index.reload()
+    expect((await index.page()).entries.map((e) => e.sessionId)).toEqual(['c1', 'c2'])
+    expect(watched).toEqual(['/h/x'])
+  })
+
   // What "숨긴 프로젝트 기록 삭제" asks before it reports a folder as cleared: an agent row would bring it back.
   it('hasAgentHistory says whether a folder still has agent rows, comparing paths as the list does', async () => {
     const a = account('acc-a')

@@ -1290,6 +1290,7 @@ export const es: Catalog = {
   'session.spawn.enforce.acpAgent': 'El modo Enforce necesita aislamiento del sistema operativo, y una sesión de agente externo no lo tiene.',
   'session.spawn.enforce.agentTerminal': 'El modo Enforce necesita aislamiento del sistema operativo, y una sesión de terminal de agente no lo tiene.',
   'session.spawn.signIn': '{agent} necesita que inicies sesión. Ejecuta su comando en una terminal, inicia sesión y vuelve a intentarlo.',
+  'session.spawn.signInSession': '{agent} necesita que inicies sesión. Abre una sesión de terminal con esta cuenta, inicia sesión en ella y vuelve a intentarlo.',
   'session.spawn.agentFailed': '{agent} no pudo iniciarse ({code}).',
   'session.spawn.sandbox.windowsSetup': 'Esta cuenta de Codex aún no tiene el sandbox de Windows configurado. Configurar muestra una vez el aviso de administrador de Windows. Codex guarda el sandbox elevado como predeterminado de esta cuenta y Astera quita esa línea, así que solo lo usan las sesiones en el sandbox.',
   'session.spawn.sandbox.windowsCheckFailed': 'No se pudo consultar a Codex el estado del sandbox de Windows de esta cuenta. Actualiza Codex o vuelve a iniciar la sesión.',
@@ -2129,6 +2130,8 @@ export const es: Catalog = {
   'account.add.loginHintClaude': 'Inicia sesión desde el terminal de la sesión con /login.',
   'account.add.loginHintCodex':
     'Inicia sesión desde el terminal de la sesión siguiendo las indicaciones de codex.',
+  'account.add.loginHintAntigravity':
+    'Inicia sesión en la terminal de una sesión abierta con esta cuenta, siguiendo los pasos de Google.',
   'account.add.syncFailed': 'La cuenta se agregó, pero falló la importación de la configuración: {detail}',
   'account.import.title': 'Importar cuenta',
   'account.import.button': 'Importar',
@@ -2156,6 +2159,23 @@ export const es: Catalog = {
   'account.logout.failed': 'Error al cerrar sesión: {detail}\n\nLa anulación del registro continúa igualmente.',
   'account.remove.inUse': 'Una sesión en curso está usando esta cuenta, así que no se puede anular su registro: {titles}\n\nCierra la sesión o quita la cuenta de su orden de rotación.',
   // The Message key accountLogout in core.ts returns
+  'account.agy.pcLogin':
+    'Antigravity de este PC',
+  'account.agy.mergeNote':
+    'Combina GEMINI.md, AGENTS.md, habilidades y reglas, servidores MCP y archivos de ajustes. El mismo elemento toma el valor de origen; lo que solo tiene esta cuenta y sus carpetas de confianza se conservan. No se copian el inicio de sesión ni las conversaciones.',
+  'account.agy.inUse':
+    'No se puede quitar esta cuenta mientras está en uso: {titles}',
+  'account.agy.inUseUnknown':
+    'No se pudo comprobar si hay una sesión con esta cuenta. Inténtalo de nuevo en un momento.',
+  'account.agy.logoutWarning':
+    'Al cerrar sesión se borra el inicio de sesión de Google de esta cuenta y tendrás que iniciar sesión de nuevo.',
+  'account.agy.logoutWarningPc':
+    'Al cerrar sesión se borra el inicio de sesión de Antigravity de este PC. Antigravity fuera de Astera también tendrá que iniciar sesión de nuevo.',
+  'account.agy.notInstalled':
+    'No se encontró Antigravity. Instálalo y pulsa «Buscar de nuevo» en Ajustes › Agentes.',
+  'account.agy.hostOld':
+    'Sigue en marcha el Host de la versión anterior, que abriría esta cuenta con el inicio de sesión de este PC. Pulsa «Actualización del Host» en la barra de estado para reiniciarlo y añade la cuenta después.',
+  'account.agy.nameTooLong': 'El nombre puede tener como máximo {max} caracteres.',
   'account.error.raw': '{detail}',
   'account.error.logoutFailed': 'Error al cerrar sesión',
   // AccountPanel.tsx — default-account settings sync. A destructive action that overwrites the target account's settings.
@@ -2203,10 +2223,7 @@ export const es: Catalog = {
   'session.kind.chat': 'Chat',
   'session.pick.usage': '{bucket} {percent}% restante · se reinicia el {date}',
   'session.pick.usageReset': '{bucket} reiniciado · aún sin comprobar',
-  'session.pick.agentAccount': 'Cuenta de {name}',
   'session.pick.group.custom': 'Agentes que registraste',
-  'session.pick.signin.antigravity': 'Inicio de sesión de Google en este PC',
-  'session.pick.signin.opencode': 'Inicio de sesión de OpenCode en este PC',
   'session.pick.missing': 'No encontrado',
   'session.pick.unverified': 'Sin verificar',
   'settings.agentAccounts.hide': 'Quitar de la lista',
@@ -2385,6 +2402,8 @@ export const es: Catalog = {
   'session.resume.rollChainHint': 'Al llegar al límite, se cambia en este orden: {chain}',
   'session.resume.confirm': 'Reanudar',
   'session.resume.otherAgent': 'Empieza de nuevo en {agent}. Solo pasa un resumen de la tarea, los archivos cambiados, lo pendiente y la conversación reciente.',
+  'session.resume.otherAgentAccount':
+    'Esta conversación es de otra cuenta. Empieza de nuevo en la cuenta «{account}» y solo pasa un resumen de la tarea, los archivos cambiados, lo pendiente y la conversación reciente.',
   'session.resume.nothingToCarry': 'No hay nada de esta conversación que llevar',
   'session.resume.entryGone': 'Esta conversación ya no está en el historial, así que no se inició nada.',
   'session.resume.pointerMangled': 'No se pudo pasar el resumen a {agent}, así que no se inició nada.',

@@ -31,11 +31,16 @@ export interface AgentRegistrations {
    *  the confirmations cannot be read first, it refuses an added id or a changed content (ruling R13). */
   setSettings(next: ReviewerSettings): Promise<ReviewerSettings>
   save(next: ReviewerSettings, o: { confirm: string[]; secrets: AgentSecretWrite[] }): Promise<{ settings: ReviewerSettings; states: AgentStates }>
+  /** One change of the saved list as it stands at its turn in the queue, saved as setSettings saves, or as save does when
+   *  `confirm` names registrations a person added (Antigravity accounts, agyAccounts.ts). */
+  change(fn: (s: ReviewerSettings) => { next: ReviewerSettings; confirm?: string[] }): Promise<ReviewerSettings>
   /** Signs the saved registration `id` only when it is the content the person's confirm showed (`shown`, its canonicalOf):
    *  otherwise nothing is signed and the answer says it changed (ruling R11). */
   confirm(id: string, shown: string): Promise<AgentConfirmAnswer>
-  /** Before detection saves `next`: confirms each registration it added, and carries a confirmed one it moved. */
-  signDetected(before: ReviewerSettings, next: ReviewerSettings): Promise<void>
+  /** One change the agent search makes of the saved list as it stands at its turn in the queue. Each registration it added
+   *  is confirmed and a confirmed one it moved stays so, before the file holds them. `fn` answering the list it was given
+   *  saves nothing. */
+  detected(fn: (s: ReviewerSettings) => ReviewerSettings): Promise<void>
   /** Gives a colour to each saved registration that has none, one an older version saved. Writes nothing when all do. */
   colour(): Promise<void>
 }
@@ -103,53 +108,59 @@ export function createAgentRegistrations(d: {
     await trust.trusted(before)
   }
 
+  const setSettings = async (next: ReviewerSettings): Promise<ReviewerSettings> => {
+    // A store that fails does not stop the plain save, so Settings stays usable: nothing is confirmed here. Except
+    // (ruling R13) a save that adds an id or changes what a confirmation covers (canonicalOf): unmarked, the next first
+    // marking (trust.ts createKey) would confirm it with no person. A removal and a name-only edit go through
+    const before = saved()
+    try {
+      await markBefore(before)
+    } catch (e) {
+      const was = new Map(before.map((r) => [r.id, canonicalOf(r)]))
+      if (narrowedReviewerSettings(next).reviewers.some((r) => was.get(r.id) !== canonicalOf(r))) throw e
+      d.log(`agent registrations: the confirmations are not available before a save (${messageOf(e)})`)
+    }
+    const settings = await write(next)
+    await tidy(settings.reviewers)
+    return settings
+  }
+
+  const save = async (next: ReviewerSettings, o: { confirm: string[]; secrets: AgentSecretWrite[] }): Promise<{ settings: ReviewerSettings; states: AgentStates }> => {
+    const narrowed = narrowedReviewerSettings(next)
+    const byId = new Map(narrowed.reviewers.map((r) => [r.id, r]))
+    // Every secret write is checked before anything is written. The refusal names the variable, never its value
+    for (const w of o.secrets) {
+      const r = byId.get(w.id)
+      if (r === undefined) throw new Error(`a secret value is for ${w.id}, which is not among the saved agents`)
+      if (!secretNamesOf(r).includes(w.name)) throw new Error(`${w.name} is not a secret variable of ${r.name}`)
+      const bad = secretValueProblem(w.value)
+      if (bad !== null) throw new Error(`the secret value of ${w.name} is refused (${bad})`)
+    }
+    await markBefore(saved())
+    await secrets.put(o.secrets)
+    // The fingerprint before the file, so no start ever reads the new file without it
+    const confirmed = narrowed.reviewers.filter((r) => o.confirm.includes(r.id))
+    if (confirmed.length > 0) await trust.confirm(confirmed)
+    const settings = await write(next)
+    await tidy(settings.reviewers)
+    if (o.secrets.length > 0 && d.onSecretsSaved) {
+      try {
+        await d.onSecretsSaved([...new Set(o.secrets.map((w) => w.id))])
+      } catch (e) {
+        d.log(`agent registrations: onSecretsSaved failed (${messageOf(e)})`)
+      }
+    }
+    return { settings, states: await states() }
+  }
+
   return {
     gate,
     states,
-
-    setSettings: (next) => queued(async () => {
-      // A store that fails does not stop the plain save, so Settings stays usable: nothing is confirmed here. Except
-      // (ruling R13) a save that adds an id or changes what a confirmation covers (canonicalOf): unmarked, the next first
-      // marking (trust.ts createKey) would confirm it with no person. A removal and a name-only edit go through
-      const before = saved()
-      try {
-        await markBefore(before)
-      } catch (e) {
-        const was = new Map(before.map((r) => [r.id, canonicalOf(r)]))
-        if (narrowedReviewerSettings(next).reviewers.some((r) => was.get(r.id) !== canonicalOf(r))) throw e
-        d.log(`agent registrations: the confirmations are not available before a save (${messageOf(e)})`)
-      }
-      const settings = await write(next)
-      await tidy(settings.reviewers)
-      return settings
-    }),
-
-    save: (next, o) => queued(async () => {
-      const narrowed = narrowedReviewerSettings(next)
-      const byId = new Map(narrowed.reviewers.map((r) => [r.id, r]))
-      // Every secret write is checked before anything is written. The refusal names the variable, never its value
-      for (const w of o.secrets) {
-        const r = byId.get(w.id)
-        if (r === undefined) throw new Error(`a secret value is for ${w.id}, which is not among the saved agents`)
-        if (!secretNamesOf(r).includes(w.name)) throw new Error(`${w.name} is not a secret variable of ${r.name}`)
-        const bad = secretValueProblem(w.value)
-        if (bad !== null) throw new Error(`the secret value of ${w.name} is refused (${bad})`)
-      }
-      await markBefore(saved())
-      await secrets.put(o.secrets)
-      // The fingerprint before the file, so no start ever reads the new file without it
-      const confirmed = narrowed.reviewers.filter((r) => o.confirm.includes(r.id))
-      if (confirmed.length > 0) await trust.confirm(confirmed)
-      const settings = await write(next)
-      await tidy(settings.reviewers)
-      if (o.secrets.length > 0 && d.onSecretsSaved) {
-        try {
-          await d.onSecretsSaved([...new Set(o.secrets.map((w) => w.id))])
-        } catch (e) {
-          d.log(`agent registrations: onSecretsSaved failed (${messageOf(e)})`)
-        }
-      }
-      return { settings, states: await states() }
+    setSettings: (next) => queued(() => setSettings(next)),
+    save: (next, o) => queued(() => save(next, o)),
+    change: (fn) => queued(async () => {
+      const { next, confirm } = fn(d.appSettings.getReviewerSettings())
+      return confirm === undefined || confirm.length === 0 ? setSettings(next) : (await save(next, { confirm, secrets: [] })).settings
     }),
 
     confirm: (id, shown) => queued(async (): Promise<AgentConfirmAnswer> => {
@@ -163,7 +174,10 @@ export function createAgentRegistrations(d: {
       return { ok: true, states: await states() }
     }),
 
-    signDetected: (before, next) => queued(async () => {
+    detected: (fn) => queued(async () => {
+      const before = d.appSettings.getReviewerSettings()
+      const next = fn(before)
+      if (next === before) return
       await markBefore(before.reviewers)
       const was = new Map(before.reviewers.map((r) => [r.id, r]))
       const added: ExternalReviewer[] = []
@@ -177,6 +191,7 @@ export function createAgentRegistrations(d: {
         }
       }
       if (added.length > 0) await trust.confirm(added)
+      await setSettings(next)
     }),
 
     colour: () => queued(async () => {

@@ -21,8 +21,8 @@ export function entryOf(f: EntryFacts): Entry {
   // already uses either one waits for nothing and sees no change
   if (f.cliInstalled === null || f.cliInstalled.claude || f.cliInstalled.codex) return 'workbench'
   if (f.pickableNow === true) return 'workbench'
-  // Until the search answers, neither screen: either one could be the wrong one once it has (it registers Antigravity and
-  // OpenCode when it finds them)
+  // Until the search answers, neither screen: either one could be the wrong one once it has (it finds Antigravity, and
+  // registers OpenCode when it finds it)
   if (!f.searchDone) return 'searching'
   return f.pickableAfter ? 'workbench' : 'install'
 }

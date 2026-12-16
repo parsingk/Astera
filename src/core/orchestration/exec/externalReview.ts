@@ -24,6 +24,7 @@ import { launchRefusalWords } from '../../agents/launchGate'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpSession } from '../../acp/client'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
+import { signInStep } from '../../agents/agyAccount'
 import { applyRegistrationEnv } from '../../agents/registrationEnv'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
@@ -286,7 +287,7 @@ export function createExternalReviews(c: {
         case 'sign-in':
           // Not "then review again": answering a review Gate sends the Task back to be worked on, and the Gate's own
           // closing line says how to close the Task without that (final fix wave C3)
-          return `the external reviewer ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. Sign in with that agent's own CLI in a terminal first.`
+          return `the external reviewer ${name} needs a sign-in: ${agentWords(e.message).replace(/\.+$/, '')}. ${signInStep(reviewer)}`
         case 'exited':
           // A process that never had a pid was not started at all
           if (proc !== undefined && proc.pid === 0)

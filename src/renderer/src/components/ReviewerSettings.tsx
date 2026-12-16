@@ -5,6 +5,7 @@ import {
   OPENCODE_MIN_VERSION,
   presetOf,
   REVIEWER_PRESETS,
+  type ExternalReviewer,
   type ReviewerSettings as Settings
 } from '../../../core/settings/externalReviewers'
 import { canonicalOf } from '../../../core/agents/trustView'
@@ -21,6 +22,8 @@ import {
   withReviewerEdited,
   withReviewerRemoved
 } from '../lib/reviewerSettingsView'
+import { agyInUseText } from '../lib/agentAccounts'
+import { toast } from '../lib/toast'
 import { useAgentRegistrations } from '../hooks/useAgentRegistrations'
 import { Select } from './Select'
 import { ModelProfileField } from './ModelProfileField'
@@ -43,7 +46,7 @@ const presetOfChoice = (s: Settings): string | undefined => {
  *  `focusAdd`: a nonce; when it changes, the add form is scrolled into view with its name field focused, as a custom add. */
 export function ReviewerSettings({ focusAdd }: { focusAdd?: number } = {}): React.JSX.Element {
   const { t } = useI18n()
-  const { settings, states, unconfirmed, save, allows, confirmRow, saveDetails, test, testing, results, dropResult, register, searchEnded } =
+  const { settings, states, unconfirmed, save, allows, confirmRow, saveDetails, test, testing, results, dropResult, register, reload, searchEnded } =
     useAgentRegistrations()
   const [editing, setEditing] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
@@ -110,6 +113,22 @@ export function ReviewerSettings({ focusAdd }: { focusAdd?: number } = {}): Reac
     // The Test result shown described the command before this edit
     dropResult(id)
     void save(next, asks ? { confirm: [id], secrets: [] } : undefined, ended)
+  }
+
+  // An Antigravity registration is an account Settings > 계정 lists too: main takes it out, and refuses while a session runs
+  // on it
+  const remove = async (r: ExternalReviewer): Promise<void> => {
+    if (presetOf(r) !== 'antigravity') {
+      if (settings) void save(withReviewerRemoved(settings, r.id))
+      return
+    }
+    try {
+      const out = await window.api.agentAccounts.remove(r.id, false)
+      if (!out.ok) toast.error(agyInUseText(out.titles, t))
+      reload()
+    } catch {
+      toast.error(t('settings.reviewer.saveFailed'))
+    }
   }
 
   const detailsOf = details === null ? undefined : settings?.reviewers.find((r) => r.id === details)
@@ -225,9 +244,7 @@ export function ReviewerSettings({ focusAdd }: { focusAdd?: number } = {}): Reac
                 </button>
                 <button
                   className="ghost danger"
-                  onClick={() => {
-                    if (settings) save(withReviewerRemoved(settings, r.id))
-                  }}
+                  onClick={() => void remove(r)}
                 >
                   {t('settings.reviewer.remove')}
                 </button>

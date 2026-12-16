@@ -1,4 +1,5 @@
 import {
+  HOST_FEATURE_AGY_ACCOUNTS,
   HOST_FEATURE_BLOCKS,
   HOST_FEATURE_CHAT_TAKEOVER,
   HOST_FEATURE_COORDINATOR_IDLE,
@@ -66,6 +67,8 @@ export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: 
     HOST_FEATURE_TASK_REVIEWER,
     // Every Host holds ACP agent sessions (S5 Task 9): its own process factory starts them, with or without a spawner
     HOST_FEATURE_ACP_SESSIONS,
+    // Every Host starts an Antigravity account's terminal on that account's folder
+    HOST_FEATURE_AGY_ACCOUNTS,
     // Only a Host that can start an agent coordinator (agent terminals and a specs folder, as orchDeps asks) takes one (release step 2)
     ...(a.agentCoordinator === true ? [HOST_FEATURE_AGENT_COORDINATOR] : []),
     // Only a Host that can start a chat coordinator (a spawner: the chat's tools come through the `astera mcp serve` stdio shuttle, which reaches this Host's connection) takes one
