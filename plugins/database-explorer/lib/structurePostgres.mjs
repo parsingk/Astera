@@ -90,18 +90,20 @@ SELECT pg_encoding_to_char(d.encoding), d.datcollate::text FROM pg_database d WH
 const ACTIONS = { a: 'NO ACTION', r: 'RESTRICT', c: 'CASCADE', n: 'SET NULL', d: 'SET DEFAULT' }
 
 /**
- * Reads under the search_path the table's changes run under, in a transaction of its own.
+ * Reads under the search_path the table's changes run under, in a transaction of its own; in the change's, which has set
+ * it already, when that holds the table's lock.
  * @template T
  * @param {Conn} conn
- * @param {{ database: string, timeoutMs(): number }} o
+ * @param {{ database: string, timeoutMs(): number, locked?: boolean }} o
  * @param {(read: (sql: string, values: unknown[]) => Promise<any[][]>) => Promise<T>} work
  * @returns {Promise<T>}
  */
 async function reading(conn, o, work) {
+  /** @param {string} sql @param {unknown[]} values */
+  const read = async (sql, values) => (await conn.run(sql, { readOnly: false, timeoutMs: o.timeoutMs(), maxRows: ROWS, values })).rows
+  if (o.locked === true) return work(read)
   await conn.begin()
   try {
-    /** @param {string} sql @param {unknown[]} values */
-    const read = async (sql, values) => (await conn.run(sql, { readOnly: false, timeoutMs: o.timeoutMs(), maxRows: ROWS, values })).rows
     await read('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY', [])
     for (const s of settingsPostgres(o.database)) await read(s, [])
     return await work(read)
@@ -115,7 +117,7 @@ export const settingsPostgres = (schema) => ['SET LOCAL standard_conforming_stri
 
 /**
  * @param {Conn} conn
- * @param {{ database: string, table: string, timeoutMs(): number }} o `database` is the schema
+ * @param {{ database: string, table: string, timeoutMs(): number, locked?: boolean }} o `database` is the schema
  * @returns {Promise<{ table: Table, revision: string, dirty: boolean }>}
  */
 export async function readPostgres(conn, o) {
@@ -352,9 +354,13 @@ export function planPostgres(table, target, types) {
   const goneIndexes = target.indexes.filter((i) => i.was !== null && (i.drop || madeIndexes.includes(i)))
   const onlyName = (/** @type {TargetForeign} */ f) => f.was !== null && !f.drop && f.changed.length === 1 && f.changed[0] === 'name'
   const madeKeys = target.foreign.filter((f) => !f.drop && (f.was === null || (f.changed.length > 0 && !onlyName(f))))
-  for (const i of goneIndexes) if (i.was?.kind !== 'constraint') statements.push(`DROP INDEX ${q(table.database)}.${q(/** @type {any} */ (i.was).name)}`)
+  // Before the indexes: one to the table itself may stand on one
+  const goneKeys = target.foreign.flatMap((f) => (f.was !== null && (f.drop || madeKeys.includes(f)) ? [`DROP CONSTRAINT ${q(f.was.name)}`] : []))
+  const apart = goneIndexes.filter((i) => i.was?.kind !== 'constraint')
+  if (apart.length > 0) alter(goneKeys)
+  for (const i of apart) statements.push(`DROP INDEX ${q(table.database)}.${q(/** @type {any} */ (i.was).name)}`)
   alter([
-    ...target.foreign.flatMap((f) => (f.was !== null && (f.drop || madeKeys.includes(f)) ? [`DROP CONSTRAINT ${q(f.was.name)}`] : [])),
+    ...(apart.length > 0 ? [] : goneKeys),
     ...(target.primaryChanged && table.primary !== null ? [`DROP CONSTRAINT ${q(table.primary.name ?? '')}`] : []),
     ...goneIndexes.flatMap((i) => (i.was?.kind === 'constraint' ? [`DROP CONSTRAINT ${q(i.was.name)}`] : [])),
     // A generated column before the ones it is built on
@@ -408,8 +414,15 @@ export function planPostgres(table, target, types) {
       if (was.identity) main.push(`${one}SET GENERATED ${c.identity === 'always' ? 'ALWAYS' : 'BY DEFAULT'}`)
       else {
         main.push(`${one}ADD ${identityWords(c.identity)}`)
-        // Its counter starts at 1: past the highest value there, so the next row does not repeat one
-        counters.push(`SELECT setval(pg_get_serial_sequence(${literal(here)}, ${literal(c.name)}), GREATEST(COALESCE(MAX(${q(c.name)}), 0), 0) + 1, false) FROM ${here}`)
+        // Its counter starts at 1: past the highest value there, so the next row does not repeat one. Found as the
+        // identity's own: a serial's sequence stays the column's, and pg_get_serial_sequence answers that one
+        counters.push(
+          [
+            `SELECT setval(d.objid::regclass, GREATEST((SELECT COALESCE(MAX(${q(c.name)}), 0) FROM ${here}), 0) + 1, false)`,
+            'FROM pg_depend d JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid',
+            `WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass AND d.deptype = 'i' AND d.refobjid = ${literal(here)}::regclass AND a.attname = ${literal(c.name)}`
+          ].join('\n')
+        )
       }
     }
     if (c.generated !== null && c.changed.includes('generated')) {
@@ -421,9 +434,9 @@ export function planPostgres(table, target, types) {
   if (target.primaryChanged && target.primary !== null) main.push(`ADD ${primaryText()}`)
   for (const i of madeIndexes) if (i.kind === 'constraint') main.push(`ADD ${uniqueText(i)}`)
   alter(main)
-  // After the keys they may point at
-  alter(madeKeys.map((f) => `ADD ${foreignText(f)}`))
   for (const i of madeIndexes) if (i.kind !== 'constraint') statements.push(indexText(i, here))
+  // After the keys and indexes they may point at
+  alter(madeKeys.map((f) => `ADD ${foreignText(f)}`))
   statements.push(...counters)
   comments(here)
   if (target.changed.includes('name')) statements.push(`ALTER TABLE ${here} RENAME TO ${q(target.name)}`)
@@ -436,7 +449,7 @@ export function planPostgres(table, target, types) {
           code: 'drop-column',
           column: c.was.name,
           indexes: target.indexes.filter((i) => i.gone && (i.was?.columns.some((p) => p.name === c.was?.name) || i.was?.uses.includes(c.was?.name ?? ''))).map((i) => i.name),
-          foreign: target.foreign.filter((f) => f.gone && f.was?.columns.includes(c.was?.name ?? '')).map((f) => f.name),
+          foreign: target.foreign.filter((f) => f.gone && (f.was?.columns.includes(c.was?.name ?? '') || (f.self && f.was?.references.includes(c.was?.name ?? '')))).map((f) => f.name),
           checks: table.checks.filter((k) => k.columns.includes(c.was?.name ?? '')).map((k) => k.name)
         }]
       : []

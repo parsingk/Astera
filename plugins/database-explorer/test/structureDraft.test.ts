@@ -78,6 +78,49 @@ describe('a tick', () => {
     expect(by(d, 'memo').collation).toBe('utf8mb4_0900_ai_ci')
   })
 
+  it('gives back what it wrote over when it is taken off again', () => {
+    const toggled = (d: any, name: string, f: string) => {
+      const on = flag(d, name, f).on
+      S.setFlag(d, by(d, name), f, !on, CHOICES)
+      S.setFlag(d, by(d, name), f, on, CHOICES)
+      return S.changes(d)
+    }
+    const two = () => S.open({ ...MY, primary: { ...MY.primary, columns: [part('id'), part('customer_id')] } }, 'rev1')
+    const loose = () => S.open({ ...MY, columns: MY.columns.map((c) => (c.name === 'customer_id' ? { ...c, default: '7', notNull: false } : c)) }, 'rev1')
+    for (const f of ['PK', 'AI']) expect(toggled(loose(), 'customer_id', f), f).toBe(null)
+    for (const [name, f] of [['id', 'PK'], ['memo', 'PK'], ['status', 'PK'], ['memo', 'NN'], ['status', 'UQ'], ['total', 'UQ'], ['memo', 'B'], ['status', 'B'], ['total', 'UN'], ['total', 'ZF'], ['id', 'AI'], ['customer_id', 'AI'], ['twice', 'G']]) expect(toggled(two(), name, f), `${f} of ${name}`).toBe(null)
+    const serial = () => S.open({ ...PG, columns: PG.columns.map((c) => (c.name === 'n' ? { ...c, notNull: true, default: "nextval('n_seq'::regclass)" } : c)) }, 'rev1')
+    for (const [name, f] of [['id', 'PK'], ['id', 'ID'], ['n', 'ID'], ['email', 'PK'], ['g', 'G']]) expect(toggled(serial(), name, f), `${f} of ${name}`).toBe(null)
+    // The key's columns keep their order, whichever went first
+    const d = two()
+    S.setFlag(d, by(d, 'id'), 'PK', false, CHOICES)
+    S.setFlag(d, by(d, 'memo'), 'PK', true, CHOICES)
+    S.setFlag(d, by(d, 'id'), 'PK', true, CHOICES)
+    expect(changes(d).primary).toEqual(['id', 'customer_id', 'memo'])
+    // What another tick still needs stays
+    const e = loose()
+    S.setFlag(e, by(e, 'customer_id'), 'PK', true, CHOICES)
+    S.setFlag(e, by(e, 'customer_id'), 'AI', true, CHOICES)
+    S.setFlag(e, by(e, 'customer_id'), 'PK', false, CHOICES)
+    expect(by(e, 'customer_id').notNull).toBe(true)
+    // As it was before the tick, not as it was read
+    const h = my()
+    S.setFlag(h, by(h, 'total'), 'UN', true, CHOICES)
+    S.setFlag(h, by(h, 'total'), 'ZF', true, CHOICES)
+    S.setFlag(h, by(h, 'total'), 'ZF', false, CHOICES)
+    expect(by(h, 'total')).toMatchObject({ unsigned: true, zerofill: false })
+    const c = S.addColumn(h, null)
+    S.setType(h, c, 'int')
+    S.setDefault(h, c, '5')
+    S.setFlag(h, c, 'G', true, CHOICES)
+    S.setFlag(h, c, 'G', false, CHOICES)
+    expect(c.default).toBe('5')
+    // A draft put back after a restart knows only what was read
+    const k = S.put(MY, 'rev1', { columns: [{ was: 'total', set: { unsigned: true, zerofill: true } }] }).draft
+    S.setFlag(k, by(k, 'total'), 'ZF', false, CHOICES)
+    expect(S.changes(k)).toBe(null)
+  })
+
   it('makes a unique index by the server’s own name, takes it back, and drops the one there', () => {
     const d = my()
     const total = by(d, 'total')
@@ -285,16 +328,79 @@ describe('the text columns beside their table', () => {
 })
 
 describe('after a change that stopped part-way', () => {
-  it('keeps the foreign keys still to be made', () => {
-    const d = my()
-    d.foreign[0].onDelete = 'CASCADE'
-    S.rename(d, by(d, 'customer_id'), 'buyer_id')
-    // The first statement renamed the column and dropped the key; the second, which makes it again, failed
-    const now = { ...MY, columns: MY.columns.map((c) => (c.name === 'customer_id' ? { ...c, name: 'buyer_id' } : c)), foreign: [] }
-    const left = plain(S.leftover(d, now))
-    expect(left).toEqual({ foreign: [{ add: { name: 'fk_c', columns: ['buyer_id'], database: null, table: 'customers', references: ['id'], onDelete: 'CASCADE', onUpdate: 'NO ACTION' } }] })
-    expect(changes(S.put(now, 'rev2', left).draft)).toEqual(left)
-    expect(S.leftover(my(), MY)).toBe(null)
+  it('keeps what the Host code says is left, but for the keys that are there after all', () => {
+    const key = { add: { name: 'fk_c', columns: ['customer_id'], database: null, table: 'customers', references: ['id'], onDelete: 'CASCADE', onUpdate: 'NO ACTION' } }
+    const left = { table: { comment: 'x' }, foreign: [key] }
+    const now = { ...MY, foreign: [] }
+    expect(S.leftover(left, now)).toEqual(left)
+    expect(changes(S.put(now, 'rev2', S.leftover(left, now)).draft)).toEqual(left)
+    // The connection went as it was made
+    expect(plain(S.leftover(left, MY))).toEqual({ table: { comment: 'x' } })
+    expect(S.leftover({ foreign: [key] }, MY)).toBe(null)
+  })
+})
+
+describe('a key to its own table', () => {
+  const TREE = { ...MY, foreign: [{ ...MY.foreign[0], name: 'fk_up', table: 'orders', references: ['id'] }, MY.foreign[0]] }
+  const tree = () => S.open(TREE, 'rev1')
+  it('follows the columns it points at, a rename of the table beside it', () => {
+    const d = tree()
+    expect(plain(d.foreign.map((f: any) => [f.self, S.refNames(d, f)]))).toEqual([[true, ['id']], [false, ['id']]])
+    S.renameTable(d, 'orders2')
+    S.rename(d, by(d, 'id'), 'no')
+    expect(plain(d.foreign.map((f: any) => S.refNames(d, f)))).toEqual([['no'], ['id']])
+    expect(S.state(d, d.foreign[0])).toBe('')
+    expect(changes(d)).not.toHaveProperty('foreign')
+    S.pointAt(d, d.foreign[1], 'orders')
+    expect(plain([d.foreign[1].self, S.refNames(d, d.foreign[1])])).toEqual([true, ['']])
+    d.foreign[1].references = [by(d, 'no').id]
+    S.rename(d, by(d, 'no'), 'nr')
+    expect(changes(d).foreign).toEqual([{ was: 'fk_c', set: { table: 'orders', references: ['nr'] } }])
+    expect(applyChanges(TREE as never, changes(d)).foreign.map((f: { self: boolean; references: string[] }) => [f.self, f.references])).toEqual([[true, ['nr']], [true, ['nr']]])
+    const kept = plain(S.changes(d))
+    const back = S.put(TREE, 'rev1', kept)
+    expect(back.lost).toBe(0)
+    expect(changes(back.draft)).toEqual(kept)
+    S.rename(back.draft, by(back.draft, 'nr'), 'n')
+    expect(changes(back.draft).foreign[0].set.references).toEqual(['n'])
+    // Pointed at another table again
+    S.pointAt(d, d.foreign[0], 'customers')
+    d.foreign[0].references = ['id']
+    expect(changes(d).foreign[0]).toEqual({ was: 'fk_up', set: { table: 'customers' } })
+    const other = S.put(TREE, 'rev1', plain(S.changes(d))).draft
+    expect(plain([other.foreign[0].self, other.foreign[0].references])).toEqual([false, ['id']])
+  })
+  it('goes with the column it points at', () => {
+    const d = tree()
+    S.remove(d, 'columns', by(d, 'id'))
+    expect(d.foreign.map((f: any) => S.state(d, f))).toEqual(['dropped', ''])
+    expect(changes(d)).toEqual({ columns: [{ was: 'id', drop: true }] })
+    S.restore(d, by(d, 'id'))
+    expect(S.changes(d)).toBe(null)
+  })
+  it('is one in a new table too, by whatever name it gets', () => {
+    const d = S.blank('mysql', { database: 'shop', server: 'MySQL 8.4.11', defaults: CHOICES.defaults })
+    S.renameTable(d, 'tree')
+    const up = S.addColumn(d, null)
+    S.rename(d, up, 'up')
+    S.setType(d, up, 'bigint')
+    const f = S.addForeign(d)
+    f.columns = [up.id]
+    S.pointAt(d, f, 'tree')
+    f.references = [d.columns[0].id]
+    S.nameForeign(d, f)
+    S.renameTable(d, 'trees')
+    expect(changes(d).foreign).toEqual([{ add: { name: 'fk_trees_up', columns: ['up'], database: null, table: 'trees', references: ['id'], onDelete: 'NO ACTION', onUpdate: 'NO ACTION' } }])
+    expect(S.missing(d)).toBe(null)
+    const back = S.putNew('mysql', { database: 'shop', server: 'MySQL 8.4.11', defaults: CHOICES.defaults }, plain(S.changes(d)))
+    expect(back.foreign[0].self).toBe(true)
+    // The column it points at is taken out: it has to be picked again
+    const c = S.addColumn(d, null)
+    S.rename(d, c, 'c')
+    S.setType(d, c, 'int')
+    f.references = [c.id]
+    S.remove(d, 'columns', c)
+    expect(plain(S.missing(d))).toMatchObject({ code: 'needTarget' })
   })
 })
 
@@ -319,6 +425,17 @@ describe('what is missing', () => {
     const f = S.addForeign(d)
     expect(plain(S.missing(d))).toMatchObject({ code: 'needTarget', part: 'foreign' })
     S.remove(d, 'foreign', f)
+    // A prefix that is no number is said, not taken for the whole column
+    S.setParts(d, i, [{ col: c.id, length: '1O', desc: false }])
+    expect(plain(S.missing(d))).toEqual({ code: 'badLength', part: 'indexes', name: i.name })
+    S.setParts(d, i, [{ col: c.id, length: 10, desc: false }])
+    // A pair whose column is taken out goes whole
+    const x = S.addColumn(d, null)
+    const g = S.addForeign(d)
+    Object.assign(g, { name: 'g', columns: [x.id, c.id], table: 'days', references: ['a', 'b'] })
+    S.remove(d, 'columns', x)
+    expect(plain([g.columns, g.references])).toEqual([[c.id], ['b']])
+    S.remove(d, 'foreign', g)
     d.name = ' '
     expect(plain(S.missing(d))).toEqual({ code: 'needName', part: 'table' })
   })

@@ -42,6 +42,8 @@
     let settings = null
     /** Counts the reads: an answer on its way is dropped when another was asked after it. */
     let reads = 0
+    /** Counts the starts, each of another connection or place: what was asked before one is not for it. */
+    let turn = 0
     let reading = false
     let keepTimer = null
     let clock = null
@@ -88,10 +90,15 @@
 
     /** Puts a value in a field that is not being typed in. */
     const put = (input, value) => {
-      if (document.activeElement !== input && input.value !== value) input.value = value
+      if (document.activeElement !== input && input.value !== inLine(value)) input.value = inLine(value)
       // A cell may be narrower than what it holds
       input.title = value
     }
+    /** A field of one line shows a line break by this sign: the browser drops the break itself, and typing there would then
+     *  take it out of a comment, or join two words of an expression. */
+    const BREAK = '\u23CE'
+    const inLine = (text) => text.replace(/\r\n|\r|\n/g, BREAK)
+    const typed = (input) => input.value.replaceAll(BREAK, '\n')
     /** Lays an open list over the page by its field: above it when there is more room there. */
     function place(at, list) {
       opened = { at, list }
@@ -244,9 +251,9 @@
         S.renameTable(d, name.value)
         edited()
       }
-      const comment = el('input', { className: isPg() ? '' : 'wide', value: d.comment, readOnly: ro, ariaLabel: t('comment') })
+      const comment = el('input', { className: isPg() ? '' : 'wide', value: inLine(d.comment), readOnly: ro, ariaLabel: t('comment') })
       comment.oninput = () => {
-        d.comment = comment.value
+        d.comment = typed(comment)
         edited()
       }
       const grid = el('div', { className: 'st-table' }, [el('span', { className: 'label', text: t('name') }), name])
@@ -449,15 +456,15 @@
       const typeCell = c.locked || c.typeLocked || closed() ? type : suggest(type, () => S.typesFor(d.kind, type.value, choices.types), setType)
       const value = field('', t('default'))
       const shown = () => (c.generated === null ? c.default : c.generated.expression)
-      value.value = shown()
+      value.value = inLine(shown())
       value.oninput = () => {
-        if (c.generated === null) c.default = value.value
-        else c.generated = { ...c.generated, expression: value.value }
+        if (c.generated === null) c.default = typed(value)
+        else c.generated = { ...c.generated, expression: typed(value) }
         edited()
       }
       value.onchange = () => {
-        S.setDefault(d, c, value.value)
-        value.value = shown()
+        S.setDefault(d, c, typed(value))
+        value.value = inLine(shown())
         edited()
       }
       const boxes = flags.map((f) => {
@@ -604,9 +611,10 @@
       const one = pairChoices('rows', f, 0, () => dropped() || f.columns.length > 1)
       const target = choice('rows', {
         label: t('targetTable'),
-        options: () => (tables ?? (f.table === '' ? [] : [f.table])).map((x) => ({ label: x, value: x })),
-        value: () => (f.database === null ? f.table : null),
-        face: () => (f.table === '' ? t('targetTable') : f.database === null ? f.table : `${f.database}.${f.table}`),
+        // A new table may point at itself before it is there
+        options: () => [...(d.create && d.name !== '' ? [d.name] : []), ...(tables ?? (f.self || f.table === '' ? [] : [f.table]))].map((x) => ({ label: x, value: x })),
+        value: () => (f.database === null ? S.targetTable(d, f) : null),
+        face: () => (S.targetTable(d, f) === '' ? t('targetTable') : f.database === null ? S.targetTable(d, f) : `${f.database}.${f.table}`),
         closed: dropped,
         onPick: (v) => void pointAt(f, v)
       })
@@ -648,10 +656,10 @@
       })
       const to = choice(part, {
         label: t('targetColumn'),
-        options: () => targetColumns(f).map((x) => ({ label: x, value: x })),
+        options: () => targetColumns(f),
         value: () => f.references[i],
-        face: () => (many() ? f.references.join(', ') : f.references[i] || t('targetColumn')),
-        closed: () => shut() || f.table === '',
+        face: () => (many() ? S.refNames(d, f).join(', ') : S.refNames(d, f)[i] || t('targetColumn')),
+        closed: () => shut() || S.targetTable(d, f) === '',
         onPick: (v) => {
           const refs = [...f.references]
           while (refs.length < Math.max(f.columns.length, i + 1)) refs.push('')
@@ -662,13 +670,10 @@
       })
       return { from, to }
     }
-    /** The columns of the table a key points at; its own by the names they will have. */
-    const isSelf = (f) => f.database === null && f.table === (d.create ? d.name : d.base.name)
-    const targetColumns = (f) => (isSelf(f) ? d.columns.filter((c) => !c.drop && c.name !== '').map((c) => c.name) : (columnsOf.get(JSON.stringify([f.database, f.table])) ?? f.references.filter((x) => x !== '')))
+    /** The columns of the table a key points at, as a list offers them; its own are told by id. */
+    const targetColumns = (f) => (f.self ? columnOptions([]) : (columnsOf.get(JSON.stringify([f.database, f.table])) ?? f.references.filter((x) => x !== '')).map((x) => ({ label: x, value: x })))
     async function pointAt(f, name) {
-      f.database = null
-      f.table = name
-      f.references = f.columns.map(() => '')
+      S.pointAt(d, f, name)
       edited()
       await readColumns(f)
       guess(f)
@@ -676,11 +681,12 @@
     }
     /** Fills in the columns pointed at that are plain: the one of the same name, else `id`. */
     function guess(f) {
-      const there = targetColumns(f)
-      f.references = f.columns.map((id, i) => f.references[i] || (there.includes(nameOf(id)) && !isSelf(f) && nameOf(id) !== 'id' ? nameOf(id) : f.columns.length === 1 && there.includes('id') ? 'id' : ''))
+      const there = (name) => targetColumns(f).find((x) => x.label === name)?.value
+      const alike = (id) => (f.self || nameOf(id) === 'id' ? undefined : there(nameOf(id)))
+      f.references = f.columns.map((id, i) => f.references[i] || (alike(id) ?? (f.columns.length === 1 ? there('id') : undefined) ?? ''))
     }
     async function readTables() {
-      for (const f of d.foreign) if (!f.locked && f.table !== '') void readColumns(f)
+      for (const f of d.foreign) if (!f.locked && !f.self && f.table !== '') void readColumns(f)
       if (tables !== null) return
       tables = []
       const a = await call({ type: 'schema', view: o.viewId, profile, level: 'tables', database: what.database })
@@ -692,7 +698,7 @@
     }
     async function readColumns(f) {
       const key = JSON.stringify([f.database, f.table])
-      if (columnsOf.has(key) || isSelf(f)) return
+      if (columnsOf.has(key) || f.self) return
       const a = await call({ type: 'schema', view: o.viewId, profile, level: 'columns', database: f.database ?? what.database, table: f.table })
       if (a.ok) columnsOf.set(key, a.rows.map((r) => String(r[0])))
     }
@@ -818,9 +824,9 @@
         }
         line(t('onWrite'), el('label', { className: 'check wide' }, [box, el('span', { text: t('onWriteNow') })]))
       }
-      const comment = el('input', { className: 'wide', value: c.comment, readOnly: closed(), ariaLabel: t('comment') })
+      const comment = el('input', { className: 'wide', value: inLine(c.comment), readOnly: closed(), ariaLabel: t('comment') })
       comment.oninput = () => {
-        c.comment = comment.value
+        c.comment = typed(comment)
         edited()
       }
       line(t('comment'), comment)
@@ -854,8 +860,9 @@
         })
         const length = field(p.length === null ? '' : String(p.length), t('prefix'), { placeholder: t('whole'), inputMode: 'numeric', readOnly: closed() || !measured(i) })
         length.oninput = () => {
-          const n = Number(length.value.trim())
-          set({ length: Number.isInteger(n) && n > 0 ? n : null })
+          const text = length.value.trim()
+          // What is no number is kept as typed, and said when it is applied
+          set({ length: text === '' ? null : /^[1-9]\d*$/.test(text) ? Number(text) : text })
           edited()
         }
         detailSyncs.push(column.show, order.show)
@@ -883,7 +890,7 @@
         return el('tr', {}, [el('td', {}, [pair.from.node]), el('td', {}, [pair.to.node]), actions(count > 1 ? [out] : [])])
       })
       const there = th('')
-      detailSyncs.push(() => (there.textContent = f.table === '' ? t('targetColumn') : t('targetOf', { table: f.table })))
+      detailSyncs.push(() => (there.textContent = S.targetTable(d, f) === '' ? t('targetColumn') : t('targetOf', { table: S.targetTable(d, f) })))
       ui.detail.append(el('table', { className: 'st-grid wide' }, [el('thead', {}, [el('tr', {}, [th(t('column')), there, th('')])]), el('tbody', {}, rows)]))
       if (closed()) return
       const more = button('addPair', 'plus', 'ghost', () => {
@@ -1088,9 +1095,9 @@
       }
       return { ok: true, value: JSON.parse(text) }
     }
-    /** Reads the table and puts `kept` back on it: whole when the table is as it was, else offered (`part` keeps only what
-     *  a change that stopped part-way still has to make). */
-    async function load(kept, part = false) {
+    /** Reads the table and puts `kept` back on it: whole when the table is as it was, else offered; after a change that
+     *  stopped part-way it is `left`, what that has still to make. */
+    async function load(kept, left = null) {
       const n = ++reads
       reading = true
       draw()
@@ -1107,12 +1114,12 @@
       table = a.value.table
       d = held(S.open(table, a.value.revision))
       offer = null
-      if (kept !== null && d.readOnly === null) {
-        if (kept.revision === a.value.revision) d = S.put(table, a.value.revision, kept.changes).draft
-        else if (part && before !== null) {
-          const left = S.leftover(before, table)
-          if (left !== null) d = S.put(table, a.value.revision, left).draft
-        } else offer = kept.changes
+      if (d.readOnly === null) {
+        if (kept !== null && kept.revision === a.value.revision) d = S.put(table, a.value.revision, kept.changes).draft
+        else if (left !== null) {
+          const still = S.leftover(left, table)
+          if (still !== null) d = S.put(table, a.value.revision, still).draft
+        } else if (kept !== null) offer = kept.changes
       }
       for (const p of PANES) picked[p] = d[p].find((x) => x.name === names[p])?.id ?? null
       columnsOf = new Map()
@@ -1173,7 +1180,10 @@
       o.say(t('asking'))
       drawLow()
       sync()
+      const n = turn
       const a = await whole({ type: 'structure.plan', profile, database: what.database, ...body })
+      // The tab was started again meanwhile: marked production, or of another table
+      if (n !== turn) return
       asking = false
       o.say('')
       if (!a.ok) {
@@ -1194,6 +1204,7 @@
     }
     async function run() {
       const p = asked
+      if (p === null) return
       asked = null
       const a = await call({ type: 'structure.act', view: o.viewId, planId: p.id })
       if (!a.ok) {
@@ -1265,7 +1276,7 @@
         return
       } else if (typeof m.table === 'string') what = { ...what, table: m.table }
       const named = { title: t('tabTitle', { table: what.table }), hint: what.database }
-      if (await load(good ? null : (draftNow() ?? what.draft ?? null), m.problem !== 'changed')) keepNow(named)
+      if (await load(good ? null : (draftNow() ?? what.draft ?? null), good ? null : (m.left ?? null))) keepNow(named)
       else {
         // What is drawn is no longer what is there
         if (good) d = null
@@ -1292,6 +1303,9 @@
       profile = p
       what = rest
       const kept = what.draft ?? null
+      const n = ++turn
+      if (asking) o.say('')
+      asking = false
       d = gone = failure = asked = offer = settings = null
       picked = { columns: null, indexes: null, foreign: null }
       done = ''
@@ -1301,16 +1315,19 @@
       draw()
       if (drop === true || lost) o.newPlace(what)
       const found = await status()
+      if (n !== turn) return
       const running = found?.running ?? null
       const ending = what.job !== undefined && found?.last?.jobId === what.job ? found.last : null
       if (what.kind === 'structure' && running === null && ending === null) {
         const [read] = await Promise.all([load(kept), readChoices()])
+        if (n !== turn) return
         // The lists came after the rows were drawn
         sync()
         if (read && drop === true) await askDrop()
         return
       }
       const a = await readChoices()
+      if (n !== turn) return
       reading = false
       if (what.kind === 'database') settings = a.ok ? { charset: choices.defaults.charset, collation: choices.defaults.collation } : null
       else if (what.kind === 'newtable' && a.ok) d = held(newTable(kept?.changes ?? null))

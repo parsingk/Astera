@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 
 const { applyChanges } = await import('../lib/structureChanges.mjs')
-const { mysqlType, parseCreate, planDatabase, planMysql, readMysql, widens } = await import('../lib/structureMysql.mjs')
+const { choicesMysql, mysqlType, parseCreate, planDatabase, planMysql, plainTimestamps, readMysql, widens } = await import('../lib/structureMysql.mjs')
 
 const CREATE = [
   'CREATE TABLE `all ``kinds` (',
@@ -62,10 +62,13 @@ async function read(create = CREATE, o: { mode?: string; version?: string; type?
 }
 const column = (t: any, name: string) => t.columns.find((c: { name: string }) => c.name === name)
 const index = (t: any, name: string) => t.indexes.find((c: { name: string }) => c.name === name)
-async function planOf(changes: object, o: { version?: string; create?: string } = {}) {
+async function planOf(changes: object, o: { version?: string; create?: string; implicit?: boolean } = {}) {
   const { table } = await read(o.create ?? CREATE, o)
-  return planMysql(table, applyChanges(table, changes))
+  return planMysql(table, applyChanges(table, changes), { changes, implicit: o.implicit === true })
 }
+/** A table of these columns and keys, read as `all \`kinds`. */
+const small = (...lines: string[]) => `CREATE TABLE \`t\` (\n${lines.map((l) => `  ${l}`).join(',\n')}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+const TREE = small('`id` int NOT NULL', '`up` int DEFAULT NULL', '`code` int DEFAULT NULL', 'PRIMARY KEY (`id`)', 'UNIQUE KEY `uq` (`code`)', 'KEY `fk_up` (`up`)', 'CONSTRAINT `fk_up` FOREIGN KEY (`up`) REFERENCES `all ``kinds` (`code`) ON DELETE CASCADE')
 const T = '`shop`.`all ``kinds`'
 
 describe('reading SHOW CREATE TABLE', () => {
@@ -145,8 +148,8 @@ describe('the type a person typed', () => {
 
   it('widens only where every value stays as it is', () => {
     const w = (a: string, b: string) => widens(mysqlType(a)!, mysqlType(b)!)
-    for (const [a, b] of [['int', 'bigint'], ['int(11)', 'int'], ['int unsigned', 'bigint unsigned'], ['varchar(10)', 'varchar(20)'], ['varchar(50)', 'text'], ['text', 'longtext'], ['decimal(10,2)', 'decimal(12,4)'], ['datetime', 'datetime(6)'], ['date', 'datetime'], ['float', 'double'], ["enum('a','b')", "enum('a','b','c')"], ['char(5)', 'varchar(5)'], ['bit(3)', 'bit(8)'], ['varbinary(5)', 'blob']]) expect(w(a, b), `${a} to ${b}`).toBe(true)
-    for (const [a, b] of [['bigint', 'int'], ['int', 'int unsigned'], ['varchar(20)', 'varchar(10)'], ['varchar(255)', 'tinytext'], ['decimal(10,4)', 'decimal(10,2)'], ['decimal(10,2)', 'decimal(10,4)'], ['datetime', 'date'], ['datetime(6)', 'datetime'], ['double', 'float'], ['int', 'varchar(3)'], ["enum('a','b')", "enum('b','a')"], ['text', 'varchar(100)'], ['varchar(5)', 'char(5)'], ['json', 'text']]) expect(w(a, b), `${a} to ${b}`).toBe(false)
+    for (const [a, b] of [['int', 'bigint'], ['int(11)', 'int'], ['int unsigned', 'bigint unsigned'], ['varchar(10)', 'varchar(20)'], ['varchar(50)', 'text'], ['text', 'longtext'], ['decimal(10,2)', 'decimal(12,4)'], ['datetime', 'datetime(6)'], ['date', 'datetime'], ['float', 'double'], ["enum('a','b')", "enum('a','b','c')"], ['char(5)', 'varchar(5)'], ['bit(3)', 'bit(8)'], ['varbinary(5)', 'blob'], ['binary(4)', 'binary(4)'], ['binary(4)', 'varbinary(8)']]) expect(w(a, b), `${a} to ${b}`).toBe(true)
+    for (const [a, b] of [['bigint', 'int'], ['int', 'int unsigned'], ['varchar(20)', 'varchar(10)'], ['varchar(255)', 'tinytext'], ['decimal(10,4)', 'decimal(10,2)'], ['decimal(10,2)', 'decimal(10,4)'], ['datetime', 'date'], ['datetime(6)', 'datetime'], ['double', 'float'], ['int', 'varchar(3)'], ["enum('a','b')", "enum('b','a')"], ['text', 'varchar(100)'], ['varchar(5)', 'char(5)'], ['json', 'text'], ['binary(4)', 'binary(8)'], ['varbinary(4)', 'binary(4)']]) expect(w(a, b), `${a} to ${b}`).toBe(false)
   })
 })
 
@@ -168,8 +171,35 @@ describe('the statements', () => {
 
   it('renames alone by name, and with another change by the whole definition', async () => {
     expect((await planOf({ columns: [{ was: 'token', set: { name: 'to`ken' } }, { was: 'parent_id', set: { name: 'up', comment: 'p' } }] })).statements[0]).toBe(`ALTER TABLE ${T}\n  CHANGE COLUMN \`parent_id\` \`up\` bigint unsigned NULL COMMENT 'p',\n  RENAME COLUMN \`token\` TO \`to\`\`ken\``)
-    // 5.7 has no RENAME COLUMN: the definition as the server wrote it
-    expect((await planOf({ columns: [{ was: 'token', set: { name: 'key' } }] }, { version: '5.7.44' })).statements[0]).toBe(`ALTER TABLE ${T}\n  CHANGE COLUMN \`token\` \`key\` char(36) COLLATE utf8mb4_unicode_ci DEFAULT (uuid())`)
+    // 5.7 has no RENAME COLUMN: the whole definition, its character set said, for the table's may change beside it
+    const old = { columns: [{ was: 'token', set: { name: 'key' } }] }
+    expect((await planOf({ ...old, table: { charset: 'latin1', collation: 'latin1_bin' } }, { version: '5.7.44' })).statements[0]).toBe(`ALTER TABLE ${T}\n  CHANGE COLUMN \`token\` \`key\` char(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT (uuid()),\n  DEFAULT CHARACTER SET = latin1 COLLATE = latin1_bin`)
+    // One not read whole is written as the server wrote it, which says no character set that is the table's
+    const locked = small('`id` int NOT NULL', '`odd` varchar(9) DEFAULT NULL SOMETHING NEW')
+    expect((await planOf({ columns: [{ was: 'odd', set: { name: 'o' } }] }, { version: '5.7.44', create: locked })).statements[0]).toContain('CHANGE COLUMN `odd` `o` varchar(9) DEFAULT NULL SOMETHING NEW')
+    await expect(planOf({ columns: [{ was: 'odd', set: { name: 'o' } }], table: { charset: 'latin1' } }, { version: '5.7.44', create: locked })).rejects.toMatchObject({ problem: 'locked' })
+  })
+
+  it('keeps a column that takes no NULL by itself, and a now() in brackets, as they are', async () => {
+    // MODIFY gives a column that says no default one of NULL, and MySQL cannot take it off in the same statement
+    const create = small('`id` int NOT NULL', '`a` int', '`b` int DEFAULT NULL', '`c` text', '`made` datetime(3) DEFAULT (now())')
+    const { table } = await read(create)
+    expect(table.columns.map((c: { noDefault?: boolean }) => c.noDefault === true)).toEqual([false, true, false, false, false])
+    expect(column(table, 'made').default).toBe('(now())')
+    const p = await planOf({ columns: ['a', 'b', 'c', 'made'].map((was) => ({ was, set: { comment: 'x' } })) }, { create })
+    expect(p.statements).toEqual([
+      `ALTER TABLE ${T}\n  MODIFY COLUMN \`a\` int NULL COMMENT 'x',\n  MODIFY COLUMN \`b\` int NULL COMMENT 'x',\n  MODIFY COLUMN \`c\` text NULL COMMENT 'x',\n  MODIFY COLUMN \`made\` datetime(3) NULL DEFAULT (now()) COMMENT 'x'`,
+      `ALTER TABLE ${T}\n  ALTER COLUMN \`a\` DROP DEFAULT`
+    ])
+    for (const set of [{ notNull: true }, { default: '1' }, { name: 'a2' }]) expect((await planOf({ columns: [{ was: 'a', set }] }, { create })).statements, JSON.stringify(set)).toHaveLength(1)
+    expect((await planOf({ columns: [{ was: 'a', set: { name: 'a2' } }], table: { name: 'n' } }, { create, version: '5.7.44' })).statements[1]).toBe('ALTER TABLE `shop`.`n`\n  ALTER COLUMN `a2` DROP DEFAULT')
+  })
+
+  it('refuses text of the character set binary, which MySQL would make a binary type', async () => {
+    for (const changes of [{ columns: [{ was: 'note', set: { charset: 'binary', collation: 'binary' } }] }, { table: { charset: 'binary', collation: 'binary' }, columns: [{ add: { name: 'n', type: 'varchar(9)' } }] }]) await expect(planOf(changes)).rejects.toMatchObject({ problem: 'bad-type' })
+    const asked: string[] = []
+    const conn = { server: 'MySQL 8.4.11', run: async (sql: string) => (asked.push(sql), { columns: [], rows: /CHARACTER_SETS/.test(sql) ? [['binary', 'binary'], ['latin1', 'latin1_swedish_ci']] : [], cut: false }) }
+    expect((await choicesMysql(conn as never, { database: 'shop', timeoutMs: () => 1000 })).charsets.map((c) => c.name)).toEqual(['latin1'])
   })
 
   it('adds columns where they stand, with a literal as it is and anything else in brackets', async () => {
@@ -224,9 +254,66 @@ describe('the statements', () => {
     expect((await planOf({ foreign: [{ was: 'fk_parent', drop: true }, { add: { name: 'FK_parent', columns: ['id'], table: 'parent', references: ['id'], onDelete: 'CASCADE', onUpdate: 'CASCADE' } }] })).statements).toHaveLength(2)
   })
 
+  it('writes a key to its own table by the name the table has then', async () => {
+    const set = { onDelete: 'SET NULL' }
+    const key = (name: string, refs: string) => `ADD CONSTRAINT \`fk_up\` FOREIGN KEY (\`up\`) REFERENCES ${name} (\`${refs}\`) ON DELETE SET NULL ON UPDATE NO ACTION`
+    const again = await planOf({ table: { name: 'tree' }, columns: [{ was: 'code', set: { name: 'no' } }], foreign: [{ was: 'fk_up', set }] }, { create: TREE })
+    expect(again.statements).toEqual([`ALTER TABLE ${T}\n  DROP FOREIGN KEY \`fk_up\`,\n  RENAME COLUMN \`code\` TO \`no\`,\n  RENAME TO \`shop\`.\`tree\``, `ALTER TABLE \`shop\`.\`tree\`\n  ${key('`tree`', 'no')}`])
+    // In the statement that renames the table it has its old name still
+    const made = await planOf({ table: { name: 'tree' }, foreign: [{ was: 'fk_up', set: { ...set, name: 'fk_2' } }] }, { create: TREE })
+    expect(made.statements).toEqual([`ALTER TABLE ${T}\n  DROP FOREIGN KEY \`fk_up\`,\n  ${key('`all ``kinds`', 'code').replace('fk_up', 'fk_2')},\n  RENAME TO \`shop\`.\`tree\``])
+  })
+
+  it('drops a key to its own table first when what it stands on goes too', async () => {
+    // MySQL refuses both in one statement (1553)
+    const gone = await planOf({ columns: [{ was: 'code', drop: true }] }, { create: TREE })
+    expect(gone.statements).toEqual([`ALTER TABLE ${T}\n  DROP FOREIGN KEY \`fk_up\``, `ALTER TABLE ${T}\n  DROP INDEX \`uq\`,\n  DROP COLUMN \`code\``])
+    expect(gone.warnings[0]).toEqual({ code: 'drop-column', column: 'code', indexes: ['uq'], foreign: ['fk_up'], checks: [] })
+    const changes = { table: { name: 'tree' }, indexes: [{ was: 'uq', drop: true }], foreign: [{ was: 'fk_up', set: { references: ['id'] } }] }
+    const moved = await planOf(changes, { create: TREE })
+    expect(moved.statements).toHaveLength(3)
+    expect(moved.statements[2]).toBe('ALTER TABLE `shop`.`tree`\n  ADD CONSTRAINT `fk_up` FOREIGN KEY (`up`) REFERENCES `tree` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION')
+    expect(moved.warnings.filter((w) => w.code === 'foreign-again')).toEqual([{ code: 'foreign-again', name: 'fk_up' }])
+    const add = (table: string) => ({ add: { name: 'fk_up', columns: ['up'], database: null, table, references: ['id'], onDelete: 'CASCADE', onUpdate: 'NO ACTION' } })
+    expect(moved.after).toEqual([
+      { table: 'all `kinds', left: { table: { name: 'tree' }, indexes: [{ was: 'uq', drop: true }], foreign: [add('all `kinds')] } },
+      { table: 'tree', left: { foreign: [add('tree')] } },
+      { table: 'tree', left: null }
+    ])
+    // Pointed at another table instead, it needs no statement of its own
+    const away = await planOf({ indexes: [{ was: 'uq', drop: true }], foreign: [{ was: 'fk_up', set: { table: 'parent', references: ['id'] } }] }, { create: TREE })
+    expect(away.statements).toHaveLength(2)
+    expect(away.statements[1]).toContain('REFERENCES `parent` (`id`)')
+    expect(away.warnings).toContainEqual({ code: 'foreign-again', name: 'fk_up' })
+  })
+
+  it('makes a key to its own table after the columns and indexes are as it needs them', async () => {
+    // With rows in it, MySQL looks for what the key points at in the table as it was before the statement (1452)
+    const key = { name: 'fk_2', columns: ['up'], table: 'all `kinds', references: ['id'], onDelete: 'NO ACTION', onUpdate: 'NO ACTION' }
+    const add = 'ADD CONSTRAINT `fk_2` FOREIGN KEY (`up`) REFERENCES `all ``kinds` (`id`) ON DELETE NO ACTION ON UPDATE NO ACTION'
+    for (const changes of [{ columns: [{ was: 'code', set: { name: 'no' } }] }, { indexes: [{ add: { name: 'k', kind: 'index', columns: [{ name: 'code', length: null, desc: false }] } }] }, { columns: [{ add: { name: 'x', type: 'int' } }] }]) {
+      const p = await planOf({ ...changes, foreign: [{ add: key }] }, { create: TREE })
+      expect(p.statements.slice(1)).toEqual([`ALTER TABLE ${T}\n  ${add}`])
+      expect(p.after?.[0]!.left).toEqual({ foreign: [{ add: { ...key, database: null } }] })
+      // A new one leaves no key behind when it fails
+      expect(p.warnings.some((w) => w.code === 'foreign-again')).toBe(false)
+    }
+    expect((await planOf({ table: { comment: 'x' }, foreign: [{ add: key }] }, { create: TREE })).statements).toEqual([`ALTER TABLE ${T}\n  ${add},\n  COMMENT = 'x'`])
+    const renamed = await planOf({ columns: [{ was: 'code', set: { name: 'no' } }], foreign: [{ was: 'fk_up', set: { name: 'fk_3' } }] }, { create: TREE })
+    expect(renamed.statements).toHaveLength(2)
+    expect(renamed.warnings).toContainEqual({ code: 'foreign-again', name: 'fk_3' })
+  })
+
+  it('says what each statement leaves to be made, for a change that stops between them', async () => {
+    const p = await planOf({ table: { name: 'tree' }, columns: [{ was: 'up', set: { name: 'parent' } }], foreign: [{ was: 'fk_up', set: { onDelete: 'SET NULL' } }] }, { create: TREE })
+    expect(p.after).toEqual([{ table: 'tree', left: { foreign: [{ add: { name: 'fk_up', columns: ['parent'], database: null, table: 'tree', references: ['code'], onDelete: 'SET NULL', onUpdate: 'NO ACTION' } }] } }, { table: 'tree', left: null }])
+    // A change of one statement is made or not
+    expect((await planOf({ table: { name: 'x' } })).after).toEqual([{ table: 'x', left: null }])
+  })
+
   it('makes a new table in one statement', () => {
     const empty = { kind: 'mysql', database: 'shop', name: 'reviews', server: 'MySQL 8.4.11', comment: '', charset: 'utf8mb4', collation: 'utf8mb4_0900_ai_ci', rows: null, readOnly: null, columns: [], primary: null, indexes: [], foreign: [], checks: [], triggers: [], views: [] }
-    const p = planMysql(empty as never, applyChanges(empty as never, { create: true, table: { name: 'reviews', comment: '후기', charset: 'utf8mb4', collation: 'utf8mb4_bin' }, columns: [{ add: { name: 'id', type: 'bigint', unsigned: true, auto: true } }, { add: { name: 'product_id', type: 'bigint', notNull: true } }], primary: ['id'], indexes: [{ add: { name: 'i', kind: 'index', columns: [{ name: 'product_id', length: null, desc: false }] } }], foreign: [{ add: { name: 'f', columns: ['product_id'], table: 'products', references: ['id'], onDelete: 'CASCADE', onUpdate: 'CASCADE' } }] }))
+    const p = planMysql(empty as never, applyChanges(empty as never, { create: true, table: { name: 'reviews', comment: '후기', charset: 'utf8mb4', collation: 'utf8mb4_bin' }, columns: [{ add: { name: 'id', type: 'bigint', unsigned: true, auto: true } }, { add: { name: 'product_id', type: 'bigint', notNull: true } }], primary: ['id'], indexes: [{ add: { name: 'i', kind: 'index', columns: [{ name: 'product_id', length: null, desc: false }] } }], foreign: [{ add: { name: 'f', columns: ['product_id'], table: 'products', references: ['id'], onDelete: 'CASCADE', onUpdate: 'CASCADE' } }] }), { changes: {}, implicit: false })
     expect(p.statements).toEqual([['CREATE TABLE `shop`.`reviews` (', '  `id` bigint unsigned NOT NULL AUTO_INCREMENT,', '  `product_id` bigint NOT NULL,', '  PRIMARY KEY (`id`),', '  INDEX `i` (`product_id`),', '  CONSTRAINT `f` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE CASCADE ON UPDATE CASCADE', ") DEFAULT CHARACTER SET = utf8mb4 COLLATE = utf8mb4_bin COMMENT = '후기'"].join('\n')])
     expect(p.warnings).toEqual([])
   })
@@ -265,6 +352,26 @@ describe('what the card warns of', () => {
       { code: 'readers', views: ['v_all', 'other.v2'], triggers: ['t_all'] },
       { code: 'mysql-commits' }
     ])
+  })
+
+  it('says where a server gives a timestamp a default of its own', async () => {
+    const create = small('`id` int NOT NULL', '`ts` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP', '`t2` timestamp NULL DEFAULT NULL')
+    const changes = { columns: [{ was: 'ts', set: { default: null, onUpdate: null } }, { was: 't2', set: { comment: 'x' } }, { add: { name: 't3', type: 'timestamp', notNull: true } }, { add: { name: 't4', type: 'timestamp', notNull: true, default: 'CURRENT_TIMESTAMP' } }] }
+    expect((await planOf(changes, { create, implicit: true })).warnings.filter((w) => w.code === 'timestamp')).toEqual([{ code: 'timestamp', column: 'ts' }, { code: 'timestamp', column: 't3' }])
+    expect(codes(await planOf(changes, { create }))).not.toContain('timestamp')
+    // The session is set not to where it may be
+    const server = (value: string | null, refuses = false) => {
+      const sent: string[] = []
+      return { sent, server: 'MySQL 5.7.44', run: async (sql: string) => {
+        sent.push(sql)
+        if (refuses && /^SET/.test(sql)) throw new Error('Access denied; you need SUPER')
+        return { columns: [], rows: /^SHOW VARIABLES/.test(sql) && value !== null ? [['explicit_defaults_for_timestamp', value]] : [], cut: false }
+      } }
+    }
+    expect(await plainTimestamps(server('ON') as never, 1000)).toEqual({ plain: true, set: false })
+    expect(await plainTimestamps(server('OFF') as never, 1000)).toEqual({ plain: true, set: true })
+    expect(await plainTimestamps(server('OFF', true) as never, 1000)).toEqual({ plain: false, set: false })
+    expect(await plainTimestamps(server(null) as never, 1000)).toEqual({ plain: false, set: false })
   })
 
   it('tells a value that may change from one that cannot', async () => {

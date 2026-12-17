@@ -191,8 +191,9 @@ changed, `−` dropped) and **Revert** puts everything back.
 | ID | identity | PostgreSQL |
 | G | generated: the last field is its expression; on a new column only | both |
 
-**Before it runs**: the plugin reads the table again, and when it has changed since you opened it, says so and runs
-nothing. The card then names what goes with the change: the values a dropped column holds, the indexes and foreign keys
+**Before it runs**: the plugin reads the table again when you press Apply, and once more after Run, with the table locked;
+when it has changed since you opened it, it says so and runs nothing. (A MySQL account without `LOCK TABLES` is checked
+without the lock.) The card names what goes with the change: the values a dropped column holds, the indexes and foreign keys
 that go with it, a type that may round or cut values, the views and triggers on a MySQL table that name it, and how many
 rows the table has. An approval stands for 2 minutes and runs once. Nothing is ever dropped with `CASCADE`.
 
@@ -201,7 +202,9 @@ rows the table has. An approval stands for 2 minutes and runs once. Nothing is e
 
 - **PostgreSQL** runs all the statements in one transaction: when one fails, nothing has changed.
 - **MySQL** commits each statement at once. Nearly every change is one `ALTER TABLE`; a foreign key made again under its
-  own name takes a second one. When that fails the tab says how many of them ran. The change runs in strict mode, so
+  own name takes a second one, and so does a key of a table to itself when its columns or indexes change too (it may also
+  be dropped by one before), and a column that takes `NULL` and has no default written, to stay so. When one fails the tab says how many of them
+  ran, and keeps what they left as changes still to be applied. The change runs in strict mode, so
   a value that does not fit the new type stops it rather than being cut; rounding (`decimal(10,4)` to `decimal(10,2)`)
   is no error to MySQL or PostgreSQL, and the card says so beforehand.
 

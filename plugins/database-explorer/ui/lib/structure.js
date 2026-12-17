@@ -1,7 +1,7 @@
 // The structure tab's draft (structure editor design, "The tab"): the table as it was read and as the person wants it,
 // what each tick means and when it can be ticked, what changed, and that told to the Host code by the names things had,
-// with everything inside by the names they will have. A draft's indexes and keys point at its columns by id, so a rename
-// reaches them; one whose column is dropped goes with it and comes back with it. A classic script with no DOM: tested in
+// with everything inside by the names they will have. A draft's indexes and keys point at its columns by id (a key to the
+// table itself on both sides), so a rename reaches them; one whose column is dropped goes with it and comes back with it. A classic script with no DOM: tested in
 // Node.
 'use strict'
 ;(() => {
@@ -62,7 +62,8 @@
     const idOf = (name) => d.columns.find((c) => c.was?.name === name)?.id
     d.primary = (table.primary?.columns ?? []).map((p) => idOf(p.name))
     d.indexes = table.indexes.map((was) => ({ id: d.next++, was, drop: false, auto: null, name: was.name, kind: was.kind, method: was.method, columns: was.columns.map((p) => ({ col: idOf(p.name), length: p.length, desc: p.desc })), uses: was.uses, locked: was.locked, text: was.text }))
-    d.foreign = table.foreign.map((was) => ({ id: d.next++, was, drop: false, auto: false, name: was.name, columns: was.columns.map(idOf), database: was.database, table: was.table, references: was.references, onDelete: was.onDelete, onUpdate: was.onUpdate, locked: was.locked, text: was.text }))
+    const self = (was) => was.database === null && was.table === table.name
+    d.foreign = table.foreign.map((was) => ({ id: d.next++, was, drop: false, auto: false, name: was.name, columns: was.columns.map(idOf), database: was.database, table: was.table, self: self(was), references: self(was) ? was.references.map(idOf) : was.references, onDelete: was.onDelete, onUpdate: was.onUpdate, locked: was.locked, text: was.text }))
     return d
   }
   const empty = (kind, o) => {
@@ -80,15 +81,28 @@
   }
 
   const columnOf = (d, id) => d.columns.find((c) => c.id === id)
-  /** Whether an index or a key goes because a column it is on does. */
+  // ---- A key's other side: another table's columns by name, its own by id
+
+  /** The table's own name, as a key says it: the one it has on the server. */
+  const ownName = (d) => (d.create ? d.name : d.base.name)
+  const targetTable = (d, f) => (f.self ? ownName(d) : f.table)
+  const refNames = (d, f) => f.references.map((r) => (typeof r === 'number' ? (columnOf(d, r)?.name ?? '') : r))
+  /** Points a key at a table of this database, its columns still to be picked. */
+  function pointAt(d, f, table) {
+    Object.assign(f, { database: null, table, self: table !== '' && table === ownName(d), references: f.columns.map(() => '') })
+  }
+
+  /** Whether an index or a key goes because a column it is on, or points at here, does. */
   function gone(d, row) {
-    const ids = row.columns.map((p) => (typeof p === 'object' ? p.col : p))
+    const ids = [...row.columns.map((p) => (typeof p === 'object' ? p.col : p)), ...(row.self === true ? row.references : [])]
     return ids.some((id) => columnOf(d, id)?.drop === true) || (row.uses ?? []).some((n) => d.columns.some((c) => c.drop && c.was?.name === n))
   }
   const named = (d, parts) => parts.map((p) => ({ name: columnOf(d, p.col)?.name ?? '', length: p.length, desc: p.desc }))
   const heldParts = (d, row) => row.was.columns.map((p) => ({ col: d.columns.find((c) => c.was?.name === p.name)?.id, length: p.length, desc: p.desc }))
   const partsMoved = (d, row) => !same(row.columns, heldParts(d, row))
-  const keysMoved = (d, row) => !same(row.columns, row.was.columns.map((n) => d.columns.find((c) => c.was?.name === n)?.id))
+  const idsHeld = (d, names) => names.map((n) => d.columns.find((c) => c.was?.name === n)?.id)
+  const keysMoved = (d, row) => !same(row.columns, idsHeld(d, row.was.columns))
+  const refsMoved = (d, row) => (row.self && row.was.database === null && row.was.table === d.base.name ? !same(row.references, idsHeld(d, row.was.references)) : !same(refNames(d, row), row.was.references))
 
   /** The fields of a row that differ from what was read, as the Host code takes them. */
   function setOf(d, row) {
@@ -102,7 +116,9 @@
       for (const f of ['name', 'kind']) if (row[f] !== row.was[f]) set[f] = row[f]
       if (partsMoved(d, row)) set.columns = named(d, row.columns)
     } else {
-      for (const f of ['name', 'database', 'table', 'references', 'onDelete', 'onUpdate']) if (!same(row[f], row.was[f])) set[f] = row[f]
+      for (const f of ['name', 'database', 'onDelete', 'onUpdate']) if (row[f] !== row.was[f]) set[f] = row[f]
+      if (targetTable(d, row) !== row.was.table) set.table = targetTable(d, row)
+      if (refsMoved(d, row)) set.references = refNames(d, row)
       if (keysMoved(d, row)) set.columns = row.columns.map((id) => columnOf(d, id)?.name ?? '')
     }
     return set
@@ -162,35 +178,67 @@
       }
     }
   }
+  /** The fields a tick writes over, which taking it off again gives back. */
+  const UNDER = { PK: ['notNull'], B: ['charset', 'collation'], ZF: ['unsigned'], AI: ['notNull', 'default'], ID: ['notNull', 'default'], G: ['default', 'auto', 'onUpdate', 'identity'] }
+  const counting = (d) => d.columns.find((c) => c.auto === true)
   function setFlag(d, c, name, on, choices) {
+    const fields = (UNDER[name] ?? []).filter((f) => f in c)
+    // As they were before the tick; in a draft put back, whose ticks are not kept, as they were read
+    const under = c.under?.[name] ?? (c.was === null ? {} : { ...Object.fromEntries(fields.map((f) => [f, f === 'default' ? (c.was.default ?? '') : (c.was[f] ?? null)])), counted: d.columns.find((x) => x.was?.auto === true)?.id })
+    if (on) c.under = { ...c.under, [name]: { ...Object.fromEntries(fields.map((f) => [f, c[f]])), counted: counting(d)?.id } }
+    const back = () => Object.assign(c, Object.fromEntries(fields.filter((f) => f in under).map((f) => [f, under[f]])))
     if (name === 'PK') {
-      d.primary = on ? [...d.primary, c.id] : d.primary.filter((id) => id !== c.id)
+      setPrimary(d, c, on)
       if (on) c.notNull = true
+      else back()
     } else if (name === 'NN') c.notNull = on
     else if (name === 'UQ') setUnique(d, c, on)
-    else if (name === 'B') {
-      const charset = c.charset ?? d.charset ?? 'utf8mb4'
-      c.charset = charset
-      c.collation = on ? `${charset}_bin` : choices?.charsets?.find((x) => x.name === charset)?.collation ?? null
-    } else if (name === 'UN') c.unsigned = on
+    else if (name === 'B') setBinary(d, c, on, under, choices)
+    else if (name === 'UN') c.unsigned = on
     else if (name === 'ZF') {
       c.zerofill = on
       if (on) c.unsigned = true
+      else back()
     } else if (name === 'AI') {
-      if (on) {
-        for (const x of d.columns) x.auto = false
-        Object.assign(c, { notNull: true, default: '' })
-      }
+      // One column counts: the one that did does again when this one stops
+      const before = columnOf(d, under.counted)
+      for (const x of d.columns) x.auto = false
       c.auto = on
+      if (on) Object.assign(c, { notNull: true, default: '' })
+      else {
+        back()
+        if (before !== undefined && before !== c && !before.drop && family(d.kind, before.type) === 'int' && before.generated === null) before.auto = true
+      }
     } else if (name === 'ID') {
       // One that has rows may take a value given to it, as it did; a new one counts by itself
       c.identity = on ? c.was?.identity ?? (c.was === null ? 'always' : 'default') : null
       if (on) Object.assign(c, { notNull: true, default: '' })
+      else back()
     } else {
       c.generated = on ? c.was?.generated ?? { expression: c.default, stored: d.kind === 'postgres' } : null
-      c.default = ''
-      if (on) Object.assign(c, d.kind === 'mysql' ? { auto: false, onUpdate: null } : { identity: null })
+      if (on) Object.assign(c, { default: '' }, d.kind === 'mysql' ? { auto: false, onUpdate: null } : { identity: null })
+      else back()
     }
+    // What another tick needs stays
+    if (d.primary.includes(c.id) || c.auto === true || (c.identity ?? null) !== null) c.notNull = true
+  }
+  /** Ticked again, a column of the key takes the place it had in it; another goes to its end. */
+  function setPrimary(d, c, on) {
+    d.primary = d.primary.filter((id) => id !== c.id)
+    if (!on) return
+    const held = heldPrimary(d)
+    const after = held.includes(c.id) ? held.slice(held.indexOf(c.id) + 1) : []
+    const at = d.primary.findIndex((id) => after.includes(id))
+    d.primary.splice(at < 0 ? d.primary.length : at, 0, c.id)
+  }
+  function setBinary(d, c, on, under, choices) {
+    const charset = c.charset ?? d.charset ?? 'utf8mb4'
+    const isBin = (collation) => /_bin$/.test(collation ?? d.collation ?? '')
+    // Back to a collation of the same character set only, the table's own included
+    const fits = (x) => x !== null && x !== undefined && 'collation' in x && (x.charset ?? d.charset ?? 'utf8mb4') === charset && isBin(x.collation) === on
+    const from = [under, c.was].find(fits)
+    if (from !== undefined) Object.assign(c, { charset: from.charset ?? null, collation: from.collation ?? null })
+    else Object.assign(c, { charset, collation: on ? `${charset}_bin` : (choices?.charsets?.find((x) => x.name === charset)?.collation ?? null) })
   }
   function setUnique(d, c, on) {
     const there = uniques(d, c)
@@ -284,7 +332,7 @@
     return row
   }
   const addIndex = (d) => addRow(d, 'indexes', { id: d.next++, was: null, drop: false, auto: 'ix', name: '', kind: 'index', method: undefined, columns: [], uses: [], locked: false, text: '' })
-  const addForeign = (d) => addRow(d, 'foreign', { id: d.next++, was: null, drop: false, auto: true, name: '', columns: [], database: null, table: '', references: [], onDelete: 'NO ACTION', onUpdate: 'NO ACTION', locked: false, text: '' })
+  const addForeign = (d) => addRow(d, 'foreign', { id: d.next++, was: null, drop: false, auto: true, name: '', columns: [], database: null, table: '', self: false, references: [], onDelete: 'NO ACTION', onUpdate: 'NO ACTION', locked: false, text: '' })
   /** Takes a row out: a new one is gone, one that is there is marked. */
   function remove(d, part, row) {
     if (row.was !== null) {
@@ -295,7 +343,10 @@
     if (part !== 'columns') return
     d.primary = d.primary.filter((id) => id !== row.id)
     for (const i of d.indexes) if (i.columns.some((p) => p.col === row.id)) setParts(d, i, i.columns.filter((p) => p.col !== row.id))
-    for (const f of d.foreign) f.columns = f.columns.filter((id) => id !== row.id)
+    for (const f of d.foreign) {
+      f.references = f.references.filter((_, i) => f.columns[i] !== row.id).map((r) => (r === row.id ? '' : r))
+      f.columns = f.columns.filter((id) => id !== row.id)
+    }
     d.indexes = d.indexes.filter((i) => i.was !== null || i.auto !== 'uq' || i.columns.length > 0)
   }
   const restore = (_d, row) => {
@@ -346,12 +397,14 @@
 
   // ---- What changed
 
-  const wholeForeign = (d, row) => ({ name: row.name, columns: row.columns.map((id) => columnOf(d, id)?.name ?? ''), database: row.database, table: row.table, references: row.references, onDelete: row.onDelete, onUpdate: row.onUpdate })
-  /** After a change that stopped part-way (MySQL, where each statement is kept): the foreign keys still to be made on the
-   *  table as it is now, as changes; null with none. */
-  function leftover(d, table) {
-    const foreign = d.foreign.filter((f) => state(d, f) !== 'dropped' && !f.locked && !table.foreign.some((x) => x.name === f.name)).map((f) => ({ add: wholeForeign(d, f) }))
-    return foreign.length === 0 ? null : { foreign }
+  const wholeForeign = (d, row) => ({ name: row.name, columns: row.columns.map((id) => columnOf(d, id)?.name ?? ''), database: row.database, table: targetTable(d, row), references: refNames(d, row), onDelete: row.onDelete, onUpdate: row.onUpdate })
+  /** What the Host code says a change that stopped part-way (MySQL, where each statement is kept) left to be made, but for
+   *  a key that is there: the connection may have gone as it was made. Null with nothing. */
+  function leftover(left, table) {
+    const { foreign = [], ...rest } = left
+    const still = foreign.filter((c) => c.add === undefined || !table.foreign.some((x) => x.name === c.add.name))
+    const out = still.length === 0 ? rest : { ...rest, foreign: still }
+    return isEmpty(out) ? null : out
   }
   function changes(d) {
     const out = {}
@@ -388,7 +441,7 @@
           continue
         }
         // One whose column goes is dropped by the Host code, which names it on the card; unless its columns were changed here
-        const moved = part === 'indexes' ? partsMoved(d, row) : keysMoved(d, row)
+        const moved = part === 'indexes' ? partsMoved(d, row) : keysMoved(d, row) || refsMoved(d, row) || targetTable(d, row) !== row.was.table
         if (row.drop || (lost && moved)) list.push({ was: row.was.name, drop: true })
         else if (!lost) {
           const set = setOf(d, row)
@@ -428,10 +481,11 @@
     for (const i of indexes) {
       if (i.columns.length === 0 && !i.locked) return { code: 'needColumns', part: 'indexes', name: i.name }
       if (i.name.trim() === '') return { code: 'needName', part: 'indexes' }
+      if (i.columns.some((p) => p.length !== null && !Number.isInteger(p.length))) return { code: 'badLength', part: 'indexes', name: i.name }
     }
     const foreign = d.foreign.filter((f) => state(d, f) !== 'dropped')
     for (const f of foreign) {
-      if (f.columns.length === 0 || f.table === '' || f.references.length !== f.columns.length || f.references.includes('') || f.columns.some((id) => columnOf(d, id) === undefined)) return { code: 'needTarget', part: 'foreign', name: f.name }
+      if (f.columns.length === 0 || targetTable(d, f) === '' || f.references.length !== f.columns.length || refNames(d, f).includes('') || f.columns.some((id) => columnOf(d, id) === undefined)) return { code: 'needTarget', part: 'foreign', name: f.name }
       if (f.name.trim() === '') return { code: 'needName', part: 'foreign' }
     }
     for (const [part, rows] of [['columns', columns], ['indexes', indexes], ['foreign', foreign]]) {
@@ -477,12 +531,23 @@
         if (set.columns !== undefined) set.columns = part === 'indexes' ? set.columns.map((p) => ({ col: idOf(p.name), length: p.length, desc: p.desc })) : set.columns.map(idOf)
         const broken = (set.columns ?? []).some((x) => (part === 'indexes' ? x.col : x) === undefined)
         const row = c.add !== undefined ? undefined : d[part].find((x) => x.was?.name === c.was)
+        if (part === 'foreign' && !broken && (c.add !== undefined || (row !== undefined && !c.drop))) lost += pointed(d, row, set, idOf)
         if (broken || (c.add === undefined && row === undefined)) lost++
         else if (c.add !== undefined) Object.assign(part === 'indexes' ? addIndex(d) : addForeign(d), set, { auto: part === 'indexes' ? null : false })
         else if (c.drop) row.drop = true
         else Object.assign(row, set)
       }
     return lost
+  }
+  /** The other side of a kept key, in `set`: its own table's columns by id. How many of them are not there any more. */
+  function pointed(d, row, set, idOf) {
+    const next = { database: null, table: '', ...row?.was, ...set }
+    const self = next.database === null && next.table !== '' && next.table === ownName(d)
+    const names = set.references ?? (row !== undefined && row.self !== self ? row.was.references : undefined)
+    set.self = self
+    if (names === undefined) return 0
+    set.references = self ? names.map((n) => idOf(n) ?? '') : names
+    return self ? names.filter((n) => n !== '' && idOf(n) === undefined).length : 0
   }
   function put(table, revision, kept) {
     const draft = open(table, revision)
@@ -503,5 +568,5 @@
     return [...starts, ...all.filter((x) => !starts.includes(x) && x.toLowerCase().includes(t))]
   }
 
-  ;(globalThis.databaseExplorer ??= {}).structure = { FLAGS, family, isSystem, open, blank, put, putNew, flag, setFlag, setType, setDefault, setCharset, convert, converted, leftover, addColumn, addIndex, addForeign, canMove, move, remove, restore, gone, setParts, nameIndex, nameForeign, rename, renameTable, state, changes, counts, missing, typesFor, columnOf }
+  ;(globalThis.databaseExplorer ??= {}).structure = { FLAGS, family, isSystem, open, blank, put, putNew, flag, setFlag, setType, setDefault, setCharset, convert, converted, leftover, ownName, targetTable, refNames, pointAt, addColumn, addIndex, addForeign, canMove, move, remove, restore, gone, setParts, nameIndex, nameForeign, rename, renameTable, state, changes, counts, missing, typesFor, columnOf }
 })()

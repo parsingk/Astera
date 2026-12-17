@@ -2,8 +2,10 @@
 // A MySQL table for the structure editor (structure editor design). Read from SHOW CREATE TABLE, which is the only place
 // that says everything a column has: MODIFY drops whatever it does not repeat, so a changed column is written from what
 // was read with only the changed fields replaced, and one with a clause not known here is locked. Planning touches no
-// database: the table read and the one wanted give one ALTER TABLE (a foreign key made again under its own name takes a
-// second one: MySQL refuses both in the same statement, 1826) and what the approval card must say.
+// database: the table read and the one wanted give one ALTER TABLE and what the approval card must say. What MySQL
+// refuses in that statement takes one of its own: before it, a foreign key to the table itself dropped with the index or
+// column it points at (1553); after it, a foreign key made again under its own name (1826), and the default of NULL that
+// MODIFY gives a column taken off again (1054). Each is kept as it finishes, so a plan says what every one leaves to do.
 import { createHash } from 'node:crypto'
 import { quoteName } from './sqlClassify.mjs'
 import { Refused, isSystem, safeText } from './structureChanges.mjs'
@@ -17,6 +19,7 @@ import { Refused, isSystem, safeText } from './structureChanges.mjs'
  * @typedef {import('./structureChanges.mjs').Part} Part
  * @typedef {import('./structureChanges.mjs').Warning} Warning
  * @typedef {import('./structureChanges.mjs').Plan} Plan
+ * @typedef {import('./structureChanges.mjs').TargetColumn} TargetColumn
  * @typedef {{ text: string, base: string, args: string[], unsigned: boolean, zerofill: boolean }} Type
  * @typedef {{ server: string, run(sql: string, o: { readOnly: boolean, timeoutMs: number, maxRows: number, values?: unknown[] }): Promise<{ columns: string[], rows: unknown[][], cut: boolean }> }} Conn
  */
@@ -113,6 +116,8 @@ export function widens(a, b) {
   if (from === 'bit' && to === 'bit') return n(b, 0, 1) >= n(a, 0, 1)
   for (const [short, long, list, unit] of /** @type {Array<[string, string, string[], number]>} */ ([['char', 'varchar', TEXTS, 4], ['binary', 'varbinary', BLOBS, 1]])) {
     const short_ = from === short || from === long
+    // A binary is filled with zeros to its length
+    if (from === 'binary' && to === 'binary') return n(b, 0, 1) === n(a, 0, 1)
     if ((from === short && to === short) || (short_ && to === long)) return n(b, 0, 1) >= n(a, 0, 1)
     if (short_ && list.includes(to)) return n(a, 0, 1) * unit <= HOLDS[list.indexOf(to)]
     if (list.includes(from) && list.includes(to)) return list.indexOf(to) >= list.indexOf(from)
@@ -197,6 +202,7 @@ function reader(text) {
   }
 }
 
+const NOW = /^(?:current_timestamp|now|localtime|localtimestamp)(?:\(\d?\))?$/i
 /** @param {string} line @returns {Column} */
 function readColumn(line) {
   const r = reader(line)
@@ -209,6 +215,7 @@ function readColumn(line) {
   const type = mysqlType(written + (r.take(/(?: unsigned)?(?: zerofill)?/)?.[0] ?? ''))
   if (type === null) return { ...c, type: c.text, locked: true }
   Object.assign(c, { type: written, unsigned: type.unsigned, zerofill: type.zerofill })
+  let said = false
   while (r.rest() !== '') {
     /** @type {RegExpExecArray | null} */
     let m
@@ -222,13 +229,15 @@ function readColumn(line) {
     } else if (r.take(/ NOT NULL/) !== null) c.notNull = true
     else if (r.take(/ NULL/) !== null) c.notNull = false
     else if (r.take(/ DEFAULT /) !== null) {
+      said = true
       const prefix = r.take(/[bx](?=')/)?.[0] ?? ''
       const g = r.group()
       if (g === null) {
         const bare = r.take(/[A-Za-z_]+(?:\(\d*\))?|-?[\d.]+(?:[eE][-+]?\d+)?/)
         if (bare === null) return { ...c, locked: true }
         c.default = bare[0] === 'NULL' ? null : bare[0]
-      } else if (g[0] === '(') c.default = g.slice(1, -1)
+      // In its brackets a now() is an expression, whatever the column's precision
+      } else if (g[0] === '(') c.default = NOW.test(g.slice(1, -1)) ? g : g.slice(1, -1)
       // A number is written as a string: shown, and written back, as the number it is
       else c.default = prefix === '' && isNumber(type) && /^'-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?'$/.test(g) ? g.slice(1, -1) : prefix + g
     } else if ((m = r.take(/ ON UPDATE (CURRENT_TIMESTAMP(?:\(\d\))?)/)) !== null) c.onUpdate = m[1]
@@ -237,6 +246,8 @@ function readColumn(line) {
     else if ((m = r.take(/ (\/\*!80003 SRID \d+ \*\/|\/\*!80023 INVISIBLE \*\/)/)) !== null) c.extras.push(m[1])
     else return { ...c, locked: true }
   }
+  // Of a text or a blob the server never says it
+  if (!said && !c.notNull && c.generated === null && ![...TEXTS, ...BLOBS].includes(type.base)) c.noDefault = true
   return c
 }
 
@@ -342,16 +353,17 @@ export function parseCreate(sql) {
 
 /**
  * A table as it is now. `dirty` says the connection's session was changed to read it (a server that quotes names with "
- * or takes a backslash as itself), so it is closed after and not given to another statement.
+ * or takes a backslash as itself), so it is closed after and not given to another statement. With the table `locked`
+ * nothing is read in a transaction, which would let the lock go.
  * @param {Conn} conn
- * @param {{ database: string, table: string, timeoutMs(): number }} o
+ * @param {{ database: string, table: string, timeoutMs(): number, locked?: boolean }} o
  * @returns {Promise<{ table: Table, revision: string, dirty: boolean }>}
  */
 export async function readMysql(conn, o) {
   /** @param {string} sql @param {unknown[]} [values] */
-  const read = async (sql, values) => (await conn.run(sql, { readOnly: true, timeoutMs: o.timeoutMs(), maxRows: ROWS, ...(values !== undefined ? { values } : {}) })).rows
+  const read = async (sql, values) => (await conn.run(sql, { readOnly: o.locked !== true, timeoutMs: o.timeoutMs(), maxRows: ROWS, ...(values !== undefined ? { values } : {}) })).rows
   const at = [o.database, o.table]
-  const session = await sessionOf(conn, o.timeoutMs())
+  const session = await sessionOf(conn, o.timeoutMs(), o.locked !== true)
   if (session.odd) await conn.run(`SET SESSION sql_mode = ${literal(session.modes.join(','))}, sql_quote_show_create = 1`, { readOnly: false, timeoutMs: o.timeoutMs(), maxRows: 2 })
 
   const [facts] = await read('SELECT ENGINE, TABLE_ROWS, TABLE_COLLATION, TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?', at)
@@ -382,9 +394,9 @@ export async function readMysql(conn, o) {
 }
 
 /** The session's SQL modes but for those that change how names and strings are written; `odd` when there were some.
- *  @param {Conn} conn @param {number} timeoutMs */
-async function sessionOf(conn, timeoutMs) {
-  const [row] = (await conn.run('SELECT @@SESSION.sql_mode, @@SESSION.sql_quote_show_create', { readOnly: true, timeoutMs, maxRows: 2 })).rows
+ *  @param {Conn} conn @param {number} timeoutMs @param {boolean} readOnly */
+async function sessionOf(conn, timeoutMs, readOnly) {
+  const [row] = (await conn.run('SELECT @@SESSION.sql_mode, @@SESSION.sql_quote_show_create', { readOnly, timeoutMs, maxRows: 2 })).rows
   const all = String(row?.[0] ?? '').split(',').filter((m) => m !== '')
   const modes = all.filter((m) => !['ANSI', 'ANSI_QUOTES', 'NO_BACKSLASH_ESCAPES', 'NO_FIELD_OPTIONS', 'NO_KEY_OPTIONS', 'NO_TABLE_OPTIONS'].includes(m))
   return { modes, odd: modes.length !== all.length || String(row?.[1] ?? '1') === '0' }
@@ -398,9 +410,29 @@ async function sessionOf(conn, timeoutMs) {
  * @param {number} timeoutMs
  */
 export async function prepareMysql(conn, timeoutMs) {
-  const { modes } = await sessionOf(conn, timeoutMs)
+  const { modes } = await sessionOf(conn, timeoutMs, true)
   const wanted = [...new Set([...modes, 'STRICT_ALL_TABLES', 'NO_AUTO_VALUE_ON_ZERO'])].join(',')
   await conn.run(`SET SESSION sql_mode = ${literal(wanted)}, sql_quote_show_create = 1, lock_wait_timeout = 10`, { readOnly: false, timeoutMs, maxRows: 2 })
+  await plainTimestamps(conn, timeoutMs)
+}
+
+/**
+ * Sees to it that a NOT NULL timestamp with no default gets none: MySQL 5.7 gives it the current time, and its own ON
+ * UPDATE, unless its session says not to, which not every user may set. `plain` says it gets none, `set` that the session
+ * was changed for it.
+ * @param {Conn} conn
+ * @param {number} timeoutMs
+ */
+export async function plainTimestamps(conn, timeoutMs) {
+  const [row] = (await conn.run("SHOW VARIABLES LIKE 'explicit_defaults_for_timestamp'", { readOnly: true, timeoutMs, maxRows: 2 })).rows
+  if (String(row?.[1]) === 'ON') return { plain: true, set: false }
+  if (row === undefined) return { plain: false, set: false }
+  try {
+    await conn.run('SET SESSION explicit_defaults_for_timestamp = 1', { readOnly: false, timeoutMs, maxRows: 2 })
+    return { plain: true, set: true }
+  } catch {
+    return { plain: false, set: false }
+  }
 }
 
 /**
@@ -412,6 +444,8 @@ export async function choicesMysql(conn, o) {
   /** @param {string} sql @param {unknown[]} [values] */
   const read = async (sql, values) => (await conn.run(sql, { readOnly: true, timeoutMs: o.timeoutMs(), maxRows: ROWS, ...(values !== undefined ? { values } : {}) })).rows
   const charsets = (await read('SELECT CHARACTER_SET_NAME, DEFAULT_COLLATE_NAME FROM information_schema.CHARACTER_SETS ORDER BY CHARACTER_SET_NAME')).map((r) => ({ name: String(r[0]), collation: String(r[1]) }))
+    // It makes a text type a binary one
+    .filter((c) => c.name !== 'binary')
   const collations = (await read('SELECT COLLATION_NAME, CHARACTER_SET_NAME FROM information_schema.COLLATIONS WHERE CHARACTER_SET_NAME IS NOT NULL ORDER BY COLLATION_NAME')).map((r) => ({ name: String(r[0]), charset: String(r[1]) }))
   const [own] = await read('SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?', [o.database])
   return { version: versionOf(conn.server), charsets, collations, types: /** @type {string[]} */ ([]), defaults: { charset: own === undefined ? null : String(own[0]), collation: own === undefined ? null : String(own[1]), encoding: null } }
@@ -424,7 +458,8 @@ const word = (name, what) => {
   if (typeof name !== 'string' || !/^[A-Za-z0-9_]{1,64}$/.test(name)) throw new Refused('bad-input', `${what} is not a name a server has: ${String(name).slice(0, 80)}`)
   return name
 }
-const NOW = /^(?:current_timestamp|now|localtime|localtimestamp)(?:\(\d?\))?$/i
+/** @param {Column} c */
+const hasDefault = (c) => c.default !== null && c.default.trim() !== '' && !/^null$/i.test(c.default.trim())
 
 /** A default as the statement takes it: a plain value as it is, anything else in brackets. @param {string} text @param {Type} type */
 function defaultOf(text, type) {
@@ -454,7 +489,7 @@ function definition(c) {
     out.push(`GENERATED ALWAYS AS (${c.generated.expression.trim()}) ${c.generated.stored ? 'STORED' : 'VIRTUAL'}`)
   }
   out.push(c.notNull ? 'NOT NULL' : 'NULL', ...(c.extras ?? []))
-  if (c.generated === null && c.default !== null && c.default.trim() !== '' && !/^null$/i.test(c.default.trim())) out.push(`DEFAULT ${defaultOf(c.default, type)}`)
+  if (c.generated === null && hasDefault(c)) out.push(`DEFAULT ${defaultOf(/** @type {string} */ (c.default), type)}`)
   if (c.onUpdate) {
     if (!NOW.test(c.onUpdate.trim())) throw new Refused('bad-text', c.onUpdate.slice(0, 200))
     out.push(`ON UPDATE ${c.onUpdate.trim()}`)
@@ -470,19 +505,33 @@ const keyParts = (parts) => parts.map((p) => q(p.name) + (p.length !== null ? `(
 const KIND_WORDS = { index: '', unique: 'UNIQUE ', fulltext: 'FULLTEXT ', spatial: 'SPATIAL ' }
 /** @param {TargetIndex} i */
 const indexText = (i) => `${KIND_WORDS[i.kind]}INDEX ${q(i.name)} (${keyParts(i.columns)})${i.method !== undefined && (i.kind === 'index' || i.kind === 'unique') ? ` USING ${i.method}` : ''}`
-/** @param {TargetForeign} f */
-const foreignText = (f) =>
-  `CONSTRAINT ${q(f.name)} FOREIGN KEY (${f.columns.map(q).join(', ')}) REFERENCES ${f.database !== null ? `${q(f.database)}.` : ''}${q(f.table)} (${f.references.map(q).join(', ')}) ON DELETE ${f.onDelete} ON UPDATE ${f.onUpdate}`
+/** @param {TargetForeign} f @param {string} here the table's name when the statement runs */
+const foreignText = (f, here) =>
+  `CONSTRAINT ${q(f.name)} FOREIGN KEY (${f.columns.map(q).join(', ')}) REFERENCES ${f.database !== null ? `${q(f.database)}.` : ''}${q(f.self ? here : f.table)} (${f.references.map(q).join(', ')}) ON DELETE ${f.onDelete} ON UPDATE ${f.onUpdate}`
 /** A type as a person reads it, its flags with it. @param {Column} c */
 const typeText = (c) => `${c.type}${c.unsigned ? ' unsigned' : ''}${c.zerofill ? ' zerofill' : ''}`
+
+/** Whether a changed column is written whole, or only told its new name. @param {Table} table @param {TargetColumn} c */
+const rewritten = (table, c) => c.was !== null && c.changed.length > 0 && !(c.changed.length === 1 && c.changed[0] === 'name' && versionOf(table.server) >= 80_003)
+
+/** The timestamps a statement writes as NOT NULL with no default (plainTimestamps). @param {Table} table @param {Target} target */
+export const bareTimestamps = (table, target) =>
+  target.columns.filter((c) => !c.drop && (c.was === null || rewritten(table, c)) && mysqlType(c.type)?.base === 'timestamp' && c.notNull && c.generated === null && !hasDefault(c))
 
 /**
  * @param {Table} table as read
  * @param {Target} target
- * @returns {Plan}
+ * @param {{ changes: unknown, implicit: boolean }} o what the target was made of, and whether the server gives a bare timestamp a default
+ * @returns {Plan & { after?: import('./structureChanges.mjs').After[] }}
  */
-export function planMysql(table, target) {
+export function planMysql(table, target, o) {
   const kept = target.columns.filter((c) => !c.drop)
+  for (const c of kept) {
+    const type = mysqlType(c.type)
+    if ((c.was === null || c.changed.length > 0) && type !== null && isString(type) && (c.charset ?? target.charset) === 'binary') throw new Refused('bad-type', `${c.name}: ${c.type} CHARACTER SET binary`)
+  }
+  /** @type {Warning[]} */
+  const stamps = o.implicit ? bareTimestamps(table, target).map((c) => ({ code: 'timestamp', column: c.name })) : []
   const autos = kept.filter((c) => c.auto)
   if (autos.length > 1) throw new Refused('two-auto', autos.map((c) => c.name).join(', '))
   /** @param {string} name */
@@ -493,18 +542,24 @@ export function planMysql(table, target) {
       ...kept.map((c) => `${q(c.name)} ${definition(c)}`),
       ...(target.primary !== null ? [`PRIMARY KEY (${keyParts(target.primary.columns)})`] : []),
       ...target.indexes.map(indexText),
-      ...target.foreign.map(foreignText)
+      ...target.foreign.map((f) => foreignText(f, target.name))
     ]
     const tail = `${sets() === '' ? '' : ` DEFAULT${sets()}`}${target.comment === '' ? '' : ` COMMENT = ${literal(target.comment)}`}`
-    return { statements: [`CREATE TABLE ${at(target.name)} (\n${lines.map((l) => `  ${l}`).join(',\n')}\n)${tail}`], warnings: [] }
+    return { statements: [`CREATE TABLE ${at(target.name)} (\n${lines.map((l) => `  ${l}`).join(',\n')}\n)${tail}`], warnings: stamps }
   }
 
   /** @type {string[]} */
   const clauses = []
-  const goneKeys = target.foreign.flatMap((f) => (f.was !== null && (f.drop || f.changed.length > 0) ? [f.was.name] : []))
-  for (const name of goneKeys) clauses.push(`DROP FOREIGN KEY ${q(name)}`)
+  /** @type {string[]} */
+  const later = []
+  const goneKeys = target.foreign.flatMap((f) => (f.was !== null && (f.drop || f.changed.length > 0) ? [f.was] : []))
+  // One to the table itself holds on to what it points at until its own statement is done
+  const moves = target.primaryChanged || target.columns.some((c) => c.drop) || target.indexes.some((i) => i.was !== null && (i.drop || i.changed.some((k) => k !== 'name')))
+  const first = goneKeys.filter((f) => moves && f.database === null && f.table === table.name)
+  for (const f of goneKeys) if (!first.includes(f)) clauses.push(`DROP FOREIGN KEY ${q(f.name)}`)
   const madeKeys = target.foreign.filter((f) => !f.drop && (f.was === null || f.changed.length > 0))
-  const again = madeKeys.filter((f) => goneKeys.some((n) => n.toLowerCase() === f.name.toLowerCase()))
+  /** @param {TargetForeign} f @param {Array<{ name: string }>} list */
+  const among = (f, list) => list.some((x) => x.name.toLowerCase() === f.name.toLowerCase())
 
   if (target.primaryChanged && table.primary !== null) clauses.push('DROP PRIMARY KEY')
   /** Only its name differs. @param {TargetIndex} i */
@@ -523,25 +578,45 @@ export function planMysql(table, target) {
     }
     if (c.changed.length === 0) return
     if (c.was.generated !== null && c.generated === null && !c.was.generated.stored) throw new Refused('generated', c.was.name)
-    if (c.changed.length === 1 && c.changed[0] === 'name') clauses.push(versionOf(table.server) >= 80_003 ? `RENAME COLUMN ${q(c.was.name)} TO ${q(c.name)}` : `CHANGE COLUMN ${q(c.was.name)} ${q(c.name)} ${c.was.text}`)
-    else if (c.name !== c.was.name) clauses.push(`CHANGE COLUMN ${q(c.was.name)} ${q(c.name)} ${definition(c)}`)
-    else clauses.push(`MODIFY COLUMN ${q(c.name)} ${definition(c)}`)
+    if (!rewritten(table, c)) {
+      clauses.push(`RENAME COLUMN ${q(c.was.name)} TO ${q(c.name)}`)
+      return
+    }
+    // One not read whole says no character set when it has the table's: it would take the new one
+    if (c.locked && (target.changed.includes('charset') || target.changed.includes('collation'))) throw new Refused('locked', c.was.name)
+    const whole = c.locked ? c.was.text : definition(c)
+    clauses.push(c.name !== c.was.name ? `CHANGE COLUMN ${q(c.was.name)} ${q(c.name)} ${whole}` : `MODIFY COLUMN ${q(c.name)} ${whole}`)
+    if (c.was.noDefault === true && !c.notNull && c.generated === null && !hasDefault(c)) later.push(`ALTER COLUMN ${q(c.name)} DROP DEFAULT`)
   })
 
   if (target.primaryChanged && target.primary !== null) clauses.push(`ADD PRIMARY KEY (${keyParts(target.primary.columns)})`)
   for (const i of target.indexes) if (i.was !== null && renamed(i)) clauses.push(`RENAME INDEX ${q(i.was.name)} TO ${q(i.name)}`)
   for (const i of madeIndexes) clauses.push(`ADD ${indexText(i)}`)
-  for (const f of madeKeys) if (!again.includes(f)) clauses.push(`ADD ${foreignText(f)}`)
+  // Not in this statement: one made again under its own name (1826), and one to the table itself when a column or an index
+  // changes too, for MySQL looks for what it points at among the rows as they were before (1452)
+  const settled = clauses.every((c) => c.startsWith('DROP FOREIGN KEY'))
+  const last = madeKeys.filter((f) => (among(f, goneKeys) && !among(f, first)) || (f.self && !settled))
+  for (const f of madeKeys) if (!last.includes(f)) clauses.push(`ADD ${foreignText(f, table.name)}`)
   if (target.changed.includes('comment')) clauses.push(`COMMENT = ${literal(target.comment)}`)
   if (target.changed.includes('charset') || target.changed.includes('collation')) clauses.push(`DEFAULT${sets()}`)
   if (target.changed.includes('name')) clauses.push(`RENAME TO ${at(target.name)}`)
   if (clauses.length === 0) throw new Refused('nothing', table.name)
   /** @param {string} name @param {string[]} list */
   const alter = (name, list) => `ALTER TABLE ${at(name)}\n${list.map((c) => `  ${c}`).join(',\n')}`
-  return {
-    statements: [alter(table.name, clauses), ...(again.length > 0 ? [alter(target.name, again.map((f) => `ADD ${foreignText(f)}`))] : [])],
-    warnings: warningsOf(table, target, madeIndexes, again)
-  }
+  later.push(...last.map((f) => `ADD ${foreignText(f, target.name)}`))
+  /** A key still to be made, as a change. @param {TargetForeign} f @param {string} here */
+  const add = (f, here) => ({ add: { name: f.name, columns: f.columns, database: f.database, table: f.self ? here : f.table, references: f.references, onDelete: f.onDelete, onUpdate: f.onUpdate } })
+  const { foreign: asked = [], ...others } = /** @type {Record<string, any>} */ (o.changes)
+  const rest = [...asked.filter((/** @type {any} */ c) => !first.some((f) => f.name === c.was)), ...madeKeys.filter((f) => f.was !== null && first.includes(f.was)).map((f) => add(f, table.name))]
+  const steps = [
+    ...(first.length > 0 ? [{ sql: alter(table.name, first.map((f) => `DROP FOREIGN KEY ${q(f.name)}`)), after: { table: table.name, left: { ...others, ...(rest.length > 0 ? { foreign: rest } : {}) } } }] : []),
+    { sql: alter(table.name, clauses), after: { table: target.name, left: last.length > 0 ? { foreign: last.map((f) => add(f, target.name)) } : null } },
+    ...(later.length > 0 ? [{ sql: alter(target.name, later), after: { table: target.name, left: null } }] : [])
+  ]
+  // Dropped by one statement and made by another
+  const apart = madeKeys.filter((f) => (f.was !== null && first.includes(f.was)) || (last.includes(f) && (f.was !== null || among(f, goneKeys))))
+  const warnings = warningsOf(table, target, madeIndexes, apart)
+  return { statements: steps.map((s) => s.sql), warnings: [...warnings.slice(0, -1), ...stamps, ...warnings.slice(-1)], after: steps.map((s) => s.after) }
 }
 
 /**
@@ -559,7 +634,7 @@ function warningsOf(table, target, madeIndexes, again) {
     const name = c.was.name
     if (c.drop) {
       const indexes = target.indexes.filter((i) => i.gone && (i.was?.columns.some((p) => p.name === name) || i.was?.uses.includes(name))).map((i) => i.name)
-      const foreign = target.foreign.filter((f) => f.gone && f.was?.columns.includes(name)).map((f) => f.name)
+      const foreign = target.foreign.filter((f) => f.gone && (f.was?.columns.includes(name) || (f.self && f.was?.references.includes(name)))).map((f) => f.name)
       out.push({ code: 'drop-column', column: name, indexes, foreign, checks: table.checks.filter((k) => k.columns.length === 1 && k.columns[0] === name).map((k) => k.name) })
       continue
     }

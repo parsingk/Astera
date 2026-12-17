@@ -9,7 +9,7 @@ import { dollarTag } from './sqlSplit.mjs'
 /**
  * @typedef {{ name: string, length: number | null, desc: boolean }} Part
  * @typedef {{ name: string, type: string, notNull: boolean, default: string | null, comment: string, collation: string | null, generated: { expression: string, stored: boolean } | null, locked: boolean, text: string,
- *   unsigned?: boolean, zerofill?: boolean, charset?: string | null, auto?: boolean, onUpdate?: string | null, extras?: string[], identity?: 'always' | 'default' | null, typeLocked?: boolean, uses?: string[] }} Column
+ *   unsigned?: boolean, zerofill?: boolean, charset?: string | null, auto?: boolean, onUpdate?: string | null, extras?: string[], noDefault?: boolean, identity?: 'always' | 'default' | null, typeLocked?: boolean, uses?: string[] }} Column
  * @typedef {'index' | 'unique' | 'fulltext' | 'spatial' | 'constraint'} IndexKind
  * @typedef {{ name: string, kind: IndexKind, method?: string, columns: Part[], uses: string[], locked: boolean, text: string }} Index
  * @typedef {{ name: string, columns: string[], database: string | null, table: string, references: string[], onDelete: string, onUpdate: string, locked: boolean, text: string }} Foreign
@@ -18,11 +18,13 @@ import { dollarTag } from './sqlSplit.mjs'
  *   checks: Array<{ name: string, columns: string[], text: string }>, triggers: string[], views: string[] | null }} Table
  * @typedef {Column & { was: Column | null, drop: boolean, changed: string[] }} TargetColumn
  * @typedef {Index & { was: Index | null, drop: boolean, gone: boolean, changed: string[] }} TargetIndex
- * @typedef {Foreign & { was: Foreign | null, drop: boolean, gone: boolean, changed: string[] }} TargetForeign
+ * @typedef {Foreign & { was: Foreign | null, drop: boolean, gone: boolean, changed: string[], self: boolean }} TargetForeign `self` when it points at
+ *   its own table, whose `table` is then the name before a rename and `references` the columns' names after
  * @typedef {{ create: boolean, name: string, comment: string, charset: string | null, collation: string | null, changed: string[], columns: TargetColumn[],
  *   primary: { name: string | null, columns: Part[] } | null, primaryChanged: boolean, indexes: TargetIndex[], foreign: TargetForeign[] }} Target
  * @typedef {{ code: string, [k: string]: unknown }} Warning
- * @typedef {{ statements: string[], warnings: Warning[] }} Plan
+ * @typedef {{ statements: string[], warnings: Warning[], after?: After[] }} Plan `after` where each statement is kept by itself: one for each
+ * @typedef {{ table: string, left: Record<string, unknown> | null }} After the table's name once the statement is done, and the changes it leaves to be made
  */
 
 /** A change that is not made, and why: `problem` is one the panel has words for. */
@@ -266,8 +268,10 @@ export function applyChanges(table, changes) {
   const indexes = table.indexes.map((was) => {
     const c = ic.byName.get(was.name)
     const mapped = was.columns.map((p) => ({ ...p, name: now(p.name) ?? p.name }))
+    // One whose name another column took is gone all the same: the server drops what was on it
+    const lost = was.columns.some((p) => now(p.name) === null)
     const set = c?.set ?? {}
-    const changed = Object.keys(set).filter((k) => !same(k === 'columns' ? mapped : /** @type {any} */ (was)[k], set[k]))
+    const changed = Object.keys(set).filter((k) => (k === 'columns' && lost) || !same(k === 'columns' ? mapped : /** @type {any} */ (was)[k], set[k]))
     if (was.locked && changed.length > 0) throw new Refused('locked', was.name)
     const next = /** @type {TargetIndex} */ ({ ...was, columns: mapped, ...set, was, drop: c?.drop === true, gone: false, changed })
     const uses = changed.includes('columns') ? [] : [...was.columns.map((p) => p.name), ...was.uses]
@@ -287,26 +291,33 @@ export function applyChanges(table, changes) {
   noTwice(kind, indexes.filter((i) => !i.drop).map((i) => i.name))
 
   const fc = readChanges(changes.foreign, table.foreign, FOREIGN, 'foreign key')
+  /** Whether a key points at its own table. @param {{ database: string | null, table: string }} f */
+  const pointsHere = (f) => f.database === null && f.table === (changes.create === true ? target.name : table.name)
   /** @type {TargetForeign[]} */
   const foreign = table.foreign.map((was) => {
     const c = fc.byName.get(was.name)
-    const mapped = was.columns.map((n) => now(n) ?? n)
     const set = c?.set ?? {}
-    const changed = Object.keys(set).filter((k) => !same(k === 'columns' ? mapped : /** @type {any} */ (was)[k], set[k]))
+    const self = pointsHere({ ...was, ...set })
+    /** The names after of the columns it has here, and whether one of them is dropped. @param {string[]} names @param {boolean} here */
+    const after = (names, here) => ({ names: here ? names.map((n) => now(n) ?? n) : names, lost: here && names.some((n) => now(n) === null) })
+    const sides = { columns: after(was.columns, true), references: after(was.references, self && pointsHere(was)) }
+    const held = { ...was, columns: sides.columns.names, references: sides.references.names }
+    const changed = Object.keys(set).filter((k) => /** @type {any} */ (sides)[k]?.lost === true || !same(/** @type {any} */ (held)[k], set[k]))
     if (was.locked && changed.length > 0) throw new Refused('locked', was.name)
-    const next = /** @type {TargetForeign} */ ({ ...was, columns: mapped, ...set, was, drop: c?.drop === true, gone: false, changed })
-    if (!next.drop && !changed.includes('columns') && was.columns.some((n) => now(n) === null)) next.drop = next.gone = true
+    const next = /** @type {TargetForeign} */ ({ ...held, ...set, was, drop: c?.drop === true, gone: false, changed, self })
+    if (!next.drop && ((sides.columns.lost && !changed.includes('columns')) || (sides.references.lost && !changed.includes('references')))) next.drop = next.gone = true
     return next
   })
   for (const { add } of fc.added) {
     for (const k of ['name', 'columns', 'table', 'references', 'onDelete', 'onUpdate']) if (add[k] === undefined) return bad(`a new foreign key needs its ${k}`)
-    foreign.push(/** @type {TargetForeign} */ (/** @type {unknown} */ ({ database: null, locked: false, text: '', ...add, was: null, drop: false, gone: false, changed: [] })))
+    const f = /** @type {TargetForeign} */ (/** @type {unknown} */ ({ database: null, locked: false, text: '', ...add, was: null, drop: false, gone: false, changed: [] }))
+    foreign.push({ ...f, self: pointsHere(f) })
   }
   for (const f of foreign) {
     if (f.drop || (f.was !== null && f.changed.length === 0)) continue
     checkName(kind, f.name)
     if (f.columns.length !== f.references.length) return bad(`foreign key ${f.name}: as many columns on each side`)
-    for (const n of f.columns) if (!named.has(n)) return bad(`foreign key ${f.name}: no column ${n}`)
+    for (const n of f.self ? [...f.columns, ...f.references] : f.columns) if (!named.has(n)) return bad(`foreign key ${f.name}: no column ${n}`)
   }
   noTwice(kind, foreign.filter((f) => !f.drop).map((f) => f.name))
 

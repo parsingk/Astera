@@ -10,7 +10,7 @@ type Rig = ReturnType<typeof serverRig>
 const PG = { ...PROFILE, kind: 'postgres', port: 5432, database: 'app' }
 const ORDERS = (extra = '') =>
   `CREATE TABLE \`orders\` (\n  \`id\` bigint NOT NULL AUTO_INCREMENT,\n  \`customer_id\` bigint NOT NULL,\n  \`note\` varchar(50) DEFAULT NULL,\n${extra}  PRIMARY KEY (\`id\`),\n  KEY \`fk_c\` (\`customer_id\`),\n  CONSTRAINT \`fk_c\` FOREIGN KEY (\`customer_id\`) REFERENCES \`customers\` (\`id\`)\n) ENGINE=InnoDB AUTO_INCREMENT=9 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`
-type Answers = { create?: () => string; rows?: string; first?: unknown[][]; run?: (sql: string) => any }
+type Answers = { create?: () => string; rows?: string; first?: unknown[][]; stamps?: string; run?: (sql: string) => any }
 /** A MySQL that answers the reads of `orders`, and `run` for everything else. */
 const mysql = (o: Answers = {}) => (sql: string) => {
   const rows = (r: unknown[][]) => ({ rows: r })
@@ -20,12 +20,13 @@ const mysql = (o: Answers = {}) => (sql: string) => {
   if (/information_schema.COLUMNS/.test(sql)) return rows([['note', 'utf8mb4', 'utf8mb4_0900_ai_ci']])
   if (/VIEW_TABLE_USAGE/.test(sql)) return rows([['shop', 'v_daily_sales']])
   if (/^SELECT 1 FROM/.test(sql)) return rows(o.first ?? [])
+  if (/^SHOW VARIABLES/.test(sql)) return rows([['explicit_defaults_for_timestamp', o.stamps ?? 'ON']])
   return o.run?.(sql) ?? {}
 }
 /** A PostgreSQL with the table `orders` of two columns. */
-const postgres = (o: { run?: (sql: string) => any } = {}) => (sql: string) => {
+const postgres = (o: { oid?: () => string; run?: (sql: string) => any } = {}) => (sql: string) => {
   const key = /^-- structure: (\w+)/.exec(sql)?.[1]
-  if (key === 'table') return { rows: [['16582', 'r', false, false, '3', null, 'app.orders', 'UTF8', 'C']] }
+  if (key === 'table') return { rows: [[o.oid?.() ?? '16582', 'r', false, false, '3', null, 'app.orders', 'UTF8', 'C']] }
   if (key === 'columns') return { rows: [['id', 'bigint', true, null, '', '', null, null, false, [], 'id'], ['note', 'text', false, null, '', '', null, null, false, [], 'note']] }
   if (key === 'types') return { rows: [[true, false, true, true, true]] }
   return o.run?.(sql) ?? {}
@@ -60,6 +61,7 @@ async function started(rig: Rig, changes: object = ADD, profile: object = PROFIL
   await settled(rig)
   return { plan, jobId: act.jobId as string }
 }
+const PREPARED = "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_ZERO_DATE,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO', sql_quote_show_create = 1, lock_wait_timeout = 10"
 /** What the last connection was told after its reads. */
 const said = (rig: Rig, which = rig.driver) => which.opened.at(-1)!.calls.filter((c) => c.what !== 'ping').map((c) => (c.what === 'run' ? c.sql! : c.what)).filter((s) => !/^(SELECT (@@|ENGINE|COLUMN_NAME|TRIGGER_NAME|DISTINCT)|SHOW|-- structure)/.test(s))
 const endOf = (rig: Rig, jobId: string) => rig.posted.find((m) => m.type === 'job.end' && m.jobId === jobId)
@@ -170,7 +172,7 @@ describe('applying a plan', () => {
   it('runs on a MySQL connection of its own, strict and not waiting long for a lock', async () => {
     const rig = serverRig({ script: mysql() })
     const { plan, jobId } = await started(rig)
-    expect(said(rig)).toEqual(["SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_ZERO_DATE,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO', sql_quote_show_create = 1, lock_wait_timeout = 10", ...plan.statements, 'close'])
+    expect(said(rig)).toEqual([PREPARED, 'LOCK TABLES `shop`.`orders` WRITE', 'UNLOCK TABLES', ...plan.statements, 'close'])
     expect(endOf(rig, jobId)).toEqual({ v: 1, type: 'job.end', jobId, state: 'done', what: 'change', table: 'orders', total: 1, done: 1 })
     // Once
     expect(await rig.ask({ v: 1, type: 'structure.act', view: VIEW, planId: plan.id })).toMatchObject({ ok: false, problem: 'no-plan' })
@@ -180,7 +182,7 @@ describe('applying a plan', () => {
     const rig = serverRig({ script: postgres() })
     const { plan, jobId } = await started(rig, { table: { comment: 'x' }, ...ADD }, PG)
     const calls = said(rig, rig.pgDriver)
-    expect(calls.slice(calls.lastIndexOf('begin'))).toEqual(['begin', `SET LOCAL lock_timeout TO '10s'`, 'SET LOCAL standard_conforming_strings TO on', 'SET LOCAL search_path TO "shop", "public"', ...plan.statements, 'commit', 'close'])
+    expect(calls.slice(calls.lastIndexOf('begin'))).toEqual(['begin', `SET LOCAL lock_timeout TO '10s'`, 'SET LOCAL standard_conforming_strings TO on', 'SET LOCAL search_path TO "shop", "public"', 'LOCK TABLE "shop"."orders" IN ACCESS EXCLUSIVE MODE', ...plan.statements, 'commit', 'close'])
     expect(plan.statements).toHaveLength(2)
     expect(endOf(rig, jobId)).toMatchObject({ state: 'done', total: 2, done: 2 })
     expect(rig.posted.filter((m) => m.type === 'structure.progress')).toEqual([{ v: 1, type: 'structure.progress', jobId, done: 1, total: 2 }, { v: 1, type: 'structure.progress', jobId, done: 2, total: 2 }])
@@ -196,6 +198,19 @@ describe('applying a plan', () => {
     // The first statement renamed it
     expect(endOf(my, b.jobId)).toMatchObject({ state: 'failed', total: 2, done: 1, table: 'orders2', failed: { number: 2, message: 'cannot add' } })
     expect(endOf(my, b.jobId)).not.toHaveProperty('unsure')
+    // What is still to be made, for a tab that opens after too
+    const left = { foreign: [{ add: { name: 'fk_c', columns: ['customer_id'], database: null, table: 'customers', references: ['id'], onDelete: 'CASCADE', onUpdate: 'NO ACTION' } }] }
+    expect(endOf(my, b.jobId)!.left).toEqual(left)
+    expect((await status(my, 'orders2')).last.left).toEqual(left)
+    expect(endOf(pg, a.jobId)).not.toHaveProperty('left')
+  })
+
+  it('says the table’s name as it is after the statements that were applied', async () => {
+    const own = ORDERS().replace('REFERENCES `customers` (`id`)', 'REFERENCES `orders` (`id`)')
+    const rig = serverRig({ script: mysql({ create: () => own, run: (sql) => (/RENAME TO/.test(sql) ? Promise.reject(new Error('no')) : {}) }) })
+    const { plan, jobId } = await started(rig, { table: { name: 'orders2' }, indexes: [{ was: 'fk_c', drop: true }], foreign: [{ was: 'fk_c', drop: true }] })
+    expect(plan.statements).toHaveLength(2)
+    expect(endOf(rig, jobId)).toMatchObject({ state: 'failed', done: 1, table: 'orders', left: { table: { name: 'orders2' }, indexes: [{ was: 'fk_c', drop: true }] } })
   })
 
   it('checks the table once more, and runs nothing when it changed after the card', async () => {
@@ -206,7 +221,58 @@ describe('applying a plan', () => {
     const { jobId } = await rig.ask({ v: 1, type: 'structure.act', view: VIEW, planId: plan.id })
     await settled(rig)
     expect(endOf(rig, jobId)).toMatchObject({ state: 'failed', problem: 'changed', done: 0 })
-    expect(said(rig)).toEqual(['close'])
+    expect(said(rig)).toEqual([PREPARED, 'LOCK TABLES `shop`.`orders` WRITE', 'close'])
+  })
+
+  it('checks it once it has the lock, for another change may finish while this one waits', async () => {
+    let extra = ''
+    const my = serverRig({ script: mysql({ create: () => ORDERS(extra), run: (sql) => (sql.startsWith('LOCK') && (extra = '  `b` int DEFAULT NULL,\n'), {}) }) })
+    const a = await started(my)
+    expect(endOf(my, a.jobId)).toMatchObject({ state: 'failed', problem: 'changed' })
+    expect(said(my).some((s) => s.startsWith('ALTER'))).toBe(false)
+    let oid = '16582'
+    const pg = serverRig({ script: postgres({ oid: () => oid, run: (sql) => (sql.startsWith('LOCK') && (oid = '99999'), {}) }) })
+    const { revision } = await read(pg, PG)
+    const drop = await whole(pg, await pg.ask({ ...at(PG), type: 'structure.plan', what: 'drop', revision }))
+    const b = await pg.ask({ v: 1, type: 'structure.act', view: VIEW, planId: drop.id })
+    await settled(pg)
+    expect(endOf(pg, b.jobId)).toMatchObject({ state: 'failed', problem: 'changed', done: 0 })
+    const calls = said(pg, pg.pgDriver)
+    expect(calls.slice(calls.lastIndexOf('begin')).filter((s) => !s.startsWith('SET'))).toEqual(['begin', 'LOCK TABLE "shop"."orders" IN ACCESS EXCLUSIVE MODE', 'rollback', 'close'])
+  })
+
+  it('goes on without MySQL’s lock where the user may not take one, and not when the wait for it ran out', async () => {
+    const answer = (message: string) => serverRig({ script: mysql({ run: (sql) => (sql.startsWith('LOCK') ? Promise.reject(new Error(message)) : {}) }) })
+    const denied = answer("Access denied for user 'dev'@'%' to database 'shop'")
+    const a = await started(denied)
+    expect(endOf(denied, a.jobId)).toMatchObject({ state: 'done' })
+    const busy = answer('Lock wait timeout exceeded; try restarting transaction')
+    const b = await started(busy)
+    expect(endOf(busy, b.jobId)).toMatchObject({ state: 'failed', done: 0, failed: { number: 0, message: 'Lock wait timeout exceeded; try restarting transaction' } })
+    expect(said(busy).some((s) => s.startsWith('ALTER'))).toBe(false)
+  })
+
+  it('a stop while it waits for the lock or looks at the table is a stop', async () => {
+    for (const [word, profile] of [['LOCK', PROFILE], ['LOCK', PG]] as const) {
+      const run = (sql: string) => (sql.startsWith(word) ? 'hang' : {})
+      const rig = serverRig({ script: profile === PG ? postgres({ run }) : mysql({ run }) })
+      const { jobId } = await started(rig, ADD, profile)
+      await rig.ask({ v: 1, type: 'cancel', jobId })
+      await settled(rig)
+      expect(endOf(rig, jobId)).toEqual({ v: 1, type: 'job.end', jobId, state: 'cancelled', what: 'change', table: 'orders', total: 1, done: 0 })
+    }
+  })
+
+  it('says on the card where MySQL gives a timestamp its own default, and sets its session not to where it can', async () => {
+    const stamp = { columns: [{ add: { name: 'ts', type: 'timestamp', notNull: true } }] }
+    const free = serverRig({ script: mysql({ stamps: 'OFF' }) })
+    const a = await started(free, stamp)
+    expect(a.plan.warnings).toEqual([{ code: 'mysql-commits' }])
+    expect(said(free)).toContain('SET SESSION explicit_defaults_for_timestamp = 1')
+    const held = serverRig({ script: mysql({ stamps: 'OFF', run: (sql) => (/explicit_defaults/.test(sql) ? Promise.reject(new Error('Access denied')) : {}) }) })
+    const b = await started(held, stamp)
+    expect(b.plan.warnings).toEqual([{ code: 'timestamp', column: 'ts' }, { code: 'mysql-commits' }])
+    expect(endOf(held, b.jobId)).toMatchObject({ state: 'done' })
   })
 
   it('a stop cancels the statement on the server and says how it really ended', async () => {
@@ -238,6 +304,8 @@ describe('applying a plan', () => {
     await rig.advance(200_000)
     expect(endOf(rig, jobId)).toBe(undefined)
     expect((await status(rig)).running).toMatchObject({ jobId })
+    // No view holds it: the one that opens after asks of it too
+    expect((await rig.ask({ v: 1, type: 'renew', view: 'viewOTHER1', jobIds: [jobId], hidden: false })).alive).toEqual([jobId])
     // One at a time for a table
     const other = await planned(rig)
     expect(await rig.ask({ v: 1, type: 'structure.act', view: VIEW, planId: other.id })).toMatchObject({ ok: false, problem: 'structure-busy' })

@@ -124,7 +124,7 @@ export function createJobs(deps) {
 
     /**
      * Renews the jobs `view` started, for LEASE_HIDDEN_MS when it says it is hidden; answers the ones still going (an end
-     * not yet delivered included).
+     * not yet delivered, and a structure change another view started, included).
      * @param {string} view
      * @param {string[]} ids
      * @param {boolean} hidden
@@ -136,7 +136,8 @@ export function createJobs(deps) {
       const alive = []
       for (const id of ids) {
         const job = jobs.get(id)
-        if (job === undefined || job.view !== view) continue
+        // A structure change is held by no view: one that opens after it started follows it too
+        if (job === undefined || (job.view !== view && job.kind !== 'structure')) continue
         // One whose end is decided and not yet delivered is still going: the panel waits for its end
         if (job.ended === null && job.stoppedFor === null) {
           job.renewedAt = t

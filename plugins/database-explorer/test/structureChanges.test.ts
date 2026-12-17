@@ -75,6 +75,35 @@ describe('the table the changes give', () => {
     expect(kept.indexes[1]).toMatchObject({ drop: false, changed: ['columns'] })
   })
 
+  it('keeps an index and a key whose dropped column another one takes the name of', () => {
+    // What they are on then reads the same as before, and the server would drop them with the old column
+    const swap = { columns: [{ was: 'customer_id', drop: true }, { was: 'memo', set: { name: 'customer_id' } }] }
+    const t = applyChanges(table(), { ...swap, indexes: [{ was: 'idx_customer', set: { columns: [part('customer_id')] } }], foreign: [{ was: 'fk_customer', set: { columns: ['customer_id'] } }] })
+    expect(t.indexes[0]).toMatchObject({ drop: false, gone: false, changed: ['columns'], columns: [part('customer_id')] })
+    expect(t.foreign[0]).toMatchObject({ drop: false, gone: false, changed: ['columns'], columns: ['customer_id'] })
+    // Nothing said of them: they go with their column
+    const lost = applyChanges(table(), swap)
+    expect([lost.indexes[0].gone, lost.foreign[0].gone]).toEqual([true, true])
+  })
+
+  it('follows a key that points at its own table through a rename, and drops it with the column it points at', () => {
+    const tree = table({ foreign: [fk('fk_up', ['memo'], { table: 'orders' }), fk('fk_customer', ['customer_id'])] })
+    const t = applyChanges(tree, { table: { name: 'orders2' }, columns: [{ was: 'id', set: { name: 'no' } }], foreign: [{ was: 'fk_up', set: { onDelete: 'CASCADE' } }] })
+    expect(t.foreign[0]).toMatchObject({ self: true, references: ['no'], changed: ['onDelete'] })
+    expect(t.foreign[1]).toMatchObject({ self: false, references: ['id'], changed: [] })
+    expect(applyChanges(tree, { columns: [{ was: 'id', set: { name: 'no' } }] }).foreign[0]).toMatchObject({ references: ['no'], changed: [] })
+    const lost = applyChanges(tree, { columns: [{ was: 'id', drop: true }] })
+    expect(lost.foreign.map((f: { gone: boolean }) => f.gone)).toEqual([true, false])
+    // Pointed at another column, or another table, it stays
+    const other = { columns: [{ was: 'id', drop: true }], foreign: [{ was: 'fk_up', set: { references: ['status'] } }] }
+    expect(applyChanges(tree, other).foreign[0]).toMatchObject({ gone: false, changed: ['references'] })
+    expect(applyChanges(tree, { columns: [{ was: 'id', drop: true }], foreign: [{ was: 'fk_up', set: { table: 'customers' } }] }).foreign[0]).toMatchObject({ self: false, gone: false, references: ['id'] })
+    expect(refusal(() => applyChanges(tree, { foreign: [{ was: 'fk_up', set: { references: ['nope'] } }] }))?.[0]).toBe('bad-input')
+    // A new table's own name
+    const made = applyChanges(table({ name: '', columns: [], primary: null, indexes: [], foreign: [] }), { create: true, table: { name: 'tree' }, columns: [{ add: { name: 'id', type: 'int' } }, { add: { name: 'up', type: 'int' } }], foreign: [{ add: { name: 'f', columns: ['up'], table: 'tree', references: ['id'], onDelete: 'CASCADE', onUpdate: 'CASCADE' } }] })
+    expect(made.foreign[0].self).toBe(true)
+  })
+
   it('keeps the primary key’s order and prefix lengths, adding at its end', () => {
     const two = table({ primary: { name: null, columns: [part('memo', { length: 4 }), part('id')], locked: false, text: '' } })
     const t = applyChanges(two, { primary: ['memo', 'id', 'status'] })

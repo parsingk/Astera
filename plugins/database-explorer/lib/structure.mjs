@@ -2,15 +2,16 @@
 // Structures read and changed from the panel (structure editor design, "Reading" and "Applying"). A read answers the
 // table as JSON with its revision. A plan is made of the table read again here and the changes the panel names, never of
 // SQL the panel sends; it is approved once, within STRUCTURE_PLAN_MS, and the revision is checked once more on the
-// connection that runs it, which is closed after. Running is a job with no lease (a view that goes away does not leave
+// connection that runs it, which is closed after, with the table locked: a change by someone else may finish while this
+// one waits for it. Running is a job with no lease (a view that goes away does not leave
 // a table half changed), one at a time for a table, STRUCTURE_MAX_MS at most. A stop and the time limit cancel the
 // statement on the server, and the end posted is how the work really ended: PostgreSQL's statements are one
-// transaction, MySQL commits each, so its end says how many were applied, and `unsure` when the connection went while
-// one ran. What is longer than an answer is read in pieces.
+// transaction, MySQL commits each, so its end says how many were applied and what is left to be made, and `unsure` when
+// the connection went while one ran. What is longer than an answer is read in pieces.
 import { textPiece } from './results.mjs'
 import { quoteName } from './sqlClassify.mjs'
 import { Refused, applyChanges, isSystem } from './structureChanges.mjs'
-import { choicesMysql, planDatabase, planMysql, prepareMysql, readMysql } from './structureMysql.mjs'
+import { bareTimestamps, choicesMysql, plainTimestamps, planDatabase, planMysql, prepareMysql, readMysql } from './structureMysql.mjs'
 import { choicesPostgres, planPostgres, readPostgres, settingsPostgres, typesOf } from './structurePostgres.mjs'
 
 export const STRUCTURE_PLAN_MS = 120_000
@@ -23,6 +24,8 @@ const TEXT_MAX = 2000
 const PIECES_MAX = 20
 const PLANS_MAX = 5
 const ENDS_MAX = 20
+/** What is left to be made goes with the end of a job, inside a message's 64 KiB. */
+const LEFT_MAX = 32 * 1024
 
 /**
  * @typedef {import('./profile.mjs').Profile} Profile
@@ -31,7 +34,10 @@ const ENDS_MAX = 20
  * @typedef {'change' | 'create' | 'drop' | 'database'} What
  * @typedef {{ id: string, what: What, database: string, table: string | null, name: string | null, rows: number | null, statements: string[], warnings: Warning[] }} Plan
  *   `table` is the one there now, `name` the one there after
- * @typedef {{ plan: Plan, profile: Profile, revision: string | null, expiresAt: number }} Kept
+ * @typedef {import('./structureChanges.mjs').After} After
+ * @typedef {{ plan: Omit<Plan, 'id'>, after: After[] | null, revision: string | null, dirty: boolean }} Made `after` says what each statement leaves to be made
+ *   where it is kept by itself (MySQL's changes)
+ * @typedef {{ plan: Plan, after: After[] | null, profile: Profile, revision: string | null, expiresAt: number }} Kept
  * @typedef {{ jobId: string, kept: Kept, done: number, cancelled: boolean, timeUp: boolean, conn: any }} Live
  */
 
@@ -81,9 +87,9 @@ export function createStructures(deps) {
     const end = deps.now() + READ_MS
     return () => Math.max(1000, end - deps.now())
   }
-  /** @param {any} conn @param {string} database @param {string} table */
-  const readTable = (conn, database, table) => {
-    const o = { database, table, timeoutMs: until() }
+  /** @param {any} conn @param {string} database @param {string} table @param {boolean} [locked] whether this connection holds the table's lock */
+  const readTable = (conn, database, table, locked = false) => {
+    const o = { database, table, timeoutMs: until(), locked }
     return conn.kind === 'mysql' ? readMysql(conn, o) : readPostgres(conn, o)
   }
   /**
@@ -127,7 +133,7 @@ export function createStructures(deps) {
    * @param {any} conn
    * @param {Record<string, unknown>} m
    * @param {What} what
-   * @returns {Promise<{ plan: Omit<Plan, 'id'>, revision: string | null, dirty?: boolean }>}
+   * @returns {Promise<Made>}
    */
   const planned = async (conn, m, what) => {
     const kind = /** @type {'mysql' | 'postgres'} */ (conn.kind)
@@ -136,32 +142,34 @@ export function createStructures(deps) {
     if (what === 'database') {
       const s = /** @type {any} */ (m.settings)
       if (kind !== 'mysql' || s === null || typeof s !== 'object') return bad('a MySQL database has a character set and a collation')
-      return { plan: { what, database, table: null, name: null, rows: null, ...planDatabase(database, s) }, revision: null }
+      return { plan: { what, database, table: null, name: null, rows: null, ...planDatabase(database, s) }, after: null, revision: null, dirty: false }
     }
     /** @param {Table} table @param {unknown} changes */
     const made = async (table, changes) => {
       const target = applyChanges(table, changes)
       if (target.create !== (what === 'create')) return bad('a new table is made by a plan of its own')
-      const p = kind === 'mysql' ? planMysql(table, target) : planPostgres(table, target, await typesOf(conn, table, target, until()))
-      return { name: target.name, ...p }
+      if (kind === 'postgres') return { name: target.name, after: null, set: false, ...planPostgres(table, target, await typesOf(conn, table, target, until())) }
+      const { plain, set } = bareTimestamps(table, target).length > 0 ? await plainTimestamps(conn, READ_MS) : { plain: true, set: false }
+      const { after = null, ...p } = planMysql(table, target, { changes, implicit: !plain })
+      return { name: target.name, after, set, ...p }
     }
     if (what === 'create') {
-      const p = await made(empty(conn, database), m.changes)
-      return { plan: { what, database, table: null, rows: 0, ...p }, revision: null }
+      const { after, set, ...p } = await made(empty(conn, database), m.changes)
+      return { plan: { what, database, table: null, rows: 0, ...p }, after, revision: null, dirty: set }
     }
     const name = nameOf(m.table, 'a table')
     const { table, revision, dirty } = await readTable(conn, database, name)
     if (table.readOnly !== null) throw new Refused('read-only', table.readOnly)
     if (m.revision !== revision) throw new Refused('changed', name)
     if (what === 'change') {
-      const p = await made(table, m.changes)
-      return { plan: { what, database, table: name, rows: await rowsOf(conn, table), ...p }, revision, dirty }
+      const { after, set, ...p } = await made(table, m.changes)
+      return { plan: { what, database, table: name, rows: await rowsOf(conn, table), ...p }, after, revision, dirty: dirty || set }
     }
     /** @type {Warning[]} */
     const warnings = [{ code: 'drop-table' }]
     if ((table.views?.length ?? 0) > 0 || table.triggers.length > 0) warnings.push({ code: 'readers', views: table.views ?? [], triggers: table.triggers })
     warnings.push({ code: kind === 'mysql' ? 'mysql-commits' : 'postgres-together' })
-    return { plan: { what, database, table: name, name: null, rows: await rowsOf(conn, table), statements: [`DROP TABLE ${quoteName(kind, database)}.${quoteName(kind, name)}`], warnings }, revision, dirty }
+    return { plan: { what, database, table: name, name: null, rows: await rowsOf(conn, table), statements: [`DROP TABLE ${quoteName(kind, database)}.${quoteName(kind, name)}`], warnings }, after: null, revision, dirty }
   }
 
   /** @param {Live} l */
@@ -170,9 +178,26 @@ export function createStructures(deps) {
     if (l.conn !== null) await l.conn.cancel().catch(() => {})
   }
 
+  /**
+   * Waits for MySQL's lock on a table, which ends with the next transaction or UNLOCK TABLES; false where there is none to
+   * be had (a user who may not take one, a trigger MySQL cannot open), and the table is then looked at without it.
+   * @param {Live} l
+   * @param {string} at
+   * @param {object} o
+   */
+  const lockMysql = async (l, at, o) => {
+    try {
+      await l.conn.run(`LOCK TABLES ${at} WRITE`, o)
+      return true
+    } catch (e) {
+      if (l.cancelled || l.conn.alive?.() === false || /lock wait timeout/i.test(String(/** @type {any} */ (e)?.message))) throw e
+      return false
+    }
+  }
+
   /** @param {Live} l */
   async function run(l) {
-    const { plan, profile, revision } = l.kept
+    const { plan, after, profile, revision } = l.kept
     const total = plan.statements.length
     /** @type {{ conn: any, release(): void, discard(): void } | null} */
     let held = null
@@ -194,11 +219,30 @@ export function createStructures(deps) {
       postgres = conn.kind === 'postgres'
       // MySQL's driver would answer a statement past its limit as failed, though it ran: this job has its own
       const o = { readOnly: false, timeoutMs: STATEMENT_MS, maxRows: 2, ...(postgres ? { values: [] } : {}) }
-      if (revision !== null && (await readTable(conn, plan.database, plan.table ?? '')).revision !== revision) throw new Refused('changed', plan.table ?? '')
+      const table = plan.table ?? ''
+      const at = `${quoteName(conn.kind, plan.database)}.${quoteName(conn.kind, table)}`
+      /** @param {boolean} locked */
+      const check = async (locked) => {
+        if ((await readTable(conn, plan.database, table, locked)).revision !== revision) throw new Refused('changed', table)
+      }
       if (postgres) {
+        // One gone or changed already is said so before anything waits for it
+        if (revision !== null) await check(false)
         await conn.begin()
         for (const s of [`SET LOCAL lock_timeout TO '10s'`, ...settingsPostgres(plan.database)]) await conn.run(s, o)
-      } else await prepareMysql(conn, READ_MS)
+        if (revision !== null) {
+          await conn.run(`LOCK TABLE ${at} IN ACCESS EXCLUSIVE MODE`, o)
+          await check(true)
+        }
+      } else {
+        await prepareMysql(conn, READ_MS)
+        if (revision !== null) {
+          const locked = await lockMysql(l, at, o)
+          await check(true)
+          // Under it a key to a table that is not locked too could not be made: let go right before the statements
+          if (locked) await conn.run('UNLOCK TABLES', o)
+        }
+      }
       for (let i = 0; i < total && !l.cancelled; i++) {
         going = i
         await conn.run(plan.statements[i], o)
@@ -214,9 +258,8 @@ export function createStructures(deps) {
       }
     } catch (e) {
       const message = short(e instanceof Error ? e.message : String(e))
-      state = l.cancelled && typeof going === 'number' ? (l.timeUp ? 'time' : 'cancelled') : 'failed'
-      if (e instanceof Refused) more = { problem: e.problem, message }
-      else if (state === 'failed') more = { failed: typeof going === 'number' ? { number: going + 1, text: short(plan.statements[going]), message } : { number: 0, text: '', message } }
+      state = l.cancelled && going !== 'commit' ? (l.timeUp ? 'time' : 'cancelled') : 'failed'
+      if (state === 'failed') more = e instanceof Refused ? { problem: e.problem, message } : { failed: typeof going === 'number' ? { number: going + 1, text: short(plan.statements[going]), message } : { number: 0, text: '', message } }
       // With the connection gone nobody told how its last statement ended (a transaction not committed is rolled back)
       if (going !== null && (!postgres || going === 'commit') && held?.conn.alive?.() === false) more.unsure = true
     } finally {
@@ -230,8 +273,12 @@ export function createStructures(deps) {
     }
     live.delete(l.jobId)
     if (stopping) return
-    const applied = state === 'done' || (!postgres && l.done > 0)
-    const end = { state, what: plan.what, table: applied ? plan.name : plan.table, total, done: l.done, ...more }
+    const reached = state !== 'done' && l.done > 0 ? (after?.[l.done - 1] ?? null) : null
+    const left = reached?.left ?? null
+    const end = {
+      state, what: plan.what, table: state === 'done' ? plan.name : (reached?.table ?? plan.table), total, done: l.done, ...more,
+      ...(left !== null && Buffer.byteLength(JSON.stringify(left)) <= LEFT_MAX ? { left } : {})
+    }
     ends = [...ends, { profileId: profile.id, database: plan.database, names: [plan.table, plan.name], end: { jobId: l.jobId, ...end } }].slice(-ENDS_MAX)
     deps.jobs.finish(l.jobId, end)
   }
@@ -267,10 +314,10 @@ export function createStructures(deps) {
       if (!['change', 'create', 'drop', 'database'].includes(what)) return refuse('bad-input', 'a plan is a change, a new table, a drop or a database’s settings')
       if (profile.production) return refuse('production', 'this connection is marked production: its structure is not changed')
       return asking(profile, async (conn) => {
-        const { plan, revision, dirty } = await planned(conn, m, what)
+        const { plan, after, revision, dirty } = await planned(conn, m, what)
         const t = deps.now()
         for (const [id, p] of plans) if (p.expiresAt < t) plans.delete(id)
-        const kept = { plan: { id: deps.newId(), ...plan }, profile, revision, expiresAt: t + STRUCTURE_PLAN_MS }
+        const kept = { plan: { id: deps.newId(), ...plan }, after, profile, revision, expiresAt: t + STRUCTURE_PLAN_MS }
         plans.set(kept.plan.id, kept)
         for (const old of plans.keys()) if (plans.size > PLANS_MAX) plans.delete(old)
         return { value: kept.plan, dirty }
