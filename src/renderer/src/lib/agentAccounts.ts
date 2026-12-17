@@ -8,7 +8,8 @@ import type { AgentUsageRecord } from '../../../core/agentTerminals/usage'
 import { TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { ExternalReviewer, ReviewerSettings } from '../../../core/settings/externalReviewers'
-import type { AccountUsage } from '../../../core/types'
+import type { AccountUsage, AgentSignIn } from '../../../core/types'
+import type { AgentTerminalTab } from './agentTerminals'
 
 export interface AgentAccountRowView {
   key: string
@@ -56,6 +57,14 @@ export function foundAgentRows(regs: readonly ExternalReviewer[], det: AgentDete
 /** Why an agent's account was not taken out: the sessions still on it, or that the Host could not say (`titles` empty). */
 export const agentInUseText = (titles: readonly string[], t: (key: MessageKey, params?: MessageParams) => string): string =>
   titles.length > 0 ? t('account.agent.inUse', { titles: titles.join(', ') }) : t('account.agent.inUseUnknown')
+
+/** What moves on as a session of an account nobody is signed in to does: a sign-in ends in that session, and one made by a
+ *  code typed on a phone never takes the focus from the window. Empty while there is no such session. */
+export const signInWatch = (tabs: readonly Pick<AgentTerminalTab, 'registration' | 'state' | 'prompt'>[], signIn: Readonly<Record<string, AgentSignIn>>): string =>
+  tabs
+    .filter((x) => x.registration !== undefined && signIn[x.registration]?.loggedIn === false)
+    .map((x) => `${x.registration} ${x.state} ${x.prompt}`)
+    .join('\n')
 
 /** The colour of the registration `id`, as an account's is found by its id. Null when it is gone or not known. */
 export function agentColorOf(regs: readonly ExternalReviewer[], id: string | undefined): string | null {

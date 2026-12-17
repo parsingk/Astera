@@ -113,7 +113,7 @@ describe('the sidebar’s account list', () => {
   // status bar counts what the list counts
   it('App reads them, held while Settings is open, and its status bar counts them too', () => {
     const app = readFileSync(path.join(here, '../App.tsx'), 'utf8')
-    expect(app).toContain('const agentAccounts = useAgentAccounts(showSettings)')
+    expect(app).toContain('const agentAccounts = useAgentAccounts(showSettings, agentTabs)')
     expect(app).toContain('<AccountPanel accounts={accounts} agents={agentAccounts} />')
     expect(app).toContain("{t('session.statusbar.accountCount', { count: accounts.length + agentAccounts.count })}")
   })

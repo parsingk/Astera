@@ -1010,7 +1010,7 @@ export default function App(): React.JSX.Element {
   const sidebarOpenRef = useRef(sidebarOpen)
   sidebarOpenRef.current = sidebarOpen
   const [showSettings, setShowSettings] = useState(false)
-  const agentAccounts = useAgentAccounts(showSettings)
+  const agentAccounts = useAgentAccounts(showSettings, agentTabs)
   // Whose colours the agents' tabs, History rows and status bar draw
   const agentRegs = agentAccounts.settings?.reviewers ?? []
   // The CLI tab's install status, as CliSettings last read it, for McpSettings beside it.

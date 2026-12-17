@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
-import { agentAccountRows, agentAccountUsage, agentColorOf, agentInUseText, agentStoreColorOf, foundAgentRows, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
+import { agentAccountRows, agentAccountUsage, agentColorOf, agentInUseText, agentStoreColorOf, foundAgentRows, signInWatch, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
 import { loadAgentPickData, sessionPickGroups } from './sessionPick'
 import { agentChoices } from './agentHistory'
 import { withReviewerAdded } from './reviewerSettingsView'
@@ -175,3 +176,26 @@ describe('adding an agent again after it was taken out of the list', () => {
   })
 })
 
+describe('signInWatch', () => {
+  const tab = (registration: string | undefined, state: 'working' | 'waiting', prompt: 'question' | null) => ({ registration, state, prompt })
+  const signIn = { ext_1: { loggedIn: false, who: null }, ext_2: { loggedIn: true, who: 'mona' } }
+
+  // A sign-in by a code typed on a phone never takes the focus from the window, so nothing else says it is done
+  it('changes as a session of a signed-out account moves on', () => {
+    const asked = signInWatch([tab('ext_1', 'waiting', 'question')], signIn)
+    expect(signInWatch([tab('ext_1', 'waiting', null)], signIn)).not.toBe(asked)
+    expect(signInWatch([tab('ext_1', 'working', null)], signIn)).not.toBe(asked)
+    expect(signInWatch([tab('ext_1', 'waiting', 'question')], signIn)).toBe(asked)
+  })
+
+  it('is empty for an account signed in, one not asked about and a session of no registration', () => {
+    expect(signInWatch([tab('ext_2', 'working', null), tab('ext_3', 'working', null), tab(undefined, 'working', null)], signIn)).toBe('')
+  })
+
+  it('is what the sign-ins are read again by', () => {
+    const hook = readFileSync(new URL('../hooks/useAgentAccounts.ts', import.meta.url), 'utf8')
+    expect(hook).toContain('const watch = signInWatch(tabs, signIn)')
+    expect(hook).toMatch(/if \(watch !== ''\) rereadRef\.current\?\.changed\(\)\r?\n\s+\}, \[watch\]\)/)
+    expect(readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')).toContain('useAgentAccounts(showSettings, agentTabs)')
+  })
+})

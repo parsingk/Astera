@@ -5,7 +5,8 @@ import { isAccountPreset } from '../../../core/agents/agentAccount'
 import { presetOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
 import type { AgentSignIn } from '../../../core/types'
 import { useI18n } from '../i18n/I18nProvider'
-import { agentLoadOutcome, foundAgentRows, withAgentHidden, writeAgentSettings } from '../lib/agentAccounts'
+import { agentLoadOutcome, foundAgentRows, signInWatch, withAgentHidden, writeAgentSettings } from '../lib/agentAccounts'
+import type { AgentTerminalTab } from '../lib/agentTerminals'
 import { sameOrNext } from '../lib/remoteSessions'
 import { loadAgentPickData } from '../lib/sessionPick'
 import { toast } from '../lib/toast'
@@ -31,8 +32,9 @@ export interface AgentAccounts {
 
 /** The registrations, the detection and the usage behind the agents' rows of the sidebar's account list
  *  (read in App, whose status bar counts them) and of Settings > 계정. `held` reads nothing while true and reads again once
- *  it is not: the sidebar stays on screen under Settings, where an agent is found, added or taken out. */
-export function useAgentAccounts(held = false): AgentAccounts & {
+ *  it is not: the sidebar stays on screen under Settings, where an agent is found, added or taken out. `tabs`: the open
+ *  agent terminals, in one of which a person signs in. */
+export function useAgentAccounts(held = false, tabs: readonly AgentTerminalTab[] = []): AgentAccounts & {
   hide(id: string): void
 } {
   const { t } = useI18n()
@@ -41,6 +43,7 @@ export function useAgentAccounts(held = false): AgentAccounts & {
   const [usage, setUsage] = useState<AgentUsageStore>({})
   const [signIn, setSignIn] = useState<Record<string, AgentSignIn>>({})
   const alive = useRef(true)
+  const rereadRef = useRef<ReturnType<typeof createRereadThrottle> | null>(null)
   // The settings the rows show, for a load that failed to keep them
   const settingsRef = useRef<ReviewerSettings | null>(null)
   const putSettings = useCallback((s: ReviewerSettings | null): void => {
@@ -88,14 +91,21 @@ export function useAgentAccounts(held = false): AgentAccounts & {
       },
       reread: () => void readSignIn()
     })
+    rereadRef.current = reread
     const onFocus = (): void => reread.changed()
     window.addEventListener('focus', onFocus)
     return () => {
       alive.current = false
       reread.stop()
+      rereadRef.current = null
       window.removeEventListener('focus', onFocus)
     }
   }, [load, readSignIn, held])
+
+  const watch = signInWatch(tabs, signIn)
+  useEffect(() => {
+    if (watch !== '') rereadRef.current?.changed()
+  }, [watch])
 
   useEffect(
     () =>
