@@ -59,7 +59,7 @@ The sidebar is where you pick; what you pick opens as a tab of the window, wide 
 | **Review in a tab**, on an agent's write | a tab where you run or decline it |
 
 A tab has its own mode, time limit and result, and a write's Commit and Roll back are in the tab that ran it: closing the
-tab rolls an open transaction back. A tab keeps the statement in its box (up to about 15 KiB) over a restart of Astera,
+tab rolls an open transaction back within 30 seconds. A tab keeps the statement in its box (up to about 15 KiB) over a restart of Astera,
 where it comes back unloaded: nothing is read until you load it, and a statement you wrote waits for Run.
 
 ## What it does not do

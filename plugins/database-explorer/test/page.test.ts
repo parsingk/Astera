@@ -481,6 +481,11 @@ describe('Database Explorer’s page for agents', () => {
     expect(start.match(/\brun\(/g)).toHaveLength(1)
     expect(js).toContain("$('sql-text').addEventListener('input', keepTab)")
     expect(js).toContain('bridge.panels.onOpen(openedAgain)')
+    // Named again while it starts, it starts once; and one with a statement the person wrote does not start over
+    const again = js.slice(js.indexOf('function openedAgain('), js.indexOf('// ---- Statements'))
+    expect(again).toContain("if (!starting && next.what.kind === 'table' && result === null && statementJob === null && (!connected || place.what.sql === undefined)) void startTab()")
+    expect(again).toMatch(/bridge\.panels\.update\(\{ data: next\.what \}\)[^\n]*\s*if \(!starting\) void openExport\(next\.what\)/)
+    expect(start).toContain("else if (what.kind === 'export') void openExport(place.what)")
   })
 
   it('shows the sidebar what it must say, and hides each view’s other half', () => {

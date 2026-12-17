@@ -34,6 +34,8 @@
   let place = { view: 'both', what: null }
   let firstSql = ''
   let keepTimer = null
+  /** A tab that has not finished starting: asked for again meanwhile, it does not start twice. */
+  let starting = true
   /** The plugin's other open pages (the sidebar's view and its tabs): told when one changes what another shows. */
   const bus = new BroadcastChannel('database-explorer')
   let projectKeyNow = 'none'
@@ -758,7 +760,14 @@
   /** A tab's start: its connection, then what it is for. A table's first rows are read at once; a statement the person
    *  wrote waits for Run. */
   async function startTab() {
-    const what = place.what
+    starting = true
+    try {
+      await startFor(place.what)
+    } finally {
+      starting = false
+    }
+  }
+  async function startFor(what) {
     const p = list.find((x) => x.id === what.profileId)
     if (p === undefined) {
       showAlert(t('tabNoProfile'))
@@ -786,7 +795,7 @@
     renderTabConn()
     if (what.kind === 'table' && what.sql === undefined && what.long !== true) void run(undefined, true)
     else if (what.kind === 'table' || what.kind === 'query') $('sql-text').focus()
-    else if (what.kind === 'export') void openExport(what)
+    else if (what.kind === 'export') void openExport(place.what)
     else if (what.kind === 'import') void refreshImportStatus()
     else if (what.kind === 'redis') void scanKeys('0')
   }
@@ -797,12 +806,11 @@
     if (place.view !== 'tab' || next.view !== 'tab' || next.what.kind !== place.what.kind) return
     if (next.what.kind === 'export') {
       place.what = next.what
-      void openExport(next.what)
+      bridge.panels.update({ data: next.what }).catch(() => {})
+      if (!starting) void openExport(next.what)
       return
     }
-    // Astera now keeps what the sidebar said: the statement in the box is kept again
-    keepTab()
-    if (next.what.kind === 'table' && result === null && statementJob === null) void startTab()
+    if (!starting && next.what.kind === 'table' && result === null && statementJob === null && (!connected || place.what.sql === undefined)) void startTab()
   }
 
   // ---- Statements
