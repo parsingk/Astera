@@ -47,6 +47,8 @@ const EVENT_CHANNELS = [
   'plugins:attention',
   'plugins:status-text',
   'plugins:source-job',
+  'plugins:panel-open',
+  'plugins:panel-update',
   'plugins:ask',
   'plugins:askGone',
   'keys:fromPage',

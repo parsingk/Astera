@@ -95,7 +95,17 @@ describe('tabId', () => {
     expect(parsePluginTab('hello-panel')).toBeNull()
     expect(parsePluginTab(':hello')).toBeNull()
     expect(parsePluginTab('hello-panel:')).toBeNull()
-    expect(parsePluginTab('a:b:c')).toBeNull()
+    expect(parsePluginTab('a:b:')).toBeNull()
+    expect(parsePluginTab('a:b:c:d')).toBeNull()
+    expect(parsePluginTab('a:b:%E0%A4%A')).toBeNull() // a broken escape
+  })
+
+  // A tab a panel opened for one thing (plugin results in tabs): its key sits after the panel, escaped, so it may hold a
+  // colon or a slash
+  it('round-trips a plugin panel tab opened under a key', () => {
+    const id = pluginTab('db', 'explorer', 'table:p1/shop.orders 한')
+    expect(id).toBe(`plugin:db:explorer:${encodeURIComponent('table:p1/shop.orders 한')}`)
+    expect(parsePluginTab(parseTab(id)!.id)).toEqual({ pluginId: 'db', panelId: 'explorer', key: 'table:p1/shop.orders 한' })
   })
 })
 

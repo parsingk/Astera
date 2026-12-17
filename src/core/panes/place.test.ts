@@ -323,6 +323,15 @@ describe('placePluginTab', () => {
     const res = placePluginTab(root, 'hello-panel', 'hello', { activePaneId: ids[1] })
     expect(leafOf(res.root, ids[1])!.tabIds).toEqual(['s2', pluginTab('hello-panel', 'hello')])
   })
+
+  it('gives each key its own tab, and brings the same key’s forward', () => {
+    const { root, ids } = threePane()
+    const a = placePluginTab(root, 'db', 'explorer', { activePaneId: ids[1] }, 'table:a')
+    const b = placePluginTab(a.root, 'db', 'explorer', { activePaneId: ids[1] }, 'table:b')
+    const again = placePluginTab(b.root, 'db', 'explorer', { activePaneId: ids[0] }, 'table:a')
+    expect(leafOf(again.root, ids[1])!.tabIds).toEqual(['s2', pluginTab('db', 'explorer', 'table:a'), pluginTab('db', 'explorer', 'table:b')])
+    expect(leafOf(again.root, ids[1])!.activeTabId).toBe(pluginTab('db', 'explorer', 'table:a'))
+  })
 })
 
 describe('placeGitDiffTab', () => {

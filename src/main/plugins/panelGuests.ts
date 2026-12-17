@@ -3,6 +3,7 @@
 // <webview> attaches and hands it the guest; the bridge's channel (ipc.ts, through ipcGuard) asks it to answer a call.
 // The rules themselves are core/plugins/panelGuest.ts.
 import { promises as fs } from 'node:fs'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import {
   PLUGIN_SCHEME,
@@ -20,6 +21,7 @@ import {
 } from '../../core/plugins/panelGuest'
 import { INVISIBLE, contributionKey, pluginSchemeHost } from '../../core/plugins/manifest'
 import { BROKER_LIMITS, type OriginAccess, type PanelAnswer, type PanelAsk } from '../../core/plugins/broker'
+import { readPanelOpen, readPanelUpdate, type PanelOpenMessage, type PanelPlace, type PanelUpdateMessage } from '../../core/plugins/panelTabs'
 import type { PluginsCallAnswer } from '../../core/types'
 import type { PanelAsker } from './panelAsk'
 import { SOURCE_ID_MAX, isItemId } from '../../core/sources/answers'
@@ -105,9 +107,10 @@ const DEAD_PROXY = { proxyRules: 'http://127.0.0.1:9', proxyBypassRules: '<-loop
 /** What the broker reads of the plugin a page was prepared for (PE-B part 1): its grant, whether it has Host code, how
  *  people know it and the panel, and the project the tab gave, whatever `workspace.read` says. */
 type BrokerFacts = { granted: string[]; hasHost: boolean; pluginName: string; panelTitle: string; projectRoot?: string; source?: boolean }
-/** `installedAt` is the copy a page was prepared from: a reinstall since makes it stale (Phase 2 step 4b). */
-type Prepared = PreparedPanel & BrokerFacts & { host: string; project?: { root: string; name: string }; at: number; installedAt?: number }
-type Snapshot = BrokerFacts & { pluginId: string; panelId: string; host: string; project?: { root: string; name: string }; installedAt?: number }
+/** `installedAt` is the copy a page was prepared from: a reinstall since makes it stale (Phase 2 step 4b). `place` is where
+ *  the window draws it: the sidebar, the panel's tab, or a tab it opened for one thing. */
+type Prepared = PreparedPanel & BrokerFacts & { host: string; project?: { root: string; name: string }; at: number; installedAt?: number; place: PanelPlace }
+type Snapshot = BrokerFacts & { pluginId: string; panelId: string; host: string; project?: { root: string; name: string }; installedAt?: number; place: PanelPlace }
 
 /** What a live guest is, and what the broker keeps of it: when main last saw the person's key press or click on it, its
  *  requests in flight (main's keys), which pushes it listens to, and how to reach its page. */
@@ -116,8 +119,10 @@ type Guest = {
   calls: number[]
   close: () => void
   lastInputAt: number
+  /** Whether the person's last press or click already opened a tab: each opens one (`panels.open`). */
+  openUsed: boolean
   requests: Set<string>
-  listens: { files: boolean; host: boolean }
+  listens: { files: boolean; host: boolean; panels: boolean }
   send: (channel: string, ...args: unknown[]) => void
   /** Aborted when the guest goes: its open prompt leaves the screen and nothing follows it (final review I7). */
   ctl: AbortController
@@ -131,9 +136,12 @@ export type PanelBroker = {
   grantOrigin: (a: { id: string; origin: string; access: OriginAccess; private: boolean }) => Promise<PluginsCallAnswer>
   ask: PanelAsker['ask']
   /** The files a panel was given, by handle (panelFiles.ts). */
-  files?: Pick<PanelFiles, 'pick' | 'read' | 'create' | 'save' | 'offer' | 'forget'>
+  files?: Pick<PanelFiles, 'pick' | 'read' | 'create' | 'save' | 'offer' | 'fileOf' | 'forget'>
   /** Opens the Jobs view's window for making a Job from a source item, in a project (batch C design §1b). */
   openSourceJob?: (a: { projectPath: string; source: string; item: string }) => void
+  /** Asks the window for a panel's tab, and tells it what a tab changed of itself (core/plugins/panelTabs.ts). */
+  openPanel?: (a: PanelOpenMessage) => void
+  updatePanel?: (a: PanelUpdateMessage) => void
 }
 
 /** How long a file the person opened in a panel waits for that panel to listen. */
@@ -204,8 +212,9 @@ export function createPanelGuests(d: {
   const asksOpen = new Set<string>()
   /** Recent consent answers by plugin and origin, for a request whose check ran before the grant was written. */
   const answered = new Map<string, { access: OriginAccess; at: number }>()
-  /** Files the person opened in a panel ("Open in <panel>") that wait for a guest of it to listen. */
-  let pendingOpens: { pluginId: string; panelId: string; file: string; at: number }[] = []
+  /** Files the person opened in a panel ("Open in <panel>", or a tab a panel opened for one: `key`) that wait for a guest
+   *  of that tab to listen. */
+  let pendingOpens: { pluginId: string; panelId: string; key?: string; file: string; at: number }[] = []
   /** Which plugin a partition is, for an audit record of an attach refused in it. Kept after a wipe: it is only a name. */
   const pluginOfPartition = new Map<string, string>()
   /** The install each partition this run prepared was prepared from, until its storage is wiped: a plugin no longer
@@ -340,7 +349,9 @@ export function createPanelGuests(d: {
   /** A file the person picked or named in Astera's own window is their click for this panel: the save that follows has
    *  its 5 seconds from that answer, not from the click that opened the window (2026-12-08 Mac check). A cancel is not. */
   const answeredInAstera = (g: Guest, answer: unknown): void => {
-    if (answer !== null && answer !== undefined) g.lastInputAt = d.now()
+    if (answer === null || answer === undefined) return
+    g.lastInputAt = d.now()
+    g.openUsed = false
   }
 
   /** Asks the person, for this guest: the ask ends when the guest goes. */
@@ -357,14 +368,18 @@ export function createPanelGuests(d: {
     return f
   }
 
-  /** Hands each waiting file to the newest guest of its panel that listens. */
+  /** The key of the tab a guest draws: undefined for the panel's own tab, null for one that is not a tab. */
+  const tabKey = (g: Guest): string | undefined | null => (g.snapshot.place.view === 'tab' ? g.snapshot.place.key : null)
+
+  /** Hands each waiting file to the newest guest of its tab that listens: never to the panel's view in the sidebar, whose
+   *  tab would open blank beside it. */
   async function deliverOpens(): Promise<void> {
     const f = broker?.files
     if (!f) return
     const now = d.now()
     pendingOpens = pendingOpens.filter((o) => now - o.at < OPEN_WAIT_MS)
     for (const o of [...pendingOpens]) {
-      const target = [...guests.entries()].reverse().find(([, g]) => g.snapshot.pluginId === o.pluginId && g.snapshot.panelId === o.panelId && g.listens.files)
+      const target = [...guests.entries()].reverse().find(([, g]) => g.snapshot.pluginId === o.pluginId && g.snapshot.panelId === o.panelId && tabKey(g) === o.key && g.listens.files)
       if (!target) continue
       pendingOpens = pendingOpens.filter((x) => x !== o)
       const [id, g] = target
@@ -372,6 +387,34 @@ export function createPanelGuests(d: {
       if (h) g.send('plugin-ui.event', 'files.open', h)
     }
   }
+
+  /** Opens one of the panel's own tabs, or brings it forward and tells its page what it was asked for now
+   *  (`panels.open`). The plugin, the panel and the project are the calling guest's. */
+  function openTab(guestId: number, g: Guest, p: Record<string, unknown>): { opened: true } {
+    const s = g.snapshot
+    const { file: handle, ...asked } = readPanelOpen(p)
+    const window = broker?.openPanel
+    if (!window) throw new Error('NOT_SUPPORTED: this window cannot open a panel’s tab')
+    // One click must not fill the workbench with tabs
+    if (g.openUsed) throw new Error('NO_GESTURE: panels.open opens one tab for each key press or click')
+    let of: Pick<PanelOpenMessage, 'key' | 'title' | 'hint' | 'data' | 'file'> = asked
+    if (handle !== undefined) {
+      const file = filesOf().fileOf(fileGuest(guestId, g), handle)
+      // The page never learns a path, so it cannot say which tab is this file's: the key is made from the path here
+      of = { title: path.basename(file), ...asked, key: `file:${createHash('sha256').update(file).digest('hex').slice(0, 16)}`, file }
+    }
+    g.openUsed = true
+    const target = [...guests.values()].find((x) => x.snapshot.pluginId === s.pluginId && x.snapshot.panelId === s.panelId && x.snapshot.projectRoot === s.projectRoot && tabKey(x) === of.key)
+    if (target && of.key !== undefined) {
+      const place = { view: 'tab' as const, key: of.key, ...(of.data !== undefined ? { data: of.data } : {}), ...(of.file !== undefined ? { file: of.file } : {}) }
+      target.snapshot.place = place
+      if (target.listens.panels && target !== g) target.send('plugin-ui.event', 'panels.open', tabOf(place))
+    }
+    window({ pluginId: s.pluginId, panelId: s.panelId, panelTitle: s.panelTitle, pluginName: s.pluginName, projectRoot: s.projectRoot ?? '', ...of, live: target !== undefined })
+    return { opened: true }
+  }
+  /** A keyed tab as its page reads it. */
+  const tabOf = (place: { key: string; data?: string }): { key: string; data?: unknown } => ({ key: place.key, ...(place.data !== undefined ? { data: JSON.parse(place.data) as unknown } : {}) })
 
   /** Asks the person about an origin the plugin may not reach yet, once per plugin and origin at a time; a refusal
    *  holds for this run. Throws REFUSED, or NOT_GRANTED when reading was allowed and the request sends. */
@@ -544,6 +587,19 @@ export function createPanelGuests(d: {
         d.audit?.record({ plugin, event: 'source-job-opened', detail: `panel ${s.panelId}` })
         return { opened: true }
       }
+      case 'panels.open':
+        return openTab(guestId, g, p)
+      case 'panels.update': {
+        const { place } = s
+        if (place.view !== 'tab' || place.key === undefined) throw new Error('NOT_A_TAB: panels.update is for a tab opened with panels.open')
+        const changed = readPanelUpdate(p)
+        if (changed.data !== undefined) place.data = changed.data
+        broker?.updatePanel?.({ pluginId: plugin, panelId: s.panelId, key: place.key, ...changed })
+        return null
+      }
+      case 'panels.onOpen':
+        g.listens.panels = true
+        return null
       case 'clipboard.writeText': {
         if (typeof p.text !== 'string') throw new Error('BAD_VALUE: clipboard.writeText takes a string')
         await d.clipboard.writeText(p.text)
@@ -630,7 +686,8 @@ export function createPanelGuests(d: {
     async prepare(
       pluginId: string,
       panelId: string,
-      projectRoot: string | null
+      projectRoot: string | null,
+      place: PanelPlace = { view: 'tab' }
     ): Promise<{ ok: true; url: string; partition: string } | { ok: false; code: PanelRefusalCode; reason: string }> {
       await holds.get(pluginId)
       const list = await listPlugins()
@@ -682,8 +739,15 @@ export function createPanelGuests(d: {
         ...((p.capabilities ?? []).includes('job-source') ? { source: true } : {}),
         ...(projectRoot !== null ? { projectRoot } : {}),
         ...(project ? { project } : {}),
-        ...(p.installedAt !== undefined ? { installedAt: p.installedAt } : {})
+        ...(p.installedAt !== undefined ? { installedAt: p.installedAt } : {}),
+        place
       })
+      // A tab opened for a file waits for its page as "Open in" does; asked for twice, it gets the file once
+      if (place.view === 'tab' && place.file !== undefined && p.permissions.includes('files.read')) {
+        const { key, file } = place
+        pendingOpens = pendingOpens.filter((o) => o.pluginId !== pluginId || o.panelId !== panelId || o.key !== key)
+        pendingOpens.push({ pluginId, panelId, ...(key !== undefined ? { key } : {}), file, at: now })
+      }
       return { ok: true, url, partition }
     },
 
@@ -745,7 +809,8 @@ export function createPanelGuests(d: {
         ...(entry.source === true ? { source: true } : {}),
         ...(entry.projectRoot !== undefined ? { projectRoot: entry.projectRoot } : {}),
         ...(entry.project ? { project: entry.project } : {}),
-        ...(entry.installedAt !== undefined ? { installedAt: entry.installedAt } : {})
+        ...(entry.installedAt !== undefined ? { installedAt: entry.installedAt } : {}),
+        place: entry.place
       }
       // close() alone leaves a guest's page drawn with its scripts running (measured): its renderer is ended first
       guests.set(guest.id, {
@@ -756,15 +821,18 @@ export function createPanelGuests(d: {
           guest.close?.()
         },
         lastInputAt: -Infinity,
+        openUsed: false,
         requests: new Set(),
-        listens: { files: false, host: false },
+        listens: { files: false, host: false, panels: false },
         send: (channel, ...args) => guest.send?.(channel, ...args),
         ctl: new AbortController()
       })
       // The person acting in this guest, as main sees it: a page's script cannot raise these (PE-B part 1, gesture)
       guest.on('input-event', (_e, input) => {
         const rec = guests.get(guest.id)
-        if (rec && typeof input?.type === 'string' && GESTURE_INPUTS.has(input.type)) rec.lastInputAt = d.now()
+        if (!rec || typeof input?.type !== 'string' || !GESTURE_INPUTS.has(input.type)) return
+        rec.lastInputAt = d.now()
+        rec.openUsed = false
       })
       d.trustGuest(guest as never, { pluginId: entry.pluginId, host: entry.host })
       d.audit?.record({ plugin: entry.pluginId, event: 'panel-opened', detail: `panel ${entry.panelId}` })
@@ -799,7 +867,13 @@ export function createPanelGuests(d: {
       }
       // context: what this guest was prepared as, whatever was prepared since (review I3)
       if (method === 'context')
-        return { plugin: s.pluginId, panel: s.panelId, ...(s.project ? { project: s.project } : {}), ...(langOf !== null ? { lang: langOf() } : {}) }
+        return {
+          plugin: s.pluginId,
+          panel: s.panelId,
+          view: s.place.view,
+          ...(s.place.view === 'tab' && s.place.key !== undefined ? { tab: tabOf({ key: s.place.key, data: s.place.data }) } : {}),
+          ...(s.project ? { project: s.project } : {}), ...(langOf !== null ? { lang: langOf() } : {})
+        }
       try {
         return await brokerCall(guestId, g, method as BridgeMethod, payload)
       } catch (e) {

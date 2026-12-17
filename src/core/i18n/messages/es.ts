@@ -1817,6 +1817,7 @@ export const es: Catalog = {
   'plugins.attention.open': 'Abrir',
   'plugin.status.title': '{command} (plugin {plugin})',
   'plugin.panel.gone': 'La página del panel se detuvo. Puede que su plugin se haya desactivado, eliminado o sustituido por una versión nueva.',
+  'plugin.panel.openInTab': 'Abrir en una pestaña',
   'plugin.panel.reopen': 'Abrir de nuevo',
   'plugin.panel.refused.host': 'El panel no se puede abrir porque no se pudo leer la lista de plugins del Host.',
   'plugin.panel.refused.missing': 'Este plugin no está instalado.',

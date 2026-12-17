@@ -3,6 +3,16 @@
 `@astera-app/plugin-sdk` is versioned apart from the Astera app. [docs/plugins.md](https://github.com/parsingk/Astera/blob/main/docs/plugins.md)
 is the guide.
 
+## 0.5.0
+
+- `window.astera.panels.open`: what the person picked in a panel opens as a workbench tab of the same panel, under a key,
+  with a title, a hint and a small JSON value that comes back after a restart; or a picked file in a tab of its own
+  (`{ file: handle }`); or the panel's own tab. One tab for each key press or click, no permission (Astera 1.5.12).
+- `window.astera.panels.update` renames the tab a page is in and changes its data; `window.astera.panels.onOpen` tells it
+  that it was asked for again while open. The new refusal code is `NOT_A_TAB`.
+- `context()` says where the page is drawn (`view`: `sidebar` or `tab`) and, in a tab it opened, what for (`tab`), so one
+  page can be a list in the sidebar and its result in a tab. An older Astera gives neither: draw everything there.
+
 ## 0.4.1
 
 - `manifest.schema.json` lists `contributes.sidebar[].icon`: one of Astera's own icons for a sidebar view's rail button

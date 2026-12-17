@@ -91,6 +91,15 @@ Additive only: nothing in an 0.3 plugin changes. What it adds needs Astera 1.5.7
   [the guide](plugins.md#panels) shows how, and the Hello panel sample does it.
 - `window.astera.clipboard.writeText(text)`, right after the person's click or key press.
 
+## SDK 0.4 to 0.5.0
+
+Additive only: nothing in an 0.4 plugin changes. What it adds needs Astera 1.5.12.
+
+- `window.astera.panels.open`, `panels.update` and `panels.onOpen`, and `view` and `tab` in `context()`: what the person
+  picks in the sidebar's view opens as a tab of the panel ([the guide](plugins.md#a-panels-own-tabs)). A page that uses
+  them still runs on an older Astera if it draws the whole panel when `view` is missing, as before, so
+  `astera.minAsteraVersion` need not change.
+
 ## The plugin tools
 
 What changed in the commands for a plugin folder that already exists:

@@ -53,7 +53,7 @@ describe('PluginPanelView', () => {
 describe('PluginPanelTab wiring', () => {
   // React.StrictMode runs the effect twice: the first answer must not mount a guest (review focus 5)
   it('prepares on mount and on each reopen, dropping an answer it no longer waits for', () => {
-    expect(src).toMatch(/window\.api\.plugins\s*\.preparePanel\(pluginId, panelId, projectRoot \|\| null\)/)
+    expect(src).toMatch(/window\.api\.plugins\s*\.preparePanel\(pluginId, panelId, projectRoot \|\| null, placeRef\.current\)/)
     expect(src).toMatch(/if \(!current\) return/)
     expect(src).toMatch(/setState\(\{ phase: 'refused', code: r\.code \}\)/)
     expect(src).toMatch(/setState\(\{ phase: 'shown', url: r\.url, partition: r\.partition \}\)/)

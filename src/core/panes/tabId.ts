@@ -113,13 +113,22 @@ export function parseGitBlameTab(id: string): GitBlameTarget | null {
 
 /** A plugin's panel (Phase 2 step 3, ADR-008): one tab per panel, so a second run of its command finds this tab
  *  (place.ts placePluginTab). The id is the panel's contribution key, `<plugin id>:<panel id>`; neither holds a colon
- *  (the manifest refuses one), so the part after `plugin:` splits at its one colon. */
-export const pluginTab = (pluginId: string, panelId: string): string => `plugin:${contributionKey(pluginId, panelId)}`
-/** The plugin and panel a plugin tab's id (the part after `plugin:`) names; null for anything pluginTab did not make. */
-export function parsePluginTab(id: string): { pluginId: string; panelId: string } | null {
+ *  (the manifest refuses one), so the part after `plugin:` splits at its colons. A tab the panel itself opened for one
+ *  thing (`panels.open`, a table's rows say) has that thing's `key` after them, escaped, so it holds no colon either. */
+export const pluginTab = (pluginId: string, panelId: string, key?: string): string =>
+  `plugin:${contributionKey(pluginId, panelId)}${key === undefined ? '' : `:${encodeURIComponent(key)}`}`
+/** The plugin, the panel and the key a plugin tab's id (the part after `plugin:`) names; null for anything pluginTab did
+ *  not make. */
+export function parsePluginTab(id: string): { pluginId: string; panelId: string; key?: string } | null {
   const parts = id.split(':')
-  if (parts.length !== 2 || parts[0] === '' || parts[1] === '') return null
-  return { pluginId: parts[0], panelId: parts[1] }
+  if (parts.length < 2 || parts.length > 3 || parts.includes('')) return null
+  const [pluginId, panelId, key] = parts
+  if (key === undefined) return { pluginId, panelId }
+  try {
+    return { pluginId, panelId, key: decodeURIComponent(key) }
+  } catch {
+    return null // a broken escape
+  }
 }
 
 /** 탭 id가 아닌 문자열은 null — 던지지 않는다. 저장된 옛 상태나 다른 종류의 id를 만나도 화면이 죽지

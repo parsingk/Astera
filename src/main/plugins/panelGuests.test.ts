@@ -254,7 +254,7 @@ describe('attaching and the bridge', () => {
     const stay = { preventDefault: vi.fn() }
     g.emit('will-navigate', stay, 'astera-plugin://hello-panel/dist/ui/other.html')
     expect(stay.preventDefault).not.toHaveBeenCalled()
-    expect(await guests.call(41, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main' })
+    expect(await guests.call(41, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main', view: 'tab' })
     g.emit('destroyed')
     await expect(guests.call(41, 'context', null)).rejects.toThrow('PANEL_GONE')
     // A guest of another partition is not this manager's
@@ -267,7 +267,7 @@ describe('attaching and the bridge', () => {
     if (!p.ok) throw new Error(p.reason)
     guests.decideAttach({ partition: p.partition, src: p.url }, {})
     guests.attached(guest(7, p.partition) as never)
-    expect(await guests.call(7, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main', project: { root: path.resolve('/work/proj'), name: 'proj' } })
+    expect(await guests.call(7, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main', view: 'tab', project: { root: path.resolve('/work/proj'), name: 'proj' } })
     await expect(guests.call(7, 'files.delete', null)).rejects.toThrow('UNKNOWN_METHOD: files.delete')
   })
 
@@ -343,7 +343,7 @@ describe('attaching and the bridge', () => {
     guests.attached(guest(7, p.partition) as never)
     let lang = 'ko'
     guests.langFrom(() => lang)
-    expect(await guests.call(7, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main', lang: 'ko' })
+    expect(await guests.call(7, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main', view: 'tab', lang: 'ko' })
     lang = 'ja'
     expect(await guests.call(7, 'context', null)).toMatchObject({ lang: 'ja' })
   })
@@ -496,7 +496,7 @@ describe('final review fixes', () => {
     live.guests.listFrom(async () => null)
     expect(await live.guests.prepare('hello-panel', 'main', null)).toEqual({ ok: false, code: 'host', reason: 'the Host’s plugin list could not be read' })
     await live.guests.refresh()
-    expect(await live.guests.call(7, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main' })
+    expect(await live.guests.call(7, 'context', null)).toEqual({ plugin: 'hello-panel', panel: 'main', view: 'tab' })
   })
 
   // M4: a plugin id that reads as an address is refused with a reason
@@ -543,7 +543,7 @@ describe('final review fixes', () => {
   it('ignores a plugin or panel named in a call’s payload: context answers what the guest was prepared as', async () => {
     const m = make([row(), row({ id: 'other' })])
     await open(m, 22)
-    expect(await m.guests.call(22, 'context', { plugin: 'other', panel: 'side', project: { root: '/etc', name: 'etc' } })).toEqual({ plugin: 'hello-panel', panel: 'main' })
+    expect(await m.guests.call(22, 'context', { plugin: 'other', panel: 'side', project: { root: '/etc', name: 'etc' } })).toEqual({ plugin: 'hello-panel', panel: 'main', view: 'tab' })
   })
 
   // Phase 2 gate: a plugin removed and installed again in the same app run must not find its old page's storage
@@ -1437,5 +1437,199 @@ describe('files through the broker in main', () => {
   it('refuses Open in panel for a plugin without files.read', async () => {
     const m = make([row({ contributes: { commands: [], panels: [{ id: 'main', title: 'E', fileTypes: ['mmd'] }] } })], { now: () => clock })
     expect(await m.guests.openFileIn('hello-panel', 'main', path.resolve('/work/proj/a.mmd'))).toMatchObject({ ok: false, code: 'noPermission' })
+  })
+})
+
+// Plugin results in tabs (2026-12-17): the sidebar is where a person picks, and what they picked opens as a tab
+describe('a panel’s own tabs', () => {
+  type Asked = Record<string, unknown>
+  let clock = 70_000
+  const PROJ = path.resolve('/work/proj')
+  const db = row({
+    permissions: ['panels.register', 'files.read'],
+    displayName: 'Database Explorer',
+    contributes: { commands: [], panels: [{ id: 'main', title: 'Databases', fileTypes: ['mmd'] }] }
+  })
+  const guestIn = (id: number, partition: string) => {
+    const listeners = new Map<string, ((...a: unknown[]) => void)[]>()
+    const add = (ev: string, fn: (...a: unknown[]) => void): void => void listeners.set(ev, [...(listeners.get(ev) ?? []), fn])
+    const g = {
+      id,
+      sent: [] as unknown[][],
+      session: currentSessions!.sessionOf(partition),
+      forcefullyCrashRenderer: () => {},
+      close: () => {},
+      setWindowOpenHandler: () => {},
+      send: (_channel: string, ...args: unknown[]) => void g.sent.push(args),
+      on: add,
+      once: add,
+      click: () => (listeners.get('input-event') ?? []).forEach((f) => f({}, { type: 'mouseDown' }))
+    }
+    return g
+  }
+  function start(files: Record<string, unknown> = {}) {
+    clock = 70_000
+    const m = make([db], { now: () => clock })
+    const opened: Asked[] = []
+    const updated: Asked[] = []
+    m.guests.brokerFrom({
+      host: (async () => ({ ok: true, body: {} })) as never,
+      grantOrigin: (async () => ({ ok: true, body: {} })) as never,
+      ask: (async () => null) as never,
+      files: { forget: () => {}, ...files } as never,
+      openPanel: (a: unknown) => void opened.push(a as Asked),
+      updatePanel: (a: unknown) => void updated.push(a as Asked)
+    })
+    const attach = async (id: number, place: unknown, project: string | null = PROJ) => {
+      const p = await m.guests.prepare('hello-panel', 'main', project, place as never)
+      if (!p.ok) throw new Error(p.reason)
+      m.guests.decideAttach({ partition: p.partition, src: p.url }, {})
+      const g = guestIn(id, p.partition)
+      m.guests.attached(g as never)
+      return g
+    }
+    return { m, opened, updated, attach }
+  }
+  const TABLE = { key: 'table:orders', title: 'orders', hint: 'shop', data: { table: 'orders' } }
+
+  it('tells a page where it is drawn, and a tab opened for one thing what for', async () => {
+    const { m, attach } = start()
+    await attach(1, { view: 'sidebar' })
+    await attach(2, { view: 'tab' })
+    await attach(3, { view: 'tab', key: 'table:orders', data: '{"table":"orders"}' })
+    expect(await m.guests.call(1, 'context', null)).toMatchObject({ view: 'sidebar' })
+    expect(await m.guests.call(2, 'context', null)).not.toHaveProperty('tab')
+    expect(await m.guests.call(3, 'context', null)).toMatchObject({ view: 'tab', tab: { key: 'table:orders', data: { table: 'orders' } } })
+  })
+
+  it('asks the window for the tab, as the calling panel in its own project whatever the payload says', async () => {
+    const { m, opened, attach } = start()
+    const side = await attach(1, { view: 'sidebar' })
+    await expect(m.guests.call(1, 'panels.open', TABLE)).rejects.toThrow(/^NO_GESTURE/)
+    side.click()
+    expect(await m.guests.call(1, 'panels.open', { ...TABLE, plugin: 'other', panel: 'side', projectRoot: '/etc' })).toEqual({ opened: true })
+    expect(opened).toEqual([
+      {
+        pluginId: 'hello-panel',
+        panelId: 'main',
+        panelTitle: 'Databases',
+        pluginName: 'Database Explorer',
+        projectRoot: PROJ,
+        key: 'table:orders',
+        title: 'orders',
+        hint: 'shop',
+        data: '{"table":"orders"}',
+        live: false
+      }
+    ])
+    side.click()
+    await expect(m.guests.call(1, 'panels.open', { key: 3 })).rejects.toThrow(/^BAD_VALUE/)
+  })
+
+  it('opens one tab for each key press or click', async () => {
+    const { m, opened, attach } = start()
+    const side = await attach(1, { view: 'sidebar' })
+    side.click()
+    await m.guests.call(1, 'panels.open', TABLE)
+    clock += 10
+    await expect(m.guests.call(1, 'panels.open', { key: 'b', title: 'b' })).rejects.toThrow('NO_GESTURE: panels.open opens one tab for each key press or click')
+    side.click()
+    await m.guests.call(1, 'panels.open', { key: 'b', title: 'b' })
+    expect(opened).toHaveLength(2)
+  })
+
+  it('tells the open tab it was asked for again, with what for now, and says it is live', async () => {
+    const { m, opened, attach } = start()
+    const side = await attach(1, { view: 'sidebar' })
+    const tab = await attach(2, { view: 'tab', key: 'result', data: '{"test":"a"}' })
+    const other = await attach(3, { view: 'tab', key: 'elsewhere' })
+    await m.guests.call(2, 'panels.onOpen', null)
+    await m.guests.call(3, 'panels.onOpen', null)
+    side.click()
+    await m.guests.call(1, 'panels.open', { key: 'result', title: 'b', data: { test: 'b' } })
+    expect(tab.sent).toEqual([['panels.open', { key: 'result', data: { test: 'b' } }]])
+    expect(other.sent).toEqual([])
+    expect(opened[0]).toMatchObject({ key: 'result', live: true })
+    // Its page loaded again is told the newer thing
+    expect(await m.guests.call(2, 'context', null)).toMatchObject({ tab: { data: { test: 'b' } } })
+  })
+
+  it('does not count a tab open in another project as live: the window loads it again in this one', async () => {
+    const { m, opened, attach } = start()
+    const side = await attach(1, { view: 'sidebar' })
+    const tab = await attach(2, { view: 'tab', key: 'result' }, path.resolve('/work/other'))
+    await m.guests.call(2, 'panels.onOpen', null)
+    side.click()
+    await m.guests.call(1, 'panels.open', { key: 'result', title: 'r' })
+    expect(opened[0]).toMatchObject({ live: false, projectRoot: PROJ })
+    expect(tab.sent).toEqual([])
+  })
+
+  it('opens the panel’s own tab without a key', async () => {
+    const { m, opened, attach } = start()
+    const side = await attach(1, { view: 'sidebar' })
+    await attach(2, { view: 'tab' })
+    side.click()
+    await m.guests.call(1, 'panels.open', {})
+    expect(opened).toEqual([{ pluginId: 'hello-panel', panelId: 'main', panelTitle: 'Databases', pluginName: 'Database Explorer', projectRoot: PROJ, live: true }])
+  })
+
+  it('lets a tab rename itself and change what it is for, without a click, and no other view', async () => {
+    const { m, updated, attach } = start()
+    await attach(1, { view: 'sidebar' })
+    await attach(2, { view: 'tab' })
+    await attach(3, { view: 'tab', key: 'q1', data: '{"sql":""}' })
+    expect(await m.guests.call(3, 'panels.update', { title: 'Query 1 *', data: { sql: 'SELECT 1' } })).toBeNull()
+    expect(updated).toEqual([{ pluginId: 'hello-panel', panelId: 'main', key: 'q1', title: 'Query 1 *', data: '{"sql":"SELECT 1"}' }])
+    expect(await m.guests.call(3, 'context', null)).toMatchObject({ tab: { key: 'q1', data: { sql: 'SELECT 1' } } })
+    for (const id of [1, 2]) await expect(m.guests.call(id, 'panels.update', { title: 'x' })).rejects.toThrow(/^NOT_A_TAB: /)
+  })
+
+  it('opens a picked file in a tab of its own, named by the file, and hands it over once that tab listens', async () => {
+    const file = path.join(PROJ, 'docs', 'flow.mmd')
+    const offered: unknown[] = []
+    const { m, opened, attach } = start({
+      fileOf: (g: { id: number }, h: unknown) => {
+        if (g.id !== 1 || h !== 'h1') throw new Error('BAD_HANDLE: that is not a file this panel was given')
+        return file
+      },
+      offer: async (g: { id: number }, f: string) => {
+        offered.push([g.id, f])
+        return { handle: 'h2', name: path.basename(f) }
+      }
+    })
+    const side = await attach(1, { view: 'sidebar' })
+    side.click()
+    await expect(m.guests.call(1, 'panels.open', { file: 'other' })).rejects.toThrow(/^BAD_HANDLE/)
+    await m.guests.call(1, 'panels.open', { file: 'h1' })
+    const asked = opened[0] as { key: string; title: string; file: string }
+    expect(asked).toMatchObject({ key: expect.stringMatching(/^file:[0-9a-f]{16}$/), title: 'flow.mmd', file, live: false })
+    // The window draws the tab, after a restart too, from what it kept
+    const tab = await attach(2, { view: 'tab', key: asked.key, file: asked.file })
+    const own = await attach(3, { view: 'tab' })
+    await m.guests.call(3, 'files.onOpen', null)
+    expect(own.sent).toEqual([])
+    await m.guests.call(2, 'files.onOpen', null)
+    expect(tab.sent).toEqual([['files.open', { handle: 'h2', name: 'flow.mmd' }]])
+    expect(offered).toEqual([[2, file]])
+    // Picked again while its tab is open: the tab has it already
+    side.click()
+    await m.guests.call(1, 'panels.open', { file: 'h1' })
+    expect(opened[1]).toMatchObject({ key: asked.key, live: true })
+    expect(tab.sent).toHaveLength(1)
+  })
+
+  // The sidebar's view of the panel used to take the file when it was drawn first, and the tab opened beside it was blank
+  it('hands a file opened with Open in to the panel’s tab, never to its sidebar view or a tab for something else', async () => {
+    const { m, attach } = start({ offer: async (_g: unknown, f: string) => ({ handle: 'h', name: path.basename(f) }) })
+    const side = await attach(1, { view: 'sidebar' })
+    const keyed = await attach(2, { view: 'tab', key: 'q1' })
+    await m.guests.call(1, 'files.onOpen', null)
+    await m.guests.call(2, 'files.onOpen', null)
+    await m.guests.openFileIn('hello-panel', 'main', path.join(PROJ, 'a.mmd'))
+    expect([side.sent, keyed.sent]).toEqual([[], []])
+    const own = await attach(3, { view: 'tab' })
+    await m.guests.call(3, 'files.onOpen', null)
+    expect(own.sent).toEqual([['files.open', { handle: 'h', name: 'a.mmd' }]])
   })
 })

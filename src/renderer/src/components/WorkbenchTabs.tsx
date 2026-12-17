@@ -61,13 +61,21 @@ export interface BrowserTab {
 }
 
 /** A plugin's panel tab (Phase 2 step 3). Renderer-only, like BrowserTab; `id` is `plugin:<pluginId>:<panelId>`
- *  (core/panes/tabId's pluginTab), which names the panel but not how to draw it while it is held, nor its project. */
+ *  (core/panes/tabId's pluginTab), which names the panel but not how to draw it while it is held, nor its project. One the
+ *  panel opened for one thing (plugin results in tabs) has that thing's `key` in its id too. */
 export interface PluginPanelTabInfo {
   id: string
   pluginId: string
   panelId: string
-  /** The panel's title as the plugin's manifest wrote it. */
+  /** The key its panel opened it under; absent for the panel's own tab. */
+  key?: string
+  /** The panel's title as the plugin's manifest wrote it, or the one its panel gave a keyed tab. */
   title: string
+  /** Dimmed after a keyed tab's title; its plugin's name without one. */
+  hint?: string
+  /** What a keyed tab is for, JSON text its page reads, and the file it was opened for: told to main, kept for a restart. */
+  data?: string
+  file?: string
   /** The plugin's display name, or its id. */
   pluginName: string
   /** The project the panel was opened in, which its page may ask for; `''` for none. */
@@ -185,6 +193,8 @@ export type WorkbenchTab =
       title: string
       /** Its plugin's name: dimmed after the title, and in the tooltip. */
       pluginName: string
+      /** Dimmed after the title in the name's place, for a tab its panel opened for one thing (a table's database). */
+      hint?: string
       /** The icon its plugin's sidebar view names; the puzzle without one. */
       icon?: string
     }
@@ -384,8 +394,7 @@ export function WorkbenchTabs({
                   ? `${tab.title}
 ${tab.context}`
                   : tab.kind === 'plugin'
-                    ? `${tab.title}
-${tab.pluginName}`
+                    ? [tab.title, tab.hint, tab.pluginName].filter(Boolean).join('\n')
                   : tab.kind === 'git'
                     ? `${tab.path}
 ${tab.side}`
@@ -523,7 +532,7 @@ ${tab.profileTooltip}`
           {tab.kind === 'app' && <span className="run-tag" title={t('workspace.tab.tag')}>{t('workspace.tab.tag')}</span>}
           {tab.kind === 'file' && tab.hint && <span className="tab-hint">{tab.hint}</span>}
           {tab.kind === 'kube' && <span className="tab-hint">{displayContextName(tab.context).short}</span>}
-          {tab.kind === 'plugin' && <span className="tab-hint">{tab.pluginName}</span>}
+          {tab.kind === 'plugin' && <span className="tab-hint">{tab.hint || tab.pluginName}</span>}
           {tab.kind === 'git' && <span className="tab-hint">{tab.side}</span>}
           {tab.kind === 'file' && tab.dirty && (
             <span className="tab-dirty" title={t('explorer.tab.unsaved')} />

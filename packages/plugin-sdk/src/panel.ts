@@ -30,7 +30,10 @@ export const PANEL_METHODS = [
   'host.onMessage',
   'clipboard.writeText',
   'agentCalls',
-  'jobs.fromSource'
+  'jobs.fromSource',
+  'panels.open',
+  'panels.update',
+  'panels.onOpen'
 ] as const
 export type PanelMethod = (typeof PANEL_METHODS)[number]
 
@@ -104,6 +107,7 @@ export const PANEL_ERROR_CODES = [
   'NETWORK',
   'NOT_ANSWERED',
   'NOT_A_SOURCE',
+  'NOT_A_TAB',
   'NOT_FOUND',
   'NOT_GRANTED',
   'NOT_INSTALLED',
@@ -141,13 +145,35 @@ export type PanelErrorCode = (typeof PANEL_ERROR_CODES)[number]
 
 /** What the panel was opened as: its plugin's id, its panel's id, the project its tab was opened in, when the plugin was
  *  granted `workspace.read`, and the app's language: `en`, `ko`, `ja` or `es` today. More may come, so fall back to
- *  English for one the panel has no text for, and when an older Astera leaves it out. */
+ *  English for one the panel has no text for, and when an older Astera leaves it out.
+ *
+ *  `view` is where it is drawn: the sidebar, at most 520 pixels wide, or a workbench tab. An older Astera leaves it out:
+ *  draw the whole panel then. `tab` is there in a tab `panels.open` opened under a key: the key, and the data it was
+ *  given, or last changed with `panels.update`. */
 export interface PanelContext {
   plugin: string
   panel: string
+  view?: 'sidebar' | 'tab'
+  tab?: PanelTab
   project?: { root: string; name: string }
   lang?: string
 }
+
+/** A tab a panel opened under a key, and what for. */
+export interface PanelTab {
+  key: string
+  data?: unknown
+}
+
+/** The tab `panels.open` opens or brings forward. With `key` (1 to 128 characters on one line): the panel's tab under that
+ *  key, named `title` (cut at 80 characters), `hint` dimmed after it, or the plugin's name without one, and `data`, JSON of
+ *  at most 16 KiB, which the page reads in `context().tab` and which comes back with the tab after a restart. With `file`,
+ *  a handle this panel was given: that file's own tab, named by the file unless `title` says otherwise, which gets the file
+ *  through `files.onOpen`. With neither: the panel's own tab, the one its command opens. */
+export type PanelTabRequest =
+  | { key: string; title: string; hint?: string; data?: unknown; file?: undefined }
+  | { file: string; title?: string; hint?: string; data?: unknown; key?: undefined }
+  | { key?: undefined; file?: undefined }
 
 /** A request to the network. `body` is text, at most 10 MiB; `timeoutMs` up to 120,000 (30 seconds without it). A
  *  header value, a query value or the body may name a secret as `{{secret:<name>}}`, and a header value may carry
@@ -254,6 +280,19 @@ export interface AsteraPanelBridge {
      *  Answers `{ opened: true }` once the window is asked to open; `NOT_A_SOURCE` for a plugin with no job source and
      *  `NO_PROJECT` for a panel opened in no project. */
     fromSource(itemId: string): Promise<{ opened: true }>
+  }
+  /** The panel's own workbench tabs (Astera 1.5.12; an older one has no `panels`, so ask for it as
+   *  `window.astera.panels?.open`). A sidebar view is narrow: let the person pick there, and open what they picked in a
+   *  tab. */
+  panels: {
+    /** Key press or click, and one tab for each; no permission. Opens the tab, or brings the one already open forward. */
+    open(tab?: PanelTabRequest): Promise<{ opened: true }>
+    /** In a tab opened under a key or for a file (`NOT_A_TAB` elsewhere): changes its title, its hint (an empty one shows
+     *  the plugin's name again) or the data it is opened with after a restart. */
+    update(change: { title?: string; hint?: string; data?: unknown }): Promise<null>
+    /** In a tab opened under a key: called with what it is asked for each time `panels.open` names it while it is open;
+     *  answers how to stop listening. */
+    onOpen(listener: (tab: PanelTab) => void): () => void
   }
 }
 

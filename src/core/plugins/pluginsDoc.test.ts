@@ -523,7 +523,7 @@ describe('docs/plugins.md', () => {
     expect(BRIDGE_METHODS).toEqual([
       'context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create',
       'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText',
-      'agentCalls', 'jobs.fromSource'
+      'agentCalls', 'jobs.fromSource', 'panels.open', 'panels.update', 'panels.onOpen'
     ])
     // Final review m8 of the panel theme work: the path and the id Astera keeps in every panel page
     expect(panels).toContain('`/__astera__/`')
@@ -534,7 +534,7 @@ describe('docs/plugins.md', () => {
     expect(panels).toContain("`document.execCommand('copy')`")
     // Final review m2 of the panel theme work: the clipboard's limit is the call's JSON, as the bridge measures it
     expect(panels).toContain('`clipboard.writeText` takes a call of at most 10 MiB as JSON')
-    expect(panels).toContain('`window.astera.context()` answers `{ plugin, panel, project, lang }`')
+    expect(panels).toContain('`window.astera.context()` answers `{ plugin, panel, view, tab, project, lang }`')
     expect(panels).toContain(`at most ${BRIDGE_MAX_CALLS_PER_SECOND} times a second`)
     // PE-B part 1: every broker method, the three permissions and the manifest fields are in the guide
     for (const m of BRIDGE_METHODS.filter((x) => x !== 'context')) expect(panels, m).toContain(`\`${m}(`)

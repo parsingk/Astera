@@ -1805,6 +1805,7 @@ export const ja: Catalog = {
   'plugins.attention.open': '開く',
   'plugin.status.title': '{command}（{plugin} プラグイン）',
   'plugin.panel.gone': 'パネルのページが停止しました。プラグインがオフにされたか、削除されたか、新しいバージョンに置き換えられた可能性があります。',
+  'plugin.panel.openInTab': 'タブで開く',
   'plugin.panel.reopen': 'もう一度開く',
   'plugin.panel.refused.host': 'Host からプラグインの一覧を読み取れないため、パネルを開けません。',
   'plugin.panel.refused.missing': 'このプラグインはインストールされていません。',

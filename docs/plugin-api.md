@@ -22,6 +22,7 @@ The package has two entry points:
 | 0.2 | 1.4.14 or later | 1 |
 | 0.3 | newer than 1.5.6 (the release with the panel broker) | 1 and 2 |
 | 0.4 | 1.5.7 or later (the theme variables and the clipboard) | 1 and 2 |
+| 0.5 | 1.5.12 or later for a panel's own tabs; the rest as 0.4 | 1 and 2 |
 
 A plugin can name the oldest Astera it runs on with `astera.minAsteraVersion`, and with Plugin API 2 a range with
 `engines.astera`. [The migration guide](plugin-migration.md) says what changed at each step.
@@ -469,6 +470,12 @@ in the panel within the last 5 seconds. A file the person picks or names in Aste
 | `window.astera.clipboard.writeText(text)` | nothing | yes | `null`; the text is on the clipboard. Nothing reads the clipboard |
 | `window.astera.agentCalls()` | nothing | no | `{ calls }`: what agents asked of this plugin's tools in the panel's project, newest first ([`PanelAgentCall`](#panelagentcall)) |
 | `window.astera.jobs.fromSource(itemId)` | nothing | yes | `{ opened: true }`: Astera's own window for making a Job from the plugin's item (1 to 200 characters, no control character) opened in the panel's project, where the person makes the Job or not. Only for a plugin with the `job-source` capability (`NOT_A_SOURCE` otherwise); `NO_PROJECT` for a panel opened in no project |
+| `window.astera.panels.open(tab?)` | nothing | yes | `{ opened: true }`: one of the panel's own workbench tabs opened, or came forward when it was open ([`PanelTabRequest`](#paneltabrequest)). One tab for each key press or click |
+| `window.astera.panels.update({ title?, hint?, data? })` | nothing | no | `null`; changes the tab this page is in: its title, its hint (an empty one shows the plugin's name again), or the data it is opened with after a restart. Only in a tab `panels.open` opened under a key or for a file (`NOT_A_TAB` otherwise) |
+| `window.astera.panels.onOpen(listener)` | nothing | no | a function that stops listening; the listener gets a [`PanelTab`](#paneltab) each time `panels.open` names this tab while it is open |
+
+An Astera before 1.5.12 has no `window.astera.panels` and gives no `view` in `context()`: check for both, and draw the
+whole panel there.
 
 A call's arguments travel as JSON, at most 64 KiB, or 10 MiB for `window.astera.net.request`,
 `window.astera.files.save` and `window.astera.clipboard.writeText`; a larger call is refused with `PAYLOAD_TOO_LARGE`
@@ -492,7 +499,7 @@ button.addEventListener('click', async () => {
 ### `PANEL_METHODS`
 
 ```typescript
-const PANEL_METHODS = ['context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create', 'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText', 'agentCalls', 'jobs.fromSource'] as const
+const PANEL_METHODS = ['context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create', 'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText', 'agentCalls', 'jobs.fromSource', 'panels.open', 'panels.update', 'panels.onOpen'] as const
 ```
 
 The methods of `window.astera`, as Astera's bridge names them.
@@ -554,6 +561,7 @@ Every code a call can be refused with. The sentence after the code is for a pers
 | `NETWORK` | the address could not be resolved or reached |
 | `NOT_ANSWERED` | the person closed the prompt without answering; the next call asks again |
 | `NOT_A_SOURCE` | `jobs.fromSource` from the panel of a plugin with no job source |
+| `NOT_A_TAB` | `panels.update` from the sidebar's view or the panel's own tab, which have no name of their own to change |
 | `NOT_FOUND` | the file is not there, is not a file, or has not been saved yet |
 | `NOT_GRANTED` | the plugin may not reach that origin, or not for that method |
 | `NOT_INSTALLED` | the plugin is not installed |
@@ -597,6 +605,30 @@ What `context()` answers: `plugin` (its id), `panel` (the panel's id), `project`
 `project.name`, only with `workspace.read` and a project open when the panel opened) and `lang`, the app's language
 at the time of the call (`en`, `ko`, `ja` or `es` today). More languages may come, so fall back to English for one the
 panel has no text for, and when an Astera that does not send it leaves `lang` out.
+
+`view` is where the page is drawn: `sidebar`, at most 520 pixels wide, or `tab`. In a tab `panels.open` opened under a key
+or for a file, `tab` is there too, a [`PanelTab`](#paneltab). So one page draws three shapes: the part a person picks in
+(`view` is `sidebar`), the part that shows what they picked (`tab` is there), and both side by side (a tab without `tab`,
+which the plugin's command opens, and an Astera that gives no `view`).
+
+### `PanelTab`
+
+A tab a panel opened under a key: `key`, and `data`, what `panels.open` was given or the tab last set with
+`panels.update`. It comes back with the tab after a restart, so it says what to load, not the loaded thing.
+
+### `PanelTabRequest`
+
+What `panels.open` takes, one of three:
+
+- `key` (1 to 128 characters on one line), `title`, and optional `hint` and `data`: the panel's tab under that key. The
+  title is cut at 80 characters and the hint, dimmed after it, at 120; without a hint the plugin's name is there. `data` is
+  JSON of at most 16 KiB (`TOO_LARGE` past it).
+- `file`, a handle this panel was given, and optional `title`, `hint` and `data`: that file's own tab, named by the file,
+  which gets the file through `files.onOpen`, after a restart too.
+- nothing: the panel's own tab, the one its command opens.
+
+The tab opens in the calling panel's project. One already open under that key in another project is loaded again in this
+one.
 
 ### `PanelNetRequest`
 

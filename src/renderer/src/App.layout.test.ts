@@ -104,8 +104,8 @@ describe('plugin panel tabs across a restart', () => {
     expect(app).toMatch(/if \(plugins\.length > 0\) setPluginTabs\(\(prev\) => \[\.\.\.prev, \.\.\.plugins\.filter\(\(p\) => !prev\.some\(\(x\) => x\.id === p\.id\)\)\]\)/)
   })
 
-  it('saves each plugin tab’s title, plugin name and project', () => {
-    expect(app).toMatch(/plugins: Object\.fromEntries\(pluginTabs\.map\(\(p\) => \[p\.id, \{ title: p\.title, pluginName: p\.pluginName, projectRoot: p\.projectRoot \}\]\)\)/)
+  it('saves each plugin tab’s title, plugin name and project, and what a panel opened it for (lib/pluginTabs.ts)', () => {
+    expect(app).toMatch(/plugins: Object\.fromEntries\(pluginTabs\.map\(\(p\) => \[p\.id, savedPluginTab\(p\)\]\)\)/)
     expect(app).toMatch(/\}, \[[^\]]*browserTabs, pluginTabs, savedAgentKey\]\)/)
   })
 

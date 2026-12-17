@@ -1022,10 +1022,11 @@ nothing after the app quits:
   inline handler such as `onclick`, a frame, and every request to the network are refused.
 - It has no Node, opens no window, navigates nowhere outside its own pages, downloads nothing, and gets no permission
   (camera, notifications, devices and the rest).
-- `window.astera.context()` answers `{ plugin, panel, project, lang }`, with `project` (`{ root, name }`) only when the
-  plugin has `workspace.read` and a project was open when the panel opened, and `lang` the app's language (`en`, `ko`,
-  `ja` or `es` today; fall back to English for any other, or when it is missing). The bridge's other methods are the
-  panel broker's, below; it answers at most 20 times a second.
+- `window.astera.context()` answers `{ plugin, panel, view, tab, project, lang }`, with `project` (`{ root, name }`) only
+  when the plugin has `workspace.read` and a project was open when the panel opened, `lang` the app's language (`en`,
+  `ko`, `ja` or `es` today; fall back to English for any other, or when it is missing), `view` where the page is drawn
+  (`sidebar` or `tab`) and `tab` what a tab the panel opened itself is for ([below](#a-panels-own-tabs)). The bridge's
+  other methods are the panel broker's, below; it answers at most 20 times a second.
 - Astera hands the page the theme the person picked: before its first paint it sets CSS variables such as
   `--astera-bg`, `--astera-text` and `--astera-accent` on the page's `:root` (the whole list is
   [`PANEL_THEME_VARIABLES`](plugin-api.md#panel_theme_variables)), and sets them again when the person picks another
@@ -1042,6 +1043,36 @@ within a few seconds; each tab then asks again by itself, so a plugin installed 
 off or removed says so. Removing the plugin, from the app or the CLI, also clears what its pages stored, so it starts
 with nothing when installed again; turning it off or updating it keeps that. A page that crashes is not opened again by itself: its tab says it stopped and offers to open
 it. [Hello panel](../examples/plugins/hello-panel) is a plugin with one panel to start from.
+
+#### A panel's own tabs
+
+The sidebar is at most 520 pixels wide: enough to pick a table, a container or a test, too narrow to read its rows, its
+log or its picture. So let the person pick in the sidebar's view and open what they picked in a workbench tab, with
+`window.astera.panels.open` (SDK 0.5, whose [reference](plugin-api.md#supported-versions) names the Astera it needs):
+
+```js
+const { view, tab } = await window.astera.context()
+if (view === 'sidebar') {
+  drawList((row) => window.astera.panels.open({ key: `row:${row.id}`, title: row.name, hint: row.group, data: { id: row.id } }))
+} else if (tab) {
+  drawRow(tab.data.id)
+} else {
+  // The panel's own tab, opened by its command, and an older Astera, which gives no view: the list and the row side by side
+  drawBoth()
+}
+```
+
+- The tab loads the same page, as another guest: `tab` in its `context()` is how it knows what to draw. A `key` already
+  open comes forward instead of opening twice, and its page hears of it through `panels.onOpen`, so one tab can also follow
+  what is picked. Each key press or click opens one tab.
+- `data` (JSON, at most 16 KiB) is kept with the tab across restarts: say what to load, not the loaded thing. After a
+  restart the tab waits for the person to load it, as every plugin tab does.
+- `panels.update` renames the tab its page is in and changes its `data`, so a tab can keep what the person typed.
+- `panels.open({ file: handle })` opens a file picked in this panel in a tab of its own; the tab gets it through
+  `files.onOpen`.
+- The views of one plugin are pages of one origin: a `BroadcastChannel` tells the others that something they show changed.
+
+Every plugin's view in the sidebar has a button in its title row that opens the panel's own tab.
 
 #### The panel broker
 
@@ -1089,6 +1120,9 @@ those, and new files the person names). The manifest may add:
 | `clipboard.writeText(text)` answers null | nothing | yes |
 | `agentCalls()` answers `{ calls }`, what agents asked of the plugin's tools in this project ([agent tools](#agent-tools)) | nothing | no |
 | `jobs.fromSource(itemId)` answers `{ opened: true }`: Astera's window for making a Job from that item of the plugin's job source opens in this project, and the person makes the Job there or not | the `job-source` capability | yes |
+| `panels.open({ key, title, hint?, data? })`, `panels.open({ file })` or `panels.open()` answers `{ opened: true }`: one of [the panel's own tabs](#a-panels-own-tabs) | nothing | yes |
+| `panels.update({ title?, hint?, data? })`, in such a tab | nothing | no |
+| `panels.onOpen(listener)`, in such a tab | nothing | no |
 
 - **Clipboard.** `clipboard.writeText` takes a call of at most 10 MiB as JSON (its `{ text }`, where a tab, a newline or
   a quote counts twice) and puts the text on the clipboard, only right after the person's click or key press in the
@@ -1150,7 +1184,8 @@ press the up and down arrow keys on its grip. The buttons on the rail can be dra
 at the end. The rail draws as many as fit the window; the rest, and the ones not chosen, open from its More plugins
 button, which carries a dot while one of them waits for an answer and also opens Settings, Plugins, Left rail.
 
-The view is the same sandboxed guest as the panel's tab, with the same page, rules and `window.astera.context()`. Its
+The view is the same sandboxed guest as the panel's tab, with the same page and rules; `window.astera.context()` says
+`view: 'sidebar'` there. A file opened with "Open in" goes to the panel's tab, never to this view. Its
 choice is remembered with the window's layout; while the plugin is off, removed or not ready the sidebar shows the
 session list, and the view comes back when the plugin does.
 

@@ -1866,6 +1866,7 @@ export const en: Record<keyof typeof ko, string> = {
   'plugins.attention.open': 'Open',
   'plugin.status.title': '{command} ({plugin} plugin)',
   'plugin.panel.gone': 'The panel’s page stopped. Its plugin may have been turned off, removed or replaced with a new version.',
+  'plugin.panel.openInTab': 'Open in a tab',
   'plugin.panel.reopen': 'Open again',
   'plugin.panel.refused.host': 'The panel cannot open because the plugin list could not be read from the Host.',
   'plugin.panel.refused.missing': 'This plugin is not installed.',

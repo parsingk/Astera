@@ -117,7 +117,11 @@ export const BRIDGE_METHODS = [
   // Plugin agent tools design §5: what agents asked of this plugin, in the panel's project
   'agentCalls',
   // Batch C design §1b: Astera's own window for making a Job from one of the plugin's items
-  'jobs.fromSource'
+  'jobs.fromSource',
+  // Plugin results in tabs: the panel's own tabs (core/plugins/panelTabs.ts)
+  'panels.open',
+  'panels.update',
+  'panels.onOpen'
 ] as const
 export type BridgeMethod = (typeof BRIDGE_METHODS)[number]
 /** The payload a call may carry unless its method says more. */
@@ -146,7 +150,10 @@ export const BRIDGE_RULES: Record<BridgeMethod, { needs: 'network.request' | 'fi
   'host.onMessage': { needs: 'host', gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
   'clipboard.writeText': { needs: null, gesture: true, maxPayload: BROKER_LIMITS.payloadLarge },
   agentCalls: { needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
-  'jobs.fromSource': { needs: null, gesture: true, maxPayload: BRIDGE_MAX_PAYLOAD }
+  'jobs.fromSource': { needs: null, gesture: true, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'panels.open': { needs: null, gesture: true, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'panels.update': { needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD },
+  'panels.onOpen': { needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD }
 }
 
 export const isBridgeMethod = (m: unknown): m is BridgeMethod => typeof m === 'string' && (BRIDGE_METHODS as readonly string[]).includes(m)

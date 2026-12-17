@@ -158,6 +158,20 @@ describe('App.tsx runs shortcuts through the action registry', () => {
     expect(src).toMatch(/projectRoot: c\.projectRoot \?\? currentProject \?\? ''/)
     expect(src).toMatch(/openPluginPanelRef\.current = openPluginPanel/)
   })
+
+  // Plugin results in tabs: what a person picks in a plugin's sidebar view opens as a tab its panel asked for
+  it('opens the tab a panel asks for, without asking one whose page is loaded to load again', () => {
+    const open = src.slice(src.indexOf('const openPanelTab = '), src.indexOf('openPanelTabRef.current = openPanelTab'))
+    expect(open).toMatch(/const id = pluginTab\(m\.pluginId, m\.panelId, m\.key\)\s*releaseTab\(id\)\s*setPluginTabs\(\(prev\) => openedPanelTab\(prev, m\)\)\s*if \(!m\.live\) setPluginNonces\(/)
+    expect(open).toMatch(/placePluginTab\(layoutRef\.current, m\.pluginId, m\.panelId, \{ activePaneId: activePaneIdRef\.current \}, m\.key\)/)
+    expect(src).toContain("window.api.on('plugins:panel-open', (m) => openPanelTabRef.current(m))")
+    expect(src).toContain("window.api.on('plugins:panel-update', (m) => setPluginTabs((prev) => changedPanelTab(prev, m)))")
+  })
+
+  it('draws a plugin’s sidebar view as the sidebar’s, with a button for its tab', () => {
+    expect(src).toMatch(/<SidebarPluginHead[\s\S]*?onOpenTab=\{\(\) => openPluginPanel\(\{ \.\.\.shownPluginView, panelTitle:/)
+    expect(src).toContain('place={IN_SIDEBAR}')
+  })
 })
 
 // Final review fixes for plugin commands and tabs

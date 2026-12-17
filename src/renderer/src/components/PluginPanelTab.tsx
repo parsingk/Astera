@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { WebviewTag } from 'electron'
 import type { MessageKey } from '../../../core/i18n'
+import type { PanelPlace } from '../../../core/plugins/panelTabs'
 import type { PanelRefusalCode } from '../../../core/plugins/pluginRows'
 import { useI18n } from '../i18n/I18nProvider'
 import { activationFocusHeld, focusGivenByApp } from '../lib/focusHold'
@@ -30,6 +31,7 @@ export function PluginPanelTab({
   pluginId,
   panelId,
   projectRoot,
+  place,
   title,
   nonce,
   active = false,
@@ -39,6 +41,9 @@ export function PluginPanelTab({
   panelId: string
   /** The project the panel was opened in, `''` for none. */
   projectRoot: string
+  /** Where it is drawn, the sidebar or a tab, and what a tab its panel opened is for. Read when main is asked, so a tab
+   *  changing what it is for is not loaded again. */
+  place: PanelPlace
   /** The panel's title, the guest's name for a screen reader. */
   title: string
   /** Bumped each time the plugin's command runs for this tab: a tab not showing its page asks main again. */
@@ -52,6 +57,8 @@ export function PluginPanelTab({
   const [attempt, setAttempt] = useState(0)
   const stateRef = useRef(state)
   stateRef.current = state
+  const placeRef = useRef(place)
+  placeRef.current = place
   const mounted = useRef(true)
   // Set on each mount: React.StrictMode unmounts and mounts once in development (final review I4)
   useEffect(() => {
@@ -105,7 +112,7 @@ export function PluginPanelTab({
     let current = true
     setState({ phase: 'preparing' })
     window.api.plugins
-      .preparePanel(pluginId, panelId, projectRoot || null)
+      .preparePanel(pluginId, panelId, projectRoot || null, placeRef.current)
       .then(
         (r) => {
           if (!current) return

@@ -33,8 +33,10 @@ export type SavedTabs = {
   records: Record<string, { recordId: string; title: string; projectRoot: string }>
   browsers: Record<string, { url: string; title: string; projectRoot: string }>
   /** A plugin panel's title and its plugin's name, drawn while its tab is held, and the project its panel was opened in
-   *  (`''` for none). Optional on read: a record written before plugin panels has none. */
-  plugins: Record<string, { title: string; pluginName: string; projectRoot: string }>
+   *  (`''` for none). Optional on read: a record written before plugin panels has none. `hint`, `data` (JSON
+   *  text) and `file` are a tab's a panel opened for one thing (`panels.open`): what is dimmed after its title, what its page
+   *  is told, and the file it gets. */
+  plugins: Record<string, { title: string; pluginName: string; projectRoot: string; hint?: string; data?: string; file?: string }>
   /** An ACP agent session's tab (S5 fix round 1): the folder its calls go through (`route`, one main allows), the
    *  session's own folder, its title and its agent's name (`''` for none). It comes back while the Host still lists
    *  the session. Optional: absent in a record written before, and when no such tab is open. `customTitle` is the name a
@@ -177,7 +179,7 @@ function readTabs(v: unknown): SavedTabs | null {
   const records = readMap(v.records, ['recordId', 'title', 'projectRoot'] as const)
   const browsers = readMap(v.browsers, ['url', 'title', 'projectRoot'] as const)
   // Absent in a record written before plugin panels: read as none, so that record keeps its layout
-  const plugins = v.plugins === undefined ? {} : readMap(v.plugins, ['title', 'pluginName', 'projectRoot'] as const)
+  const plugins = v.plugins === undefined ? {} : readMap(v.plugins, ['title', 'pluginName', 'projectRoot'] as const, ['hint', 'data', 'file'] as const)
   // Absent in a record written before ACP agent sessions, or with none open
   const acp = v.acp === undefined ? undefined : readMap(v.acp, ['route', 'cwd', 'title', 'agentName'] as const, ['customTitle'] as const)
   if (acp === null) return null

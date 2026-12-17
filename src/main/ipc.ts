@@ -4,6 +4,7 @@ import { ipcMain, trustPluginGuest, untrustPluginGuest } from './ipcGuard'
 import { randomBytes } from 'node:crypto'
 import { readAgentUsage } from '../core/agentTerminals/usageFile'
 import { createPanelGuests, type PanelGuests } from './plugins/panelGuests'
+import { readPanelPlace } from '../core/plugins/panelTabs'
 import { panelFontsDir } from './plugins/panelFonts'
 import { pageKeys } from './pageKeys'
 import { createPluginListWatch } from './plugins/pluginListWatch'
@@ -5598,9 +5599,9 @@ export function registerIpc(
   })
   setInterval(() => void pluginListWatch.check(), PANEL_WATCH_MS).unref()
   const afterChange = <T,>(answer: Promise<T>): Promise<T> => answer.finally(() => void pluginListWatch.check())
-  ipcMain.handle('plugins.preparePanel', (_e, pluginId: unknown, panelId: unknown, projectRoot: unknown) =>
+  ipcMain.handle('plugins.preparePanel', (_e, pluginId: unknown, panelId: unknown, projectRoot: unknown, place: unknown) =>
     typeof pluginId === 'string' && typeof panelId === 'string'
-      ? panelGuests.prepare(pluginId, panelId, typeof projectRoot === 'string' && path.isAbsolute(projectRoot) ? projectRoot : null)
+      ? panelGuests.prepare(pluginId, panelId, typeof projectRoot === 'string' && path.isAbsolute(projectRoot) ? projectRoot : null, readPanelPlace(place))
       : { ok: false, code: 'invalid', reason: 'plugins.preparePanel needs a plugin id and a panel id' }
   )
   ipcMain.handleGuest('plugin-ui.call', (e, _guest, method: unknown, payload: unknown) => panelGuests.call(e.sender.id, method, payload))
@@ -5636,7 +5637,10 @@ export function registerIpc(
       token: () => randomBytes(16).toString('hex')
     }),
     // A source plugin's panel opening the Jobs view's window on one of its items (batch C design §1b)
-    openSourceJob: (a) => send('plugins:source-job', a)
+    openSourceJob: (a) => send('plugins:source-job', a),
+    // A panel opening a tab of its own for what the person picked in it, and that tab renaming itself
+    openPanel: (a) => send('plugins:panel-open', a),
+    updatePanel: (a) => send('plugins:panel-update', a)
   })
   ipcMain.handle('plugins.openFileIn', (_e, pluginId: unknown, panelId: unknown, file: unknown) => panelGuests.openFileIn(pluginId, panelId, file))
   ipcMain.handle('plugins.inspect', (_e, source: unknown) => plugins.inspect(source as Parameters<typeof plugins.inspect>[0]))

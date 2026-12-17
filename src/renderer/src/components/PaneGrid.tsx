@@ -25,6 +25,7 @@ import type { GitPanelAskWanted } from '../lib/gitPanelModel'
 import type { GitAgent } from '../lib/gitAgents'
 import { HeldTab } from './HeldTab'
 import { PluginPanelTab } from './PluginPanelTab'
+import { placeOfPluginTab } from '../lib/pluginTabs'
 import { useDocumentShown } from '../hooks/useDocumentShown'
 import { tabLabels } from '../../../core/files/tabLabel'
 import { sessionKindOf } from '../../../core/sessions/kind'
@@ -833,6 +834,7 @@ export function PaneGrid({
                 pluginId={info.pluginId}
                 panelId={info.panelId}
                 projectRoot={info.projectRoot}
+                place={placeOfPluginTab(info)}
                 title={info.title}
                 nonce={pluginNonces[tabId] ?? 0}
                 active={visible && pane.id === activePaneId}
@@ -1014,7 +1016,7 @@ export function PaneGrid({
             if (ref?.kind === 'plugin') {
               const info = pluginTabOf.get(tabId)
               if (!info) return null
-              return { tabId, kind: 'plugin', title: info.title, pluginName: info.pluginName, ...(info.icon ? { icon: info.icon } : {}) }
+              return { tabId, kind: 'plugin', title: info.title, pluginName: info.pluginName, ...(info.hint ? { hint: info.hint } : {}), ...(info.icon ? { icon: info.icon } : {}) }
             }
             if (ref?.kind === 'app') {
               const info = appTabInfo(ref.id)

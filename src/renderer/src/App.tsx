@@ -188,9 +188,12 @@ import { isAcpSessionId } from '../../core/acpSessions/ids'
 import { isAgentTerminalId } from '../../core/agentTerminals/ids'
 import { HOST_FEATURE_ACP_SESSIONS } from '../../core/host/protocol'
 import { agentCoordinatorsOffered, chatHostOffered } from './lib/coordinatorPick'
-import { movedOrder, orderedViews, panelCommands, panelIconOf, panelsForFile, pluginRowsOf, pluginThemesOf, railViews, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
+import { movedOrder, orderedViews, panelCommands, panelIconOf, panelInfo, panelsForFile, pluginRowsOf, pluginThemesOf, railViews, sidebarViewsOf, statusItemsOf, type PanelCommand } from '../../core/plugins/pluginRows'
 import { readPluginRail, type PluginRail } from '../../core/settings/pluginRail'
 import { PluginPanelTab } from './components/PluginPanelTab'
+import { SidebarPluginHead } from './components/SidebarPluginHead'
+import { changedPanelTab, openedPanelTab, savedPluginTab } from './lib/pluginTabs'
+import type { PanelOpenMessage } from '../../core/plugins/panelTabs'
 import { usePluginRows } from './lib/pluginRows'
 import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
 import { useTheme } from './lib/theme'
@@ -628,6 +631,8 @@ function UsageChip({
 /** The value the "System" row carries. Empty string, because Select keys rows by string and null is
  *  not one — it is mapped back to null on the way out. Same convention as TerminalFontSettings. */
 const SYSTEM_LANG = ''
+/** Where main is told a plugin's sidebar view is drawn (core/plugins/panelTabs.ts). */
+const IN_SIDEBAR = { view: 'sidebar' } as const
 
 /** What the palette box opens with: `>` on actions, nothing on files, `%` on text in files (lib/quickOpen.ts paletteMode). */
 type PaletteStart = '>' | '' | '%'
@@ -2559,6 +2564,25 @@ export default function App(): React.JSX.Element {
   }
   openPluginPanelRef.current = openPluginPanel
 
+  /** A tab a plugin's panel asked for (`panels.open`, plugin results in tabs): opened for what the person picked in it, or
+   *  brought forward. One whose page is loaded was told by main what it is for now, so it keeps the focus where the person
+   *  is, in the sidebar say; any other asks main again, as for the plugin's command. */
+  const openPanelTab = (m: PanelOpenMessage): void => {
+    const id = pluginTab(m.pluginId, m.panelId, m.key)
+    releaseTab(id)
+    setPluginTabs((prev) => openedPanelTab(prev, m))
+    if (!m.live) setPluginNonces((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
+    const placed = placePluginTab(layoutRef.current, m.pluginId, m.panelId, { activePaneId: activePaneIdRef.current }, m.key)
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+  const openPanelTabRef = useRef(openPanelTab)
+  openPanelTabRef.current = openPanelTab
+  useEffect(() => {
+    const offs = [window.api.on('plugins:panel-open', (m) => openPanelTabRef.current(m)), window.api.on('plugins:panel-update', (m) => setPluginTabs((prev) => changedPanelTab(prev, m)))]
+    return () => offs.forEach((off) => off())
+  }, [])
+
   /** "Open in <panel>" for a file (PE-B part 1): main holds the file until a guest of that panel listens, and the panel's
    *  tab opens or comes forward as its command would bring it. */
   const openFileInPanel = (p: { pluginId: string; panelId: string; panelTitle: string; pluginName: string }, path: string): void => {
@@ -3647,7 +3671,7 @@ export default function App(): React.JSX.Element {
             .filter((b) => !b.agentSessionId)
             .map((b) => [b.id, { url: b.url, title: b.title, projectRoot: b.projectRoot }])
         ),
-        plugins: Object.fromEntries(pluginTabs.map((p) => [p.id, { title: p.title, pluginName: p.pluginName, projectRoot: p.projectRoot }])),
+        plugins: Object.fromEntries(pluginTabs.map((p) => [p.id, savedPluginTab(p)])),
         acp: savedAcpTabs(acpTabs),
         agentTerminals: savedAgentTerminalTabs(agentTabs)
       }
@@ -7423,14 +7447,17 @@ export default function App(): React.JSX.Element {
             ) : sidebarPane === 'plugin' && shownPluginView ? (
               // The same guest a panel tab draws: main decides what it may show (ADR-008)
               <div className="sidebar-plugin">
-                <div className="sidebar-plugin-head" title={shownPluginView.pluginName}>
-                  {shownPluginView.title}
-                </div>
+                <SidebarPluginHead
+                  title={shownPluginView.title}
+                  pluginName={shownPluginView.pluginName}
+                  onOpenTab={() => openPluginPanel({ ...shownPluginView, panelTitle: panelInfo(pluginRows ?? [], shownPluginView.pluginId, shownPluginView.panelId)?.title ?? shownPluginView.title })}
+                />
                 <PluginPanelTab
                   key={`${shownPluginView.key}|${currentProject ?? ''}`}
                   pluginId={shownPluginView.pluginId}
                   panelId={shownPluginView.panelId}
                   projectRoot={currentProject ?? ''}
+                  place={IN_SIDEBAR}
                   title={shownPluginView.title}
                   nonce={0}
                   onFocus={() => {}}

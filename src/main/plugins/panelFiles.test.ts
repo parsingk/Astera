@@ -198,6 +198,13 @@ describe('a panel’s files, by handle', () => {
     expect(await code(f.pick(guest(), {}))).toBe('OUTSIDE_PROJECT')
   })
 
+  it('says which file a handle is, to main only, and refuses another guest’s', async () => {
+    const { f } = files(() => null)
+    const h = await f.offer(guest(), path.join(project, 'docs', 'flow.mmd'))
+    expect(f.fileOf(guest(), h!.handle)).toBe(path.join(project, 'docs', 'flow.mmd'))
+    expect(() => f.fileOf(guest(2), h!.handle)).toThrow(/^BAD_HANDLE/)
+  })
+
   it('offers a handle for a file opened in the panel, inside the project only', async () => {
     const { f, asks } = files(() => null)
     expect(await f.offer(guest(), path.join(project, 'docs', 'flow.mmd'))).toEqual({ handle: 'h1', name: 'flow.mmd' })

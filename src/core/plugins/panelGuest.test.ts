@@ -143,13 +143,19 @@ describe('the broker methods', () => {
     expect(BRIDGE_METHODS).toEqual([
       'context', 'net.request', 'net.cancel', 'secrets.list', 'secrets.request', 'secrets.delete', 'files.pick', 'files.read', 'files.create',
       'files.save', 'files.onOpen', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys', 'host.send', 'host.onMessage', 'clipboard.writeText',
-      'agentCalls', 'jobs.fromSource'
+      'agentCalls', 'jobs.fromSource', 'panels.open', 'panels.update', 'panels.onOpen'
     ])
     for (const m of BRIDGE_METHODS) expect(BRIDGE_RULES[m], m).toBeDefined()
   })
   // Batch C design §1b
   it('jobs.fromSource needs a click and no permission', () => {
     expect(BRIDGE_RULES['jobs.fromSource']).toEqual({ needs: null, gesture: true, maxPayload: BRIDGE_MAX_PAYLOAD })
+  })
+  // Plugin results in tabs: opening a tab follows the person's click; a tab renaming itself, or hearing it was asked for
+  // again, does not
+  it('panels.open needs a click and no permission, panels.update and panels.onOpen nothing', () => {
+    expect(BRIDGE_RULES['panels.open']).toEqual({ needs: null, gesture: true, maxPayload: BRIDGE_MAX_PAYLOAD })
+    for (const m of ['panels.update', 'panels.onOpen'] as const) expect(BRIDGE_RULES[m], m).toEqual({ needs: null, gesture: false, maxPayload: BRIDGE_MAX_PAYLOAD })
   })
   it('files.save allows 10 MiB and context 64 KiB', () => {
     const big = 'x'.repeat(100 * 1024)

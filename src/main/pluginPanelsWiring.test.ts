@@ -37,13 +37,14 @@ describe('plugin panel guests wiring', () => {
     expect(bridge).toMatch(/kind === 'theme'/)
     expect(bridge).toContain("new Event('astera:themechange')")
     // The page cannot listen for 'theme' itself: it is the preload's, not one of the page's listener kinds
-    expect(bridge).toContain("const listeners: Record<string, Set<Listener>> = { 'files.open': new Set(), 'host.message': new Set() }")
+    expect(bridge).toContain("const listeners: Record<string, Set<Listener>> = { 'files.open': new Set(), 'host.message': new Set(), 'panels.open': new Set() }")
   })
 
   it('answers the bridge through the guard’s guest channel, and preparePanel through the guarded ipcMain', () => {
     const ipc = read('ipc.ts')
     expect(ipc).toMatch(/ipcMain\.handleGuest\('plugin-ui\.call', \(e, _guest, method: unknown, payload: unknown\) => panelGuests\.call\(e\.sender\.id, method, payload\)\)/)
-    expect(ipc).toMatch(/ipcMain\.handle\('plugins\.preparePanel', \(_e, pluginId: unknown, panelId: unknown, projectRoot: unknown\) =>/)
+    expect(ipc).toMatch(/ipcMain\.handle\('plugins\.preparePanel', \(_e, pluginId: unknown, panelId: unknown, projectRoot: unknown, place: unknown\) =>/)
+    expect(ipc).toContain('path.isAbsolute(projectRoot) ? projectRoot : null, readPanelPlace(place))')
     expect(read('../preload/index.ts')).toContain("preparePanel: invoke('plugins.preparePanel'),")
     // Final review of plugins dev M4: a change the app makes holds the plugin's prepares until it is done
     expect(ipc).toMatch(/panelGuests\.hold\(id, plugins\.setEnabled\(id as string, enabled === true\)\)/)
@@ -76,6 +77,11 @@ describe('plugin panel guests wiring', () => {
     expect(ipc).toContain("send('plugins:ask', { id, ask })")
     expect(ipc).toContain('panelGuests.brokerFrom({')
     expect(ipc).toMatch(/if \(m\.t === 'plugin-panel-post'\) \{\s*panelGuests\.deliverHostMessage\(m\.plugin, m\.panel, m\.message\)/)
+    // Plugin results in tabs: a tab a panel asks for, and what one changed of itself, reach the window
+    for (const [field, channel] of [['openPanel', 'plugins:panel-open'], ['updatePanel', 'plugins:panel-update']]) {
+      expect(ipc).toContain(`${field}: (a) => send('${channel}', a)`)
+      expect(read('../preload/index.ts')).toContain(`'${channel}',`)
+    }
     // Plugin agent tools design §3: a change waiting for the person reaches the window
     expect(ipc).toMatch(/if \(m\.t === 'plugin-attention' \|\| m\.t === 'plugin-attention-end'\) \{\s*send\('plugins:attention', m\)/)
     // Batch C design §1a: what a plugin's Host code set in its status bar reaches the window

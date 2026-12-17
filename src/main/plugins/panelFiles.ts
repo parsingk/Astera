@@ -242,6 +242,11 @@ export function createPanelFiles(d: {
       }
     },
 
+    /** The file a handle is, as the person picked it: main's alone, to open it in a tab of its own (`panels.open`). */
+    fileOf(g: PanelFileGuest, handle: unknown): string {
+      return entryOf(g, handle).shown
+    },
+
     /** A guest gone: its handles go with it. */
     forget(guestId: number): void {
       for (const [h, e] of handles) if (e.guestId === guestId) handles.delete(h)

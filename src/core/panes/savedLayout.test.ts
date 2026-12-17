@@ -193,6 +193,17 @@ describe('saved layout', () => {
     expect(older.tabs.plugins).toEqual({})
   })
 
+  it('keeps what a panel opened a tab for: its hint and its data', () => {
+    const id = 'plugin:db:explorer:table%3Aa'
+    const info = { title: 'orders', pluginName: 'Database Explorer', projectRoot: '/p', hint: 'shop', data: '{"t":"orders"}', file: '/p/a.mmd' }
+    const root = createGroup(id)
+    const saved = toSaved(root, root.id, panels, { ...noTabs, plugins: { [id]: info } })
+    expect(readSaved(JSON.stringify(saved))!.tabs.plugins).toEqual({ [id]: info })
+    // One that reads as no text is dropped, never the record
+    const odd = { ...saved, tabs: { ...saved.tabs, plugins: { [id]: { ...info, hint: 3, data: null, file: '' } } } }
+    expect(readSaved(JSON.stringify(odd))!.tabs.plugins).toEqual({ [id]: { title: 'orders', pluginName: 'Database Explorer', projectRoot: '/p' } })
+  })
+
   // S5 fix round 1, finding 1: an ACP agent session's tab keeps the folder its calls go through, the session's own folder,
   // its title and its agent's name beside its id, so it can come back while the Host still lists it
   it('keeps an ACP agent session tab’s record, and reads a record written without one', () => {

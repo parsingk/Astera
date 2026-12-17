@@ -28,6 +28,7 @@ import type { AgentLimitChoice } from './agentTerminals/limitChoice'
 import type { TextSearchAnswer } from './files/textMatch'
 import type { Diagnostic } from './problems/diagnostic'
 import type { PanelRefusalCode } from './plugins/pluginRows'
+import type { PanelOpenMessage, PanelPlace, PanelUpdateMessage } from './plugins/panelTabs'
 import type { Chord } from './keys/binding'
 import type { ReviewerProbe } from './acp/probeTypes'
 import type { CiFailureClass, GitHubInvalidatedReason } from './github/lifecycle'
@@ -1178,6 +1179,10 @@ export interface CoreEvents {
   'plugins:status-text': { plugin: string; item: string; text: string }
   /** A source plugin's panel asked for the window that makes a Job from one of its items (batch C design §1b). */
   'plugins:source-job': { projectPath: string; source: string; item: string }
+  /** A plugin's panel asked for a tab of its own (`panels.open`), and what such a tab changed of itself (`panels.update`):
+   *  core/plugins/panelTabs.ts. */
+  'plugins:panel-open': PanelOpenMessage
+  'plugins:panel-update': PanelUpdateMessage
   'plugins:attention': { t: 'plugin-attention'; plugin: string; displayName: string; panel: string | null; callId: string; project: string | null } | { t: 'plugin-attention-end'; plugin: string; callId: string }
   /** A plugin panel asks the person something (PE-B part 1, main/plugins/panelAsk.ts): answered with plugins.answer. */
   'plugins:ask': { id: string; ask: PanelAsk }
@@ -2557,7 +2562,9 @@ export interface PluginPanelsApi {
   preparePanel(
     pluginId: string,
     panelId: string,
-    projectRoot: string | null
+    projectRoot: string | null,
+    /** Where it is drawn, which its page may ask: the panel's own tab when left out. */
+    place?: PanelPlace
   ): Promise<{ ok: true; url: string; partition: string } | { ok: false; code: PanelRefusalCode; reason: string }>
   /** The theme table the renderer applied (core/theme/panelTheme.ts panelThemeVars), for every open and later panel. */
   setPanelTheme(vars: Record<string, string>): Promise<void>

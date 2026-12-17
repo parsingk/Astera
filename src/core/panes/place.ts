@@ -188,9 +188,10 @@ export function placeKubeTab(root: PaneNode | null, ref: ObjectRef, opts: PlaceO
 }
 
 /** Opens a plugin panel's tab, or focuses the one already showing it, in whichever pane it sits (Phase 2 step 3): a
- *  second run of the plugin's command brings its panel forward, by the kube tab's rule. */
-export function placePluginTab(root: PaneNode | null, pluginId: string, panelId: string, opts: PlaceOptions = {}): PlaceResult {
-  return placeOnce(root, pluginTab(pluginId, panelId), opts)
+ *  second run of the plugin's command brings its panel forward, by the kube tab's rule. `key` is the tab the panel opened
+ *  for one thing (tabId.ts pluginTab). */
+export function placePluginTab(root: PaneNode | null, pluginId: string, panelId: string, opts: PlaceOptions = {}, key?: string): PlaceResult {
+  return placeOnce(root, pluginTab(pluginId, panelId, key), opts)
 }
 
 /** Opens a file's diff from the Git panel, or focuses the tab already showing it, by the kube tab's rule (git panel

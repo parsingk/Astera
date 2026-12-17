@@ -21,6 +21,7 @@ const source = (f: string): string =>
  *  broker and network. */
 const BROKER_FILES = [
   'src/core/plugins/panelGuest.ts',
+  'src/core/plugins/panelTabs.ts',
   'src/main/plugins/panelGuests.ts',
   'src/main/plugins/panelFiles.ts',
   'src/main/host/pluginsRoute.ts',
