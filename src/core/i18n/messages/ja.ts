@@ -1285,6 +1285,7 @@ export const ja: Catalog = {
   'session.spawn.signIn': '{agent} にサインインする必要があります。ターミナルでそのコマンドを実行してサインインしてから、もう一度試してください。',
   'session.spawn.signInSession': '{agent} にサインインする必要があります。このアカウントでターミナルセッションを開いてサインインしてから、もう一度試してください。',
   'session.spawn.agentFailed': '{agent} を起動できませんでした（{code}）。',
+  'session.spawn.agentFailedWhy': '{agent} を起動できませんでした: {reason}',
   'session.spawn.sandbox.windowsSetup': 'この Codex アカウントには Windows サンドボックスがまだ設定されていません。「設定する」を押すと管理者の確認が一度表示されます。Codex はこのアカウントの既定のサンドボックスを elevated として記録しますが、Astera がその行を削除するため、これを使うのはサンドボックスのセッションだけです。',
   'session.spawn.sandbox.windowsCheckFailed': 'このアカウントの Windows サンドボックスの状態を Codex に確認できませんでした。Codex を更新するか、もう一度起動してください。',
   'session.spawn.sandbox.setUp': '設定する',

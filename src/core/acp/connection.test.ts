@@ -148,6 +148,13 @@ describe('openAcpConnection over the scenario fake', () => {
       expect(logs.some((l) => l.includes('mcpServers not supported'))).toBe(false)
     })
 
+    // Measured: Copilot answers the same error to both for a user who may not use it, and the tools had nothing to do with it
+    it('does not say it opened without them when it did not open', async () => {
+      const { opening, logs } = launch({ newSession: { error: { code: -32603, message: '403 not authorized' } }, turns: [] }, { mcpServers: [ENTRY] })
+      expect((await failureOf(opening)).message).toContain('403 not authorized')
+      expect(logs.some((l) => l.includes('opened without them'))).toBe(false)
+    })
+
     it('a failure from an open that carried the servers never holds their env values', async () => {
       const { opening } = launch({ newSession: { error: { code: -32000, message: 'bad env ASTERA_GATEWAY_TOKEN=tok_secret' } }, turns: [] }, { mcpServers: [ENTRY] })
       const f = await failureOf(opening)

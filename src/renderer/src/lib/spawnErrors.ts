@@ -123,16 +123,27 @@ export function agentGateRefusalMessage(r: { status: number; body: unknown }, ag
   }
 }
 
+const REASON_MAX = 300
+/** An agent's words for a line of the app's: on one line, without the written-out line break a quoted answer may end in,
+ *  and cut. */
+const oneLine = (text: string): string => {
+  const line = text.replace(/(?:\\n)+("?)\s*$/, '$1').replace(/\s+/g, ' ').trim()
+  return line.length > REASON_MAX ? `${line.slice(0, REASON_MAX)}…` : line
+}
+
 /** What the Host's refusal of an ACP agent session's start says (S5 Task 11): `sessions-create --agent`, and a resume
  *  that starts the agent again (command.ts acpStartRefusal). Enforce, a sandboxed caller and a missing folder are their
  *  codes' words; a start that failed (424) is its code and the agent's name, a sign-in in words of its own. The body's
- *  `error` is the CLI's English sentence and is never shown. Null for any other answer: the caller words it. */
+ *  `error` is the CLI's English sentence and is not shown, except for UNKNOWN: an error the app has no code for, most
+ *  often the agent's own answer (errors.ts), whose words are all there is to say why. Null for any other answer: the caller words it. */
 export function acpStartRefusalMessage(r: { status: number; body: unknown }): Message | null {
   const b = (r.body ?? {}) as { code?: unknown; agent?: unknown; agentId?: unknown; error?: unknown }
   const code = typeof b.code === 'string' ? b.code : null
   if (code === null) return null
   if (r.status === 424) {
     const agent = typeof b.agent === 'string' ? b.agent : ''
+    const reason = code === 'UNKNOWN' && typeof b.error === 'string' ? oneLine(b.error) : ''
+    if (reason !== '') return { key: 'session.spawn.agentFailedWhy', params: { agent, reason } }
     if (code !== 'AUTH_REQUIRED') return { key: 'session.spawn.agentFailed', params: { agent, code } }
     return { key: signsInInSession(b.agentId) ? 'session.spawn.signInSession' : 'session.spawn.signIn', params: { agent } }
   }

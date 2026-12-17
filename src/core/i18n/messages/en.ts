@@ -1355,6 +1355,7 @@ export const en: Record<keyof typeof ko, string> = {
   'session.spawn.signIn': '{agent} needs you to sign in. Run its command in a terminal, sign in, then try again.',
   'session.spawn.signInSession': '{agent} needs you to sign in. Open a terminal session with this account, sign in there, then try again.',
   'session.spawn.agentFailed': '{agent} could not start ({code}).',
+  'session.spawn.agentFailedWhy': '{agent} could not start: {reason}',
   'session.spawn.sandbox.windowsSetup': "This Codex account has no Windows sandbox set up yet. Set up shows Windows' administrator prompt once. Codex records the elevated sandbox as this account's default, and Astera takes that line back out, so only sandboxed sessions use it.",
   'session.spawn.sandbox.windowsCheckFailed': "Codex could not be asked about this account's Windows sandbox. Update Codex or start it again.",
   'session.spawn.sandbox.setUp': 'Set up',

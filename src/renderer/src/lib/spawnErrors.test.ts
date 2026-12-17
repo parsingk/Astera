@@ -113,7 +113,7 @@ describe('spawnErrorMessage', () => {
     expect(acpStartRefusalMessage({ status: 424, body: signIn })).toEqual({ key: 'session.spawn.signIn', params: { agent: 'Gemini CLI' } })
     // `agy` in a terminal signs in the PC's, so an Antigravity account is sent to a session of its own
     for (const agentId of ['google-antigravity', 'github-copilot-cli']) expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '회사', agentId } })).toEqual({ key: 'session.spawn.signInSession', params: { agent: '회사' } })
-    // Another start failure keeps its code and the agent's name; the agent's own words are not shown
+    // Another start failure keeps its code and the agent's name; the Host's own words are not shown
     expect(acpStartRefusalMessage({ status: 424, body: { error: 'spawn agy ENOENT', code: 'NOT_INSTALLED', agent: 'Google Antigravity' } })).toEqual({
       key: 'session.spawn.agentFailed',
       params: { agent: 'Google Antigravity', code: 'NOT_INSTALLED' }
@@ -122,6 +122,16 @@ describe('spawnErrorMessage', () => {
       key: 'session.spawn.cwdMissing',
       params: { path: 'D:\\gone' }
     })
+    // Measured (Copilot CLI 1.0.128, signed in as a user GitHub gives no Copilot): UNKNOWN says nothing, and the agent said why
+    expect(acpStartRefusalMessage({ status: 424, body: { error: '403 "unauthorized: not authorized to use this Copilot feature\\n"', code: 'UNKNOWN', agent: '회사' } })).toEqual({
+      key: 'session.spawn.agentFailedWhy',
+      params: { agent: '회사', reason: '403 "unauthorized: not authorized to use this Copilot feature"' }
+    })
+    const long = acpStartRefusalMessage({ status: 424, body: { error: `first\nsecond ${'x'.repeat(900)}`, code: 'UNKNOWN', agent: 'OpenCode' } })
+    expect(String(long?.params?.reason)).toMatch(/^first second x+…$/)
+    expect(String(long?.params?.reason).length).toBe(301)
+    for (const error of ['', ' \n', undefined])
+      expect(acpStartRefusalMessage({ status: 424, body: { error, code: 'UNKNOWN', agent: 'OpenCode' } })).toEqual({ key: 'session.spawn.agentFailed', params: { agent: 'OpenCode', code: 'UNKNOWN' } })
     // Anything else is not a start's refusal: the caller words it
     expect(acpStartRefusalMessage({ status: 409, body: { error: 'session acp_x is running' } })).toBeNull()
     expect(acpStartRefusalMessage({ status: 424, body: { error: 'x' } })).toBeNull()

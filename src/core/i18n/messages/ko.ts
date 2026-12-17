@@ -1382,6 +1382,7 @@ export const ko = {
   'session.spawn.signIn': '{agent}에 로그인해야 합니다. 터미널에서 그 명령을 실행해 로그인한 뒤 다시 시도하세요.',
   'session.spawn.signInSession': '{agent}에 로그인해야 합니다. 이 계정으로 터미널 세션을 열어 로그인한 뒤 다시 시도하세요.',
   'session.spawn.agentFailed': '{agent}을(를) 시작하지 못했습니다({code}).',
+  'session.spawn.agentFailedWhy': '{agent}을(를) 시작하지 못했습니다: {reason}',
   // The sandbox's refusals (sandbox design §6, E5): `SANDBOX_UNAVAILABLE: <code>` (core/sandbox/unavailable.ts)
   'session.spawn.sandbox.windowsSetup': '이 Codex 계정은 Windows sandbox가 설정되지 않았습니다. 설정하기를 누르면 관리자 확인 창이 한 번 뜹니다. Codex가 이 계정의 기본 sandbox를 elevated로 기록하지만 Astera가 그 줄을 다시 지우므로, sandbox 세션만 이것을 씁니다.',
   'session.spawn.sandbox.windowsCheckFailed': 'Codex에게 이 계정의 Windows sandbox 상태를 묻지 못했습니다. Codex를 업데이트하거나 다시 시작해 주세요.',

@@ -592,9 +592,9 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         // failure is not that, and neither is a timeout or the end of the process. Nothing of the first answer is logged:
         // it may echo the env it was handed
         if (entries.length === 0 || !(e instanceof AcpFailure) || e.kind !== 'agent-error' || e.agentCode === SIGN_IN) throw e
+        await sendOpen([])
         log('the agent refused the Astera tools; opened without them')
         tools = 'refused'
-        await sendOpen([])
       }
     } catch (e) {
       // The agent's own words, whichever request opened the session; the guidance sentence is the session layer's

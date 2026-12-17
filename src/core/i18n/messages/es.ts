@@ -1292,6 +1292,7 @@ export const es: Catalog = {
   'session.spawn.signIn': '{agent} necesita que inicies sesión. Ejecuta su comando en una terminal, inicia sesión y vuelve a intentarlo.',
   'session.spawn.signInSession': '{agent} necesita que inicies sesión. Abre una sesión de terminal con esta cuenta, inicia sesión en ella y vuelve a intentarlo.',
   'session.spawn.agentFailed': '{agent} no pudo iniciarse ({code}).',
+  'session.spawn.agentFailedWhy': '{agent} no pudo iniciarse: {reason}',
   'session.spawn.sandbox.windowsSetup': 'Esta cuenta de Codex aún no tiene el sandbox de Windows configurado. Configurar muestra una vez el aviso de administrador de Windows. Codex guarda el sandbox elevado como predeterminado de esta cuenta y Astera quita esa línea, así que solo lo usan las sesiones en el sandbox.',
   'session.spawn.sandbox.windowsCheckFailed': 'No se pudo consultar a Codex el estado del sandbox de Windows de esta cuenta. Actualiza Codex o vuelve a iniciar la sesión.',
   'session.spawn.sandbox.setUp': 'Configurar',
