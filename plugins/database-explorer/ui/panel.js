@@ -8,10 +8,12 @@
 // tested in Node); this file wires them to the page and is checked in the app on the hidden desktop. Text goes in with
 // textContent. Agents (plugin agent tools design §3 to §5): a connection is allowed for them in its form, a write an
 // agent asks for waits on a card here until the person runs or declines it, and the sidebar lists what agents asked of
-// the plugin in this project.
+// the plugin in this project. Where the page is (plugin results in tabs, lib/tabs.js): the sidebar's view picks, and a
+// table's rows, a statement, an export, an import, a Redis's keys and an agent's write each open as a workbench tab of
+// this same page, which draws only that; the panel's own tab draws it all.
 'use strict'
 ;(() => {
-  const { text, profiles, grid, context, listbox, copy, schemaFile } = globalThis.databaseExplorer
+  const { text, profiles, grid, context, listbox, copy, schemaFile, tabs } = globalThis.databaseExplorer
   const $ = (id) => document.getElementById(id)
   const bridge = window.astera
 
@@ -28,6 +30,12 @@
   let t = text.translator(lang)
   const random = (n) => crypto.getRandomValues(new Uint8Array(n))
   const viewId = profiles.newId(random) + profiles.newId(random)
+  /** Where this page is drawn and, in a tab, what it is for; the statement that tab starts with. */
+  let place = { view: 'both', what: null }
+  let firstSql = ''
+  let keepTimer = null
+  /** The plugin's other open pages (the sidebar's view and its tabs): told when one changes what another shows. */
+  const bus = new BroadcastChannel('database-explorer')
   let projectKeyNow = 'none'
   let K = profiles.keys(projectKeyNow)
   let list = []
@@ -84,6 +92,8 @@
   let restPending = null
   let restBusy = false
   let treeMenuFor = null
+  /** An agent's tab: the person ran its request here, so its leaving the waiting ones is no news. */
+  let requestTaken = false
 
   const el = (tag, props = {}, children = []) => {
     const e = document.createElement(tag)
@@ -235,11 +245,26 @@
 
   async function loadProfiles() {
     list = profiles.readProfiles(await bridge.storage.get(K.profiles))
-    if (current !== null) current = list.find((p) => p.id === current.id) ?? null
+    if (current !== null) {
+      current = list.find((p) => p.id === current.id) ?? null
+      // Marked production in another view while this one had it picked
+      if (current !== null) {
+        $('mode-write').hidden = current.production
+        $('production-banner').hidden = !current.production
+        if (current.production && mode === 'write') setMode('read')
+      } else if (place.view === 'tab') {
+        // Deleted in the sidebar: the tab has nothing left to ask
+        connected = false
+        renderCurrent()
+        showAlert(t('tabNoProfile'))
+      }
+    }
     renderPicker()
+    renderTabConn()
   }
   async function saveProfiles() {
     await bridge.storage.set(K.profiles, list)
+    bus.postMessage({ type: 'profiles' })
   }
   /** The picker's face (the picked connection, its kind and whether it is production and connected) and its list. */
   function renderPicker() {
@@ -253,6 +278,20 @@
     $('delete-profile').disabled = p === null
     $('no-profiles').hidden = list.length > 0
     pickerBox?.refresh()
+  }
+
+  /** A tab's connection: whether it is connected, its name and the database the tab is of. */
+  function renderTabConn() {
+    if (place.view !== 'tab') return
+    const p = current
+    $('tab-conn').hidden = p === null
+    if (p === null) return
+    $('tab-dot').className = `dot${connected ? '' : ' off'}`
+    $('tab-name').textContent = p.name
+    $('tab-badge').hidden = !p.production
+    const database = String(place.what.database ?? p.database)
+    $('tab-database').hidden = database === ''
+    $('tab-database').textContent = database
   }
 
   function openForm(p) {
@@ -438,9 +477,12 @@
     $('connect').hidden = p === null
     $('disconnect').hidden = true
     $('production-banner').hidden = p === null || !p.production
-    $('sql').hidden = p === null || p.kind === 'redis'
-    $('schema').hidden = p === null || p.kind === 'redis'
-    $('redis').hidden = p === null || p.kind !== 'redis'
+    const shown = tabs.parts(place, p === null ? null : p.kind)
+    $('sql').hidden = !shown.sql
+    $('schema').hidden = !shown.schema
+    $('redis').hidden = !shown.redis
+    $('new-query').hidden = shown.open === null
+    $('new-query-label').textContent = t(shown.open === 'redis' ? 'browseKeys' : 'newQuery')
     $('agent').hidden = true
     $('agent-toggle').setAttribute('aria-expanded', 'false')
     $('result').hidden = true
@@ -462,6 +504,7 @@
     importShown = null
     renderImportEnd()
     renderSchemaTools()
+    renderTabConn()
   }
   async function connect() {
     if (current === null) return
@@ -519,9 +562,10 @@
     renderSchemaTools()
   }
   /** Import is offered in write mode only, never on production (schema export and import design, call 8); an approval
-   *  open when the mode goes back to read closes with it. */
+   *  open when the mode goes back to read closes with it. The sidebar's view has no mode: its icon opens the import's own
+   *  tab, where the file is picked and approved. */
   function renderSchemaTools() {
-    const offered = current !== null && current.kind !== 'redis' && !current.production && mode === 'write'
+    const offered = current !== null && current.kind !== 'redis' && !current.production && (mode === 'write' || place.view === 'side')
     $('schema-import').hidden = !offered
     if (!offered && importState !== null) closeImportCard()
   }
@@ -545,7 +589,11 @@
     if (kind === 'db') b.append(icon('down', 'chev'))
     b.append(icon(kind, 'ico'), el('span', { className: 'label', text: name }))
     if (kind === 'db') b.setAttribute('aria-expanded', 'false')
-    if (ctx?.rows) b.addEventListener('dblclick', () => showRows(ctx.rows, true))
+    const row = el('li', {}, [b])
+    if (ctx?.rows) {
+      b.addEventListener('dblclick', () => showRows(ctx.rows, true))
+      row.append(el('button', { type: 'button', className: 'icon-btn row-open', title: t('menuRows'), ariaLabel: `${t('menuRows')}: ${name}`, onclick: () => showRows(ctx.rows, true) }, [icon('play')]))
+    }
     if (ctx) {
       b.addEventListener('contextmenu', (e) => {
         e.preventDefault()
@@ -558,7 +606,7 @@
         }
       })
     }
-    return el('li', {}, [b])
+    return row
   }
   function openTreeMenu(button, ctx) {
     const menu = $('tree-menu')
@@ -582,7 +630,7 @@
         )
       ])
     menu.replaceChildren(
-      ...(ctx.rows ? [item('play', t('menuRows'), () => showRows(ctx.rows, true)), item('edit', t('menuSelect'), () => showRows(ctx.rows, false))] : []),
+      ...(ctx.rows ? [item('play', t('menuRows'), () => showRows(ctx.rows, true)), item('edit', t(place.view === 'side' ? 'menuSelectTab' : 'menuSelect'), () => showRows(ctx.rows, false))] : []),
       item('export', t('menuExport'), () => void openExport(ctx))
     )
     menu.hidden = false
@@ -647,9 +695,15 @@
     row.append(tables)
     $('schema-table').hidden = true
   }
-  /** Puts the first rows of a table in the statement box; `runNow` runs it, as a read whatever the mode. */
+  /** Puts the first rows of a table in the statement box; `runNow` runs it, as a read whatever the mode. From the sidebar's
+   *  view the rows open in the table's own tab, and the statement alone in a new one. */
   function showRows(at, runNow) {
     if (current === null) return
+    if (place.view === 'side') {
+      if (runNow) void openTab({ kind: 'table', profileId: current.id, database: at.database, table: at.table }, at.table, at.database)
+      else void openQuery(copy.rowsStatement(current.kind, at.database, at.table))
+      return
+    }
     if (runNow && statementJob !== null) return
     $('sql-text').value = copy.rowsStatement(current.kind, at.database, at.table)
     if (runNow) void run(undefined, true)
@@ -669,6 +723,88 @@
     $('schema-table').hidden = false
   }
 
+  // ---- Tabs (plugin results in tabs): the sidebar's view opens them, right after a press, and each starts by itself
+
+  async function openTab(what, title, hint) {
+    clearAlert()
+    try {
+      await bridge.panels.open({ key: tabs.keyOf(what), title, ...(hint ? { hint } : {}), data: what })
+    } catch (err) {
+      showAlert(bridgeError(err))
+    }
+  }
+  /** A statement's own tab, numbered per project; `sql` is in its box when it opens. */
+  async function openQuery(sql) {
+    const p = current
+    const n = (Number(await bridge.storage.get(K.queries).catch(() => 0)) || 0) + 1
+    await bridge.storage.set(K.queries, n).catch(() => {})
+    await openTab({ kind: 'query', profileId: p.id, n, id: profiles.newId(random), ...(sql !== undefined ? { sql } : {}) }, t('queryTab', { n }), p.name)
+  }
+  function openFromSide() {
+    if (current === null) return
+    if (current.kind === 'redis') void openTab({ kind: 'redis', profileId: current.id }, t('keysTab'), current.name)
+    else void openQuery()
+  }
+  /** Keeps what is in the box with the tab, so the next start of Astera brings it back (the tab opens held, and reads
+   *  nothing until the person loads it). */
+  function keepTab() {
+    if (place.view !== 'tab' || (place.what.kind !== 'table' && place.what.kind !== 'query')) return
+    clearTimeout(keepTimer)
+    keepTimer = setTimeout(() => {
+      place.what = tabs.kept(place.what, $('sql-text').value, firstSql)
+      bridge.panels.update({ data: place.what }).catch(() => {})
+    }, 400)
+  }
+  /** A tab's start: its connection, then what it is for. A table's first rows are read at once; a statement the person
+   *  wrote waits for Run. */
+  async function startTab() {
+    const what = place.what
+    const p = list.find((x) => x.id === what.profileId)
+    if (p === undefined) {
+      showAlert(t('tabNoProfile'))
+      return
+    }
+    // An import's tab is only for the import, which its own approval guards
+    if (what.kind === 'import') mode = 'write'
+    await pick(p, false)
+    if (what.kind === 'table') {
+      schemaState = { database: what.database, table: what.table, columns: null, indexes: null }
+      firstSql = copy.rowsStatement(p.kind, what.database, what.table)
+    }
+    $('sql-text').value = what.sql ?? firstSql
+    $('inc-schema').closest('label').hidden = what.kind !== 'table'
+    if (what.long === true) showStatus(t('sqlNotKept'))
+    if (what.kind === 'agent') void loadAgentRequests()
+    const seq = picks
+    const a = await call({ type: 'connect', profile: p })
+    if (seq !== picks || current === null) return
+    if (!a.ok) {
+      showAlert(problem(a))
+      return
+    }
+    connected = true
+    renderTabConn()
+    if (what.kind === 'table' && what.sql === undefined && what.long !== true) void run(undefined, true)
+    else if (what.kind === 'table' || what.kind === 'query') $('sql-text').focus()
+    else if (what.kind === 'export') void openExport(what)
+    else if (what.kind === 'import') void refreshImportStatus()
+    else if (what.kind === 'redis') void scanKeys('0')
+  }
+  /** This tab asked for again in the sidebar: an export is made of what was asked now; any other tab is as it was left, and
+   *  a table whose rows never came is read again. */
+  function openedAgain(tab) {
+    const next = tabs.placeOf({ view: 'tab', tab })
+    if (place.view !== 'tab' || next.view !== 'tab' || next.what.kind !== place.what.kind) return
+    if (next.what.kind === 'export') {
+      place.what = next.what
+      void openExport(next.what)
+      return
+    }
+    // Astera now keeps what the sidebar said: the statement in the box is kept again
+    keepTab()
+    if (next.what.kind === 'table' && result === null && statementJob === null) void startTab()
+  }
+
   // ---- Statements
 
   function buildHistory(close) {
@@ -686,6 +822,7 @@
                 text: s,
                 onclick: () => {
                   $('sql-text').value = s
+                  keepTab()
                   close()
                   $('sql-text').focus()
                 }
@@ -694,7 +831,14 @@
           ))
     )
   }
+  async function readHistory() {
+    if (current === null) return
+    const kept = await bridge.storage.get(K.history(current.id)).catch(() => null)
+    if (Array.isArray(kept)) history = kept
+  }
   async function remember(sql) {
+    // Read again first: every tab of the connection adds to it
+    await readHistory()
     history = profiles.historyAfterAdd(history, sql)
     await bridge.storage.set(K.history(current.id), history).catch(() => {})
   }
@@ -729,6 +873,10 @@
         if (m.failure !== undefined) {
           showAlert(problem(m))
           return
+        }
+        if (place.view === 'tab' && !connected) {
+          connected = true
+          renderTabConn()
         }
         void showResult(m, explain !== undefined, outsideTx)
       }
@@ -1080,11 +1228,13 @@
     return d.toLocaleString(lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   }
   function requestCard(r) {
+    // From the sidebar's view the write is run in its own tab, where its transaction is committed or rolled back
+    const review = place.view === 'side'
     const by = r.agent === null ? t('agentOwnTerminal') : `${r.agent.name} · ${vendorName(r.agent.vendor)}`
     const decline = el('button', { type: 'button', text: t('agentDecline') })
-    const runButton = el('button', { type: 'button', className: 'primary', text: t('agentRun') })
+    const runButton = el('button', { type: 'button', className: 'primary', text: t(review ? 'agentReview' : 'agentRun') })
     decline.addEventListener('click', () => void declineRequest(r.id))
-    runButton.addEventListener('click', () => void runRequest(r))
+    runButton.addEventListener('click', () => void (review ? openTab({ kind: 'agent', profileId: r.profileId, request: r.id }, t('agentTab'), r.profileName) : runRequest(r)))
     const card = el('section', { className: 'card agent', ariaLabel: t('agentWriteTitle') }, [
       el('div', { className: 'card-title' }, [el('span', { className: 'agent-pill', text: t('agentPill') }), el('span', { text: t('agentWriteTitle') })]),
       el('dl', { className: 'meta' }, [
@@ -1102,9 +1252,13 @@
     return { card, decline }
   }
   async function loadAgentRequests() {
+    const inTab = place.view === 'tab'
+    if (inTab && place.what.kind !== 'agent') return
     const a = await call({ type: 'agent.pending', project: projectKeyNow })
     if (!a.ok) return
-    const requests = Array.isArray(a.requests) ? a.requests : []
+    const waiting = Array.isArray(a.requests) ? a.requests : []
+    // A request's own tab shows that one
+    const requests = inTab ? waiting.filter((r) => r.id === place.what.request) : waiting
     const box = $('agent-requests')
     for (const [id, c] of requestCards)
       if (!requests.some((r) => r.id === id)) {
@@ -1120,10 +1274,11 @@
         fresh.push(c)
       }
     box.hidden = requestCards.size === 0
-    const elsewhere = typeof a.elsewhere === 'number' ? a.elsewhere : 0
+    if (inTab) $('agent-gone').hidden = requests.length > 0 || requestTaken || a.more > 0
+    const elsewhere = typeof a.elsewhere === 'number' && !inTab ? a.elsewhere : 0
     $('agent-elsewhere').hidden = elsewhere === 0
     $('agent-elsewhere-text').textContent = t(elsewhere === 1 ? 'agentElsewhereOne' : 'agentElsewhere', { n: elsewhere })
-    const more = typeof a.more === 'number' ? a.more : 0
+    const more = typeof a.more === 'number' && !inTab ? a.more : 0
     $('agent-more').hidden = more === 0
     $('agent-more-text').textContent = t('agentMore', { n: more })
     // A new card takes the focus on Decline only in a panel where nothing has it (one just opened): a held Enter then
@@ -1143,6 +1298,7 @@
     }
     clearAlert()
     const a = await call({ type: 'write.plan', agentRequest: r.id })
+    requestTaken = a.ok === true
     void loadAgentRequests()
     if (!a.ok) {
       showAlert(problem(a))
@@ -1153,6 +1309,7 @@
 
   /** What agents asked of the plugin in this project, newest first, as Astera recorded each call. */
   async function loadActivity() {
+    if (place.view === 'tab') return
     let calls
     try {
       calls = (await bridge.agentCalls()).calls
@@ -1188,6 +1345,10 @@
     const database = ctx?.database ?? schemaState.database ?? (current.kind === 'mysql' ? String(current.database) : 'public')
     if (database === '') {
       showAlert(t('exportPickFirst'))
+      return
+    }
+    if (place.view === 'side') {
+      void openTab({ kind: 'export', profileId: current.id, database, ...(ctx?.table ? { table: ctx.table } : {}) }, t('exportTab', { database }), current.name)
       return
     }
     closeExport()
@@ -1403,7 +1564,13 @@
   const STATEMENTS_SHOWN = 1024 * 1024
   const SYSTEM_DATABASES = ['information_schema', 'mysql', 'performance_schema', 'sys']
   async function openImport() {
-    if (current === null || current.kind === 'redis' || current.production || mode !== 'write') return
+    if (current === null || current.kind === 'redis') return
+    if (place.view === 'side') {
+      void openTab({ kind: 'import', profileId: current.id, ...(schemaState.database ? { database: schemaState.database } : {}) }, t('importTab'), current.name)
+      return
+    }
+    if (place.view === 'tab' && current.production) showAlert(t('problem.production'))
+    if (current.production || mode !== 'write') return
     clearAlert()
     let f
     let body
@@ -1439,7 +1606,7 @@
     const list = await schemaLevel('databases')
     const targets = list === null ? [] : list.rows.map(([n]) => String(n))
     const fallback = current.kind === 'mysql' ? String(current.database) || targets.find((n) => !SYSTEM_DATABASES.includes(n)) || '' : targets.includes('public') ? 'public' : (targets[0] ?? 'public')
-    const target = schemaState.database ?? fallback
+    const target = (place.view === 'tab' ? place.what.database : schemaState.database) ?? fallback
     importState = { uploadId, fileName: f.name, target, targets: targets.includes(target) || target === '' ? targets : [target, ...targets], plan: null }
     await planImport()
   }
@@ -1489,12 +1656,20 @@
     run.className = plan.dropTables > 0 ? 'danger-run' : 'primary'
     $('import-pick').hidden = plan.runnable
     $('import-card').hidden = false
+    renderImportStart()
     // On Cancel: a held or doubled Enter must not run the file the moment its plan arrives
     $('import-cancel').focus()
   }
   function closeImportCard() {
     importState = null
     $('import-card').hidden = true
+    renderImportStart()
+  }
+  /** An import's tab starts here, and comes back here: picking a file, unless one waits for approval or runs. */
+  function renderImportStart() {
+    const offered = place.view === 'tab' && place.what.kind === 'import' && current !== null
+    $('import-start').hidden = !offered || importState !== null || (importShown !== null && importShown.state === 'running')
+    $('import-start-text').textContent = offered ? t('importStart', { name: current.name }) : ''
   }
   function setStatementsShown(open) {
     $('import-show').setAttribute('aria-expanded', String(open))
@@ -1580,6 +1755,8 @@
   }
   function renderImportEnd() {
     const r = importShown
+    renderImportStart()
+    $('import-record').hidden = r === null || place.view !== 'side'
     if (r === null) {
       $('import-end').hidden = true
       return
@@ -1589,6 +1766,9 @@
     $('import-end-title').textContent = running ? t('importRunning', { file: r.fileName }) : r.fileName
     $('import-end').className = `tx ${v.tone}`
     $('import-end-dot').className = v.tone === 'ok' ? 'dot' : v.tone === 'err' ? 'dot err' : 'dot warn'
+    // The sidebar's view says there is one; its tab shows how it goes, or how it ended
+    $('import-record-dot').className = $('import-end-dot').className
+    $('import-record-text').textContent = running ? t('importRunning', { file: r.fileName }) : t('importRecord', { file: r.fileName })
     $('import-progress').hidden = !running
     $('import-progress-bar').style.width = `${r.total > 0 ? Math.round(((r.done ?? 0) / r.total) * 100) : 0}%`
     $('import-end-lines').replaceChildren(...v.lines.map((x) => el('span', { text: x })))
@@ -1732,7 +1912,7 @@
 
   function agentText() {
     const o = { profile: { name: current.name, kind: current.kind, database: current.database } }
-    if ($('inc-schema').checked && schemaState.table !== null)
+    if ($('inc-schema').checked && schemaState.table !== null && schemaState.columns !== null)
       o.schema = {
         tables: [
           {
@@ -1746,13 +1926,22 @@
     if ($('inc-rows').checked && result !== null && result.columns.length > 0) o.rows = { columns: result.columns, rows: context.cellValues(result.rows, grid.formatBytes), total: result.rowCount }
     return o.schema || o.plan || o.rows ? context.contextMarkdown(o) : null
   }
-  function previewAgent() {
+  /** A table's tab reads its columns and indexes only when a file needs them. */
+  async function readTableShape() {
+    if (schemaState.table === null || schemaState.columns !== null) return
+    const { database, table } = schemaState
+    const cols = await schemaLevel('columns', database, table)
+    const idx = await schemaLevel('indexes', database, table)
+    if (cols !== null && idx !== null && schemaState.table === table) schemaState = { database, table, columns: cols.rows, indexes: idx.rows }
+  }
+  async function previewAgent() {
+    await readTableShape()
     const md = agentText()
     $('agent-text').textContent = md ?? t('nothingToSave')
     return md
   }
   async function saveAgent() {
-    const md = previewAgent()
+    const md = await previewAgent()
     if (md === null) return
     try {
       if (agentHandle === null) {
@@ -1855,15 +2044,12 @@
       $('schema-body').hidden = !open
       $('schema-fold').setAttribute('aria-expanded', String(open))
     })
-    // The narrow sidebar view has one column: the schema starts folded so the statement is in view
-    if (window.matchMedia('(max-width: 719px)').matches) {
-      $('schema-body').hidden = true
-      $('schema-fold').setAttribute('aria-expanded', 'false')
-    }
+    $('new-query').addEventListener('click', openFromSide)
     popover($('history-btn'), $('history'), buildHistory)
     $('run').addEventListener('click', () => void run(undefined))
     $('explain').addEventListener('click', () => void run('plan'))
     $('explain-analyze').addEventListener('click', () => void run('analyze'))
+    $('sql-text').addEventListener('input', keepTab)
     $('sql-text').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault()
@@ -1955,6 +2141,8 @@
     $('import-show').addEventListener('click', () => void toggleStatements())
     $('import-run').addEventListener('click', () => void runImport())
     $('import-pick').addEventListener('click', () => void openImport())
+    $('import-pick-file').addEventListener('click', () => void openImport())
+    $('import-record').addEventListener('click', () => void openImport())
     $('import-cancel').addEventListener('click', () => closeImportCard())
     $('import-card').addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !e.defaultPrevented) closeImportCard()
@@ -1964,7 +2152,11 @@
     })
     $('rest-copy').addEventListener('click', () => void copyRest())
     $('rest-save').addEventListener('click', () => void saveRest())
-    $('import-refresh').addEventListener('click', () => void loadSchema())
+    $('import-refresh').addEventListener('click', () => {
+      // The list is the sidebar's: an import's tab asks it to read again
+      if (place.view === 'tab') bus.postMessage({ type: 'schema', profileId: current?.id })
+      else void loadSchema()
+    })
     $('import-dismiss').addEventListener('click', () => void dismissImport())
     $('activity-load').addEventListener('click', () => void loadActivity())
     $('activity-fold').addEventListener('click', () => {
@@ -1981,7 +2173,12 @@
     window.addEventListener('focus', () => {
       void loadProfiles()
       void loadActivity()
+      void readHistory()
     })
+    bus.onmessage = ({ data }) => {
+      if (data.type === 'profiles') void loadProfiles()
+      else if (data.type === 'schema' && place.view !== 'tab' && current !== null && current.id === data.profileId) void loadSchema()
+    }
     setInterval(renew, RENEW_MS)
     document.addEventListener('visibilitychange', () => {
       // Hidden, this view's timers may soon wake once a minute: the Host code keeps its jobs longer for that
@@ -1998,17 +2195,32 @@
         t = text.translator(lang)
         projectKeyNow = profiles.projectKey(ctx && ctx.project ? ctx.project.root : null)
         K = profiles.keys(projectKeyNow)
+        place = tabs.placeOf(ctx)
         label()
-        await loadProfiles()
-        void loadAgentRequests()
-        void loadActivity()
+        await begin()
       },
-      () => {
-        void loadProfiles()
-        void loadAgentRequests()
-        void loadActivity()
-      }
+      () => void begin()
     )
+  }
+  /** Draws the page for where it is, then reads what it shows. */
+  async function begin() {
+    document.body.classList.add(`view-${place.view}`)
+    // With one column for everything the schema starts folded, so the statement is in view
+    if (place.view === 'both' && window.matchMedia('(max-width: 719px)').matches) {
+      $('schema-body').hidden = true
+      $('schema-fold').setAttribute('aria-expanded', 'false')
+    }
+    // The sidebar's view has no work beside it: what it must say goes under the connection
+    if (place.view === 'side') $('side-slot').append($('alert'), $('agent-elsewhere'), $('agent-requests'), $('agent-more'), $('status'))
+    if (place.view === 'tab') {
+      if (place.what.kind === 'table' || place.what.kind === 'query') $('sql').querySelector('.toolbar').prepend($('tab-conn'))
+      bridge.panels.onOpen(openedAgain)
+    }
+    $('layout').hidden = false
+    await loadProfiles()
+    if (place.view === 'tab') return startTab()
+    void loadAgentRequests()
+    void loadActivity()
   }
 
   start()

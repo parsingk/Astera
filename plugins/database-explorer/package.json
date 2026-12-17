@@ -1,6 +1,6 @@
 {
   "name": "@astera-app/database-explorer",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": true,
   "displayName": "Database Explorer",
   "description": "Browse MySQL, PostgreSQL and Redis from your own connection profiles, run statements in a read-only transaction, approve the writes you mean, and save a masked summary for an agent.",

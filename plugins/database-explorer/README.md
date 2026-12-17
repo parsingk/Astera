@@ -14,9 +14,11 @@ of a table, a plan and some rows for an agent.
 - **Schema**: one list in the left sidebar: for MySQL the databases, for PostgreSQL the connected database's schemas;
   connecting loads that list and opens the profile's database (for PostgreSQL the `public` schema) when it is listed;
   under the one you open, its tables and views; under the list, the picked table's columns (type, null) and indexes. A click
-  on a table or view shows its columns and indexes; a double-click runs `SELECT * … LIMIT 100` on it as a read in either
-  mode; its menu has "Show the first 100 rows", "Insert the SELECT" and Export. In the narrow sidebar view the list
-  starts folded, and connecting opens it.
+  on a table or view shows its columns and indexes; a double-click, or the button beside its name, reads its first 100
+  rows (`SELECT * … LIMIT 100`, as a read whatever the mode); its menu has "Show the first 100 rows", the SELECT alone
+  and Export.
+- **Tabs**: from the sidebar each table's rows open in a tab of their own, and so do a new query, an export, an import, a
+  Redis's keys and an agent's write (see Where things open).
 - **Statements**: one statement a run, in read mode by default (see Read mode). Run, Explain, Explain analyze, a time
   limit of 1 to 300 seconds (30 by default), Cancel while it runs, and the last 50 statements of each connection.
 - **Results**: up to 5,000 rows, in pages; a cell longer than 1,000 characters is cut in the grid, and its … button shows
@@ -38,8 +40,27 @@ of a table, a plan and some rows for an agent.
 - **Export and import the structure** (see that section): a MySQL database's or a PostgreSQL schema's structure, whole
   or the tables you choose, as a `.sql` file that `mysql` or `psql` runs as it is; and a `.sql` file of schema
   statements run into a database after one approval of the whole file, in write mode.
-- Opens as a tab (the command "Open Database Explorer") and in the sidebar.
+- Opens in the sidebar, and whole as a tab (the command "Open Database Explorer", or the button on the sidebar's title
+  row).
 - Speaks English, Korean, Japanese and Spanish, following Astera's language.
+
+## Where things open
+
+The sidebar is where you pick; what you pick opens as a tab of the window, wide enough to read (an Astera older than
+1.5.12 draws all of it in the sidebar instead).
+
+| In the sidebar | Opens |
+|---|---|
+| a double-click on a table or view, the button beside its name, or "Show the first 100 rows" | a tab of that table with its first 100 rows; one already open comes forward as you left it |
+| **New query**, or "Open the SELECT in a new query" in a table's menu | a tab with a statement box |
+| Export | a tab of that database's export |
+| Import (not on a production connection) | a tab that picks the `.sql` file and asks before running it |
+| **Browse keys**, on a Redis connection | a tab with its keys |
+| **Review in a tab**, on an agent's write | a tab where you run or decline it |
+
+A tab has its own mode, time limit and result, and a write's Commit and Roll back are in the tab that ran it: closing the
+tab rolls an open transaction back. A tab keeps the statement in its box (up to about 15 KiB) over a restart of Astera,
+where it comes back unloaded: nothing is read until you load it, and a statement you wrote waits for Run.
 
 ## What it does not do
 
@@ -193,7 +214,7 @@ so a call that names no project is refused (from your own terminal, name one wit
   production or pointed elsewhere (host, port, database, user or TLS) since the agent asked is refused, and a write that
   does not start within about 2 minutes of Run ends as not run. Astera shows a notice and a dot on the plugin's
   sidebar icon while a request waits; a panel open in another project says how many wait there.
-- **Agent activity**, under the connection list, lists what agents asked of the plugin in this project (Astera keeps the
+- **Agent activity**, at the bottom of the sidebar, lists what agents asked of the plugin in this project (Astera keeps the
   last 200 calls of 7 days): when, who, the tool, the answer's summary and how it ended.
 
 ## Export and import the structure
@@ -224,8 +245,8 @@ structure in another database: exporting that one gives the same statements.
   table it reads is chosen, and a foreign key to a table not chosen is kept for MySQL and written as a comment for
   PostgreSQL (which refuses a key to a missing table); the header names those tables.
 
-**Import.** In write mode, never on a production connection, the Import icon picks a `.sql` file from the project (5 MiB
-at most). The plugin reads it the way `mysql` and `psql` do (quotes, comments, `$$` bodies, `DELIMITER`) and shows what
+**Import.** In write mode, or from the sidebar, and never on a production connection, the Import icon picks a `.sql` file
+from the project (5 MiB at most). The plugin reads it the way `mysql` and `psql` do (quotes, comments, `$$` bodies, `DELIMITER`) and shows what
 it would do before anything runs:
 
 - where it goes: the database you choose (MySQL), or the schema names without a schema go to (PostgreSQL);

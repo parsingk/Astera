@@ -1145,3 +1145,126 @@ button.danger-run:hover {
   color: var(--astera-text, #fafafa);
   overflow-wrap: anywhere;
 }
+
+/* ---- Where the page is drawn (plugin results in tabs, lib/tabs.js): the sidebar's view has the left part alone, a tab
+   the right part alone, filling its height so the rows take what the statement leaves */
+.new-query {
+  justify-content: center;
+  width: 100%;
+  height: 28px;
+}
+.side-slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.side-slot:empty,
+.side-slot .status:empty {
+  display: none;
+}
+.tree ul li {
+  position: relative;
+}
+/* The button that reads a table's rows: on the picked row, the one under the pointer and the one the keyboard is in */
+.tree ul button.row-open {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: 20px;
+  min-height: 20px;
+  height: 20px;
+  padding: 0;
+  transform: translateY(-50%);
+  color: var(--astera-text, #fafafa);
+  background: var(--astera-surface-hover, #1f1f1f);
+  opacity: 0;
+}
+.tree ul li:hover .row-open,
+.tree ul li:focus-within .row-open,
+.tree ul button[aria-current='true'] + .row-open {
+  opacity: 1;
+}
+.tree ul button.row-open:hover {
+  background: var(--astera-panel, #171717);
+}
+.tree .row-open svg.i {
+  width: 12px;
+  height: 12px;
+}
+.conn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin-right: 6px;
+  font-size: 12px;
+}
+.conn-chip .v {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.import-record {
+  justify-content: flex-start;
+  width: 100%;
+  margin-bottom: 4px;
+}
+.import-record .v {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.view-side .layout,
+.view-tab .layout {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: stretch;
+}
+.view-side .main,
+.view-tab .side,
+.view-tab #export-close {
+  display: none;
+}
+.view-side .side {
+  min-height: 100vh;
+  border-right: 0;
+}
+/* The picked table's columns stay in view under a long list */
+.view-side #schema-table {
+  position: sticky;
+  bottom: 8px;
+  max-height: 45vh;
+  overflow: auto;
+}
+.view-tab .main {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: auto;
+}
+.view-tab .main > * {
+  flex: none;
+}
+.view-tab textarea {
+  min-height: 76px;
+}
+.view-tab #result,
+.view-tab #export,
+.view-tab #redis {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 220px;
+}
+.view-tab #grid-wrap,
+.view-tab #r-keys,
+.view-tab #export-preview {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+}
+.view-tab #r-keys {
+  align-content: start;
+}

@@ -11,6 +11,7 @@
     <script src="lib/listbox.js" defer></script>
     <script src="lib/copy.js" defer></script>
     <script src="lib/schemaFile.js" defer></script>
+    <script src="lib/tabs.js" defer></script>
     <script src="panel.js" defer></script>
   </head>
   <body>
@@ -37,7 +38,7 @@
       <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
     </svg>
 
-    <div class="layout">
+    <div id="layout" class="layout" hidden>
       <aside class="side">
         <div class="sec-head" id="conn-title">
           <span data-text="profilesTitle">Connections</span>
@@ -63,6 +64,9 @@
           <button id="disconnect" type="button" class="ghost small" data-text="disconnect" hidden>Disconnect</button>
         </div>
         <p id="saved-note" class="note small" role="status" hidden><svg class="i"><use href="#i-check" /></svg><span id="saved-note-text"></span></p>
+
+        <button id="new-query" type="button" class="new-query" hidden><svg class="i"><use href="#i-plus" /></svg><span id="new-query-label"></span></button>
+        <div id="side-slot" class="side-slot"></div>
 
         <div id="confirm" class="card warn" role="group" aria-labelledby="confirm-text" hidden>
           <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="confirm-text"></span></div>
@@ -109,6 +113,25 @@
           </div>
         </div>
 
+        <div id="schema" class="schema" hidden>
+          <div class="sec-head" id="schema-title">
+            <button id="schema-fold" type="button" class="fold" aria-expanded="true" aria-controls="schema-body"><svg class="i chev"><use href="#i-down" /></svg><span data-text="schemaTitle">Schema</span></button>
+            <button id="schema-export" type="button" class="icon-btn" data-title="schemaExport"><svg class="i"><use href="#i-export" /></svg></button>
+            <button id="schema-import" type="button" class="icon-btn" data-title="schemaImport" hidden><svg class="i"><use href="#i-import" /></svg></button>
+            <button id="schema-load" type="button" class="icon-btn" data-title="loadSchema"><svg class="i"><use href="#i-refresh" /></svg></button>
+          </div>
+          <ul id="tree-menu" class="menu ctx" role="menu" hidden></ul>
+          <button id="import-record" type="button" class="import-record" hidden><span id="import-record-dot" class="dot" aria-hidden="true"></span><span id="import-record-text" class="v"></span></button>
+          <div id="schema-body">
+            <ul id="schema-tree" class="tree"></ul>
+            <p id="schema-cut" class="note small" data-text="schemaCut" hidden>The list is long: only its first part is shown.</p>
+            <div id="schema-table" class="cols" hidden>
+              <div id="schema-table-name" class="cols-title"></div>
+              <pre id="schema-cols"></pre>
+            </div>
+          </div>
+        </div>
+
         <div id="activity" class="activity" hidden>
           <div class="sec-head" id="activity-title">
             <button id="activity-fold" type="button" class="fold" aria-expanded="true" aria-controls="activity-body"><svg class="i chev"><use href="#i-down" /></svg><span data-text="activityTitle">Agent activity</span></button>
@@ -121,28 +144,16 @@
           </div>
         </div>
 
-        <div id="schema" class="schema" hidden>
-          <div class="sec-head" id="schema-title">
-            <button id="schema-fold" type="button" class="fold" aria-expanded="true" aria-controls="schema-body"><svg class="i chev"><use href="#i-down" /></svg><span data-text="schemaTitle">Schema</span></button>
-            <button id="schema-export" type="button" class="icon-btn" data-title="schemaExport"><svg class="i"><use href="#i-export" /></svg></button>
-            <button id="schema-import" type="button" class="icon-btn" data-title="schemaImport" hidden><svg class="i"><use href="#i-import" /></svg></button>
-            <button id="schema-load" type="button" class="icon-btn" data-title="loadSchema"><svg class="i"><use href="#i-refresh" /></svg></button>
-          </div>
-          <ul id="tree-menu" class="menu ctx" role="menu" hidden></ul>
-          <div id="schema-body">
-            <ul id="schema-tree" class="tree"></ul>
-            <p id="schema-cut" class="note small" data-text="schemaCut" hidden>The list is long: only its first part is shown.</p>
-            <div id="schema-table" class="cols" hidden>
-              <div id="schema-table-name" class="cols-title"></div>
-              <pre id="schema-cols"></pre>
-            </div>
-          </div>
-        </div>
-
         <p class="side-note"><svg class="i"><use href="#i-info" /></svg><span data-text="trustedNote">Database Explorer connects from its own program on this computer.</span></p>
       </aside>
 
       <main class="main">
+        <div id="tab-conn" class="conn-chip" hidden>
+          <span id="tab-dot" class="dot off" aria-hidden="true"></span>
+          <span id="tab-name" class="v"></span>
+          <span id="tab-badge" class="badge-prod" data-text="productionBadge" hidden>Production</span>
+          <span id="tab-database" class="kind" hidden></span>
+        </div>
         <p id="production-banner" class="note warn" hidden><svg class="i"><use href="#i-alert" /></svg><span data-text="productionBanner">Production connection: write mode is off.</span></p>
         <div id="alert" class="card err" role="alert" hidden>
           <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="alert-text"></span></div>
@@ -239,7 +250,14 @@
           </div>
         </div>
         <div id="agent-requests" class="agent-requests" hidden></div>
+        <p id="agent-gone" class="note" data-text="agentGone" hidden>This request is no longer waiting.</p>
         <p id="agent-more" class="note agent small" hidden><svg class="i"><use href="#i-info" /></svg><span id="agent-more-text"></span></p>
+
+        <section id="import-start" class="card plain" hidden>
+          <div class="card-title"><svg class="i"><use href="#i-import" /></svg><span data-text="schemaImport">Import a .sql file</span></div>
+          <p id="import-start-text" class="note small"></p>
+          <div class="actions"><button id="import-pick-file" type="button" class="primary" data-text="importPickFile">Pick a file</button></div>
+        </section>
 
         <section id="import-card" class="card" role="group" aria-labelledby="import-title" hidden>
           <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="import-title"></span><span class="grow"></span><span class="mode-pill" data-text="importModePill">Write mode</span></div>

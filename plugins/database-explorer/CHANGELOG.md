@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0
+
+Results open as tabs. In the sidebar the plugin now shows only what you pick from: the connections, the schema with the
+picked table's columns, and at the bottom what agents did. A double-click on a table or view, or the button beside its
+name, opens its first 100 rows in a tab of its own, so tables can be looked at side by side; opening one again goes back
+to its tab. "New query" opens an empty statement in a tab, and "Open the SELECT in a new query" one with the statement
+in it. The structure's export and the import of a `.sql` file, a Redis's keys, and a write an agent asks for each have
+their own tab too, so a transaction is committed or rolled back where it was run. A tab keeps its statement over a
+restart and runs nothing until you load it. The whole panel side by side is still there: the command "Open Database
+Explorer", or the button on the sidebar's title row. Statements run in several views at once no longer drop each other
+from the history. On an Astera older than 1.5.12 the panel is drawn as before.
+
 ## 0.1.2
 
 Save keeps the typed password with the profile, closes the form and picks the connection; Connect is a separate press,

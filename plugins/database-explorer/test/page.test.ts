@@ -10,7 +10,7 @@ import { loadUi } from './loadUi'
 
 const ui = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui')
 const read = (file: string): string => readFileSync(path.join(ui, file), 'utf8')
-const LIBS = ['lib/text.js', 'lib/profiles.js', 'lib/grid.js', 'lib/context.js', 'lib/listbox.js', 'lib/copy.js', 'lib/schemaFile.js']
+const LIBS = ['lib/text.js', 'lib/profiles.js', 'lib/grid.js', 'lib/context.js', 'lib/listbox.js', 'lib/copy.js', 'lib/schemaFile.js', 'lib/tabs.js']
 const scripts = (): string[] => ['panel.js', ...readdirSync(path.join(ui, 'lib')).map((f) => `lib/${f}`)]
 
 describe('Database Explorer’s page', () => {
@@ -104,7 +104,7 @@ describe('Database Explorer’s page', () => {
   })
 
   it('its modules load together and each names itself', () => {
-    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['context', 'copy', 'grid', 'listbox', 'profiles', 'schemaFile', 'text'])
+    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['context', 'copy', 'grid', 'listbox', 'profiles', 'schemaFile', 'tabs', 'text'])
   })
 
   // Schema export and import design: the title row's icons, the tree's menu, the dialog, the approval card and the end
@@ -354,7 +354,7 @@ describe('Database Explorer’s page for agents', () => {
 
   it('asks for the password above Save and saves it with the profile, with no button of its own', () => {
     const page = read('index.html')
-    const form = page.slice(page.indexOf('<div id="form"'), page.indexOf('<div id="activity"'))
+    const form = page.slice(page.indexOf('<div id="form"'), page.indexOf('<div id="schema"'))
     expect(form.indexOf('id="password"')).toBeGreaterThan(-1)
     expect(form.indexOf('id="password"')).toBeLessThan(form.indexOf('id="f-save"'))
     expect(page).not.toContain('save-password')
@@ -443,12 +443,12 @@ describe('Database Explorer’s page for agents', () => {
     expect(js).toContain('copy.rowsStatement(current.kind, at.database, at.table)')
     // Every table and view row carries what to read; the row's button reads it on double-click
     expect(js).toContain('rows: { database, table: name }')
-    expect(js).toContain("if (ctx?.rows) b.addEventListener('dblclick', () => showRows(ctx.rows, true))")
+    expect(js).toMatch(/if \(ctx\?\.rows\) \{\s*b\.addEventListener\('dblclick', \(\) => showRows\(ctx\.rows, true\)\)/)
     // The menu: the rows, the SELECT, then Export as before
     const menu = js.slice(js.indexOf('function openTreeMenu('), js.indexOf('function closeTreeMenu('))
     expect(menu.indexOf("t('menuRows')")).toBeGreaterThan(-1)
-    expect(menu.indexOf("t('menuRows')")).toBeLessThan(menu.indexOf("t('menuSelect')"))
-    expect(menu.indexOf("t('menuSelect')")).toBeLessThan(menu.indexOf("t('menuExport')"))
+    expect(menu.indexOf("t('menuRows')")).toBeLessThan(menu.indexOf("'menuSelect')"))
+    expect(menu.indexOf("'menuSelect')")).toBeLessThan(menu.indexOf("t('menuExport')"))
     expect(menu).toContain('showRows(ctx.rows, true)')
     expect(menu).toContain('showRows(ctx.rows, false)')
     // As a read: write mode's approval and its open-transaction refusal are both skipped, the mode unchanged
@@ -461,6 +461,44 @@ describe('Database Explorer’s page for agents', () => {
     expect(show).toContain('if (runNow) void run(undefined, true)')
     expect(show).not.toContain('setMode(')
   })
+  // Plugin results in tabs: what the sidebar's view opens, and what a tab does by itself
+  it('opens a table’s rows, a statement, an export, an import and an agent’s write in tabs from the sidebar’s view', () => {
+    const js = read('panel.js')
+    const show = js.slice(js.indexOf('function showRows('), js.indexOf('async function loadTable('))
+    expect(show).toMatch(/if \(place\.view === 'side'\) \{\s*if \(runNow\) void openTab\(\{ kind: 'table',[\s\S]*?else void openQuery\(copy\.rowsStatement\([\s\S]*?return\s*\}/)
+    expect(js.slice(js.indexOf('async function openExport('), js.indexOf('function closeExport('))).toMatch(/if \(place\.view === 'side'\) \{\s*void openTab\(\{ kind: 'export'/)
+    expect(js.slice(js.indexOf('async function openImport('), js.indexOf('async function planImport('))).toMatch(/if \(place\.view === 'side'\) \{\s*void openTab\(\{ kind: 'import'/)
+    // An agent's write is never run from the sidebar: its Commit and Roll back would have nowhere to be
+    expect(js).toMatch(/review \? openTab\(\{ kind: 'agent', profileId: r\.profileId, request: r\.id \}[^)]*\), r\.profileName\) : runRequest\(r\)/)
+    // A double-click and the row's own button do the same
+    expect(js).toMatch(/className: 'icon-btn row-open', title: t\('menuRows'\)[^\n]*onclick: \(\) => showRows\(ctx\.rows, true\)/)
+  })
+
+  it('reads a table’s first rows when its tab starts, and never runs a statement the person wrote', () => {
+    const js = read('panel.js')
+    const start = js.slice(js.indexOf('async function startTab('), js.indexOf('function openedAgain('))
+    expect(start).toContain("if (what.kind === 'table' && what.sql === undefined && what.long !== true) void run(undefined, true)")
+    expect(start.match(/\brun\(/g)).toHaveLength(1)
+    expect(js).toContain("$('sql-text').addEventListener('input', keepTab)")
+    expect(js).toContain('bridge.panels.onOpen(openedAgain)')
+  })
+
+  it('shows the sidebar what it must say, and hides each view’s other half', () => {
+    expect(read('panel.js')).toContain("$('side-slot').append($('alert'), $('agent-elsewhere'), $('agent-requests'), $('agent-more'), $('status'))")
+    expect(read('panel.css')).toMatch(/\.view-side \.main,\s*\.view-tab \.side,\s*\.view-tab #export-close \{\s*display: none;/)
+    expect(read('index.html')).toContain('<div id="layout" class="layout" hidden>')
+    // What agents did goes under what the person works with
+    const page = read('index.html')
+    expect(page.indexOf('id="activity"')).toBeGreaterThan(page.indexOf('id="schema"'))
+    expect(page.indexOf('id="activity"')).toBeLessThan(page.indexOf('</aside>'))
+  })
+
+  it('tells its other views when the connections change, and adds to the history kept now', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/await bridge\.storage\.set\(K\.profiles, list\)\s*bus\.postMessage\(\{ type: 'profiles' \}\)/)
+    expect(js).toMatch(/await readHistory\(\)\s*history = profiles\.historyAfterAdd\(history, sql\)/)
+  })
+
   it('unfolds the schema on Connect, and says a read beside an open transaction holds committed rows only', () => {
     const js = read('panel.js')
     const connect = connectOf(js)
