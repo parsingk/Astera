@@ -43,6 +43,23 @@ const question = (...qs: { question: string; multiSelect?: boolean }[]): ChatReq
     form: { questions: qs.map((q) => ({ header: 'HEAD', question: q.question, multiSelect: q.multiSelect === true, options: [option('한 장만', '가장 큰 것'), option('제한 없이')] })) }
   }) as unknown as ChatRequest
 
+// Found with the real Copilot, which asked for two things in one turn: the second card took the first one's "answer on
+// its way" with it, so its buttons stayed disabled and the turn could not go on
+describe('a card that follows another', () => {
+  const cardOf = (request: ChatRequest, sessionId = 's'): React.ReactElement =>
+    ChatRequestCard({ sessionId, request, provider: 'claude' } as never) as React.ReactElement
+
+  it('is a new card, whichever pane draws it, and the same request stays the same one', () => {
+    for (const first of [approval('other', ['List agent accounts']), question({ question: '몇 장까지?' })]) {
+      const next = { ...first, id: 'r2' } as ChatRequest
+      expect(cardOf(first).key).not.toBeNull()
+      expect(cardOf(next).key).not.toBe(cardOf(first).key)
+      expect(cardOf({ ...first } as ChatRequest).key).toBe(cardOf(first).key)
+      expect(cardOf(first, 'other').key).not.toBe(cardOf(first).key)
+    }
+  })
+})
+
 describe('the approval card', () => {
   it('asks by what the request would do, and never by the tool’s own word', () => {
     mocks.lang = 'ko'

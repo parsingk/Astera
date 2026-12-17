@@ -1270,11 +1270,7 @@ export function ConversationPane({
       onRestart={chat?.bypassOffer ? () => setBypassConfirmOpen(true) : null}
     />
   ) : chatBanner.kind === "request" ? (
-    // Keyed on the request so a new one gets a new card: the old one's `busy`/`submitting` state
-    // would otherwise survive into it, and the person would meet a card whose buttons are already
-    // disabled by an answer they gave to something else.
     <ChatRequestCard
-      key={chatBanner.request.id}
       sessionId={sessionId}
       request={chatBanner.request}
       provider={chat === null ? "codex" : chat.provider}

@@ -66,9 +66,12 @@ export function ChatRequestCard({ sessionId, request, provider, answer, accountL
   // of truth for it (AccountPanel.tsx reads the same field the same way). An agent session names its agent.
   const name = agentName || accountLabel || PROVIDER_META[provider].displayName;
   const asker = <RequestAsker name={name} provider={provider} agent={agentSession === true || !!agentName} agentId={agentId} />;
+  // Keyed on the request so a new one gets a new card: the old one's `busy`/`submitting` state would otherwise survive into
+  // it, and the person would meet a card whose buttons are already disabled by an answer they gave to something else.
+  const card = `${sessionId}|${request.id}`;
   if (request.kind === "question")
-    return <QuestionRequestCard sessionId={sessionId} request={request} asker={asker} send={send} agentSession={agentSession} />;
-  return <ApprovalRequestCard sessionId={sessionId} request={request} asker={asker} send={send} agentSession={agentSession} />;
+    return <QuestionRequestCard key={card} sessionId={sessionId} request={request} asker={asker} send={send} agentSession={agentSession} />;
+  return <ApprovalRequestCard key={card} sessionId={sessionId} request={request} asker={asker} send={send} agentSession={agentSession} />;
 }
 
 function QuestionRequestCard({
