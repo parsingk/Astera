@@ -123,7 +123,7 @@ export function createStructures(deps) {
    *  looked for. @param {any} conn @param {Table} t */
   const rowsOf = async (conn, t) => {
     if (t.rows !== null && t.rows > 0) return t.rows
-    const r = await conn.run(`SELECT 1 FROM ${quoteName(t.kind, t.database)}.${quoteName(t.kind, t.name)} LIMIT 1`, { readOnly: true, timeoutMs: READ_MS, maxRows: 1 })
+    const r = await conn.run(`SELECT 1 FROM ${quoteName(t.kind, t.database)}.${quoteName(t.kind, t.name)} LIMIT 1`, { readOnly: true, timeoutMs: READ_MS, maxRows: 2 })
     return r.rows.length === 0 ? 0 : null
   }
   /** @param {any} conn @param {string} database @returns {Table} a new table's, with nothing in it */
