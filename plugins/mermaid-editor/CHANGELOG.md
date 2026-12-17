@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+The sidebar is an **Open** button, and the file picked there opens in a tab of its own, with the source and the drawing in
+the window's full width; several files can be open side by side, and one open already comes forward. **Open** in a file's
+tab opens another tab. The panel's own tab (the command "Open Mermaid editor", or the button on the sidebar's title row)
+opens a file in place, as before. On an Astera older than 1.5.12 the sidebar draws the editor as before.
+
 ## 0.2.1
 
 The rail button shows a diagram icon instead of the puzzle, on an Astera that draws plugin rail icons; an older one keeps the puzzle.

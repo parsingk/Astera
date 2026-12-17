@@ -103,3 +103,19 @@ describe('Mermaid Editor’s page in the app’s theme', () => {
     expect(css).not.toMatch(/var\(--(?!astera-)/)
   })
 })
+
+// Plugin results in tabs: the sidebar opens files, and each is edited in a tab of its own
+describe('Mermaid Editor’s page in the sidebar and in a file’s tab', () => {
+  it('opens a picked file in its own tab from the sidebar and from another file’s tab, and in place in the panel’s own', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/if \(place === 'own'\) \{\s*await openHandle\(file\)\s*return\s*\}/)
+    expect(js).toContain('await bridge.panels.open({ file: file.handle })')
+    expect(js).toContain("place = ctx.view === 'sidebar' ? 'side' : ctx.view === 'tab' && ctx.tab ? 'file' : 'own'")
+  })
+
+  it('is its Open button alone in the sidebar, and draws nothing before it knows where it is', () => {
+    expect(read('index.html')).toContain('<body class="placing">')
+    expect(read('panel.js')).toContain('document.body.className = `in-${place}`')
+    expect(read('panel.css')).toMatch(/\.in-side \.bar > :not\(#open\),\s*\.in-side #source \{\s*display: none;/)
+  })
+})

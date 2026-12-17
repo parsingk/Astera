@@ -2,7 +2,8 @@
 // one bridge, window.astera, through which it picks, reads and saves project files and keeps drafts in the panel's
 // storage. The rules it follows live in the DOM-free modules beside it (lib/, tested in Node); this file wires them to
 // the page and is checked in the app on the hidden desktop. Text goes in with textContent, and Mermaid's SVG is parsed
-// and cleaned before it is put into the page, never inserted as markup.
+// and cleaned before it is put into the page, never inserted as markup. In the sidebar (plugin results in tabs) the page is
+// its Open button alone, and the file picked there opens in a workbench tab of this same page, one tab a file.
 'use strict'
 ;(() => {
   const { text, preview, svg, session, draft, listbox } = globalThis.mermaidEditor
@@ -17,6 +18,9 @@
   let t = text.translator(lang)
   /** The open file's session (lib/session.js), or null before a file is opened. */
   let state = null
+  /** Where this page is drawn: `side`, the sidebar's view; `file`, a tab opened for one file; or `own`, the panel's own tab
+   *  and an Astera older than 1.5.12, whose context says no view. */
+  let place = 'own'
   let zoom = 1
   let renderTimer = 0
   let draftTimer = 0
@@ -425,7 +429,18 @@
       refusal(e, 'open')
       return
     }
-    if (file !== null) await openHandle(file)
+    if (file === null) return
+    // A file's tab stays that file's: another one opens beside it
+    if (place === 'own') {
+      await openHandle(file)
+      return
+    }
+    clearAlert()
+    try {
+      await bridge.panels.open({ file: file.handle })
+    } catch (e) {
+      refusal(e, 'open')
+    }
   }
 
   async function chooseBlock(index) {
@@ -556,8 +571,8 @@
 
   // ---- Start
 
-  /** Everything works in English at once; the app's language relabels the page when context() answers, so a slow or
-   *  missing answer leaves a working panel, not an empty one. */
+  /** The page is wired at once and drawn when context() answers with the app's language and where it is; with no answer it
+   *  is the whole panel, in English. */
   async function start() {
     label()
     mermaid.initialize(preview.themeConfig(themeValue))
@@ -602,9 +617,11 @@
     try {
       const ctx = await window.astera.context()
       lang = text.langOf(ctx.lang)
+      place = ctx.view === 'sidebar' ? 'side' : ctx.view === 'tab' && ctx.tab ? 'file' : 'own'
     } catch {
       lang = 'en'
     }
+    document.body.className = `in-${place}`
     t = text.translator(lang)
     label()
     show()
