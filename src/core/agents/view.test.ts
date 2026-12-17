@@ -412,7 +412,7 @@ const TODAYS_ROWS = [
       "interactive": {
         "role": "interactive",
         "eligible": false,
-        "status": "unverified",
+        "status": "supported",
         "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
       },
       "coordinator": {

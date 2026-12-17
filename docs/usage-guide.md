@@ -266,11 +266,11 @@ Chat coordinators are Unverified in the **Chat coordinator** column below, as no
 | DeepSeek Harness (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
 | OpenCode | acp | Supported | Supported | Unverified | Supported | Supported | Supported | Unverified | Unverified | Supported | Supported | Supported | Unsupported | Unsupported | Unsupported | Supported | Unverified | Supported | Unsupported | Unverified | 2026-12-15 |
 | Gemini CLI (legacy) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
-| GitHub Copilot CLI (preview) | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| GitHub Copilot CLI (preview) | acp | Supported | Unverified | Unverified | Unverified | Unverified | Unverified | Supported | Unverified | Unverified | Unsupported | Unsupported | Supported | Unsupported | Unsupported | Supported | Unverified | Unverified | Unsupported | Unverified | 2026-12-17 |
 
-Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 7 agents listed, 4 with a real-account record.
+Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 7 agents listed, 5 with a real-account record.
 
-Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antigravity 1.5.27–1.5.29 on Windows; OpenCode 1.19.6 and 2.5.1 on Windows.
+Real-account runs so far: Claude Code on Windows; Codex on Windows; Google Antigravity 1.5.27–1.5.29 on Windows; OpenCode 1.19.6 and 2.5.1 on Windows; GitHub Copilot CLI 1.0.128 on Windows.
 <!-- agent-support-table:end -->
 
 Unverified means Astera has no record of the capability running with a real account. Some have

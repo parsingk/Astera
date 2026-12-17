@@ -37,7 +37,7 @@ describe('built-in agent catalog', () => {
     }
   })
 
-  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A), in a conversation session (S5 real run) and a terminal session (S5b real run); OpenCode cancel, a terminal session (S5b real run), the roles and chat capabilities from release step 3 runs (R3, 2026-12-11), model profiles and usage from the model profiles real runs (2026-12-13), and the Astera tools of a chat from the chat coordinator real run (2026-12-15)', () => {
+  it('the only supported ACP capabilities are the real-account records: Antigravity as worker (PoC-A), in a conversation session (S5 real run) and a terminal session (S5b real run); OpenCode cancel, a terminal session (S5b real run), the roles and chat capabilities from release step 3 runs (R3, 2026-12-11), model profiles and usage from the model profiles real runs (2026-12-13), and the Astera tools of a chat from the chat coordinator real run (2026-12-15); Copilot from its real run (2026-12-17)', () => {
     const supported: string[] = []
     for (const e of BUILTIN_CATALOG.filter(x => x.kind !== 'native')) {
       const { roles, ...rest } = e.capabilities
@@ -45,6 +45,8 @@ describe('built-in agent catalog', () => {
         if (c.status === 'supported') supported.push(`${e.id} ${k}`)
     }
     expect(supported.sort()).toEqual([
+      'github-copilot-cli accountSelection', 'github-copilot-cli interactive', 'github-copilot-cli mcp', 'github-copilot-cli permission',
+      'github-copilot-cli structuredChat', 'github-copilot-cli terminalSession', 'github-copilot-cli toolCalls',
       'google-antigravity configOptions', 'google-antigravity interactive', 'google-antigravity permission', 'google-antigravity reasoningSelection',
       'google-antigravity resume', 'google-antigravity streaming', 'google-antigravity structuredChat', 'google-antigravity terminalSession', 'google-antigravity toolCalls',
       'google-antigravity worker',
@@ -117,18 +119,18 @@ describe('catalog reasons and keys', () => {
       expect(c.filesystemIsolation).toMatchObject({ status: 'unverified', value: 'none', reason: 'not run' })
     }
   })
-  it('every ACP entry and a custom one may coordinate from a chat, unverified; Claude and Codex may not; only OpenCode\'s Astera tools are supported', () => {
+  it('every ACP entry and a custom one may coordinate from a chat, unverified; Claude and Codex may not; only OpenCode\'s and Copilot\'s Astera tools are supported', () => {
     for (const [id, c] of [...ACP.map(id => [id, catalogEntry(id)!.capabilities] as const), ['ext_0123abcd', customEntry('ext_0123abcd', 'Mine').capabilities] as const]) {
       expect(c.chatCoordinator.status).toBe('unverified')
-      expect(c.mcp.status, id).toBe(id === 'opencode' ? 'supported' : 'unverified')
+      expect(c.mcp.status, id).toBe(id === 'opencode' || id === 'github-copilot-cli' ? 'supported' : 'unverified')
     }
     for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.chatCoordinator.status).toBe('unsupported')
   })
-  it('a chat coordinator and the Astera tools rest on the contract suite for every ACP agent; OpenCode\'s tools also on the chat coordinator real run', () => {
+  it('a chat coordinator and the Astera tools rest on the contract suite for every ACP agent; OpenCode\'s tools also on the chat coordinator real run, and Copilot\'s on its own', () => {
     for (const [id, c] of [...ACP.map(id => [id, catalogEntry(id)!.capabilities] as const), ['ext_0123abcd', customEntry('ext_0123abcd', 'Mine').capabilities] as const]) {
       expect(c.chatCoordinator).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       for (const cap of [c.chatCoordinator, c.mcp]) expect(cap.evidence?.some(e => e.ref === 'src/core/orchestration/collabContract.test.ts'), id).toBe(true)
-      if (id !== 'opencode') expect(c.mcp, id).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+      if (id !== 'opencode' && id !== 'github-copilot-cli') expect(c.mcp, id).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
     }
     const real = catalogEntry('opencode')!.capabilities.mcp.evidence!.filter(e => e.kind === 'real-account')
     expect(real).toHaveLength(1)
@@ -137,13 +139,13 @@ describe('catalog reasons and keys', () => {
   })
   const S5_REF = 'S5 real run 2026-12-10, acp_d3fdebad10f8'
   const NOT_ANTIGRAVITY = ACP.filter(id => id !== 'google-antigravity')
-  it("an ACP agent's interactive role is unverified with contract tests only, except Antigravity's and OpenCode's", () => {
+  it("an ACP agent's interactive role is unverified with contract tests only, except Antigravity's, OpenCode's and Copilot's", () => {
     // OpenCode's conversation was seen in R3 run D (2026-12-11), so it is supported too
     expect(catalogEntry('opencode')!.capabilities.roles.interactive.status).toBe('supported')
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.roles.interactive).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
   })
-  it('structuredChat, configOptions and resume are unverified with contract tests only for ACP agents but Antigravity and OpenCode (structuredChat), and every custom agent', () => {
-    for (const c of [...NOT_ANTIGRAVITY.filter(id => id !== 'opencode').map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
+  it('structuredChat, configOptions and resume are unverified with contract tests only for ACP agents but Antigravity, OpenCode and Copilot (structuredChat), and every custom agent', () => {
+    for (const c of [...NOT_ANTIGRAVITY.filter(id => id !== 'opencode' && id !== 'github-copilot-cli').map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
       expect(c.roles.interactive.status).toBe('unverified')
       expect(c.structuredChat).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.configOptions).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
@@ -248,12 +250,17 @@ describe('catalog reasons and keys', () => {
     for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.terminalSession.status, id).toBe('unsupported')
   })
 
-  // Copilot's terminal was measured with a local model and no GitHub account, which is no real-account record (2026-12-16)
-  it('terminalSession is unverified for copilot, with contract records only', () => {
-    const t = catalogEntry('github-copilot-cli')!.capabilities.terminalSession
-    expect(t).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
-    expect(t.evidence!.map(e => e.ref)).toContain('src/host/agentTerminals.test.ts')
-    expect(t.evidence!.every(e => e.kind === 'contract')).toBe(true)
+  // The real check with a GitHub account on Copilot Free (2026-12-17): what it showed, and nothing it did not
+  it('copilot is supported for what a real GitHub account showed, and no more', () => {
+    const c = catalogEntry('github-copilot-cli')!.capabilities
+    for (const shown of [c.roles.interactive, c.structuredChat, c.terminalSession, c.toolCalls, c.permission, c.mcp, c.accountSelection]) {
+      expect(shown.status).toBe('supported')
+      expect(shown.evidence).toContainEqual(expect.objectContaining({ kind: 'real-account', date: '2026-12-17', version: '1.0.128', platform: 'win32' }))
+    }
+    for (const not of [c.roles.coordinator, c.roles.worker, c.roles.reviewer, c.streaming, c.resume, c.cancel, c.modelSelection, c.chatCoordinator]) {
+      expect(not.status).not.toBe('supported')
+      expect((not.evidence ?? []).some(e => e.kind === 'real-account')).toBe(false)
+    }
   })
   it('terminalSession is unsupported for deepseek-harness and gemini-cli', () => {
     for (const id of ['deepseek-harness', 'gemini-cli']) {
@@ -274,8 +281,8 @@ describe('catalog reasons and keys', () => {
     }
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.limitResume.status).toBe('unsupported')
   })
-  it('accountSelection is unverified for google-antigravity and copilot, whose accounts have no real sign-in on record, and unsupported for the other ACP agents', () => {
-    for (const id of ['google-antigravity', 'github-copilot-cli']) {
+  it('accountSelection is unverified for google-antigravity, whose accounts have no real sign-in on record, and unsupported for the other ACP agents', () => {
+    for (const id of ['google-antigravity']) {
       const c = catalogEntry(id)!.capabilities.accountSelection
       expect(c.status, id).toBe('unverified')
       expect(c.evidence!.map(e => e.ref), id).toContain('src/main/agentAccounts.test.ts')
