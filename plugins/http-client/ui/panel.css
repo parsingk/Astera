@@ -896,3 +896,88 @@ pre.agent-request {
   color: var(--astera-text, #fafafa);
   overflow-wrap: anywhere;
 }
+
+/* ---- Where the page is drawn (plugin results in tabs, lib/tabs.js): the sidebar's view has the lists alone, a request's
+   tab the request alone, its answer taking the height the request leaves */
+.new-request {
+  justify-content: center;
+  width: 100%;
+  height: 28px;
+}
+.side-slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.side-slot .status {
+  padding: 0 4px;
+}
+.side-slot .status:empty {
+  display: none;
+}
+.tab-row {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  border-bottom: 1px solid var(--astera-line-soft, rgba(255, 255, 255, 0.07));
+}
+.tab-row .tabs {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0;
+}
+.tab-tools {
+  display: none;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+  min-width: 0;
+}
+#tab-env {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.add-picker .menu {
+  left: auto;
+  min-width: 180px;
+}
+.view-both #new-request,
+.view-both #side-slot,
+.view-side .main,
+.view-side #col-add,
+.view-tab .side {
+  display: none;
+}
+.view-side .layout,
+.view-tab .layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+.view-side .side {
+  border-right: 0;
+}
+.view-tab .tab-tools {
+  display: flex;
+}
+.view-tab .main {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: auto;
+}
+.view-tab .main > * {
+  flex: none;
+}
+.view-tab .response {
+  display: flex;
+  flex: 1 0 320px;
+  flex-direction: column;
+  min-height: 0;
+}
+.view-tab #res-headers-box .grid-wrap {
+  max-height: 30vh;
+}
+.view-tab #res-body {
+  flex: 1 1 0;
+  max-height: none;
+}

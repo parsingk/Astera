@@ -9,7 +9,7 @@ import { loadUi } from './loadUi'
 
 const ui = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui')
 const read = (file: string): string => readFileSync(path.join(ui, file), 'utf8')
-const LIBS = ['lib/text.js', 'lib/request.js', 'lib/mask.js', 'lib/store.js', 'lib/response.js', 'lib/snapshot.js', 'lib/listbox.js']
+const LIBS = ['lib/text.js', 'lib/request.js', 'lib/mask.js', 'lib/store.js', 'lib/response.js', 'lib/snapshot.js', 'lib/listbox.js', 'lib/tabs.js']
 const scripts = (): string[] => ['panel.js', ...readdirSync(path.join(ui, 'lib')).map((f) => `lib/${f}`)]
 
 describe('the HTTP client’s page', () => {
@@ -47,7 +47,7 @@ describe('the HTTP client’s page', () => {
   })
 
   it('its modules load together and each names itself', () => {
-    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['listbox', 'mask', 'request', 'response', 'snapshot', 'store', 'text'])
+    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['listbox', 'mask', 'request', 'response', 'snapshot', 'store', 'tabs', 'text'])
   })
 
   it('asks Astera for the language and the project', () => {
@@ -77,6 +77,43 @@ describe('the HTTP client’s page', () => {
   // The real run showed a long request name pushing its row's buttons under the request column in a 730 px tab
   it('lets the side column’s lists shrink to the column', () => {
     expect(read('panel.css')).toMatch(/\.list \{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
+  })
+})
+
+// Plugin results in tabs: a request picked in the sidebar, or a new one, opens in a tab of its own
+describe('HTTP Client’s page in the sidebar and in a request’s tab', () => {
+  it('opens a tab from the sidebar’s history, collections and New request, and fills the panel’s own request elsewhere', () => {
+    const js = read('panel.js')
+    expect(js).toContain("place.view === 'side' ? openTab({ kind: 'history', id: h.id }, tabs.titleOf(h)) : openHistory(h.id)")
+    expect(js).toContain("place.view === 'side' ? openTab({ kind: 'saved', collection: collection.id, request: r.id }, r.name) : openDraft(clone(r.draft), false)")
+    expect(js).toContain("$('new-request').addEventListener('click', () => void openTab({ kind: 'new', id: newId() }, ''))")
+  })
+
+  it('sends nothing when a tab starts, and keeps its request masked', () => {
+    const js = read('panel.js')
+    const start = js.slice(js.indexOf('async function startTab('), js.indexOf('async function addTo('))
+    expect(start).not.toMatch(/\bsend\(/)
+    expect(js.slice(js.indexOf('function keepTab('), js.indexOf('async function startTab('))).toContain('const d = mask.maskDraft(draft)')
+  })
+
+  it('keeps the environment chosen for every page of the project, and a tab says which one it sends with', () => {
+    const js = read('panel.js')
+    expect(js).toContain('bridge.storage.set(K.environment, id)')
+    expect(js).toContain("$('tab-env').textContent = t('sendsWith', { name: chosen })")
+    expect(js).toContain("envId = envs.some((e) => e.id === chosen) ? chosen : ''")
+  })
+
+  it('asks for agents’ requests beside the lists, never in a request’s tab', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/function loadAgents\(\) \{(?:\s*\/\/[^\n]*)?\s*if \(place\.view === 'tab'\) return/)
+    expect(js).toContain("if (place.view !== 'tab') bridge.host.onMessage(onHostMessage)")
+    expect(js).toContain("$('side-slot').append($('agent-requests'), $('agent-more'), $('ask'), $('alert'), $('status'))")
+  })
+
+  it('draws the page only once it knows where it is', () => {
+    expect(read('index.html')).toContain('<div id="layout" class="layout" hidden>')
+    const css = read('panel.css')
+    expect(css).toMatch(/\.view-side \.main,\s*\.view-side #col-add,\s*\.view-tab \.side \{\s*display: none;/)
   })
 })
 

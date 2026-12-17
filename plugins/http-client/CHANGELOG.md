@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+A request opens in a tab of its own, with its answer filling the window: **New request** at the top of the sidebar, a click
+on one in the history, or on one in a collection. The same request picked again goes back to its tab, and several can be
+open side by side. A tab keeps its request over a restart, masked as the history is and without a body too long to keep,
+and sends nothing until you press Send. **Add to a collection** in the tab keeps its request under a name. The environment
+chosen is kept with the project and is the one every tab sends with; a tab says which. The sidebar keeps the environments,
+the history, the collections, the secrets and what agents ask. The whole panel side by side is still there: the command
+"Open HTTP client", or the button on the sidebar's title row. On an Astera older than 1.5.12 the panel is drawn as before.
+
 ## 0.2.1
 
 The rail button shows a globe icon instead of the puzzle, on an Astera that draws plugin rail icons; an older one keeps the puzzle.

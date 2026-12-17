@@ -2,16 +2,22 @@
 // has connect-src 'none'), and one bridge, window.astera, through which every request goes to the broker, which asks the
 // person about each new origin and fills a {{secret:name}} in only for the origins it is bound to. The rules live in the
 // DOM-free modules beside it (lib/, tested in Node); this file wires them to the page and is checked in the app on the
-// hidden desktop. Text goes in with textContent.
+// hidden desktop. Text goes in with textContent. Where the page is (plugin results in tabs, lib/tabs.js): the sidebar's
+// view has the lists and what agents ask, and a request picked there opens in a workbench tab of this same page; the
+// panel's own tab draws both side by side.
 'use strict'
 ;(() => {
-  const { text, request, mask, store, response, snapshot, listbox } = globalThis.httpClient
+  const { text, request, mask, store, response, snapshot, listbox, tabs } = globalThis.httpClient
   const $ = (id) => document.getElementById(id)
   const bridge = window.astera
 
   let lang = 'en'
   let t = text.translator(lang)
   let K = store.keys('none')
+  /** Where this page is drawn and, in a tab, the request it is for. */
+  let place = { view: 'both', what: null }
+  /** The plugin's other open pages: each reads again what one of them changed. */
+  const bus = new BroadcastChannel('http-client')
   let draft = request.emptyDraft()
   /** The project's environments, the one chosen (its id, or ''), and a copy being edited. */
   let envs = []
@@ -37,6 +43,7 @@
   let bodyBox = null
   let colBox = null
   let envBox = null
+  let addBox = null
   /** Origins the person said not to ask about again, for this panel session only. */
   const trusted = new Set()
   /** Files Export and Save as snapshot named, kept when their write needs one more click after a slow dialog. */
@@ -168,6 +175,62 @@
   function refusal(e, ctx = {}) {
     const a = alertOf(e, ctx)
     showAlert(a.message, a.action)
+  }
+
+  // ---- A request's own tab
+
+  const changed = () => bus.postMessage({ type: 'changed' })
+
+  /** A request in a tab of its own, under its name. */
+  async function openTab(what, title) {
+    clearAlert()
+    try {
+      await bridge.panels.open({ key: tabs.keyOf(what), title: title.trim() || t('newRequest'), hint: 'HTTP', data: what })
+    } catch (e) {
+      refusal(e)
+    }
+  }
+  /** The tab's request as it started (masked), what Astera keeps of it now, and the wait before it is told again. */
+  let firstDraft = ''
+  let keptTab = ''
+  let keepTimer = null
+  function keepTab() {
+    if (place.view !== 'tab') return
+    clearTimeout(keepTimer)
+    keepTimer = setTimeout(() => {
+      const d = mask.maskDraft(draft)
+      place.what = tabs.kept(place.what, d, JSON.stringify(d) !== firstDraft)
+      const title = place.what.kind === 'saved' ? {} : { title: tabs.titleOf(d) || t('newRequest') }
+      const next = JSON.stringify({ ...title, data: place.what })
+      if (next === keptTab) return
+      keptTab = next
+      bridge.panels.update({ ...title, data: place.what }).catch(() => (keptTab = ''))
+    }, 400)
+  }
+  /** A tab's start: the request it keeps, or the one it was opened for. Nothing is sent until the person presses Send. */
+  async function startTab() {
+    const what = place.what
+    const kept = store.readDraft(what.draft)
+    if (kept !== null) openDraft(kept, what.bodyDropped === true)
+    else if (what.kind === 'history') await openHistory(what.id)
+    else if (what.kind === 'saved') {
+      try {
+        const d = (await readCollection(what.collection))?.requests.find((r) => r.id === what.request)?.draft
+        if (d === undefined) showAlert(t('tabGone'))
+        else openDraft(d, false)
+      } catch (e) {
+        refusal(e)
+      }
+    }
+    firstDraft = JSON.stringify(mask.maskDraft(draft))
+    keepTab()
+    if (what.kind === 'new' && draft.url === '') $('url').focus()
+  }
+  /** Puts the tab's request in a collection, under a name the person gives; `id` '' makes the collection first. */
+  async function addTo(id) {
+    const target = id === '' ? await newCollection() : collections.find((c) => c.id === id)
+    if (target === undefined) return
+    if (await addRequest(target)) showStatus(t('addedTo', { collection: target.name }))
   }
 
   // ---- The request being composed
@@ -328,6 +391,7 @@
       const r = await bridge.secrets.request(name, t('secretLabel', { name, origin }).slice(0, 120), { origins: [...new Set([...bound, origin])] })
       secrets = r.secrets
       renderSecrets()
+      changed()
       clearAlert()
       showStatus(t('secretSaved'))
     } catch (e) {
@@ -373,6 +437,7 @@
       for (const old of next.drop) await paced(() => bridge.storage.delete(K.entry(old))).catch(() => undefined)
       history = next.list
       renderHistory()
+      changed()
       if (e.bodyDropped) showStatus(t('historyBodyDropped'))
     } catch (err) {
       // In the status line: the send's own answer or refusal (and its Set button) stays in front
@@ -389,7 +454,7 @@
         const parts = [methodTag(h.method), el('span', { className: 'path', text: h.url })]
         if (h.status !== null) parts.push(el('span', { className: `code s${Math.floor(h.status / 100)}`, text: String(h.status) }))
         const b = el('button', { type: 'button', className: 'name', title: line }, parts)
-        b.addEventListener('click', () => void openHistory(h.id))
+        b.addEventListener('click', () => void (place.view === 'side' ? openTab({ kind: 'history', id: h.id }, tabs.titleOf(h)) : openHistory(h.id)))
         return el('li', { className: 'row' }, [b])
       })
     )
@@ -406,7 +471,10 @@
     try {
       const v = await paced(() => bridge.storage.get(K.entry(id)))
       const d = store.readDraft(v !== null && typeof v === 'object' ? v.draft : null)
-      if (d === null) return
+      if (d === null) {
+        showAlert(t('tabGone'))
+        return
+      }
       openDraft(d, v.bodyDropped === true)
     } catch (e) {
       refusal(e)
@@ -422,6 +490,7 @@
       await paced(() => bridge.storage.set(K.history, []))
       history = []
       renderHistory()
+      changed()
       const prefix = K.entry('')
       for (const key of (await paced(() => bridge.storage.keys())).filter((k) => k.startsWith(prefix))) await paced(() => bridge.storage.delete(key)).catch(() => undefined)
     } catch (e) {
@@ -444,7 +513,7 @@
     $('col-requests').replaceChildren(
       ...collection.requests.map((r, i) => {
         const open = el('button', { type: 'button', className: 'name', title: `${r.draft.method} ${r.draft.url}` }, [methodTag(r.draft.method), el('span', { className: 'label', text: r.name })])
-        open.addEventListener('click', () => openDraft(clone(r.draft), false))
+        open.addEventListener('click', () => void (place.view === 'side' ? openTab({ kind: 'saved', collection: collection.id, request: r.id }, r.name) : openDraft(clone(r.draft), false)))
         const up = el('button', { type: 'button', className: 'icon-btn', ariaLabel: t('moveUp'), title: t('moveUp'), disabled: i === 0 }, [icon('up')])
         const down = el('button', { type: 'button', className: 'icon-btn', ariaLabel: t('moveDown'), title: t('moveDown'), disabled: i === collection.requests.length - 1 }, [icon('down')])
         const del = el('button', { type: 'button', className: 'icon-btn danger', ariaLabel: t('remove'), title: t('remove') }, [icon('trash')])
@@ -466,6 +535,7 @@
     }
     try {
       await paced(() => bridge.storage.set(K.collection(c.id), v.value))
+      changed()
       return true
     } catch (e) {
       refusal(e)
@@ -480,6 +550,7 @@
     try {
       collections = change(await readCollections())
       await paced(() => bridge.storage.set(K.collections, collections))
+      changed()
     } catch (e) {
       refusal(e)
     }
@@ -514,13 +585,15 @@
   }
 
   /** `change` takes the collection's requests as stored now and answers the new list. The collection is named by id:
-   *  the person may open another while the ask bar waits. */
+   *  the person may open another while the ask bar waits. Whether it was kept. */
   async function changeRequests(id, change) {
     const now = await readNowOrClose(id)
-    if (now === null) return
+    if (now === null) return false
     const next = { ...now, requests: change(now.requests) }
-    if ((await keepCollection(next)) && collection?.id === id) collection = next
+    const kept = await keepCollection(next)
+    if (kept && collection?.id === id) collection = next
     renderCollections()
+    return kept
   }
 
   async function openCollection(id) {
@@ -538,24 +611,25 @@
     renderCollections()
   }
 
+  /** Makes a collection and opens it; undefined when the person gave no name or it was not kept. */
   async function newCollection() {
     const a = await ask(t('nameCollection'), t('ok'), t('cancel'), { input: '' })
     const name = a.value.trim()
-    if (a.answer !== true || name === '') return
+    if (a.answer !== true || name === '') return undefined
     const c = { id: newId(), name, requests: [] }
-    if (!(await keepCollection(c))) return
+    if (!(await keepCollection(c))) return undefined
     await keepIndex((list) => [...list, { id: c.id, name }])
     collection = c
     renderCollections()
+    return c
   }
 
-  async function addCurrent() {
-    if (collection === null) return
-    const target = collection
+  /** Adds the request being composed to a collection, under a name the person gives; whether it was added. */
+  async function addRequest(target) {
     const a = await ask(t('nameRequest', { collection: target.name }), t('ok'), t('cancel'), { input: `${draft.method} ${draft.url}`.trim() })
     const name = a.value.trim()
-    if (a.answer !== true || name === '') return
-    await changeRequests(target.id, (list) => [...list, { id: newId(), name, draft: clone(draft) }])
+    if (a.answer !== true || name === '') return false
+    return changeRequests(target.id, (list) => [...list, { id: newId(), name, draft: clone(draft) }])
   }
 
   async function renameCollection() {
@@ -634,7 +708,10 @@
   const readEnvs = async () => (await readNow(K.environments, isEnv)).map(envOf)
 
   function renderEnvs() {
-    $('env-value').textContent = envs.find((e) => e.id === envId)?.name ?? t('noEnv')
+    const chosen = envs.find((e) => e.id === envId)?.name ?? t('noEnv')
+    $('env-value').textContent = chosen
+    // A tab has no environment list: it says which one the sidebar chose, which fills its {{names}} in
+    $('tab-env').textContent = t('sendsWith', { name: chosen })
     envBox?.refresh()
     $('env-edit').disabled = envId === ''
     $('env-editor').hidden = editing === null
@@ -655,6 +732,18 @@
         return el('div', { className: 'kv env' }, [name, value, del])
       })
     )
+  }
+
+  /** Chooses the environment, for every page of this project: a request's tab sends with the one chosen in the sidebar. */
+  async function chooseEnv(id) {
+    envId = id
+    renderEnvs()
+    try {
+      await paced(() => bridge.storage.set(K.environment, id))
+      changed()
+    } catch (e) {
+      refusal(e)
+    }
   }
 
   async function saveEnv() {
@@ -682,11 +771,10 @@
       }
       await paced(() => bridge.storage.set(K.environments, v.value))
       envs = clone(list)
-      envId = saved.id
       editing = null
       clearAlert()
       showStatus(t('envSaved'))
-      renderEnvs()
+      await chooseEnv(saved.id)
     } catch (e) {
       refusal(e)
     }
@@ -701,9 +789,8 @@
       const list = (await readEnvs()).filter((e) => e.id !== gone.id)
       await paced(() => bridge.storage.set(K.environments, list))
       envs = list
-      if (envId === gone.id) envId = ''
       editing = null
-      renderEnvs()
+      await chooseEnv(envId === gone.id ? '' : envId)
     } catch (e) {
       refusal(e)
     }
@@ -739,6 +826,7 @@
     try {
       secrets = (await bridge.secrets.delete(name)).secrets
       renderSecrets()
+      changed()
     } catch (e) {
       refusal(e)
     }
@@ -955,6 +1043,8 @@
 
   /** The agents' parts of the panel, read again. */
   function loadAgents() {
+    // Agents ask and are answered beside the lists, not in a request's tab
+    if (place.view === 'tab') return
     void loadAgentOrigins()
     void loadAgentRequests()
     void loadActivity()
@@ -1050,11 +1140,18 @@
       options: () => [{ label: t('noEnv') }, ...envs.map((e) => ({ label: e.name }))],
       selected: () => (envId === '' ? 0 : envs.findIndex((e) => e.id === envId) + 1),
       onPick: (i) => {
-        envId = i === 0 ? '' : envs[i - 1].id
         editing = null
-        renderEnvs()
+        void chooseEnv(i === 0 ? '' : envs[i - 1].id)
       }
     })
+    addBox = listbox.attach($('add-to'), $('add-to-list'), {
+      options: () => [...collections.map((c) => ({ label: c.name })), { label: t('addToNew') }],
+      selected: () => -1,
+      onPick: (i) => void addTo(collections[i]?.id ?? '')
+    })
+    $('new-request').addEventListener('click', () => void openTab({ kind: 'new', id: newId() }, ''))
+    // Whatever changed the request, a tab keeps it for the next start
+    for (const type of ['input', 'change', 'click', 'keyup']) document.querySelector('.main').addEventListener(type, keepTab)
     $('res-copy').addEventListener('click', () => void copyResponse())
     $('url').addEventListener('input', () => (draft.url = $('url').value))
     // A pasted URL's query becomes the rows, in place of the ones before, so it can be read and switched off row by row
@@ -1095,7 +1192,7 @@
     $('history-clear').addEventListener('click', () => void clearHistory())
     $('col-new').addEventListener('click', () => void newCollection())
     $('col-import').addEventListener('click', () => void importCollection())
-    $('col-add').addEventListener('click', () => void addCurrent())
+    $('col-add').addEventListener('click', () => collection !== null && void addRequest(collection))
     $('col-rename').addEventListener('click', () => void renameCollection())
     $('col-export').addEventListener('click', () => void exportCollection())
     $('col-delete').addEventListener('click', () => void deleteCollection())
@@ -1150,6 +1247,9 @@
     envs = (await read(K.environments, isEnv))?.map(envOf) ?? envs
     history = (await read(K.history, isHistoryItem)) ?? history
     collections = (await read(K.collections, isNamed))?.map((c) => ({ id: c.id, name: c.name })) ?? collections
+    addBox?.refresh()
+    const chosen = await paced(() => bridge.storage.get(K.environment)).catch(() => envId)
+    envId = envs.some((e) => e.id === chosen) ? chosen : ''
   }
 
   /** The project's lists and the panel's secrets read again when this view comes back, for what the other view
@@ -1157,15 +1257,14 @@
    *  lands on the button it was meant for; an environment being edited keeps what was typed. */
   async function refresh() {
     loadAgents()
-    const before = JSON.stringify({ envs, history, collections, collection, secrets })
+    const before = JSON.stringify({ envs, envId, history, collections, collection, secrets })
     await loadProject()
     if (collection !== null) {
       const id = collection.id
       collection = collections.some((c) => c.id === id) ? ((await readCollection(id).catch(() => null)) ?? collection) : null
     }
     secrets = (await bridge.secrets.list().catch(() => null))?.secrets ?? secrets
-    if (JSON.stringify({ envs, history, collections, collection, secrets }) === before) return
-    if (!envs.some((e) => e.id === envId)) envId = ''
+    if (JSON.stringify({ envs, envId, history, collections, collection, secrets }) === before) return
     if (editing === null) renderEnvs()
     renderHistory()
     renderCollections()
@@ -1185,6 +1284,11 @@
     }
     lang = text.langOf(ctx?.lang)
     t = text.translator(lang)
+    place = tabs.placeOf(ctx)
+    document.body.classList.add(`view-${place.view}`)
+    // The sidebar's view has no request beside it: what it asks and says goes under its button
+    if (place.view === 'side') $('side-slot').append($('agent-requests'), $('agent-more'), $('ask'), $('alert'), $('status'))
+    $('layout').hidden = false
     const project = store.projectKey(ctx?.project?.root ?? null)
     K = store.keys(project)
     $('no-project').hidden = project !== 'none'
@@ -1192,9 +1296,18 @@
     await loadProject()
     await loadSecrets()
     renderAll()
+    if (place.view === 'tab') {
+      // Astera now keeps what the sidebar said: the request as it is in the tab is kept again
+      bridge.panels.onOpen(() => {
+        keptTab = ''
+        keepTab()
+      })
+      await startTab()
+    }
     // The plugin's Host code tells the panels when an agent's request comes, leaves or ends
-    bridge.host.onMessage(onHostMessage)
+    if (place.view !== 'tab') bridge.host.onMessage(onHostMessage)
     loadAgents()
+    bus.onmessage = () => void refresh()
     // A tab of this panel and its sidebar view can both be open on one project
     window.addEventListener('focus', () => void refresh())
     document.addEventListener('visibilitychange', () => {

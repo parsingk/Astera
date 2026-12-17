@@ -20,12 +20,12 @@ describe('storage, per project', () => {
     expect(store.projectKey('/Work/A')).not.toBe(store.projectKey('/work/a'))
     const long = store.projectKey('/x'.repeat(1000))
     const k = store.keys(long)
-    const all = [k.history, k.entry('lzx91k2a-3f9c'), k.collections, k.collection('lzx91k2a-3f9c'), k.environments]
+    const all = [k.history, k.entry('lzx91k2a-3f9c'), k.collections, k.collection('lzx91k2a-3f9c'), k.environments, k.environment]
     for (const key of all) {
       expect(key.length).toBeLessThanOrEqual(128)
       expect(key).toContain(long)
     }
-    expect(new Set(all).size).toBe(5)
+    expect(new Set(all).size).toBe(6)
     expect(store.keys(a).history).not.toBe(store.keys(b).history)
   })
 

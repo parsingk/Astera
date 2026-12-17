@@ -19,15 +19,19 @@ one request you can hand to an agent, and tools agents call to send requests to 
 - Secrets: `{{secret:name}}`, filled in by Astera, never by the panel (see How secrets work).
 - History: the last 50 requests of this project. Click one to open it again. A value that was masked when it was kept
   comes back as `••••`: the panel says so and will not send it until you type it again.
-- Collections: named, ordered requests. Add the current request, open, rename, reorder, remove one, delete the
+- Collections: named, ordered requests. Add a request from its tab (**Add to a collection**), open, rename, reorder, remove one, delete the
   collection; export it to a JSON file in the project and import one back.
 - **Copy** puts the last answer's body on the clipboard as it came (not as shown, pretty-printed), right after your
   click. A binary body, a body Astera cut at 20 MiB and a body larger than the clipboard takes at once (10 MiB) are not
   copied: the panel says so and points to the snapshot.
 - **Save as snapshot** writes the last request and its answer, masked, as a Markdown file you name in the project.
   That is how an agent gets it: nothing is sent anywhere by itself.
-- Opens as a tab (the command "Open HTTP client") and in the sidebar. Both can be open on one project; each shows what
-  the other changed (history, collections, environments, secrets) when you come back to it.
+- **Where things open**: the sidebar holds the environments, the history, the collections, the secrets and what agents
+  ask. **New request**, a request in the history and one in a collection each open in a tab of their own, with the answer
+  below. A tab keeps its request over a restart (masked as the history is, a body past about 15 KB left out and said) and
+  sends nothing until you press Send. It sends with the environment chosen in the sidebar, which it names. The whole panel
+  side by side opens as a tab from the command "Open HTTP client" or the button on the sidebar's title row. Each page shows
+  what another changed. On an Astera older than 1.5.12 the sidebar draws it all.
 - Agents: an AI agent working in the project can send GET and HEAD to an address you allowed for agents, with your
   secrets filled in by Astera, and ask you to send any other request on a card in the panel
   ([What agents can do](#what-agents-can-do)).
