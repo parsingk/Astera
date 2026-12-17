@@ -24,7 +24,10 @@ installed for Playwright only after you approve it.
 - A run goes on when you close the panel. Open it again, as a tab or in the sidebar, and it shows the run's progress
   and output so far, and its results when it ends. A run another view of the panel started shows in this one too.
 - When Playwright's browser is missing, it says so and offers **Install Chromium** (see The browser install).
-- Opens as a tab (the command "Open Playwright Testing") and in the sidebar.
+- **Where things open**: in the sidebar a click on a test shows its result in a tab, the same tab for the next one; the
+  folder, the tests, the runs and the output stay in the sidebar. The whole panel side by side opens as a tab from the
+  command "Open Playwright Testing" or the button on the sidebar's title row. On an Astera older than 1.5.12 the sidebar
+  draws it all.
 - Speaks English, Korean, Japanese and Spanish, following Astera's language.
 
 ## What it does not do

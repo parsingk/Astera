@@ -3,10 +3,13 @@
 // output, progress and end); nothing runs before the person allowed this folder once, and nothing goes to an address
 // outside this computer and its local network before they said so. A run goes on when this page goes: a page opened
 // later finds it through status. The rules live in the DOM-free modules beside it (lib/, tested in Node); this file
-// wires them to the page and is checked in the app on the hidden desktop. Text goes in with textContent.
+// wires them to the page and is checked in the app on the hidden desktop. Text goes in with textContent. Where the page
+// is (plugin results in tabs, lib/tabs.js): the sidebar's view has the tests and runs them, and the result of the test
+// picked there shows in a workbench tab of this same page, the one tab following what is picked; the panel's own tab
+// draws both side by side.
 'use strict'
 ;(() => {
-  const { text, tree, listbox } = globalThis.playwrightTesting
+  const { text, tree, listbox, tabs } = globalThis.playwrightTesting
   const $ = (id) => document.getElementById(id)
   const bridge = window.astera
 
@@ -47,6 +50,13 @@
   let runsHere = []
   let selectedKey = null
   let attempt = 0
+  /** Where this page is drawn and, in the result's tab, the test it shows. */
+  let where = { view: 'both', test: null }
+  /** The sidebar and the result's tab of this project: a test's new result goes to the tab, and the tab says which test it
+   *  shows to a sidebar that has none picked (it was closed, or Astera started again). */
+  let bus = null
+  /** Bumped by each drawing of the detail: an answer to an older one is dropped. */
+  let detailTurn = 0
   /** Folded groups and files, by node id. */
   const closed = new Set()
   let filterStatus = 'all'
@@ -495,7 +505,8 @@
         selectedKey = n.key
         attempt = 0
         renderTree()
-        renderDetail()
+        if (where.view === 'side') void openTab(n)
+        else void renderDetail()
         return
       }
       if (closed.has(n.id)) closed.delete(n.id)
@@ -527,33 +538,76 @@
 
   // ---- The detail
 
-  async function renderDetail() {
-    const box = $('detail')
+  const pickedTest = () => {
     const n = selectedKey === null ? null : tree.find(nodes, selectedKey)
+    return n === null ? null : tabs.testOf(n, { dir: folder.dir, file: place(n.file), runId: shown !== null && results !== null ? shown.runId : null })
+  }
+  /** The picked test's result in its tab, which the next test picked takes over. */
+  async function openTab(n) {
+    try {
+      await bridge.panels.open({ key: tabs.KEY, title: n.title, hint: 'Playwright', data: pickedTest() })
+    } catch (err) {
+      showStatus(problem({ problem: 'failed', detail: String(err && err.message ? err.message : err) }))
+    }
+  }
+  /** A test handed to the tab: shown, its first attempt first unless it is the same run of the same test. */
+  function showTest(test) {
+    if (where.test.key !== test.key || where.test.runId !== test.runId) attempt = 0
+    where.test = test
+    void renderDetail()
+  }
+  function onPage(m) {
+    if (m === null || typeof m !== 'object') return
+    if (where.view === 'tab') {
+      const test = m.type === 'test' ? tabs.readTest(m.test) : null
+      if (test !== null) {
+        // The sidebar draws often: the same result again is no news
+        if (JSON.stringify(test) === JSON.stringify(where.test)) return
+        showTest(test)
+        bridge.panels.update({ title: test.title, data: test }).catch(() => {})
+      } else if (m.type === 'none') bus.postMessage({ type: 'shows', dir: where.test.dir, key: where.test.key })
+      return
+    }
+    // The sidebar's view picks up the test the tab shows, when it has none of its own
+    if (m.type !== 'shows' || selectedKey !== null || !folder || !folder.ok || folder.dir !== m.dir || tree.find(nodes, m.key) === null) return
+    selectedKey = m.key
+    renderTree()
+    void renderDetail()
+  }
+
+  async function renderDetail() {
+    const turn = ++detailTurn
+    const box = $('detail')
+    const n = where.view === 'tab' ? where.test : pickedTest()
+    if (where.view === 'side') {
+      if (n !== null) bus.postMessage({ type: 'test', test: n })
+      else if (tests !== null) bus.postMessage({ type: 'none' })
+      return
+    }
     if (n === null) {
       box.replaceChildren(el('p', { className: 'empty', text: tests !== null && tests.length > 0 ? t('pickTest') : '' }))
       return
     }
     const parts = n.path.split(' › ')
     const head = [
-      el('div', { className: 'crumbs', text: [place(n.file), ...parts.slice(0, -1)].join(' › ') }),
+      el('div', { className: 'crumbs', text: [n.file, ...parts.slice(0, -1)].join(' › ') }),
       el('h2', { text: n.title }),
       el('div', { className: 'meta' }, [
         el('span', { className: `st-pill ${n.status}` }, [statusIcon(n.status), el('span', { text: t(`status.${n.status}`) })]),
-        el('code', { text: `${place(n.file)}:${n.line}` }),
+        el('code', { text: `${n.file}:${n.line}` }),
         ...(n.project !== undefined ? [el('span', { className: 'proj', text: n.project })] : []),
         ...(n.durationMs !== null && n.status !== 'skipped' ? [el('span', { text: tree.duration(n.durationMs) })] : [])
       ])
     ]
     const note = (key) => el('p', { className: 'note' }, [icon('info'), el('span', { text: t(key) })])
-    if (shown === null || results === null || n.status === 'none' || n.status === 'skipped') {
+    if (n.runId === null || n.status === 'none' || n.status === 'skipped') {
       box.replaceChildren(...head, note(n.status === 'skipped' ? 'skippedNote' : 'notRunNote'))
       return
     }
     box.replaceChildren(...head, el('p', { className: 'empty', text: t('loading') }))
-    const runId = shown.runId
+    const runId = n.runId
     const a = await call({ type: 'test', runId, key: n.key })
-    if (selectedKey !== n.key || shown === null || shown.runId !== runId) return
+    if (turn !== detailTurn) return
     if (!a.ok) {
       box.replaceChildren(...head, el('p', { className: 'note warn', text: problem(a) }))
       return
@@ -947,7 +1001,7 @@
       $('output').textContent = output || t('noOutput')
     })
     listbox.rove($('tree'), 'button.name', { vertical: true, onMove: (b) => b.focus() })
-    bridge.host.onMessage(onMessage)
+    bridge.host.onMessage((m) => where.view !== 'tab' && onMessage(m))
     window.astera.context().then(
       async (ctx) => {
         lang = text.langOf(ctx && ctx.lang)
@@ -955,11 +1009,33 @@
         root = ctx && ctx.project && typeof ctx.project.root === 'string' ? ctx.project.root : null
         const kept = await bridge.storage.get('dirs').catch(() => undefined)
         dirs = Array.isArray(kept) ? kept.filter((d) => typeof d === 'string').slice(0, DIRS_KEPT) : []
+        where = tabs.placeOf(ctx)
         label()
-        void refresh()
+        begin()
       },
-      () => void refresh()
+      begin
     )
+  }
+  /** Draws the page for where it is, then reads what it shows: a tab reads its test's result alone. */
+  function begin() {
+    document.body.classList.add(`view-${where.view}`)
+    $('app').hidden = false
+    if (where.view !== 'both') {
+      bus = new BroadcastChannel(`playwright-testing:${root}`)
+      bus.onmessage = (e) => onPage(e.data)
+    }
+    if (where.view !== 'tab') {
+      void refresh()
+      return
+    }
+    // What a press here says goes under the result
+    $('detail').after($('status'))
+    bridge.panels.onOpen((tab) => {
+      const test = tabs.readTest(tab.data)
+      if (test !== null) showTest(test)
+    })
+    void renderDetail()
+    bus.postMessage({ type: 'shows', dir: where.test.dir, key: where.test.key })
   }
 
   start()

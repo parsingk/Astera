@@ -7,6 +7,7 @@
     <script src="lib/text.js" defer></script>
     <script src="lib/tree.js" defer></script>
     <script src="lib/listbox.js" defer></script>
+    <script src="lib/tabs.js" defer></script>
     <script src="panel.js" defer></script>
   </head>
   <body>
@@ -34,7 +35,7 @@
       <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></symbol>
     </svg>
 
-    <div class="app">
+    <div id="app" class="app" hidden>
       <header class="bar">
         <div class="picker folder-picker">
           <button id="folder" type="button" class="select" data-label="folderLabel">
@@ -60,7 +61,7 @@
         </div>
       </div>
 
-      <p class="note small"><svg class="i"><use href="#i-info" /></svg><span class="faint" data-text="trustedNote"></span></p>
+      <p id="trusted" class="note small"><svg class="i"><use href="#i-info" /></svg><span class="faint" data-text="trustedNote"></span></p>
 
       <div id="card" hidden></div>
 

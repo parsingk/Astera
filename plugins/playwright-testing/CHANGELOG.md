@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+The result of the test picked in the sidebar shows in a tab, with its error, attempts, screenshots and trace in the
+window's full width. It is one tab: the next test picked takes it over, and a run's end shows the same test's new result
+there. The tab stays over a restart and shows the result it had. The sidebar keeps the folder, the tests, the runs and the
+output. The whole panel side by side is still there: the command "Open Playwright Testing", or the button on the sidebar's
+title row. On an Astera older than 1.5.12 the panel is drawn as before.
+
 ## 0.1.1
 
 The rail button shows a flask icon instead of the puzzle, on an Astera that draws plugin rail icons; an older one keeps the puzzle.

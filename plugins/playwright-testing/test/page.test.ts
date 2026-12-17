@@ -9,7 +9,7 @@ import { loadUi } from './loadUi'
 
 const ui = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui')
 const read = (file: string): string => readFileSync(path.join(ui, file), 'utf8')
-const LIBS = ['lib/text.js', 'lib/tree.js', 'lib/listbox.js']
+const LIBS = ['lib/text.js', 'lib/tree.js', 'lib/listbox.js', 'lib/tabs.js']
 const scripts = (): string[] => ['panel.js', ...readdirSync(path.join(ui, 'lib')).map((f) => `lib/${f}`)]
 
 describe('Playwright Testing’s page', () => {
@@ -50,7 +50,7 @@ describe('Playwright Testing’s page', () => {
   })
 
   it('its modules load together and each names itself', () => {
-    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['listbox', 'text', 'tree'])
+    expect(Object.keys(loadUi(LIBS)).sort()).toEqual(['listbox', 'tabs', 'text', 'tree'])
   })
 
   it('asks Astera for the language and the project', () => {
@@ -133,5 +133,37 @@ describe('Playwright Testing’s page in the app’s theme', () => {
     expect(css).toMatch(/\.st-failed,\s*\.st-timedOut \{\s*color: var\(--astera-danger/)
     expect(css).toMatch(/\.st-flaky,\s*\.st-interrupted \{\s*color: var\(--astera-warn/)
     for (const name of ['x', 'clock', 'skip', 'flaky', 'pending', 'trace', 'check', 'play']) expect(read('index.html')).toContain(`<symbol id="i-${name}"`)
+  })
+})
+
+// Plugin results in tabs: the result of the test picked in the sidebar shows in one tab, which follows what is picked
+describe('Playwright Testing’s page in the sidebar and in the result’s tab', () => {
+  it('opens the one result tab from the sidebar’s view, and draws the result beside the tests elsewhere', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/if \(where\.view === 'side'\) void openTab\(n\)\s*else void renderDetail\(\)/)
+    expect(js).toContain("await bridge.panels.open({ key: tabs.KEY, title: n.title, hint: 'Playwright', data: pickedTest() })")
+  })
+
+  it('a run’s end reaches the tab, and a sidebar opened again picks up the test the tab shows', () => {
+    const js = read('panel.js')
+    expect(js).toContain("if (n !== null) bus.postMessage({ type: 'test', test: n })")
+    expect(js).toContain("else if (tests !== null) bus.postMessage({ type: 'none' })")
+    expect(js).toContain("bus.postMessage({ type: 'shows', dir: where.test.dir, key: where.test.key })")
+    // One project's tab never takes another's test
+    expect(js).toContain('new BroadcastChannel(`playwright-testing:${root}`)')
+  })
+
+  it('a tab lists nothing and runs nothing: it reads its test’s result', () => {
+    const js = read('panel.js')
+    const begin = js.slice(js.indexOf('function begin('))
+    expect(begin.indexOf("if (where.view !== 'tab') {")).toBeLessThan(begin.indexOf('void refresh()'))
+    expect(js).toContain("bridge.host.onMessage((m) => where.view !== 'tab' && onMessage(m))")
+  })
+
+  it('draws the page only once it knows where it is', () => {
+    expect(read('index.html')).toContain('<div id="app" class="app" hidden>')
+    const css = read('panel.css')
+    const hidden = css.slice(css.indexOf('.view-side .detail,'), css.indexOf('display: none;', css.indexOf('.view-side .detail,')))
+    for (const part of ['.bar', '#card', '.toolbar', '.tree', '.status-line', '#output-wrap']) expect(hidden, part).toContain(`.view-tab ${part}`)
   })
 })
