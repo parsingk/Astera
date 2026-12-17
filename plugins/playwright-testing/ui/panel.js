@@ -1032,7 +1032,9 @@
     $('detail').after($('status'))
     bridge.panels.onOpen((tab) => {
       const test = tabs.readTest(tab.data)
-      if (test !== null) showTest(test)
+      if (test === null) return
+      showTest(test)
+      bridge.panels.update({ data: test }).catch(() => {})
     })
     void renderDetail()
     bus.postMessage({ type: 'shows', dir: where.test.dir, key: where.test.key })
