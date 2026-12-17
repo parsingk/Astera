@@ -1,6 +1,6 @@
 {
   "name": "@astera-app/trivy-check",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "displayName": "Trivy Security Scanner",
   "description": "A completion check that fails a Task only on the vulnerable dependencies it brought, scanned by your own Trivy against a database you update on a press, with ignore entries honoured only when justified and dated.",

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+**Show results** in the sidebar opens the vulnerabilities and the ignore list in a tab, in the window's full width. The
+sidebar keeps Trivy, its database, the counts by severity and what they mean for a completion check. A scan or an update
+started in one of them shows in the other at once. The whole panel in one is still there: the panel's command, or the button
+on the sidebar's title row. On an Astera older than 1.5.12 the panel is drawn as before.
+
 ## 0.1.1
 
 The rail button shows a shield icon instead of the puzzle, on an Astera that draws plugin rail icons; an older one keeps the puzzle.

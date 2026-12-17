@@ -2,7 +2,9 @@
 // own, and one bridge, window.astera. It asks the plugin's Host code for everything (window.astera.host.send): Trivy and
 // its database's age, Update database (after saying its size and where it comes from), Scan now of the panel's project
 // and its ignore entries. An update and a scan answer at once and post their end. The rules live in the DOM-free modules
-// beside it (lib/, tested in Node); this file wires them to the page. Text goes in with textContent.
+// beside it (lib/, tested in Node); this file wires them to the page. Text goes in with textContent. Where the page is
+// (plugin results in tabs, lib/view.js placeOf): the sidebar's view has the cards, the counts and the verdict, and its Show
+// results opens the vulnerabilities and the ignore list in a workbench tab of this same page; the panel's own tab draws it all.
 'use strict'
 ;(() => {
   const { text, view } = globalThis.trivy
@@ -18,8 +20,12 @@
   let state = null
   /** Update database was pressed once: its size and source show, waiting for Download now. */
   let confirmingUpdate = false
+  /** Where this page is drawn: the sidebar, the results' tab, or the whole panel. */
+  let place = 'both'
   /** The last problem said, shown once at the top of the page. */
   let problem = ''
+  /** The plugin's other open pages: an update or a scan one of them started shows in the others at once. */
+  const bus = new BroadcastChannel('trivy-check')
 
   const el = (tag, props = {}, children = []) => {
     const e = document.createElement(tag)
@@ -69,8 +75,20 @@
     } catch (e) {
       return say(e)
     }
+    bus.postMessage({ type: 'changed' })
     await refresh()
   }
+
+  async function openResults() {
+    try {
+      await bridge.panels.open({ key: 'results', title: t('resultsTab'), hint: 'Trivy' })
+    } catch (e) {
+      say(e)
+    }
+  }
+
+  /** The sidebar's button to the results' tab; nothing where the results are. */
+  const showResults = () => (place === 'side' ? button(t('showResults'), () => void openResults(), 'show-results') : null)
 
   function renderCards() {
     const tv = state.trivy
@@ -125,9 +143,10 @@
     const body = []
     if (state.scanError) body.push(el('p', { class: 'err-text', text: t('scanFailed', { detail: state.scanError }) }))
     if (!s) body.push(el('p', { class: 'empty', text: t('noScan') }))
-    else if (s.findings.length === 0) body.push(el('p', { class: 'empty', text: t('noFindings') }))
+    else if (s.findings.length === 0) body.push(el('p', { class: 'empty', text: t('noFindings') }), showResults())
     else {
       body.push(el('div', { class: 'sev-pills' }, view.severityCounts(s.findings, s.counts).map(([sev, n]) => el('span', { class: `sev ${SEV_CLASS[sev]}`, text: `${sev} ${n}` }))))
+      body.push(showResults())
       const compared = s.compared !== null
       const rows = s.findings.map((f) =>
         el('div', { class: `rowx findings${compared ? ' since' : ''}` }, [
@@ -139,8 +158,8 @@
         ])
       )
       const cols = ['colSeverity', 'colVuln', 'colPkg', 'colVersion', ...(compared ? ['colSince'] : [])]
-      body.push(el('div', { class: 'box' }, [el('div', { class: `rowx head findings${compared ? ' since' : ''}` }, cols.map((k) => el('span', { text: t(k) }))), ...rows]))
-      if (s.more > 0) body.push(el('p', { class: 'note', text: t('more', { n: s.more }) }))
+      if (place !== 'side') body.push(el('div', { class: 'box' }, [el('div', { class: `rowx head findings${compared ? ' since' : ''}` }, cols.map((k) => el('span', { text: t(k) }))), ...rows]))
+      if (place !== 'side' && s.more > 0) body.push(el('p', { class: 'note', text: t('more', { n: s.more }) }))
       body.push(el('p', { class: 'note', text: view.verdict(s, t) }))
     }
     return el('section', { class: 'block' }, [head, ...body])
@@ -178,8 +197,8 @@
     /** @type {any[]} */
     const body = []
     if (!project) body.push(el('p', { class: 'empty', text: t('noProject') }))
-    else if (state) body.push(renderCards(), renderScan(), renderIgnore(), el('p', { class: 'note faint', text: t('footer') }))
-    app.replaceChildren(bar, el('main', { class: 'page' }, [problem ? el('p', { class: 'err-text', role: 'alert', text: problem }) : null, ...body]))
+    else if (state) body.push(place === 'tab' ? null : renderCards(), renderScan(), place === 'side' ? null : renderIgnore(), el('p', { class: 'note faint', text: t('footer') }))
+    app.replaceChildren(bar, el('main', { class: `page in-${place}` }, [problem ? el('p', { class: 'err-text', role: 'alert', text: problem }) : null, ...body]))
   }
 
   async function start() {
@@ -189,12 +208,14 @@
       t = text.translator(lang)
       document.documentElement.lang = lang
       project = ctx.project ?? null
+      place = view.placeOf(ctx)
     } catch {
       project = null
     }
     bridge.host.onMessage((m) => {
       if (m && (m.t === 'db' || (m.t === 'scan' && m.projectRoot === project?.root))) void refresh()
     })
+    bus.onmessage = () => void refresh()
     await refresh()
     // Back to this panel: an update or a scan that ended meanwhile shows
     document.addEventListener('visibilitychange', () => {
@@ -202,6 +223,5 @@
     })
   }
 
-  render()
   void start()
 })()
